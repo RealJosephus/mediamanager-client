@@ -1,6 +1,6 @@
 import { socketLocks } from './realtime-locks';
 import {
-  createRealtimeSockets, realtimeChannelName, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest, type RealtimeSlot,
+  adminTopicRelay, createRealtimeSockets, realtimeChannelName, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest, type RealtimeSlot,
 } from './library-realtime-sockets';
 
 const locks = socketLocks(id => { sockets.reconnect(id); });
@@ -13,15 +13,17 @@ function notify(notice: LibraryRealtimeNotice) {
   }
 }
 const sockets = createRealtimeSockets(notice => { notify(notice); relay?.postMessage(notice); }, locks);
+const topics = adminTopicRelay(relay, sockets.replace);
 if (relay) relay.onmessage = ({ data }: MessageEvent<RealtimeRelay>) => {
-  if (data.type === 'retire') sockets.reconnect(data.slotId);
+  if (data.type === 'admin-topics' || data.type === 'admin-probe') topics.receive(data);
+  else if (data.type === 'retire') sockets.reconnect(data.slotId);
   else if (data.type === 'probe') {
     if (sockets.isConnected(data.slotId)) relay.postMessage({ type: 'connected', slotId: data.slotId });
   } else notify(data);
 };
 
 function reconcile() {
-  sockets.replace([...owners.values()].flat());
+  topics.replace([...owners.values()].flat());
 }
 
 self.addEventListener('connect', event => {

@@ -33,7 +33,10 @@ import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
 import type { SourceGuideSettings, SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
-export interface RealtimeSlot extends SourceRealtimeConnection { slotId: string }
+export interface RealtimeSlot extends SourceRealtimeConnection {
+  slotId: string;
+  adminTopics?: readonly string[];
+}
 
 export type PlaybackDevice = SourcePlaybackDevice & { slotId: string };
 export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }>;
@@ -196,7 +199,7 @@ interface SlotRuntime {
   grantEpoch?: number;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document'> & {
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live'> & {
   revision: string; canBrowseDirectories: boolean; canPerformActions: boolean;
 };
 
@@ -1031,10 +1034,15 @@ export function createLibraryHub(
     const editableFields = (account ? session.saveAccountState : session.saveAdminState) ? fields.filter(field => isInputField(field) &&
       state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id) : [];
     const document = presentation === 'form' ? undefined : state.document;
+    const live = state.live;
+    if (live !== undefined && (account || state.document || !session.loadAdminState ||
+        typeof live?.topic !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(live.topic) ||
+        !Number.isInteger(live.refreshSeconds) || live.refreshSeconds < 5 || live.refreshSeconds > 300)) throw Error('response');
     const canPerformActions = !!(account ? session.performAccountAction : session.performAdminAction);
     const actionDraftKeys = checkedActionDraftKeys(state, canPerformActions);
     const view = copyAdminData({ schema: state.schema, values, editableFields, actionDraftKeys,
       asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
+      live: live && { topic: live.topic, refreshSeconds: live.refreshSeconds },
       canBrowseDirectories: !account && !!directoryProvider(slotId, session), canPerformActions });
     adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new Map() });
     return view;
@@ -2175,6 +2183,8 @@ export function createLibraryHub(
           const protocol = address.protocol === 'https:' ? 'wss:' : address.protocol === 'http:' ? 'ws:' : undefined;
           if (socket.protocol === protocol && socket.host === address.host && !socket.username && !socket.password && !socket.hash) {
             slots.push({ ...session.realtime, slotId: slot.slotId,
+              adminFeeds: slot.capabilities.includes('declarativeAdmin') ? session.realtime.adminFeeds : undefined,
+              adminTopics: undefined,
               deviceMessageTypes: slot.capabilities.includes('devicePlayback') ? session.realtime.deviceMessageTypes : undefined,
               syncMessageTypes: slot.capabilities.includes('syncPlay') ? session.realtime.syncMessageTypes : undefined });
           }

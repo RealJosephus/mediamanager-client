@@ -3,12 +3,45 @@ import type { RealtimeSlot } from './library.ts';
 export type LibraryRealtimeNotice =
   | { slotId: string; type: 'catalog' | 'user-state' | 'configuration-changed' | 'connected' }
   | { slotId: string; type: 'disconnected'; detaching?: boolean }
+  | { slotId: string; type: 'admin-update'; topic: string }
   | { slotId: string; type: 'group-frame'; message: unknown };
 
 type DeviceListener = (slotId: string, message: unknown) => void;
 
+type Feed = NonNullable<RealtimeSlot['adminFeeds']>[string];
+
+// Combine page interests across owners of the same authenticated socket.
+// The most recent slot supplies both the subscription vocabulary and grants.
+export function mergeRealtimeSlots(slots: readonly RealtimeSlot[]) {
+  const byId = new Map<string, RealtimeSlot>();
+  for (const slot of slots) {
+    const previous = byId.get(slot.slotId);
+    if (previous?.url === slot.url && previous.adminTopics?.length) {
+      const adminTopics = [...new Set([...previous.adminTopics, ...slot.adminTopics ?? []])];
+      byId.set(slot.slotId, { ...slot, adminTopics });
+    } else byId.set(slot.slotId, slot);
+  }
+  return byId;
+}
+
+function subscriptions(slot: RealtimeSlot) {
+  const admitted = new Map<string, Feed>();
+  const feeds = slot.adminFeeds;
+  if (!feeds || !Array.isArray(slot.adminTopics)) return admitted;
+  for (const key of slot.adminTopics) {
+    if (typeof key !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(key) || !Object.hasOwn(feeds, key)) continue;
+    const feed = feeds[key];
+    if (!feed || typeof feed.start !== 'string' || typeof feed.stop !== 'string' ||
+        typeof feed.event !== 'string' || !feed.event || feed.event.length > 128 ||
+        !feed.start || !feed.stop || feed.start.length > 4096 || feed.stop.length > 4096) continue;
+    admitted.set(key, feed);
+    if (admitted.size === 16) break;
+  }
+  return admitted;
+}
+
 function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
-  receive?: DeviceListener): Promise<number> {
+  onChange: (sync?: () => void) => void, receive?: DeviceListener): Promise<number> {
   return new Promise(resolve => {
     const slot = current();
     let socket: WebSocket;
@@ -16,6 +49,23 @@ function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (n
     let openedAt: number | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const stop = () => socket.close();
+    const subscribed = new Map<string, Feed>();
+    function sync() {
+      if (signal.aborted || socket.readyState !== WebSocket.OPEN) return;
+      const next = subscriptions(current());
+      try {
+        for (const [topic, feed] of subscribed) {
+          const following = next.get(topic);
+          if (following?.start === feed.start && following.stop === feed.stop && following.event === feed.event) continue;
+          socket.send(feed.stop);
+          subscribed.delete(topic);
+        }
+        for (const [topic, feed] of next) if (!subscribed.has(topic)) {
+          socket.send(feed.start);
+          subscribed.set(topic, feed);
+        }
+      } catch { stop(); }
+    }
     const timeout = setTimeout(stop, 12_000);
     signal.addEventListener('abort', stop, { once: true });
 
@@ -23,9 +73,12 @@ function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (n
       clearTimeout(timeout);
       if (signal.aborted) { stop(); return; }
       openedAt = performance.now();
+      onChange(sync);
+      sync();
       notify({ slotId: slot.slotId, type: 'connected' });
     });
     socket.addEventListener('close', () => {
+      onChange();
       clearTimeout(timeout);
       clearInterval(heartbeat);
       signal.removeEventListener('abort', stop);
@@ -40,6 +93,14 @@ function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (n
       try { message = JSON.parse(data); } catch { return; }
       const type = message?.[slot.messageTypeField];
       if (typeof type !== 'string') return;
+      let privateUpdate = false;
+      for (const [topic, feed] of subscribed) if (feed.event === type) {
+        // The frame may contain private activity, device or account details.
+        // A tab must fetch its own authorized representation.
+        privateUpdate = true;
+        notify({ slotId: slot.slotId, type: 'admin-update', topic });
+      }
+      if (privateUpdate) return;
       const keepAlive = slot.keepAlive;
       if (keepAlive && type === keepAlive.requestType) {
         const timeout = message?.[keepAlive.timeoutField];
@@ -80,7 +141,7 @@ interface SocketLocks {
 
 export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks, receive?: DeviceListener) {
   const connected = new Set<string>();
-  const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void> }>();
+  const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void>; sync?: () => void }>();
   const retiring = new Map<string, Promise<void>>();
 
   function remove(slotId: string) {
@@ -96,13 +157,16 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
   }
 
   function replace(slots: readonly RealtimeSlot[]) {
-    const byId = new Map(slots.map(slot => [slot.slotId, slot]));
+    const byId = mergeRealtimeSlots(slots);
     for (const [id, connection] of active) {
       const next = byId.get(id), previous = connection.slot;
       if (!next || next.url !== previous.url || next.keepAlive?.requestType !== previous.keepAlive?.requestType
         || next.keepAlive?.reply !== previous.keepAlive?.reply || next.keepAlive?.timeoutField !== previous.keepAlive?.timeoutField) {
         remove(id);
-      } else connection.slot = next;
+      } else {
+        connection.slot = next;
+        connection.sync?.();
+      }
     }
     for (const slot of byId.values()) {
       if (active.has(slot.slotId)) continue;
@@ -115,6 +179,9 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
             if (notice.type === 'connected') connected.add(slot.slotId);
             if (notice.type === 'disconnected') connected.delete(slot.slotId);
             notify(notice);
+          }, sync => {
+            const current = active.get(slot.slotId);
+            if (current?.abort === abort) current.sync = sync;
           }, receive);
           failures = uptime > 30_000 ? 0 : Math.min(failures + 1, 5);
           await retryDelay(Math.min(30_000, 500 * 2 ** failures), signal);

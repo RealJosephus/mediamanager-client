@@ -1,6 +1,6 @@
 import { claimGroup, socketLocks } from './realtime-locks';
 import {
-  createRealtimeSockets, realtimeChannelName, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest, type RealtimeSlot, type WorkerReply,
+  adminTopicRelay, createRealtimeSockets, realtimeChannelName, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest, type RealtimeSlot, type WorkerReply,
 } from './library-realtime-sockets';
 
 interface RealtimeTransport {
@@ -48,9 +48,11 @@ function openFallback(notify: Listener, native: boolean): RealtimeTransport | un
     relay.postMessage(notice);
   }, locks);
   const claims = new Set<string>();
+  const topics = adminTopicRelay(relay, sockets.replace);
   let previous = new Map<string, string>();
   relay.onmessage = ({ data }: MessageEvent<RealtimeRelay>) => {
-    if (data.type === 'retire') sockets.reconnect(data.slotId);
+    if (data.type === 'admin-topics' || data.type === 'admin-probe') topics.receive(data);
+    else if (data.type === 'retire') sockets.reconnect(data.slotId);
     else if (data.type === 'probe') {
       if (sockets.isConnected(data.slotId)) relay.postMessage({ type: 'connected', slotId: data.slotId });
     } else notify(data);
@@ -62,7 +64,7 @@ function openFallback(notify: Listener, native: boolean): RealtimeTransport | un
         relay.postMessage({ type: 'retire', slotId });
         sockets.reconnect(slotId);
       }
-      sockets.replace(slots);
+      topics.replace(slots);
       for (const { slotId } of slots) if (!previous.has(slotId)) relay.postMessage({ type: 'probe', slotId });
       previous = new Map(slots.map(slot => [slot.slotId, slot.url]));
     },
@@ -73,6 +75,7 @@ function openFallback(notify: Listener, native: boolean): RealtimeTransport | un
     close() {
       retired = true;
       relay.onmessage = null;
+      topics.replace([]);
       for (const slotId of claims) relay.postMessage({ type: 'retire', slotId });
       void sockets.close().finally(() => relay.close());
     },
@@ -95,6 +98,10 @@ export function openLibraryRealtime(listener: Listener, native = false) {
     if (closed || !notice || suspended && notice.type !== 'disconnected') return;
     const slot = slots.find(entry => entry.slotId === notice.slotId);
     if (!slot) return;
+    if (notice.type === 'admin-update') {
+      if (slot.adminTopics?.includes(notice.topic) && Object.hasOwn(slot.adminFeeds ?? {}, notice.topic)) listener(notice);
+      return;
+    }
     if (notice.type === 'group-frame') {
       if (!connected.has(slot.slotId) || !slot.syncMessageTypes?.length || !notice.message || typeof notice.message !== 'object') return;
       const type = (notice.message as Record<string, unknown>)[slot.messageTypeField];

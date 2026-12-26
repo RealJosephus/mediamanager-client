@@ -631,6 +631,7 @@ export function serverSchemaText(key: string, fallback: string, args?: Readonly<
     const description = task === 'TaskCleanLogs' ? translateServerContractTerm('taskDescription', args.description)
       : contractText(task + 'Description', args.description);
     return [contractText(category ?? '', args.category), translateServerContractTerm('taskState', args.state),
+      typeof args.progress === 'string' ? args.progress : '',
       description, translateServerContractTerm('taskState', args.result)].filter(Boolean).join('\n');
   }
   if (action === 'runTask' || action === 'stopTask') {

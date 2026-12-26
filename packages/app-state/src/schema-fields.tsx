@@ -65,6 +65,7 @@ export interface FieldControls {
 }
 
 interface FieldActions {
+  reviewing?(active: boolean): void;
   canEdit?(id: string): boolean;
   act?(id: string, attachment?: string): void;
   readImage?(id: string): Promise<string>;
@@ -375,6 +376,12 @@ function SchemaField(props: FieldProps) {
   const { field, label, choices, confirmation, description, value, set, disabled, controls, act } = props;
   const { Input, Choices, Switch, Notice, Dialog, Button } = controls;
   const [confirm, ask] = useState(false);
+  const reviewing = props.reviewing;
+  useEffect(() => {
+    if (!confirm || !reviewing) return;
+    reviewing(true);
+    return () => reviewing(false);
+  }, [confirm, reviewing]);
   switch (field.kind) {
     case 'text': case 'secret': case 'number':
       return <Input label={label} field={field} issue={props.issue} multiline={field.kind === 'text' && field.multiline} value={typeof value === 'number' || typeof value === 'string' ? String(value) : ''}

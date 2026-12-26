@@ -43,12 +43,18 @@ async function participant(t, address, username, password, manifest, connect) {
   } });
   const { slotId } = await hub.connectSlot({ pluginId: manifest.id, deviceId: randomUUID(), values: { address, username, password } });
   const room = new SyncPlayRoom(slotId, hub, async () => () => {});
-  const sockets = createRealtimeSockets(room.notice);
+  const notices = [];
+  const sockets = createRealtimeSockets(notice => {
+    if (notice.type === 'admin-update') notices.push(notice);
+    room.notice(notice);
+  });
   const slots = hub.realtimeSlots();
   sockets.replace(slots);
   t.after(async () => { await room.close(); await sockets.close(); await hub.signOut(); });
   await until('socket connected', () => room.snapshot().connected);
   return { room, hub, slotId, requests, lost, lose: (path, observed) => losses.set(path, observed),
+    notices,
+    watch: (...adminTopics) => sockets.replace(slots.map(slot => ({ ...slot, adminTopics }))),
     async report(event, data) {
       const headers = new Headers(commandHeaders);
       headers.set('Content-Type', 'application/json');
@@ -108,6 +114,25 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
     assert.ok(added.ok);
     const viewer = await added.json();
     assert.equal((await provision('/Users/' + viewer.Id + '/Policy', { ...viewer.Policy, SyncPlayAccess: 'JoinGroups' })).status, 204);
+    await t.test('visible administration views share one authenticated socket without forwarding session snapshots', async child => {
+      const owner = await participant(child, address, 'CoreFlowAdmin', 'isolated-core-flow-password', managerManifest, mediaManager);
+      const directory = await owner.hub.loadAdminView(owner.slotId, 'sessions');
+      const activity = await owner.hub.loadAdminView(owner.slotId, 'activity');
+      assert.equal(directory.live?.topic, 'sessions');
+      assert.equal(activity.live?.topic, 'activity');
+      owner.watch(directory.live.topic, activity.live.topic);
+      const guest = await participant(child, address, 'Group viewer', password, jellyfinManifest, jellyfin);
+      await until('fresh activity and session notifications', () => ['sessions', 'activity'].every(topic =>
+        owner.notices.some(event => event.topic === topic)));
+      for (const event of owner.notices) assert.deepEqual(event, { type: 'admin-update', slotId: owner.slotId, topic: event.topic });
+      assert.ok(guest.hub.realtimeSlots().every(slot => !slot.adminFeeds));
+      const view = await owner.hub.loadAdminView(owner.slotId, 'sessions');
+      assert.ok(view.schema.sections.some(section => section.title.includes('Group viewer')));
+      owner.watch();
+      const active = await owner.hub.loadAdminView(owner.slotId, 'tasks');
+      assert.equal(active.live?.topic, 'tasks');
+      assert.ok(active.pages.length);
+    });
     await t.test('two same-account devices send a version and transport commands through the server', async t => {
       const sender = await participant(t, address, 'Group viewer', password, managerManifest, mediaManager);
       const tv = await participant(t, address, 'Group viewer', password, jellyfinManifest, jellyfin);

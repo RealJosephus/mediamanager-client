@@ -2549,6 +2549,7 @@ test('task commands bind a single reviewed run without binding progress or discl
   const writes: string[] = [];
   let conflicting = false;
   const request = async (target: string, init?: RequestInit) => {
+    if (target === 'ScheduledTasks') return Response.json([task]);
     if (target === 'ScheduledTasks/' + id + '?includeExecutionRevision=true') return Response.json(task);
     assert.equal(target, 'ScheduledTasks/Running/' + id);
     assert.equal(new Headers(init?.headers).get('if-match'), task.ExecutionRevision);
@@ -2558,7 +2559,13 @@ test('task commands bind a single reviewed run without binding progress or discl
   };
   const session = adminOperations(request, address, { executionReview: executionReview(request) });
   const read = () => session.loadAdminState('task:' + id);
+  const list = await session.loadAdminState('tasks');
+  assert.deepEqual(list.live, { topic: 'tasks', refreshSeconds: 15 });
+  assert.ok(validateUiSchema(list.schema).valid);
+  assert.match(String(list.values['taskState:' + id]), /10%/);
   const first = await read();
+  assert.deepEqual(first.live, list.live);
+  assert.match(String(first.values.taskState), /10%/);
   assert.doesNotMatch(JSON.stringify(first), /ExecutionRevision|eeeeeeeeeeeeeeee/);
   const stop = (view = first) => session.performAdminAction('stopTask:' + id, {}, view.baselineSnapshot);
   await assert.rejects(session.performAdminAction('stopTask:' + id, { 'trigger:new:type': 'DailyTrigger' },

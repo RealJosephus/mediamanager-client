@@ -53,6 +53,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [selection, setSelection] = useState<{ id: string; key?: string }>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
   const [busy, setBusy] = useState(true);
+  const [foreground, setForeground] = useState(true);
+  const [reviewing, setReviewing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const invalidateLive = useCallback(() => setPending(true), []);
+  const lastLiveRead = useRef(0);
   const [cancellation, setCancellation] = useState<{ revision: string; actionId: string; requested: boolean }>();
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SourceAdminActionResult>();
@@ -106,6 +112,10 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     let active = true;
     ++lifetime.current;
     operation.current = false;
+    setPending(false);
+    setReviewing(false);
+    setRefreshing(false);
+    lastLiveRead.current = 0;
     setCancellation(undefined);
     directories.current.clear();
     setConflict(undefined);
@@ -275,6 +285,47 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     view && (view.editableFields?.includes(id) || actionInput(id)) && different(view.values[id], draft[id]));
   const activeInput = (field: UiSchemaSection['fields'][number]) => isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft);
   const dirty = !!conflict || (view?.schema.sections.some(section => modified(section).length > 0) ?? false);
+  const activeSection = view?.schema.sections.find(group => group.id === selectedSection) ?? view?.schema.sections[0];
+  // Never replace controls under an input, a confirmation or a draft. The
+  // next visible status section reconciles any missed changes in one read.
+  const statusSection = view?.live && !activeSection?.fields.some(field => isInputField(field) || field.attachment);
+  const live = !entry?.account && !dirty && !reviewing && !disclosure && statusSection ? view?.live : undefined;
+  const liveTopic = foreground ? live?.topic : undefined;
+  const refreshSeconds = live?.refreshSeconds;
+  useEffect(() => {
+    if (!liveTopic || !refreshSeconds) return;
+    const timer = setInterval(invalidateLive, refreshSeconds * 1000);
+    return () => clearInterval(timer);
+  }, [liveTopic, refreshSeconds, view?.revision, invalidateLive]);
+  useEffect(() => {
+    if (!liveTopic || !pending || busy || !view || operation.current) return;
+    const token = lifetime.current;
+    const timer = setTimeout(() => {
+      if (token !== lifetime.current || operation.current) return;
+      operation.current = true;
+      lastLiveRead.current = Date.now();
+      setPending(false);
+      setRefreshing(true);
+      setBusy(true);
+      void load().then(next => {
+        if (token !== lifetime.current) return;
+        apply(next);
+        setError(undefined);
+      }, reason => {
+        if (token !== lifetime.current) return;
+        const code = reason instanceof Error ? reason.message : 'request';
+        // The previous grants were retired when the read started. An
+        // unsuccessful refresh must never leave actionable stale controls.
+        setView(undefined);
+        setDraft({});
+        setResult(undefined);
+        setError(code);
+      }).finally(() => {
+        if (token === lifetime.current) { operation.current = false; setRefreshing(false); setBusy(false); }
+      });
+    }, Math.max(250, lastLiveRead.current + 3000 - Date.now()));
+    return () => clearTimeout(timer);
+  }, [liveTopic, pending, busy, view, currentPage, slotId, host, viewRevision]);
   function saveDocument(value: string) {
     if (!view?.document) return Promise.resolve(false);
     const field = view.document.valueField;
@@ -315,6 +366,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   function fieldActions(section: UiSchemaSection) {
     const actionInputs = view?.canPerformActions && section.fields.some(field => field.kind === 'danger-action');
     return {
+      reviewing: setReviewing,
       canEdit: (id: string) => !view?.asymmetricProtectedFields?.includes(id) && !!(view?.editableFields?.includes(id) || actionInputs),
       act: view?.canPerformActions ? (id: string, attachment?: string) => act(section, id, attachment) : undefined,
       readImage: view ? (id: string) => host.readAdminImage(slotId, view.revision, id) : undefined,
@@ -327,6 +379,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     };
   }
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend,
+    liveTopic, invalidateLive, setForeground, refreshing,
+    fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : view?.revision + ':' + activeSection?.id,
     setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages, currentPage,
     discard, modified, activeInput, actionInput, retryLoad, conflict, selectedSection, selectSection,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },

@@ -5,7 +5,7 @@ import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
-import { adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
+import { adminFeeds, adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
@@ -285,6 +285,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     url: socketUrl.href,
     messageTypeField: 'MessageType',
     deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
+    ...(login.User.Policy?.IsAdministrator === true ? { adminFeeds } : {}),
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
     invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
       UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',

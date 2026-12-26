@@ -64,6 +64,27 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * }} AdminExtension
  */
 
+/** @param {string} event @param {number} interval */
+function feed(event, interval) {
+  return { event, start: JSON.stringify({ MessageType: event + 'Start', Data: '0,' + interval }),
+    stop: JSON.stringify({ MessageType: event + 'Stop' }) };
+}
+
+// Keep native websocket vocabulary in the adapters. Each event prompts a
+// fresh authorized read so snapshots and edit grants stay private to the source.
+export const adminFeeds = {
+  sessions: feed('Sessions', 3000),
+  tasks: feed('ScheduledTasksInfo', 3000),
+  activity: feed('ActivityLogEntry', 3000),
+};
+
+/** @param {string} page */
+function livePage(page) {
+  const topic = page.startsWith('task:') ? 'tasks' : page;
+  if (!Object.hasOwn(adminFeeds, topic)) return;
+  return { topic, refreshSeconds: topic === 'activity' ? 30 : 15 };
+}
+
 /** @type {AdminField[]} */
 const serverFields = [
   { id: 'ServerName', kind: 'text', label: 'Server name', labelKey: 'server:name', required: true },
@@ -323,6 +344,23 @@ function taskLabel(key) {
   return terms ? { labelKey: 'server:' + terms[0] } : key ? {} : { labelKey: 'server:task' };
 }
 
+/** @param {string} id @param {{Key?: string, Name: string, State?: string, Category?: string, Description?: string,
+ * CurrentProgressPercentage?: number, LastExecutionResult?: {Status?: string}}} record
+ * @param {Record<string, unknown>} values @param {Translate} tr @returns {AdminField} */
+function taskStatus(id, record, values, tr) {
+  const terms = record.Key && taskVocabulary.get(record.Key);
+  const percentage = record.CurrentProgressPercentage;
+  const progress = (record.State === 'Running' || record.State === 'Cancelling') && typeof percentage === 'number' &&
+    Number.isFinite(percentage) && percentage >= 0 && percentage <= 100
+    ? tr.number(percentage / 100, { style: 'percent', maximumFractionDigits: 1 }) : '';
+  const status = { category: String(record.Category ?? ''), state: String(record.State ?? ''), progress,
+    description: String(record.Description ?? ''), result: String(record.LastExecutionResult?.Status ?? '') };
+  values[id] = Object.values(status).filter(Boolean).join('\n');
+  return { id, label: record.Name, kind: 'status-card', ...taskLabel(record.Key),
+    statusKey: 'server:taskStatus' + (terms ? '.' + terms[0] + '.' + terms[1] : record.Key ? '.custom' : ''),
+    textParameters: status };
+}
+
 /** @param {AdminRequest} request @param {string} root
  * @param {{ extension?: AdminExtension, accountEditor?: AccountEditor, copyAccounts?: boolean | (() => Promise<boolean>), reviewConfiguration?: ReviewConfiguration,
  *   accountTemplate?: import('./account-copy.mjs').AccountTemplate, splashscreen?: boolean | { exposesLocation(version: unknown): boolean },
@@ -493,15 +531,22 @@ export function adminOperations(request, root, options = {}) {
     if (page === 'sessions') return clients.sessionPage();
     if (page === 'tasks') {
       const title = 'Scheduled tasks';
+      /** @type {Record<string, unknown>} */
+      const values = {};
       const items = await get('ScheduledTasks');
       if (!Array.isArray(items)) throw new Error('response');
       const pages = items.map(entry => {
         if (typeof entry?.Name !== 'string' || typeof entry.Id !== 'string' || !adminGuid.test(entry.Id)) throw new Error('response');
         return { value: 'task:' + entry.Id, label: entry.Name, ...taskLabel(entry.Key) };
       });
-      return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields: pages.length ? [] : [
-        { id: 'empty', kind: 'status-card', label: title, labelKey: 'server:' + page, statusKey: 'server:noEntries' },
-      ] }] }, pages, values: pages.length ? {} : { empty: 'No entries available.' }, baselineSnapshot: { page } };
+      const active = items.filter(row => row.State === 'Running' || row.State === 'Cancelling');
+      const fields = active.map(row => taskStatus('taskState:' + row.Id, row, values, tr));
+      if (!pages.length) {
+        fields.push({ id: 'empty', kind: 'status-card', label: title, labelKey: 'server:' + page, statusKey: 'server:noEntries' });
+        values.empty = 'No entries available.';
+      }
+      return { schema: { version: 1, sections: [{ id: page, title, titleKey: 'server:' + page, fields }] },
+        pages, values, baselineSnapshot: { page } };
     }
     if (page.startsWith('plugin:') || page.startsWith('html:')) {
       const [type, id, name] = page.split(':');
@@ -666,12 +711,7 @@ export function adminOperations(request, root, options = {}) {
       const section = { id: 'schedule', title: 'Schedule', titleKey: 'server:schedule', fields: taskFields };
       const terms = taskVocabulary.get(record.Key);
       const taskType = terms?.[0] ?? (record.Key ? 'custom' : '');
-      const status = { category: String(record.Category ?? ''), state: String(record.State ?? ''),
-        description: String(record.Description ?? ''), result: String(record.LastExecutionResult?.Status ?? '') };
-      taskFields.push({ id: 'taskState', label: record.Name, kind: 'status-card', ...taskLabel(record.Key),
-        statusKey: 'server:taskStatus' + (terms ? '.' + terms[0] + '.' + terms[1] : taskType ? '.custom' : ''),
-        textParameters: status });
-      values.taskState = Object.values(status).filter(Boolean).join('\n');
+      taskFields.push(taskStatus('taskState', record, values, tr));
       if (record.State === 'Running' || record.State === 'Idle') {
         const start = record.State === 'Idle';
         taskFields.push({ id: (start ? 'startTask:' : 'stopTask:') + page.slice(5),
@@ -720,7 +760,11 @@ export function adminOperations(request, root, options = {}) {
       locale = uiLocale;
       translate = localize(labels, locale);
     }
-    if (page !== undefined) return publish(await loadPage(page, presentation));
+    if (page !== undefined) {
+      const state = await loadPage(page, presentation);
+      const live = livePage(page);
+      return publish(live ? { ...state, live } : state);
+    }
     copy?.reset();
     // Older servers do not expose the backup API. Never suppress account or transport errors.
     const [configuration, extra, backups] = await Promise.all([get('System/Configuration'), extension?.load(tr), backup.load()]);

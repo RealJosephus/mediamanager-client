@@ -835,6 +835,8 @@ export type SyncEvent =
 
 export interface SourceAdminState {
   schema: UiSchemaDocument;
+  /** While this status page is visible, re-read it on matching invalidations or after the indicated silence. */
+  readonly live?: { readonly topic: string; readonly refreshSeconds: number };
   /** A sandbox-html-link value names a requiresHtml page in this view. Only the provider can supply its document. */
   pages?: readonly (UiSchemaOption & { requiresHtml?: boolean })[];
   document?: {
@@ -984,6 +986,8 @@ export interface SourceRealtimeConnection {
   readonly url: string;
   readonly messageTypeField: string;
   readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed'>>;
+  /** Named subscriptions for administration views. Only invalidations leave the socket owner. */
+  readonly adminFeeds?: Readonly<Record<string, { readonly start: string; readonly stop: string; readonly event: string }>>;
   /** Forward just these message types to the originating session's group event decoder. */
   readonly syncMessageTypes?: readonly string[];
   /** Decoded only by the originating source while a receiver is active. */

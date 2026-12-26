@@ -32,6 +32,18 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
     cancelAdminAction: (id: string, revision: string, action: string) => source.call('cancelAdminAction', id, revision, action),
   }), [source]);
   const admin = useLibraryAdmin(host, slot.slotId, undefined, revision, entry, close);
+  useEffect(() => {
+    const changed = () => {
+      admin.setForeground(!window.document.hidden);
+      if (!window.document.hidden) admin.invalidateLive();
+    };
+    admin.setForeground(!window.document.hidden);
+    window.document.addEventListener('visibilitychange', changed);
+    return () => window.document.removeEventListener('visibilitychange', changed);
+  }, [admin.setForeground, admin.invalidateLive]);
+  useEffect(() => {
+    if (admin.liveTopic) return source.watchAdmin(slot.slotId, admin.liveTopic, admin.invalidateLive);
+  }, [source, slot.slotId, admin.liveTopic, admin.invalidateLive]);
   const t = useMessages();
   useWindowAppearance('canvas');
   const { selectedSection, selectSection: setSelectedSection } = admin;
@@ -86,7 +98,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
     {admin.disclosure && <Modal title={adminActionMessage(admin.disclosure)} onCancel={admin.dismiss} navigation={{ icon: 'close' }}>
       <code className="admin-disclosure" dir="ltr">{admin.disclosure.secret}</code>
     </Modal>}
-    {admin.busy && <p role="status">{t('admin:loading')}</p>}
+    {admin.busy && !admin.refreshing && <p role="status">{t('admin:loading')}</p>}
     <div className="admin-columns">
       <nav aria-label={t(entry?.account ? 'home:myAccount' : 'admin:pages')} className="admin-tree">
         {admin.trail.length > 0 && <button className="secondary" type="button" disabled={admin.busy} onClick={exit.back}>
@@ -113,7 +125,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
             resource={(reference, kind) => source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind)} />
           : <div className="admin-fields">
             <h2>{schemaText(schema, section.titleKey, section.title, locale)}</h2>
-            <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema}
+            <PluginFields key={admin.fieldKey} schema={schema}
             sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.currentPage, section.id])}
               values={admin.draft} change={admin.setValue} busy={disabled} {...admin.fieldActions(section)} />
           </div>)}

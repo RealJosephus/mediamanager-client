@@ -7,7 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
 import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 'react-native';
 import { Modal } from './LocalizedModal';
@@ -26,16 +26,26 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
   const appearance = usePreference(hub, 'admin_theme', systemTheme === 'light' ? 'light' : 'dark');
   const light = appearance.value === 'light';
   const [revision, setRevision] = useState(0);
-  useEffect(() => {
-    const sockets = createRealtimeSockets(notice => {
-      if (notice.type === 'configuration-changed' && notice.slotId === slot.slotId) setRevision(current => current + 1);
-    });
-    const resume = () => sockets.replace(hub.realtimeSlots().filter(item => item.slotId === slot.slotId));
-    const subscription = AppState.addEventListener('change', state => state === 'active' ? resume() : sockets.replace([]));
-    resume();
-    return () => { subscription.remove(); sockets.replace([]); };
-  }, [hub, slot.slotId]);
   const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry, close);
+  const sockets = useMemo(() => createRealtimeSockets(notice => {
+    if (notice.slotId !== slot.slotId) return;
+    if (notice.type === 'configuration-changed') setRevision(current => current + 1);
+    if (notice.type === 'admin-update' || notice.type === 'connected') admin.invalidateLive();
+  }), [hub, slot.slotId, admin.invalidateLive]);
+  useEffect(() => () => sockets.replace([]), [sockets]);
+  useEffect(() => {
+    const active = (visible: boolean) => {
+      admin.setForeground(visible);
+      sockets.replace(visible ? hub.realtimeSlots().filter(item => item.slotId === slot.slotId)
+        .map(item => ({ ...item, adminTopics: admin.liveTopic ? [admin.liveTopic] : [] })) : []);
+    };
+    const subscription = AppState.addEventListener('change', state => {
+      active(state === 'active');
+      if (state === 'active') admin.invalidateLive();
+    });
+    active(AppState.currentState === 'active');
+    return () => subscription.remove();
+  }, [hub, sockets, slot.slotId, admin.liveTopic, admin.setForeground, admin.invalidateLive]);
   useEffect(() => {
     if (AppState.currentState === 'background') admin.suspend();
     else if (AppState.currentState !== 'active') admin.dismiss();
@@ -72,7 +82,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
     </TVFocusGuideView>
     <Text className="text-admin-secondary text-xl">{slot.serverName}</Text>
     {appearance.failed && <Text accessibilityRole="alert" className="text-admin-ink">{t('common:preferenceError')}</Text>}
-    {(admin.error || admin.result || admin.busy) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
+    {(admin.error || admin.result || (admin.busy && !admin.refreshing)) && <Text accessibilityLiveRegion="polite" className="text-admin-ink text-lg">
       {admin.error ? t(adminErrorKey(admin.error)) : admin.result ? adminActionMessage(admin.result) : t('admin:loading')}
     </Text>}
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={actionListContent}>
@@ -83,7 +93,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
       <View className="flex-row flex-wrap gap-2">{schema && schema.sections.length > 1 && schema.sections.map(group => <Action light={light} key={group.id}
         label={schemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
         disabled={admin.busy} press={() => selectSection(group.id)} />)}</View>
-      {schema && <PluginFields key={admin.view!.revision + ':' + section.id} schema={schema} sectionId={section.id}
+      {schema && <PluginFields key={admin.fieldKey} schema={schema} sectionId={section.id}
         scope={JSON.stringify([slot.slotId, admin.currentPage, section.id])} locale={locale} light={light}
         values={admin.draft} change={admin.setValue} busy={admin.busy || !!admin.conflict} {...admin.fieldActions(section)} />}
       </>}

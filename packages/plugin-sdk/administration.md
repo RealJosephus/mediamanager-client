@@ -35,6 +35,12 @@ const state: SourceAdminState = {
 
 Use the requested interface locale for labels and confirmations. `formats.formatLocale` and `formats.hourCycle` control localized numbers and times. Keep protocol values in their original representation for comparisons. Insert server names and user data after translation. Use stable, unique field IDs across sections.
 
+## Live status pages
+
+Return `live: { topic, refreshSeconds }` on an administration page to request a fresh read while the page is visible. Use a short topic identifier and an interval from 5 to 300 seconds. The host suspends updates during edits, confirmations and actions. Omit this option on forms that should only refresh manually.
+
+An authenticated source may also declare `realtime.adminFeeds[topic]` with a `start` frame, a `stop` frame and the `event` message type. The host shares the subscription across visible views, restores it after reconnecting and stops it when the last view leaves. Updates invalidate a page. Each view reads the latest state under its own credentials. Event bodies are never exposed to the page or broadcast to other windows. Timed reads also work without a socket.
+
 ## Edit settings and perform actions
 
 For a list of HTTP or HTTPS origins, declare a `text` field with `multiline: true` and `format: 'http-origins'`. The host validates every line. Use the SDK's `httpOrigins(text)` to check the draft again when saving. It returns distinct normalized origins in input order, an empty array for a blank list or `undefined` for invalid input. Paths, credentials, query strings and fragments are rejected.

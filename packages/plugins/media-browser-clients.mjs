@@ -51,6 +51,8 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
   let identities = new Map();
   /** @type {Map<string, string>} */
   let deviceKeys = new Map();
+  /** @type {Map<string, string>} */
+  let sessionKeys = new Map();
   /** @type {Map<string, { id: string, reported: string }>} */
   let devicePages = new Map();
   let serial = 0;
@@ -177,6 +179,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
 
   async function sessionPage() {
     const { rows, permitted } = await sessions();
+    const visible = new Map();
     /** @type {Record<string, string>} */
     const actionDraftKeys = {};
     const next = new Map();
@@ -205,7 +208,10 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
           tr(target.paused ? 'Resume playback on {name}?' : 'Pause playback on {name}?', { name: title })),
           action('stop:' + i, tr('Stop'), tr('Stop playback on {name}?', { name: title })));
       }
-      sections.push({ id: 'client:' + i, title, fields });
+      const sessionKey = JSON.stringify([row.Id, row.UserId, row.DeviceId]);
+      const sectionId = (!visible.has(sessionKey) ? sessionKeys.get(sessionKey) : undefined) ?? 'client:' + ++serial;
+      visible.set(sessionKey, sectionId);
+      sections.push({ id: sectionId, title, fields });
       if (!permitted.has(row.Id)) continue;
       // Session directories reorder after every activity. Never restore drafts
       // by the numeric row or reuse a seek destination for another edition.
@@ -265,6 +271,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         ] });
       }
     }
+    sessionKeys = visible;
     identities = next;
     return { ...state('sessions', tr('Sessions'), sections, values, rows.map(row => ({ identity: sessionIdentity(row),
       permitted: permitted.has(row.Id), controls: sessionControls(row) }))), actionDraftKeys };

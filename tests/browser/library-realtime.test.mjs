@@ -21,6 +21,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32);
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
     const upgrades = [], reads = [], heartbeats = [];
+    let taskProgress = 12.5, activity = 'First device connected';
     const server = await createPlayerServer();
     const app = server.listeners('request')[0];
     server.off('request', app);
@@ -34,9 +35,23 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         request.resume();
         deviceId = /DeviceId="([^"]+)"/.exec(authorization)?.[1];
         signIns++;
-        return json(200, { User: { Id: userId, Name: 'Viewer' }, AccessToken: token, ServerId: 'realtime-fixture' });
+        return json(200, { User: { Id: userId, Name: 'Viewer', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'realtime-fixture' });
       }
       if (!authorization.includes('Token="' + token + '"')) return json(401, {});
+      if (pathname === '/media/System/Configuration') return json(200, { ServerName: 'Household' });
+      if (pathname === '/media/Storage/Status') return json(200, { instances: [], delivery: {
+        revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] },
+      } });
+      if (pathname === '/media/Backup') {
+        response.setHeader('ETag', '"archives"');
+        return json(200, []);
+      }
+      if (pathname === '/media/System/ActivityLog/Entries') return json(200, {
+        TotalRecordCount: 1, Items: [{ Name: activity, Type: 'SessionStarted' }],
+      });
+      if (pathname === '/media/ScheduledTasks') return json(200, [{
+        Id: '7'.repeat(32), Name: 'Scan transfer', Key: 'LocalScan', State: 'Running', CurrentProgressPercentage: taskProgress,
+      }]);
       if (pathname === '/media/Users/' + userId + '/Items') {
         const search = searchParams.get('SearchTerm');
         reads.push(search);
@@ -122,6 +137,31 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       await page.getByText(title, { exact: true }).waitFor();
     }
     assert.equal(upgrades.length, 2, 'One socket reconnected so both views reread their current window');
+    // The foreground editor is deliberately not the tab that owns the socket.
+    // No API key, account details or activity payload is required on the relay.
+    const monitor = await open(mode !== 'shared');
+    await librarySettings(monitor).click();
+    await monitor.getByRole('button', { name: 'Server administration', exact: true }).click();
+    const menu = monitor.getByRole('navigation', { name: 'Administration pages' });
+    await menu.getByRole('button', { name: 'Activity', exact: true }).click();
+    await monitor.getByText(activity, { exact: true }).waitFor();
+    await until(() => heartbeats.includes('ActivityLogEntryStart'), 'Activity did not subscribe on the shared socket');
+    activity = 'Second device connected';
+    upgrades[1].send(JSON.stringify({ MessageType: 'ActivityLogEntry', Data: [{ Name: 'Never use unchecked socket data' }] }));
+    await monitor.getByText(activity, { exact: true }).waitFor({ timeout: 8000 });
+    assert.equal(await monitor.getByText('Never use unchecked socket data').count(), 0);
+    await menu.locator('button').first().click();
+    await menu.getByRole('button', { name: 'Scheduled tasks', exact: true }).click();
+    await monitor.getByText(/12\.5%/).first().waitFor();
+    await until(() => heartbeats.includes('ActivityLogEntryStop') && heartbeats.includes('ScheduledTasksInfoStart'),
+      'Changing pages did not update subscriptions');
+    taskProgress = 75;
+    upgrades[1].send(JSON.stringify({ MessageType: 'ScheduledTasksInfo', Data: [] }));
+    await monitor.getByText(/75%/).first().waitFor({ timeout: 8000 });
+    assert.equal(upgrades.length, 2);
+    await monitor.getByRole('button', { name: 'Back to library', exact: true }).click();
+    await until(() => heartbeats.includes('ScheduledTasksInfoStop'), 'Leaving administration kept the task subscription');
+    await monitor.close();
     await first.close();
     await second.bringToFront();
     await until(() => upgrades.length === (mode === 'shared' ? 2 : 3) && sockets.clients.size === 1, 'The second tab lost its connection');

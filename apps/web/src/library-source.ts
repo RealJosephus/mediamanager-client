@@ -114,9 +114,15 @@ export function openLibrarySource(host?: LibraryHost) {
   let onRealtime: ((notice: LibraryRealtimeNotice) => void) | undefined;
   let realtimeRevision = 0, closed = false, closing = false;
   const rooms = new Set<SyncPlayRoom>();
+  const livePages = new Set<{ slotId: string; topic: string; update(): void }>();
   const retiring = new Set<Promise<void>>();
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   const realtime = openLibraryRealtime(notice => {
+    if (notice.type === 'admin-update' || notice.type === 'connected') {
+      for (const page of livePages) if (page.slotId === notice.slotId &&
+          (notice.type === 'connected' || page.topic === notice.topic)) page.update();
+      if (notice.type === 'admin-update') return;
+    }
     for (const room of rooms) room.notice(notice);
     if (notice.type === 'group-frame') return;
     if (notice.type === 'connected') retryWatchQueue();
@@ -152,7 +158,8 @@ export function openLibrarySource(host?: LibraryHost) {
         const current = slots.find(slot => slot.slotId === room.slotId);
         if (current && !current.syncMessageTypes?.length) void room.disconnect(true);
       }
-      realtime.replace(slots);
+      realtime.replace(slots.map(slot => ({ ...slot, adminTopics: Array.from(livePages)
+        .filter(page => page.slotId === slot.slotId).map(page => page.topic) })));
     }).catch(() => undefined);
   }
   updateRealtime();
@@ -246,6 +253,15 @@ export function openLibrarySource(host?: LibraryHost) {
     },
     subscribe(listener: () => void) { if (changes) changes.onmessage = listener; },
     subscribeRealtime(listener: (notice: LibraryRealtimeNotice) => void) { onRealtime = listener; },
+    watchAdmin(slotId: string, topic: string, update: () => void) {
+      const page = { slotId, topic, update };
+      livePages.add(page);
+      updateRealtime();
+      return () => {
+        livePages.delete(page);
+        if (!closed && !closing) updateRealtime();
+      };
+    },
     close() {
       if (closing || closed) return;
       closing = true;
