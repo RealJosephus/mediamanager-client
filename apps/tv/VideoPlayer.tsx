@@ -2,7 +2,7 @@ import { rewindSubtitles, useRewindTrack } from '@mediamanager/app-state/rewind-
 import { canSeekMedia, PlayerOsd, TransportButtons, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
 import { osdScrims, skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
+import { applySoundCommand, maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryMovie } from '@mediamanager/app-state/library';
 import type { StreamClock, StreamPlayback } from './stream-playback';
@@ -80,7 +80,7 @@ export interface PlaybackState extends TransportState, StreamClock {
     width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
 export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
-  bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void): () => void;
+  bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void | Promise<void>): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
@@ -502,7 +502,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                   subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
               };
               if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
-              network.observe(observed, readTracks);
+              network.observe({ ...observed, levels: levelState.current?.revision === observed.trackRevision
+                ? levelState.current?.controller.saved() : undefined }, readTracks);
             }
           }
         }
@@ -659,11 +660,16 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
 
   useEffect(() => {
     if (!state || group || !network?.bindTransport) return;
-    return network.bindTransport(request => {
+    return network.bindTransport(async request => {
       if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
-      else if (request.type !== 'stop') setPaused(request.type === 'toggle' ? null : request.type === 'pause');
+      else if (request.type === 'toggle' || request.type === 'pause' || request.type === 'resume') setPaused(request.type === 'toggle' ? null : request.type === 'pause');
+      else if (request.type !== 'stop') {
+        const current = levelState.current;
+        if (!current || current.revision !== state.trackRevision) throw Error('unavailable');
+        await applySoundCommand(current.controller, request);
+      }
     });
-  }, [network, group, !!state, duration, setPaused, seekTo]);
+  }, [network, group, !!state, state?.trackRevision, duration, setPaused, seekTo]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.
   const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});

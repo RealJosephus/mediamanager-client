@@ -37,6 +37,15 @@ dialog.playback-devices {
   color: var(--mm-ink-secondary); font-size: 14px; line-height: 1.5; margin-block: 0 var(--mm-space-sm);
 }
 .playback-devices .receiver-playing bdi:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.playback-devices .receiver-sound {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px;
+  margin-block-start: var(--mm-space-sm); font-variant-numeric: tabular-nums;
+}
+.receiver-sound label { display: flex; align-items: center; gap: 2px; }
+.receiver-sound input {
+  appearance: textfield; width: 3.25rem; min-height: var(--tap-target); padding-inline: 3px; text-align: center;
+}
+.receiver-sound input::-webkit-inner-spin-button { appearance: none; }
 .playback-devices .detail-start button[aria-disabled=true] { opacity: .5; cursor: default; }
 .playback-devices button { min-height: var(--tap-target); white-space: normal; }
 @media (max-height: 399px) {

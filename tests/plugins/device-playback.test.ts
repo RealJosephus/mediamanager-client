@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { devicePlayback } from '../../packages/plugins/device-playback.mjs';
+import { devicePlayback, playbackOutput } from '../../packages/plugins/device-playback.mjs';
 import { connectSource as manager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { connectSource as emby } from '../../packages/plugins/source-emby/catalog.mjs';
@@ -41,7 +41,9 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     });
     const [device] = await session.listPlaybackDevices!();
     assert.equal((await session.listPlaybackDevices!()).length, 1);
-    assert.deepEqual(device?.playing, { itemId: movie, title: 'Film', paused: true, position: 1, duration: 90, canSeek: true });
+    assert.ok(device?.playing?.revision);
+    assert.deepEqual(device.playing, { itemId: movie, title: 'Film', paused: true, position: 1, duration: 90, canSeek: true,
+      revision: device.playing.revision });
     assert.equal(JSON.stringify(device).includes('private'), false);
     await session.setPlaybackReceiver!(true);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, true);
@@ -60,6 +62,31 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await session.setPlaybackReceiver!(false);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, false);
     assert.equal(calls.length, 4);
+    await session.setPlaybackReceiver!(true, { volume: true, mute: true });
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
+      ['SetVolume', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute']);
+    assert.ok(session.realtime?.deviceMessageTypes?.includes('GeneralCommand'));
+    const speaker = { ...target, SupportedCommands: ['SetVolume', 'Mute', 'Unmute'],
+      PlayState: { ...target.PlayState, MediaSourceId: version, IsMuted: false, VolumeLevel: 37 } };
+    devices = [speaker];
+    const playing = (await session.listPlaybackDevices!())[0]!.playing!;
+    const sound = playing.sound!;
+    assert.equal(sound.volume, 37);
+    assert.equal(sound.mute, 'mute');
+    assert.equal(sound.setVolume, true);
+    await session.sendDeviceCommand!('receiver', { type: 'volume', level: 71 }, playing.revision);
+    assert.ok(calls.at(-1)!.url.pathname.endsWith('/Sessions/receiver/Command'));
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!), { Name: 'SetVolume', Arguments: { Volume: '71' } });
+    await session.sendDeviceCommand!('receiver', { type: 'mute' }, playing.revision);
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!), { Name: 'Mute' });
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'unmute' }), /forbidden/);
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'volume-up' }), /forbidden/);
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'volume', level: -1 }), /invalid-setting/);
+    speaker.PlayState.MediaSourceId = movie;
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }, playing.revision), /configuration-changed/);
+    devices = [speaker, speaker];
+    assert.deepEqual(await session.listPlaybackDevices!(), []);
+    assert.equal(calls.length, 7);
   });
 }
 
@@ -77,4 +104,22 @@ test('device messages reject foreign identities, raw locations, invalid stream i
     Data: { ControllingUserId: user, Command: 'Seek', SeekPositionTicks: position } });
   assert.deepEqual(control(5000000), { type: 'seek', position: .5 });
   for (const invalid of [-1, NaN, 1e30, '1.0', undefined, {}]) assert.equal(control(invalid), undefined);
+});
+
+test('sound commands accept only the active user and bounded discrete gain values', () => {
+  const api = devicePlayback(async () => { throw Error('Unexpected request'); }, 'server', user, 'tv')!;
+  const decode = (Name: string, Volume?: unknown, ControllingUserId = user) => api.decodeDeviceCommand({
+    MessageType: 'GeneralCommand', Data: { ControllingUserId, Name, Arguments: { Volume } },
+  });
+  for (const [name, type] of [['Mute', 'mute'], ['Unmute', 'unmute'], ['ToggleMute', 'toggle-mute'],
+    ['VolumeUp', 'volume-up'], ['VolumeDown', 'volume-down']] as const) {
+    assert.deepEqual(decode(name), { type });
+    assert.equal(decode(name, undefined, 'another'), undefined);
+  }
+  for (const level of ['0', '50', 76, 100]) assert.deepEqual(decode('SetVolume', level), { type: 'volume', level: Number(level) });
+  for (const level of [0.5, '2e1', '03', '11 ', '-1', 101, undefined, null, false, {}, []]) assert.equal(decode('SetVolume', level), undefined);
+  assert.equal(decode('SetVolume', '20', 'other'), undefined);
+  assert.equal(decode('DisplayMessage'), undefined);
+  assert.deepEqual(playbackOutput({ volume: 74.6, muted: false }), { VolumeLevel: 75, IsMuted: false });
+  assert.equal(JSON.stringify(playbackOutput({ volume: NaN })), '{}');
 });

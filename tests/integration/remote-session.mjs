@@ -1,28 +1,28 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 
 // An independently authenticated receiver. The controller must discover it via the
 // source's real grants and deliver each command over the server's own WebSocket.
-export async function verifyRemoteSession(t, { root, kind, username, password, itemId, sourceId, load, perform }) {
-  const deviceId = randomUUID(), device = 'Listening room ' + deviceId.slice(0, 8);
-  const client = 'MediaBrowser Client="Receiver", Device="' + device + '", DeviceId="' + deviceId + '", Version="1"';
-  let token;
-  const post = async (path, body) => {
-    const headers = { [kind === 'emby' ? 'X-Emby-Authorization' : 'Authorization']: client + (token ? ', Token="' + token + '"' : '') };
-    if (kind === 'emby' && token) headers['X-Emby-Token'] = token;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(new URL(path, root), { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
-    assert.ok(response.ok, path + ' returned HTTP ' + response.status);
-    return response;
-  };
-  const login = await (await post('Users/AuthenticateByName', { Username: username, Pw: password })).json();
-  token = login.AccessToken;
-  assert.ok(token);
-  const endpoint = new URL(kind === 'emby' ? '../embywebsocket' : 'socket', root);
-  endpoint.protocol = 'ws:';
-  endpoint.search = new URLSearchParams({ api_key: token, deviceId }).toString();
-  const socket = new WebSocket(endpoint);
+export async function verifyRemoteSession(t, { root, kind, plugin, username, password, itemId, sourceId, load, perform }) {
+  const deviceId = randomUUID(), device = 'Receiver-' + deviceId.slice(0, 8);
+  let authenticated;
+  const receiver = await plugin.connectSource({ address: root.origin, username, password }, {
+    deviceId, appVersion: '1.0', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'receiver'),
+    fetch(input, init) {
+      const url = new URL(input);
+      assert.equal(url.origin, root.origin);
+      const headers = new Headers(init.headers);
+      // Give this test device a unique display name without changing the source's
+      // authentication scheme, endpoint selection or server compatibility logic.
+      const key = kind === 'emby' ? 'X-Emby-Authorization' : 'Authorization';
+      if (headers.has(key)) headers.set(key, headers.get(key).replace(/Device="[^"]*"/, 'Device="' + device + '"'));
+      if (url.pathname.endsWith('/Sessions/Capabilities/Full')) authenticated = headers;
+      return fetch(input, { ...init, headers });
+    },
+  });
+  const socket = new WebSocket(receiver.realtime.url);
   const commands = [];
   socket.addEventListener('message', event => {
     const message = JSON.parse(event.data);
@@ -30,18 +30,27 @@ export async function verifyRemoteSession(t, { root, kind, username, password, i
   });
   const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''),
     PositionTicks: 10000000, CanSeek: true, VolumeLevel: 63, IsMuted: false, IsPaused: true, PlayMethod: 'DirectPlay' };
-  let playing = false;
+  let playing = false, stream;
+  async function report(event) {
+    if (stream) return receiver.update(stream.id, event, 1, true, undefined, false, undefined,
+      { volume: playback.VolumeLevel, muted: playback.IsMuted });
+    // The SyncPlay database seed has a catalog entry without an on-disk video.
+    const path = 'Sessions/Playing' + ({ start: '', progress: '/Progress', stop: '/Stopped' })[event];
+    const response = await fetch(new URL(path, root), { method: 'POST', headers: authenticated,
+      body: JSON.stringify(playback), signal: AbortSignal.timeout(8000) });
+    assert.ok(response.ok, path + ' returned HTTP ' + response.status);
+  }
   try {
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('Receiver did not connect')), 8000);
       socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
       socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
     });
-    await post('Sessions/Capabilities/Full', { PlayableMediaTypes: ['Video'], SupportsMediaControl: true,
-      SupportedCommands: ['SetVolume', 'Mute', 'Unmute'], SupportsPersistentIdentifier: true });
-    await post('Sessions/Playing', playback);
+    await receiver.setPlaybackReceiver(true, { volume: true, mute: true });
+    if (kind !== 'mediamanager') stream = await receiver.prepare(itemId, 0, plugin.playbackTypes, false, { mediaSourceId: sourceId });
+    await report('start');
     playing = true;
-    await post('Sessions/Playing/Progress', playback);
+    await report('progress');
     async function send(action, input) {
       let state, index;
       const deadline = Date.now() + 5000;
@@ -76,11 +85,11 @@ export async function verifyRemoteSession(t, { root, kind, username, password, i
     assert.equal(String(volume.Data.Arguments.Volume), '36');
     assert.equal((await send('mute')).Data.Name, 'Mute');
     playback.IsMuted = true;
-    await post('Sessions/Playing/Progress', playback);
+    await report('progress');
     assert.equal((await send('mute')).Data.Name, 'Unmute');
   } finally {
     socket.close();
-    try { if (playing) await post('Sessions/Playing/Stopped', playback); }
-    finally { await post('Sessions/Logout'); }
+    try { if (playing) await report('stop'); }
+    finally { await receiver.signOut(); }
   }
 }

@@ -13,6 +13,7 @@ on:
       - 'tests/integration/first-run.mjs'
       - 'packages/plugins/access-labels.mjs'
       - 'tests/integration/server-admin.mjs'
+      - 'tests/integration/remote-session.mjs'
       - 'tests/integration/collections.mjs'
       - 'tests/integration/library-filters.mjs'
       - 'tests/integration/library-fonts.mjs'

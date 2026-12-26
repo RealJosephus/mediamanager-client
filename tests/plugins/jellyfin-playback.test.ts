@@ -96,8 +96,8 @@ test('Jellyfin direct stream uses the container endpoint, carries track selectio
   assert.deepEqual(Object.fromEntries(url.searchParams), {
     MediaSourceId: movie, DeviceId: 'player', PlaySessionId: session, ApiKey: token, AudioStreamIndex: '1',
   });
-  await client.update(stream.id, 'start', 11, false);
-  await client.update(stream.id, 'progress', 16, false);
+  await client.update(stream.id, 'start', 11, false, undefined, false, 300, { volume: 39, muted: false });
+  await client.update(stream.id, 'progress', 16, false, undefined, false, 300, { volume: 40, muted: true });
   await client.update(stream.id, 'stop', 21, true);
   await client.update(stream.id, 'stop', 23, true);
   assert.deepEqual(calls.slice(1).map(c => [c.method, c.url.pathname]), [
@@ -111,6 +111,7 @@ test('Jellyfin direct stream uses the container endpoint, carries track selectio
     assert.equal(body.AudioStreamIndex, 1);
   }
   assert.equal(calls[3]?.body.PositionTicks, 210000000);
+  assert.deepEqual(calls.slice(1, 4).map(({ body }) => [body.VolumeLevel, body.IsMuted]), [[39, false], [40, true], [40, true]]);
   assert.equal(calls[4]?.url.searchParams.get('playSessionId'), stream.id);
 });
 

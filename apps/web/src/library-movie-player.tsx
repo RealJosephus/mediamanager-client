@@ -756,17 +756,22 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       let previousAspect: number | undefined;
       setState(previous);
       active.lastClock = previous;
+      let output = player.levels?.saved();
       const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused,
-        trackSelection(player, stream), false, live ? undefined : previous.duration);
+        trackSelection(player, stream), false, live ? undefined : previous.duration, output);
       active.reported = true;
       let lastCheck = performance.now(), sending = false, changed = false;
       function progress(immediate: boolean) {
         if (signal.aborted) return;
         if (sending) { changed ||= immediate; return; }
-        if (!immediate && ((!live && previous.paused) || performance.now() - lastCheck < 10000)) return;
+        const next = player.levels?.saved();
+        const outputChanged = output?.muted !== next?.muted || output?.volume !== next?.volume;
+        if (!immediate && (!outputChanged ? (!live && previous.paused) || performance.now() - lastCheck < 10000
+          : performance.now() - lastCheck < 500)) return;
+        output = next;
         sending = true; changed = false; lastCheck = performance.now();
         void source.call('update', stream.id, 'progress', previous.time, previous.paused, trackSelection(player, stream),
-          false, live ? undefined : previous.duration)
+          false, live ? undefined : previous.duration, output)
           .catch(() => { if (!signal.aborted) setError('library:reportError'); })
           .finally(() => { sending = false; if (changed) progress(true); });
       }

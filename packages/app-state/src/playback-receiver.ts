@@ -1,4 +1,4 @@
-import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
+import type { SourceDeviceCommand, SourcePlaybackOutput, SourceReceiverControls } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 import { createRealtimeSockets } from './realtime-sockets.ts';
 
@@ -9,10 +9,10 @@ const transitions = new WeakMap<ReceiverSource, Map<string, Promise<void>>>();
 
 // Serialize capability announcements across reconnection, backgrounding and
 // rapid dismissal/re-entry. A late unregister must not silence a new receiver.
-function announce(source: ReceiverSource, slot: string, enabled: boolean) {
+function announce(source: ReceiverSource, slot: string, enabled: boolean, controls?: SourceReceiverControls) {
   let pending = transitions.get(source);
   if (!pending) transitions.set(source, pending = new Map());
-  const request = (pending.get(slot) ?? Promise.resolve()).then(() => source.setPlaybackReceiver(slot, enabled));
+  const request = (pending.get(slot) ?? Promise.resolve()).then(() => source.setPlaybackReceiver(slot, enabled, controls));
   const settled = request.catch(() => {});
   pending.set(slot, settled);
   void settled.then(() => { if (pending.get(slot) === settled) pending.delete(slot); });
@@ -22,7 +22,8 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean) {
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
   deliver: (command: SourceDeviceCommand, active: () => boolean) => Promise<void>) {
   let active = false, closed = false, ready = false, announced = false;
-  let generation = 0, queued = 0;
+  let generation = 0, publication = 0, queued = 0;
+  let controls = { volume: false, mute: false };
   let pending = Promise.resolve();
   let retire = Promise.resolve();
   function reset() {
@@ -31,24 +32,28 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     if (announced) retire = announce(source, slot, false).catch(() => {});
     announced = false;
   }
+  function publish() {
+    const session = generation, sequence = ++publication;
+    announced = true;
+    void announce(source, slot, true, controls).then(() => {
+      if (generation !== session || publication !== sequence) return;
+      ready = true;
+      state('listening');
+    }, () => {
+      if (generation !== session || publication !== sequence) return;
+      reset();
+      state('registration-failed');
+      sockets.replace([]);
+    });
+  }
   const sockets = createRealtimeSockets(notice => {
     if (!active || notice.slotId !== slot || closed) return;
     if (notice.type === 'disconnected') {
       reset();
       state('disconnected');
     } else if (notice.type === 'connected') {
-      const session = ++generation;
-      announced = true;
-      void announce(source, slot, true).then(() => {
-        if (generation !== session) return;
-        ready = true;
-        state('listening');
-      }, () => {
-        if (generation !== session) return;
-        reset();
-        state('registration-failed');
-        sockets.replace([]);
-      });
+      generation++;
+      publish();
     }
   }, undefined, (id, message) => {
     if (!ready || slot !== id || queued >= 32) return;
@@ -59,6 +64,8 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       if (!current()) return;
       const command = await source.decodeDeviceCommand(id, message);
       if (command && current()) {
+        if (['volume', 'volume-up', 'volume-down'].includes(command.type) && !controls.volume) return;
+        if (['mute', 'unmute', 'toggle-mute'].includes(command.type) && !controls.mute) return;
         await deliver(command, current);
         if (current()) state('listening');
       }
@@ -81,6 +88,14 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   }
   return {
     enable,
+    output(output?: SourcePlaybackOutput) {
+      if (closed) return;
+      const volume = typeof output?.volume === 'number' && Number.isFinite(output.volume) && output.volume >= 0 && output.volume <= 100;
+      const mute = typeof output?.muted === 'boolean';
+      if (volume === controls.volume && mute === controls.mute) return;
+      controls = { volume, mute };
+      if (active && announced) publish();
+    },
     async close() {
       closed = true;
       reset();

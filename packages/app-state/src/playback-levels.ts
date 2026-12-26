@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { SourceSoundCommand } from '@mediamanager/plugin-sdk';
 import { maximumPlaybackRate } from '@mediamanager/host-core/player-osd';
 export { maximumPlaybackRate, rateSteps } from '@mediamanager/host-core/player-osd';
 
@@ -108,6 +109,23 @@ export function playbackLevels(initial: PlaybackLevels, maximum: number, write: 
   };
 }
 export type LevelController = ReturnType<typeof playbackLevels>;
+/** Use the same decoder write queue as the local controls. */
+export async function applySoundCommand(controller: LevelController, command: SourceSoundCommand) {
+  const { volume, muted } = controller.read();
+  if (command.type === 'volume' || command.type === 'volume-up' || command.type === 'volume-down') {
+    if (volume === undefined) throw Error('unavailable');
+    if (command.type === 'volume' && (!Number.isInteger(command.level) || command.level < 0 || command.level > 100)) throw Error('invalid-setting');
+    await controller.volume(command.type === 'volume' ? command.level : volume + (command.type === 'volume-up' ? 5 : -5));
+  } else {
+    if (muted === undefined) throw Error('unavailable');
+    if (command.type === 'mute') await controller.update({ muted: true });
+    else if (command.type === 'unmute') await controller.unmute();
+    else if (command.type === 'toggle-mute') await controller.toggleMute();
+    else throw Error('invalid-setting');
+  }
+  const failed = controller.read().failed;
+  if (failed === 'volume' || failed === 'muted') throw Error('unavailable');
+}
 const empty = playbackLevels({}, 0, () => {});
 export function usePlaybackLevels(controller: LevelController = empty) {
   return useSyncExternalStore(controller.subscribe, controller.read, controller.read);

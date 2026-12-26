@@ -889,14 +889,39 @@ export interface CrossSourceWatchState {
   favorite?: { eventId: string; updatedAt: number; value: boolean };
 }
 
+/** Observed player gain in percent and mute state. Omit unsupported channels. */
+export interface SourcePlaybackOutput {
+  volume?: number;
+  muted?: boolean;
+}
+
+export interface SourceReceiverControls {
+  volume: boolean;
+  mute: boolean;
+}
+
+export interface SourceDeviceSound extends SourcePlaybackOutput {
+  setVolume: boolean;
+  up: boolean;
+  down: boolean;
+  mute?: 'mute' | 'unmute' | 'toggle-mute';
+}
+
 export interface SourcePlaybackDevice {
   id: string;
   name: string;
   client: string;
-  playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean };
+  playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
+    /** A source-local revision, invalidated on a different playback or device. */
+    revision?: string; sound?: SourceDeviceSound };
 }
 
+export type SourceSoundCommand =
+  | { type: 'volume'; level: number }
+  | { type: 'volume-up' | 'volume-down' | 'mute' | 'unmute' | 'toggle-mute' };
+
 export type SourceDeviceCommand =
+  | SourceSoundCommand
   | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number }
   | { type: 'pause' | 'resume' | 'toggle' | 'stop' }
   | { type: 'seek'; position: number };
@@ -941,8 +966,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   profileLockEnabled?(): Promise<boolean>;
   setProfileLock?(enabled: boolean): Promise<void>;
   verifyProfilePin?(pin: string): Promise<'accepted' | 'rejected' | 'unconfigured' | 'unsupported'>;
-  sendDeviceCommand?(device: string, command: SourceDeviceCommand): Promise<void>;
-  setPlaybackReceiver?(enabled: boolean): Promise<void>;
+  sendDeviceCommand?(device: string, command: SourceDeviceCommand, revision?: string): Promise<void>;
+  setPlaybackReceiver?(enabled: boolean, controls?: SourceReceiverControls): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
   approveDeviceSignIn?(code: string): Promise<void>;
   /** Resolve one explicitly chosen URL under this connection. The result uses
@@ -1080,6 +1105,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
     ended?: boolean,
     /** Finite duration in seconds from the playing decoder, when known for an on-demand item. */
     duration?: number,
+    output?: SourcePlaybackOutput,
   ): Promise<void>;
   signOut(): Promise<void>;
   /** Release the local runtime while keeping the persisted login valid. */

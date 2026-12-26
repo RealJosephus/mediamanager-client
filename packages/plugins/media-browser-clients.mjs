@@ -1,6 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
-import { controllableSessions, playstatePath, seconds, seekPath } from './device-playback.mjs';
+import { controllableSessions, playstatePath, seconds, seekPath, soundControls, soundPayload } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -38,19 +38,10 @@ function sessionIdentity(row) {
 function sessionControls(row) {
   const state = row.PlayState;
   const duration = state?.CanSeek === true && row.NowPlayingItem?.Id ? seconds(row.NowPlayingItem.RunTimeTicks) : undefined;
-  /** @param {string} command */
-  const supports = command => Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes(command);
-  const volume = state?.VolumeLevel;
-  const muted = state?.IsMuted;
-  const mute = typeof muted === 'boolean' ? muted ? 'Unmute' : 'Mute' : undefined;
   return {
     duration: duration && duration > 0 ? duration : undefined,
-    setVolume: supports('SetVolume'),
-    volume: typeof volume === 'number' && Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : undefined,
-    up: supports('VolumeUp'), down: supports('VolumeDown'),
-    muted: typeof muted === 'boolean' ? muted : undefined,
-    mute: mute && supports(mute) ? mute : supports('ToggleMute') ? 'ToggleMute' : undefined,
-    notify: supports('DisplayMessage'),
+    ...soundControls(row),
+    notify: Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes('DisplayMessage'),
   };
 }
 
@@ -265,16 +256,16 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       let payload;
       if (command === 'mute' && before.mute && controls.mute) {
         if (before.mute !== controls.mute || before.muted !== controls.muted) throw Error('configuration-changed');
-        payload = { Name: controls.mute };
+        payload = soundPayload(controls, { type: controls.mute });
       } else if (command === 'setVolume' && before.setVolume && controls.setVolume) {
         const volume = inputs['volume:' + index];
         if (before.volume !== controls.volume) throw Error('configuration-changed');
-        if (typeof volume !== 'number' || !Number.isInteger(volume) || volume < 0 || volume > 100) throw Error('invalid-setting');
-        payload = { Name: 'SetVolume', Arguments: { Volume: String(volume) } };
+        if (typeof volume !== 'number') throw Error('invalid-setting');
+        payload = soundPayload(controls, { type: 'volume', level: volume });
       } else if (command === 'volumeUp' && !before.setVolume && !controls.setVolume && before.up && controls.up) {
-        payload = { Name: 'VolumeUp' };
+        payload = soundPayload(controls, { type: 'volume-up' });
       } else if (command === 'volumeDown' && !before.setVolume && !controls.setVolume && before.down && controls.down) {
-        payload = { Name: 'VolumeDown' };
+        payload = soundPayload(controls, { type: 'volume-down' });
       } else throw Error('forbidden');
       await request('Sessions/' + encodeURIComponent(row.Id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return { outcome: 'completed', message: tr('Playback command sent.') };

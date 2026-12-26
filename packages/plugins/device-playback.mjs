@@ -2,6 +2,9 @@
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackDevice} Device */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceSound} Sound */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceSoundCommand} SoundCommand */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackOutput} Output */
 /** @typedef {Record<string, any>} Row */
 
 /** @param {unknown} value @returns {value is string} */
@@ -37,6 +40,62 @@ export function seekPath(id, position, duration) {
   return 'Sessions/' + encodeURIComponent(id) + '/Playing/Seek?seekPositionTicks=' + ticks(position);
 }
 
+/** @param {Output | undefined} output */
+export function playbackOutput(output) {
+  const volume = output?.volume;
+  return {
+    VolumeLevel: typeof volume === 'number' && Number.isFinite(volume) && volume >= 0 && volume <= 100 ? Math.round(volume) : undefined,
+    IsMuted: typeof output?.muted === 'boolean' ? output.muted : undefined,
+  };
+}
+
+/** @param {{ SupportedCommands?: string[], PlayState?: { VolumeLevel?: number, IsMuted?: boolean } }} row @returns {Sound} */
+export function soundControls(row) {
+  /** @param {string} command */
+  const supports = command => Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes(command);
+  const volume = row.PlayState?.VolumeLevel;
+  const muted = row.PlayState?.IsMuted;
+  return {
+    setVolume: supports('SetVolume'), up: supports('VolumeUp'), down: supports('VolumeDown'),
+    volume: typeof volume === 'number' && Number.isInteger(volume) && volume >= 0 && volume <= 100 ? volume : undefined,
+    muted: typeof muted === 'boolean' ? muted : undefined,
+    mute: muted === true && supports('Unmute') ? 'unmute' : muted === false && supports('Mute') ? 'mute'
+      : supports('ToggleMute') ? 'toggle-mute' : undefined,
+  };
+}
+
+/** @param {Sound} controls @param {SoundCommand} command */
+export function soundPayload(controls, command) {
+  if (command.type === 'volume' && controls.setVolume) {
+    const level = command.level;
+    if (!Number.isInteger(level) || level < 0 || level > 100) throw Error('invalid-setting');
+    return { Name: 'SetVolume', Arguments: { Volume: String(level) } };
+  }
+  if (command.type === 'volume-up' && controls.up) return { Name: 'VolumeUp' };
+  if (command.type === 'volume-down' && controls.down) return { Name: 'VolumeDown' };
+  if (controls.mute && command.type === controls.mute) {
+    return { Name: controls.mute === 'mute' ? 'Mute' : controls.mute === 'unmute' ? 'Unmute' : 'ToggleMute' };
+  }
+  throw Error('forbidden');
+}
+
+/** @param {Row} data @returns {SoundCommand | undefined} */
+function decodeSound(data) {
+  switch (data.Name) {
+    case 'SetVolume': {
+      const value = data.Arguments?.Volume;
+      const level = typeof value === 'string' && /^(?:0|[1-9]\d?|100)$/.test(value) ? Number(value) : value;
+      if (typeof level === 'number' && Number.isInteger(level) && level >= 0 && level <= 100) return { type: 'volume', level };
+      return;
+    }
+    case 'VolumeUp': return { type: 'volume-up' };
+    case 'VolumeDown': return { type: 'volume-down' };
+    case 'Mute': return { type: 'mute' };
+    case 'Unmute': return { type: 'unmute' };
+    case 'ToggleMute': return { type: 'toggle-mute' };
+  }
+}
+
 /** @param {number} index @param {number} minimum */
 function validTrack(index, minimum) {
   return Number.isSafeInteger(index) && index >= minimum && index <= 2147483647;
@@ -67,38 +126,51 @@ export function playstatePath(id, command) {
  */
 export function devicePlayback(request, serverId, userId, deviceId) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
+  /** @type {Map<string, string>} */
+  let revisions = new Map();
+  let nextRevision = 0;
   /** @returns {Promise<Device[]>} */
   async function listPlaybackDevices() {
     const rows = await controllableSessions(request, userId);
-    const seen = new Set();
+    const seen = new Set(), duplicate = new Set(), next = new Map();
+    for (const { Id } of rows) {
+      if (seen.has(Id)) duplicate.add(Id);
+      seen.add(Id);
+    }
     /** @type {Device[]} */
     const devices = [];
     for (const session of rows) {
       if (!matches(session.UserId, userId) || session.ServerId && !matches(session.ServerId, serverId) ||
           typeof session.DeviceId !== 'string' || !session.DeviceId || session.DeviceId === deviceId ||
           !Array.isArray(session.PlayableMediaTypes) || !session.PlayableMediaTypes.includes('Video') ||
-          typeof session.DeviceName !== 'string' || !session.DeviceName.trim() || seen.has(session.Id)) continue;
-      seen.add(session.Id);
+          typeof session.DeviceName !== 'string' || !session.DeviceName.trim() || duplicate.has(session.Id)) continue;
       const item = session.NowPlayingItem, state = session.PlayState;
       const duration = seconds(item?.RunTimeTicks);
+      const controls = soundControls(session);
+      const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
+      const key = JSON.stringify([session.Id, session.DeviceId, item?.Id, state?.MediaSourceId, state?.PlaySessionId]);
+      const revision = revisions.get(key) ?? 'playing-' + ++nextRevision;
+      if (item && identifier(item.Id) && state) next.set(key, revision);
       devices.push({
         id: session.Id, name: session.DeviceName.trim().slice(0, 160),
         client: typeof session.Client === 'string' ? session.Client.slice(0, 100) : '',
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
-          canSeek: state.CanSeek === true && !!duration,
+          canSeek: state.CanSeek === true && !!duration, revision, ...sound,
         } : undefined,
       });
     }
+    revisions = next;
     return devices;
   }
 
-  /** @param {string} id @param {Command} command */
-  async function sendDeviceCommand(id, command) {
+  /** @param {string} id @param {Command} command @param {string} [revision] */
+  async function sendDeviceCommand(id, command, revision) {
     if (!identifier(id)) throw Error('device');
     const target = (await listPlaybackDevices()).find(device => device.id === id);
     if (!target) throw Error('device');
+    if (revision !== undefined && revision !== target.playing?.revision) throw Error('configuration-changed');
     let path = 'Sessions/' + encodeURIComponent(id) + '/Playing';
     if (command.type === 'play') {
       if (!identifier(command.itemId) || command.versionId !== undefined && !identifier(command.versionId)) throw Error('item');
@@ -116,16 +188,25 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
       path = seekPath(id, command.position, target.playing.duration ?? 0);
+    } else if (command.type === 'volume' || command.type === 'volume-up' || command.type === 'volume-down'
+        || command.type === 'mute' || command.type === 'unmute' || command.type === 'toggle-mute') {
+      if (!target.playing?.sound) throw Error('forbidden');
+      const payload = soundPayload(target.playing.sound, command);
+      await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      return;
     } else {
       path = playstatePath(id, command.type);
     }
     await request(path, { method: 'POST' });
   }
 
-  /** @param {boolean} enabled */
-  async function setPlaybackReceiver(enabled) {
+  /** @param {boolean} enabled @param {import('../plugin-sdk/src/index.ts').SourceReceiverControls} [controls] */
+  async function setPlaybackReceiver(enabled, controls) {
+    const commands = [];
+    if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
+    if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     await request('Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
-      PlayableMediaTypes: enabled ? ['Video'] : [], SupportedCommands: [], SupportsMediaControl: enabled,
+      PlayableMediaTypes: enabled ? ['Video'] : [], SupportedCommands: commands, SupportsMediaControl: enabled,
       SupportsPersistentIdentifier: true,
     }) });
   }
@@ -136,6 +217,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     const { MessageType, Data: data, ServerId } = /** @type {Row} */ (message);
     if (!data || !matches(data.ControllingUserId, userId) ||
         ServerId && !matches(ServerId, serverId) || data.ServerId && !matches(data.ServerId, serverId)) return;
+    if (MessageType === 'GeneralCommand') return decodeSound(data);
     if (MessageType === 'Playstate') {
       switch (data.Command) {
         case 'Stop': return { type: 'stop' };

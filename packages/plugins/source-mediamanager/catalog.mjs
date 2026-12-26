@@ -12,7 +12,8 @@ import { accountEditor } from './account-admin.mjs';
 import { libraryEditor } from './library-admin.mjs';
 import { configurationEditor, metadataLockIds } from './configuration-admin.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
-import { devicePlayback } from '../device-playback.mjs';
+import { devicePlayback, playbackOutput } from '../device-playback.mjs';
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
@@ -303,7 +304,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   const realtime = {
     url: socketUrl.href,
     messageTypeField: 'MessageType',
-    deviceMessageTypes: ['Play', 'Playstate'],
+    deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
     invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
       UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
@@ -336,7 +337,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   }
   /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
   /** @typedef {'DirectPlay' | 'DirectStream' | 'Transcode'} PlayMethod */
-  /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: TrackSelection }} PlaybackSession */
+  /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, tracks?: TrackSelection }} PlaybackSession */
   /** @type {PlaybackSession | undefined} */
   let playback;
   /** @type {typeof playback} */
@@ -364,7 +365,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     await request('Sessions/Playing' + suffix, { method: 'POST', keepalive: event === 'stop', body: JSON.stringify({
       ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
       PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
-      CanSeek: !session.isLive, LiveStreamId: session.liveStreamId,
+      CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
       AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
     }) });
   }
@@ -918,8 +919,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         };
       });
     },
-    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {TrackSelection} [tracks] */
-    async update(id, event, position, paused, tracks) {
+    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {TrackSelection} [tracks]
+     * @param {boolean} [_ended] @param {number} [_duration] @param {PlaybackOutput} [output] */
+    async update(id, event, position, paused, tracks, _ended, _duration, output) {
       await serialized(async () => {
         const valid = reportablePosition(position);
         if (!valid && event !== 'stop' && (queuedMusic?.id === id || playback?.id === id)) throw Error('request');
@@ -934,6 +936,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         if (valid) playback.position = position;
         playback.paused = paused;
         if (tracks) playback.tracks = tracks;
+        if (output) playback.output = { volume: output.volume, muted: output.muted };
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;
         if (playback.started) await report(playback, event);
@@ -1131,8 +1134,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
       ? client.prepareTrack(selection.itemId, selection.audioProfiles, { qualityId: id, positionMs, trackDurationMs: selection.trackDurationMs, mediaSourceId: selection.options.mediaSourceId })
       : client.prepare(selection.itemId, positionMs / 1000, [...selection.supported], selection.useDecoder,
         { ...selection.options, qualityId: id }),
-    /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
-    update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
+    update: client.update.bind(client),
     signOut: () => client.signOut(),
   };
 }

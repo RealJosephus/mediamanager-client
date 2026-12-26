@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playbackLevels, rateSteps } from '../../packages/app-state/src/playback-levels.ts';
+import { applySoundCommand, playbackLevels, rateSteps } from '../../packages/app-state/src/playback-levels.ts';
+
+test('remote sound uses the current player gain and reports rejected or unavailable decoder writes', async () => {
+  const calls: [string, number][] = [];
+  const control = playbackLevels({ volume: 97, muted: false }, 2, (key, value) => { calls.push([key, value]); });
+  await applySoundCommand(control, { type: 'volume-up' });
+  await applySoundCommand(control, { type: 'volume-down' });
+  await applySoundCommand(control, { type: 'mute' });
+  await applySoundCommand(control, { type: 'mute' });
+  await applySoundCommand(control, { type: 'unmute' });
+  await applySoundCommand(control, { type: 'volume', level: 0 });
+  await applySoundCommand(control, { type: 'toggle-mute' });
+  await assert.rejects(applySoundCommand(control, { type: 'volume', level: 101 }), /invalid-setting/);
+  assert.deepEqual(calls, [['volume', 100], ['volume', 95], ['muted', 1], ['muted', 0], ['volume', 0], ['volume', 5]]);
+  const rejected = playbackLevels({ muted: false }, 2, () => { throw Error('closed'); });
+  await assert.rejects(applySoundCommand(rejected, { type: 'volume-up' }), /unavailable/);
+  await assert.rejects(applySoundCommand(rejected, { type: 'mute' }), /unavailable/);
+  assert.equal(rejected.read().muted, false);
+});
 
 test('volume drags, muting and a held speed restore through one asynchronous decoder', async () => {
   const calls: [string, number][] = [];

@@ -2062,12 +2062,12 @@ export function createLibraryHub(
         type: 'play', itemId: movie.id, versionId: movie.versionId, position, audio: tracks.audio, subtitle: tracks.subtitle,
       });
     },
-    controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, command: DeviceTransport) {
-      if (!['pause', 'resume', 'toggle', 'stop', 'seek'].includes(command.type)) throw Error('forbidden');
-      return deviceSession(target.slotId).sendDeviceCommand(target.id, command);
+    controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
+      if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute'].includes(command.type)) throw Error('forbidden');
+      return deviceSession(target.slotId).sendDeviceCommand(target.id, command, target.revision);
     },
-    setPlaybackReceiver(slotId: string, enabled: boolean) {
-      return deviceSession(slotId).setPlaybackReceiver(enabled);
+    setPlaybackReceiver(slotId: string, enabled: boolean, controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls) {
+      return deviceSession(slotId).setPlaybackReceiver(enabled, controls);
     },
     async decodeDeviceCommand(slotId: string, message: unknown) {
       const owner = deviceSession(slotId);
@@ -2642,6 +2642,7 @@ export function createLibraryHub(
       tracks?: { audio?: number; subtitle?: number },
       ended = false,
       duration?: number,
+      output?: import('@mediamanager/plugin-sdk').SourcePlaybackOutput,
     ): Promise<void> {
       const binding = playbackSessions.get(id);
       if (binding?.stopping) return binding.stopping;
@@ -2680,7 +2681,8 @@ export function createLibraryHub(
       })() : undefined;
       const report = (async () => {
         const complete = event === 'stop' && ended;
-        const completion: [ended?: boolean, duration?: number] = binding.duration
+        const completion: [ended?: boolean, duration?: number, output?: import('@mediamanager/plugin-sdk').SourcePlaybackOutput] = output
+          ? [complete, binding.duration, { volume: output.volume, muted: output.muted }] : binding.duration
           ? [complete, binding.duration] : complete ? [true] : [];
         await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);
         if (mutation && runtime.session.update) {

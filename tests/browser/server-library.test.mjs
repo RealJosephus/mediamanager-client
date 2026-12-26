@@ -1668,7 +1668,8 @@ test('switches between movie versions with independent resume positions and chap
   const saved = new Map([[primaryId, 0], [extendedId, 150000000]]);
   const livingRoom = { Id: 'receiver', DeviceId: 'tv', DeviceName: 'Living room', UserId: user, ServerId: 'film-server',
     SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000 },
-    PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000 } };
+    SupportedCommands: ['SetVolume', 'Mute', 'Unmute'],
+    PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000, VolumeLevel: 63, IsMuted: false } };
   let receivers = [], scan;
   const requests = [];
   let unavailableCut;
@@ -1748,6 +1749,12 @@ test('switches between movie versions with independent resume positions and chap
         return json(503, {});
       }
       json(200, receivers);
+    } else if (url.pathname === '/media/Sessions/receiver/Command') {
+      assert.equal(req.method, 'POST');
+      if (body.Name === 'SetVolume') livingRoom.PlayState.VolumeLevel = Number(body.Arguments.Volume);
+      else if (body.Name === 'Mute' || body.Name === 'Unmute') livingRoom.PlayState.IsMuted = body.Name === 'Mute';
+      else assert.fail('Unexpected receiver command');
+      res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
       assert.equal(req.method, 'POST');
       res.writeHead(204).end();
@@ -1828,6 +1835,24 @@ test('switches between movie versions with independent resume positions and chap
   receivers = [livingRoom];
   await refresh.press('Enter');
   await receiver.getByRole('region', { name: 'Upstairs' }).waitFor({ state: 'detached' });
+  const sound = receiver.getByRole('form', { name: 'Player volume' });
+  assert.ok(await sound.evaluate(node => node.scrollWidth <= node.clientWidth));
+  const gain = sound.getByRole('spinbutton', { name: 'Player volume' });
+  assert.equal(await gain.inputValue(), '63');
+  await gain.fill('101');
+  const applyGain = sound.getByRole('button', { name: 'Apply' });
+  assert.equal(await applyGain.getAttribute('aria-disabled'), 'true');
+  await gain.fill('29');
+  await applyGain.click();
+  await sound.getByRole('button', { name: 'Mute', exact: true }).click();
+  await sound.getByRole('button', { name: 'Unmute', exact: true }).click();
+  await sound.getByRole('button', { name: 'Mute', exact: true }).waitFor();
+  await sound.getByRole('button', { name: 'Increase Player volume' }).click();
+  await page.waitForFunction(() => document.querySelector('.receiver-sound input')?.value === '34');
+  assert.deepEqual(requests.filter(r => r.url.pathname === '/media/Sessions/receiver/Command').map(r => r.body), [
+    { Name: 'SetVolume', Arguments: { Volume: '29' } }, { Name: 'Mute' }, { Name: 'Unmute' },
+    { Name: 'SetVolume', Arguments: { Volume: '34' } },
+  ]);
   await page.setViewportSize(viewport);
   await receiver.getByRole('heading', { name: 'Living room' }).waitFor();
   const transport = receiver.locator('.inline-transport');

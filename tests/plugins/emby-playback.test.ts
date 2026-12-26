@@ -52,8 +52,8 @@ for (const [label, sources, path, sourceId, method] of [
     assert.equal(result.id, session);
     assert.equal(result.mediaSourceId, sourceId);
     assert.equal(result.playMethod, label === 'static MKV' || label === 'M4V uses MP4' ? 'DirectPlay' : method);
-    await client.update(result.id, 'start', 10, false);
-    await client.update(result.id, 'progress', 12, false);
+    await client.update(result.id, 'start', 10, false, undefined, false, 300, { volume: 46, muted: false });
+    await client.update(result.id, 'progress', 12, false, undefined, false, 300, { volume: 42, muted: true });
     await client.update(result.id, 'stop', 17, true);
     assert.equal(calls[0]?.url.searchParams.get('StartTimeTicks'), '100000000');
     assert.equal(calls[0]?.url.searchParams.has('MediaSourceId'), false);
@@ -66,6 +66,7 @@ for (const [label, sources, path, sourceId, method] of [
       assert.equal(body.AudioStreamIndex, 1);
     }
     assert.equal(calls[3]?.body.PositionTicks, 170000000);
+    assert.deepEqual(calls.slice(1, 4).map(({ body }) => [body.VolumeLevel, body.IsMuted]), [[46, false], [42, true], [42, true]]);
     if (method === 'DirectStream') assert.equal(calls.length, 4);
     else {
       assert.equal(calls[4]?.method, 'DELETE');

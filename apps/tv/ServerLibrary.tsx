@@ -66,7 +66,7 @@ type Catalog = {
 type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist };
 type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
-  transport?: (command: DeviceTransport) => void; deferred?: DeviceTransport[];
+  transport?: (command: DeviceTransport) => void | Promise<void>; deferred?: DeviceTransport[];
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; mediaSourceId?: string;
   audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
@@ -491,7 +491,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     session.running = previous.catch(() => undefined).then(async () => {
       const tracks = await readTracks?.().catch(() => undefined);
       await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused,
-        tracks, state.ended, session.stream.isLive ? undefined : state.duration);
+        tracks, state.ended, session.stream.isLive ? undefined : state.duration, state.levels);
     });
     void session.running.catch(() => { if (mounted.current) setError(t('library:reportError')); });
     return session.running;
@@ -608,7 +608,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, delays: resume.delays, levels: resume.levels, comments: libraryCommentMedia(hub, target),
         bindTransport: receiver ? receive => {
           session.transport = receive;
-          for (const command of session.deferred?.splice(0) ?? []) receive(command);
+          for (const command of session.deferred?.splice(0) ?? []) void Promise.resolve(receive(command))
+            .catch(() => { if (!session.stopped) showReceiver('command-failed'); });
           return () => { if (session.transport === receive) session.transport = undefined; };
         } : undefined,
         restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
@@ -686,7 +687,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           session.seen = state; session.readTracks = tracks;
           const now = Date.now();
           recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
-          if (!session.started || (state.paused !== previous?.paused || now - session.reportedAt >= (receiver ? 3000 : 10000))) {
+          if (receiver && playerRef.current === session) remote.current?.output(state.levels);
+          const outputChanged = state.levels?.volume !== previous?.levels?.volume || state.levels?.muted !== previous?.levels?.muted;
+          if (!session.started || outputChanged || state.paused !== previous?.paused || now - session.reportedAt >= (receiver ? 3000 : 10000)) {
             void report(hub, session, session.started ? 'progress' : 'start', state);
             session.started = true; session.reportedAt = now;
           }
@@ -706,7 +709,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (command.type !== 'play') {
       if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId) return;
       if (command.type === 'stop') { stopPlayback(); await previous.running; }
-      else if (previous.transport) previous.transport(command);
+      else if (previous.transport) await previous.transport(command);
       else if ((previous.deferred?.length ?? 0) < 16) (previous.deferred ??= []).push(command);
       return;
     }
@@ -745,6 +748,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       void subscription.close();
     };
   }, [hub, receiver]);
+
+  useEffect(() => {
+    if (receiver) remote.current?.output(player?.seen?.levels);
+  }, [player, receiver]);
 
   function leaveReceiver() {
     remote.current?.enable(false);

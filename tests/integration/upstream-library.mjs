@@ -342,7 +342,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     child.after(() => account.signOut());
     assert.equal(account.userId, opened.userId);
     await child.test('session controls reach an authenticated playback device through the server', t =>
-      verifyRemoteSession(t, { root, kind, username, password, itemId: indexed.Id, sourceId: indexed.MediaSources[0].Id,
+      verifyRemoteSession(t, { root, kind, plugin, username, password, itemId: indexed.Id, sourceId: indexed.MediaSources[0].Id,
         load: () => account.loadAdminState('sessions'),
         perform: (view, key, values) => account.performAdminAction(key, values, view.baselineSnapshot) }));
     await child.test('measure an authenticated transfer after restoring the session', async () => {

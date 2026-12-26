@@ -106,7 +106,7 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     try {
       if (typeof command === 'number') {
         await source.call('playOnDevice', target, { id: movie.id, versionId: movie.versionId, slotId: slot }, command, tracks);
-      } else await source.call('controlDevice', target, command);
+      } else await source.call('controlDevice', { ...target, revision: device.playing?.revision }, command);
       if (revision.current === generation) setNotice({ sent: device.name });
     } catch {
       if (revision.current === generation) setNotice('error');
@@ -138,7 +138,7 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
         {current && <>
           <p className="receiver-playing"><bdi>{current.title}</bdi><bdi dir="ltr">{formatPlaybackTime(current.position)}
             {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</bdi></p>
-          <ReceiverTransport key={current.itemId} current={current} pending={pending} send={command => void send(device, command)} />
+          <ReceiverTransport key={current.revision ?? current.itemId} current={current} pending={pending} send={command => void send(device, command)} />
         </>}
       </section>;
     })}
@@ -150,11 +150,47 @@ function ReceiverTransport({ current, pending, send }: {
 }) {
   const step = useRef<ReturnType<typeof skipTarget> | undefined>(undefined);
   const { position: time, duration = 0, paused, canSeek: seekable } = current;
-  return <InlineTransport state={{ time, duration, paused, ended: false, seekable }} pending={pending}
+  return <><InlineTransport state={{ time, duration, paused, ended: false, seekable }} pending={pending}
     toggle={() => send({ type: paused ? 'resume' : 'pause' })} skip={seconds => {
       const next = step.current = skipTarget(step.current, time, duration, seconds, performance.now());
       if (next.target !== next.base) send({ type: 'seek', position: next.target });
     }}>
     <IconButton icon="stop" label={localText('library:stopCast')} aria-disabled={pending} onClick={() => send({ type: 'stop' })} />
-  </InlineTransport>;
+  </InlineTransport>
+  {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}</>;
+}
+
+function ReceiverSound({ sound, pending, send }: {
+  sound: NonNullable<NonNullable<PlaybackDevice['playing']>['sound']>; pending: boolean; send(command: DeviceTransport): void;
+}) {
+  const { setVolume, volume, mute, muted } = sound;
+  const [draft, setDraft] = useState<{ from?: number; text: string }>();
+  const text = draft && draft.from === volume ? draft.text : String(volume ?? '');
+  const valid = /^(?:0|[1-9]\d?|100)$/.test(text);
+  const name = localText('player:volume');
+  const step = (up: boolean) => {
+    const native = up ? sound.up : sound.down;
+    if (!native && (!setVolume || volume === undefined)) return;
+    return <IconButton icon={up ? 'plus' : 'minus'} label={localText(up ? 'admin:increase' : 'admin:decrease', { name })}
+      aria-disabled={pending || volume === (up ? 100 : 0)} onClick={() => {
+        setDraft(undefined);
+        if (native) send({ type: up ? 'volume-up' : 'volume-down' });
+        else if (volume !== undefined) send({ type: 'volume', level: Math.min(100, Math.max(0, volume + (up ? 5 : -5))) });
+      }} />;
+  };
+  return <form className="receiver-sound" aria-label={name} onSubmit={event => {
+    event.preventDefault();
+    if (!pending && setVolume && valid && Number(text) !== volume) send({ type: 'volume', level: Number(text) });
+  }}>
+    {mute && <IconButton icon={muted ? 'volume' : 'mute'} aria-disabled={pending}
+      label={muted === undefined ? localText('player:mute') + ' / ' + localText('player:unmute')
+        : localText(muted ? 'player:unmute' : 'player:mute')} onClick={() => send({ type: mute })} />}
+    {step(false)}
+    {setVolume ? <label dir="ltr"><input type="number" aria-label={name} min={0} max={100} step={1} required
+      inputMode="numeric" readOnly={pending} value={text} onChange={event => setDraft({ text: event.currentTarget.value, from: volume })} />%</label>
+      : volume !== undefined && <bdi dir="ltr">{volume}%</bdi>}
+    {step(true)}
+    {setVolume && <IconButton type="submit" icon="check" label={localText('common:apply')}
+      aria-disabled={pending || !valid || Number(text) === volume} />}
+  </form>;
 }

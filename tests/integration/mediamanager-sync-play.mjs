@@ -27,10 +27,12 @@ async function until(description, check) {
 // after its corresponding socket update, without synthesizing membership or queue frames.
 async function participant(t, address, username, password, manifest, connect) {
   const requests = [];
+  let commandHeaders;
   const losses = new Map(), lost = [];
   const hub = createLibraryHub([{ manifest, connect }], '1', { fetchSource: () => async (url, init) => {
     const path = new URL(url).pathname;
     requests.push(path);
+    if (path === '/Sessions') commandHeaders = new Headers(init.headers);
     const response = await fetch(url, init);
     const observed = losses.get(path);
     if (!observed || response.status !== 204) return response;
@@ -47,6 +49,13 @@ async function participant(t, address, username, password, manifest, connect) {
   t.after(async () => { await room.close(); await sockets.close(); await hub.signOut(); });
   await until('socket connected', () => room.snapshot().connected);
   return { room, hub, slotId, requests, lost, lose: (path, observed) => losses.set(path, observed),
+    async command(session, data) {
+      const headers = new Headers(commandHeaders);
+      headers.set('Content-Type', 'application/json');
+      const result = await fetch(address + '/Sessions/' + session + '/Command',
+        { method: 'POST', headers, body: JSON.stringify(data) });
+      assert.equal(result.status, 204);
+    },
     connect: () => sockets.replace(slots), disconnect: () => sockets.close() };
 }
 
@@ -117,6 +126,22 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
         for (const type of ['pause', 'resume', 'stop']) await sender.hub.controlDevice(target, { type });
         await until('receiver decoded transport commands', () => commands.length === 4);
         assert.deepEqual(commands.slice(1), [{ type: 'pause' }, { type: 'resume' }, { type: 'stop' }]);
+        const announcements = () => tv.requests.filter(path => path === '/Sessions/Capabilities/Full').length;
+        const initial = announcements();
+        receiver.output({ volume: 52, muted: false });
+        receiver.output({ volume: 45, muted: true });
+        await until('live decoder channels published', () => announcements() > initial);
+        await sender.command(target.id, { Name: 'SetVolume', Arguments: { Volume: '43' } });
+        await sender.command(target.id, { Name: 'Unmute' });
+        await until('authenticated sound commands delivered', () => commands.length === 6);
+        assert.deepEqual(commands.slice(4), [{ type: 'volume', level: 43 }, { type: 'unmute' }]);
+        assert.equal(announcements(), initial + 1);
+        receiver.output();
+        await until('decoder channels withdrawn', () => announcements() === initial + 2);
+        await sender.command(target.id, { Name: 'Mute' });
+        await sender.hub.controlDevice(target, { type: 'pause' });
+        await until('receiver still accepts transport', () => commands.at(-1)?.type === 'pause');
+        assert.deepEqual(commands.slice(6), [{ type: 'pause' }]);
         receiver.enable(false);
         await until('background receiver withdrawn', async () => !(await devices()).length);
         await assert.rejects(sender.hub.controlDevice(target, { type: 'resume' }), /device/);
@@ -130,7 +155,8 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       const username = 'CoreFlowAdmin', password = 'isolated-core-flow-password';
       const { hub, slotId } = await participant(t, address, username, password, managerManifest, mediaManager);
       const itemId = '2'.repeat(32);
-      await verifyRemoteSession(t, { root: new URL(address), kind: 'mediamanager', username, password, itemId, sourceId: itemId,
+      await verifyRemoteSession(t, { root: new URL(address), kind: 'mediamanager', plugin: { connectSource: mediaManager },
+        username, password, itemId, sourceId: itemId,
         load: () => hub.loadAdminView(slotId, 'sessions'),
         perform: (view, key, values) => hub.performAdminAction(slotId, view.revision, key, values) });
     });

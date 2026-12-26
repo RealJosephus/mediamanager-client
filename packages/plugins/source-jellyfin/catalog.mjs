@@ -5,7 +5,8 @@ import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
-import { devicePlayback } from '../device-playback.mjs';
+import { devicePlayback, playbackOutput } from '../device-playback.mjs';
+/** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackOutput} PlaybackOutput */
 import { atLeast } from '../presentation.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
@@ -281,7 +282,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const realtime = {
     url: socketUrl.href,
     messageTypeField: 'MessageType',
-    deviceMessageTypes: ['Play', 'Playstate'],
+    deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
     invalidationTypes: { LibraryChanged: 'catalog', UserDataChanged: 'user-state',
       UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
@@ -291,7 +292,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const userId = String(login.User.Id);
   const serverId = [login.ServerId, login.User.ServerId, login.SessionInfo?.ServerId].find(id => typeof id === 'string' && id.trim()) ?? '';
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -329,7 +330,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
-        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId,
+        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
       }),
     });
@@ -845,8 +846,9 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         };
       });
     },
-    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
-    async update(id, event, position, paused, tracks) {
+    /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks]
+     * @param {boolean} [_ended] @param {number} [_duration] @param {PlaybackOutput} [output] */
+    async update(id, event, position, paused, tracks, _ended, _duration, output) {
       await serialized(async () => {
         const valid = reportablePosition(position);
         if (!valid && event !== 'stop' && (queuedMusic?.id === id || playback?.id === id)) throw Error('request');
@@ -861,6 +863,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         if (valid) playback.position = position;
         playback.paused = paused;
         if (tracks) playback.tracks = tracks;
+        if (output) playback.output = { volume: output.volume, muted: output.muted };
         if (event === 'stop') return finish();
         if (event === 'start') playback.started = true;
         if (playback.started) await report(playback, event);
@@ -1066,8 +1069,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
         { ...selection.options, qualityId: id }),
     renewMatroskaWindows: client.renewMatroskaWindows,
     matroskaProxyBase: client.matroskaProxyBase,
-    /** @param {string} sessionId @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks] */
-    update: (sessionId, event, position, paused, tracks) => client.update(sessionId, event, position, paused, tracks),
+    update: client.update.bind(client),
     signOut: () => client.signOut(),
   };
 }
