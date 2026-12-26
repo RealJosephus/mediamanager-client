@@ -275,6 +275,44 @@ test('native and web administrator views forward independent formatting preferen
   assert.deepEqual(calls, [['activity', undefined, 'zh-CN', formats], ['activity', 'form', 'zh-CN', formats]]);
 });
 
+test('read-only admin queries grant no writes, file access or secret input', async () => {
+  const state: SourceAdminState = { schema: { version: 1, sections: [
+    { id: 'matches', title: 'Matches', fields: [{ kind: 'status-card', id: 'row', label: 'Result' }] },
+    { id: 'criteria', title: 'Criteria', fields: [{ kind: 'text', id: 'term', label: 'Search' }] },
+  ] }, query: { section: 'criteria', results: 'matches', applyLabel: 'Search', resetLabel: 'Clear' },
+  values: { term: '', row: 'Welcome' }, baselineSnapshot: { internal: 'private' } };
+  let seen: unknown;
+  const plugin: SourcePlugin = { manifest: { id: 'read-source', version: '1.0.0', slot: 'source', name: 'Search',
+    sourceCapabilities: ['declarativeAdmin'] }, async connect() {
+    return { serverId: 'server', serverName: 'Server', playable: true, signOut: async () => {},
+      async loadAdminState(page, _presentation, _locale, _formats, query) {
+        seen = query;
+        if (page === 'write') return { ...state, editableFields: ['term'] };
+        if (page === 'mixed') return { ...state, query: { ...state.query!, results: 'criteria' } };
+        if (page === 'secret') return { ...state, schema: { version: 1, sections: [state.schema.sections[0]!,
+          { id: 'criteria', title: 'Criteria', fields: [{ kind: 'secret', id: 'term', label: 'Secret' }] }] } };
+        return state;
+      },
+      async saveAdminState() { throw Error('unexpected save'); },
+      async performAdminAction() { throw Error('unexpected action'); },
+      async browseAdminDirectory() { throw Error('unexpected files'); },
+    };
+  } };
+  const hub = createLibraryHub([plugin], '1');
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  const criteria = { term: 'Calendar' };
+  const view = await hub.loadAdminView(slotId, 'results', 'form', undefined, undefined, criteria);
+  assert.deepEqual(seen, criteria);
+  assert.notEqual(seen, criteria);
+  assert.deepEqual(view.query, state.query);
+  assert.equal(view.canPerformActions, false);
+  assert.equal(view.canBrowseDirectories, false);
+  assert.deepEqual(view.editableFields, []);
+  await assert.rejects(hub.saveAdminView(slotId, view.revision, {}), /configuration-changed/);
+  await assert.rejects(hub.performAdminAction(slotId, view.revision, 'term', {}), /configuration-changed/);
+  for (const page of ['write', 'mixed', 'secret']) await assert.rejects(hub.loadAdminView(slotId, page), /response/);
+});
+
 test('a standard account form has a separate grant from server and item administration', async () => {
   const calls: unknown[] = [];
   const form = (value: string): SourceAdminState => ({

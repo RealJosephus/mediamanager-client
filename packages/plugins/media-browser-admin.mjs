@@ -373,7 +373,8 @@ function taskStatus(id, record, values, tr) {
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
  *   itemOnly?: boolean, selfPolicy?: boolean, reviewDeletion?: ReviewConfiguration }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
- *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]} [options] */
+ *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]
+ *   & Parameters<typeof systemAdmin>[2]} [options] */
 export function adminOperations(request, root, options = {}) {
   const { extension, packages, postDeletes = false } = options;
   const labels = options.labels ? { ...adminLabels, ...options.labels } : adminLabels;
@@ -510,15 +511,15 @@ export function adminOperations(request, root, options = {}) {
   const settingsPath = page => configurationPath(page === 'trickplay' || page === 'network' && options.inlineNetwork ? 'server' : page);
 
   /** @param {string} page @param {'form'} [presentation] @param {ConfigurationReview} [review]
-   * @param {PackageConfiguration} [selected] @returns {Promise<AdminState>} */
-  async function loadPage(page, presentation, review, selected) {
+   * @param {PackageConfiguration} [selected] @param {AdminState['values']} [query] @returns {Promise<AdminState>} */
+  async function loadPage(page, presentation, review, selected, query) {
     const configuration = configurationPages.get(page === 'trickplay' ? 'server' : page);
     if (copy?.owns(page)) return copy.load(page);
     copy?.reset();
     if (metadata.owns(page)) return metadata.load(page);
     if (defaults.owns(page)) return defaults.load(page);
     if (extension?.pages?.owns(page)) return extension.pages.load(page, tr, locale);
-    if (systemPage(page)) return system.load(page);
+    if (systemPage(page)) return system.load(page, query);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page, review);
@@ -753,15 +754,16 @@ export function adminOperations(request, root, options = {}) {
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
-   * @param {AdminFormats} [display] @returns {Promise<AdminState>} */
-  async function loadAdminState(page, presentation, uiLocale, display) {
+   * @param {AdminFormats} [display] @param {AdminState['values']} [query] @returns {Promise<AdminState>} */
+  async function loadAdminState(page, presentation, uiLocale, display, query) {
+    if (query !== undefined && (!page || !systemPage(page) || !page.startsWith('activity'))) throw Error('forbidden');
     if (display || uiLocale) formats = display ?? {};
     if (uiLocale && locale !== uiLocale) {
       locale = uiLocale;
       translate = localize(labels, locale);
     }
     if (page !== undefined) {
-      const state = await loadPage(page, presentation);
+      const state = await loadPage(page, presentation, undefined, undefined, query);
       const live = livePage(page);
       return publish(live ? { ...state, live } : state);
     }

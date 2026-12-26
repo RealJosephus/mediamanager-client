@@ -21,7 +21,8 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32);
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
     const upgrades = [], reads = [], heartbeats = [], registrations = [], details = [];
-    let taskProgress = 12.5, activity = 'First device connected';
+    let taskProgress = 12.5, activity = 'First device connected', match = 'Archived request';
+    const activityReads = [];
     const server = await createPlayerServer();
     const app = server.listeners('request')[0];
     server.off('request', app);
@@ -56,9 +57,12 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         response.setHeader('ETag', '"archives"');
         return json(200, []);
       }
-      if (pathname === '/media/System/ActivityLog/Entries') return json(200, {
-        TotalRecordCount: 1, Items: [{ Name: activity, Type: 'SessionStarted' }],
-      });
+      if (pathname === '/media/System/ActivityLog/Entries') {
+        activityReads.push(searchParams);
+        const selected = searchParams.get('Name') === 'Screen A & B';
+        const name = selected ? searchParams.get('StartIndex') === '1' ? 'Previous request' : match : activity;
+        return json(200, { TotalRecordCount: selected ? 2 : 1, Items: [{ Name: name, Type: 'SessionStarted' }] });
+      }
       if (pathname === '/media/ScheduledTasks') return json(200, [{
         Id: '7'.repeat(32), Name: 'Scan transfer', Key: 'LocalScan', State: 'Running', CurrentProgressPercentage: taskProgress,
       }]);
@@ -160,6 +164,30 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     upgrades[1].send(JSON.stringify({ MessageType: 'ActivityLogEntry', Data: [{ Name: 'Never use unchecked socket data' }] }));
     await monitor.getByText(activity, { exact: true }).waitFor({ timeout: 8000 });
     assert.equal(await monitor.getByText('Never use unchecked socket data').count(), 0);
+    if (mode === 'shared') {
+      const filters = menu.getByRole('button', { name: 'Filter activity', exact: true });
+      const name = monitor.getByRole('textbox', { name: 'Event name', exact: true });
+      await filters.click();
+      await name.fill('Screen A & B');
+      await until(() => heartbeats.includes('ActivityLogEntryStop'), 'An active input must suspend the live read');
+      await monitor.getByRole('button', { name: 'Apply filters', exact: true }).click();
+      await monitor.getByText(match, { exact: true }).waitFor();
+      await until(() => heartbeats.filter(value => value === 'ActivityLogEntryStart').length >= 2, 'The results must resume live updates');
+      match = 'Updated request';
+      upgrades[1].send(JSON.stringify({ MessageType: 'ActivityLogEntry', Data: [] }));
+      await monitor.getByText(match, { exact: true }).waitFor({ timeout: 8000 });
+      await menu.getByRole('button', { name: 'Older activity', exact: true }).click();
+      await monitor.getByText('Previous request', { exact: true }).waitFor();
+      assert.equal(activityReads.at(-1).get('StartIndex'), '1');
+      await menu.locator('button').first().click();
+      await monitor.getByText(match, { exact: true }).waitFor();
+      assert.equal(activityReads.at(-1).get('StartIndex'), '0');
+      await filters.click();
+      assert.equal(await name.inputValue(), 'Screen A & B');
+      await monitor.getByRole('button', { name: 'Reset filters', exact: true }).click();
+      await monitor.getByText(activity, { exact: true }).waitFor();
+      assert.equal(activityReads.at(-1).has('Name'), false);
+    }
     await menu.locator('button').first().click();
     await menu.getByRole('button', { name: 'Scheduled tasks', exact: true }).click();
     await monitor.getByText(/12\.5%/).first().waitFor();

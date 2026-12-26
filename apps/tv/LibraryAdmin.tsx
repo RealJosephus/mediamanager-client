@@ -96,6 +96,10 @@ export function LibraryAdmin({ hub, slot, entry, close, insets }: {
       {schema && <PluginFields key={admin.fieldKey} schema={schema} sectionId={section.id}
         scope={JSON.stringify([slot.slotId, admin.currentPage, section.id])} locale={locale} light={light}
         values={admin.draft} change={admin.setValue} busy={admin.busy || !!admin.conflict} {...admin.fieldActions(section)} />}
+      {admin.query && <View className="flex-row flex-wrap gap-2">
+        <Action light={light} label={admin.query.applyLabel} disabled={admin.busy || !!admin.conflict} press={() => admin.applyQuery()} />
+        <Action light={light} label={admin.query.resetLabel} disabled={admin.busy || !!admin.conflict} press={() => admin.applyQuery(true)} />
+      </View>}
       </>}
     </ScrollView>
       {section && admin.dirty && <View className="gap-2 rounded-lg bg-admin-card p-3" style={{ maxHeight: '42%' }}>

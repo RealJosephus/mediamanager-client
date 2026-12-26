@@ -199,7 +199,7 @@ interface SlotRuntime {
   grantEpoch?: number;
 }
 
-export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live'> & {
+export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live' | 'query'> & {
   revision: string; canBrowseDirectories: boolean; canPerformActions: boolean;
 };
 
@@ -1018,7 +1018,8 @@ export function createLibraryHub(
     }
   }
 
-  function publishAdminView(slotId: string, supplied: SourceAdminState, session: SourceSession, presentation?: 'form', account = false): AdminView {
+  function publishAdminView(slotId: string, supplied: SourceAdminState, session: SourceSession, presentation?: 'form', account = false,
+    queried = false): AdminView {
     if (requireAdmin(slotId) !== session) throw new Error('forbidden');
     // The provider owns its opaque baseline. Only the form crosses into the
     // renderer, which must not hold a reference to the validation snapshot.
@@ -1038,13 +1039,27 @@ export function createLibraryHub(
     if (live !== undefined && (account || state.document || !session.loadAdminState ||
         typeof live?.topic !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(live.topic) ||
         !Number.isInteger(live.refreshSeconds) || live.refreshSeconds < 5 || live.refreshSeconds > 300)) throw Error('response');
-    const canPerformActions = !!(account ? session.performAccountAction : session.performAdminAction);
+    const query = state.query;
+    const readOnly = queried || query !== undefined || state.pages?.some(page => page.carryQuery);
+    if (readOnly) {
+      const inputs = state.schema.sections.find(group => group.id === query?.section);
+      if (account || !session.loadAdminState || state.document || state.editableFields?.length || state.actionDraftKeys ||
+          state.pages?.some(page => page.carryQuery && page.requiresHtml) ||
+          query !== undefined && (!query || !inputs?.fields.length || query.section === query.results ||
+            !state.schema.sections.some(group => group.id === query.results) ||
+            [query.applyLabel, query.resetLabel].some(label => typeof label !== 'string' || !label.trim())) ||
+          state.schema.sections.some(group => group.fields.some(field => field.attachment || (group === inputs
+            ? !['text', 'number', 'switch', 'select', 'multiselect', 'record-list'].includes(field.kind)
+            : field.kind !== 'status-card')))) throw Error('response');
+    }
+    const canPerformActions = !readOnly && !!(account ? session.performAccountAction : session.performAdminAction);
     const actionDraftKeys = checkedActionDraftKeys(state, canPerformActions);
     const view = copyAdminData({ schema: state.schema, values, editableFields, actionDraftKeys,
       asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
       live: live && { topic: live.topic, refreshSeconds: live.refreshSeconds },
-      canBrowseDirectories: !account && !!directoryProvider(slotId, session), canPerformActions });
-    adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new Map() });
+      ...(query && { query }), canBrowseDirectories: !readOnly && !account && !!directoryProvider(slotId, session), canPerformActions });
+    if (readOnly) adminSnapshots.delete(slotId);
+    else adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new Map() });
     return view;
   }
 
@@ -1948,11 +1963,13 @@ export function createLibraryHub(
       });
     },
 
-    async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account'): Promise<AdminView> {
+    async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account',
+      query?: Readonly<Record<string, unknown>>): Promise<AdminView> {
       const session = requireAdmin(slotId);
       const { capabilities } = runtimes.get(slotId)!.slot;
       const account = scope === 'account';
       const root = capabilities.includes('declarativeAdmin') && !!session.loadAdminState;
+      if (query !== undefined && (account || !root || !query || typeof query !== 'object' || Array.isArray(query))) throw Error('forbidden');
       if (account ? !capabilities.includes('declarativeAccount') || !session.loadAccountState
         : scope !== undefined || !root && (!page || !capabilities.includes('declarativeItemAdmin') || !session.loadItemAdminState)) {
         throw new Error('forbidden');
@@ -1960,10 +1977,10 @@ export function createLibraryHub(
       return adminOperation(slotId, session, 'load', async check => {
         adminSnapshots.delete(slotId);
         const state = account ? await session.loadAccountState!(page, locale, formats)
-          : root ? await session.loadAdminState!(page, presentation, locale, formats)
+          : root ? await session.loadAdminState!(page, presentation, locale, formats, copyAdminData(query))
           : await session.loadItemAdminState!(page!, presentation, locale, formats);
         check();
-        return publishAdminView(slotId, state, session, presentation, account);
+        return publishAdminView(slotId, state, session, presentation, account, query !== undefined);
       });
     },
 

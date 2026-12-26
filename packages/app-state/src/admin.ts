@@ -2,8 +2,8 @@ import { different, refreshDraft } from './admin-draft.ts';
 import { i18n } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, type SourceAdminActionResult, type UiSchemaOption, type UiSchemaSection } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
 type AdminHost = Pick<ReturnType<typeof createLibraryHub>, 'loadAdminView' | 'saveAdminView' | 'performAdminAction' | 'cancelAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>;
@@ -86,7 +86,14 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const { formatLocale, hourCycle } = useDeviceFormats();
   const viewRevision = JSON.stringify([revision, i18n.resolvedLanguage, formatLocale, hourCycle]);
   const observed = useRef(viewRevision);
-  const load = () => host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle }, entry?.account ? 'account' : undefined);
+  // Separate occurrences of the same provider page can have different
+  // criteria. Keep them on the navigation entry, never in the page ID.
+  const queries = useMemo(() => ({ root: {}, entries: new WeakMap<object, typeof draft>() }),
+    [host, slotId, entry?.account, entry?.value]);
+  const frame = trail.at(-1) ?? queries.root;
+  const read = (query?: typeof draft) => host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle },
+    entry?.account ? 'account' : undefined, query);
+  const load = () => read(queries.entries.get(frame));
   const [conflict, setConflict] = useState<{ locked: string[]; unavailable?: boolean }>();
   const [reload, retry] = useState(0);
   const lifetime = useRef(0);
@@ -100,6 +107,13 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
 
   function refresh(previous: AdminView, current: typeof draft, next: AdminView, review: boolean, saved = {}) {
     const { values, pending, locked } = refreshDraft(previous, current, next, saved);
+    if (previous.query && next.query?.section === previous.query.section) {
+      const inputs = previous.schema.sections.find(group => group.id === previous.query?.section);
+      for (const field of next.schema.sections.find(group => group.id === next.query?.section)?.fields ?? []) {
+        if (inputs?.fields.some(input => input.id === field.id && input.kind === field.kind) &&
+          different(previous.values[field.id], current[field.id])) values[field.id] = current[field.id];
+      }
+    }
     setView(next);
     setDraft(values);
     if (locked.length || (review && pending.length)) {
@@ -286,10 +300,29 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const activeInput = (field: UiSchemaSection['fields'][number]) => isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft);
   const dirty = !!conflict || (view?.schema.sections.some(section => modified(section).length > 0) ?? false);
   const activeSection = view?.schema.sections.find(group => group.id === selectedSection) ?? view?.schema.sections[0];
+  const query = view?.query;
+  const inputs = query && view?.schema.sections.find(section => section.id === query.section);
+  const editingQuery = inputs?.fields.some(field => different(view?.values[field.id], draft[field.id]));
+  function applyQuery(reset = false) {
+    if (!inputs || activeSection !== inputs || busy) return;
+    const token = lifetime.current;
+    void run(async () => {
+      const fields = inputs.fields.filter(activeInput);
+      if (!reset && fields.some(field => fieldValueError(field, draft[field.id]))) throw Error('invalid-setting');
+      const criteria = reset ? undefined : Object.fromEntries(fields.map(field => [field.id, draft[field.id]]));
+      const next = await read(criteria);
+      if (token !== lifetime.current) return;
+      if (!next.query) throw Error('response');
+      if (criteria) queries.entries.set(frame, criteria);
+      else queries.entries.delete(frame);
+      apply(next);
+      setSelection({ id: next.query.results });
+    });
+  }
   // Never replace controls under an input, a confirmation or a draft. The
   // next visible status section reconciles any missed changes in one read.
   const statusSection = view?.live && !activeSection?.fields.some(field => isInputField(field) || field.attachment);
-  const live = !entry?.account && !dirty && !reviewing && !disclosure && statusSection ? view?.live : undefined;
+  const live = !entry?.account && !dirty && !editingQuery && !reviewing && !disclosure && statusSection ? view?.live : undefined;
   const liveTopic = foreground ? live?.topic : undefined;
   const refreshSeconds = live?.refreshSeconds;
   useEffect(() => {
@@ -354,6 +387,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
   function navigate(next: readonly UiSchemaOption[]) {
     if (busy || dirty) return;
+    const target = next.at(-1);
+    if (target && next.length > trail.length) {
+      const applied = queries.entries.get(frame);
+      if (applied && view?.pages?.some(page => page === target && page.carryQuery === true)) queries.entries.set(target, applied);
+      else queries.entries.delete(target);
+    }
     dismiss();
     setBusy(true);
     setView(undefined);
@@ -367,7 +406,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     const actionInputs = view?.canPerformActions && section.fields.some(field => field.kind === 'danger-action');
     return {
       reviewing: setReviewing,
-      canEdit: (id: string) => !view?.asymmetricProtectedFields?.includes(id) && !!(view?.editableFields?.includes(id) || actionInputs),
+      canEdit: (id: string) => !view?.asymmetricProtectedFields?.includes(id) && !!(view?.editableFields?.includes(id) || actionInputs || section === inputs),
       act: view?.canPerformActions ? (id: string, attachment?: string) => act(section, id, attachment) : undefined,
       readImage: view ? (id: string) => host.readAdminImage(slotId, view.revision, id) : undefined,
       browse: view?.canBrowseDirectories ? (id: string, parent?: string) => host.browseAdminDirectory(slotId, view.revision, id, parent) : undefined,
@@ -379,7 +418,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     };
   }
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend,
-    liveTopic, invalidateLive, setForeground, refreshing,
+    liveTopic, invalidateLive, setForeground, refreshing, applyQuery,
+    query: inputs && activeSection === inputs ? query : undefined,
     fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : view?.revision + ':' + activeSection?.id,
     setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages, currentPage,
     discard, modified, activeInput, actionInput, retryLoad, conflict, selectedSection, selectSection,

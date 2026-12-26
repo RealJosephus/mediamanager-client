@@ -168,6 +168,12 @@ const server = createServer(async (req, res) => {
     return json(route === 'Users' ? [{ Id: user, Name: 'Viewer' }] : { Items: [] });
   }
   if (req.headers.authorization?.includes('Token="admin-test-key"')) {
+    if (route === 'System/Info') return json({ Id: 'server', ServerName: 'Home', Version: '12.4' });
+    if (route === 'System/ActivityLog/Entries') {
+      assert.equal(url.searchParams.get('Username'), 'Viewer');
+      assert.deepEqual(url.searchParams.getAll('SortBy'), ['Username', 'DateCreated']);
+      return json({ TotalRecordCount: 1, Items: [{ Name: 'Viewer connected', Type: 'SessionStarted' }] });
+    }
     if (route === 'Channels') return json({ Items: [] });
     if (route === 'Library/SelectableMediaFolders') return json([{ Id: movie, Name: 'Cinema' }]);
     if (route === 'Library/MediaFolders') return json({ Items: [{ Id: movie, Name: 'Cinema' }] });
@@ -378,6 +384,11 @@ try {
     assert.equal(connected.accountKind, 'admin-api-key');
     assert.equal(connected.playable, false);
     assert.equal(connected.sampleTransfer, undefined);
+    const activity = await connected.loadAdminState('activity', 'form', 'en-US', undefined, {
+      Username: 'Viewer', Order: [{ by: 'Username', direction: 'Ascending' }, { by: 'DateCreated', direction: 'Descending' }],
+    });
+    assert.equal(activity.query.section, 'filters');
+    assert.equal(activity.values['event:0'], 'Viewer connected');
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
     const profile = await connected.loadAdminState('user:' + user);
     const policy = profile.schema.sections.find(section => section.id === 'policy.');

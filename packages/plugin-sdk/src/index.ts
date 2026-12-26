@@ -837,10 +837,17 @@ export type SyncEvent =
 
 export interface SourceAdminState {
   schema: UiSchemaDocument;
+  /** A read-only query form. Applying it reloads this page with the visible inputs. */
+  readonly query?: {
+    readonly section: string;
+    readonly results: string;
+    readonly applyLabel: string;
+    readonly resetLabel: string;
+  };
   /** While this status page is visible, re-read it on matching invalidations or after the indicated silence. */
   readonly live?: { readonly topic: string; readonly refreshSeconds: number };
   /** A sandbox-html-link value names a requiresHtml page in this view. Only the provider can supply its document. */
-  pages?: readonly (UiSchemaOption & { requiresHtml?: boolean })[];
+  pages?: readonly (UiSchemaOption & { requiresHtml?: boolean; carryQuery?: boolean })[];
   document?: {
     origin: string;
     title: string;
@@ -1148,7 +1155,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   performAccountAction?(actionId: string, values: Readonly<Record<string, unknown>>, baseline: Readonly<Record<string, unknown>>,
     operation?: SourceAdminOperation): Promise<SourceAdminActionResult>;
   /** Native forms use the same provider-owned configuration grant without loading page HTML. */
-  loadAdminState?(page?: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
+  loadAdminState?(page?: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats,
+    query?: Readonly<Record<string, unknown>>): Promise<SourceAdminState>;
   /** Item-only accounts never receive a server settings entry point. Revalidate every page and operation. */
   loadItemAdminState?(page: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
   /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */

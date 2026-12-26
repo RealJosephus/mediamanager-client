@@ -2,6 +2,7 @@
 import { action } from './media-browser-controls.mjs';
 import { privateLogText } from './media-browser-logs.mjs';
 import { accountChoices } from './media-browser-user-choice.mjs';
+import { activityFilters, activityLevels } from './activity-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -46,27 +47,31 @@ export function systemPage(page) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ storageInfo?: boolean, categoryCountsOnly?: boolean }} [options] */
-export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnly = false } = {}) {
+ * @param {{ storageInfo?: boolean, categoryCountsOnly?: boolean, activityMode?: import('./activity-filters.mjs').ActivityMode
+ *   | ((version: unknown) => import('./activity-filters.mjs').ActivityMode) }} [options] */
+export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnly = false, activityMode = 'since' } = {}) {
   async function info() {
     const data = await (await request('System/Info')).json();
     if (typeof data?.Id !== 'string' || !data.Id || typeof data.ServerName !== 'string') throw Error('response');
     return data;
   }
 
-  /** @param {number} start @param {number} limit */
-  async function events(start, limit) {
+  /** @param {number} start @param {number} limit @param {URLSearchParams} [filters] */
+  async function events(start, limit, filters) {
     const query = new URLSearchParams({ StartIndex: String(start), Limit: String(limit) });
+    filters?.forEach((value, key) => query.append(key, value));
     const data = await (await request('System/ActivityLog/Entries?' + query)).json();
     if (!Array.isArray(data?.Items) || !Number.isSafeInteger(data.TotalRecordCount) || data.TotalRecordCount < 0) throw Error('response');
     return data;
   }
 
-  /** @param {string} page @returns {Promise<State>} */
-  async function activity(page) {
+  /** @param {string} page @param {State['values']} [input] @returns {Promise<State>} */
+  async function activity(page, input) {
     const offset = page === 'activity' ? 0 : Number(page.slice(9));
     if (offset > 2147483647 || !Number.isSafeInteger(offset)) throw Error('forbidden');
-    const { Items, TotalRecordCount } = await events(offset, activityLimit);
+    const mode = typeof activityMode === 'function' ? activityMode((await info()).Version) : activityMode;
+    const filters = activityFilters(tr, mode, input);
+    const { Items, TotalRecordCount } = await events(offset, activityLimit, filters.params);
     /** @type {Field[]} */
     const fields = [];
     /** @type {Record<string, unknown>} */
@@ -74,8 +79,8 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
     for (const [i, event] of Items.entries()) {
       if (!event || typeof event.Name !== 'string') throw Error('response');
       const id = 'event:' + i;
-      const severity = ['Information', 'Warning', 'Error', 'Critical'].includes(event.Severity) ? tr(event.Severity) : event.Severity;
-      fields.push({ id, label: line([tr.timestamp(event.Date), severity]) || event.Type || tr('Activity'), kind: 'status-card' });
+      const severity = activityLevels.includes(event.Severity) ? tr(event.Severity) : event.Severity;
+      fields.push({ id, label: privateLogText(line([tr.timestamp(event.Date), severity, event.Type])) || tr('Activity'), kind: 'status-card' });
       values[id] = privateLogText([...new Set([event.Name, event.ShortOverview, event.Overview].filter(item => typeof item === 'string' && item))].join('\n'));
     }
     if (!fields.length) {
@@ -83,8 +88,15 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
       values.empty = 'No entries available.';
     }
     const next = offset + Items.length;
-    return { schema: { version: 1, sections: [{ id: 'activity', title: tr('Activity'), fields }] },
-      pages: Items.length && next < TotalRecordCount ? [{ value: 'activity:' + next, label: tr('Older activity') }] : [],
+    const title = tr('Activity') + ' · ' + (Items.length ? tr.number(offset + 1) + '–' + tr.number(next) + ' / ' : '') + tr.number(TotalRecordCount);
+    const sections = [{ id: 'activity', title, fields }];
+    if (!offset) {
+      sections.push({ id: filters.query.section, title: tr('Filter activity'), fields: filters.fields });
+      Object.assign(values, filters.values);
+    }
+    return { schema: { version: 1, sections }, ...(!offset && { query: filters.query }),
+      pages: Items.length && next < TotalRecordCount && next <= 2147483647
+        ? [{ value: 'activity:' + next, label: tr(filters.params.has('SortBy') ? 'Next page' : 'Older activity'), carryQuery: true }] : [],
       values, baselineSnapshot: { page } };
   }
 
@@ -137,11 +149,11 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
     }
   }
 
-  /** @param {string} page @returns {Promise<State>} */
-  async function load(page) {
+  /** @param {string} page @param {State['values']} [query] @returns {Promise<State>} */
+  async function load(page, query) {
     if (!systemPage(page)) throw Error('forbidden');
     if (page.startsWith('counts')) return statistics(page);
-    if (page !== 'system') return activity(page);
+    if (page !== 'system') return activity(page, query);
     const [server, capacity] = await Promise.all([info(), storage()]);
     const name = server.ServerName || server.Id;
     /** @type {Record<string, unknown>} */

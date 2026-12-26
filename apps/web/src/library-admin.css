@@ -78,6 +78,7 @@
 .admin-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
 .admin-fields h2 { font-size: 1.2rem; font-weight: 600; margin-block-end: 18px; }
 .admin-fields .schema-section { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.admin-query-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
 .admin-fields .schema-section > :is(button, label, textarea) { min-width: 0; max-width: 100%; }
 .admin-save-bar li { padding-block: 4px; }
 .admin-choice-summary:not(:empty) { margin-inline-start: .65em; color: var(--mm-ink-secondary); }

@@ -126,6 +126,16 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
         owner.notices.some(event => event.topic === topic)));
       for (const event of owner.notices) assert.deepEqual(event, { type: 'admin-update', slotId: owner.slotId, topic: event.topic });
       assert.ok(guest.hub.realtimeSlots().every(slot => !slot.adminFeeds));
+      const byAccount = await owner.hub.loadAdminView(owner.slotId, 'activity', undefined, undefined, undefined, {
+        Username: 'Group viewer', HasUserId: 'true', Type: 'AuthenticationSucceeded',
+        Order: [{ by: 'Username', direction: 'Ascending' }, { by: 'DateCreated', direction: 'Descending' }],
+      });
+      assert.equal(byAccount.query.results, 'activity');
+      assert.equal(byAccount.canPerformActions, false);
+      assert.equal(byAccount.canBrowseDirectories, false);
+      assert.match(byAccount.values['event:0'], /Group viewer/);
+      assert.doesNotMatch(byAccount.values['event:0'], /CoreFlowAdmin/);
+      await assert.rejects(owner.hub.loadAdminView(owner.slotId, undefined, undefined, undefined, 'account', { Username: 'Other' }), /forbidden/);
       const view = await owner.hub.loadAdminView(owner.slotId, 'sessions');
       assert.ok(view.schema.sections.some(section => section.title.includes('Group viewer')));
       owner.watch();

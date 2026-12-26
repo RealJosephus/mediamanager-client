@@ -121,7 +121,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels,
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user',
+    storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels,
     validateDirectory,
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
@@ -323,8 +324,9 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return reply;
   }
   return {
-    loadAdminState: (page, _presentation, uiLocale, formats) => serialized(async () => {
+    loadAdminState: (page, _presentation, uiLocale, formats, query) => serialized(async () => {
       await authorize();
+      if (query !== undefined && page !== 'activity' && !page?.startsWith('activity:')) throw Error('forbidden');
       if (uiLocale && clientLocale !== uiLocale && /^[a-z\d-]{1,48}$/i.test(uiLocale)) {
         clientLocale = uiLocale;
         tr = localize(adminLabels, clientLocale);
@@ -335,7 +337,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         || page.startsWith('user-copy:') || page.startsWith('user-template:') || page.startsWith('device:')
         || page === 'provider-defaults' || page.startsWith('provider-defaults:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
-        return publish(await shared.loadAdminState(page, undefined, clientLocale, formats), undefined, true);
+        return publish(await shared.loadAdminState(page, undefined, clientLocale, formats, query), undefined, true);
       }
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');

@@ -614,7 +614,18 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   }
   const overview = await view('system');
   assert.ok(String(overview.values.server).includes(session.serverId), 'The dashboard must belong to this server');
-  assert.ok((await view('activity')).schema.sections[0].fields.length > 0);
+  const activity = await view('activity');
+  assert.ok(activity.schema.sections[0].fields.length > 0);
+  const advanced = kind === 'mediamanager' || kind === 'jellyfin' && Number(version.split('.')[0]) >= 12;
+  assert.equal(activity.query.section, 'filters');
+  assert.equal(Object.hasOwn(activity.values, 'MinDate'), kind !== 'emby');
+  assert.equal(Object.hasOwn(activity.values, 'Order'), advanced);
+  const filtered = await session.loadAdminState('activity', undefined, undefined, undefined, {
+    HasUserId: 'true', ...(kind !== 'emby' && { MinDate: '2099-12-31' }),
+    ...(advanced && { Order: [{ by: 'LogSeverity', direction: 'Ascending' }, { by: 'DateCreated', direction: 'Descending' }] }),
+  });
+  assert.equal(filtered.values.HasUserId, 'true');
+  if (kind !== 'emby') assert.equal(filtered.schema.sections[0].fields[0].id, 'empty');
   for (const page of ['sessions', 'devices']) {
     const clients = await view(page);
     assert.ok(clients.schema.sections.some(section => section.fields.some(field =>

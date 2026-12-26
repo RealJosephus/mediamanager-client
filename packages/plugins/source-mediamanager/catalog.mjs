@@ -30,7 +30,7 @@ const accountHistory = async () => ({ tracks: true, search: false });
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request @param {string} serverId */
 function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({
-    backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, labels, extension: storageAdmin(request),
+    backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, activityMode: 'full', labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
     approvals: accountApprovals(request, serverId, () => true),
     reviewConfiguration: configurationEditor(request), deviceReview: deviceReview(request), executionReview: executionReview(request),

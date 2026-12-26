@@ -20,8 +20,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption & { account?: true }; close(removed?: string): void;
 }) {
   const host = useMemo(() => ({
-    loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account') =>
-      source.call('loadAdminView', id, page, presentation, formats, scope),
+    loadAdminView: (id: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account',
+      query?: Readonly<Record<string, unknown>>) => source.call('loadAdminView', id, page, presentation, formats, scope, query),
     saveAdminView: (id: string, revision: string, changes: Readonly<Record<string, unknown>>) =>
       source.call('saveAdminView', id, revision, changes),
     browseAdminDirectory: (id: string, revision: string, field: string, parent?: string) =>
@@ -128,6 +128,10 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
             <PluginFields key={admin.fieldKey} schema={schema}
             sectionId={section.id} locale={locale} scope={JSON.stringify([slot.slotId, admin.currentPage, section.id])}
               values={admin.draft} change={admin.setValue} busy={disabled} {...admin.fieldActions(section)} />
+            {admin.query && <div className="admin-query-actions">
+              <button type="button" disabled={disabled} onClick={() => admin.applyQuery()}>{admin.query.applyLabel}</button>
+              <button type="button" disabled={disabled} onClick={() => admin.applyQuery(true)}>{admin.query.resetLabel}</button>
+            </div>}
           </div>)}
         {section && admin.dirty && <div className="schema-status-card admin-save-bar" role="region" aria-label={t('admin:review')}>
           <strong>{t('admin:review')}</strong>

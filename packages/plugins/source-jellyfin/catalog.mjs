@@ -25,6 +25,8 @@ import { isManagementIdentity, authorizationHeader, authenticatePlayback, playba
 
 const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
 const splashscreen = { exposesLocation: (/** @type {unknown} */ version) => atLeast(version, '10.11') };
+/** @param {unknown} version @returns {'full' | 'since'} */
+const activityMode = version => atLeast(version, '12.0') ? 'full' : 'since';
 const pageSize = 40;
 const guid = /^(?:[\da-f]{32}|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})$/i;
 const hlsMime = 'application/vnd.apple.mpegurl';
@@ -309,7 +311,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     return request(path, options);
   };
   const admin = policy?.IsAdministrator === true
-    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen,
+    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen, activityMode,
       approvals: accountApprovals(authorized, serverId, version => atLeast(version, '10.9')) })
     : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true || deletionGrant(policy)
       ? itemOperations(authorized, root, userId) : undefined;
@@ -900,7 +902,7 @@ function openAdminKey(address, token, context, serverId) {
   const root = serverRoot(address);
   return connectAdminKey('Jellyfin', address, token, context.storage,
     credential => createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, credential),
-    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen,
+    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen, activityMode,
       approvals: accountApprovals(request, id, version => atLeast(version, '10.9')) }), serverId);
 }
 

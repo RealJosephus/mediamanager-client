@@ -2460,6 +2460,61 @@ test('Emby shows real category counts without claiming an empty library or an un
   assert.deepEqual(reads, ['Items/Counts', 'Items/Counts?UserId=' + id]);
 });
 
+test('activity queries use typed native filters and repeated sort keys without copying criteria into links', async () => {
+  const reads: URLSearchParams[] = [];
+  const source = adminOperations(async (path, init) => {
+    assert.equal(init?.method ?? 'GET', 'GET');
+    const url = new URL(path, address);
+    assert.equal(url.pathname, '/System/ActivityLog/Entries');
+    reads.push(url.searchParams);
+    return Response.json({ TotalRecordCount: 2, Items: [{ Type: 'Test', Severity: 'Debug', Name: 'Example',
+      ShortOverview: 'Test', Overview: 'api_key=private-value' }] });
+  }, address, { activityMode: 'full' });
+  const query = { HasUserId: 'true', Name: 'A & B', Type: 'Test', ItemId: '01234567-89ab-cdef-0123-456789abcdef',
+    MinDate: '2024-02-29T04:30:01.1234567+08:00', MaxDate: '2024-02-29', Username: 'Élodie', Severity: 'Debug',
+    Overview: 'test', ShortOverview: 'login',
+    Order: [{ by: 'Overiew', direction: 'Ascending' }, { by: 'DateCreated', direction: 'Descending' }] };
+  const first = await source.loadAdminState('activity', 'form', 'zh-CN', undefined, query);
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.equal(first.query?.applyLabel, '应用筛选');
+  assert.equal(first.values.ItemId, '0123456789abcdef0123456789abcdef');
+  assert.deepEqual(first.values.Order, query.Order);
+  assert.doesNotMatch(JSON.stringify(first), /private-value/);
+  assert.doesNotMatch(JSON.stringify([first.pages, first.baselineSnapshot]), /Élodie|A & B/);
+  assert.equal(first.pages?.[0]?.carryQuery, true);
+  const next = await source.loadAdminState(first.pages![0]!.value, undefined, 'en-US', undefined, query);
+  assert.equal(next.query, undefined);
+  assert.equal(next.pages?.length, 0);
+  assert.equal(reads.length, 2);
+  for (const [index, read] of reads.entries()) {
+    assert.deepEqual(read.getAll('SortBy'), ['Overiew', 'DateCreated']);
+    assert.deepEqual(read.getAll('SortOrder'), ['Ascending', 'Descending']);
+    assert.equal(read.get('StartIndex'), String(index));
+    assert.equal(read.get('MinDate'), '2024-02-28T20:30:01.1234567Z');
+    assert.equal(read.get('MaxDate'), '2024-02-29T23:59:59.9999999Z');
+    assert.equal(read.get('ItemId'), first.values.ItemId);
+    for (const key of ['HasUserId', 'Username', 'Name', 'Type', 'Severity', 'Overview', 'ShortOverview'] as const) {
+      assert.equal(read.get(key), query[key]);
+    }
+  }
+  for (const invalid of [{ Order: [query.Order[0], query.Order[0]] }, { SortOrder: 'forged' }, { Order: [null] },
+    { Order: [{ by: 'Overview', direction: 'Descending' }] }, { Severity: 'Other' }, { HasUserId: true },
+    { MinDate: '2026-02-29' }, { MaxDate: '2025-01-01T00:00' }, { MinDate: '2025-01-02', MaxDate: '2025-01-01' },
+    { ItemId: '0'.repeat(32) }, { Username: { value: 'bad' } }]) {
+    await assert.rejects(source.loadAdminState('activity', undefined, undefined, undefined, invalid), /invalid-setting/);
+  }
+  await assert.rejects(source.loadAdminState('users', undefined, undefined, undefined, query), /forbidden/);
+  assert.equal(reads.length, 2);
+  await source.loadAdminState('activity');
+  assert.equal(reads.at(-1)?.toString(), 'StartIndex=0&Limit=50');
+  for (const activityMode of ['since', 'user'] as const) {
+    const legacy = adminOperations(async () => Response.json({ TotalRecordCount: 0, Items: [] }), address, { activityMode });
+    const state = await legacy.loadAdminState('activity');
+    assert.deepEqual(state.schema.sections[1]?.fields.map(field => field.id), activityMode === 'user' ? ['HasUserId'] : ['HasUserId', 'MinDate']);
+    await assert.rejects(legacy.loadAdminState('activity', undefined, undefined, undefined, query), /invalid-setting/);
+  }
+});
+
 test('system controls recheck elevation and identity, skip refresh after a stop and page the activity feed', async () => {
   const info = { Id: 'one', ServerName: 'Media', CanSelfRestart: true, HasPendingRestart: true, ProgramDataPath: '/config' };
   let allowed = true, status = 200;
