@@ -606,6 +606,62 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   assert.deepEqual(reads, ['/']);
 });
 
+test('in-process administration validates the original form and sends only the values confirmed at dispatch', async t => {
+  const choices = [{ value: 'public', label: 'Public' }, { value: 'private', label: 'Private', disabled: true }];
+  const baseline = { revision: 'original' };
+  const gate = Promise.withResolvers<void>();
+  const received: unknown[] = [];
+  async function loadAdminState(): Promise<SourceAdminState> {
+    return { schema: { version: 1, sections: [{ id: 'permissions', title: 'Permissions', fields: [
+      { id: 'editable', kind: 'switch', label: 'Editable' },
+      { id: 'targets', kind: 'multiselect', label: 'Targets', options: choices },
+      { id: 'apply', kind: 'danger-action', label: 'Apply', confirmMessage: 'Apply?' },
+    ] }] }, values: { editable: false, targets: ['public'] }, editableFields: ['targets'], baselineSnapshot: baseline };
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'editor', name: 'Editor', version: '1.0.0', slot: 'source', sourceCapabilities: ['declarativeAdmin'] },
+    async connect() {
+      return {
+        serverId: 'server', serverName: 'Server', playable: true, async signOut() {},
+        loadAdminState,
+        async saveAdminState(changes, snapshot) {
+          await gate.promise;
+          assert.equal(snapshot, baseline);
+          received.push(changes);
+          return loadAdminState();
+        },
+        async performAdminAction(_id, values, snapshot) {
+          await Promise.resolve();
+          assert.equal(snapshot, baseline);
+          received.push(values);
+          return { outcome: 'completed', message: 'Applied' };
+        },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: 'editor', deviceId: 'client', values: {} });
+  const view = await hub.loadAdminView(slotId);
+  const options = view.schema.sections[0]!.fields[1]!.options!;
+  Object.assign(options[1]!, { disabled: false });
+  assert.ok(choices[1]!.disabled);
+  choices[1]!.disabled = false;
+  (view.editableFields as string[]).push('editable');
+  await assert.rejects(hub.saveAdminView(slotId, view.revision, { editable: true }), /forbidden/);
+  await assert.rejects(hub.saveAdminView(slotId, view.revision, { targets: ['private'] }), /invalid-setting/);
+  const edits = { targets: ['public'] };
+  const action = hub.performAdminAction(slotId, view.revision, 'apply', edits);
+  edits.targets.push('private');
+  await action;
+  const changes = { targets: ['public'] };
+  const saving = hub.saveAdminView(slotId, view.revision, changes);
+  changes.targets[0] = 'private';
+  gate.resolve();
+  await saving;
+  assert.deepEqual(received, [{ targets: ['public'] }, { targets: ['public'] }]);
+});
+
 test('revoking administration aborts only the owning invocation and discards late results after unlock', async t => {
   const operations: AbortSignal[] = [];
   const completions: ReturnType<typeof Promise.withResolvers<void>>[] = [];

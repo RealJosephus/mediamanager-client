@@ -3,6 +3,23 @@ import type { SourceAdminState } from '@mediamanager/plugin-sdk';
 type Baseline = Pick<SourceAdminState, 'schema' | 'editableFields' | 'values' | 'document' | 'asymmetricProtectedFields' | 'actionDraftKeys'>;
 type Values = Readonly<Record<string, unknown>>;
 
+// TV may call the host in process. Detach the declarative data at each
+// boundary just as a worker would, without serializing large file strings
+// or dropping optional fields whose value is explicitly undefined.
+export function copyAdminData<T>(value: T): T {
+  const active = new Set<object>();
+  const copy = (item: unknown): unknown => {
+    if (item === null || typeof item !== 'object') return item;
+    if (active.has(item)) throw Error('response');
+    active.add(item);
+    const result = Array.isArray(item) ? item.map(copy)
+      : Object.fromEntries(Object.entries(item).map(([key, child]) => [key, copy(child)]));
+    active.delete(item);
+    return result;
+  };
+  return copy(value) as T;
+}
+
 export function checkedActionDraftKeys(state: Baseline, canPerformActions: boolean) {
   const keys = state.actionDraftKeys;
   if (keys === undefined) return;

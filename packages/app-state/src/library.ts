@@ -1,5 +1,5 @@
 import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
-import { checkedActionDraftKeys } from './admin-draft.ts';
+import { checkedActionDraftKeys, copyAdminData } from './admin-draft.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
 import { sameDecoderFiles, validDecoderTracks } from '@mediamanager/host-core/decoder-tracks';
 import { connectionFlows } from './connection-flows.ts';
@@ -1012,8 +1012,12 @@ export function createLibraryHub(
     }
   }
 
-  function publishAdminView(slotId: string, state: SourceAdminState, session: SourceSession, presentation?: 'form', account = false): AdminView {
+  function publishAdminView(slotId: string, supplied: SourceAdminState, session: SourceSession, presentation?: 'form', account = false): AdminView {
     if (requireAdmin(slotId) !== session) throw new Error('forbidden');
+    // The provider owns its opaque baseline. Only the form crosses into the
+    // renderer, which must not hold a reference to the validation snapshot.
+    const { baselineSnapshot, ...form } = supplied;
+    const state = copyAdminData(form);
     if (!validateUiSchema(state.schema).valid) throw new Error('response');
     const revision = createId();
     const fields = state.schema.sections.flatMap(section => section.fields);
@@ -1026,9 +1030,11 @@ export function createLibraryHub(
     const document = presentation === 'form' ? undefined : state.document;
     const canPerformActions = !!(account ? session.performAccountAction : session.performAdminAction);
     const actionDraftKeys = checkedActionDraftKeys(state, canPerformActions);
-    adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document }, directories: new Map() });
-    return { schema: state.schema, values, editableFields, actionDraftKeys, asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
-      canBrowseDirectories: !account && !!directoryProvider(slotId, session), canPerformActions };
+    const view = copyAdminData({ schema: state.schema, values, editableFields, actionDraftKeys,
+      asymmetricProtectedFields: state.asymmetricProtectedFields, pages: state.pages, document, revision,
+      canBrowseDirectories: !account && !!directoryProvider(slotId, session), canPerformActions });
+    adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new Map() });
+    return view;
   }
 
   function directoryProvider(slotId: string, session: SourceSession): SourceSession['browseAdminDirectory'] {
@@ -1961,6 +1967,7 @@ export function createLibraryHub(
       const { state: snapshot, directories, presentation, account } = adminSnapshot(slotId, revision);
       const save = account ? session.saveAccountState : session.saveAdminState;
       if (!save) throw new Error('forbidden');
+      changes = copyAdminData(changes);
       const fields = snapshot.schema.sections.flatMap(section => section.fields);
       const values = { ...snapshot.values, ...changes };
       for (const [key, value] of Object.entries(changes)) {
@@ -1982,6 +1989,7 @@ export function createLibraryHub(
       const current = adminSnapshot(slotId, revision);
       if (current.running) throw new Error('forbidden');
       const { state: snapshot, directories } = current;
+      values = copyAdminData(values);
       const draft = { ...snapshot.values, ...values };
       delete draft[actionId];
       const section = snapshot.schema.sections.find(group => group.fields.some(field =>
