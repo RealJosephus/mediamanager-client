@@ -73,6 +73,24 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     const encoding = await owner.loadAdminState('encoding');
     assert.ok(encoding.pages.some(option => option.value === pluginKey(page)));
     assert.ok(encoding.pages.every(option => index.pages.some(entry => entry.value === option.value)));
+    assert.ok(encoding.pages.some(option => option.value === 'encoder-hardware'));
+    const hardware = await form('encoder-hardware');
+    const graph = await (await admin('Encoding/HwaConfig')).json();
+    assert.equal(graph.IsInitialized, true);
+    assert.equal(hardware.values.mode, graph.ModeLegend || graph.ConfigMode);
+    assert.ok(!JSON.stringify(hardware).includes(graph.Root.Id));
+    if (graph.ShowDeviceSelector && graph.ConfigMode === 'Basic') {
+      const current = graph.BasicModeOptions.find(option => option.NodeId === graph.BasicSelectedNodeId);
+      if (byId(hardware, 'device')) {
+        const selected = byId(hardware, 'device').options.find(option => option.value === hardware.values.device);
+        assert.equal(selected.label, current.Text);
+        assert.notEqual(selected.value, current.NodeId);
+      } else {
+        assert.equal(hardware.values.currentDevice, current.Text);
+        await assert.rejects(owner.performAdminAction('choose', { device: 'choice.0' }, hardware.baselineSnapshot), /forbidden/);
+      }
+    }
+    assert.equal((await (await admin('Encoding/HwaConfig')).json()).HasUnsavedChanges, graph.HasUnsavedChanges);
     t.diagnostic('Encoder pages ' + JSON.stringify(encoding.pages.map(option => option.value.split(':').at(-1))));
     const state = await form(pluginKey(page));
     const pageId = new URLSearchParams(page.Href.split('?')[1]).get('PageId');

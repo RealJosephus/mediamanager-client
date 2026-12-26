@@ -2,6 +2,7 @@
 import { fieldValueIssue } from '../../plugin-sdk/src/ui-values.ts';
 import { json, record, rows } from '../media-browser-values.mjs';
 import { resolution } from './transcoding.mjs';
+import { hardwareEditor, hardwarePage } from './hardware.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminActionResult} ActionResult */
@@ -9,9 +10,11 @@ import { resolution } from './transcoding.mjs';
 /** @typedef {import('./generic-edit.mjs').WireObject} Wire */
 /** @typedef {import('./generic-edit.mjs').Translate} Translate */
 /** @typedef {(path: string, init?: RequestInit) => Promise<Response>} Request */
-/** @typedef {{ request: Request; get: (path: string) => Promise<unknown>; tr: Translate; verify: () => Promise<Wire> }} Context */
+/** @typedef {{ request: Request; get: (path: string) => Promise<unknown>; tr: Translate; verify: () => Promise<Wire>;
+ * child: (open: () => Promise<Editor>) => string }} Context */
 /** @typedef {{ state: State; save?: (changes: Readonly<Wire>, consume: () => void) => Promise<State>;
- * act?: (id: string, values: Readonly<Wire>, consume: () => void) => Promise<ActionResult> }} Editor */
+ * act?: (id: string, values: Readonly<Wire>, consume: () => void) => Promise<ActionResult>;
+ * close?: () => Promise<void> }} Editor */
 
 const configuration = 'System/Configuration/encoding';
 export const videoLimits = 'encoder-output';
@@ -40,7 +43,7 @@ export function encoderOwner(menu) {
 
 /** @param {Translate} tr */
 export function encoderLinks(tr) {
-  return [{ value: videoLimits, label: tr('Video transcoding') }];
+  return [{ value: videoLimits, label: tr('Video transcoding') }, { value: hardwarePage, label: tr('Hardware acceleration') }];
 }
 
 /** @param {Wire} config @param {Translate} tr @returns {State} */
@@ -139,8 +142,8 @@ export async function initializedGraph(request) {
 }
 
 /** @param {Request} request @param {() => Promise<Wire[]>} menu @param {string} owner
- * @param {string} serverId @param {Translate} tr @param {string} page @returns {Promise<Editor>} */
-export async function openEncoder(request, menu, owner, serverId, tr, page) {
+ * @param {string} serverId @param {Translate} tr @param {string} page @param {Context['child']} child @returns {Promise<Editor>} */
+export async function openEncoder(request, menu, owner, serverId, tr, page, child) {
   /** @param {string} path */
   const get = async path => json(await request(path, { cache: 'no-store' }));
   async function verify() {
@@ -149,10 +152,10 @@ export async function openEncoder(request, menu, owner, serverId, tr, page) {
     if (!owner || encoderOwner(listing) !== owner) throw changed();
     return info;
   }
-  if (page === videoLimits) {
-    await verify();
-    await initializedGraph(request);
-    return outputEditor({ request, get, verify, tr });
-  }
+  await verify();
+  const graph = await initializedGraph(request);
+  const context = { request, get, verify, tr, child };
+  if (page === videoLimits) return outputEditor(context);
+  if (page === hardwarePage) return hardwareEditor(context, graph);
   throw forbidden();
 }

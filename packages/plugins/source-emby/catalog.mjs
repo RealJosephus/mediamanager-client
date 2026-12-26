@@ -1043,6 +1043,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       await serialized(async () => {
         if (!token) return;
         try {
+          if (admin && 'dispose' in admin && typeof admin.dispose === 'function') await admin.dispose().catch(() => undefined);
           await finish(true).catch(() => undefined);
           await finish().catch(() => undefined);
           try { await request('Sessions/Logout', { method: 'POST' }); }

@@ -87,7 +87,7 @@ export function accountHistory(version) {
   return { tracks: atLeast(version, '4.7.0.33'), search: atLeast(version, '4.10.0.5') };
 }
 
-/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>>} Admin */
+/** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>> & { dispose(): Promise<void> }} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   async function readVersion() {
@@ -109,6 +109,15 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   let encoderPlugin;
   /** @type {Awaited<ReturnType<typeof openEncoder>> | undefined} */
   let encoder;
+  let nextEncoderPage = 0;
+  /** @type {Map<string, () => ReturnType<typeof openEncoder>>} */
+  const encoderPages = new Map();
+  /** @param {() => ReturnType<typeof openEncoder>} open */
+  function encoderPage(open) {
+    const key = 'encoder-child:' + ++nextEncoderPage;
+    encoderPages.set(key, open);
+    return key;
+  }
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user', orderField: 'Shuffle',
     storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels, minimumPadding: -900,
@@ -221,7 +230,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     legacyVideo = !encoderPlugin && (codecEndpoint || available.has(tone.key));
     for (const [key, page] of available) pages.set(key, page);
     return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'),
-      [...options(available.values()), ...encoderPlugin ? encoderLinks(tr) : [], ...sharedPages()]);
+      [...options(available.values()), ...(encoderPlugin ? encoderLinks(tr) : []), ...sharedPages()]);
   }
   /** @param {string} id */
   async function view(id) {
@@ -337,6 +346,16 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return reply;
   }
   return {
+    dispose: () => serialized(async () => {
+      const close = encoder?.close;
+      encoder = undefined;
+      encoderPages.clear();
+      current = settings = video = undefined;
+      pages.clear();
+      paths.clear();
+      revision++;
+      await close?.();
+    }),
     loadAdminState: (page, _presentation, uiLocale, formats, query) => serialized(async () => {
       await authorize();
       if (query !== undefined && page !== 'activity' && !page?.startsWith('activity:') && !channelDirectory(page)) throw Error('forbidden');
@@ -344,11 +363,22 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         clientLocale = uiLocale;
         tr = localize(adminLabels, clientLocale);
       }
+      const child = page && encoderPages.get(page);
+      if (encoder?.close) {
+        const close = encoder.close;
+        encoder = undefined;
+        await close();
+      }
+      if (!child) encoderPages.clear();
       if (page === undefined) return publish(await index());
+      if (child) {
+        const view = await child();
+        return publish(view.state, undefined, false, undefined, view);
+      }
       const link = encoderPlugin && encoderLinks(tr).find(item => item.value === page);
       if (link && encoderPlugin) {
         try {
-          const view = await openEncoder(request, menu, encoderPlugin, serverId, tr, page);
+          const view = await openEncoder(request, menu, encoderPlugin, serverId, tr, page, encoderPage);
           return publish(view.state, undefined, false, undefined, view);
         } catch (error) {
           if (!unavailable(error) && !(error instanceof Error && error.message === 'unsupported')) throw error;
