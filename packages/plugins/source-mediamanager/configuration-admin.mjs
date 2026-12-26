@@ -1,5 +1,6 @@
 // @ts-check
 import { readConfiguration, strongETag, writeConfiguration } from '../media-browser-configuration.mjs';
+import { channelAdministration } from '../media-browser-channels.mjs';
 
 // On the native API these locks travel as Int32 values, including in NFOs.
 export const metadataLockIds = Object.freeze({
@@ -8,6 +9,19 @@ export const metadataLockIds = Object.freeze({
 });
 
 /** @typedef {import('../media-browser-admin.mjs').AdminRequest} AdminRequest */
+
+/** @param {AdminRequest} request @param {string} serverId */
+export function channelManagement(request, serverId) {
+  const review = configurationEditor(request);
+  /** @param {import('../media-browser-admin.mjs').Translate} tr @param {string} [userId] */
+  return (tr, userId) => channelAdministration((path, init) => request('emby/' + path, init), userId, serverId, tr,
+    async () => {
+      // The assignment API uses the management ID. Keep the revision of the
+      // reviewed live TV configuration through the final mapping write.
+      const { write } = await review('System/Configuration/livetv');
+      return (path, init) => write('emby/' + path, init);
+    });
+}
 
 /** @param {AdminRequest} request @param {string} tag @returns {AdminRequest} */
 function checkedWrite(request, tag) {

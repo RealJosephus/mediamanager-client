@@ -625,21 +625,21 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     assert.deepEqual((await read()).ListingProviders[0].ChannelMappings, []);
     assert.equal((await open()).values.guideChannel, 'auto');
   }
-  if (embyChannels) {
-    const sources = await embyChannels.loadAdminState('live-sources');
+  for (const manager of embyChannels ? [embyChannels, owner] : []) {
+    const sources = await manager.loadAdminState('live-sources');
     assert.ok(sources.pages.some(entry => entry.value === 'live-channels'));
-    const inventory = await embyChannels.loadAdminState('live-channels');
+    const inventory = await manager.loadAdminState('live-channels');
     assert.ok(validateUiSchema(inventory.schema).valid);
     assert.equal(inventory.pages.length, 1);
     const key = inventory.pages[0].value;
     const station = async () => {
-      const row = await embyChannels.loadAdminState(key);
+      const row = await manager.loadAdminState(key);
       assert.ok(validateUiSchema(row.schema).valid);
       assert.doesNotMatch(JSON.stringify(row), /controlled-source|controlled-guide|127\.0\.0\.1|ManagementId/);
       return row;
     };
     const action = async (item, command, values = {}) => {
-      const answer = await embyChannels.performAdminAction(command, values, item.baselineSnapshot);
+      const answer = await manager.performAdminAction(command, values, item.baselineSnapshot);
       assert.equal(answer.outcome, 'completed');
     };
     await action(await station(), 'disable');
@@ -649,7 +649,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     await action(disabled, 'enable');
     assert.equal((await recorder.listChannels()).length, 1);
     const map = async label => {
-      const choices = await embyChannels.loadAdminState((await station()).pages[0].value);
+      const choices = await manager.loadAdminState((await station()).pages[0].value);
       const field = choices.schema.sections[0].fields.find(item => item.id === 'guideChannel');
       const option = field.options.find(choice => choice.label === label);
       await action(choices, 'mapChannel', { guideChannel: option.value });

@@ -1,11 +1,12 @@
 // @ts-check
-import { action } from '../media-browser-controls.mjs';
-import { display, record, rows } from './generic-edit.mjs';
+import { action } from './media-browser-controls.mjs';
+import { display, json, record, rows } from './media-browser-values.mjs';
 
-/** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminState} State */
-/** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
-/** @typedef {import('./generic-edit.mjs').WireObject} Wire */
-/** @typedef {import('./generic-edit.mjs').Translate} Translate */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
+/** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
+/** @typedef {import('./media-browser-values.mjs').WireObject} Wire */
+/** @typedef {(key: string, values?: Record<string, string | number>) => string} Translate */
+/** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {{ id: string; key: string; index: number; reorder: boolean }} Target */
 /** @typedef {{ target: Target; provider?: string }} Link */
 /** @typedef {{ id: string; name: string }} Choice */
@@ -62,10 +63,10 @@ function choices(data, provider) {
 
 /** @param {string | undefined} page */
 export const channelDirectory = page => page === channelList || !!page?.startsWith(channelList + ':');
-/** @param {(path: string, init?: RequestInit) => Promise<Response>} request
- * @param {(response: Response) => Promise<unknown>} json @param {string} userId @param {string} serverId
- * @param {() => Translate} translate */
-export function channelAdministration(request, json, userId, serverId, translate) {
+/** @param {Request} request
+ * @param {string | undefined} userId @param {string} serverId
+ * @param {Translate} tr @param {() => Promise<Request>} [reviewMapping] */
+export function channelAdministration(request, userId, serverId, tr, reviewMapping) {
   /** @type {Map<string, Link>} */
   const links = new Map();
   let grant = 0, lastDraft = '', draftKey = '';
@@ -99,12 +100,11 @@ export function channelAdministration(request, json, userId, serverId, translate
       if (error instanceof Error && 'status' in error && [404, 405, 500, 501, 503].some(status => status === error.status)) return state;
       throw error;
     }
-    return { ...state, pages: [...state.pages ?? [], { value: channelList, label: translate()('Manage channels') }] };
+    return { ...state, pages: [...state.pages ?? [], { value: channelList, label: tr('Manage channels') }] };
   }
 
   /** @param {string} page @param {Readonly<Wire>} [query] @returns {Promise<State>} */
   async function directory(page, query) {
-    const tr = translate();
     const start = page === channelList ? 0 : Number(page.slice(channelList.length + 1));
     if (!Number.isSafeInteger(start) || start < 0 || start % limit !== 0 || start > 2147483647) throw forbidden();
     if (query && (!record(query) || Object.keys(query).some(key => key !== 'mapping'))) throw Error('invalid-setting');
@@ -158,14 +158,18 @@ export function channelAdministration(request, json, userId, serverId, translate
     let selected = item.provider, mapped = item.channel;
     if (!item.disabled) {
       const [detail, options] = await Promise.all([
-        read('Users/' + encodeURIComponent(userId) + '/Items/' + item.id + '?Fields=ChannelMappingInfo&ExcludeFields=Chapters,MediaSources,MediaStreams,Subviews'),
+        userId ? read('Users/' + encodeURIComponent(userId) + '/Items/' + item.id + '?Fields=ChannelMappingInfo&ExcludeFields=Chapters,MediaSources,MediaStreams,Subviews') : undefined,
         read('LiveTv/ListingProviders?' + new URLSearchParams({ ChannelId: item.id })),
       ]);
-      if (!record(detail) || detail.Id !== item.id || detail.Type !== 'TvChannel' || detail.ManagementId !== item.key ||
-        detail.ServerId && detail.ServerId !== serverId) throw changed();
-      selected = optional(detail.ListingsProviderId);
-      mapped = optional(detail.ListingsChannelId);
-      if (item.provider && item.provider !== selected || item.channel && item.channel !== mapped) throw changed();
+      // An administrator key has no user library. The management record
+      // already carries both assignment IDs for these connections.
+      if (userId) {
+        if (!record(detail) || detail.Id !== item.id || detail.Type !== 'TvChannel' || detail.ManagementId !== item.key ||
+          detail.ServerId && detail.ServerId !== serverId) throw changed();
+        selected = optional(detail.ListingsProviderId);
+        mapped = optional(detail.ListingsChannelId);
+        if (item.provider && item.provider !== selected || item.channel && item.channel !== mapped) throw changed();
+      }
       guides = choices(options, true);
       if (provider) {
         if (!guides.some(choice => choice.id === provider)) throw changed();
@@ -182,8 +186,9 @@ export function channelAdministration(request, json, userId, serverId, translate
     const stored = links.get(page);
     if (!stored) throw changed();
     const link = stored;
-    const tr = translate();
+    const mappingWrite = await reviewMapping?.();
     const prior = await review(link);
+    if (links.get(page) !== link) throw changed();
     const { item, total, guides, channels, selected, mapped } = prior;
     const { target, provider } = link;
     const name = item.name;
@@ -233,14 +238,15 @@ export function channelAdministration(request, json, userId, serverId, translate
     const state = { schema: { version: 1, sections: [{ id: 'station', title: name, fields }] }, values,
       pages, editableFields: [], baselineSnapshot: {}, actionDraftKeys };
 
-    /** @param {string} command @param {Readonly<Wire>} input */
-    async function act(command, input) {
+    /** @param {string} command @param {Readonly<Wire>} input @param {() => void} consume */
+    async function act(command, input, consume) {
       if (!fields.some(field => field.id === command && field.kind === 'danger-action') ||
         !record(input) || Object.keys(input).some(field => field !== 'guideChannel' || !provider)) throw forbidden();
       const choice = channels.find((_, i) => input.guideChannel === 'option.' + i);
       if (provider && !choice) throw forbidden();
       if (links.get(page) !== link || JSON.stringify(await review(link)) !== JSON.stringify(prior) ||
         links.get(page) !== link) throw changed();
+      consume();
       const base = path + '/' + item.id + '/';
       if (command === 'disable' || command === 'enable') {
         const disabled = command === 'disable';
@@ -257,9 +263,11 @@ export function channelAdministration(request, json, userId, serverId, translate
       } else {
         const next = provider ?? 'none', channel = choice?.id ?? '';
         if (selected !== next || channel !== mapped) {
-          const body = new URLSearchParams({ providerId: next, tunerChannelId: item.key, providerChannelId: channel });
-          await json(await request('LiveTv/ChannelMappings', { method: 'POST', body: body.toString(),
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' } }));
+          const fields = { providerId: next, tunerChannelId: item.key, providerChannelId: channel };
+          await json(mappingWrite
+            ? await mappingWrite('LiveTv/ChannelMappings', { method: 'POST', body: JSON.stringify(fields) })
+            : await request('LiveTv/ChannelMappings', { method: 'POST', body: new URLSearchParams(fields).toString(),
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' } }));
           const saved = await review(link);
           if (saved.selected !== next || saved.mapped !== channel) throw changed();
         }
@@ -269,5 +277,5 @@ export function channelAdministration(request, json, userId, serverId, translate
     }
     return { state, act };
   }
-  return { attach, directory, editor, details };
+  return { attach, directory, editor, details, channelDirectory };
 }

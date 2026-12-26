@@ -3,28 +3,14 @@
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} UiSchemaField */
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
 import { fieldValueError, isInputField, isUiFieldEnabled, isUiFieldVisible, matchesUiCondition } from '../../plugin-sdk/src/ui-values.ts';
+import { credentialUrl, display, record, rows } from '../media-browser-values.mjs';
+export { display, record, rows } from '../media-browser-values.mjs';
 
 /** @typedef {(key: string, values?: Record<string, string | number>) => string} Translate */
 /** @typedef {Record<string, unknown>} WireObject */
-/** @param {unknown} value @returns {value is WireObject} */
-export function record(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-/** @param {unknown} value @returns {WireObject[]} */
-export function rows(value, limit = 2048) {
-  if (!Array.isArray(value) || value.length > limit || !value.every(record)) throw new Error('response');
-  return value;
-}
 
 const reserved = new Set(['__proto__', 'constructor', 'prototype']);
 const sensitive = /password|passwd|secret|token|credential|api.?key|private.?key|supporter.?key|access.?key|connection.?string|authorization/i;
-const credentialUrl = /(?:[?&](?:api[_-]?key|access[_-]?token|x-emby-token|token|password)=|:\/\/[^/\s]+@|\bBearer\s+[\w.-]+)/i;
-/** @param {unknown} value */
-export function display(value, fallback = '') {
-  if (typeof value !== 'string' || value.length > 8192 || credentialUrl.test(value)) return fallback;
-  return value.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/<br\s*\/?\s*>/gi, '\n')
-    .replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').trim() || fallback;
-}
 
 /** @param {unknown} path */
 function segments(path) {

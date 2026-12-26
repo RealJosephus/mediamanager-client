@@ -12,6 +12,19 @@ import libraryLabels from './media-browser-library-labels.mjs';
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Manage channels": ["Manage channels", "管理频道", "管理頻道", "管理頻道", "チャンネルの管理", "채널 관리", "Kanäle verwalten", "Gérer les chaînes", "Gestionar canales", "إدارة القنوات", "ניהול ערוצים"],
+  "All channels": ["All channels", "全部频道", "所有頻道", "所有頻道", "すべてのチャンネル", "모든 채널", "Alle Kanäle", "Toutes les chaînes", "Todos los canales", "جميع القنوات", "כל הערוצים"],
+  "Manually mapped": ["Manually mapped", "已手动映射", "已手動對應", "已手動配對", "手動で割り当て済み", "수동 매핑됨", "Manuell zugeordnet", "Associées manuellement", "Asignados manualmente", "مرتبطة يدويًا", "משויכים ידנית"],
+  "No guide mapping": ["No guide mapping", "未映射节目单", "未對應節目表", "未配對節目表", "番組表の割り当てなし", "편성표 매핑 없음", "Keine Programmzuordnung", "Sans guide associé", "Sin guía asignada", "بلا دليل مرتبط", "ללא שיוך ללוח שידורים"],
+  "Enable channel": ["Enable channel", "启用频道", "啟用頻道", "啟用頻道", "チャンネルを有効にする", "채널 활성화", "Kanal aktivieren", "Activer la chaîne", "Activar canal", "تفعيل القناة", "הפעלת ערוץ"],
+  "Disable channel": ["Disable channel", "禁用频道", "停用頻道", "停用頻道", "チャンネルを無効にする", "채널 비활성화", "Kanal deaktivieren", "Désactiver la chaîne", "Desactivar canal", "تعطيل القناة", "השבתת ערוץ"],
+  "Move up": ["Move up", "上移", "上移", "上移", "上に移動", "위로 이동", "Nach oben", "Monter", "Subir", "نقل لأعلى", "העברה למעלה"],
+  "Move down": ["Move down", "下移", "下移", "下移", "下に移動", "아래로 이동", "Nach unten", "Descendre", "Bajar", "نقل لأسفل", "העברה למטה"],
+  "Move {name} up one position?": ["Move {name} up one position?", "将 {name} 上移一位？", "將 {name} 上移一位？", "將 {name} 上移一位？", "{name} を 1 つ上に移動しますか？", "{name} 채널을 한 칸 위로 이동할까요?", "{name} um eine Position nach oben verschieben?", "Remonter {name} d’une position ?", "¿Subir {name} una posición?", "هل تريد نقل {name} موضعًا واحدًا لأعلى؟", "להעביר את {name} מקום אחד למעלה?"],
+  "Move {name} down one position?": ["Move {name} down one position?", "将 {name} 下移一位？", "將 {name} 下移一位？", "將 {name} 下移一位？", "{name} を 1 つ下に移動しますか？", "{name} 채널을 한 칸 아래로 이동할까요?", "{name} um eine Position nach unten verschieben?", "Descendre {name} d’une position ?", "¿Bajar {name} una posición?", "هل تريد نقل {name} موضعًا واحدًا لأسفل؟", "להעביר את {name} מקום אחד למטה?"],
+  "Remove guide mapping": ["Remove guide mapping", "取消节目单映射", "移除節目表對應", "移除節目表配對", "番組表の割り当てを解除", "편성표 매핑 해제", "Programmzuordnung entfernen", "Dissocier le guide", "Quitar asignación de guía", "إلغاء ربط الدليل", "הסרת השיוך ללוח השידורים"],
+  "Stop importing guide data for {name}?": ["Stop importing guide data for {name}?", "停止导入 {name} 的节目单？", "停止匯入 {name} 的節目表？", "停止匯入 {name} 的節目表？", "{name} の番組表データの取り込みを停止しますか？", "{name} 채널의 편성표 가져오기를 중지할까요?", "Programmdaten für {name} nicht mehr importieren?", "Arrêter d’importer le guide pour {name} ?", "¿Dejar de importar la guía para {name}?", "هل تريد إيقاف استيراد دليل البرامج للقناة {name}؟", "להפסיק לייבא לוח שידורים עבור {name}?"],
+  "Channel updated.": ["Channel updated.", "频道已更新。", "已更新頻道。", "已更新頻道。", "チャンネルを更新しました。", "채널을 업데이트했습니다.", "Kanal aktualisiert.", "Chaîne mise à jour.", "Canal actualizado.", "تم تحديث القناة.", "הערוץ עודכן."],
   ...deletionLabels,
   ...activityLabels,
   ...libraryLabels,

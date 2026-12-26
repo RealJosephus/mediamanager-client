@@ -3,6 +3,8 @@ import test from 'node:test';
 import { validateUiSchema, type SourceAdminState } from '../../packages/plugin-sdk/src/index.ts';
 import { checkedActionDraftKeys } from '../../packages/app-state/src/admin-draft.ts';
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
+import { adminOperations, type AdminRequest } from '../../packages/plugins/media-browser-admin.mjs';
+import { channelManagement } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 function fixture() {
   const stations = Array.from({ length: 49 }, (_, i) => ({
@@ -165,4 +167,43 @@ test('Emby rejects changed station assignments and shifted guide choices and nev
   control.drop = true;
   await assert.rejects(act(await row(), 'enable'), /configuration-changed/);
   assert.equal(control.writes, 2);
+});
+
+test('a management key edits channels without a user library and cannot reuse a stale guide revision', async () => {
+  const station = { Id: '42', Type: 'ChannelManagementInfo', ServerId: 'server', ManagementId: 'opaque.assignment',
+    Disabled: false, SortIndexNumber: 0, Name: 'Studio', ListingsProviderId: 'opaque.guide', ListingsChannelId: 'opaque.one' };
+  let revision = '"live-1"';
+  const attempts: string[] = [];
+  const request: AdminRequest = async (path, init) => {
+    if (path === 'System/Configuration/livetv') return Response.json({ TunerHosts: [] }, { headers: { ETag: revision } });
+    if (path.startsWith('emby/LiveTv/Manage/Channels?')) return Response.json({ Items: [station], TotalRecordCount: 1 });
+    if (path === 'emby/LiveTv/ListingProviders?ChannelId=42') return Response.json([{ Id: 'opaque.guide', Name: 'Guide' }]);
+    if (path === 'emby/LiveTv/ChannelMappingOptions?ProviderId=opaque.guide') return Response.json({ ProviderChannels: [
+      { Id: 'opaque.one', Name: 'News' }, { Id: 'opaque.two', Name: 'Concerts' },
+    ] });
+    assert.equal(path, 'emby/LiveTv/ChannelMappings');
+    assert.equal(init?.method, 'POST');
+    const tag = new Headers(init.headers).get('if-match')!;
+    attempts.push(tag);
+    if (tag !== revision) throw Object.assign(Error('conflict'), { status: 412 });
+    const value = JSON.parse(String(init.body));
+    assert.deepEqual(value, { providerId: 'opaque.guide', tunerChannelId: 'opaque.assignment', providerChannelId: 'opaque.two' });
+    station.ListingsChannelId = value.providerChannelId;
+    return Response.json(station);
+  };
+  const admin = adminOperations(request, 'https://fixture.invalid/', { channelManagement: channelManagement(request, 'server') });
+  const inventory = await admin.loadAdminState('live-channels');
+  const item = await admin.loadAdminState(inventory.pages![0]!.value);
+  const open = () => admin.loadAdminState(item.pages![0]!.value);
+  const save = (state: SourceAdminState) => admin.performAdminAction('mapChannel', { guideChannel: 'option.1' }, state.baselineSnapshot);
+  const initial = await open();
+  assert.doesNotMatch(JSON.stringify(initial), /opaque|live-1/);
+  revision = '"live-2"';
+  await assert.rejects(save(initial), /configuration-changed/);
+  await assert.rejects(save(initial), /configuration-changed/);
+  assert.equal(station.ListingsChannelId, 'opaque.one');
+  const current = await open();
+  assert.equal((await save(current))?.outcome, 'completed');
+  assert.deepEqual(attempts, ['"live-1"', '"live-2"']);
+  assert.equal((await open()).values.guideChannel, 'option.1');
 });

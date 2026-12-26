@@ -12,7 +12,8 @@ import { serverPaths } from '../media-browser-paths.mjs';
 import sharedLabels from '../media-browser-labels.mjs';
 import adminLabels from './admin-labels.mjs';
 import { readTranscoding, saveTranscoding, videoOptions } from './transcoding.mjs';
-import { channelAdministration, channelDirectory } from './channels.mjs';
+import { json } from '../media-browser-values.mjs';
+import { channelAdministration, channelDirectory } from '../media-browser-channels.mjs';
 import { inlineNetwork } from './network-admin.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
@@ -27,7 +28,6 @@ const tonePath = 'Encoding/FullToneMapOptions';
 const codecList = 'Encoding/CodecInformation/Video';
 const pageIdPattern = /^[a-z\d][a-z\d_.: -]{0,191}$/i;
 const ownerPattern = /^(?:[\da-f]{32}|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})$/i;
-const limit = 4 * 1024 * 1024;
 
 /** @param {unknown} error */
 function status(error) {
@@ -36,29 +36,6 @@ function status(error) {
 /** @param {unknown} error */
 function unavailable(error) {
   return [404, 405, 500, 501, 503].some(code => code === status(error));
-}
-
-/** @param {Response} response @returns {Promise<unknown>} */
-async function json(response) {
-  if (Number(response.headers.get('Content-Length')) > limit) throw new Error('response');
-  const reader = response.body?.getReader();
-  let text;
-  if (reader) {
-    const decoder = new TextDecoder(), parts = /** @type {string[]} */ ([]);
-    let size = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > limit) { await reader.cancel(); throw new Error('response'); }
-        parts.push(decoder.decode(value, { stream: true }));
-      }
-      text = parts.join('') + decoder.decode();
-    } finally { reader.releaseLock(); }
-  } else text = await response.text();
-  if (text.length > limit) throw new Error('response');
-  try { return JSON.parse(text); } catch { throw new Error('response'); }
 }
 
 /** @param {Request} request @param {string} userId @param {string} serverId */
@@ -136,6 +113,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
     listingCatalog: true, mapChannels: false, metadataFormat: 'linked', tunerDefaults: true, legacyDiscovery: true,
+    channelManagement: tr => channelAdministration(request, userId, serverId, tr),
     async history() { return accountHistory(await version()); },
     async copyAccounts() {
       // Older servers dispatch CopyDataOptions as a user ID and return 500.
@@ -178,9 +156,6 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const readVideo = () => readTranscoding(request, json, serverId, localize({ ...sharedLabels, ...adminLabels }, clientLocale));
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
   let tr = localize(adminLabels, clientLocale);
-  const stations = channelAdministration(request, json, userId, serverId, () => localize({ ...sharedLabels, ...adminLabels }, clientLocale));
-  /** @type {Awaited<ReturnType<typeof stations.editor>> | undefined} */
-  let station;
   const pages = /** @type {Map<string, Page>} */ (new Map());
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let revision = 0, /** @type {Editor | undefined} */ current;
@@ -311,11 +286,9 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
   }
   /** @param {SourceAdminState} state @param {Editor} [editor] @param {boolean} [sharedPage]
-   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding]
-   * @param {Awaited<ReturnType<typeof stations.editor>>} [channel] @returns {SourceAdminState} */
-  function publish(state, editor, sharedPage = false, transcoding, channel) {
+   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding] @returns {SourceAdminState} */
+  function publish(state, editor, sharedPage = false, transcoding) {
     current = editor;
-    station = channel;
     video = transcoding;
     settings = sharedPage ? state : undefined;
     paths.clear();
@@ -361,11 +334,6 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
-      if (channelDirectory(page)) return publish(await stations.directory(page, query));
-      if (page.startsWith(stations.details)) {
-        const view = await stations.editor(page);
-        return publish(view.state, undefined, false, undefined, view);
-      }
       if (page === videoOptions) {
         if (!legacyVideo) throw Error('forbidden');
         try {
@@ -377,12 +345,13 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         }
       }
       if (sharedPages().some(item => item.value === page) || page === 'live-sources' || page.startsWith('log:') || page.startsWith('activity:')
+        || channelDirectory(page) || page.startsWith('live-station:')
         || page.startsWith('counts:') || page === 'live-discover' || page.startsWith('live-lineup:') || page.startsWith('user:')
         || page.startsWith('user-copy:') || page.startsWith('user-template:') || page.startsWith('device:')
         || page === 'provider-defaults' || page.startsWith('provider-defaults:')
         || page.startsWith('task:') || page.startsWith('library:') || page.startsWith('metadata:')) {
         const state = await shared.loadAdminState(page, undefined, clientLocale, formats, query);
-        return publish(page === 'live-sources' ? await stations.attach(state) : state, undefined, true);
+        return publish(state, undefined, true);
       }
       const target = pages.get(page);
       if (!target) throw new Error('forbidden');
@@ -449,13 +418,6 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       return image;
     },
     performAdminAction: (id, values, snapshot) => serialized(async () => {
-      if (station) {
-        if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
-        await authorize();
-        const prior = station;
-        station = undefined;
-        return prior.act(id, values);
-      }
       if (settings) {
         const state = await settingsBaseline(snapshot);
         const section = state.schema.sections.find(group => group.fields.some(field => field.id === id && field.kind === 'danger-action'));

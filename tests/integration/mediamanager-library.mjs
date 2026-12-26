@@ -787,8 +787,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const channelUser = await (await provision('/Users/New', { Name: channelLogin.username, Password: channelLogin.password })).json();
       await provision('/Users/' + channelUser.Id + '/Policy', { ...channelUser.Policy, IsAdministrator: true });
       const embyChannels = await connectEmby({ address, ...channelLogin, deviceId: randomUUID(), version: '1' });
+      const assignments = [];
       const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
         const path = new URL(String(input)).pathname;
+        if (path === '/emby/LiveTv/ChannelMappings' && init?.method === 'POST') {
+          assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+          assignments.push(JSON.parse(init.body).providerChannelId);
+        }
         if (path.startsWith('/LiveTv/') && ['POST', 'DELETE'].includes(init?.method)) {
           assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
           if (path === '/LiveTv/ChannelMappings' && !writes.includes(path)) {
@@ -800,6 +805,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       } });
       try {
         await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels.admin);
+        assert.deepEqual(assignments, ['c2', '', 'c1']);
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));
       } finally { editor.dispose?.(); await recorder.signOut(); await embyChannels.signOut(); }

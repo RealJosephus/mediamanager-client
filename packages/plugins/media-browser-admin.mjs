@@ -380,6 +380,7 @@ function taskStatus(id, record, values, tr) {
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, categoryCountsOnly?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
  *   encodingPages?: (settings: Readonly<Record<string, unknown>>, tr: Translate) => AdminState['pages'],
+ *   channelManagement?: (tr: Translate, userId?: string) => ReturnType<typeof import('./media-browser-channels.mjs').channelAdministration>,
  *   itemOnly?: boolean, selfPolicy?: boolean, reviewDeletion?: ReviewConfiguration }
  *   & Parameters<typeof backupAdmin>[2] & Parameters<typeof accountAdmin>[2] & Parameters<typeof connectedClients>[2] & Parameters<typeof accessKeys>[2]
  *   & Parameters<typeof logAdmin>[2] & Parameters<typeof taskSchedule>[2] & Parameters<typeof liveSourceAdmin>[2]
@@ -437,6 +438,9 @@ export function adminOperations(request, root, options = {}) {
     settingsSection(name, record, prefix, values, undefined, tr), postDeletes, validateDirectory,
     options.reviewConfiguration, options.libraryEditor, options.shortLibraryLanguages, options.currentUser ? metadata.authorize : undefined);
   const live = liveSourceAdmin(tr, request, options);
+  const stations = options.channelManagement?.(tr, options.currentUser);
+  /** @type {WeakMap<object, Awaited<ReturnType<NonNullable<typeof stations>['editor']>>>} */
+  const channelEditors = new WeakMap();
   const branding = options.splashscreen ? splashscreenAdmin(tr, request, options.reviewConfiguration,
     typeof options.splashscreen === 'object' ? options.splashscreen.exposesLocation : undefined) : undefined;
   const defaults = providerDefaults(request, tr, options.reviewConfiguration);
@@ -450,6 +454,7 @@ export function adminOperations(request, root, options = {}) {
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : page === 'live-sources' || page === 'live-discover' ? 'live-sources'
+    : stations && (stations.channelDirectory(page) || page.startsWith(stations.details)) ? 'live-station'
     : defaults.owns(page) ? 'defaults'
     : ['overview', 'libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('device:') ? 'devices'
@@ -465,7 +470,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories'].includes(key) ||
+    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories', 'live-station'].includes(key) ||
         key === 'library' && page.endsWith(':refresh')) {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
@@ -543,7 +548,17 @@ export function adminOperations(request, root, options = {}) {
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
     if (libraries.owns(page)) return libraries.load(page, review);
-    if (page === 'live-sources' || page === 'live-discover') return live.load(page === 'live-discover');
+    if (page === 'live-sources' || page === 'live-discover') {
+      const state = await live.load(page === 'live-discover');
+      return stations && page === 'live-sources' ? stations.attach(state) : state;
+    }
+    if (stations?.channelDirectory(page)) return { ...await stations.directory(page, query), baselineSnapshot: { page } };
+    if (stations && page.startsWith(stations.details)) {
+      const view = await stations.editor(page);
+      const baselineSnapshot = { page };
+      channelEditors.set(baselineSnapshot, view);
+      return { ...view.state, baselineSnapshot };
+    }
     if (page.startsWith('live-lineup:')) return live.lineups.load(page);
     if (page.startsWith('live-map:')) return live.mappings.load(page);
     if (page === 'users') return accounts.index();
@@ -783,7 +798,7 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
    * @param {AdminFormats} [display] @param {AdminState['values']} [query] @returns {Promise<AdminState>} */
   async function loadAdminState(page, presentation, uiLocale, display, query) {
-    if (query !== undefined && (!page || !systemPage(page) || !page.startsWith('activity'))) throw Error('forbidden');
+    if (query !== undefined && !stations?.channelDirectory(page) && (!page || !systemPage(page) || !page.startsWith('activity'))) throw Error('forbidden');
     if (display || uiLocale) formats = display ?? {};
     if (uiLocale && locale !== uiLocale) {
       locale = uiLocale;
@@ -1053,6 +1068,12 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') {
         const snapshot = resolveForm(baseline);
         return live.act(action, values, snapshot, paths(snapshot));
+      }
+      if (stations && typeof baseline?.page === 'string' && baseline.page.startsWith(stations.details)) {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        const view = channelEditors.get(snapshot);
+        if (!view) throw Error('configuration-changed');
+        return view.act(action, { ...values }, consume);
       }
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-lineup:')) return live.lineups.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
