@@ -1,6 +1,7 @@
 // @ts-check
 import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-values.ts';
 import { display, json, record, rows } from '../media-browser-values.mjs';
+import { action } from '../media-browser-controls.mjs';
 import { applyEdits, needsPremiere, translateEditor } from './generic-edit.mjs';
 import { hardwareAccess } from './transcoding.mjs';
 
@@ -17,12 +18,12 @@ const changed = () => Error('configuration-changed');
 const forbidden = () => Error('forbidden');
 const filterId = /^(?:Hdr10|Hdr10Plus|Dovi|Hlg)ToneMappingFilter$/;
 
-/** @param {Wire} root */
-function refreshFields(root) {
+/** @param {Wire} root @param {boolean} child */
+function refreshFields(root, child) {
   const refresh = /** @type {Set<string>} */ (new Set()), locked = /** @type {Set<string>} */ (new Set());
   for (const action of rows(root.PostbackActions ?? [], 512)) {
     const key = action.TargetEditorId;
-    if (typeof key !== 'string' || !filterId.test(key)) continue;
+    if (typeof key !== 'string' || (child ? key !== 'Tonemap' : !filterId.test(key))) continue;
     if (action.PostbackCommandId !== 'RefreshCommand' || action.CommandParameterPropertyId !== key || refresh.has(key)) {
       locked.add(key);
     } else refresh.add(key);
@@ -61,22 +62,34 @@ function filterLinks(root, form, premiere) {
   return links;
 }
 
-/** @param {Context} context @param {unknown} answer @param {boolean} separate */
-async function stage(context, answer, separate) {
-  if (!record(answer) || answer.IsSeparateForm !== separate || !record(answer.Form) || !record(answer.Form.EditorRoot)) throw invalid();
+/** A refresh replaces the current form in place, even for an open child.
+ * @param {Context} context @param {unknown} answer @param {boolean} separate @param {boolean} [updating] */
+async function stage(context, answer, separate, updating = false) {
+  if (!record(answer) || answer.IsSeparateForm !== (separate && !updating) || !record(answer.Form) ||
+      !record(answer.Form.EditorRoot) || typeof answer.Form.TypeName !== 'string' || !answer.Form.TypeName) throw invalid();
   const container = answer.Form;
   if (!separate && container.TypeName !== 'ImageExtractionToneMappingUI') throw invalid();
   const root = answer.Form.EditorRoot;
-  const refresh = separate ? /** @type {Set<string>} */ (new Set()) : refreshFields(root);
+  const refresh = refreshFields(root, separate);
   const paid = needsPremiere(container);
   const premiere = paid && await hardwareAccess({ HardwareAccelerationRequiresPremiere: true }, context.get);
   const form = translateEditor(container, true, premiere, false, context.tr, refresh);
+  for (const item of rows(root.EditorItems)) {
+    if (typeof item.Id !== 'string' || item.DescriptionSourceId !== item.Id + 'Description') continue;
+    const field = form.fields.find(entry => entry.id === item.Id);
+    const description = display(form.object[item.Id + 'Description']);
+    if (field && description) field.description = description;
+  }
   for (const field of form.fields) {
     if (field.kind === 'directory-picker' || field.kind === 'file-picker') form.editable.delete(field.id);
   }
   const filters = separate ? /** @type {Map<string, string>} */ (new Map()) : filterLinks(root, form, premiere);
+  const restricted = paid && !premiere;
+  const defaults = record(container.DefaultObject) ? container.DefaultObject : undefined;
+  const reset = answer.ShowResetToDefaults === true && !restricted && form.editable.size > 0 &&
+    (!separate || !!defaults) && [...refresh].every(key => form.editable.has(key));
   return { form, refresh, filters, type: container.TypeName, title: display(answer.Caption, display(root.DisplayName)),
-    restricted: paid && !premiere };
+    restricted, reset, defaults };
 }
 
 /** @typedef {Awaited<ReturnType<typeof stage>>} Stage */
@@ -87,7 +100,11 @@ function stateFor({ tr }, current) {
   if (restricted) fields.unshift({ id: '@premiere', kind: 'status-card', label: 'Emby Premiere',
     description: tr('Settings marked by the server require an active Premiere subscription.') });
   if (!fields.length) throw Error('unsupported');
-  return { schema: { version: 1, sections: [{ id: 'tone', title: title || tr('Image tone mapping'), fields }] },
+  const sections = [{ id: 'tone', title: title || tr('Image tone mapping'), fields }];
+  if (current.reset) sections.push({ id: 'reset', title: tr('Server commands'), fields: [
+    action('@defaults', tr('Restore tone mapping defaults'), tr('Reset these tone mapping settings and save them on the server?')),
+  ] });
+  return { schema: { version: 1, sections },
     values: form.values, editableFields: [...form.editable], baselineSnapshot: {} };
 }
 
@@ -99,18 +116,32 @@ async function read(context) {
   return { ...await stage(context, await json(response), false), tag };
 }
 
-/** @param {Context} context @param {Wire} parent @param {string} command @param {string} item */
-async function postback(context, parent, command, item) {
-  const query = new URLSearchParams({ CommandId: command, IsSubForm: 'false' });
+/** @param {Context} context @param {Wire} parent @param {string} command @param {string} [item]
+ * @param {{selection:string; id:string; parameters:Wire}} [child] */
+async function postback(context, parent, command, item, child) {
+  const query = new URLSearchParams({ CommandId: command, IsSubForm: String(!!child) });
+  if (child) { query.set('Selection', child.selection); query.set('FilterId', child.id); }
   if (item) { query.set('ItemId', item); query.set('Data', item); }
   return json(await context.request(path + '/Command?' + query, {
-    method: 'POST', body: JSON.stringify({ Parent: parent, Parameters: null }),
+    method: 'POST', body: JSON.stringify({ Parent: parent, Parameters: child?.parameters ?? null }),
   }));
 }
 
 /** @param {EditForm} current @param {Readonly<Wire>} changes */
 function confirm(current, changes) {
   if (Object.entries(changes).some(([id, value]) => JSON.stringify(current.values[id]) !== JSON.stringify(value))) throw changed();
+}
+
+/** @param {Stage} original @param {Stage} latest */
+function checkReset(original, latest) {
+  if (!original.reset || !latest.reset) throw forbidden();
+  if (original.type !== latest.type || JSON.stringify(original.form.object) !== JSON.stringify(latest.form.object) ||
+      JSON.stringify(original.defaults) !== JSON.stringify(latest.defaults)) throw changed();
+}
+
+/** @param {Stage} current */
+function disclosedSettings(current) {
+  return Object.fromEntries([...current.form.editable].map(id => [id, current.form.values[id]]));
 }
 
 /** @param {Context} context @param {Wire} parent @param {string | null} tag */
@@ -128,30 +159,62 @@ async function parameters(context, parent, key) {
     const current = await read(context);
     if (!current.filters.has(key) || current.form.values[key] !== selected) throw changed();
     const answer = await postback(context, current.form.object, 'FilterOptionsCommand', key);
-    if (!record(answer) || typeof answer.Selection !== 'string' || typeof answer.FilterId !== 'string' ||
-        !answer.Selection || !answer.FilterId) throw invalid();
-    return { current, sub: await stage(context, answer, true), selection: answer.Selection, id: answer.FilterId };
+    if (!record(answer) || answer.Selection !== key || answer.FilterId !== selected) throw changed();
+    return { current, sub: await stage(context, answer, true), selection: key, id: selected };
   }
   let original = await load();
-  return { state: stateFor(context, original.sub), async save(changes, consume) {
+  /** @param {typeof original} current @param {Wire} values @param {string} [value] */
+  async function refresh(current, values, value) {
+    const answer = await postback(context, current.current.form.object, 'RefreshCommand', value,
+      { selection: current.selection, id: current.id, parameters: values });
+    if (!record(answer) || answer.Selection !== current.selection || answer.FilterId !== current.id) throw changed();
+    const refreshed = await stage(context, answer, true, true);
+    if (refreshed.type !== current.sub.type) throw changed();
+    return refreshed;
+  }
+  /** @param {typeof original} latest @param {Stage} pending @param {Readonly<Wire>} changes @param {() => void} consume */
+  async function commitParameters(latest, pending, changes, consume) {
+    const query = new URLSearchParams({ Selection: latest.selection, FilterId: latest.id, IsAccepted: 'true' });
+    const draft = { Parent: latest.current.form.object, Parameters: pending.form.object };
+    const result = await json(await context.request(path + '/SubOptions?' + query, {
+      method: 'POST', body: JSON.stringify(draft),
+    }));
+    const acknowledged = await stage(context, result, false);
+    if (!acknowledged.filters.has(key) || acknowledged.form.values[key] !== selected) throw changed();
+    await context.verify();
+    consume();
+    await commit(context, acknowledged.form.object, latest.current.tag);
+    original = await load();
+    if (latest.sub.type !== original.sub.type) throw changed();
+    confirm(original.sub.form, changes);
+  }
+  return { state: stateFor(context, original.sub), async act(id, values, consume) {
+    if (id !== '@defaults' || !original.sub.reset || Object.keys(values).length) throw forbidden();
+    const latest = await load();
+    checkReset(original.sub, latest.sub);
+    if (!latest.sub.defaults) throw forbidden();
+    const draft = { ...latest.sub.form.object };
+    for (const field of latest.sub.form.editable) draft[field] = latest.sub.defaults[field] ?? null;
+    const pending = await refresh(latest, draft);
+    if (!pending.reset) throw changed();
+    await commitParameters(latest, pending, disclosedSettings(pending), consume);
+    return { outcome: 'completed', message: context.tr('Tone mapping defaults restored.') };
+  }, async save(changes, consume) {
     if (!record(changes)) throw forbidden();
     const latest = await load();
     if (original.id !== latest.id || original.selection !== latest.selection || original.sub.type !== latest.sub.type) throw changed();
     applyEdits(original.sub.form, latest.sub.form, changes);
     if (Object.keys(changes).length) {
-      const query = new URLSearchParams({ Selection: latest.selection, FilterId: latest.id, IsAccepted: 'true' });
-      const draft = { Parent: latest.current.form.object, Parameters: latest.sub.form.object };
-      const result = await json(await context.request(path + '/SubOptions?' + query, {
-        method: 'POST', body: JSON.stringify(draft),
-      }));
-      const acknowledged = await stage(context, result, false);
-      if (!acknowledged.filters.has(key) || acknowledged.form.values[key] !== selected) throw changed();
-      await context.verify();
-      consume();
-      await commit(context, acknowledged.form.object, latest.current.tag);
-      original = await load();
-      if (latest.id !== original.id || latest.selection !== original.selection || latest.sub.type !== original.sub.type) throw changed();
-      confirm(original.sub.form, changes);
+      let pending = latest.sub;
+      for (const [field, value] of Object.entries(changes)) {
+        if (original.sub.refresh.has(field) !== latest.sub.refresh.has(field)) throw changed();
+        if (!latest.sub.refresh.has(field)) continue;
+        if (typeof value !== 'string' || !enabled(pending.form, field)) throw forbidden();
+        pending = await refresh(latest, pending.form.object, value);
+        if (!pending.refresh.has(field) || !enabled(pending.form, field)) throw changed();
+        confirm(pending.form, changes);
+      }
+      await commitParameters(latest, pending, changes, consume);
     } else original = latest;
     return stateFor(context, original.sub);
   } };
@@ -168,7 +231,19 @@ export async function imageEditor(context) {
     }));
     return { ...stateFor(context, current), pages };
   }
-  return { state: render(), async save(changes, consume) {
+  return { state: render(), async act(id, values, consume) {
+    if (id !== '@defaults' || !original.reset || Object.keys(values).length) throw forbidden();
+    const latest = await read(context);
+    checkReset(original, latest);
+    const reset = await stage(context, await postback(context, latest.form.object, 'ResetCommand'), false);
+    if (!reset.reset) throw changed();
+    await context.verify();
+    consume();
+    await commit(context, reset.form.object, latest.tag);
+    original = await read(context);
+    confirm(original.form, disclosedSettings(reset));
+    return { outcome: 'completed', message: context.tr('Tone mapping defaults restored.') };
+  }, async save(changes, consume) {
     if (!record(changes)) throw forbidden();
     const latest = await read(context);
     applyEdits(original.form, latest.form, changes);

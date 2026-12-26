@@ -100,14 +100,31 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     assert.ok(filters.editableFields.includes(key));
     const other = byId(filters, key).options.find(entry => entry.value && !entry.disabled && entry.value !== original.Object[key]);
     assert.ok(other);
-    const parameters = await form(filters.pages[0].value);
-    assert.ok(fields(parameters).length);
+    const filterPage = filters.pages[0].value;
+    const parameters = await form(filterPage);
+    assert.ok(parameters.editableFields.includes('Tonemap'));
+    assert.ok(byId(parameters, 'Tonemap').options.some(entry => entry.value === 'reinhard' && !entry.disabled));
     assert.ok(!JSON.stringify(parameters).includes('FilterParameters'));
     try {
+      const defaults = parameters.values.Tonemap;
+      const adjusted = await owner.saveAdminState({ Tonemap: 'reinhard' }, parameters.baselineSnapshot);
+      assert.equal(adjusted.values.Tonemap, 'reinhard');
+      assert.ok(adjusted.editableFields.includes('Param'));
+      assert.ok(byId(adjusted, 'Param').description);
+      const customized = await owner.saveAdminState({ Param: 0.375 }, adjusted.baselineSnapshot);
+      assert.equal(customized.values.Param, 0.375);
+      const fresh = await form(filterPage);
+      assert.equal(fresh.values.Param, 0.375);
+      assert.equal((await owner.performAdminAction('@defaults', {}, fresh.baselineSnapshot)).outcome, 'completed');
+      const defaultsRead = await form(filterPage);
+      assert.equal(defaultsRead.values.Tonemap, defaults);
+      assert.equal(byId(defaultsRead, 'Param'), undefined);
       const current = await form('encoder-images');
       const saved = await owner.saveAdminState({ [key]: other.value }, current.baselineSnapshot);
       assert.equal(saved.values[key], other.value);
       assert.equal((await imageForm()).Object[key], other.value);
+      assert.equal((await owner.performAdminAction('@defaults', {}, saved.baselineSnapshot)).outcome, 'completed');
+      assert.equal((await imageForm()).Object[key], original.DefaultObject[key]);
     } finally {
       await admin(imagePath, 'POST', original.Object);
       assert.equal((await imageForm()).Object[key], original.Object[key]);
@@ -236,5 +253,6 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   ]);
   assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding',
     'Encoding/ImageExtractionToneMapParameters', 'Encoding/ImageExtractionToneMapParameters/Command',
+    'Encoding/ImageExtractionToneMapParameters/SubOptions',
     'Environment/DirectoryContents', 'Environment/ValidatePath'].includes(path)));
 }
