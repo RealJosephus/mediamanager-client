@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "أنواع الوسائط",
+  "libraryKinds": "أنواع المكتبات",
+  "savedChoice": "اختيار محفوظ",
   "reduceMotion": "تقليل الحركة",
   "sourceBadges": "إظهار شارات المصدر عند التمرير أو التحديد",
   "focusedSourceBadges": "إظهار شارات المصدر عند التحديد",

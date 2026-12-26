@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "媒體類型",
+  "libraryKinds": "媒體庫類型",
+  "savedChoice": "已儲存的選項",
   "reduceMotion": "減少動態效果",
   "sourceBadges": "游標停留或選取時顯示來源角標",
   "focusedSourceBadges": "選取時顯示來源角標",

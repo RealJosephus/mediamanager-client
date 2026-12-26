@@ -1598,6 +1598,11 @@ export function createLibraryHub(
       if (!session.homeEditor) throw new Error('unsupported');
       return withPersonalAccess(slotId, 'online', () => session.homeEditor!(revision));
     },
+    async homeCandidates(slotId: string, revision: string, request: import('@mediamanager/plugin-sdk').SourceHomeCandidateRequest) {
+      const session = requirePlayable(slotId).session;
+      if (!session.homeCandidates) throw new Error('unsupported');
+      return withPersonalAccess(slotId, 'online', () => session.homeCandidates!(revision, request));
+    },
     async editHome(slotId: string, revision: string, change: SourceHomeEdit) {
       const session = requirePlayable(slotId).session;
       if (!session.editHome) throw new Error('unsupported');

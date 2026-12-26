@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "Tipos de contenido",
+  "libraryKinds": "Tipos de biblioteca",
+  "savedChoice": "Selección guardada",
   "reduceMotion": "Reducir movimiento",
   "sourceBadges": "Mostrar fuentes al pasar el cursor o seleccionar",
   "focusedSourceBadges": "Mostrar fuentes al seleccionar",

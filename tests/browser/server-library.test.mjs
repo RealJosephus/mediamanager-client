@@ -3941,7 +3941,7 @@ async function playFromLibrary(t, engine, format) {
   await page.getByRole('button', { name: 'Choose files' }).waitFor();
 }
 
-async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor } = {}) {
+async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor, dynamic } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
@@ -3968,7 +3968,37 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     const url = new URL(req.url, 'http://localhost'), path = url.pathname.replace(/^\/emby\//, '/');
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (emby && path === '/System/Ping') return res.end('Emby Server');
-    if (emby && path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'tv' });
+    if (emby && path === '/System/Info/Public') return json({ Version: dynamic ? '4.10.1.0' : '4.8.1.0', Id: 'tv' });
+    if (dynamic) {
+      if (path === '/usersettings/' + user) return json({});
+      if (path === '/Users/' + user + '/HomeSections') {
+        if (req.method === 'GET') return json(dynamic.rows);
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const row = JSON.parse(body);
+        dynamic.writes.push(row);
+        if (row.Id) Object.assign(dynamic.rows.find(item => item.Id === row.Id), row);
+        else dynamic.rows.push({ ...row, Id: 'new-' + dynamic.rows.length });
+        return res.writeHead(204).end();
+      }
+      if (path === '/Users/' + user + '/Sections/views/Items') {
+        return json({ Items: [{ Id: viewId, Name: 'Drama', Type: 'CollectionFolder' }], TotalRecordCount: 1 });
+      }
+      if (path.includes('/Sections/')) return json({ Items: [film], TotalRecordCount: 1 });
+      if (path === '/Tags') {
+        const needle = url.searchParams.get('SearchTerm');
+        dynamic.searches.push(needle);
+        const Items = [{ Id: '101', Name: 'Alpine' }, { Id: '102', Name: 'Quiet' }]
+          .filter(row => !needle || row.Name.toLowerCase().includes(needle));
+        return json({ Items, TotalRecordCount: Items.length });
+      }
+      if (path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Playlist') {
+        const offset = Number(url.searchParams.get('StartIndex'));
+        dynamic.offsets.push(offset);
+        return json({ Items: [{ Id: String(701 + offset), Type: 'Playlist', Name: offset ? 'Weekend' : 'Commuting' }],
+          TotalRecordCount: 2, StartIndex: offset });
+      }
+    }
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
     const Policy = editor ? { IsAdministrator: editor.allowed } : undefined;
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
@@ -4748,6 +4778,62 @@ function audioPreference(dialog) {
     },
   };
 }
+
+test('dynamic home sections search scoped tags, save filters and choose playlists without entering identifiers', async t => {
+  const dynamic = { rows: [{ Id: 'views', SectionType: 'userviews', Name: 'My Media' }],
+    writes: [], searches: [], offsets: [] };
+  const { page, button } = await openSearchCatalog(t, { emby: true, dynamic });
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings'), block = dialog.locator('.block-settings');
+  const add = dialog.getByRole('button', { name: 'Add section', exact: true });
+  async function choose(label, option, multiple = false) {
+    await block.locator('.choice-menu').filter({ has: page.getByText(label, { exact: true }) }).locator('.choice-trigger').click();
+    const menu = page.getByRole('dialog', { name: label, exact: true });
+    await menu.getByRole('option', { name: option, exact: true }).click();
+    if (multiple) await menu.getByRole('button', { name: 'Apply' }).click();
+  }
+  await add.click();
+  await block.locator('.choice-trigger:focus').waitFor();
+  await choose('Section', 'Items');
+  await block.getByLabel('Name', { exact: true }).fill('High country');
+  await choose('Media types', 'Movies', true);
+  await choose('Library types', 'Movies', true);
+  await choose('Watch status', 'Unplayed');
+  await choose('Sort by', 'Release date');
+  await block.getByRole('button', { name: /^Tags/ }).click();
+  const tags = block.locator('.section-candidates').filter({ has: page.getByRole('searchbox') });
+  await tags.getByRole('button', { name: 'Quiet' }).waitFor();
+  await tags.getByRole('searchbox').fill('alp');
+  await tags.getByRole('button', { name: 'Quiet' }).waitFor({ state: 'hidden' });
+  await tags.getByRole('button', { name: 'Alpine' }).click();
+  assert.ok(dynamic.searches.includes('alp'));
+  await tags.getByRole('button', { name: 'Done' }).click();
+  assert.ok(await block.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  const save = block.getByRole('button', { name: 'Save', exact: true });
+  await save.click();
+  const row = dialog.locator('.editor-row').filter({ hasText: 'High country' });
+  await row.waitFor();
+  await row.getByRole('button', { name: 'Edit section' }).and(page.locator(':focus')).waitFor();
+  const [write] = dynamic.writes;
+  assert.deepEqual(write.ItemTypes, ['Movie']);
+  assert.deepEqual(write.Query, { CollectionTypes: ['movies'], IsPlayed: false, TagIds: ['101'] });
+  assert.equal(write.SortBy, 'PremiereDate');
+  await row.getByRole('button', { name: 'Edit section' }).click();
+  await block.getByRole('button', { name: 'Watch status Unplayed' }).waitFor();
+  await block.getByRole('button', { name: 'Cancel' }).click();
+  await row.getByRole('button', { name: 'Edit section' }).and(page.locator(':focus')).waitFor();
+  await add.click();
+  await choose('Section', 'Playlist');
+  assert.ok(await save.isDisabled());
+  await block.getByRole('button', { name: /^Playlist ·/ }).click();
+  await block.getByRole('button', { name: 'Load more' }).click();
+  await block.getByRole('button', { name: 'Weekend' }).click();
+  assert.deepEqual(dynamic.offsets, [0, 1]);
+  await save.click();
+  await dialog.locator('.editor-row').nth(2).waitFor();
+  assert.equal(dynamic.writes[1].ParentId, '702');
+  assert.equal(dynamic.writes[1].SectionType, 'playlist');
+});
 
 test('home settings keep language search and its result above the keyboard and restore focus to the selected language', async t => {
   const { page, button } = await openSearchCatalog(t);

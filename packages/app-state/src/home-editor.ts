@@ -1,9 +1,10 @@
-import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
+import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeCandidateRequest, SourceHomeEdit, SourceHomeEditor, SourcePresentationPatch, SourceLibraryView } from '@mediamanager/plugin-sdk';
 import { mediaLanguageEndonym, mediaLanguageName } from '@mediamanager/i18n';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountHome, HomeClient, LibraryHome } from './home.ts';
 import { moved } from './reorder.ts';
 export { moved } from './reorder.ts';
+export { homeConditions, homeLookups, homeSorts, changeSectionKind, useHomeCandidates, type HomeCandidateProps } from './home-criteria.ts';
 
 export function fixedChoices(row: SourceHomeBlock, choices: SourceHomeEditor['choices']): SourceHomeBlock['value'][] {
   const omit = row.implicitDefault && choices.includes('default') && row.value !== row.defaultValue;
@@ -95,8 +96,10 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
     : error === 'forbidden' ? 'catalog:noPermission' : error ? 'library:requestError' : undefined;
   const showSave = panel === 'display' || panel === 'libraries' || (panel === 'sections' && model.home.format === 'fixed');
   const canSubmit = showSave && dirty && error !== 'configuration-changed' && !(panel === 'sections' && editor?.readOnly);
+  const candidates = useCallback((input: SourceHomeCandidateRequest) =>
+    client.homeCandidates(slotId, model.revision, input), [client, slotId, model.revision]);
   return { editor: editor?.revision === model.revision ? editor : undefined, error: message, saving, saved: result === 'saved',
-    saveFailed: result === 'failed', showSave, canSubmit, save, changed, leave,
+    saveFailed: result === 'failed', showSave, canSubmit, save, changed, leave, candidates,
     refresh: error === 'configuration-changed' ? home.refresh : () => setAttempt(i => i + 1),
   } as const;
 }
@@ -141,7 +144,10 @@ export function deviceDisplayOptions({ hero, sourceBadges, videoPrefs }: Library
 function blockValues(row: SourceHomeBlock) {
   return JSON.stringify([row.value, row.title ?? '', row.parentId ?? '', row.viewType ?? 'poster-cards',
     row.imagePreference ?? 'auto', row.direction ?? 'auto', row.display ?? 'always',
-    [...row.excludedLibraries ?? []].sort(), row.includeNextUp ?? true]);
+    [...row.excludedLibraries ?? []].sort(), row.includeNextUp ?? true,
+    [...row.criteria?.types ?? []].sort(), [...row.criteria?.libraries ?? []].sort(), row.criteria?.sort,
+    !!row.criteria?.descending, row.criteria?.played, row.criteria?.favorite, row.criteria?.resumable,
+    [...row.criteria?.genres ?? []].sort(), [...row.criteria?.tags ?? []].sort(), [...row.criteria?.studios ?? []].sort()]);
 }
 
 /** One draft per mounted panel. The same patch drives Save and the discard prompt. */

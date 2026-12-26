@@ -1,6 +1,7 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
-import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
+import { changeSectionKind, homeConditions, homeLookups, homeSorts, useHomeCandidates, type HomeCandidateProps,
+  deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
   fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
@@ -46,7 +47,8 @@ export function HomeSettings(props: Props) {
   const controller = useHomeEditor(source.home, home, account, panel);
   const { error, editor, saving, saved, saveFailed } = controller;
   const activeTab = useRef<HTMLButtonElement>(null), recovery = useRef<HTMLButtonElement>(null);
-  const position = useRef<{ panel: Panel; slot: string; top: number; expanded: Set<string> } | undefined>(undefined);
+  const position = useRef<{ panel: Panel; slot: string; top: number; expanded: Set<string>;
+    editing?: string; sectionIds: Set<string> } | undefined>(undefined);
   useLayoutEffect(() => {
     if (error && recovery.current) focusAndReveal(recovery.current);
   }, [error]);
@@ -57,7 +59,8 @@ export function HomeSettings(props: Props) {
     if (!tab || !dialog || !body || !editor) return;
     if (saving) {
       const open = body.querySelectorAll<HTMLDetailsElement>('details[open][data-library]');
-      position.current = { panel, slot: account.slot.slotId, top: body.scrollTop, expanded: new Set([...open].map(row => row.dataset.library!)) };
+      position.current = { panel, slot: account.slot.slotId, top: body.scrollTop, expanded: new Set([...open].map(row => row.dataset.library!)),
+        editing: body.querySelector<HTMLElement>('.block-settings')?.dataset.editing, sectionIds: new Set(editor.blocks.map(row => row.id)) };
       return;
     }
     if (error) return;
@@ -68,6 +71,11 @@ export function HomeSettings(props: Props) {
       if (previous.expanded.has(row.dataset.library!)) row.open = true;
     }
     body.scrollTop = previous.top;
+    if (previous.editing !== undefined) {
+      const index = editor.blocks.findIndex(row => previous.editing ? row.id === previous.editing : !previous.sectionIds.has(row.id));
+      const control = body.querySelectorAll('.editor-row')[index]?.querySelector<HTMLButtonElement>(':scope > button:enabled');
+      if (control) { focusAndReveal(control); return; }
+    }
     const doc = dialog.ownerDocument;
     if (doc.activeElement === doc.body || doc.activeElement === dialog) tab.focus({ preventScroll: true });
   }, [account.slot.slotId, editor, error, panel, saveFailed, saving]);
@@ -132,6 +140,16 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   const failureId = useId();
   const [remove, confirm] = useState<SourceHomeBlock>();
   const list = useRef<HTMLFieldSetElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  function edit(row: SourceHomeBlock) {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    configure(row);
+  }
+  useLayoutEffect(() => {
+    const target = block ? list.current?.querySelector<HTMLElement>('.block-settings .choice-trigger') : opener.current;
+    if (target?.isConnected && !target.matches(':disabled')) focusAndReveal(target);
+    if (!block) opener.current = null;
+  }, [!!block]);
   const follow = useRef<{ index: number; direction: number } | undefined>(undefined);
   useLayoutEffect(() => {
     const target = follow.current;
@@ -187,13 +205,13 @@ function EditorPanel({ editor, panel, controller, account, children }: {
             count={blocks.length} canMove={canMoveSection} move={to => moveRow(i, to)} />
           {!fixed && <>
             {row.value !== 'unknown' && editor.choices.some(item => item === row.value) &&
-              <IconButton label={t('catalog:editSection')} icon="edit" size={18} onClick={() => configure(row)} />}
+              <IconButton label={t('catalog:editSection')} icon="edit" size={18} onClick={() => edit(row)} />}
             <IconButton label={t('catalog:delete')} icon="trash" size={18} onClick={() => confirm(row)} />
           </>}
         </div>)}
-        {!fixed && <button className="secondary" onClick={() => configure({ id: '', value: 'libraries' })}>{t('catalog:newSection')}</button>}
+        {!fixed && <button className="secondary" onClick={() => edit({ id: '', value: 'libraries' })}>{t('catalog:newSection')}</button>}
       </fieldset>
-      {block && <BlockSettings editor={editor} block={block} change={editBlock}
+      {block && <BlockSettings editor={editor} block={block} change={editBlock} candidates={controller.candidates}
         cancel={cancelBlock} submit={() => void save({ action: 'save', block })} />}
       {remove && <Confirmation title={t('catalog:delete')} onCancel={() => confirm(undefined)}
         action={{ label: t('catalog:delete'), danger: true, run: () => { confirm(undefined); void save({ action: 'delete', id: remove.id }); } }}>
@@ -213,17 +231,70 @@ function EditorPanel({ editor, panel, controller, account, children }: {
   </>;
 }
 
-function BlockSettings({ editor, block, change, cancel, submit }: { editor: SourceHomeEditor; block: SourceHomeBlock;
+function HomeCandidates(props: HomeCandidateProps) {
+  const t = useMessages(), state = useHomeCandidates(props), panel = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const summary = state.names.map((name, i) => name || t('home:savedChoice') + ' ' + (i + 1)).join(', ');
+  return <div className="section-candidates" onKeyDown={event => {
+    if (state.open && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+      event.preventDefault(); event.stopPropagation(); state.toggle(); trigger.current?.focus();
+    }
+  }}>
+    <button className="secondary" type="button" ref={trigger} aria-expanded={state.open} aria-controls={state.open ? panel : undefined}
+      onClick={state.toggle}>{props.label} · <bdi>{summary || t(props.multiple ? 'catalog:any' : 'common:choose')}</bdi></button>
+    {state.open && <fieldset id={panel}>
+      <legend>{props.label}</legend>
+      <input type="search" aria-label={t('library:search')} placeholder={t('catalog:searchPrompt')} value={state.search}
+        onChange={event => state.filter(event.target.value)} />
+      {props.multiple && props.selected.map((value, i) => !state.entries.some(row => row.value === value) &&
+        <button key={value} type="button" className="secondary" aria-pressed onClick={() => state.remove(value)}>
+          <bdi>{state.names[i] || t('home:savedChoice') + ' ' + (i + 1)}</bdi><Icon name="close" size={16} /></button>)}
+      <div className="section-results" aria-busy={state.pending}>
+        {state.entries.map(row => <button key={row.value} type="button" className="secondary"
+          aria-pressed={props.selected.includes(row.value)} onClick={() => {
+            state.pick(row); if (!props.multiple) trigger.current?.focus();
+          }}><bdi>{row.label}</bdi>{props.selected.includes(row.value) && <Icon name="check" size={16} />}</button>)}
+      </div>
+      {state.failed ? <RetryNotice message={t('library:requestError')} retry={state.retry} /> :
+        state.pending ? <p role="status">{t('library:loading')}</p> : state.more ?
+          <button type="button" className="secondary" onClick={state.next}>{t('home:more')}</button> :
+          !state.entries.length && <p role="status">{t('home:noResults')}</p>}
+      <button type="button" className="secondary" onClick={() => { state.toggle(); trigger.current?.focus(); }}>{t('common:done')}</button>
+    </fieldset>}
+  </div>;
+}
+
+function BlockSettings({ editor, block, change, cancel, submit, candidates }: { editor: SourceHomeEditor; block: SourceHomeBlock;
+  candidates: HomeCandidateProps['load'];
   change(value: SourceHomeBlock): void; cancel(): void; submit(): void }) {
   const t = useMessages(), parent = block.value === 'collection' || block.value === 'playlist';
   const views = editor.views.map(view => ({ label: view.name, value: view.id }));
-  return <div className="block-settings">
+  const lookups = homeLookups(editor, block, candidates, change, t), options = block.value === 'items' && editor.criteria;
+  const query = block.criteria ?? {};
+  const patch = (values: NonNullable<SourceHomeBlock['criteria']>) => change({ ...block, criteria: { ...query, ...values } });
+  return <div className="block-settings" data-editing={block.id}>
     <ChoiceMenu label={t('catalog:kind')} value={block.value} choices={editor.choices.map(value => ({ value, label: t(`home:${value}` as const) }))}
-      onChange={value => change({ ...block, value, parentId: undefined })} />
+      onChange={value => change(changeSectionKind(block, value))} />
     <label>{t('catalog:name')}<input value={block.title ?? ''} onChange={event => change({ ...block, title: event.target.value })} /></label>
-    {parent ? <label>{t('catalog:parentId')}<input value={block.parentId ?? ''} onChange={event => change({ ...block, parentId: event.target.value })} /></label> :
+    {parent ? !lookups.length && <label>{t('catalog:parentId')}<input value={block.parentId ?? ''} onChange={event => change({ ...block, parentId: event.target.value })} /></label> :
+      (!editor.libraryParents || block.value !== 'unknown' && editor.libraryParents.includes(block.value)) &&
       <ChoiceMenu<string> label={t('catalog:parent')} choices={[{ label: t('catalog:all'), value: '' }, ...views]} value={block.parentId ?? ''}
         onChange={value => change({ ...block, parentId: value || undefined })} />}
+    {options && <fieldset className="section-criteria">
+      <legend>{t('catalog:filter')}</legend>
+      {!!options.types.length && <MultiChoiceMenu label={t('home:mediaKinds')} value={query.types ?? []}
+        choices={options.types.map(value => ({ value, label: t(`catalog:${value}` as const) }))} onChange={types => patch({ types })} />}
+      {!!options.libraries.length && <MultiChoiceMenu label={t('home:libraryKinds')} value={query.libraries ?? []}
+        choices={options.libraries.map(value => ({ value, label: t(`catalog:${value}` as const) }))} onChange={libraries => patch({ libraries })} />}
+      {homeConditions(options, t).map(({ key, label, choices }) => <ChoiceMenu key={key} label={label}
+        value={query[key] == null ? '' : String(query[key])} choices={choices}
+        onChange={value => patch({ [key]: value ? value === 'true' : undefined })} />)}
+      {!!options.sorts.length && <ChoiceMenu label={t('catalog:sort')} choices={homeSorts(options, t)} value={query.sort ?? ''}
+        onChange={sort => patch({ sort: sort || undefined, descending: !!sort && sort !== 'random' && query.descending })} />}
+      {query.sort && query.sort !== 'random' && <SettingSwitch label={t('catalog:descending')} checked={!!query.descending}
+        onChange={descending => patch({ descending })} />}
+    </fieldset>}
+    {lookups.map(input => <HomeCandidates key={input.group} {...input} />)}
     <ChoiceMenu label={t('catalog:view')} value={block.viewType === 'spotlight' || block.viewType === 'list' || block.viewType === 'buttons' ? block.viewType : 'poster-cards'}
       choices={(['poster-cards', 'spotlight', 'buttons', 'list'] as const).map(value => ({ value, label: t(value === 'poster-cards' ? 'catalog:cards' : `catalog:${value}` as const) }))}
       onChange={viewType => change({ ...block, viewType })} />

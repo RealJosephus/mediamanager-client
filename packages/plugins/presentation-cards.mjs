@@ -48,7 +48,7 @@ export function record(value) {
 }
 
 /** @type {Record<string, View['kind']>} */
-const libraries = { movies: 'movies', tvshows: 'series', music: 'music', books: 'books', audiobooks: 'audiobooks',
+export const libraries = { movies: 'movies', tvshows: 'series', music: 'music', books: 'books', audiobooks: 'audiobooks',
   photos: 'photos', homevideos: 'home-videos', musicvideos: 'music-videos', boxsets: 'collections', playlists: 'playlists',
   livetv: 'live-tv', folders: 'folders', mixed: 'mixed' };
 

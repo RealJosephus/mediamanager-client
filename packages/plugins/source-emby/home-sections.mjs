@@ -1,6 +1,7 @@
 // @ts-check
 import { kindOf, sectionStyle, viewType } from '../home-layout.mjs';
 import { checkedId, included, validId } from '../presentation-cards.mjs';
+import { applyCriteria, candidates, criteria, lookups, readCriteria } from './home-criteria.mjs';
 
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceHomeBlock} Block */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceHomeChoice} Choice */
@@ -20,6 +21,8 @@ function block(row, sources) {
     display: row.DisplayMode === 'tv' ? 'television' : row.DisplayMode === 'mobile,desktop' ? 'standard' : 'always',
     excludedLibraries: sources.filter(item => included(item, row.ExcludedFolders)).map(item => item.Id),
     parentId: validId(row.ParentId) ? row.ParentId : undefined, includeNextUp: row.IncludeNextUpInResume !== false,
+    parentTitle: typeof row.ParentItem?.Name === 'string' ? row.ParentItem.Name : undefined,
+    criteria: value === 'items' ? readCriteria(row) : undefined,
   };
 }
 
@@ -29,7 +32,7 @@ function sameSet(left, right) {
 }
 
 /** @type {import('../presentation.mjs').SectionEditor['write']} */
-function write(next, prior, sources, views) {
+function write(next, prior, sources, views, offered) {
   const before = prior && block(prior, sources);
   const type = types.find(type => kindOf(type) === next.value);
   if (!type) throw new Error('unsupported');
@@ -60,11 +63,13 @@ function write(next, prior, sources, views) {
   }
   if (next.includeNextUp !== before?.includeNextUp) result.IncludeNextUpInResume = next.includeNextUp ?? true;
   if (next.value === 'playlist' || next.value === 'collection') {
-    if (!validId(next.parentId)) throw new Error('request');
+    const id = checkedId(next.parentId);
+    if ((changedKind || before?.parentId !== id) && !offered.get(next.value)?.has(id)) throw new Error('forbidden');
   } else if (next.parentId && next.parentId !== before?.parentId && !views.some(view => view.id === next.parentId)) {
     throw new Error('forbidden');
   }
   if (next.parentId !== before?.parentId) result.ParentId = next.parentId ? checkedId(next.parentId) : null;
+  if (next.value === 'items' && next.criteria) applyCriteria(result, next.criteria, offered);
   if (next.excludedLibraries && !sameSet(next.excludedLibraries, before?.excludedLibraries ?? [])) {
     const excluded = next.excludedLibraries.map(id => {
       if (!views.some(view => view.id === id)) throw new Error('forbidden');
@@ -78,4 +83,4 @@ function write(next, prior, sources, views) {
 }
 
 /** @type {import('../presentation.mjs').SectionEditor} */
-export const sectionEditor = { choices, block, write };
+export const sectionEditor = { choices, block, write, criteria, lookups, candidates, libraryParents: [] };

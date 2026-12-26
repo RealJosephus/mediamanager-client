@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "סוגי מדיה",
+  "libraryKinds": "סוגי ספריות",
+  "savedChoice": "בחירה שמורה",
   "reduceMotion": "הפחתת תנועה",
   "sourceBadges": "הצגת תגי מקור בריחוף או בבחירה",
   "focusedSourceBadges": "הצגת תגי מקור בבחירה",

@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "Media types",
+  "libraryKinds": "Library types",
+  "savedChoice": "Saved selection",
   "reduceMotion": "Reduce motion",
   "sourceBadges": "Show source badges on hover or focus",
   "focusedSourceBadges": "Show source badges on focus",

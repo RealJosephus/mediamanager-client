@@ -14,7 +14,7 @@ const contents = {
   collections: 'BoxSet', playlists: 'Playlist', 'live-tv': 'TvChannel', mixed: '', folders: '',
 };
 /** @type {Partial<Record<Query['tab'], string>>} */
-const itemTypes = {
+export const itemTypes = {
   movies: 'Movie', series: 'Series', episodes: 'Episode', collections: 'BoxSet', playlists: 'Playlist', albums: 'MusicAlbum',
   songs: 'Audio', books: 'Book', photos: 'Photo', 'photo-albums': 'PhotoAlbum', videos: 'Video', 'music-videos': 'MusicVideo',
   audiobooks: 'AudioBook', trailers: 'Trailer', mixed: 'Movie,Series',
@@ -24,7 +24,7 @@ const named = {
   genres: ['Genres', 'genre'], persons: ['Persons', 'person'], artists: ['Artists', 'artist'],
   'album-artists': ['Artists/AlbumArtists', 'artist'], authors: ['Persons', 'author'], studios: ['Studios', 'studio'], tags: ['Tags', 'tag'],
 };
-const sorts = { title: 'SortName', 'date-added': 'DateCreated', release: 'PremiereDate', year: 'ProductionYear',
+export const sorts = { title: 'SortName', 'date-added': 'DateCreated', release: 'PremiereDate', year: 'ProductionYear',
   rating: 'CommunityRating', recent: 'DatePlayed', duration: 'Runtime', random: 'Random', order: 'IndexNumber' };
 
 /** The home shelf is the first page of the same movie or series library.

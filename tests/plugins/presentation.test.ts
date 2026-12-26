@@ -694,6 +694,66 @@ test('server latest sections page past a full first page even when the reported 
   assert.equal(pages[0]?.query.get('RandomSeed'), pages[1]?.query.get('RandomSeed'));
 });
 
+test('dynamic home candidates are paged by account, type and editor revision without requiring collection edit rights', async () => {
+  const late = Promise.withResolvers<Response>();
+  const { session, calls } = await fixture(emby, { version: '4.10.1.0', sections: [], policy: { IsAdministrator: false },
+    pager(path, query) {
+      if (path === 'MusicGenres') return late.promise;
+      assert.equal(path, 'Users/' + user + '/Items');
+      assert.equal(query.get('CanEditItems'), null);
+      assert.equal(query.get('IncludeItemTypes'), 'BoxSet');
+      assert.equal(query.get('SearchTerm'), 'winter');
+      return Response.json({ Items: [{ Id: '72', Name: 'Winter stories', Type: 'BoxSet' }], TotalRecordCount: 52, StartIndex: 48 });
+    } });
+  const { revision } = await session.presentation!({ television: false });
+  const browse = () => session.homeCandidates!(revision, { group: 'collection', offset: 48, search: ' winter ' });
+  await assert.rejects(browse(), /configuration-changed/);
+  await session.homeEditor!(revision);
+  const stale = session.homeCandidates!(revision, { group: 'genres', offset: 0, types: ['songs'] });
+  assert.equal(calls.at(-1)?.path, 'MusicGenres');
+  assert.deepEqual(await browse(), { entries: [{ value: '72', label: 'Winter stories' }], next: 49 });
+  await session.homeEditor!(revision);
+  late.resolve(Response.json({ Items: [{ Id: '37', Name: 'Jazz' }] }));
+  await assert.rejects(stale, /configuration-changed/);
+  const save = () => session.editHome!(revision, { action: 'save', block: { id: '', value: 'collection', parentId: '72' } });
+  await assert.rejects(save(), /forbidden/);
+  await browse();
+  await assert.rejects(session.editHome!(revision, { action: 'save', block: { id: '', value: 'playlist', parentId: '72' } }), /forbidden/);
+  await save();
+  const writes = calls.filter(r => r.method === 'POST' && r.path.endsWith('/HomeSections'));
+  assert.deepEqual(writes.map(r => [r.body.SectionType, r.body.ParentId]), [['boxset', '72']]);
+});
+
+test('dynamic criteria edit only known fields and accept prior selections or a freshly authorized option', async () => {
+  const raw = { Id: '94', SectionType: 'items', ItemTypes: ['Audio', 'FutureKind'], SortBy: 'DateCreated', SortOrder: 'Descending',
+    Query: { CollectionTypes: ['music', 'other'], TagIds: ['6'], IsPlayed: true, IsFavorite: false, FutureFilter: 'opaque' } };
+  const { session, calls } = await fixture(emby, { version: '4.10.1.0', sections: [raw], pager(path, query) {
+    assert.equal(path, 'Tags');
+    assert.equal(query.get('UserId'), user);
+    assert.equal(query.get('IncludeItemTypes'), 'Audio,Movie');
+    return Response.json({ Items: [{ Id: '8', Name: 'Rain' }], TotalRecordCount: 1 });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const editor = await session.homeEditor!(revision), block = editor.blocks[0]!;
+  assert.deepEqual(block.criteria?.types, ['songs']);
+  assert.deepEqual(block.criteria?.libraries, ['music']);
+  assert.equal(block.criteria?.sort, 'date-added');
+  assert.equal(block.criteria?.favorite, false);
+  assert.doesNotMatch(JSON.stringify(editor), /FutureKind|FutureFilter|opaque/);
+  const save = () => session.editHome!(revision, { action: 'save', block: {
+    ...block, criteria: { ...block.criteria, types: ['songs', 'movies'], libraries: ['music', 'movies'], tags: ['6', '8'],
+      played: undefined, resumable: true, sort: 'release', descending: false },
+  } });
+  await assert.rejects(save(), /forbidden/);
+  assert.deepEqual(await session.homeCandidates!(revision, { group: 'tags', offset: 0, types: ['songs', 'movies'] }),
+    { entries: [{ value: '8', label: 'Rain' }], next: null });
+  await save();
+  const writes = calls.filter(r => r.method === 'POST' && r.path.endsWith('/HomeSections'));
+  assert.deepEqual(writes.map(row => row.body), [{ ...raw, SortBy: 'PremiereDate', SortOrder: 'Ascending',
+    ItemTypes: ['FutureKind', 'Audio', 'Movie'], Query: { CollectionTypes: ['other', 'music', 'movies'], TagIds: ['6', '8'],
+      IsResumable: true, IsFavorite: false, FutureFilter: 'opaque' } }]);
+});
+
 test('late row responses cannot cross a layout revision even when the row ID is reused', async () => {
   const delayed = Promise.withResolvers<Response>();
   const { session } = await fixture(mediaManager, { pager: () => delayed.promise });

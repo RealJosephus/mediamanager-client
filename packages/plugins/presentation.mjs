@@ -17,8 +17,13 @@ import { itemEditor } from './metadata-page.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceHomeBlock} Block */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {{ choices: readonly import('../plugin-sdk/src/index.ts').SourceHomeChoice[];
+ * criteria: import('../plugin-sdk/src/index.ts').SourceHomeCriteriaOptions;
+ * lookups: readonly import('../plugin-sdk/src/index.ts').SourceHomeLookup[];
+ * libraryParents: readonly import('../plugin-sdk/src/index.ts').SourceHomeChoice[];
+ * candidates(input: import('../plugin-sdk/src/index.ts').SourceHomeCandidateRequest, userId: string,
+ *   get: (path: string) => Promise<any>): Promise<import('../plugin-sdk/src/index.ts').SourceHomeCandidatePage>;
  * block(row: Row, sources: Row[]): Block;
- * write(block: Block, prior: Row | undefined, sources: Row[], views: View[]): Row }} SectionEditor */
+ * write(block: Block, prior: Row | undefined, sources: Row[], views: View[], offered: Map<string, Set<string>>): Row }} SectionEditor */
 
 /** @param {unknown} version @param {string} minimum */
 export function atLeast(version, minimum) {
@@ -60,7 +65,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {Awaited<ReturnType<typeof load>> | undefined} */
   let active;
   /** @type {{revision: string; sources: Row[]; views: View[]; groups?: Awaited<ReturnType<typeof getGroups>>;
-   * languages: Map<string, string>; blocks: Row[]; readOnly: boolean} | undefined} */
+   * languages: Map<string, string>; blocks: Row[]; readOnly: boolean; offered: Map<string, Set<string>>} | undefined} */
   let editor;
   /** @param {string} path */
   const get = async path => (await request(path)).json();
@@ -239,11 +244,27 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const readOnly = state.server ? unsafe : fixed.unsafe;
     check(revision);
     const languages = trackLanguages(cultures, variant);
-    editor = { revision, sources, views, groups, blocks: raw, readOnly, languages: languages.labels };
+    editor = { revision, sources, views, groups, blocks: raw, readOnly, languages: languages.labels, offered: new Map() };
     return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: state.server && sectionEditor ? sectionEditor.choices : homeChoices(variant),
+      ...(state.server && sectionEditor ? { criteria: sectionEditor.criteria, lookups: sectionEditor.lookups,
+        libraryParents: sectionEditor.libraryParents } : {}),
       trackLanguages: { audioLanguage: languages.choices(state.settings.audioLanguage),
         subtitleLanguage: languages.choices(state.settings.subtitleLanguage) },
       groupingOptions: groups?.map(row => ({ id: row.Id, name: row.Name, grouped: included(row, state.config.GroupedFolders) })) };
+  };
+
+  /** @type {NonNullable<Contract['homeCandidates']>} */
+  const homeCandidates = async (revision, input) => {
+    const state = check(revision), current = editor;
+    if (!current || current.revision !== revision || current.readOnly) throw new Error('configuration-changed');
+    if (!state.server || !sectionEditor || !sectionEditor.lookups.includes(input.group)) throw new Error('unsupported');
+    const result = await sectionEditor.candidates(input, userId, get);
+    check(revision);
+    if (editor !== current) throw new Error('configuration-changed');
+    const offered = current.offered.get(input.group) ?? new Set();
+    for (const entry of result.entries) offered.add(entry.value);
+    current.offered.set(input.group, offered);
+    return result;
   };
 
   /** @param {string} revision @param {Row} updates @param {boolean} [layout] */
@@ -272,7 +293,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (change.action === 'replace') throw new Error('unsupported');
       const raw = list(await get(homePath + '?isEditMode=true'));
       check(revision);
-      if (JSON.stringify(raw) !== JSON.stringify(current.blocks)) throw new Error('configuration-changed');
+      if (current !== editor || JSON.stringify(raw) !== JSON.stringify(current.blocks)) throw new Error('configuration-changed');
       const id = change.action === 'save' ? change.block.id : change.id;
       const index = raw.findIndex(row => row.Id === id);
       if (index < 0 && (change.action !== 'save' || id)) throw new Error('forbidden');
@@ -282,7 +303,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       } else if (change.action === 'delete') await post(homePath + '/Delete', { Ids: [id] });
       else {
         if (!sectionEditor || change.action !== 'save') throw new Error('unsupported');
-        await post(homePath, sectionEditor.write(change.block, raw[index], current.sources, current.views));
+        await post(homePath, sectionEditor.write(change.block, raw[index], current.sources, current.views, current.offered));
       }
     }
     check(revision);
@@ -375,5 +396,6 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed, ...variant ? { hideFromResume } : {} };
+  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed,
+    ...sectionEditor ? { homeCandidates } : {}, ...variant ? { hideFromResume } : {} };
 }

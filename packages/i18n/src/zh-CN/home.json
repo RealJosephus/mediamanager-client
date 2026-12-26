@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "媒体类型",
+  "libraryKinds": "媒体库类型",
+  "savedChoice": "已保存的选项",
   "reduceMotion": "减少动态效果",
   "sourceBadges": "悬停或选中时显示来源角标",
   "focusedSourceBadges": "选中时显示来源角标",

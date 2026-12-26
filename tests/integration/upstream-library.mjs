@@ -361,7 +361,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
       verifyLibraryFilters(scenario, account, mkvTitle));
     await child.test('save and reopen the account home layout on desktop and TV', () =>
-      kind === 'emby' && !version.startsWith('4.9.') ? verifyServerLayout(account)
+      kind === 'emby' && !version.startsWith('4.9.') ? verifyServerLayout(account, mkvTitle)
         : verifyFixedLayout(account, kind === 'emby' ? 7 : 10));
     if (kind === 'jellyfin') await child.test('edit the original grouping candidates exposed by the home settings API', async () => {
       const initial = await account.presentation({ television: false });

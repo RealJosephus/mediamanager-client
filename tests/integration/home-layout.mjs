@@ -26,7 +26,7 @@ export async function verifyFixedLayout(account, count) {
   assert.deepEqual(fresh.home.sections.map(row => row.kind).slice(0, 3), ['libraries', 'resume-video', 'resume-audio']);
 }
 
-export async function verifyServerLayout(account) {
+export async function verifyServerLayout(account, movieTitle) {
   const initial = await account.presentation({ television: false });
   assert.equal(initial.home.format, 'dynamic');
   const editor = await account.homeEditor(initial.revision);
@@ -60,5 +60,28 @@ export async function verifyServerLayout(account) {
   const after = await account.homeEditor(last.revision);
   assert.deepEqual(after.blocks.map(row => row.id), [...ids, block.id]);
   const removed = await account.editHome(after.revision, { action: 'delete', id: block.id });
-  assert.deepEqual((await account.homeEditor(removed.revision)).blocks.map(row => row.id), ids);
+  const reset = await account.homeEditor(removed.revision);
+  assert.deepEqual(reset.blocks.map(row => row.id), ids);
+  assert.ok(reset.criteria.types.includes('movies'));
+  const find = async (group, label) => {
+    const choices = await account.homeCandidates(reset.revision, { group, offset: 0, types: ['movies'] });
+    const entry = choices.entries.find(option => option.label === label);
+    assert.ok(entry, group + ' must include ' + label);
+    return entry.value;
+  };
+  const genre = await find('genres', 'Travel'), tag = await find('tags', 'Alpine');
+  const criteria = { types: ['movies'], libraries: ['movies'], tags: [tag], genres: [genre], sort: 'title', descending: true };
+  const filtered = await account.editHome(reset.revision, { action: 'save', block: {
+    id: '', value: 'items', title: 'Mountain journeys', criteria,
+  } });
+  const row = filtered.home.sections.find(section => section.title === 'Mountain journeys');
+  assert.ok(row);
+  const page = await account.fetchPage(filtered.revision, row.id, 0);
+  assert.deepEqual(page.entries.map(item => item.title), [movieTitle]);
+  const read = await account.homeEditor(filtered.revision);
+  const itemBlock = read.blocks.find(block => block.id === row.originId);
+  assert.ok(itemBlock);
+  for (const [field, value] of Object.entries(criteria)) assert.deepEqual(itemBlock.criteria[field], value, field);
+  const finished = await account.editHome(read.revision, { action: 'delete', id: itemBlock.id });
+  assert.deepEqual((await account.homeEditor(finished.revision)).blocks.map(row => row.id), ids);
 }

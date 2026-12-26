@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "미디어 유형",
+  "libraryKinds": "라이브러리 유형",
+  "savedChoice": "저장된 선택 항목",
   "reduceMotion": "동작 줄이기",
   "sourceBadges": "마우스를 올리거나 선택할 때 소스 배지 표시",
   "focusedSourceBadges": "선택할 때 소스 배지 표시",

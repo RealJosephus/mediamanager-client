@@ -845,6 +845,20 @@ dialog.catalog-filter-modal[open] {
 }
 .home-editor .home-library-summary:is(:focus-visible, [data-gamepad] :focus) > svg { color: inherit; }
 .home-editor, .home-editor fieldset { min-width: 0; }
+.home-editor :where(.block-settings, .section-candidates, .section-criteria, .section-candidates fieldset, .section-results) {
+  display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-sm);
+}
+.home-editor :where(.section-candidates, .section-criteria) legend {
+  font-weight: 600; padding-block-end: var(--mm-space-sm);
+}
+.section-candidates button.secondary {
+  justify-content: flex-start; text-align: start; white-space: normal; height: auto;
+  min-width: 0; min-height: 44px; overflow-wrap: anywhere; gap: var(--mm-space-xs);
+}
+.section-candidates button bdi { min-width: 0; flex: 1; }
+.section-candidates button[aria-pressed="true"] { background-color: var(--mm-btn-primary-bg); color: var(--mm-btn-primary-fg); }
+.section-results { max-height: min(36dvh, 20rem); overflow: auto; overscroll-behavior: contain; scroll-padding: 6px; padding: 4px; }
+.section-results:empty { display: none; }
 .editor-row, .editor-order { display: flex; align-items: center; }
 .editor-row { padding-block: var(--mm-space-xxs); }
 .editor-row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -145,7 +145,7 @@ export function homePlan({ variant, server, views, sources, prefs, options, dyna
       }
       const kind = kindOf(row.SectionType);
       if (kind === 'unknown' || kind === 'default' || kind === 'none' || kind === 'library-buttons') continue;
-      const parentId = row.ParentId || row.ParentItem?.Id;
+      const parentId = kind === 'items' ? undefined : row.ParentId || row.ParentItem?.Id;
       const source = parentId && sources.find(item => included(item, [parentId]));
       const library = views.find(view => view.id === source?.Id);
       if (kind === 'latest' && (!library || !eligible(library, row))) continue;

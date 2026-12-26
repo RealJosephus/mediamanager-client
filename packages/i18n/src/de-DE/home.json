@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "Medientypen",
+  "libraryKinds": "Bibliothekstypen",
+  "savedChoice": "Gespeicherte Auswahl",
   "reduceMotion": "Bewegung reduzieren",
   "sourceBadges": "Quellen beim Zeigen oder Auswählen einblenden",
   "focusedSourceBadges": "Quellen bei Auswahl einblenden",

@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "Types de médias",
+  "libraryKinds": "Types de bibliothèques",
+  "savedChoice": "Sélection enregistrée",
   "reduceMotion": "Réduire les animations",
   "sourceBadges": "Afficher les sources au survol ou à la sélection",
   "focusedSourceBadges": "Afficher les sources à la sélection",

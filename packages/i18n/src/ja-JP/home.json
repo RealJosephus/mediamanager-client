@@ -1,4 +1,7 @@
 {
+  "mediaKinds": "メディアの種類",
+  "libraryKinds": "ライブラリの種類",
+  "savedChoice": "保存済みの選択項目",
   "reduceMotion": "視差効果を減らす",
   "sourceBadges": "ホバー時・選択時にソースバッジを表示",
   "focusedSourceBadges": "選択時にソースバッジを表示",

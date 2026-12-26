@@ -108,6 +108,36 @@ export interface SourceHomeLayout {
   allDisabled: boolean;
 }
 export type SourceHomeChoice = SourceHomeKind | 'library-buttons' | 'none' | 'default';
+export type SourceHomeFacet = 'genres' | 'tags' | 'studios';
+export type SourceHomeLookup = SourceHomeFacet | 'collection' | 'playlist';
+export interface SourceHomeCriteria {
+  types?: readonly SourceLibraryTab[];
+  libraries?: readonly SourceLibraryKind[];
+  sort?: SourceLibrarySort;
+  descending?: boolean;
+  played?: boolean;
+  favorite?: boolean;
+  resumable?: boolean;
+  genres?: readonly string[];
+  tags?: readonly string[];
+  studios?: readonly string[];
+}
+export interface SourceHomeCriteriaOptions {
+  types: readonly SourceLibraryTab[];
+  libraries: readonly SourceLibraryKind[];
+  sorts: readonly SourceLibrarySort[];
+  flags: readonly ('played' | 'favorite' | 'resumable')[];
+}
+export interface SourceHomeCandidateRequest {
+  group: SourceHomeLookup;
+  offset: number;
+  search?: string;
+  types?: readonly SourceLibraryTab[];
+}
+export interface SourceHomeCandidatePage {
+  entries: readonly { value: string; label: string }[];
+  next: number | null;
+}
 export interface SourceHomeBlock {
   id: string;
   title?: string;
@@ -121,12 +151,19 @@ export interface SourceHomeBlock {
   display?: 'always' | 'television' | 'standard';
   excludedLibraries?: readonly string[];
   parentId?: string;
+  parentTitle?: string;
   includeNextUp?: boolean;
+  criteria?: SourceHomeCriteria;
 }
 export interface SourceHomeEditor {
   revision: string;
   blocks: readonly SourceHomeBlock[];
   choices: readonly SourceHomeChoice[];
+  /** Available filters on a custom items section. IDs belong to this editor revision. */
+  criteria?: SourceHomeCriteriaOptions;
+  lookups?: readonly SourceHomeLookup[];
+  /** Omit for sources supporting a library parent on every non-list section. */
+  libraryParents?: readonly SourceHomeChoice[];
   views: readonly SourceLibraryView[];
   /** Original libraries remain selectable even when several share a single visible view. */
   groupingOptions?: readonly { id: string; name: string; grouped: boolean }[];
@@ -239,6 +276,7 @@ export interface SourcePresentationContract extends SourcePlaylistContract, Sour
   searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
   recordSearch(revision: string, ids: readonly string[], selected: boolean): Promise<void>;
   homeEditor(revision: string): Promise<SourceHomeEditor>;
+  homeCandidates?(revision: string, request: SourceHomeCandidateRequest): Promise<SourceHomeCandidatePage>;
   editHome(revision: string, change: SourceHomeEdit): Promise<SourcePresentation>;
   updatePresentation(revision: string, patch: SourcePresentationPatch): Promise<SourcePresentation>;
   refreshItem?(revision: string, itemId: string, options: SourceItemRefreshRequest): Promise<void>;

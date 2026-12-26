@@ -1,13 +1,14 @@
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
-import { deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
+import { changeSectionKind, homeConditions, homeLookups, homeSorts, useHomeCandidates, type HomeCandidateProps,
+  deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
   fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryView } from '@mediamanager/plugin-sdk';
-import { useEffect, useState } from 'react';
+import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryKind, SourceLibraryTab, SourceLibrarySort, SourceLibraryView } from '@mediamanager/plugin-sdk';
+import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
-import { BackHandler, ScrollView, TextInput, View } from 'react-native';
+import { BackHandler, ScrollView, TextInput, View, type PressableInstance } from 'react-native';
 import { Action, ConfirmationDialog, LibraryHeading, Reorder, RetryNotice, TVControlsActive } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVLocaleSettings } from './TVLocaleSettings';
@@ -81,7 +82,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
     = useHomeDraft(panel, editor, account, controller);
   const { saving, save } = controller;
   const menus = useLanguageMenus(panel === 'display' ? editor.trackLanguages : undefined, t('contracts:choice_AnyLanguage'));
-  if (block) return <BlockEditor editor={editor} block={block} change={editBlock}
+  if (block) return <BlockEditor editor={editor} block={block} change={editBlock} candidates={controller.candidates}
     cancel={cancelBlock} busy={saving} submit={() => void save({ action: 'save', block })} />;
   const content = (
     <ScrollView className="flex-1" contentContainerStyle={{ gap: 18, padding: 8 }} keyboardShouldPersistTaps="handled">
@@ -162,23 +163,75 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
   </>;
 }
 
-function BlockEditor({ editor, block, change, busy, cancel, submit }: { editor: SourceHomeEditor; block: SourceHomeBlock;
+function HomeCandidates(props: HomeCandidateProps & { busy: boolean }) {
+  const t = useMessages(), state = useHomeCandidates(props);
+  const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  const summary = state.names.map((name, i) => name || t('home:savedChoice') + ' ' + (i + 1)).join(', ');
+  function restore() { requestAnimationFrame(() => trigger.current?.requestTVFocus?.()); }
+  useEffect(() => {
+    if (!state.open) return;
+    const handler = BackHandler.addEventListener('hardwareBackPress', () => { state.toggle(); restore(); return true; });
+    return () => handler.remove();
+  }, [state.open, state.toggle]);
+  return <View className="gap-3">
+    <Action ref={trigger} label={props.label} description={summary || t(props.multiple ? 'catalog:any' : 'common:choose')}
+      disabled={props.busy} press={state.toggle} />
+    {state.open && <>
+      <TextInput className="text-ink bg-stage rounded-lg p-3 text-xl" accessibilityLabel={t('library:search')}
+        placeholder={t('catalog:searchPrompt')} value={state.search} onChangeText={state.filter} editable={!props.busy} />
+      {props.multiple && props.selected.map((value, i) => !state.entries.some(row => row.value === value) &&
+        <Action key={value} label={state.names[i] || t('home:savedChoice') + ' ' + (i + 1)} checked multiple
+          disabled={props.busy} press={() => state.remove(value)} />)}
+      {state.entries.map(row => <Action key={row.value} label={row.label} checked={props.selected.includes(row.value)}
+        multiple={props.multiple} disabled={props.busy} press={() => { state.pick(row); if (!props.multiple) restore(); }} />)}
+      {state.failed ? <RetryNotice error={t('library:requestError')} loading={state.pending} retry={state.retry} /> :
+        state.pending ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : state.more ?
+          <Action label={t('home:more')} disabled={props.busy} press={state.next} /> :
+          !state.entries.length && <Text className="text-secondary text-lg">{t('home:noResults')}</Text>}
+      <Action label={t('common:done')} disabled={props.busy} press={() => { state.toggle(); restore(); }} />
+    </>}
+  </View>;
+}
+
+function BlockEditor({ editor, block, change, busy, cancel, submit, candidates }: { editor: SourceHomeEditor; block: SourceHomeBlock;
+  candidates: HomeCandidateProps['load'];
   change(value: SourceHomeBlock): void; busy: boolean; cancel(): void; submit(): void }) {
   const t = useMessages(), parent = block.value === 'collection' || block.value === 'playlist';
   const views = editor.views.map(view => ({ label: view.name, value: view.id }));
+  const lookups = homeLookups(editor, block, candidates, change, t), options = block.value === 'items' && editor.criteria;
+  const query = block.criteria ?? {};
+  const patch = (values: NonNullable<SourceHomeBlock['criteria']>) => change({ ...block, criteria: { ...query, ...values } });
   const items = { imagePreference: ['auto', 'primary', 'thumb'], direction: ['auto', 'horizontal', 'vertical'],
     display: ['always', 'television', 'standard'], viewType: ['poster-cards', 'spotlight', 'buttons', 'list'] } as const;
   const labels = { imagePreference: 'catalog:image', direction: 'catalog:direction', display: 'catalog:display', viewType: 'catalog:view' } as const;
   return <ScrollView contentContainerStyle={{ gap: 16, padding: 8 }} keyboardShouldPersistTaps="handled">
     <TVChoices disabled={busy} label={t('catalog:kind')} selected={[block.value]}
       choices={editor.choices.map(value => ({ value, label: t(`home:${value}` as const) }))}
-      choose={value => change({ ...block, value: value as SourceHomeBlock['value'], parentId: undefined })} />
+      choose={value => change(changeSectionKind(block, value as SourceHomeBlock['value']))} />
     <TextInput editable={!busy} accessibilityLabel={t('catalog:name')} value={block.title ?? ''} placeholder={t('catalog:name')}
       className="text-ink bg-stage rounded-lg p-3 text-xl" onChangeText={title => change({ ...block, title })} />
-    {parent ? <TextInput editable={!busy} accessibilityLabel={t('catalog:parentId')} value={block.parentId ?? ''} placeholder={t('catalog:parentId')}
+    {parent ? !lookups.length && <TextInput editable={!busy} accessibilityLabel={t('catalog:parentId')} value={block.parentId ?? ''} placeholder={t('catalog:parentId')}
       className="text-ink bg-stage rounded-lg p-3 text-xl" onChangeText={parentId => change({ ...block, parentId })} /> :
+      (!editor.libraryParents || block.value !== 'unknown' && editor.libraryParents.includes(block.value)) &&
       <TVChoices disabled={busy} label={t('catalog:parent')} choices={[{ label: t('catalog:all'), value: '' }, ...views]}
         selected={[block.parentId ?? '']} choose={value => change({ ...block, parentId: value || undefined })} />}
+    {options && <>
+      {!!options.types.length && <TVChoices multiple disabled={busy} label={t('home:mediaKinds')} selected={query.types ?? []}
+        choices={options.types.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+        choose={types => patch({ types: types as SourceLibraryTab[] })} />}
+      {!!options.libraries.length && <TVChoices multiple disabled={busy} label={t('home:libraryKinds')} selected={query.libraries ?? []}
+        choices={options.libraries.map(value => ({ value, label: t(`catalog:${value}` as const) }))}
+        choose={libraries => patch({ libraries: libraries as SourceLibraryKind[] })} />}
+      {homeConditions(options, t).map(({ key, label, choices }) => <TVChoices key={key} disabled={busy} label={label}
+        selected={[query[key] == null ? '' : String(query[key])]} choices={choices}
+        choose={value => patch({ [key]: value ? value === 'true' : undefined })} />)}
+      {!!options.sorts.length && <TVChoices disabled={busy} label={t('catalog:sort')} choices={homeSorts(options, t)}
+        selected={[query.sort ?? '']} choose={value => patch({ sort: value ? value as SourceLibrarySort : undefined,
+          descending: !!value && value !== 'random' && query.descending })} />}
+      {query.sort && query.sort !== 'random' && <Action label={t('catalog:descending')} toggle checked={!!query.descending}
+        disabled={busy} press={() => patch({ descending: !query.descending })} />}
+    </>}
+    {lookups.map(input => <HomeCandidates key={input.group} {...input} busy={busy} />)}
     {(Object.keys(items) as (keyof typeof items)[]).map(key => <TVChoices key={key} disabled={busy} label={t(labels[key])}
       selected={[items[key].find(value => value === block[key]) ?? items[key][0]]} choices={items[key].map(value => ({ value,
         label: t(value === 'auto' ? 'common:automatic' : value === 'poster-cards' ? 'catalog:cards' : `catalog:${value}` as const) }))}
