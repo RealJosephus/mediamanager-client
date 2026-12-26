@@ -900,6 +900,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.deepEqual(Object.keys(before.baselineSnapshot).sort(), ['page', 'revision']);
       const url = pathToFileURL(directory).href;
       await act(before, 'repository:add', { newName: 'Fixture', newUrl: url, newEnabled: true });
+      await assert.rejects(act(before, 'repository:add', {
+        newName: 'Stale', newUrl: 'https://stale.invalid/index.json', newEnabled: false,
+      }), /configuration-changed/);
       const catalog = await view('packages');
       const pkg = catalog.pages.find(entry => entry.label === 'Dashboard fixture');
       assert.ok(pkg);
@@ -969,7 +972,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const index = current.schema.sections.findIndex((_, i) => current.values['url:' + i] === url);
       assert.ok(index >= 0);
       await act(current, 'repository:remove:' + index);
-      assert.deepEqual((await view('repositories')).values, before.values);
+      const restored = await view('repositories');
+      assert.deepEqual(restored.values, before.values);
+      assert.deepEqual(restored.actionDraftKeys, before.actionDraftKeys);
       // Local package review starts from the original release, independently of the catalog upgrade.
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       const local = (await view('plugins')).pages.find(entry => entry.value === 'local-packages');

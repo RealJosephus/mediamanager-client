@@ -190,13 +190,32 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     return rows;
   }
 
+  // Only an unambiguous manifest can carry edits across a reorder. Keep the
+  // complete URLs inside this connection, including any query credentials.
+  /** @type {Map<string, string>} */
+  let repositoryKeys = new Map();
+  let repositorySerial = 0;
   /** @returns {Promise<State>} */
   async function sources() {
     const rows = await repositories();
+    const seen = new Set(), duplicates = new Set();
+    for (const { Url } of rows) {
+      if (seen.has(Url)) duplicates.add(Url);
+      seen.add(Url);
+    }
+    /** @type {Map<string, string>} */
+    const next = new Map();
+    /** @type {Record<string, string>} */
+    const actionDraftKeys = { newName: 'add:name', newEnabled: 'add:enabled' };
     /** @type {Record<string, unknown>} */
     const values = { newName: '', newUrl: '', newEnabled: true };
     /** @type {Section[]} */
     const sections = rows.map((row, i) => {
+      const unique = !duplicates.has(row.Url);
+      const key = (unique ? repositoryKeys.get(row.Url) : undefined) ?? 'repository-' + ++repositorySerial;
+      if (unique) next.set(row.Url, key);
+      actionDraftKeys['name:' + i] = key + ':name';
+      actionDraftKeys['enabled:' + i] = key + ':enabled';
       const location = displayAddress(row.Url);
       const name = row.Name === row.Url ? '' : row.Name ?? '';
       const title = text(name) || location;
@@ -219,7 +238,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       { id: 'newEnabled', kind: 'switch', label: tr('Enabled') },
       action('repository:add', tr('Add repository'), tr('Add this plugin repository to the server? Use only trusted sources.')),
     ] });
-    return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'repositories', rows } };
+    repositoryKeys = next;
+    return { schema: { version: 1, sections }, values, actionDraftKeys, baselineSnapshot: { page: 'repositories', rows } };
   }
 
   /** @param {string} page @returns {Promise<State>} */
@@ -286,8 +306,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     }
   }
 
-  /** @param {string} verb @param {number} i @param {Snapshot} inputs @param {Snapshot} baseline */
-  async function editRepositories(verb, i, inputs, baseline) {
+  /** @param {string} verb @param {number} i @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} consume */
+  async function editRepositories(verb, i, inputs, baseline, consume) {
     if (baseline.page !== 'repositories' || !Array.isArray(baseline.rows)) throw new Error('forbidden');
     const review = await reviewConfiguration?.('Repositories');
     const rows = await repositories(review);
@@ -313,21 +333,24 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         row.Enabled = enabled;
       }
     }
+    consume();
     if (review) await review.commit(rows);
     else await request('Repositories', { method: 'POST', body: JSON.stringify(rows) });
   }
 
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
    * @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation]
+   * @param {() => void} [consume]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, inputs, baseline, operation) {
+  async function act(id, inputs, baseline, operation, consume) {
     if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline, tr);
     const [, verb = '', index] = id.split(':');
     if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
     else if (/^install:\d+$/.test(id)) {
       if (!await install(Number(verb), baseline, operation)) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: false };
     } else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
-      await editRepositories(verb, Number(index), inputs, baseline);
+      if (!consume) throw new Error('forbidden');
+      await editRepositories(verb, Number(index), inputs, baseline, consume);
       return { outcome: 'completed', message: tr('Plugin repositories updated.') };
     } else throw new Error('forbidden');
     return { outcome: 'completed', message: tr('Plugin change accepted. Check the installed versions for restart requirements.') };

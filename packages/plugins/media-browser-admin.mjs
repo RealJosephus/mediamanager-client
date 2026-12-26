@@ -446,7 +446,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task'].includes(key)) {
+    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories'].includes(key)) {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
       for (const { fields } of state.schema.sections) {
@@ -985,6 +985,10 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && copy?.owns(baseline.page)) return copy.act(action, values, resolveForm(baseline));
       if (typeof baseline?.page === 'string' && metadata.owns(baseline.page)) {
         return metadata.act(baseline.page, action, values, resolveForm(baseline));
+      }
+      if (baseline?.page === 'repositories') {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return manager.act(action, { ...values }, snapshot, operation, consume);
       }
       if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) return libraries.act(action, values, resolveForm(baseline));

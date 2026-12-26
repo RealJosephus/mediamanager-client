@@ -1089,6 +1089,68 @@ test('repository edits preserve server fields and never overwrite a newer list o
   assert.deepEqual(rows, [{ Name: 'Renamed', Url: 'https://one.example/index.json', Enabled: false, Extension: 42 }]);
 });
 
+test('repository drafts follow unique manifests after deletion without retaining credentials or reassigning edits', async () => {
+  const entry = (key: string) => ({ Name: 'Catalog', Url: 'https://repo.example/list?token=' + key, Enabled: true });
+  let rows = [entry('first'), entry('second'), entry('third')];
+  const session = adminOperations(async (path, init) => {
+    assert.equal(path, 'Repositories');
+    if (init?.method === 'POST') rows = JSON.parse(String(init.body));
+    return Response.json(rows);
+  }, address);
+  const before = await session.loadAdminState('repositories');
+  assert.deepEqual(checkedActionDraftKeys(before, true), before.actionDraftKeys);
+  assert.doesNotMatch(JSON.stringify(before), /token=|first|second|third/);
+  assert.equal(before.actionDraftKeys?.newUrl, undefined);
+  const draft = { ...before.values, 'name:1': 'Renamed', 'enabled:2': false,
+    newName: 'Another', newEnabled: false, newUrl: 'https://add.example/?secret' };
+  await assert.rejects(session.performAdminAction('repository:remove:0', { 'enabled:2': false }, before.baselineSnapshot), /forbidden/);
+  await session.performAdminAction('repository:remove:0', {}, before.baselineSnapshot);
+  const after = await session.loadAdminState('repositories');
+  const refreshed = refreshDraft(before, draft, after);
+  assert.deepEqual(refreshed.locked, []);
+  assert.deepEqual(refreshed.values, { ...after.values, 'name:0': 'Renamed', 'enabled:1': false,
+    newName: 'Another', newEnabled: false, newUrl: '' });
+  assert.deepEqual(rows, [entry('second'), entry('third')]);
+  rows = [entry('second'), entry('second'), entry('replacement')];
+  const ambiguous = await session.loadAdminState('repositories');
+  assert.deepEqual(checkedActionDraftKeys(ambiguous, true), ambiguous.actionDraftKeys);
+  const conflict = refreshDraft(after, refreshed.values, ambiguous);
+  assert.deepEqual(conflict.locked.sort(), ['enabled:1', 'name:0']);
+  assert.equal(conflict.values['name:0'], 'Catalog');
+  assert.equal(conflict.values['enabled:1'], true);
+});
+
+test('repository actions expire after a concurrent reload and cannot be replayed after a lost response', async () => {
+  const checking = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const rows = [{ Name: 'One', Url: 'https://one.example/list', Enabled: true }];
+  let block = false, writes = 0;
+  const session = adminOperations(async (path, init) => {
+    assert.equal(path, 'Repositories');
+    if (init?.method === 'POST') {
+      writes++;
+      throw new Error('disconnected');
+    }
+    if (block) {
+      block = false;
+      checking.resolve();
+      await finish.promise;
+    }
+    return Response.json(rows);
+  }, address);
+  const before = await session.loadAdminState('repositories');
+  block = true;
+  const pending = session.performAdminAction('repository:remove:0', {}, before.baselineSnapshot);
+  await checking.promise;
+  const next = await session.loadAdminState('repositories');
+  finish.resolve();
+  await assert.rejects(pending, /configuration-changed/);
+  assert.equal(writes, 0);
+  const remove = () => session.performAdminAction('repository:remove:0', {}, next.baselineSnapshot);
+  await assert.rejects(remove(), /disconnected/);
+  await assert.rejects(remove(), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
 test('library overrides preserve inherited settings, explicit zeroes and unrelated fields under a reviewed write', async () => {
   const endpoint = 'Library/VirtualFolders';
   const paths = [{ Path: '/movies', Other: 2 }];
