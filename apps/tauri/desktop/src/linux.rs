@@ -179,6 +179,7 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
 }
 
 fn release_player(_: &gtk::ApplicationWindow) {
+    super::web_engine::release_window();
     // Drop outside the thread-local borrow. Surface owns the only close of
     // the video window, after mpv has joined its output thread.
     drop(PLAYBACK.with_borrow_mut(Option::take));

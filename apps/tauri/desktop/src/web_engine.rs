@@ -487,6 +487,27 @@ struct SystemWebViewBackend {
 
 thread_local! {
     static ENGINE: RefCell<SystemWebViewBackend> = RefCell::new(SystemWebViewBackend::default());
+    #[cfg(target_os = "linux")]
+    static WINDOW_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn release_window() {
+    WINDOW_CLOSED.set(true);
+    // Drop child views and their contexts on the GTK thread while the main
+    // window still owns its widgets. WebKit callbacks may reenter the engine.
+    ENGINE.with(|state| {
+        let Ok(mut backend) = state.try_borrow_mut() else {
+            // A nested GTK loop closed the window during perform().
+            return;
+        };
+        let mut retired = std::mem::take(&mut *backend);
+        drop(backend);
+        if let Some(lease) = retired.fullscreen.take() {
+            lease.abandon();
+        }
+        retired.reset();
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -1551,6 +1572,11 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
     window
         .run_on_main_thread(move || {
             ENGINE.with(|state| {
+                #[cfg(target_os = "linux")]
+                if WINDOW_CLOSED.get() {
+                    let _ = tx.try_send(Err("Web stage closed".into()));
+                    return;
+                }
                 let Ok(mut backend) = state.try_borrow_mut() else {
                     let _ = tx.try_send(Err("Web stage is busy".into()));
                     return;
@@ -1583,6 +1609,13 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
                 #[cfg(target_os = "macos")]
                 let deferred = deferred || matches!(&request, Request::Extensions { .. });
                 let reply = backend.perform(&parent, request, tx.clone(), prepared);
+                #[cfg(target_os = "linux")]
+                if WINDOW_CLOSED.get() {
+                    drop(backend);
+                    release_window();
+                    let _ = tx.try_send(Err("Web stage closed".into()));
+                    return;
+                }
                 if deferred && reply.is_ok() {
                     return;
                 }
@@ -1603,6 +1636,25 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn window_teardown_retires_the_stage_even_during_a_nested_dispatch() {
+        std::thread::spawn(|| {
+            ENGINE.with(|state| {
+                let mut backend = state.borrow_mut();
+                backend.scope = Some("closing".into());
+                release_window();
+                assert!(WINDOW_CLOSED.get());
+                drop(backend);
+                release_window();
+                release_window();
+                assert!(state.borrow().scope.is_none());
+            });
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn limits_site_views_to_their_declared_https_hosts() {
         let sites = vec!["*.example.org".to_owned(), "login.example.net".to_owned()];

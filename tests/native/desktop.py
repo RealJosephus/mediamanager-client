@@ -279,7 +279,7 @@ def workspace_ready(typed=False):
     return field and rounded_end and button
 
 
-def exercise_workspace():
+def exercise_workspace(close_in_workspace):
     with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server:
         server.scripts = []
         server.agents = []
@@ -412,6 +412,8 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
                      lambda: .25 < visible_page_fraction() < .97)
             command("xdotool", "key", "Escape")
             wait_for("Escape did not dismiss the menu over the same page", lambda: visible_page_fraction() > .98)
+            if close_in_workspace:
+                return
             command("xdotool", "mousemove", str(x + 24), str(y + 26), "click", "1")
             wait_for("The workspace did not release the stage", lambda: not magenta_pixel())
         finally:
@@ -420,6 +422,8 @@ window.scriptDone = GM.xmlHttpRequest({url: '/events', onprogress(event) {
 
 
 fixture = Path(sys.argv[2]).resolve()
+close_in_workspace = sys.argv[3:] == ["--close-in-workspace"]
+assert close_in_workspace or len(sys.argv) == 3, sys.argv
 wait_for_desktop()
 config = TemporaryDirectory()
 data_home = Path(config.name) / "data"
@@ -431,7 +435,8 @@ process = subprocess.Popen([sys.argv[1], "--software-gpu", str(fixture)], env={
     **os.environ, "XDG_CONFIG_HOME": config.name, "XDG_DATA_HOME": str(data_home),
 })
 watcher = watch_dump(process.pid, Path(sys.argv[1]).resolve(),
-                     lambda module: print("Desktop player fault in", module, flush=True))
+                     lambda module: print("Desktop player fault in", module, flush=True),
+                     lambda task: "main thread" if task.name == str(process.pid) else "worker thread")
 try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
@@ -449,8 +454,9 @@ try:
     wait_for("Escape did not exit fullscreen", lambda: "_NET_WM_STATE_FULLSCREEN" not in command("xprop", "-id", window, "_NET_WM_STATE"))
     click(left=34, offset=geometry()[3] - 34)
     wait_for("Stop did not release the active file", lambda: command("xdotool", "getwindowname", window) == "MediaManager")
-    exercise_workspace()
-    print(json.dumps({"green": green, "afterSeek": magenta, "resized": [660, 425], "fullscreen": True, "stopped": True}))
+    exercise_workspace(close_in_workspace)
+    print(json.dumps({"green": green, "afterSeek": magenta, "resized": [660, 425], "fullscreen": True,
+                      "stopped": True, "closeInWorkspace": close_in_workspace}), flush=True)
 finally:
     failed = sys.exc_info()[0] is not None
     if failed:
@@ -459,6 +465,10 @@ finally:
         ImageGrab.grab().save(directory / "native-desktop.png")
         subprocess.run(["xdotool", "getactivewindow", "getmouselocation", "--shell"], check=False)
         print(command("xwininfo", "-root", "-tree"), file=sys.stderr)
+    if not failed and process.poll() is not None:
+        watcher.set()
+        config.cleanup()
+        raise AssertionError(f"Desktop player exited before Alt+F4 (code {process.returncode})")
     if process.poll() is None:
         if not failed:
             command("xdotool", "windowactivate", "--sync", window)

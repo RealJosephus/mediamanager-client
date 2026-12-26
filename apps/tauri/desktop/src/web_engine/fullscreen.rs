@@ -5,6 +5,12 @@ use super::{Tab, WebviewWindow, error};
 pub(super) struct WindowLease(Option<WebviewWindow>);
 
 impl WindowLease {
+    #[cfg(target_os = "linux")]
+    pub(super) fn abandon(mut self) {
+        // A destroyed window cannot be restored to its previous size.
+        self.0 = None;
+    }
+
     pub fn enter(window: &WebviewWindow) -> Result<Self, String> {
         if cfg!(target_os = "macos") || window.is_fullscreen().map_err(error)? {
             return Ok(Self(None));

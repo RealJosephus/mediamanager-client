@@ -211,6 +211,8 @@ jobs:
             openbox >.test-output/openbox.log 2>&1 &
             xcompmgr -n >.test-output/xcompmgr.log 2>&1 &
             /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1"
+            MEDIAMANAGER_MPV_LOG="$PWD/.test-output/x11-workspace.log" \
+              /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1" --close-in-workspace
           ' -- "$movie"
       - name: Run the same desktop app on a native Wayland subsurface
         env:
@@ -241,6 +243,7 @@ jobs:
           path: |
             .test-output/native-player.log
             .test-output/x11-player.log
+            .test-output/x11-workspace.log
             .test-output/wayland-player.log
             .test-output/native-desktop.png
             .test-output/native-before-pause.png
