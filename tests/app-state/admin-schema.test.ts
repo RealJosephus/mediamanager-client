@@ -779,7 +779,7 @@ test('TV renders a declared package through the shared form and returns only edi
     if (path.pathname === '/Plugins') {
       assert.equal(path.search, '?includeNodeDetails=true');
       return Response.json([{ Id: id, Name: 'Example', Status: 'Active',
-        NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: [
+        NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: [
           { id: 'Access', label: 'Access', kind: 'secret' }, { id: 'Include', label: 'Include', kind: 'switch' },
         ] } }]);
     }
@@ -819,7 +819,7 @@ test('TV opens the authorized legacy document as native fields and merges an edi
       case '/Auth/Keys': return Response.json([]);
       case '/System/Info/Public': return Response.json({ Id: 'server' });
       case '/web/ConfigurationPages': return Response.json([{ PluginId: id, Name: 'example' }]);
-      case '/Plugins': return Response.json([{ Id: id, Name: 'Example', NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }]);
+      case '/Plugins': return Response.json([{ Id: id, Name: 'Example', NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }]);
       case '/Plugins/' + id + '/Configuration': {
         assert.equal(new URL(String(url)).search, '');
         const tag = configuration.Enabled ? '"active"' : '"off"';

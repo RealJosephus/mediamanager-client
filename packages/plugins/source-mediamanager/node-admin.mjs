@@ -8,6 +8,24 @@ import { packageSettings } from './node-settings.mjs';
 /** @typedef {Package & {name: string, guid: string, compatible: boolean, owner: string, targetAbi: string}} Candidate */
 /** @typedef {{path: string, candidate: Candidate, previous?: Installed}} Review */
 
+const extensionLabels = new Map([
+  ['authentication', 'Authentication provider'], ['passwordReset', 'Password recovery'],
+  ['configurationPage', 'Configuration page'], ['context', 'Metadata context'],
+  ['similar', 'Related items'], ['search', 'Library search'], ['metadata', 'Metadata provider'],
+  ['recordingNfo', 'Recording metadata'], ['itemResolver', 'Library item recognition'],
+  ['intro', 'Playback introductions'], ['mediaSegment', 'Media segments'], ['route', 'Server routes'],
+  ['storage', 'Storage adapter'], ['subtitle', 'Subtitle provider'], ['lyric', 'Lyrics provider'],
+  ['task', 'Scheduled task'], ['listings', 'Program guide'], ['tuner', 'TV tuner'], ['channel', 'Media channel'],
+]);
+
+/** @param {unknown} entries */
+function extensions(entries) {
+  if (!Array.isArray(entries) || entries.some(value => typeof value !== 'string' || !/^[a-z][A-Za-z0-9]{0,63}$/.test(value))) {
+    throw new Error('response');
+  }
+  return /** @type {string[]} */ (entries.slice().sort());
+}
+
 /** @param {Package} pkg */
 function validPackage(pkg) {
   return typeof pkg?.id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(pkg.id)
@@ -38,7 +56,8 @@ async function installedPackages(request) {
     slugs.add(pkg.id);
     guids.add(row.Id);
     return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
-      versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings };
+      versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings,
+      features: extensions(pkg.extensions) };
   });
 }
 
@@ -74,8 +93,19 @@ export function packageGuard(request) {
     async installations() {
       return (await installedPackages(request)).map(row => ({
         Id: row.guid, Name: row.name, Version: row.versionNumber, Status: row.status, CanUninstall: row.uninstallable,
-        selection: selection(row.digest, row.enabled),
+        selection: selection(row.digest, row.enabled), features: row.features,
       }));
+    },
+    describe(features, tr) {
+      /** @type {Map<string, number>} */
+      const counts = new Map();
+      for (const kind of features) counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      const names = Array.from(counts, ([kind, count]) => {
+        const key = extensionLabels.get(kind);
+        const label = key ? tr(key) : kind;
+        return count > 1 ? label + ' × ' + tr.number(count) : label;
+      });
+      return { label: tr('Active extensions'), value: names.length ? tr.list(names) : tr('No active extensions') };
     },
     async install(path, guid, version, previous, operation) {
       if (operation?.signal.aborted) return false;
@@ -130,7 +160,14 @@ export function packageGuard(request) {
         signal.removeEventListener('abort', cancel);
       }
     },
-    change(path, method, selected) { return write(path + '?' + selected, method); },
+    async change(path, method, selected, id, verb) {
+      await write(path + '?' + selected, method);
+      const current = await lookup(id);
+      if (verb === 'Uninstall' ? current !== undefined :
+        !current || current.digest !== new URLSearchParams(selected).get('installedDigest') ||
+        current.enabled !== (verb === 'Enable') || current.status !== (verb === 'Enable' ? 'Active' : 'Disabled') ||
+        !current.enabled && current.features.length > 0) throw new Error('configuration-changed');
+    },
     async selection(id) {
       const row = await installed(id);
       return selection(row.digest, row.enabled);

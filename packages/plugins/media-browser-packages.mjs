@@ -9,7 +9,8 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * act(id: string, inputs: Snapshot, baseline: Snapshot, tr: import('./media-browser-admin.mjs').Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
  * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
-/** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string }} Installed */
+/** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string,
+ * features?: readonly string[] }} Installed */
 /** @typedef {{ value: unknown, parse(input: unknown, priorAccounts?: unknown): unknown }} PackageEditor */
 /** @typedef {{
  * fields: import('./media-browser-admin.mjs').AdminField[],
@@ -24,8 +25,9 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * }} PackageConfiguration */
 /** @typedef {{
  * installations(): Promise<Installed[]>,
+ * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
  * install(path: string, guid: string, version: string, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
- * change(path: string, method: 'DELETE' | 'POST', selection: string): Promise<void>,
+ * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string): Promise<void>,
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
@@ -112,9 +114,17 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       const id = 'status:' + i;
       const status = statuses.get(row.Status);
       values[id] = status ? tr(status) : row.Status;
+      const details = guard && row.features && guard.describe(row.features, tr);
+      const features = 'features:' + i;
+      if (details) values[features] = details.value;
       return { id: 'installed:' + i, title, fields: [
         { id, kind: 'status-card', label: tr('Status') },
-        ...operations(row).map(verb => action('plugin:' + verb + ':' + i, tr(verb), tr(verb + ' {name}?', { name: title }))),
+        ...(details ? [{ id: features, kind: /** @type {const} */ ('status-card'), label: details.label }] : []),
+        ...operations(row).map(verb => {
+          const confirm = tr(verb + ' {name}?', { name: title });
+          return action('plugin:' + verb + ':' + i, tr(verb), details && row.features?.length
+            ? [confirm, details.label + ' · ' + details.value].join('\n') : confirm);
+        }),
       ] };
     });
     return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'installed', rows } };
@@ -272,8 +282,9 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const path = 'Plugins/' + row.Id + '/' + row.Version + (verb === 'Uninstall' ? '' : '/' + verb);
     const method = verb === 'Uninstall' ? 'DELETE' : 'POST';
     if (guard) {
-      if (!row.selection || row.selection !== original.selection) throw new Error('configuration-changed');
-      await guard.change(path, method, row.selection);
+      if (!row.selection || row.selection !== original.selection ||
+          JSON.stringify(row.features) !== JSON.stringify(original.features)) throw new Error('configuration-changed');
+      await guard.change(path, method, row.selection, row.Id, verb);
     } else await request(path, { method });
   }
 

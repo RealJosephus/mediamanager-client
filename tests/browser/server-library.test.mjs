@@ -1346,9 +1346,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }, { Id: declaredId, Name: 'Artwork service' }]);
       case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin', Version: '1.0.0', Status: 'Active',
-        NodePackage: { id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } },
-      { Id: declaredId, Name: 'Artwork service', Status: 'Active',
-        NodePackage: { id: 'artwork', version: '1.0.0', enabled: true, digest: 'b'.repeat(64), settings: [
+        NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } },
+      { Id: declaredId, Name: 'Artwork service', Version: '1.0.0', Status: 'Active',
+        NodePackage: { extensions: ['metadata', 'metadata', 'recordingNfo'], id: 'artwork', version: '1.0.0', enabled: true, digest: 'b'.repeat(64), settings: [
           { id: 'Access', label: 'Access code', kind: 'secret' },
           { id: 'Fetch', label: 'Download missing artwork', kind: 'switch' },
           { id: 'Limit', label: 'Download limit', kind: 'number', integer: true, min: 1, max: 4 },
@@ -1649,6 +1649,13 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'Server plugins' }).click();
   const adminButton = name => page.getByRole('button', { name, exact: true });
+  await adminButton('Manage installed versions').click();
+  await page.locator('.admin-panel').getByText('Configuration page', { exact: true }).waitFor();
+  await page.locator('.admin-panel').getByText(/Metadata provider × 2.*Recording metadata/).waitFor();
+  await adminButton('Disable').last().click();
+  await page.getByRole('alertdialog').filter({ hasText: /Metadata provider × 2.*Recording metadata/ })
+    .getByRole('button', { name: 'Cancel' }).click();
+  await adminButton('Back to Server plugins').click();
   await adminButton('Install or update plugins').click();
   await adminButton('Fixture').click();
   await adminButton('Fixture 1.0.0').click();

@@ -897,6 +897,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       };
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       await writeFile(join(source, 'index.js'), `export async function activate(context) {
+        await context.register('itemResolver', {
+          id: 'publications', types: ['Book'], collections: ['books'],
+          resolveFile({ candidate }) {
+            if (candidate.name.endsWith('.publication')) return { type: 'Book', primary: candidate, name: candidate.name };
+          }
+        });
         await context.register('configurationPage', {
           name: 'FixtureEditor', displayName: 'Fixture editor', content: '<div data-role="page">Plugin content</div>'
         });
@@ -952,6 +958,22 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture ' + version);
         assert.ok(row, 'Expected version ' + version + ' among ' + installed.schema.sections.map(section => section.title).join(', '));
         const control = row.fields.find(field => field.id.startsWith('plugin:' + verb + ':'));
+        const services = row.fields.find(field => field.label === 'Active extensions');
+        assert.ok(services);
+        const active = installed.values[services.id];
+        if (verb === 'Enable') assert.equal(active, 'No active extensions');
+        else {
+          assert.match(active, /Configuration page/);
+          assert.match(active, /Library item recognition/);
+          assert.ok(control.confirmMessage.includes(active));
+        }
+        const features = name => {
+          const section = installed.schema.sections.find(group => group.title.startsWith(name + ' '));
+          assert.ok(section, name);
+          return installed.values[section.fields.find(field => field.label === 'Active extensions').id];
+        };
+        assert.equal(features('Book items'), 'Library item recognition');
+        assert.match(features('NFO'), /Recording metadata/);
         await act(installed, control.id);
         assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), verb === 'Enable');
       }

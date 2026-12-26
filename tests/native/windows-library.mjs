@@ -95,7 +95,7 @@ const api = createServer(async (req, res) => {
     case 'Storage/Status': return json(200, { instances: [], delivery: { revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] } } });
     case 'Backup': res.setHeader('ETag', '"archives"'); return json(200, []);
     case 'Plugins': return json(200, [{ Id: pluginId, Name: 'Native test plugin',
-      ...(url.searchParams.has('includeNodeDetails') && { NodePackage: { id: 'test', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }) }]);
+      ...(url.searchParams.has('includeNodeDetails') && { NodePackage: { extensions: [], id: 'test', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }) }]);
     case 'web/ConfigurationPages': return json(200, [{ PluginId: pluginId, Name: 'Editor', DisplayName: 'Native editor' }]);
     case 'web/ConfigurationPage':
       if (url.search !== '?name=Editor') return json(404, {});

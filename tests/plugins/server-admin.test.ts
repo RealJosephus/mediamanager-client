@@ -616,14 +616,53 @@ test('plugin actions bind to the installed version, its latest status and the un
   assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
 });
 
+test('active package features are localized, counted, reviewed again and verified after a change', async () => {
+  const node = { id: 'reader', version: '1.0.0', enabled: true, digest: 'c'.repeat(64),
+    extensions: ['itemResolver', 'recordingNfo', 'itemResolver', 'newKind'] };
+  let writes = 0, ignore = true;
+  const request = async (url: string, init?: RequestInit) => {
+    if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Reader', Version: '1.0.0',
+      Status: node.enabled ? 'Active' : 'Disabled', CanUninstall: true, NodePackage: node }]);
+    assert.equal(url, 'Plugins/' + id + '/1.0.0/Disable?installedDigest=' + node.digest + '&enabled=true');
+    assert.equal(init?.method, 'POST');
+    writes++;
+    if (!ignore) { node.enabled = false; node.extensions = []; }
+    return new Response(null, { status: 204 });
+  };
+  const session = adminOperations(request, address, { packages: { guard: packageGuard(request) }, labels: managerLabels });
+  const load = () => session.loadAdminState('installed', 'form', 'zh-CN');
+  const form = await load();
+  assert.ok(validateUiSchema(form.schema).valid);
+  const features = String(form.values['features:0']);
+  assert.match(features, /媒体库条目识别 × 2/);
+  assert.match(features, /录像元数据/);
+  assert.match(features, /newKind/);
+  const fields = form.schema.sections[0]!.fields;
+  assert.equal(fields.find(field => field.id === 'features:0')?.label, '已启用的扩展功能');
+  assert.ok(fields.find(field => field.id === 'plugin:Disable:0')?.confirmMessage?.includes(features));
+  assert.ok(!JSON.stringify(form).includes(node.digest));
+  node.extensions.pop();
+  await assert.rejects(session.performAdminAction('plugin:Disable:0', {}, form.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 0);
+  const change = async () => session.performAdminAction('plugin:Disable:0', {}, (await load()).baselineSnapshot);
+  await assert.rejects(change(), /configuration-changed/);
+  assert.equal(writes, 1);
+  ignore = false;
+  assert.equal((await change()).outcome, 'completed');
+  assert.equal(writes, 2);
+  assert.equal((await load()).values['features:0'], '无启用的扩展功能');
+  node.extensions = ['private/path'];
+  await assert.rejects(load(), /response/);
+});
+
 test('a same-version replacement invalidates the settings editor, script grants and installation controls', async () => {
   const node = { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64) };
   const path = 'Plugins/' + id, page = 'plugin:' + id;
   const writes: string[] = [];
-  let conflict = false;
+  let conflict = false, removed = false;
   const request = async (url: string, init?: RequestInit) => {
-    if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Example', Version: '1.0.0',
-      Status: 'Active', CanUninstall: true, NodePackage: node }]);
+    if (url === 'Plugins?includeNodeDetails=true') return Response.json(removed ? [] : [{ Id: id, Name: 'Example', Version: '1.0.0',
+      Status: 'Active', CanUninstall: true, NodePackage: { extensions: [], ...node } }]);
     if (url === 'web/ConfigurationPages') return Response.json([{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.js' }]);
     if (url === 'web/ConfigurationPage?name=Editor')
       return new Response('<form></form>', { headers: { 'Content-Type': 'text/html' } });
@@ -633,6 +672,7 @@ test('a same-version replacement invalidates the settings editor, script grants 
       if (conflict) throw Object.assign(new Error('request'), { status: 412 });
     }
     writes.push(init?.method + ' ' + url);
+    if (init?.method === 'DELETE') removed = true;
     return new Response(null, { status: 204 });
   };
   const session = adminOperations(request, address, { packages: { guard: packageGuard(request) }, reviewConfiguration: configurationEditor(request) });
@@ -679,7 +719,7 @@ test('named NFO and declared account settings recheck the selected user and keep
     }) };
     const request = async (path: string, init?: RequestInit) => {
       if (path === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Choices',
-        Version: '1.0.0', Status: 'Active', CanUninstall: true, NodePackage: node }]);
+        Version: '1.0.0', Status: 'Active', CanUninstall: true, NodePackage: { extensions: [], ...node } }]);
       if (path === 'Users') { lists++; return Response.json(users); }
       assert.equal(path, endpoint);
       const tag = '"settings-' + writes + '"';
@@ -747,7 +787,7 @@ test('package array editors preserve unknown library entries, validate available
   let folders = [movies, music], reads = 0, writes = 0, swap = false;
   const request = async (url: string, init?: RequestInit) => {
     if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Preferences',
-      Version: '1.0.0', Status: 'Active', CanUninstall: true, NodePackage: node }]);
+      Version: '1.0.0', Status: 'Active', CanUninstall: true, NodePackage: { extensions: [], ...node } }]);
     if (url === 'Library/MediaFolders') {
       reads++;
       if (swap) node.digest = 'b'.repeat(64);
@@ -820,7 +860,7 @@ test('declared settings keep private fields in the source, mask custom credentia
   let writes = 0, replace = false, conflict = false;
   const request = async (url: string, init?: RequestInit) => {
     if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Example', Version: '1.0.0',
-      Status: node.enabled ? 'Active' : 'Disabled', CanUninstall: true, NodePackage: node }]);
+      Status: node.enabled ? 'Active' : 'Disabled', CanUninstall: true, NodePackage: { extensions: [], ...node } }]);
     assert.equal(url, path, 'A declared editor must never fetch an HTML resource');
     const tag = '"settings,' + writes + '"';
     if (!init?.method) {
@@ -942,7 +982,7 @@ test('cancellation follows one reviewed installation and completion can win the 
       if (path === 'Packages') return Response.json([{ name: 'Test', guid: id, versions: [release] }]);
       if (path === 'Plugins?includeNodeDetails=true') return Response.json(mode === 'committed' && deletes ? [
         { Id: id, Name: 'Test', Version: release.version, Status: 'Active',
-          NodePackage: { id: 'test', version: release.version, enabled: true, digest: 'c'.repeat(64) } },
+          NodePackage: { extensions: [], id: 'test', version: release.version, enabled: true, digest: 'c'.repeat(64) } },
       ] : []);
       if (init?.method === 'POST') {
         assert.equal(path, 'Packages/Installed/Test?' + new URLSearchParams({ assemblyGuid: id, version: release.version,
@@ -982,7 +1022,7 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
   const mutations: string[] = [];
   const request = async (url: string, init?: RequestInit) => {
     if (url === 'Plugins' || url === 'Plugins?includeNodeDetails=true') {
-      return Response.json([{ Id: id, Name: 'Example', NodePackage: installed, configuration: { secret: 'private' } }]);
+      return Response.json([{ Id: id, Name: 'Example', NodePackage: { extensions: [], ...installed }, configuration: { secret: 'private' } }]);
     }
     if (url === 'Plugins/Inspect') {
       assert.equal(init?.method, 'POST');
