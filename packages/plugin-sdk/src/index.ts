@@ -926,6 +926,8 @@ export interface SourcePlaybackOutput {
 export interface SourcePlaybackQueue {
   readonly index: number;
   readonly entries: readonly { readonly itemId: string; readonly queueId: string }[];
+  readonly repeat?: 'none' | 'one' | 'all';
+  readonly shuffled?: boolean;
 }
 
 export interface SourcePlaybackReport extends SourcePlaybackOutput {
@@ -937,6 +939,8 @@ export interface SourceReceiverControls {
   mute: boolean;
   audioTracks?: boolean;
   subtitleTracks?: boolean;
+  /** The receiver can repeat the active selection or queue and restore the original order after shuffling. */
+  queueModes?: boolean;
   /** The foreground receiver can present plain, non-interactive notices. */
   messages?: boolean;
 }
@@ -968,6 +972,9 @@ export interface SourcePlaybackDevice {
     revision?: string; sound?: SourceDeviceSound;
     /** The receiver accepts insertion and relative navigation even when it omits queue details. */
     queueControls?: boolean;
+    /** Omit each setting unless both its state and its command are supported. */
+    repeat?: SourcePlaybackQueue['repeat'];
+    shuffled?: boolean;
     /** Zero-based occurrence within a queue reported by this receiver. */
     queue?: { index: number; length: number };
     /** Selectable tracks for this playback. The receiver resolves their source indices locally. */
@@ -986,7 +993,12 @@ export type SourceSoundCommand =
   | { type: 'unmute' }
   | { type: 'toggle-mute' };
 
+export type SourceQueueModeCommand =
+  | { type: 'repeat'; mode: 'none' | 'one' | 'all' }
+  | { type: 'shuffle'; enabled: boolean };
+
 export type SourceDeviceCommand =
+  | SourceQueueModeCommand
   | SourceSoundCommand
   | SourceTrackCommand
   | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number;

@@ -2,6 +2,7 @@
 import { trackSummaries } from './video-metadata.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueModeCommand} ModeCommand */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceReceiverMessage} Notice */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackDevice} Device */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceSound} Sound */
@@ -55,19 +56,44 @@ export function seekPath(id, position, duration) {
   return 'Sessions/' + encodeURIComponent(id) + '/Playing/Seek?seekPositionTicks=' + ticks(position);
 }
 
-/** @param {Output | undefined} output */
-export function playbackOutput(output) {
+const repeats = { none: 'RepeatNone', one: 'RepeatOne', all: 'RepeatAll' };
+
+/** @param {unknown} value @returns {'none' | 'one' | 'all' | undefined} */
+function repeatMode(value) {
+  if (value === 'RepeatNone') return 'none';
+  if (value === 'RepeatOne') return 'one';
+  if (value === 'RepeatAll') return 'all';
+}
+
+/** @param {Row} data @param {boolean} shuffle @returns {ModeCommand | undefined} */
+function decodeMode(data, shuffle) {
+  if (data.Name === 'SetRepeatMode') {
+    const mode = repeatMode(data.Arguments?.RepeatMode);
+    if (mode) return { type: 'repeat', mode };
+  }
+  if (shuffle && data.Name === 'SetShuffleQueue') {
+    const mode = data.Arguments?.ShuffleMode;
+    if (mode === 'Sorted' || mode === 'Shuffle') return { type: 'shuffle', enabled: mode === 'Shuffle' };
+  }
+}
+
+/** @param {Output | undefined} output @param {boolean} [shuffle] */
+export function playbackOutput(output, shuffle = true) {
   const volume = output?.volume;
   const queue = output?.queue;
   const entries = queue?.entries;
   const selected = entries?.[queue?.index ?? -1];
   if (queue && (!Array.isArray(entries) || !Number.isSafeInteger(queue.index) || !entries[queue.index] ||
       entries.some(row => !identifier(row?.itemId) || !identifier(row?.queueId)) ||
-      new Set(entries.map(row => row.queueId)).size !== entries.length)) throw Error('queue');
+      new Set(entries.map(row => row.queueId)).size !== entries.length ||
+      queue.repeat !== undefined && (typeof queue.repeat !== 'string' || !Object.hasOwn(repeats, queue.repeat)) ||
+      queue.shuffled !== undefined && typeof queue.shuffled !== 'boolean')) throw Error('queue');
   return {
     VolumeLevel: typeof volume === 'number' && Number.isFinite(volume) && volume >= 0 && volume <= 100 ? Math.round(volume) : undefined,
     IsMuted: typeof output?.muted === 'boolean' ? output.muted : undefined,
     ...queue && selected && {
+      RepeatMode: repeats[queue.repeat ?? 'none'],
+      ...shuffle && { PlaybackOrder: queue.shuffled ? 'Shuffle' : 'Default' },
       PlaylistItemId: selected.queueId,
       NowPlayingQueue: queue.entries.map(entry => ({ Id: entry.itemId, PlaylistItemId: entry.queueId })),
     },
@@ -226,8 +252,9 @@ export function playstatePath(id, command) {
  * @param {string} serverId
  * @param {string} userId
  * @param {string} deviceId
+ * @param {boolean} [shuffle] Whether this server supports queue order in player reports and commands.
  */
-export function devicePlayback(request, serverId, userId, deviceId) {
+export function devicePlayback(request, serverId, userId, deviceId, shuffle = true) {
   if (!identifier(serverId) || !identifier(userId) || !deviceId || /^0{32}$/.test(identity(userId))) return;
   /** @type {Map<string, string>} */
   let revisions = new Map();
@@ -260,7 +287,11 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       // A malformed nonempty queue cannot be used to address a selection.
       const queueControls = !!queue || session.NowPlayingQueue == null ||
         Array.isArray(session.NowPlayingQueue) && session.NowPlayingQueue.length === 0;
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queueControls, queue &&
+      const commands = Array.isArray(session.SupportedCommands) ? session.SupportedCommands : [];
+      const repeat = queueControls && commands.includes('SetRepeatMode') ? repeatMode(state?.RepeatMode) : undefined;
+      const shuffled = queueControls && shuffle && commands.includes('SetShuffleQueue') &&
+        (state?.PlaybackOrder === 'Shuffle' || state?.PlaybackOrder === 'Default') ? state.PlaybackOrder === 'Shuffle' : undefined;
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queueControls, repeat, shuffled, queue &&
         session.NowPlayingQueue.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId])]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
@@ -271,6 +302,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
           canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, queueControls, ...queue && { queue },
+          ...repeat && { repeat }, ...shuffled !== undefined && { shuffled },
         } : undefined,
       });
     }
@@ -307,6 +339,15 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       if (!itemList(command.itemIds) || !['next', 'last'].includes(command.placement)) throw Error('queue');
       path += '?' + new URLSearchParams({ playCommand: command.placement === 'next' ? 'PlayNext' : 'PlayLast',
         itemIds: command.itemIds.join(',') });
+    } else if (command.type === 'repeat' || command.type === 'shuffle') {
+      if (!revision || !target.playing?.queueControls) throw Error('configuration-changed');
+      if (command.type === 'repeat' ? !target.playing.repeat || typeof command.mode !== 'string' || !Object.hasOwn(repeats, command.mode)
+        : target.playing.shuffled === undefined || typeof command.enabled !== 'boolean') throw Error('forbidden');
+      const payload = command.type === 'repeat'
+        ? { Name: 'SetRepeatMode', Arguments: { RepeatMode: repeats[command.mode] } }
+        : { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: command.enabled ? 'Shuffle' : 'Sorted' } };
+      await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      return;
     } else if (command.type === 'seek') {
       if (!target.playing?.canSeek || command.position > (target.playing.duration ?? 0)) throw Error('position');
       path = seekPath(id, command.position, target.playing.duration ?? 0);
@@ -325,7 +366,8 @@ export function devicePlayback(request, serverId, userId, deviceId) {
       if (command.type === 'previous' || command.type === 'next') {
         const queue = target.playing?.queue;
         if (!revision || !target.playing?.queueControls ||
-            queue && (command.type === 'previous' ? queue.index <= 0 : queue.index >= queue.length - 1)) {
+            queue && (command.type === 'previous' ? queue.index <= 0 : queue.index >= queue.length - 1 &&
+              target.playing.repeat !== 'all' && target.playing.repeat !== 'one')) {
           throw Error('configuration-changed');
         }
       }
@@ -339,6 +381,10 @@ export function devicePlayback(request, serverId, userId, deviceId) {
   async function setPlaybackReceiver(enabled, controls) {
     const commands = [];
     if (enabled && controls?.messages) commands.push('DisplayMessage');
+    if (enabled && controls?.queueModes) {
+      commands.push('SetRepeatMode');
+      if (shuffle) commands.push('SetShuffleQueue');
+    }
     if (enabled && controls?.volume) commands.push('SetVolume', 'VolumeUp', 'VolumeDown');
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
@@ -359,7 +405,7 @@ export function devicePlayback(request, serverId, userId, deviceId) {
     // signed-in account on every command, including volume and track changes.
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
     if (!matches(data.ControllingUserId, userId)) return;
-    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data);
+    if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, shuffle);
     if (MessageType === 'Playstate') {
       switch (data.Command) {
         case 'Stop': return { type: 'stop' };

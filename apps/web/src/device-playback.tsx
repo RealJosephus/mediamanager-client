@@ -12,7 +12,7 @@ import { focusAndReveal } from './gamepad-navigation';
 import { IconButton } from './library-heading';
 import { Icon } from './icon';
 import { Modal } from './modal';
-import { ChoiceMenu } from './selection-controls';
+import { ChoiceMenu, SettingSwitch } from './selection-controls';
 import './device-playback.css';
 
 type Props = {
@@ -153,6 +153,16 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
           <p className="receiver-playing"><bdi>{current.title}</bdi><bdi dir="ltr">{formatPlaybackTime(current.position)}
             {!!current.duration && <> / {formatPlaybackTime(current.duration)}</>}</bdi></p>
           <ReceiverTransport key={current.revision ?? current.itemId} current={current} pending={pending} send={command => void send(device, command)} />
+          {current.revision && current.queueControls && (current.repeat || current.shuffled !== undefined) &&
+            <div className="receiver-modes">
+              {current.repeat && <button type="button" className="secondary" aria-disabled={pending}
+                onClick={() => void send(device, { type: 'repeat', mode: current.repeat === 'none' ? 'all' : current.repeat === 'all' ? 'one' : 'none' })}>
+                {localText(current.repeat === 'none' ? 'library:groupRepeatNone' :
+                  current.repeat === 'all' ? 'library:groupRepeatAll' : 'library:groupRepeatOne')}
+              </button>}
+              {current.shuffled !== undefined && <SettingSwitch label={localText('library:groupShuffle')}
+                checked={current.shuffled} disabled={pending} onChange={enabled => void send(device, { type: 'shuffle', enabled })} />}
+            </div>}
         </>}
       </section>;
     })}
@@ -177,7 +187,8 @@ function ReceiverTransport({ current, pending, send }: {
         aria-disabled={pending || current.queue?.index === 0} onClick={() => send({ type: 'previous' })} />
       {current.queue ? <bdi dir="ltr">{current.queue.index + 1} / {current.queue.length}</bdi> : <bdi>{localText('player:queue')}</bdi>}
       <IconButton icon="next" label={localText('library:castNextItem')}
-        aria-disabled={pending || !!current.queue && current.queue.index === current.queue.length - 1} onClick={() => send({ type: 'next' })} />
+        aria-disabled={pending || !!current.queue && current.queue.index === current.queue.length - 1 &&
+          current.repeat !== 'one' && current.repeat !== 'all'} onClick={() => send({ type: 'next' })} />
     </div>}
   {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}
   {!!current.tracks?.length && <div className="receiver-tracks">

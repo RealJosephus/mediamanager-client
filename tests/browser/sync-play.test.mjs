@@ -570,7 +570,9 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       const last = () => reports('/Progress').at(-1);
       const play = (PlayCommand, extra = {}) => publish('Play', { PlayCommand, ControllingUserId: user, ItemIds: [item], ...extra });
       const send = (Command, extra = {}) => publish('Playstate', { Command, ControllingUserId: user, ...extra });
-      assert.deepEqual(requests.filter(row => row.route === '/Sessions/Capabilities/Full').at(-1).body.SupportedCommands, ['DisplayMessage']);
+      assert.deepEqual(requests.filter(row => row.route === '/Sessions/Capabilities/Full').at(-1).body.SupportedCommands,
+        ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue']);
+      const mode = (Name, args) => publish('GeneralCommand', { Name, Arguments: args, ControllingUserId: user });
       const notice = (Text, extra = {}) => publish('GeneralCommand', {
         Name: 'DisplayMessage', Arguments: { Text, Header: 'Screening room', ...extra },
       });
@@ -606,6 +608,13 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       assert.deepEqual(queue.slice(0, 2), first.NowPlayingQueue);
       assert.equal(new Set(queue.map(row => row.PlaylistItemId)).size, 4);
       assert.ok(queue.every(row => row.Id === item));
+      mode('SetShuffleQueue', { ShuffleMode: 'Shuffle' });
+      await until(() => last()?.PlaybackOrder === 'Shuffle');
+      assert.equal(last().NowPlayingQueue[0].PlaylistItemId, first.PlaylistItemId);
+      assert.deepEqual(new Set(last().NowPlayingQueue.map(row => row.PlaylistItemId)), new Set(queue.map(row => row.PlaylistItemId)));
+      mode('SetShuffleQueue', { ShuffleMode: 'Sorted' });
+      await until(() => last()?.PlaybackOrder === 'Default');
+      assert.deepEqual(last().NowPlayingQueue, queue);
       send('Seek', { SeekPositionTicks: 140000000 });
       await until(() => last()?.IsPaused && Math.abs(last().PositionTicks / 1e7 - 14) < 0.4);
       send('NextTrack');
@@ -615,12 +624,21 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       send('PreviousTrack');
       await until(() => started().length === 3);
       assert.equal(started()[2].PlaylistItemId, first.PlaylistItemId);
+      mode('SetRepeatMode', { RepeatMode: 'RepeatOne' });
+      await until(() => last()?.RepeatMode === 'RepeatOne');
       send('Seek', { SeekPositionTicks: 390000000 });
       await until(() => started().length === 4);
-      assert.equal(started()[3].PlaylistItemId, queue[2].PlaylistItemId);
+      assert.equal(started()[3].PlaylistItemId, first.PlaylistItemId);
+      assert.equal(started()[3].RepeatMode, 'RepeatOne');
+      assert.ok(started()[3].PositionTicks < 10000000);
+      mode('SetRepeatMode', { RepeatMode: 'RepeatNone' });
+      await until(() => last()?.PlaySessionId === started()[3].PlaySessionId && last()?.RepeatMode === 'RepeatNone');
+      send('Seek', { SeekPositionTicks: 390000000 });
+      await until(() => started().length === 5);
+      assert.equal(started()[4].PlaylistItemId, queue[2].PlaylistItemId);
       send('Stop');
-      await until(() => ended().length === 4);
-      assert.equal(new Set(started().map(row => row.PlaySessionId)).size, 4);
+      await until(() => ended().length === 5);
+      assert.equal(new Set(started().map(row => row.PlaySessionId)).size, 5);
       assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));
       assert.ok(ended().every(row => JSON.stringify(row.NowPlayingQueue) === JSON.stringify(queue)));
       await surface.locator('.receiver-page .stage').waitFor({ state: 'detached' });

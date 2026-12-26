@@ -1,6 +1,53 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { updateReceiverQueue } from '../../packages/app-state/src/playback-receiver.ts';
+import { receiverHasNext, updateReceiverQueue } from '../../packages/app-state/src/playback-receiver.ts';
+
+test('shuffle preserves the selected occurrence and inserts in both playback orders', () => {
+  const original = updateReceiverQueue({ type: 'play', itemId: 'v', versionId: 'cut', position: 13, audio: 2,
+    queue: { itemIds: ['v', 'v', 'end'], index: 1 } })!;
+  const active = original.entries[1]!;
+  const shuffle = { type: 'shuffle', enabled: true } as const;
+  const shuffled = updateReceiverQueue(shuffle, original)!;
+  assert.equal(shuffled.entries[0], active);
+  assert.equal(shuffled.index, 0);
+  assert.deepEqual(new Set(shuffled.entries), new Set(original.entries));
+  assert.equal(updateReceiverQueue(shuffle, shuffled), shuffled);
+  const inserted = updateReceiverQueue({ type: 'enqueue', placement: 'next', itemIds: ['v', 'bonus'] }, shuffled)!;
+  const appended = updateReceiverQueue({ type: 'enqueue', placement: 'last', itemIds: ['extra'] }, inserted)!;
+  const next = updateReceiverQueue({ type: 'next' }, appended)!;
+  const restored = updateReceiverQueue({ type: 'shuffle', enabled: false }, next)!;
+  assert.deepEqual(restored.entries.map(row => row.itemId), ['v', 'v', 'v', 'bonus', 'end', 'extra']);
+  assert.equal(restored.entries[1], active);
+  assert.equal(restored.index, 2);
+  assert.equal(restored.entries[restored.index], appended.entries[1]);
+  assert.equal(restored.entries[restored.index]?.audio, undefined);
+  assert.deepEqual(new Set(restored.entries), new Set(appended.entries));
+  assert.equal(restored.original, undefined);
+  assert.deepEqual(original.entries.map(row => row.itemId), ['v', 'v', 'end']);
+});
+
+test('repeat and navigation keep the same queue identities until a new play replaces the queue', () => {
+  const last = updateReceiverQueue({ type: 'play', itemId: 'b', position: 0, queue: { itemIds: ['a', 'b'], index: 1 } })!;
+  assert.equal(receiverHasNext(last), false);
+  assert.equal(updateReceiverQueue({ type: 'repeat', mode: 'all' }), undefined);
+  assert.equal(updateReceiverQueue({ type: 'shuffle', enabled: true }), undefined);
+  const one = updateReceiverQueue({ type: 'repeat', mode: 'one' }, last)!;
+  assert.equal(receiverHasNext(one), true);
+  assert.deepEqual(updateReceiverQueue({ type: 'next' }, one), one);
+  const all = updateReceiverQueue({ type: 'repeat', mode: 'all' }, one)!;
+  const restart = updateReceiverQueue({ type: 'next' }, all)!;
+  assert.equal(restart.index, 0);
+  assert.equal(restart.entries, last.entries);
+  assert.equal(restart.repeat, 'all');
+  assert.equal(updateReceiverQueue({ type: 'previous' }, restart), undefined);
+  assert.equal(receiverHasNext(updateReceiverQueue({ type: 'repeat', mode: 'none' }, all)), false);
+  const single = updateReceiverQueue({ type: 'play', itemId: 'a', position: 0 }, all)!;
+  assert.equal(single.repeat, 'none');
+  assert.equal(single.shuffled, false);
+  assert.equal(receiverHasNext(single), false);
+  const loop = updateReceiverQueue({ type: 'repeat', mode: 'all' }, single)!;
+  assert.equal(updateReceiverQueue({ type: 'next' }, loop)?.entries[0], single.entries[0]);
+});
 
 test('a remote selection keeps its own edition and tracks when the same item occurs again', () => {
   const selected = updateReceiverQueue({ type: 'play', itemId: 'a', position: 30, audio: 4, subtitle: -1, versionId: 'cut',

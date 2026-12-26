@@ -236,6 +236,7 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           const size = commands.length;
           const [device] = await devices();
           assert.deepEqual(device.playing.queue, { index: 1, length: 3 });
+          assert.deepEqual([device.playing.repeat, device.playing.shuffled], ['none', false]);
           const reviewed = { ...target, revision: device.playing.revision };
           for (const placement of ['next', 'last']) {
             assert.throws(() => sender.hub.enqueueOnDevice(reviewed, { slotId: tv.slotId, id }, placement), /forbidden/);
@@ -251,6 +252,15 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           await tv.report('/Progress', playing);
           await assert.rejects(sender.hub.controlDevice(reviewed, { type: 'next' }), /configuration-changed/);
           assert.deepEqual((await devices())[0].playing.queue, { index: 2, length: 3 });
+          const end = { ...target, revision: (await devices())[0].playing.revision };
+          const modes = [{ type: 'repeat', mode: 'all' }, { type: 'shuffle', enabled: true }];
+          for (const command of modes) await sender.hub.controlDevice(end, command);
+          await until('queue mode changes reach the original receiver', () => commands.length === size + 6);
+          assert.deepEqual(commands.slice(-2), modes);
+          await tv.report('/Progress', { ...playing, RepeatMode: 'RepeatAll', PlaybackOrder: 'Shuffle' });
+          await assert.rejects(sender.hub.controlDevice(end, { type: 'shuffle', enabled: false }), /configuration-changed/);
+          const changed = (await devices())[0].playing;
+          assert.deepEqual([changed.repeat, changed.shuffled], ['all', true]);
           const held = { gate: Promise.withResolvers() };
           opening = held;
           const advance = receiver.advance(() => true);
@@ -259,7 +269,7 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
           await until('incoming stop supersedes automatic advance', () => !held.active());
           held.gate.resolve();
           await advance;
-          await until('stop delivered without replaying the old selection', () => commands.length === size + 5);
+          await until('stop delivered without replaying the old selection', () => commands.length === size + 7);
           assert.equal(commands.at(-1).type, 'stop');
         } finally { await tv.report('/Stopped', playing); }
       } finally { opening?.gate.resolve(); await receiver.close(); }

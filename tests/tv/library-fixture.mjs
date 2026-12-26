@@ -473,7 +473,8 @@ const server = createServer(async (req, res) => {
     if (body.ItemId === channel.Id && (body.LiveStreamId !== lease || body.CanSeek !== false || tunedAt === undefined)) return json(400, {});
     record({ item: session.name, position: body.PositionTicks, paused: body.IsPaused, session: body.PlaySessionId,
       audio: body.AudioStreamIndex, subtitle: body.SubtitleStreamIndex, methodName: body.PlayMethod,
-      volume: body.VolumeLevel, muted: body.IsMuted, occurrence: body.PlaylistItemId, queue: body.NowPlayingQueue });
+      volume: body.VolumeLevel, muted: body.IsMuted, occurrence: body.PlaylistItemId, queue: body.NowPlayingQueue,
+      repeat: body.RepeatMode, order: body.PlaybackOrder });
     if (path.endsWith('/Stopped')) {
       if (body.ItemId === movieId) position = body.PositionTicks;
       if (body.ItemId === channel.Id) tunedAt = undefined;

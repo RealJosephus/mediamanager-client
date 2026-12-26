@@ -5,7 +5,7 @@ import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { useLibraryEvents } from './library-realtime';
-import { openPlaybackReceiver, updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { openPlaybackReceiver, receiverHasNext, updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import { TVReceiverMessage } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
@@ -547,7 +547,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const queue = session.queue.receiver;
     // A multi-part film has one queue occurrence. Report the actual playing
     // part as its current source without replacing the main item for replay.
-    const output = queue ? { ...state.levels, queue: { index: queue.index, entries: queue.entries.map(({ itemId, queueId }, i) =>
+    const output = queue ? { ...state.levels, queue: { index: queue.index, repeat: queue.repeat, shuffled: queue.shuffled,
+      entries: queue.entries.map(({ itemId, queueId }, i) =>
       ({ itemId: i === queue.index ? session.movie.id : itemId, queueId })) } } : state.levels;
     session.running = previous.catch(() => undefined).then(async () => {
       const tracks = await readTracks?.().catch(() => undefined) ?? session.lastTracks;
@@ -624,7 +625,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (session.stopped) { session.cancelled = true; return; }
     const { queue } = session;
     const next = completed && queue.index + 1 < queue.steps.length;
-    if (receiver && remote.current && !next && (completed || skipItem) && queue.receiver?.entries[queue.receiver.index + 1]) {
+    if (receiver && remote.current && !next && (completed || skipItem) && receiverHasNext(queue.receiver)) {
       if (session.advancing) return;
       session.advancing = true;
       const current = () => playerRef.current === session && !session.stopped && mounted.current;
@@ -786,8 +787,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }
     if (operation.current) throw Error('Playback unavailable');
     const previous = playerRef.current;
-    if (command.type === 'enqueue' && previous) {
-      if (previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver) return;
+    if (command.type === 'repeat' || command.type === 'shuffle' || command.type === 'enqueue' && previous) {
+      if (!previous || previous.stopped || previous.movie.slotId !== receiver.slotId || !previous.queue.receiver) return;
       previous.queue.receiver = updateReceiverQueue(command, previous.queue.receiver, createLibraryDeviceId);
       refreshReceiverQueue(value => value + 1);
       if (previous.started && previous.seen) await report(hub, previous, 'progress', previous.seen);
@@ -1105,7 +1106,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }} />;
   if (editor && !(adminEntry && (photosOpen && photoSlots.length || booksOpen && readerSlots.length))) return withMusic(editor);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
-    nextInPlaylist={player.queue.receiver?.entries[player.queue.receiver.index + 1] ||
+    nextInPlaylist={receiverHasNext(player.queue.receiver) ||
       nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
       ? () => stopPlayback(false, true) : undefined}
     movie={player.movie} seriesLogo={series && player.movie.seriesId === series.detail.id && player.movie.slotId === series.detail.slotId

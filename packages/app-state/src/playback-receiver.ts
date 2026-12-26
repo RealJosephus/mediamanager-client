@@ -52,7 +52,7 @@ export type ReceiverTransport = (notify: (notice: LibraryRealtimeNotice) => void
     close(): Promise<unknown>;
   };
 
-type QueueCommand = Extract<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' }>;
+type QueueCommand = Extract<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' | 'repeat' | 'shuffle' }>;
 interface ReceiverEntry {
   readonly itemId: string;
   readonly queueId: string;
@@ -62,16 +62,48 @@ interface ReceiverEntry {
 }
 export interface ReceiverQueue extends SourcePlaybackQueue {
   readonly entries: readonly ReceiverEntry[];
+  /** Private restoration order. Never pass edition or track choices to the controller. */
+  readonly original?: readonly ReceiverEntry[];
+}
+
+export function receiverHasNext(queue?: ReceiverQueue) {
+  return !!queue && (queue.index + 1 < queue.entries.length || queue.repeat === 'one' || queue.repeat === 'all');
+}
+
+function shuffleQueue(current: ReceiverQueue, enabled: boolean): ReceiverQueue {
+  if (typeof enabled !== 'boolean') throw Error('queue');
+  if (enabled === !!current.shuffled) return current;
+  const selected = current.entries[current.index]!;
+  if (!enabled) {
+    const { original, ...rest } = current;
+    const index = original?.indexOf(selected) ?? -1;
+    if (!original || index < 0) throw Error('queue');
+    return { ...rest, entries: original, index, shuffled: false };
+  }
+  const entries = current.entries.slice();
+  entries.splice(current.index, 1);
+  for (let i = entries.length - 1; i > 0; i--) {
+    const other = Math.floor(Math.random() * (i + 1));
+    [entries[i], entries[other]] = [entries[other]!, entries[i]!];
+  }
+  entries.unshift(selected);
+  return { ...current, entries, index: 0, shuffled: true, original: current.entries };
 }
 
 // Keep source identities until their turn to play. Each insertion receives
 // a distinct ID, even when the same item occurs several times in one frame.
 export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQueue,
   createId: () => string = newLibraryId): ReceiverQueue | undefined {
+  if (command.type === 'repeat') {
+    if (!['none', 'one', 'all'].includes(command.mode)) throw Error('queue');
+    return current && { ...current, repeat: command.mode };
+  }
+  if (command.type === 'shuffle') return current && shuffleQueue(current, command.enabled);
   if (command.type === 'next' || command.type === 'previous') {
     if (!current) return;
-    const index = current.index + (command.type === 'next' ? 1 : -1);
-    if (current.entries[index]) return { index, entries: current.entries };
+    const index = command.type === 'previous' ? current.index - 1 : current.repeat === 'one' ? current.index
+      : current.repeat === 'all' ? (current.index + 1) % current.entries.length : current.index + 1;
+    if (current.entries[index]) return { ...current, index };
     return;
   }
   const ids = command.type === 'play' ? command.queue?.itemIds ?? [command.itemId] : command.itemIds;
@@ -84,9 +116,13 @@ export function updateReceiverQueue(command: QueueCommand, current?: ReceiverQue
     itemId, queueId: createId(),
     ...command.type === 'play' && offset === index && { versionId: command.versionId, audio: command.audio, subtitle: command.subtitle },
   }));
-  if (command.type === 'play' || !current) return { index, entries };
-  const at = command.placement === 'next' ? current.index + 1 : current.entries.length;
-  return { index: current.index, entries: [...current.entries.slice(0, at), ...entries, ...current.entries.slice(at)] };
+  if (command.type === 'play' || !current) return { index, entries, repeat: 'none', shuffled: false };
+  const selected = current.entries[current.index]!;
+  function insert(order: readonly ReceiverEntry[]) {
+    const at = command.type === 'enqueue' && command.placement === 'next' ? order.indexOf(selected) + 1 : order.length;
+    return [...order.slice(0, at), ...entries, ...order.slice(at)];
+  }
+  return { ...current, entries: insert(current.entries), original: current.original && insert(current.original) };
 }
 
 const transitions = new WeakMap<ReceiverSource, Map<string, Promise<void>>>();
@@ -110,7 +146,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0, playback = 0;
   const messages = display && receiverMessages(display);
-  let controls: SourceReceiverControls = { volume: false, mute: false, ...messages && { messages: true } };
+  let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, ...messages && { messages: true } };
   let tracks: ReceiverTracks | undefined;
   let decoding = Promise.resolve(), pending = Promise.resolve();
   let retire = Promise.resolve();

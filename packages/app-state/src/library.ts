@@ -2179,7 +2179,7 @@ export function createLibraryHub(
     },
     controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
       if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute',
-        'audio-track', 'subtitle-track', 'previous', 'next', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
+        'audio-track', 'subtitle-track', 'previous', 'next', 'repeat', 'shuffle', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
       return deviceSession(target.slotId).sendDeviceCommand(target.id, command, target.revision);
     },
     setPlaybackReceiver(slotId: string, enabled: boolean, controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls) {
@@ -2802,7 +2802,8 @@ export function createLibraryHub(
         const complete = event === 'stop' && ended;
         const completion: [ended?: boolean, duration?: number, output?: import('@mediamanager/plugin-sdk').SourcePlaybackReport] = output
           ? [complete, binding.duration, { volume: output.volume, muted: output.muted, ...output.queue && {
-            queue: { index: output.queue.index, entries: output.queue.entries.map(({ itemId, queueId }) => ({ itemId, queueId })) },
+            queue: { index: output.queue.index, repeat: output.queue.repeat, shuffled: output.queue.shuffled,
+              entries: output.queue.entries.map(({ itemId, queueId }) => ({ itemId, queueId })) },
           } }] : binding.duration
           ? [complete, binding.duration] : complete ? [true] : [];
         await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);

@@ -28,9 +28,17 @@ all media commands, even on servers that send notices without a user ID.
 - `enqueue` inserts the given items in order after the current occurrence
   (`next`) or at the end (`last`). An idle receiver starts with the first
   entry. Resolve each item on the receiving account when it starts.
-- `previous` and `next` select adjacent occurrences. At a boundary leave
-  playback unchanged. `rewind` and `fast-forward` use the receiving player's
-  configured seek intervals.
+- `previous` selects the preceding occurrence when available. `next` and
+  natural completion follow the same repeat rule. `rewind` and
+  `fast-forward` use the receiving player's configured seek intervals.
+- When the host advertises `queueModes`, enable the modes the source supports.
+  `repeat` selects `none` (stop at the end), `one` (replay the current
+  occurrence from zero) or `all` (wrap to the first occurrence). Replaying
+  creates a new playback session and retains the occurrence ID.
+- `shuffle` with `enabled: true` puts the playing occurrence first and
+  randomizes the others. Disabling shuffle restores the original order at
+  the current occurrence. Insertions apply to both orders. A replacement
+  `play` resets both modes. Keep the restoration order private to the host.
 
 The host passes the ordered entries and current index in
 `SourcePlaybackReport.queue`. The opaque `queueId` identifies an occurrence
@@ -44,7 +52,7 @@ Set `playing.queueControls` when the receiver accepts insertions and relative
 navigation. Expose only verified queue position and length to the controller.
 When the server omits the queue, the receiver can enforce navigation bounds.
 For inconsistent queue data, withhold the controls and position. A receiver revision must
-change when membership, ordering, current occurrence, source or available
+change when membership, ordering, repeat mode, current occurrence, source or available
 tracks change. Recheck the revision before dispatching a queue edit or
 transport command. A stale selection must refresh before it can modify
 playback. Do not retry commands on ambiguous transport failures.

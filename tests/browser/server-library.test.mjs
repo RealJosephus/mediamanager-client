@@ -1724,9 +1724,9 @@ test('switches between movie versions with independent resume positions and chap
     SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000,
       MediaStreams: [{ Type: 'Audio', Index: 1, Title: 'Original mix' }, { Type: 'Audio', Index: 7, Title: 'Commentary' },
         { Type: 'Subtitle', Index: 11, Title: 'Captions', IsExternal: true }] },
-    SupportedCommands: ['SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
+    SupportedCommands: ['SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'SetShuffleQueue'],
     PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000, VolumeLevel: 63, IsMuted: false,
-      AudioStreamIndex: 1, SubtitleStreamIndex: -1 } };
+      AudioStreamIndex: 1, SubtitleStreamIndex: -1, RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' } };
   let receivers = [], scan;
   const requests = [];
   let unavailableCut;
@@ -1812,6 +1812,8 @@ test('switches between movie versions with independent resume positions and chap
       else if (body.Name === 'Mute' || body.Name === 'Unmute') livingRoom.PlayState.IsMuted = body.Name === 'Mute';
       else if (body.Name === 'SetAudioStreamIndex') livingRoom.PlayState.AudioStreamIndex = Number(body.Arguments.Index);
       else if (body.Name === 'SetSubtitleStreamIndex') livingRoom.PlayState.SubtitleStreamIndex = Number(body.Arguments.Index);
+      else if (body.Name === 'SetRepeatMode') livingRoom.PlayState.RepeatMode = body.Arguments.RepeatMode;
+      else if (body.Name === 'SetShuffleQueue') livingRoom.PlayState.PlaybackOrder = body.Arguments.ShuffleMode === 'Shuffle' ? 'Shuffle' : 'Default';
       else assert.fail('Unexpected receiver command');
       res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
@@ -1936,6 +1938,16 @@ test('switches between movie versions with independent resume positions and chap
   await nextItem.click();
   await queue.getByText('2 / 2').waitFor();
   assert.equal(await nextItem.getAttribute('aria-disabled'), 'true');
+  await receiver.getByRole('button', { name: 'Repeat off' }).click();
+  await receiver.getByRole('button', { name: 'Repeat all' }).waitFor();
+  assert.notEqual(await nextItem.getAttribute('aria-disabled'), 'true');
+  await receiver.getByRole('switch', { name: 'Shuffle queue', checked: false }).click();
+  await receiver.getByRole('switch', { name: 'Shuffle queue', checked: true }).click();
+  await receiver.getByRole('switch', { name: 'Shuffle queue', checked: false }).waitFor();
+  await receiver.getByRole('button', { name: 'Repeat all' }).click();
+  await receiver.getByRole('button', { name: 'Repeat one' }).click();
+  await receiver.getByRole('button', { name: 'Repeat off' }).waitFor();
+  assert.equal(await nextItem.getAttribute('aria-disabled'), 'true');
   await previousItem.click();
   await queue.getByText('1 / 2').waitFor();
   assert.deepEqual(requests.filter(r => r.url.pathname === '/media/Sessions/receiver/Command').map(r => r.body), [
@@ -1944,6 +1956,11 @@ test('switches between movie versions with independent resume positions and chap
     { Name: 'SetAudioStreamIndex', Arguments: { Index: '7' } },
     { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '11' } },
     { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } },
+    { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatAll' } },
+    { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Shuffle' } },
+    { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' } },
+    { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatOne' } },
+    { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatNone' } },
   ]);
   await page.setViewportSize(viewport);
   await receiver.getByRole('heading', { name: 'Living room' }).waitFor();

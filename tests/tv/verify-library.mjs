@@ -190,7 +190,8 @@ if (!sqlite) {
   const refused = requests.find(r => r.path === 'Videos/' + id + '/stream' && r.method === 'GET' && r.status === 503);
   assert.ok(requests.indexOf(opens[0]) < requests.indexOf(refused) && requests.indexOf(refused) < requests.indexOf(opens[1]));
   const reports = session('Receiver movie', opens[1].session);
-  assert.ok(reports.every(r => r.occurrence === r.queue[1].PlaylistItemId));
+  assert.ok(reports.every(r => r.occurrence === r.queue[r.order === 'Shuffle' ? 0 : 1].PlaylistItemId));
+  assert.ok(reports.some(r => r.order === 'Shuffle' && r.repeat === 'RepeatAll'));
   assert.equal(reports[0].queue.length, 2);
   const queue = reports.at(-1).queue;
   assert.equal(queue.length, 4);
@@ -225,8 +226,9 @@ if (!sqlite) {
   assert.ok(receiving.length);
   assert.ok(receiving.every(r => r.connections.length === 1 && r.connections[0] === restored.connection),
     'Opening the receiver must reuse the connection that refreshed the catalog');
-  assert.deepEqual(capabilities[0].commands, ['DisplayMessage']);
-  assert.ok(receiving.every(row => row.commands.includes('DisplayMessage')));
+  const idle = ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue'];
+  assert.deepEqual(capabilities[0].commands, idle);
+  assert.ok(receiving.every(row => idle.every(name => row.commands.includes(name))));
   assert.deepEqual(capabilities.at(-1).playable, []);
   assert.deepEqual(capabilities.at(-1).commands, []);
   assert.equal(capabilities.at(-1).enabled, false);

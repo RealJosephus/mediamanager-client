@@ -109,6 +109,13 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await session.setPlaybackReceiver!(false);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, false);
     assert.equal(calls.length, 4);
+    await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueModes: true });
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
+      name === 'Emby' ? ['SetRepeatMode'] : ['SetRepeatMode', 'SetShuffleQueue']);
+    const shuffle = await session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', Data: {
+      ControllingUserId: user, Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' },
+    } });
+    assert.deepEqual(shuffle, name === 'Emby' ? undefined : { type: 'shuffle', enabled: false });
     await session.setPlaybackReceiver!(true, { volume: true, mute: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
       ['SetVolume', 'VolumeUp', 'VolumeDown', 'Mute', 'Unmute', 'ToggleMute']);
@@ -133,7 +140,7 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }, playing.revision), /configuration-changed/);
     devices = [speaker, speaker];
     assert.deepEqual(await session.listPlaybackDevices!(), []);
-    assert.equal(calls.length, 7);
+    assert.equal(calls.length, 8);
   });
 }
 
@@ -211,6 +218,52 @@ test('device messages reject foreign identities, raw locations, invalid stream i
     Data: { ControllingUserId: user, Command: 'Seek', SeekPositionTicks: position } });
   assert.deepEqual(control(5000000), { type: 'seek', position: .5 });
   for (const invalid of [-1, NaN, 1e30, '1.0', undefined, {}]) assert.equal(control(invalid), undefined);
+});
+
+test('queue modes require a reviewed receiver and translate between command and state values', async () => {
+  const queue = { index: 0, entries: [{ queueId: 'current', itemId: movie }], repeat: 'all', shuffled: true } as const;
+  const report = playbackOutput({ queue });
+  assert.equal(report.RepeatMode, 'RepeatAll');
+  assert.equal(report.PlaybackOrder, 'Shuffle');
+  assert.equal('PlaybackOrder' in playbackOutput({ queue }, false), false);
+  const state = { ...target.PlayState, RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' };
+  const row = { ...target, ...report, PlayState: state, SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue'] };
+  const writes: unknown[] = [];
+  const api = devicePlayback(async (path, init) => {
+    if (init?.method !== 'POST') return Response.json([row]);
+    writes.push([path, init.body && JSON.parse(String(init.body))]);
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller')!;
+  const read = async () => (await api.listPlaybackDevices())[0]!.playing!;
+  const first = await read();
+  assert.deepEqual([first.repeat, first.shuffled], ['none', false]);
+  const repeat = { type: 'repeat', mode: 'all' } as const;
+  const shuffle = { type: 'shuffle', enabled: false } as const;
+  await assert.rejects(api.sendDeviceCommand(target.Id, repeat), /configuration-changed/);
+  await api.sendDeviceCommand(target.Id, repeat, first.revision);
+  state.RepeatMode = 'RepeatAll';
+  state.PlaybackOrder = 'Shuffle';
+  await assert.rejects(api.sendDeviceCommand(target.Id, shuffle, first.revision), /configuration-changed/);
+  const second = await read();
+  await api.sendDeviceCommand(target.Id, shuffle, second.revision);
+  await api.sendDeviceCommand(target.Id, { type: 'next' }, second.revision);
+  assert.deepEqual(writes, [
+    ['Sessions/receiver/Command', { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatAll' } }],
+    ['Sessions/receiver/Command', { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' } }],
+    ['Sessions/receiver/Playing/NextTrack', undefined],
+  ]);
+  row.SupportedCommands = [];
+  const inactive = await read();
+  assert.equal(inactive.repeat, undefined);
+  assert.equal(inactive.shuffled, undefined);
+  await assert.rejects(api.sendDeviceCommand(target.Id, repeat, inactive.revision), /forbidden/);
+  const decode = (Name: string, args: object, controller = user) =>
+    api.decodeDeviceCommand({ MessageType: 'GeneralCommand', Data: { ControllingUserId: controller, Name, Arguments: args } });
+  assert.deepEqual(decode('SetRepeatMode', { RepeatMode: 'RepeatOne' }), { type: 'repeat', mode: 'one' });
+  assert.deepEqual(decode('SetShuffleQueue', { ShuffleMode: 'Shuffle' }), { type: 'shuffle', enabled: true });
+  assert.equal(decode('SetShuffleQueue', { ShuffleMode: 'Default' }), undefined);
+  assert.equal(decode('SetRepeatMode', { RepeatMode: 'RepeatAll' }, 'other'), undefined);
+  assert.equal(decode('SetRepeatMode', { RepeatMode: ['RepeatAll'] }), undefined);
 });
 
 test('receiver queues preserve item order, start index and separate identities for repeats', async () => {

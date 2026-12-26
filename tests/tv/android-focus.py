@@ -1137,15 +1137,21 @@ def test_receiver():
         report = wait_event(send(action), lambda event: event["path"] == "Sessions/Playing/Progress"
                             and event.get("paused") and len(event.get("queue", [])) == count)
         assert report["queue"][1]["PlaylistItemId"] == report["occurrence"]
+    change("repeat", repeat="RepeatAll", paused=True)
+    mixed = change("shuffle", repeat="RepeatAll", order="Shuffle", paused=True)
+    assert mixed["queue"][0]["PlaylistItemId"] == report["occurrence"]
+    assert change("restore", repeat="RepeatAll", order="Default", paused=True)["queue"] == report["queue"]
     for action, index in (("next", 2), ("previous", 1)):
         started = wait_event(send(action), lambda event: event["path"] == "Sessions/Playing"
                              and event.get("item") == "Receiver movie", 40)
         assert started["queue"] == report["queue"]
+        assert started["repeat"] == "RepeatAll" and started["order"] == "Default"
         assert started["occurrence"] == report["queue"][index]["PlaylistItemId"]
         assert started["position"] < 100000000
     closed = send("stop")
     wait_text(instructions)
-    wait_event(closed, lambda event: event.get("enabled") and event.get("commands") == [])
+    wait_event(closed, lambda event: event.get("enabled") and event.get("commands") ==
+               ["DisplayMessage", "SetRepeatMode", "SetShuffleQueue"])
     select_button("Stop receiving")
     wait_event(closed, lambda event: event.get("enabled") is False)
 

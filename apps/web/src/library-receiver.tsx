@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { newLibraryId } from '@mediamanager/app-state/library';
+import { receiverHasNext, updateReceiverQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
 import { preparePlaybackAudio } from './browser-levels';
 import { LibraryHeading } from './library-heading';
@@ -11,7 +12,7 @@ import type { LibraryMovie, openLibrarySource } from './library-source';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Receiver = ReturnType<Source['openReceiver']>;
-type Control = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' | 'stop' }>;
+type Control = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' | 'next' | 'previous' | 'stop' | 'repeat' | 'shuffle' }>;
 interface Transport {
   apply(command: Control): Promise<void>;
   report(): void;
@@ -20,6 +21,8 @@ interface Transport {
 // A clip is one occurrence, not one title. Preserve the queue while the
 // playback engine recovers, but drop controls attached to a retired decoder.
 export class ReceivedVideo {
+  // Replaying the same occurrence needs a fresh decoder and session.
+  readonly generation = newLibraryId();
   readonly release = { current: null as null | (() => Promise<boolean>) };
   readonly movie: LibraryMovie;
   readonly receiver: Receiver;
@@ -126,13 +129,14 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
         finally { if (previous === playing.current) show(); }
         return;
       }
-      if (command.type !== 'play' && command.type !== 'next' && command.type !== 'previous' && command.type !== 'enqueue') {
+      if (command.type !== 'play' && command.type !== 'next' && command.type !== 'previous' &&
+          command.type !== 'enqueue' && command.type !== 'repeat' && command.type !== 'shuffle') {
         await previous?.send(command, valid);
         return;
       }
       const queue = updateReceiverQueue(command, previous?.queue);
       if (!queue) return;
-      if (command.type === 'enqueue' && previous) {
+      if (previous && (command.type === 'enqueue' || command.type === 'repeat' || command.type === 'shuffle')) {
         previous.change(queue);
         update(value => value + 1);
         return;
@@ -165,7 +169,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
   }, [source, slotId]);
 
   const entry = clip?.queue.entries[clip.queue.index];
-  const next = clip && clip.queue.entries[clip.queue.index + 1] ? () =>
+  const next = clip && receiverHasNext(clip.queue) ? () =>
     void clip.receiver.advance(() => playing.current === clip) : undefined;
   const waiting = state === 'listening' ? 'library:castInstructions' : state === 'registration-failed'
     ? 'library:receiverUnavailable' : state === 'command-failed' ? 'library:playbackFailed' : 'library:connecting';
@@ -178,7 +182,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
         preparePlaybackAudio(); receiver.current?.enable(true);
       }}>{t('common:retry')}</button>}
     </div>}
-    {clip && entry && <LibraryMoviePlayer key={entry.queueId} source={source} movie={clip.movie} receiverVideo={clip}
+    {clip && entry && <LibraryMoviePlayer key={clip.generation} source={source} movie={clip.movie} receiverVideo={clip}
       playback={playback} disabled={false} release={clip.release} autoplay selection={entry}
       onNext={next} nextLabel={t('library:castNextItem')} onStopped={completed => {
         const clear = () => {
@@ -188,7 +192,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
         };
         // The end listener can predate an insertion. Re-read the current
         // queue and close this occurrence if advancing is no longer possible.
-        if (completed && clip.queue.entries[clip.queue.index + 1]) {
+        if (completed && receiverHasNext(clip.queue)) {
           void clip.receiver.advance(() => playing.current === clip).finally(clear);
         } else clear();
       }} />}
