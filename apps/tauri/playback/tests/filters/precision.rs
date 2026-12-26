@@ -114,11 +114,20 @@ fn filters_measure_high_depth_ramp_and_restore_nondefault_options()
         Ok((frame.stdout, levels.len()))
     };
     let (before, off_levels) = snapshot("original", 602, 112)?;
-    request(json!({"type":"set","operation":{"kind":"crop","intervalMs":450,"confirmations":3}}))?;
+    let enable =
+        json!({"type":"set","operation":{"kind":"crop","intervalMs":450,"confirmations":3}});
+    let crop = |edge: &Value| json!({"type":"insets","width":640,"height":128,"left":0,"right":0,"top":12,"bottom":12,"pts":edge["pts"],"epoch":edge["epoch"]});
+    request(enable.clone())?;
+    let old = request(json!({"type":"sample"}))?;
+    request(json!({"type":"clear","kind":"crop"}))?;
+    request(enable)?;
     let edge = request(json!({"type":"sample"}))?;
-    request(
-        json!({"type":"insets","width":640,"height":128,"left":0,"right":0,"top":12,"bottom":12,"pts":edge["pts"],"epoch":edge["epoch"]}),
-    )?;
+    assert_eq!(edge["pts"], old["pts"]);
+    assert_ne!(edge["epoch"], old["epoch"]);
+    assert_eq!(request(crop(&old))?, false);
+    assert_eq!(options(), original);
+    assert!(request(crop(&edge))?.is_null());
+    assert_eq!(request(crop(&edge))?, false);
     request(json!({"type":"set","operation":{"kind":"resample","kernel":"mitchell"}}))?;
     assert_eq!(
         options(),

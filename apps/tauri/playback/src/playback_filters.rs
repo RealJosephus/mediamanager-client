@@ -105,6 +105,14 @@ pub(super) struct Filters {
     first_sample: Option<EdgeProfile>,
 }
 
+impl Filters {
+    fn invalidate_crop_samples(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.first_sample = None;
+        self.last_sample = None;
+    }
+}
+
 impl<S> NativePlayer<S> {
     // vo changes before current-vo while mpv is rebuilding the output.
     fn gpu_video(&self) -> bool {
@@ -318,10 +326,11 @@ impl<S> NativePlayer<S> {
                 }
                 if state.original_crop.is_some() {
                     self.command(&["del", "video-edge-profile"])?;
+                    // A detector may be replaced on the same paused frame.
+                    // Its old result must not apply to a new activation.
+                    state.invalidate_crop_samples();
                 }
-                state.last_sample = None;
                 state.original_crop = None;
-                state.first_sample = None;
                 state.crop_applied = false;
             }
             FilterKind::Compressor | FilterKind::Equalizer => {
@@ -353,9 +362,7 @@ impl<S> NativePlayer<S> {
 
     pub(super) fn reset_filter_crop(&self) -> Result<(), String> {
         let mut state = self.filters.borrow_mut();
-        state.epoch = state.epoch.wrapping_add(1);
-        state.first_sample = None;
-        state.last_sample = None;
+        state.invalidate_crop_samples();
         if state.crop_applied {
             self.set_filter_option("video-crop", state.original_crop.as_deref().unwrap_or(""))?;
             state.crop_applied = false;
@@ -542,6 +549,7 @@ impl<S> NativePlayer<S> {
                     )?;
                     state.crop_applied = true;
                 }
+                state.last_sample = None;
             }
         }
         Ok("null".into())

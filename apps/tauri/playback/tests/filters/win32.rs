@@ -3,6 +3,21 @@ use serde_json::{Value, json};
 use std::process::Command;
 use windows_sys::Win32::Graphics::Gdi::{GetDeviceCaps, VREFRESH};
 
+// Other players in this binary reuse mpv's log path. Preserve this VO's
+// diagnostics after the player releases its log and before the next test.
+struct FilterLog;
+
+impl Drop for FilterLog {
+    fn drop(&mut self) {
+        if let Some(path) = std::env::var_os("MEDIAMANAGER_MPV_LOG") {
+            let path = std::path::PathBuf::from(path);
+            if let Err(error) = std::fs::copy(&path, path.with_extension("filters.log")) {
+                eprintln!("Could not preserve the filter log: {error}");
+            }
+        }
+    }
+}
+
 #[test]
 fn filters_measure_ten_bit_picture_crop_and_display_mixing()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -48,6 +63,7 @@ fn filters_measure_ten_bit_picture_crop_and_display_mixing()
             .status()?
             .success()
     );
+    let _log = FilterLog;
     let player = NativePlayer::attach(surface.handle(), true)?;
     player.open_at(movie.to_str().unwrap(), 0.0, false)?;
     until("The alternating source did not open", || {
@@ -66,32 +82,69 @@ fn filters_measure_ten_bit_picture_crop_and_display_mixing()
     };
     assert!(request(json!({"type":"sample"})).is_err());
     request(json!({"type":"set","operation":{"kind":"crop","intervalMs":450,"confirmations":3}}))?;
-    let profile = request(json!({"type":"sample"}))?;
-    assert_eq!(
-        (profile["width"].as_u64(), profile["height"].as_u64()),
-        (Some(256), Some(192))
-    );
-    let rows = profile["rows"].as_array().unwrap();
-    let edge = |row: &Value| row.as_u64().unwrap() > 16;
-    let top = rows.iter().position(edge).unwrap();
-    let bottom = rows.iter().rev().position(edge).unwrap();
-    let y = top.min(bottom) * 192 / rows.len();
-    assert_eq!(y, 34, "Measured top/bottom bins {top}/{bottom} in {rows:?}");
+    // Sample at the declared cadence while continuing to dispatch the child
+    // HWND's messages. Opening the decoder alone does not guarantee a present.
+    let mut profiles = Vec::<Value>::new();
+    let mut next = Instant::now();
+    until("Missing three distinct displayed source frames", || {
+        if Instant::now() < next {
+            return false;
+        }
+        next = Instant::now() + Duration::from_millis(450);
+        let frame = request(json!({"type":"sample"})).expect("Sampling source edges");
+        if frame.is_null() {
+            return false;
+        }
+        if let Some(previous) = profiles.last() {
+            if previous["epoch"] != frame["epoch"] {
+                profiles.clear();
+            } else if previous["pts"] == frame["pts"] {
+                return false;
+            }
+        }
+        profiles.push(frame);
+        profiles.len() == 3
+    });
+    let mut y = 0;
+    for frame in &profiles {
+        assert_eq!(
+            (frame["width"].as_u64(), frame["height"].as_u64()),
+            (Some(256), Some(192))
+        );
+        let rows = frame["rows"].as_array().unwrap();
+        let edge = |row: &Value| row.as_u64().unwrap() > 16;
+        let top = rows.iter().position(edge).unwrap();
+        let bottom = rows.iter().rev().position(edge).unwrap();
+        y = top.min(bottom) * 192 / rows.len();
+        assert_eq!(y, 34, "Measured top/bottom bins {top}/{bottom} in {rows:?}");
+        println!(
+            "Frame {} epoch {}: bars {top}/{bottom}",
+            frame["pts"], frame["epoch"]
+        );
+    }
+    let profile = profiles.last().unwrap();
     let lit = |x, y| surface.pixel(x, y)[0] > 16;
+    until("The uncropped source never reached the display", || {
+        lit(160, 90)
+    });
     assert!(
         !lit(23, 90),
         "The original 4:3 image should have a pillarbox on this display"
     );
-    request(
+    let result = request(
         json!({"type":"insets","left":0,"right":0,"top":y,"bottom":y,"width":256,"height":192,"pts":profile["pts"],"epoch": profile["epoch"]}),
     )?;
+    assert!(
+        result.is_null(),
+        "The displayed crop was rejected: {result}"
+    );
     until(
         "Cropping did not expand the active picture on D3D11",
-        || lit(23, 90),
+        || lit(23, 90) && lit(296, 90) && lit(160, 90),
     );
     request(json!({"type":"clear","kind":"crop"}))?;
     until("The original source rectangle was not restored", || {
-        !lit(23, 90)
+        !lit(23, 90) && !lit(296, 90) && lit(160, 90)
     });
     println!(
         "10-bit 256x192 source: hard bars measured at {y} px per edge; side pixel uncovered and restored."
