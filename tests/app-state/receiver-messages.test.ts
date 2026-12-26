@@ -4,6 +4,25 @@ import { setImmediate as tick } from 'node:timers/promises';
 import type { SourceReceiverEvent } from '../../packages/plugin-sdk/src/index.ts';
 import { openPlaybackReceiver, type ReceiverMessage } from '../../packages/app-state/src/playback-receiver.ts';
 
+test('receiver sound survives silent items without leaking across sessions', async () => {
+  const receiver = openPlaybackReceiver({
+    realtimeSlots: () => [], setPlaybackReceiver: async () => {}, decodeDeviceCommand: async () => undefined,
+  }, 'slot', () => {}, async () => {}, () => ({ replace() {}, close: async () => {} }));
+  assert.equal(receiver.savedSound(), undefined);
+  receiver.output({ volume: 39, muted: false });
+  receiver.output({ volume: 0, muted: true });
+  receiver.output();
+  receiver.output({ volume: NaN });
+  const snapshot = receiver.savedSound()!;
+  assert.deepEqual(snapshot, { volume: 0, muted: true });
+  snapshot.volume = 100;
+  receiver.output({ muted: false });
+  assert.deepEqual(receiver.savedSound(), { volume: 0, muted: false });
+  await receiver.close();
+  receiver.output({ volume: 72 });
+  assert.equal(receiver.savedSound(), undefined);
+});
+
 test('receiver notices expire independently of media opens and do not survive a change of authority', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const log: string[] = [], shown: Array<ReceiverMessage | undefined> = [];

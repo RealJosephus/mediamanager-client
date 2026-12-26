@@ -75,7 +75,7 @@ interface ClipTransport {
   apply(command: ReceiverControl): Promise<void> | void;
   report?(): void;
 }
-type ReceiverEndpoint = Pick<ReturnType<typeof openPlaybackReceiver>, 'output' | 'advance'>;
+type ReceiverEndpoint = Pick<ReturnType<typeof openPlaybackReceiver>, 'output' | 'advance' | 'savedSound'>;
 
 /** Transport calls belong to one queue occurrence. Reopening its decoder
  * retires old controls, while commands received during startup remain ordered. */
@@ -292,6 +292,9 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
   let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, queueEdits: true,
     ...audioPlayback && { audioPlayback: true }, ...messages && { messages: true } };
   let tracks: ReceiverTracks | undefined;
+  // Keep the receiver's sound through decoder changes, including a silent
+  // video between songs. Track IDs and playback speed belong to one item.
+  let sound: SourcePlaybackOutput | undefined;
   let decoding = Promise.resolve(), pending = Promise.resolve();
   let retire = Promise.resolve();
   function reset() {
@@ -394,10 +397,15 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       });
       return pending;
     },
+    savedSound() { return sound && { ...sound }; },
     output(output?: SourcePlaybackOutput, available?: ReceiverTracks) {
       if (closed) return;
       const volume = typeof output?.volume === 'number' && Number.isFinite(output.volume) && output.volume >= 0 && output.volume <= 100;
       const mute = typeof output?.muted === 'boolean';
+      if (volume || mute) sound = {
+        volume: volume ? output!.volume : sound?.volume,
+        muted: mute ? output!.muted : sound?.muted,
+      };
       tracks = available;
       const audioTracks = (tracks?.audio.length ?? 0) > 1, subtitleTracks = !!tracks?.subtitle.length;
       if (volume === controls.volume && mute === controls.mute &&
@@ -407,6 +415,7 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     },
     async close() {
       closed = true;
+      sound = undefined;
       reset();
       await Promise.all([sockets.close(), retire, pending]);
     },

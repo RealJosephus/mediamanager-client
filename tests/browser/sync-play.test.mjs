@@ -698,8 +698,6 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       mode('Mute', {});
       await until(() => last()?.IsMuted && last()?.IsPaused);
       assert.deepEqual(await audio.locator('audio').evaluate(el => [el.paused, el.muted, el.volume]), [true, true, 0.32]);
-      mode('Unmute', {});
-      await until(() => last()?.IsMuted === false);
       mode('RemoveFromPlaylist', { PlaylistItemIds: audioQueue[0].PlaylistItemId });
       await until(() => last()?.NowPlayingQueue?.length === 2);
       assert.deepEqual(last().NowPlayingQueue, audioQueue.slice(1));
@@ -715,6 +713,11 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await until(() => started().length === 11);
       assert.equal(started()[10].PlaylistItemId, audioQueue[2].PlaylistItemId);
       assert.notEqual(started()[10].PlaySessionId, started()[8].PlaySessionId);
+      assert.equal(started()[10].VolumeLevel, 32);
+      assert.equal(started()[10].IsMuted, true);
+      assert.deepEqual(await audio.locator('audio').evaluate(el => [el.muted, el.volume]), [true, 0.32]);
+      mode('Unmute', {});
+      await until(() => last()?.IsMuted === false && last()?.VolumeLevel === 32);
       send('Seek', { SeekPositionTicks: 195000000 });
       await until(() => ended().length === 11);
       assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));

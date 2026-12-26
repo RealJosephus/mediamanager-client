@@ -29,7 +29,7 @@ function useMusicNetwork(output?: MusicOutput, track?: ReceivedAudio['entry']['t
     gainDb: track ? musicGainDb(track) : 0, advance: output.advance, chapters: track?.chapters,
     trackDuration: track?.duration, reposition: output.reposition,
     async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
-    bindTransport: clip ? receive => clip.attach({ apply: receive }) : undefined,
+    levels: clip?.receiver.savedSound(), bindTransport: clip ? receive => clip.attach({ apply: receive }) : undefined,
     observe(state) {
       clip?.updateLevels(state.levels);
       output.observe(state);

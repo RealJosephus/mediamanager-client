@@ -698,7 +698,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
-      active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore,
+      const sound = restore?.levels ?? receiverVideo?.receiver.savedSound();
+      active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore || !!sound,
         ...stream.decoderTracks && { audioIndex: restore?.tracks.audio ?? options.audioStreamIndex },
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         subtitleFonts: () => source.call('subtitleFonts', stream.id),
@@ -738,12 +739,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         await restoreTracks(player, stream, { audio: initial.audio, subtitle: initial.subtitle }, delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });
       }
+      if (sound) await player.levels?.update(sound);
       if (restore) {
-        if (restore.levels) await player.levels?.update(restore.levels);
         await restoreTracks(player, stream, restore.tracks, delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });
-        if (!signal.aborted && !options.paused && !group && player.state().paused) await player.play();
       }
+      if ((restore || sound) && !signal.aborted && !options.paused && !group && player.state().paused) await player.play();
       if ((options.paused || group) && !player.state().paused) await player.pause();
       if (signal.aborted) return;
       let previous = player.state();
@@ -995,10 +996,11 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (current()) { setState(player.state()); report(); }
       },
     });
-    if (current()) receiverVideo.receiver.output(player.levels?.saved(), {
-      audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])],
-    });
-    return detach;
+    const tracks = { audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])] };
+    const publish = () => { if (current()) receiverVideo.receiver.output(player.levels?.saved(), tracks); };
+    const unsubscribe = player.levels?.subscribe(publish);
+    publish();
+    return () => { unsubscribe?.(); detach(); };
   }, [receiverVideo, active, player, stream, phase, group, live]);
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);

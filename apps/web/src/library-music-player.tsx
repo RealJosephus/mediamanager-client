@@ -99,6 +99,7 @@ export function LibraryMusicPlayer({ entry, library, remote, listening, playback
     setClock(idle); setReady(false); setFilterTarget(undefined);
     if (!output) return;
     const { stream, startTime, failed, paused: startPaused } = output;
+    const restore = clip?.receiver.savedSound();
     const controller = new AbortController(), { signal } = controller;
     const element = audio.current;
     function sample(state: MusicClock, seeked = false) {
@@ -115,12 +116,19 @@ export function LibraryMusicPlayer({ entry, library, remote, listening, playback
       const container = surface.current, stage = frame.current;
       const opening = nativeCleanup.current.then(async () => {
         if (signal.aborted) return;
-        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused, musicGainDb: musicGainDb(entry.track) }, signal,
+        return playback.open(container, stage, { ...stream, title: entry.track.title, startTime, startPaused: startPaused || !!restore, musicGainDb: musicGainDb(entry.track) }, signal,
           reason => { if (!signal.aborted) audible.current.output?.failed(reason); });
       });
       let timer: number | undefined;
-      void opening.then(player => {
+      void opening.then(async player => {
         if (!player || signal.aborted) return;
+        if (restore) {
+          await player.levels?.update(restore);
+          if (signal.aborted) return;
+          if (!startPaused && player.state().paused) await player.play();
+          if (signal.aborted) return;
+        }
+        clip?.updateLevels(player.levels?.saved());
         if (entry.track.isAudiobook && player.chapters?.length) setBook({ stream: stream.id, chapters: player.chapters });
         let pausedSeek: number | undefined;
         const refresh = (seeked = false) => {
@@ -147,7 +155,7 @@ export function LibraryMusicPlayer({ entry, library, remote, listening, playback
         refresh();
         if ('onClock' in player && typeof player.onClock === 'function') player.onClock(() => refresh());
         else timer = window.setInterval(refresh, 250);
-      }, reason => { if (!signal.aborted) failed(reason); });
+      }).catch(reason => { if (!signal.aborted) failed(reason); });
       return () => {
         controller.abort();
         window.clearInterval(timer);
@@ -298,6 +306,9 @@ export function LibraryMusicPlayer({ entry, library, remote, listening, playback
       alignmentTimer = window.setTimeout(align, 0);
     }
     async function start() {
+      if (restore) await sound?.update(restore);
+      if (signal.aborted) return;
+      clip?.updateLevels(sound?.saved());
       if (gainDb) {
         levels = await musicLevels(element!, gainDb, signal).catch(() => undefined);
         if (signal.aborted) return;

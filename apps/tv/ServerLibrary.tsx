@@ -874,7 +874,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const detail = media.movie;
     const tracks = { audio: entry.audio, subtitle: entry.subtitle };
     await play({ main: detail, index: 0, steps: steps!, tracks, receiver: queue }, detail, position, {
-      audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle,
+      audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle, levels: remote.current.savedSound(),
     }, active);
     if (active() && !playerRef.current) throw Error('Cannot start receiver');
   };

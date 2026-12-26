@@ -60,7 +60,7 @@ test('a received recording reports the current occurrence while paused and retir
     { itemId: track.id, queueId: 'selected', versionId: 'private' }], index: 1 };
   const states: unknown[] = [], commands: string[] = [];
   const clip = new ReceivedAudio({ kind: 'audio', slotId: 'owner', track, versionId: 'private' }, 1.5, queue,
-    { output() {}, async advance() { assert.fail(); } }, () => assert.fail());
+    { output() {}, savedSound: () => undefined, async advance() { assert.fail(); } }, () => assert.fail());
   await clip.send({ type: 'pause' }, () => true);
   await clip.send({ type: 'resume' }, () => false);
   clip.attach({ apply(command) { commands.push(command.type); } });

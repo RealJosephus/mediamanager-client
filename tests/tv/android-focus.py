@@ -1201,11 +1201,12 @@ def test_receiver():
                and abs(event["position"] - 120000000) < 10000000)
     wait_event(send("volume"), lambda event: event.get("volume") == 36 and event.get("item") == "Coda")
     wait_event(send("mute"), lambda event: event.get("muted") is True and event.get("item") == "Coda")
-    wait_event(send("unmute"), lambda event: event.get("muted") is False and event.get("item") == "Coda")
     next_item = send("next")
     wait_event(next_item, lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("occurrence") == song["occurrence"])
     reading = wait_event(next_item, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Tidal Reading", 40)
     assert reading["queue"] == order and reading["occurrence"] == order[2]["PlaylistItemId"]
+    assert reading["volume"] == 36 and reading["muted"] is True
+    wait_event(send("unmute"), lambda event: event.get("muted") is False and event.get("item") == "Tidal Reading")
     wait_text("Play queue · 3 / 3")
     wait_event(send("stop"), lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("item") == "Tidal Reading")
     wait_text(instructions)
