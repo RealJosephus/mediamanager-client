@@ -178,14 +178,18 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   // Saving another section or completing an action refreshes the snapshot while retaining other drafts.
-  // A directory retained that way needs a fresh grant from every parent, starting at the provider's roots.
+  // A retained path needs a fresh grant from every parent, starting at the provider's roots.
   async function checkDirectories(snapshot: AdminView, inputs: Readonly<Record<string, unknown>>) {
     for (const [id, selection] of directories.current) {
       if (selection.revision === snapshot.revision || inputs[id] !== selection.trail.at(-1)) continue;
       let parent: string | undefined;
-      for (const path of selection.trail) {
+      const file = snapshot.schema.sections.some(group => group.fields.some(field => field.id === id && field.kind === 'file-picker'));
+      for (const [i, path] of selection.trail.entries()) {
         const entries = await host.browseAdminDirectory(slotId, snapshot.revision, id, parent);
-        if (!entries.some(entry => entry.value === path)) throw new Error('directory-unavailable');
+        const leaf = file && i === selection.trail.length - 1;
+        if (!entries.some(entry => !entry.disabled && entry.value === path && (entry.kind === 'file') === leaf)) {
+          throw new Error(leaf ? 'file-unavailable' : 'directory-unavailable');
+        }
         parent = path;
       }
       selection.revision = snapshot.revision;
@@ -438,6 +442,7 @@ export function adminErrorKey(code: string) {
     case 'lyric-permission-required': return 'errors:lyricsPermission';
     case 'invalid-setting': return 'errors:invalidSetting';
     case 'directory-unavailable': return 'errors:directory';
+    case 'file-unavailable': return 'errors:fileUnavailable';
     case 'directory-write-failed': return 'errors:directoryWrite';
     default: return 'errors:request';
   }

@@ -1,4 +1,5 @@
 {
+  "fileUnavailable": "Le fichier sélectionné n’est plus disponible. Parcourez les dossiers pour en sélectionner un autre.",
   "adminForbidden": "Cette connexion n’a pas les droits d’administration.",
   "adminUnauthorized": "Le serveur n’accepte plus cette connexion.",
   "adminConflict": "La configuration du serveur a changé. Vérifiez les paramètres actualisés avant de réenregistrer.",

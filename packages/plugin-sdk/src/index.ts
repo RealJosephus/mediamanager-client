@@ -1,5 +1,6 @@
 import { localeTables } from './locale.ts';
 import { fieldValueError, isInputField } from './ui-values.ts';
+export { AdminPathGrants, adminPathKind } from './admin-paths.ts';
 export { imageAttachment, maxImageBytes, validImageAttachment, validImagePreview } from './image-data.ts';
 import { validExtensions, validFileLimit } from './file-data.ts';
 export { attachmentBytes, fileAttachment, filePayload, maxFileBytes } from './file-data.ts';
@@ -1213,7 +1214,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Item-only accounts never receive a server settings entry point. Revalidate every page and operation. */
   loadItemAdminState?(page: string, presentation?: 'form', uiLocale?: string, formats?: SourceAdminFormats): Promise<SourceAdminState>;
   /** List roots, or children of a directory previously offered for this field and slot. Values are opaque to the renderer. */
-  browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly UiSchemaOption[]>;
+  browseAdminDirectory?(baseline: Readonly<Record<string, unknown>>, fieldId: string, parent?: string): Promise<readonly SourceAdminPathEntry[]>;
   readAdminResource?(baseline: Readonly<Record<string, unknown>>, reference: string, kind: 'script' | 'style'): Promise<string>;
   /** Resolve one image-preview field of this revision. Return JPEG/PNG data or a public HTTP(S) URL. */
   readAdminImage?(baseline: Readonly<Record<string, unknown>>, fieldId: string): Promise<string>;
@@ -1810,6 +1811,7 @@ export type UiFieldKind =
   | 'record-list'
   | 'path-rules'
   | 'directory-picker'
+  | 'file-picker'
   | 'status-card'
   | 'image-preview'
   | 'danger-action'
@@ -1823,6 +1825,12 @@ export interface UiSchemaOption {
   /** Additional public search terms such as aliases. Raw option values are never searched implicitly. */
   keywords?: string;
   disabled?: boolean;
+}
+
+/** Directory entries are navigable. A file can only be selected by a file picker. */
+export interface SourceAdminPathEntry extends UiSchemaOption {
+  /** Omitted by directory-only providers. */
+  kind?: 'file' | 'directory';
 }
 
 export interface UiFieldCondition {

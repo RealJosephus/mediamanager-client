@@ -126,7 +126,7 @@ function input(item, field, object, tr) {
     case 'Boolean': return { ...field, kind: 'switch' };
     case 'Text': return { ...field, kind: 'text', multiline: item.MultiLine === true, required };
     case 'FolderPath': return { ...field, kind: 'directory-picker', required };
-    case 'FilePath': return { ...field, kind: 'text', required };
+    case 'FilePath': return { ...field, kind: 'file-picker', required };
     case 'Numeric': {
       const { MinValue: min, MaxValue: max, DecimalPlaces: places } = item;
       if (min != null && typeof min !== 'number' || max != null && typeof max !== 'number' ||

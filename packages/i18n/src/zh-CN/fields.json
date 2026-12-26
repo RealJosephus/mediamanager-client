@@ -1,4 +1,10 @@
 {
+  "browseFiles": "浏览文件",
+  "chooseFile": "选择文件",
+  "noFile": "未选择文件。",
+  "emptyDirectory": "此目录为空。",
+  "clearFile": "清除文件选择",
+  "listedFile": "请从列表中选择文件。",
   "invalidMap": "键值表无效。",
   "editEntry": "编辑 {key}",
   "removeEntry": "移除 {key}",

@@ -1,4 +1,10 @@
 {
+  "browseFiles": "تصفح الملفات",
+  "chooseFile": "اختيار ملف",
+  "noFile": "لم يتم اختيار ملف.",
+  "emptyDirectory": "هذا المجلد فارغ.",
+  "clearFile": "إلغاء اختيار الملف",
+  "listedFile": "اختر ملفًا من القائمة.",
   "invalidMap": "جدول المفاتيح والقيم غير صالح.",
   "editEntry": "تعديل {key}",
   "removeEntry": "إزالة {key}",

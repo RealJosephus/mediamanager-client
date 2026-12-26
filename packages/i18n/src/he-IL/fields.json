@@ -1,4 +1,10 @@
 {
+  "browseFiles": "עיון בקבצים",
+  "chooseFile": "בחירת קובץ",
+  "noFile": "לא נבחר קובץ.",
+  "emptyDirectory": "התיקייה ריקה.",
+  "clearFile": "ניקוי בחירת הקובץ",
+  "listedFile": "יש לבחור קובץ מהרשימה.",
   "invalidMap": "טבלת המפתחות והערכים אינה תקינה.",
   "editEntry": "עריכת {key}",
   "removeEntry": "הסרת {key}",

@@ -19,7 +19,7 @@ import {
 } from '@mediamanager/host-core';
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
-  fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
+  AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion,
@@ -274,7 +274,7 @@ export function createLibraryHub(
   const disabling = new Set<string>();
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; account: boolean;
-    directories: Map<string, Set<string>>; running?: { actionId: string; controller?: AbortController } }>();
+    directories: AdminPathGrants; running?: { actionId: string; controller?: AbortController } }>();
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
@@ -1069,7 +1069,7 @@ export function createLibraryHub(
     const values = { ...Object.fromEntries(fields.filter(field => field.defaultValue !== undefined)
       .map(field => [field.id, field.defaultValue])), ...state.values };
     if (account && (state.document || fields.some(field => field.kind === 'sandbox-html-link' ||
-      field.kind === 'directory-picker' && !field.options?.length))) throw new Error('response');
+      adminPathKind(field) && !field.options?.length))) throw new Error('response');
     const editableFields = (account ? session.saveAccountState : session.saveAdminState) ? fields.filter(field => isInputField(field) &&
       state.editableFields?.includes(field.id) && !state.asymmetricProtectedFields?.includes(field.id)).map(field => field.id) : [];
     const document = presentation === 'form' ? undefined : state.document;
@@ -1097,16 +1097,17 @@ export function createLibraryHub(
       live: live && { topic: live.topic, refreshSeconds: live.refreshSeconds },
       ...(query && { query }), canBrowseDirectories: !readOnly && !account && !!directoryProvider(slotId, session), canPerformActions });
     if (readOnly) adminSnapshots.delete(slotId);
-    else adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new Map() });
+    else adminSnapshots.set(slotId, { revision, presentation, account, state: { ...state, values, editableFields, document, baselineSnapshot }, directories: new AdminPathGrants() });
     return view;
   }
 
-  function directoryProvider(slotId: string, session: SourceSession): SourceSession['browseAdminDirectory'] {
+  function directoryProvider(slotId: string, session: SourceSession, files = false): SourceSession['browseAdminDirectory'] {
     if (session.browseAdminDirectory) return session.browseAdminDirectory.bind(session);
     const runtime = runtimes.get(slotId);
     if (runtime && session.listDirectory && pluginMap.get(runtime.slot.pluginId)?.manifest.sourceCapabilities?.includes('vfs')) {
       return async (_baseline, _field, parent) => (await session.listDirectory!(parent ?? '/'))
-        .filter(entry => entry.kind === 'directory').map(entry => ({ value: entry.path, label: entry.name }));
+        .filter(entry => entry.kind === 'directory' || files && entry.kind === 'file')
+        .map(entry => ({ value: entry.path, label: entry.name, ...entry.kind === 'file' && { kind: entry.kind } }));
     }
   }
 
@@ -2030,20 +2031,14 @@ export function createLibraryHub(
       if (snapshot.account) throw new Error('forbidden');
       const section = snapshot.state.schema.sections.find(group => group.fields.some(field => field.id === fieldId));
       const field = section?.fields.find(field => field.id === fieldId);
-      const browse = directoryProvider(slotId, session);
-      if (!browse || field?.kind !== 'directory-picker' || field.options?.length
+      const browse = directoryProvider(slotId, session, field?.kind === 'file-picker');
+      if (!browse || !field || !adminPathKind(field) || field.options?.length
         || snapshot.state.asymmetricProtectedFields?.includes(fieldId)
-        || !(snapshot.state.editableFields?.includes(fieldId) || (session.performAdminAction && section?.fields.some(f => f.kind === 'danger-action')))
-        || (parent !== undefined && !snapshot.directories.get(fieldId)?.has(parent))) throw new Error('forbidden');
-      const entries = await browse(snapshot.state.baselineSnapshot, fieldId, parent);
+        || !(snapshot.state.editableFields?.includes(fieldId) || (session.performAdminAction && section?.fields.some(f => f.kind === 'danger-action'))))
+        throw new Error('forbidden');
+      const entries = await snapshot.directories.list(field, parent, () => browse(snapshot.state.baselineSnapshot, fieldId, parent));
       if (requireAdmin(slotId) !== session) throw new Error('forbidden');
       adminSnapshot(slotId, revision);
-      if (!Array.isArray(entries) || entries.some(entry => typeof entry?.value !== 'string' || !entry.value
-        || typeof entry.label !== 'string' || !entry.label)
-        || new Set(entries.map(entry => entry.value)).size !== entries.length) throw new Error('response');
-      const grants = snapshot.directories.get(fieldId) ?? new Set<string>();
-      for (const entry of entries) grants.add(entry.value);
-      snapshot.directories.set(fieldId, grants);
       return entries;
     },
 
@@ -2083,8 +2078,8 @@ export function createLibraryHub(
         const field = fields.find(field => field.id === key);
         if (!field || !snapshot.editableFields?.includes(key) || !isUiFieldVisible(field, values) || !isUiFieldEnabled(field, values)) throw new Error('forbidden');
         if (fieldValueError(field, value)) throw new Error(field.kind === 'path-rules' ? 'invalid-path-rule' : 'invalid-setting');
-        if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[key]
-          && !directories.get(key)?.has(String(value))) throw new Error('forbidden');
+        if (adminPathKind(field) && !field.options?.length && value && value !== snapshot.values[key]
+          && !directories.allows(field, value)) throw new Error('forbidden');
       }
       return adminOperation(slotId, session, 'write', async check => {
         const state = await save.call(session, changes, snapshot.baselineSnapshot);
@@ -2116,8 +2111,8 @@ export function createLibraryHub(
       for (const field of inputs) {
         const value = values[field.id];
         if (fieldValueError(field, value)) throw new Error('invalid-setting');
-        if (field.kind === 'directory-picker' && !field.options?.length && value && value !== snapshot.values[field.id]
-          && !directories.get(field.id)?.has(String(value))) throw new Error('forbidden');
+        if (adminPathKind(field) && !field.options?.length && value && value !== snapshot.values[field.id]
+          && !directories.allows(field, value)) throw new Error('forbidden');
       }
       const controller = action.cancellable ? new AbortController() : undefined;
       return adminOperation(slotId, session, 'write', async () => {

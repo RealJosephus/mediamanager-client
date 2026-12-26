@@ -22,6 +22,7 @@ import { logAdmin } from './media-browser-logs.mjs';
 import { systemAdmin, systemPage } from './media-browser-system.mjs';
 import { taskSchedule } from './media-browser-schedules.mjs';
 import { directoryValidator, libraryAdmin } from './media-browser-libraries.mjs';
+import { serverPaths } from './media-browser-paths.mjs';
 import { metadataEditor } from './media-browser-metadata.mjs';
 import { accountCopy } from './account-copy.mjs';
 import { deletePrefix, lyricPrefix, managePrefix, subtitlePrefix } from './metadata-page.mjs';
@@ -232,6 +233,10 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
         ] });
       values.lyricPolicyNotice = 'The server does not report the stored lyric permission. Choose its intended value before applying a policy change.';
       values[id] = 'choose';
+    } else if (page === 'network' && key === 'CertificatePath') {
+      if (value != null && typeof value !== 'string') throw Error('response');
+      fields.push({ id, label, labelKey, kind: 'file-picker' });
+      values[id] = value ?? '';
     } else if (page && directorySettings.get(page)?.includes(key) && (value == null || typeof value === 'string')) {
       fields.push({ id, label, labelKey, kind: 'directory-picker' });
       values[id] = value ?? '';
@@ -278,7 +283,7 @@ function settingValue(field, value, before, settings, priorAccounts) {
     && Object.entries(value).every(([key, item]) => key.trim() && typeof item === 'string')) return value;
   if (field.kind === 'multiselect' && Array.isArray(value) && new Set(value).size === value.length
     && value.every(item => field.options?.some(option => option.value === item))) return value;
-  if (field.kind === 'directory-picker' && typeof value === 'string') return value;
+  if ((field.kind === 'directory-picker' || field.kind === 'file-picker') && typeof value === 'string') return value;
   if (field.kind === 'select' && field.options?.some(option => option.value === value)
     || field.kind === 'switch' && typeof value === 'boolean'
     || field.kind === 'number' && typeof value === 'number' && (field.step !== 1 || Number.isInteger(value)) && !fieldValueIssue(field, value)
@@ -370,7 +375,7 @@ function taskStatus(id, record, values, tr) {
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'> & Parameters<typeof policyChoices>[4],
  *   access?: Pick<import('./media-browser-policy-access.mjs').AccessOptions, 'subfolders' | 'reportedIds'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
- *   validateDirectory?: ReturnType<typeof directoryValidator>,
+ *   validateDirectory?: ReturnType<typeof directoryValidator>, paths?: ReturnType<typeof serverPaths>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, categoryCountsOnly?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
@@ -417,6 +422,15 @@ export function adminOperations(request, root, options = {}) {
   const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
   const backup = backupAdmin(tr, request, options);
   const validateDirectory = options.validateDirectory ?? directoryValidator(request);
+  /** @type {WeakMap<object, ReturnType<typeof serverPaths>>} */
+  const directories = new WeakMap();
+  /** @param {object} snapshot */
+  function paths(snapshot) {
+    if (options.paths) return options.paths;
+    let browser = directories.get(snapshot);
+    if (!browser) directories.set(snapshot, browser = serverPaths(request));
+    return browser;
+  }
   const metadata = metadataEditor(tr, request, options);
   const libraries = libraryAdmin(tr, request, (name, record, prefix, values) =>
     settingsSection(name, record, prefix, values, undefined, tr), postDeletes, validateDirectory,
@@ -641,6 +655,11 @@ export function adminOperations(request, root, options = {}) {
       }
       // The native serializer omits null text. Leave absent fields undefined so
       // unrelated edits do not turn an omitted setting into an empty string.
+      if (page === 'network') {
+        for (const key of ['CertificatePath', 'CertificatePassword']) {
+          if (!Object.hasOwn(record, key)) record[key] = undefined;
+        }
+      }
       if (page === 'Branding') {
         for (const key of ['LoginDisclaimer', 'CustomCss']) {
           if (!Object.hasOwn(record, key)) record[key] = undefined;
@@ -886,6 +905,11 @@ export function adminOperations(request, root, options = {}) {
       if (keys.includes(key) && typeof path === 'string' && path && path !== before[key])
         await validateDirectory(path, key !== 'FallbackFontPath');
     }
+    if (page === 'network' && keys.includes('CertificatePath') && typeof target.CertificatePath === 'string'
+        && target.CertificatePath && target.CertificatePath !== before.CertificatePath) {
+      await paths(baseline).validateFile({ kind: 'file-picker', id: 'CertificatePath' }, target.CertificatePath);
+      if (forms.get(page)?.snapshot !== baseline) throw Error('configuration-changed');
+    }
     if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });
     else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, changes, review);
     else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
@@ -915,18 +939,18 @@ export function adminOperations(request, root, options = {}) {
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['browseAdminDirectory']>} */
     async browseAdminDirectory(baseline, fieldId, parent) {
-      baseline = resolveForm(baseline);
+      const grant = baseline;
+      baseline = resolveForm(grant);
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
+      const file = baseline.page === 'network' && fieldId === 'CertificatePath';
       if (libraries.owns(baseline.page)) {
         if (fieldId !== 'libraryPath' || baseline.page.endsWith(':refresh') || baseline.page.includes(':type:')) throw new Error('forbidden');
-      } else if (!directorySettings.get(baseline.page)?.includes(fieldId)
+      } else if ((!file && !directorySettings.get(baseline.page)?.includes(fieldId))
         || baseline.page === 'encoding' && options.encodingFields && !options.encodingFields.some(field => field.id === fieldId && field.kind === 'directory-picker')
         || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
-      const entries = await get(parent === undefined ? 'Environment/Drives' : 'Environment/DirectoryContents?' +
-        new URLSearchParams({ path: parent, includeFiles: 'false', includeDirectories: 'true' }));
-      if (!Array.isArray(entries)) throw new Error('response');
-      return entries.filter(entry => entry?.Type === 'Directory' && typeof entry.Path === 'string' && entry.Path)
-        .map(entry => ({ value: entry.Path, label: typeof entry.Name === 'string' && entry.Name || entry.Path }));
+      const entries = await paths(baseline).list({ id: fieldId, kind: file ? 'file-picker' : 'directory-picker' }, parent);
+      resolveForm(grant);
+      return entries;
     },
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminResource']>} */
     async readAdminResource(baseline, reference, kind) {

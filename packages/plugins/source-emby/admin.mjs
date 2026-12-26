@@ -3,10 +3,12 @@
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceSession} SourceSession */
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaOption} UiSchemaOption */
 import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-values.ts';
+import { adminPathKind } from '../../plugin-sdk/src/admin-paths.ts';
 import { localize } from '../localize.mjs';
 import { atLeast } from '../presentation.mjs';
 import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
 import { directoryValidator } from '../media-browser-libraries.mjs';
+import { serverPaths } from '../media-browser-paths.mjs';
 import adminLabels from './admin-labels.mjs';
 import { inlineNetwork } from './network-admin.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
@@ -120,10 +122,11 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return reading ??= readVersion().finally(() => { reading = undefined; });
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
+  const paths = serverPaths(request, true);
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user', orderField: 'Shuffle',
     storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels, minimumPadding: -900,
-    validateDirectory,
+    validateDirectory, paths,
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true,
       unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
@@ -159,7 +162,6 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   let clientLocale = /^[a-z\d-]{1,48}$/i.test(locale) ? locale : 'en-US';
   let tr = localize(adminLabels, clientLocale);
   const pages = /** @type {Map<string, Page>} */ (new Map());
-  const directoryGrants = /** @type {Map<string, Set<string>>} */ (new Map());
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let revision = 0, /** @type {Editor | undefined} */ current;
   let queue = /** @type {Promise<void>} */ (Promise.resolve());
@@ -289,7 +291,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   function publish(state, editor, sharedPage = false) {
     current = editor;
     settings = sharedPage ? state : undefined;
-    directoryGrants.clear();
+    paths.clear();
     // RPC transports copy their results. Ensure in-process callers also receive a detached view.
     return JSON.parse(JSON.stringify({ ...state, baselineSnapshot: { revision: sessionId + '/' + ++revision } }));
   }
@@ -354,7 +356,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         const state = await settingsBaseline(snapshot);
         for (const [id, value] of Object.entries(changes)) {
           if (value && value !== state.values[id] && state.schema.sections.some(section => section.fields.some(field =>
-            field.id === id && field.kind === 'directory-picker')) && !directoryGrants.get(id)?.has(String(value))) {
+            field.id === id && adminPathKind(field) && !paths.allows(field, value)))) {
             throw new Error('forbidden');
           }
         }
@@ -364,15 +366,17 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       if (!record(changes) || !editor.save) throw new Error('forbidden');
       for (const [id, value] of Object.entries(changes)) {
         const field = editor.form.fields.find(f => f.id === id);
-        if (field?.kind === 'directory-picker' && value && value !== editor.form.values[id] &&
-          !directoryGrants.get(id)?.has(String(value))) throw new Error('forbidden');
+        if (field && adminPathKind(field) && value && value !== editor.form.values[id] &&
+          !paths.allows(field, value)) throw new Error('forbidden');
       }
       applyEdits(prior.form, editor.form, changes);
       if (!Object.keys(changes).length) return publish(editor.state, editor);
       for (const field of editor.form.fields) {
         const path = changes[field.id];
-        if (field.kind === 'directory-picker' && typeof path === 'string' && path && path !== prior.form.values[field.id])
-          await validateDirectory(path, false);
+        if (typeof path === 'string' && path && path !== prior.form.values[field.id]) {
+          if (field.kind === 'directory-picker') await validateDirectory(path, false);
+          if (field.kind === 'file-picker') await paths.validateFile(field, path);
+        }
       }
       current = undefined;
       if (editor.page.kind === 'plugin') {
@@ -399,8 +403,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       if (settings) {
         const state = await settingsBaseline(snapshot);
         const section = state.schema.sections.find(group => group.fields.some(field => field.id === id && field.kind === 'danger-action'));
-        if (!section || section.fields.some(field => field.kind === 'directory-picker'
-          && !directoryGrants.get(field.id)?.has(String(values[field.id])))) throw new Error('forbidden');
+        if (!section || section.fields.some(field => adminPathKind(field)
+          && !paths.allows(field, values[field.id]))) throw new Error('forbidden');
         settings = undefined;
         return shared.performAdminAction(id, values, state.baselineSnapshot);
       }
@@ -418,29 +422,20 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       return { outcome: 'completed', message: action.id === 'DialogCancel' ? tr('Dialog closed.') : tr('Settings opened.') };
     }),
     browseAdminDirectory: (snapshot, id, parent) => serialized(async () => {
-      if (parent !== undefined && !directoryGrants.get(id)?.has(parent)) throw new Error('forbidden');
       if (settings) {
         const state = await settingsBaseline(snapshot);
-        if (!state.schema.sections.some(section => section.fields.some(field => field.id === id && field.kind === 'directory-picker')
-          && (state.editableFields?.includes(id) || section.fields.some(field => field.kind === 'danger-action')))) throw new Error('forbidden');
-      } else {
-        const prior = baseline(snapshot);
-        const editor = await latestFor(prior), field = editor.form.fields.find(f => f.id === id);
-        if (!prior.form.editable.has(id) || !editor.form.editable.has(id) || field?.kind !== 'directory-picker' ||
-          !isUiFieldVisible(field, editor.form.values) || !isUiFieldEnabled(field, editor.form.values)) throw new Error('forbidden');
+        const section = state.schema.sections.find(group => group.fields.some(field => field.id === id));
+        const field = section?.fields.find(field => field.id === id);
+        if (!field || !adminPathKind(field) || !(state.editableFields?.includes(id)
+          || section?.fields.some(field => field.kind === 'danger-action'))) throw new Error('forbidden');
+        return paths.list(field, parent);
       }
-      const entries = parent === undefined ? await get('Environment/Drives') :
-        await json(await request('Environment/DirectoryContents', { method: 'POST', body: JSON.stringify({
-          path: parent, includeFiles: false, includeDirectories: true,
-        }) }));
-      const seen = directoryGrants.get(id) ?? /** @type {Set<string>} */ (new Set());
-      const result = rows(entries).flatMap(row => {
-        if (!['Directory', 'NetworkShare'].includes(String(row.Type)) || typeof row.Path !== 'string' || !row.Path || row.Path.length > 4096) return [];
-        seen.add(row.Path);
-        return [{ value: row.Path, label: display(row.Name, row.Path) }];
-      });
-      directoryGrants.set(id, seen);
-      return result;
+      const prior = baseline(snapshot);
+      const editor = await latestFor(prior), field = editor.form.fields.find(f => f.id === id);
+      if (!field || !prior.form.editable.has(id) || !editor.form.editable.has(id) || !adminPathKind(field) ||
+        prior.form.fields.find(item => item.id === id)?.kind !== field.kind ||
+        !isUiFieldVisible(field, editor.form.values) || !isUiFieldEnabled(field, editor.form.values)) throw new Error('forbidden');
+      return paths.list(field, parent);
     }),
   };
 }

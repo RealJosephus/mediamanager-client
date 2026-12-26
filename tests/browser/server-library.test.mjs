@@ -806,6 +806,9 @@ async function editAdminSchema(t, engine) {
   let exposeArchiveTag = false;
   let conflictReads = 0;
   const liveWrites = [];
+  let network = { CertificatePassword: 'server-private', InternalHttpPort: 8096 };
+  const certificate = '/media/owner & cinema.pfx';
+  let certificatePresent = false;
   const library = { ItemId: '4'.repeat(32), Name: 'Cinema', CollectionType: 'movies', Locations: ['/media'],
     LibraryOptions: { PathInfos: [{ Path: '/media' }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: ['Atlas'] }] } };
   const tuners = ['First', 'Second'].map((FriendlyName, index) => ({
@@ -948,13 +951,32 @@ async function editAdminSchema(t, engine) {
         if (!body) res.setHeader('ETag', tag);
         return json(200, encoding);
       }
+      case '/System/Configuration/network': {
+        const tag = '"' + (network.CertificatePath ? 'c' : 'd').repeat(64) + '"';
+        if (body) {
+          assert.equal(req.headers['if-match'], tag);
+          assert.equal(body.CertificatePassword, 'server-private');
+          network = body;
+        } else res.setHeader('ETag', tag);
+        return json(200, network);
+      }
       case '/Environment/Drives': browsed.push('roots'); return json(200, [{ Type: 'Directory', Name: 'Media volume', Path: '/media' }]);
       case '/Environment/ValidatePath':
         assert.equal(req.method, 'POST');
         assert.equal(req.headers['if-match'], undefined);
+        if (body.IsFile) {
+          assert.deepEqual(body, { Path: certificate, IsFile: true, ValidateWritable: false });
+          return res.writeHead(certificatePresent ? 204 : 404).end();
+        }
         validated.push(body);
         return res.writeHead(validated.length === 1 ? 500 : 204).end();
       case '/Environment/DirectoryContents':
+        if (url.searchParams.get('includeFiles') === 'true') {
+          assert.equal(url.searchParams.get('path'), '/media');
+          assert.equal(url.searchParams.get('includeDirectories'), 'true');
+          return json(200, [{ Type: 'Directory', Name: 'Cache', Path: '/media/cache' },
+            { Type: 'File', Name: 'Cinema certificate', Path: certificate }]);
+        }
         if (url.searchParams.get('includeFiles') !== 'false') return json(400, {});
         browsed.push(url.searchParams.get('path'));
         return json(200, url.searchParams.get('path') === '/media' ? [
@@ -1166,6 +1188,29 @@ async function editAdminSchema(t, engine) {
   await button('Apply changes').click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.equal(encoding.Concurrent, 4);
+
+  await button('Back to server administration').click();
+  await button('Network').click();
+  await button('Browse files').click();
+  await page.getByRole('button', { name: /^Open directory/ }).click();
+  await option('Media volume').click();
+  await page.getByRole('button', { name: /^Choose file/ }).click();
+  assert.equal(await option('Cache').count(), 0);
+  assert.equal(await button('Use this directory').count(), 0);
+  await option('Cinema certificate').click();
+  await page.getByText(certificate, { exact: true }).waitFor();
+  assert.doesNotMatch(await page.locator('.admin-fields').innerText(), /server-private/);
+  await button('Apply changes').click();
+  await page.getByRole('alert').filter({ hasText: 'file is no longer available' }).waitFor();
+  assert.equal(network.CertificatePath, undefined);
+  certificatePresent = true;
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.equal(network.CertificatePath, certificate);
+  await button('Clear file selection').click();
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.equal(network.CertificatePath, '');
 
   await button('Back to server administration').click();
   await button('Live TV settings').click();

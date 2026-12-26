@@ -1,4 +1,10 @@
 {
+  "browseFiles": "ファイルを参照",
+  "chooseFile": "ファイルを選択",
+  "noFile": "ファイルが選択されていません。",
+  "emptyDirectory": "このフォルダーは空です。",
+  "clearFile": "ファイルの選択を解除",
+  "listedFile": "一覧からファイルを選択してください。",
   "invalidMap": "キーと値の表が無効です。",
   "editEntry": "{key} を編集",
   "removeEntry": "{key} を削除",

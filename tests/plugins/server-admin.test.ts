@@ -2227,6 +2227,64 @@ test('storage exposes only approved proxy addresses and verifies the checked and
   await assert.rejects(session.loadAdminState(), /response/);
 });
 
+for (const emby of [false, true]) test('certificate selection checks a server file at commit time over ' +
+  (emby ? 'POST directory contents' : 'typed path validation'), async () => {
+  const file = '/keys/café & film.pfx', directory = '/keys';
+  const config: Record<string, unknown> = { InternalHttpPort: 8096, CertificatePassword: 'server-only' };
+  const updates: unknown[] = [];
+  let present = true;
+  async function request(path: string, init?: RequestInit) {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: directory, Name: 'Keys' }]);
+    if (path.startsWith('Environment/DirectoryContents')) {
+      if (emby) assert.deepEqual(JSON.parse(String(init?.body)), { path: directory, includeFiles: true, includeDirectories: true });
+      else assert.deepEqual(Object.fromEntries(new URL(path, address).searchParams), {
+        path: directory, includeFiles: 'true', includeDirectories: 'true',
+      });
+      return Response.json([{ Type: present ? 'File' : 'Directory', Path: file, Name: 'Certificate' }]);
+    }
+    if (path === 'Environment/ValidatePath') {
+      assert.ok(!emby);
+      assert.deepEqual(JSON.parse(String(init?.body)), { IsFile: true, Path: file, ValidateWritable: false });
+      return new Response(null, { status: present ? 204 : 404 });
+    }
+    assert.equal(path, emby ? 'System/Configuration' : 'System/Configuration/network');
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      updates.push(body);
+      Object.assign(config, body);
+    }
+    return Response.json(config);
+  }
+  const session = emby ? embyAdmin(request, id, 'server', 'en-US', address + '/emby/') : adminOperations(request, address);
+  const view = await session.loadAdminState('network');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.equal(view.schema.sections[0]!.fields.find(field => field.id === 'CertificatePath')?.kind, 'file-picker');
+  assert.doesNotMatch(JSON.stringify(view), /server-only/);
+  const browse = (parent?: string) => session.browseAdminDirectory(view.baselineSnapshot, 'CertificatePath', parent);
+  const save = (CertificatePath: string) => session.saveAdminState({ CertificatePath }, view.baselineSnapshot);
+  await assert.rejects(browse(directory), /forbidden/);
+  await assert.rejects(save(file), /forbidden/);
+  assert.deepEqual(await browse(), [{ value: directory, label: 'Keys' }]);
+  await assert.rejects(save(directory), /forbidden/);
+  assert.deepEqual(await browse(directory), [{ kind: 'file', value: file, label: 'Certificate' }]);
+  await assert.rejects(browse(file), /forbidden/);
+  present = false;
+  await assert.rejects(save(file), /file-unavailable/);
+  assert.deepEqual(updates, []);
+  present = true;
+  await browse(directory);
+  const saved = await save(file);
+  assert.equal(config.CertificatePath, file);
+  assert.equal(saved.values.CertificatePath, file);
+  assert.equal(config.CertificatePassword, 'server-only');
+  assert.doesNotMatch(JSON.stringify(saved), /server-only/);
+  await assert.rejects(save(file), /configuration-changed/);
+  await session.saveAdminState({ CertificatePath: '' }, saved.baselineSnapshot);
+  assert.equal(config.CertificatePath, emby ? null : '');
+  assert.equal(updates.length, 2);
+});
+
 test('network rows preserve ordered subnets, interface names, published hosts and independent concurrent edits', async () => {
   const config = {
     InternalHttpPort: 0, InternalHttpsPort: 8920, PublicHttpPort: 80, PublicHttpsPort: 443, CertificatePassword: 'server-only',

@@ -1,4 +1,5 @@
 {
+  "fileUnavailable": "所选文件已不可用，请重新浏览并选择文件。",
   "adminForbidden": "此连接没有管理员权限。",
   "adminUnauthorized": "服务器不再接受此连接。",
   "adminConflict": "服务器配置已变更。请检查刷新后的设置再保存。",

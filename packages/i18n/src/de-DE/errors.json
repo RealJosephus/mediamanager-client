@@ -1,4 +1,5 @@
 {
+  "fileUnavailable": "Die ausgewählte Datei ist nicht mehr verfügbar. Suche erneut nach einer Datei und wähle sie aus.",
   "adminForbidden": "Diese Verbindung hat keine Administratorrechte.",
   "adminUnauthorized": "Der Server akzeptiert diese Verbindung nicht mehr.",
   "adminConflict": "Die Serverkonfiguration wurde geändert. Prüfe vor dem erneuten Speichern die aktualisierten Einstellungen.",

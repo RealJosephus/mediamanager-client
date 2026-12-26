@@ -5,7 +5,7 @@ import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { defaultValuesForSchema, fieldValueIssue, fileAttachment, filePayload, imageAttachment, validImagePreview, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
-import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
+import { AdminPathGrants, createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { adminActionMessage, applyLocaleEnvironment, i18n, serverSchemaText } from '../../packages/i18n/src/index.ts';
 import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 'json' };
 
@@ -575,10 +575,38 @@ test('image previews and file confirmation are bound to one action and revision'
   assert.equal(writes.length, 2);
 });
 
+test('the latest path listing revokes missing descendants and distinguishes files from directories', async () => {
+  const grants = new AdminPathGrants();
+  const field = { id: 'key', kind: 'file-picker' } as const;
+  const root = { value: 'vault', label: 'Root' }, folder = { value: 'folder', label: 'Folder' };
+  const file = { kind: 'file', value: 'cert', label: 'Certificate' } as const;
+  await grants.list(field, undefined, async () => [root]);
+  await grants.list(field, root.value, async () => [folder]);
+  await grants.list(field, folder.value, async () => [file]);
+  assert.ok(grants.allows(field, file.value));
+  assert.equal(grants.parent(field, file.value), folder.value);
+  assert.ok(!grants.allows(field, folder.value));
+  await assert.rejects(grants.list(field, file.value, async () => []), /forbidden/);
+  await assert.rejects(grants.list(field, folder.value, async () => [file, file]), /response/);
+  await assert.rejects(grants.list(field, folder.value, async () => [root]), /response/);
+  const delayed = Promise.withResolvers<void>();
+  const stale = grants.list(field, folder.value, async () => { await delayed.promise; return [file]; });
+  await grants.list(field, undefined, async () => [{ ...root, disabled: true }]);
+  delayed.resolve();
+  await assert.rejects(stale, /configuration-changed/);
+  assert.ok(!grants.allows(field, file.value));
+  await assert.rejects(grants.list(field, folder.value, async () => []), /forbidden/);
+  await grants.list(field, undefined, async () => [file]);
+  await grants.list(field, undefined, async () => [{ ...file, kind: 'directory' }]);
+  assert.ok(!grants.allows(field, file.value));
+  await assert.rejects(grants.list({ ...field, kind: 'directory-picker' }, undefined, async () => [file]), /response/);
+});
+
 test('directory grants and confirmed action inputs belong to one field, slot and revision', async () => {
   const state: SourceAdminState = { schema: { version: 1, sections: [
     { id: 'edit', title: 'Settings', fields: [
       { kind: 'directory-picker', id: 'one', label: 'First' }, { kind: 'directory-picker', id: 'two', label: 'Second' },
+      { kind: 'file-picker', id: 'keyFile', label: 'Key file' },
       { kind: 'status-card', id: 'info', label: 'Status' },
     ] }, { id: 'run', title: 'Task', fields: [
       { kind: 'text', id: 'argument', label: 'Argument', required: true },
@@ -586,7 +614,7 @@ test('directory grants and confirmed action inputs belong to one field, slot and
       { kind: 'danger-action', id: 'run', label: 'Run', confirmMessage: 'Run task?' },
       { kind: 'danger-action', id: 'slow', label: 'Download', confirmMessage: 'Download?', cancellable: true },
     ] },
-  ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'info', 'undeclared'],
+  ] }, values: { info: 'ok' }, editableFields: ['one', 'two', 'keyFile', 'info', 'undeclared'],
     actionDraftKeys: { argument: 'argument-1' }, baselineSnapshot: { preserved: true } };
   const reads: string[] = [], actions: unknown[] = [];
   const plugin: SourcePlugin = { manifest: { id: 'test-source', version: '1.0.0', slot: 'source', name: 'Test',
@@ -595,6 +623,7 @@ test('directory grants and confirmed action inputs belong to one field, slot and
       loadAdminState: async () => state,
       listDirectory: async path => {
         reads.push(path);
+        if (path === '/dir') return [{ kind: 'file', name: 'Key', path: '/dir/key' }];
         return [{ kind: 'directory', name: 'Directory', path: '/dir' }, { kind: 'file', name: 'File', path: '/file' }];
       },
       saveAdminState: async (changes, baseline) => {
@@ -618,7 +647,7 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   const connect = async () => (await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} })).slotId;
   const first = await connect(), second = await connect();
   const a = await hub.loadAdminView(first), b = await hub.loadAdminView(second);
-  assert.deepEqual(a.editableFields, ['one', 'two']);
+  assert.deepEqual(a.editableFields, ['one', 'two', 'keyFile']);
   assert.deepEqual(a.actionDraftKeys, { argument: 'argument-1' });
   await assert.rejects(hub.saveAdminView(first, a.revision, { argument: 'unconfirmed' }), /forbidden/);
   assert.equal(a.values.notify, true);
@@ -626,6 +655,16 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   assert.deepEqual(await hub.browseAdminDirectory(first, a.revision, 'one'), [{ value: '/dir', label: 'Directory' }]);
   await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'two', '/dir'), /forbidden/);
   await assert.rejects(hub.browseAdminDirectory(second, b.revision, 'one', '/dir'), /forbidden/);
+  await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'keyFile', '/dir'), /forbidden/);
+  assert.deepEqual(await hub.browseAdminDirectory(first, a.revision, 'keyFile'), [
+    { value: '/dir', label: 'Directory' }, { value: '/file', label: 'File', kind: 'file' },
+  ]);
+  await assert.rejects(hub.saveAdminView(first, a.revision, { keyFile: '/dir' }), /forbidden/);
+  await assert.rejects(hub.saveAdminView(first, a.revision, { one: '/file' }), /forbidden/);
+  await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'keyFile', '/file'), /forbidden/);
+  assert.deepEqual(await hub.browseAdminDirectory(first, a.revision, 'keyFile', '/dir'),
+    [{ value: '/dir/key', label: 'Key', kind: 'file' }]);
+  await assert.rejects(hub.saveAdminView(second, b.revision, { keyFile: '/dir/key' }), /forbidden/);
   await assert.rejects(hub.saveAdminView(first, a.revision, { two: '/dir' }), /forbidden/);
   await assert.rejects(hub.saveAdminView(first, a.revision, { info: 'override' }), /forbidden/);
   await assert.rejects(hub.performAdminAction(first, a.revision, 'run', { one: '/dir' }), /forbidden/);
@@ -640,10 +679,12 @@ test('directory grants and confirmed action inputs belong to one field, slot and
   await hub.cancelAdminAction(first, a.revision, 'slow');
   assert.equal((await pending).outcome, 'blocked');
   await assert.rejects(hub.cancelAdminAction(first, a.revision, 'slow'), /forbidden/);
-  const saved = await hub.saveAdminView(first, a.revision, { one: '/dir' });
+  const saved = await hub.saveAdminView(first, a.revision, { one: '/dir', keyFile: '/dir/key' });
   assert.equal(saved.values.one, '/dir');
+  assert.equal(saved.values.keyFile, '/dir/key');
+  await assert.rejects(hub.saveAdminView(first, saved.revision, { keyFile: '/file' }), /forbidden/);
   await assert.rejects(hub.browseAdminDirectory(first, a.revision, 'one', '/dir'), /configuration-changed/);
-  assert.deepEqual(reads, ['/']);
+  assert.deepEqual(reads, ['/', '/', '/dir']);
 });
 
 test('in-process administration validates the original form and sends only the values confirmed at dispatch', async t => {

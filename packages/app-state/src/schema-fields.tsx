@@ -1,6 +1,6 @@
 import { formatNumber, message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
 import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
-  fileAttachment, imageAttachment, isRecordList, maxFileBytes, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
+  fileAttachment, imageAttachment, isRecordList, maxFileBytes, type SourceAdminPathEntry, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 
 export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
@@ -69,7 +69,7 @@ interface FieldActions {
   canEdit?(id: string): boolean;
   act?(id: string, attachment?: string): void;
   readImage?(id: string): Promise<string>;
-  browse?(id: string, parent?: string): Promise<readonly UiSchemaOption[]>;
+  browse?(id: string, parent?: string): Promise<readonly SourceAdminPathEntry[]>;
   directoryChosen?(id: string, trail: readonly string[]): void;
   document?(pageId: unknown): (() => void) | undefined;
 }
@@ -218,8 +218,8 @@ function PathRules({ controls: { Group, Input, Button, Choices, Notice }, value,
   </Group>;
 }
 
-function DirectoryField({ controls: { Group, Choices, Button, Notice, Dialog }, field, choices, label, value, set, browse, directoryChosen, disabled }: FieldProps) {
-  const [entries, list] = useState<readonly UiSchemaOption[]>(), [trail, move] = useState<readonly UiSchemaOption[]>([]);
+function PathField({ controls: { Group, Choices, Button, Notice, Dialog }, field, choices, label, value, set, browse, directoryChosen, disabled }: FieldProps) {
+  const [entries, list] = useState<readonly SourceAdminPathEntry[]>(), [trail, move] = useState<readonly UiSchemaOption[]>([]);
   const [loading, wait] = useState(false), [error, fail] = useState(false);
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
@@ -235,21 +235,31 @@ function DirectoryField({ controls: { Group, Choices, Button, Notice, Dialog }, 
     finally { if (request === generation.current) wait(false); }
   }
   const current = trail.at(-1);
+  const chooseFile = field.kind === 'file-picker';
+  const folders = entries?.filter(item => item.kind !== 'file');
+  const files = chooseFile && entries?.filter(item => item.kind === 'file');
+  function choose(path: readonly UiSchemaOption[]) {
+    if (disabled || loading || !path.length || path.at(-1)?.disabled) return;
+    directoryChosen?.(field.id, path.map(entry => entry.value));
+    set(path.at(-1)!.value);
+    close();
+  }
   return <Group label={label}>
-    {choices.length ? <Choices label={t('fields:directory')} choices={choices} selected={typeof value === 'string' ? [value] : []}
+    {choices.length ? <Choices label={chooseFile ? t('fields:chooseFile') : t('fields:directory')} choices={choices} selected={typeof value === 'string' ? [value] : []}
       choose={set} disabled={disabled} /> : <>
-      <Notice text={typeof value === 'string' && value ? value : t('fields:noDirectory')} />
-      <Button label={t('fields:browse')} disabled={disabled || !browse} press={() => void visit([])} />
+      <Notice text={typeof value === 'string' && value ? value : chooseFile ? t('fields:noFile') : t('fields:noDirectory')} />
+      <Button label={chooseFile ? t('fields:browseFiles') : t('fields:browse')} disabled={disabled || !browse} press={() => void visit([])} />
       {!browse && <Notice text={t('fields:cannotBrowse')} />}
       {(entries || loading || error) && <Dialog label={label} cancel={close}>
         <Notice label={t('fields:location')} text={current?.value ?? t('fields:available')} />
-        {!!entries?.length && <Choices label={t('fields:open')} choices={entries} selected={[]} disabled={disabled || loading}
-          choose={id => { const entry = entries.find(item => item.value === id); if (entry) void visit([...trail, entry]); }} />}
-        {entries && !entries.length && <Notice text={t('fields:noChildren')} />}
+        {!!folders?.length && <Choices label={t('fields:open')} choices={folders} selected={[]} disabled={disabled || loading}
+          choose={id => { const entry = folders.find(item => item.value === id && !item.disabled); if (entry) void visit([...trail, entry]); }} />}
+        {files && !!files.length && <Choices label={t('fields:chooseFile')} choices={files}
+          selected={typeof value === 'string' ? [value] : []} disabled={disabled || loading}
+          choose={id => { const entry = files.find(item => item.value === id); if (entry) choose([...trail, entry]); }} />}
+        {entries && !entries.length && <Notice text={chooseFile ? t('fields:emptyDirectory') : t('fields:noChildren')} />}
         {current && <>
-          <Button label={t('fields:use')} disabled={disabled || loading} press={() => {
-            directoryChosen?.(field.id, trail.map(entry => entry.value)); set(current.value); close();
-          }} />
+          {!chooseFile && <Button label={t('fields:use')} disabled={disabled || loading} press={() => choose(trail)} />}
           <Button label={t('fields:parent')} disabled={disabled || loading} press={() => void visit(trail.slice(0, -1))} />
         </>}
         {loading && <Notice text={t('fields:loading')} />}
@@ -257,7 +267,7 @@ function DirectoryField({ controls: { Group, Choices, Button, Notice, Dialog }, 
         <Button label={t('fields:cancelBrowse')} press={close} />
       </Dialog>}
     </>}
-    {!field.required && !!value && <Button label={t('fields:clear')} disabled={disabled} press={() => { set(''); close(); }} />}
+    {!field.required && !!value && <Button label={chooseFile ? t('fields:clearFile') : t('fields:clear')} disabled={disabled} press={() => { set(''); close(); }} />}
   </Group>;
 }
 
@@ -395,7 +405,7 @@ function SchemaField(props: FieldProps) {
     case 'key-value-table': return <MapField {...props} />;
     case 'record-list': return <Records {...props} />;
     case 'path-rules': return <PathRules {...props} />;
-    case 'directory-picker': return <DirectoryField {...props} />;
+    case 'file-picker': case 'directory-picker': return <PathField {...props} />;
     case 'rule-io': return <RuleEditor {...props} />;
     case 'status-card': return <Notice label={label} text={value == null ? description
       : typeof value === 'string' ? value : JSON.stringify(value, null, 2)} />;

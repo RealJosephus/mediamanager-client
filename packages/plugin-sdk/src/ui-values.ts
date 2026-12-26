@@ -31,7 +31,7 @@ export function isUiFieldEnabled(field: UiSchemaField, values: Readonly<Record<s
 export function isInputField(field: UiSchemaField) {
   switch (field.kind) {
     case 'text': case 'secret': case 'number': case 'switch': case 'select': case 'multiselect':
-    case 'key-value-table': case 'record-list': case 'path-rules': case 'directory-picker': case 'rule-io': return true;
+    case 'key-value-table': case 'record-list': case 'path-rules': case 'directory-picker': case 'file-picker': case 'rule-io': return true;
     default: return false;
   }
 }
@@ -78,6 +78,7 @@ const validationMessages = {
   multiselect: 'Choose listed options.',
   atLeastOne: 'Choose at least one option.',
   listedDirectory: 'Choose a listed directory.',
+  listedFile: 'Choose a listed file.',
   missingKey: 'Enter a key for every entry.',
   emptyTable: 'Add at least one entry.',
   invalidRecords: 'Check the fields in each entry.',
@@ -124,7 +125,7 @@ export function httpOrigins(value: string) {
 export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValueIssue | undefined {
   if (!isInputField(field)) return;
   if (value === undefined) return field.required || field.fixedRows ? 'required' : undefined;
-  if (value === '' && ['text', 'secret', 'number', 'directory-picker', 'rule-io'].includes(field.kind))
+  if (value === '' && ['text', 'secret', 'number', 'directory-picker', 'file-picker', 'rule-io'].includes(field.kind))
     return field.required ? 'required' : undefined;
   const allowed = (item: string) => field.options?.some(option => option.value === item && !option.disabled);
   switch (field.kind) {
@@ -153,6 +154,9 @@ export function fieldValueIssue(field: UiSchemaField, value: unknown): FieldValu
       break;
     case 'directory-picker':
       if (typeof value !== 'string' || (field.options?.length && !allowed(value))) return 'listedDirectory';
+      break;
+    case 'file-picker':
+      if (typeof value !== 'string' || (field.options?.length && !allowed(value))) return 'listedFile';
       break;
     case 'key-value-table':
       if (!isStringMap(value) || Object.keys(value).some(key => !key.trim())) return 'missingKey';

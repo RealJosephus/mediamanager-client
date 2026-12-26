@@ -1,4 +1,10 @@
 {
+  "browseFiles": "Browse files",
+  "chooseFile": "Choose file",
+  "noFile": "No file selected.",
+  "emptyDirectory": "This directory is empty.",
+  "clearFile": "Clear file selection",
+  "listedFile": "Choose a listed file.",
   "invalidMap": "Invalid key-value table.",
   "editEntry": "Edit {key}",
   "removeEntry": "Remove {key}",

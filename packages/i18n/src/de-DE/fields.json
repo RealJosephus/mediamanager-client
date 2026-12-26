@@ -1,4 +1,10 @@
 {
+  "browseFiles": "Dateien durchsuchen",
+  "chooseFile": "Datei auswählen",
+  "noFile": "Keine Datei ausgewählt.",
+  "emptyDirectory": "Dieses Verzeichnis ist leer.",
+  "clearFile": "Dateiauswahl aufheben",
+  "listedFile": "Wähle eine Datei aus der Liste aus.",
   "invalidMap": "Ungültige Schlüssel-Wert-Tabelle.",
   "editEntry": "{key} bearbeiten",
   "removeEntry": "{key} entfernen",
