@@ -1,9 +1,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createLibraryHub, type LibraryStream } from '../../packages/app-state/src/library.ts';
-import { albumOrder, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
+import { albumOrder, musicDestination, stepMusicQueue, type QueuedTrack } from '../../packages/app-state/src/music.ts';
 import { musicGainDb, musicSuccessor, alignMusicDecoder, createMusicSessions, musicProfiles, musicTrackClock } from '../../packages/app-state/src/music-playback.ts';
 import type { SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import type { ConnectionSlot } from '../../packages/host-core/src/index.ts';
+
+test('sending music binds the chosen queue occurrence without forwarding another account or a stale order', async () => {
+  const source: ConnectionSlot = { slotId: 'owner', serverId: 'server', serverName: 'Library', deviceId: 'phone',
+    pluginId: 'source-music', capabilities: ['devicePlayback', 'audioCasting', 'music'], playable: true, isApiKeyAdmin: false, enabled: true };
+  const track = { id: 'song', title: 'Rondo', artist: 'Trio', duration: 300, position: 10 };
+  const item = { ...track, kind: 'track' as const, queueSlot: source.slotId, queueId: 2 };
+  const entries = [1, 2].map(key => ({ key, track, slotId: source.slotId, mediaSourceId: 'edition-' + key }));
+  let valid = true;
+  const order = { entries, index: 1, unchanged: () => valid };
+  const destination = musicDestination(source, item, 28.5, 'edition-2', order);
+  assert.equal(destination.resume, 28.5);
+  const { selection } = destination;
+  assert.ok(selection.allowIndividualPlayback && selection.preparePlaylist);
+  assert.equal(selection.media, 'audio');
+  assert.equal(selection.versionId, 'edition-2');
+  assert.deepEqual(await selection.preparePlaylist(() => true), { slotId: 'owner', index: 1,
+    entries: [{ id: 'song', versionId: 'edition-1' }, { id: 'song', versionId: 'edition-2' }] });
+  valid = false;
+  await assert.rejects(selection.preparePlaylist(() => true), /configuration-changed/);
+  assert.equal(await selection.preparePlaylist(() => false), undefined);
+  const mixed = musicDestination(source, item, 0, 'edition-2', { ...order, entries: [{ ...entries[0]!, slotId: 'guest' }, entries[1]!] });
+  assert.equal(mixed.selection.preparePlaylist, undefined);
+  assert.throws(() => musicDestination(source, item, 0, undefined, { ...order, index: 0 }), /configuration-changed/);
+  assert.throws(() => musicDestination({ ...source, isApiKeyAdmin: true }, item, 0), /forbidden/);
+  assert.throws(() => musicDestination(source, { ...item, queueSlot: 'other' }, 0), /forbidden/);
+});
 
 test('a progressive audio seek waits for cached packets and never resumes a replaced decoder', async () => {
   const initial = { time: 0, trackRevision: 42, paused: true };

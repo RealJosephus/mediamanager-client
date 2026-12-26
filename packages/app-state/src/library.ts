@@ -20,7 +20,7 @@ import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
-  type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceQueue, type SourceQueueEditCommand,
+  type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
@@ -42,7 +42,7 @@ export type PlaybackDevice = SourcePlaybackDevice & { slotId: string; canReviewQ
 export type ReviewedDeviceQueue = SourceDeviceQueue & { slotId: string; deviceId: string; deviceRevision: string };
 export type DeviceQueueEdit = SourceQueueEditCommand;
 /** Some playlist entries name a playable item without pinning an edition. */
-export type DeviceItem = Pick<LibraryMovie, 'id' | 'slotId'> & { versionId?: string };
+export type DeviceItem = Pick<LibraryMovie, 'id' | 'slotId'> & { versionId?: string; media?: SourceDeviceMedia };
 export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }>;
 type DeviceSession = SourceSession & Required<Pick<SourceSession, 'listPlaybackDevices' | 'sendDeviceCommand'
   | 'setPlaybackReceiver' | 'decodeDeviceCommand'>>;
@@ -438,6 +438,7 @@ export function createLibraryHub(
       if (capability === 'crossSourceSyncHub') return !!session.userId && session.playable
         && !!session.ingestCrossSourceWatchEvents && !!session.listCrossSourceWatchStates;
       if (capability === 'devicePlayback') return hasDevicePlayback(session);
+      if (capability === 'audioCasting') return music && declared.includes('devicePlayback') && hasDevicePlayback(session);
       if (capability === 'approveDeviceSignIn') return !!session.userId && session.playable
         && session.accountKind !== 'anonymous' && typeof session.approveDeviceSignIn === 'function';
       if (capability === 'profileLock') return !!session.userId && session.accountKind === 'user'
@@ -897,9 +898,10 @@ export function createLibraryHub(
     return runtime.session;
   }
 
-  function deviceSession(slotId: string): DeviceSession {
+  function deviceSession(slotId: string, media: SourceDeviceMedia = 'video'): DeviceSession {
     const runtime = runtimes.get(slotId);
     if (!runtime || !isPersonalMediaSlot(runtime.slot) || !runtime.slot.capabilities.includes('devicePlayback')
+      || (media !== 'video' && (media !== 'audio' || !runtime.slot.capabilities.includes('audioCasting')))
       || !hasDevicePlayback(runtime.session)) throw new Error('forbidden');
     return runtime.session;
   }
@@ -2161,10 +2163,10 @@ export function createLibraryHub(
     syncClock(slotId: string) { return groupSession(slotId).syncClock(); },
     sendSyncAction(slotId: string, action: SyncAction) { return groupSession(slotId).sendSyncAction(action); },
     decodeSyncEvent(slotId: string, message: unknown) { return groupSession(slotId).decodeSyncEvent(message); },
-    async playbackDevices(slotId: string): Promise<PlaybackDevice[]> {
-      const owner = deviceSession(slotId);
-      const devices = await withPersonalAccess(slotId, 'online', () => owner.listPlaybackDevices());
-      if (owner !== deviceSession(slotId)) throw Error('configuration-changed');
+    async playbackDevices(slotId: string, media: SourceDeviceMedia = 'video'): Promise<PlaybackDevice[]> {
+      const owner = deviceSession(slotId, media);
+      const devices = await withPersonalAccess(slotId, 'online', () => owner.listPlaybackDevices(media));
+      if (owner !== deviceSession(slotId, media)) throw Error('configuration-changed');
       return devices.map(device => ({ ...device, slotId,
         ...owner.readDeviceQueue && device.playing?.revision && device.playing.queue && { canReviewQueue: true } }));
     },
@@ -2199,11 +2201,11 @@ export function createLibraryHub(
         owner.editDeviceQueue!(queue.deviceId, queue.deviceRevision, queue.revision, edit));
     },
     enqueueOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision: string },
-      movie: Pick<LibraryMovie, 'id' | 'slotId'>, placement: 'next' | 'last') {
+      movie: Pick<DeviceItem, 'id' | 'slotId' | 'media'>, placement: 'next' | 'last') {
       if (!movie.slotId || movie.slotId !== target.slotId) throw Error('forbidden');
       if (!target.revision || !['next', 'last'].includes(placement)) throw Error('configuration-changed');
-      return deviceSession(target.slotId).sendDeviceCommand(target.id, {
-        type: 'enqueue', placement, itemIds: [movie.id],
+      return deviceSession(target.slotId, movie.media).sendDeviceCommand(target.id, {
+        type: 'enqueue', placement, itemIds: [movie.id], ...movie.media && { media: movie.media },
       }, target.revision);
     },
     playOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, movie: DeviceItem,
@@ -2215,8 +2217,10 @@ export function createLibraryHub(
         if (!Number.isSafeInteger(playlist.index) || !selected || selected.id !== movie.id || selected.versionId !== movie.versionId ||
             playlist.entries.some(entry => !entry.id)) throw Error('configuration-changed');
       }
-      return deviceSession(target.slotId).sendDeviceCommand(target.id, {
+      if (movie.media === 'audio' && (tracks.audio !== undefined || tracks.subtitle !== undefined)) throw Error('forbidden');
+      return deviceSession(target.slotId, movie.media).sendDeviceCommand(target.id, {
         type: 'play', itemId: movie.id, versionId: movie.versionId, position, audio: tracks.audio, subtitle: tracks.subtitle,
+        ...movie.media && { media: movie.media },
         ...playlist && { queue: { itemIds: playlist.entries.map(entry => entry.id), index: playlist.index } },
       });
     },

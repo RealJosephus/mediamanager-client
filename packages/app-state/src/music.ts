@@ -5,7 +5,8 @@ import type { createLibraryHub } from './library.ts';
 import { catalogEmpty } from './catalog.ts';
 import type { CardSource, CatalogCard } from './home.ts';
 import { useLibraryPath } from './library-path.ts';
-import { createMusicQueue, musicQueueTrack, type MusicQueueInput } from './music-queue.ts';
+import { createMusicQueue, musicQueueTrack, musicResume, type MusicQueueInput, type QueuedTrack } from './music-queue.ts';
+import type { DeviceMedia } from './device-playback.ts';
 export { sleepLabel, sleepPresets, type SleepPreset, stepMusicQueue, type QueuedTrack } from './music-queue.ts';
 export { useTrackLyrics, lyricText, type TrackLyrics } from './music-lyrics.ts';
 
@@ -57,6 +58,77 @@ export function spokenAlbumPlayback(tracks: readonly SourceTrackEntry[]) {
 }
 
 const musicRoot = (): MusicRoute => ({ shelf: 'artists', search: '' });
+
+type CastingTrack = Extract<MusicItem, { kind: 'track' }>;
+interface MusicDestination {
+  selection: DeviceMedia;
+  server: string;
+  resume: number;
+}
+
+/** A receiver can only resolve items from its own account. A mixed local queue
+ * still supports sending the selected track without exposing its neighbours. */
+export function musicDestination(slot: ConnectionSlot, item: CastingTrack, resume: number, versionId?: string,
+  order?: { entries: readonly QueuedTrack[]; index: number; unchanged(): boolean | Promise<boolean> }): MusicDestination {
+  if (!slot.playable || slot.isApiKeyAdmin || !slot.capabilities.includes('audioCasting') ||
+      item.queueSlot && item.queueSlot !== slot.slotId) throw Error('forbidden');
+  const selection: DeviceMedia = { slotId: slot.slotId, id: item.id, title: item.title, media: 'audio', versionId };
+  if (order && order.entries.length > 1 && order.entries.every(entry => entry.slotId === slot.slotId)) {
+    const { entries, index } = order;
+    const chosen = entries[index];
+    if (!chosen || chosen.track.id !== item.id || item.queueId !== undefined && chosen.key !== item.queueId) {
+      throw Error('configuration-changed');
+    }
+    selection.allowIndividualPlayback = true;
+    selection.preparePlaylist = async active => {
+      if (!active()) return;
+      if (!await order.unchanged()) throw Error('configuration-changed');
+      if (!active()) return;
+      return { slotId: slot.slotId, index, entries: entries.map((entry, i) => ({
+        id: entry.track.id, versionId: i === index ? versionId : entry.mediaSourceId,
+      })) };
+    };
+  }
+  return { selection, server: [slot.serverName, slot.username].filter(Boolean).join(' · '), resume };
+}
+
+export function useMusicCasting(library: ReturnType<typeof useMusicLibrary>, slots: readonly ConnectionSlot[]) {
+  const [target, set] = useState<MusicDestination>();
+  const { route, discNumber, controls, slot: { slotId } } = library;
+  useLayoutEffect(() => { set(undefined); }, [route, discNumber, slotId]);
+  function source(item: MusicItem) {
+    if (item.kind !== 'track') return;
+    return slots.find(row => row.slotId === (item.queueSlot ?? slotId) && row.playable && !row.isApiKeyAdmin &&
+      row.capabilities.includes('audioCasting') && (!item.isAudiobook || row.capabilities.includes('audiobooks')));
+  }
+  const available = !!target && slots.some(row => row.slotId === target.selection.slotId && row.capabilities.includes('audioCasting'));
+  useLayoutEffect(() => { if (!available) set(undefined); }, [available]);
+  return {
+    target: available ? target : undefined,
+    close: () => set(undefined),
+    action(item: MusicItem) {
+      const owner = source(item);
+      if (item.kind !== 'track' || !owner) return;
+      return () => {
+        const { entries } = controls.snapshot();
+        const current = library.isCurrent(item);
+        const resume = current ? library.position : musicResume(item);
+        const version = current ? library.mediaSourceId ?? library.current?.mediaSourceId : undefined;
+        if (item.queueId !== undefined) {
+          const index = entries.findIndex(entry => entry.key === item.queueId);
+          if (index < 0 || entries[index]?.slotId !== owner.slotId || entries[index]?.track.id !== item.id) return;
+          set(musicDestination(owner, item, resume, version ?? entries[index]?.mediaSourceId,
+            { entries, index, unchanged: () => controls.snapshot().entries === entries }));
+        } else if (route.album) {
+          const index = library.visibleTracks.indexOf(item);
+          if (index < 0) return;
+          set(musicDestination(owner, item, resume, version, { index, unchanged: library.reviewAlbum,
+            entries: library.visibleTracks.map((track, key) => ({ slotId, key, track })) }));
+        } else set(musicDestination(owner, item, resume, version));
+      };
+    },
+  };
+}
 async function loadMusic(api: MusicLibraryApi, slotId: string, route: MusicRoute, offset: number): Promise<SourceMusicPage<MusicItem>> {
   if (route.album) {
     const album = route.album;
@@ -157,6 +229,12 @@ export function useMusicLibrary(api: MusicLibraryApi, slots: readonly Connection
       : shelf !== 'audiobooks' || slot.capabilities.includes('audiobooks')),
     ...browse, slot, entries, queueView, discHeading, emptyState, searchLabel: searchLabel[route.shelf],
     count: queue.entries.length, current, isCurrent, visibleTracks, discs, discNumber,
+    async reviewAlbum() {
+      if (!route.album) return false;
+      const tracks = albumOrder(await api.albumTracks(route.album.id, slot.slotId))
+        .filter(track => discNumber === undefined || (track.discNumber ?? 1) === discNumber);
+      return tracks.length === visibleTracks.length && tracks.every((track, i) => track.id === visibleTracks[i]?.id);
+    },
     resumeAlbum: spoken ? () => enqueue(spoken.resume(), 0) : undefined,
     playAlbum: () => enqueue(spoken ? spoken.restart() : visibleTracks, 0),
     controls, sleep: queue.sleep, queueReady: queue.ready, attached: queue.attached, position: queue.position, mediaSourceId: queue.mediaSourceId,

@@ -88,6 +88,28 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.equal(socket.searchParams.has(name === 'Emby' ? 'ApiKey' : 'api_key'), false);
     const [device] = await session.listPlaybackDevices!();
     assert.equal((await session.listPlaybackDevices!()).length, 1);
+    const [speaker] = await session.listPlaybackDevices!('audio');
+    assert.equal(speaker?.id, 'audio');
+    assert.ok(speaker.playing?.revision);
+    await assert.rejects(session.sendDeviceCommand!('audio', { type: 'play', itemId: movie, position: 0 }), /device/);
+    await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'play', media: 'audio', itemId: movie, position: 0 }), /device/);
+    await assert.rejects(session.sendDeviceCommand!('audio', { type: 'play', media: 'audio', itemId: movie, position: 0, subtitle: 1 }), /track/);
+    await session.sendDeviceCommand!('audio', { type: 'play', media: 'audio', itemId: version, position: 14.5,
+      queue: { itemIds: [movie, version, movie], index: 1 } });
+    assert.deepEqual(Object.fromEntries(calls.at(-1)!.url.searchParams), {
+      playCommand: 'PlayNow', itemIds: [movie, version, movie].join(','), startIndex: '1', startPositionTicks: '145000000',
+    });
+    await session.sendDeviceCommand!('audio', { type: 'enqueue', media: 'audio', itemIds: [movie], placement: 'next' }, speaker.playing.revision);
+    assert.equal(calls.at(-1)!.url.searchParams.get('playCommand'), 'PlayNext');
+    await session.sendDeviceCommand!('audio', { type: 'pause' }, speaker.playing.revision);
+    assert.ok(calls.at(-1)!.url.pathname.endsWith('/Sessions/audio/Playing/Pause'));
+    const total = calls.length;
+    assert.equal(total, 3);
+    devices.find(entry => entry.Id === 'audio')!.PlayableMediaTypes = ['Video'];
+    await assert.rejects(session.sendDeviceCommand!('audio', { type: 'play', media: 'audio', itemId: movie, position: 0 }), /device/);
+    await assert.rejects(session.sendDeviceCommand!('audio', { type: 'stop' }, speaker.playing.revision), /configuration-changed/);
+    assert.equal(calls.length, total);
+    devices = devices.filter(entry => entry.Id !== 'audio');
     assert.ok(device?.playing?.revision);
     assert.deepEqual(device.playing, { itemId: movie, title: 'Film', paused: true, position: 1, duration: 90, canSeek: true,
       revision: device.playing.revision, queueControls: true });
@@ -108,7 +130,7 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }), /device/);
     await session.setPlaybackReceiver!(false);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, false);
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, total + 4);
     await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueModes: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
       ['SetRepeatMode', name === 'Emby' ? 'SetShuffle' : 'SetShuffleQueue']);
@@ -172,7 +194,7 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await assert.rejects(session.sendDeviceCommand!('receiver', { type: 'stop' }, playing.revision), /configuration-changed/);
     devices = [speaker, speaker];
     assert.deepEqual(await session.listPlaybackDevices!(), []);
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, total + 9);
   });
 }
 

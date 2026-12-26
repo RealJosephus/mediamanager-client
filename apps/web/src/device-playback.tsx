@@ -80,18 +80,20 @@ export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<
       const order = current && deviceQueue(current);
       return <section key={device.id} aria-label={device.name}>
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
-        {movie.preparePlaylist ? <>
+        {(!movie.preparePlaylist || movie.allowIndividualPlayback) &&
+          <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />}
+        {movie.preparePlaylist && <>
           <div className="detail-start"><button className="start primary" type="button" aria-disabled={pending}
             onClick={() => void send(device, 'playlist')}><Icon name="play" /><span>{localText('library:playFromHere')}</span></button></div>
           <div className="receiver-insert"><small>{localText('library:castDefaults')}</small></div>
-        </> : <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />}
+        </>}
         {current && <>
-          {!movie.preparePlaylist && current.revision && current.queueControls && <div className="receiver-insert">
+          {(!movie.preparePlaylist || movie.allowIndividualPlayback) && current.revision && current.queueControls && <div className="receiver-insert">
             <button type="button" className="secondary" aria-disabled={pending}
               onClick={() => void send(device, 'next')}>{localText('library:castNext')}</button>
             <button type="button" className="secondary" aria-disabled={pending}
               onClick={() => void send(device, 'last')}>{localText('library:castLast')}</button>
-            {(movie.versionId || tracks.audio !== undefined || tracks.subtitle !== undefined) &&
+            {!movie.preparePlaylist && (movie.versionId || tracks.audio !== undefined || tracks.subtitle !== undefined) &&
               <small>{localText('library:castDefaults')}</small>}
           </div>}
           <p className="receiver-playing"><bdi>{current.title}</bdi><bdi dir="ltr">{formatPlaybackTime(current.position)}

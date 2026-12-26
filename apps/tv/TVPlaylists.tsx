@@ -105,8 +105,8 @@ export function TVPlaylists(props: ListProps) {
                   </Pressable>
                   {state.canPlayVideo(card) && <Action iconOnly icon="play" label={[t('library:playFromHere'), member.index + 1, text].join(' · ')}
                     disabled={disabled} focusable={target === 'Cell'} press={() => state.playVideo(member)} />}
-                  {state.canCastVideo(card) && <Action iconOnly icon="tv" label={[t('library:cast'), member.index + 1, text].join(' · ')}
-                    disabled={disabled} focusable={target === 'Cell'} press={() => state.castVideo(member)} />}
+                  {state.canCast(card) && <Action iconOnly icon="tv" label={[t('library:cast'), member.index + 1, text].join(' · ')}
+                    disabled={disabled} focusable={target === 'Cell'} press={() => state.castFrom(member)} />}
                   {member.canMove && <>
                     <Action label={t('library:moveUp')} disabled={disabled || !before} focusable={target === 'Cell'}
                       press={() => before && state.move(member, before.index)} />

@@ -47,6 +47,7 @@
     "audiobooks",
     "syncPlay",
     "devicePlayback",
+    "audioCasting",
     "userState",
     "declarativeAccount",
     "declarativeAdmin",

@@ -331,8 +331,14 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
   const queuePrefix = !acceptQueueEdits ? undefined : orderField === 'Shuffle' ? '' : 'emby/';
   const connection = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let nextRevision = 0, generation = 0;
-  /** @returns {Promise<Device[]>} */
-  async function listPlaybackDevices() {
+  /** @param {import('../plugin-sdk/src/index.ts').SourceDeviceMedia} [media] */
+  function listPlaybackDevices(media = 'video') {
+    if (media !== 'audio' && media !== 'video') throw Error('unsupported');
+    return discover(media);
+  }
+  /** Keep live revisions for both kinds when a controller switches between panels.
+   * @param {import('../plugin-sdk/src/index.ts').SourceDeviceMedia | 'all'} media @returns {Promise<Device[]>} */
+  async function discover(media) {
     const reading = ++generation;
     const rows = await controllableSessions(request, userId);
     const relative = relativeSeek && rows.some(row => matches(row.UserId, userId) && row.DeviceId !== deviceId &&
@@ -348,8 +354,10 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     for (const session of rows) {
       if (!matches(session.UserId, userId) || session.ServerId && !matches(session.ServerId, serverId) ||
           typeof session.DeviceId !== 'string' || !session.DeviceId || session.DeviceId === deviceId ||
-          !Array.isArray(session.PlayableMediaTypes) || !session.PlayableMediaTypes.includes('Video') ||
+          !Array.isArray(session.PlayableMediaTypes) ||
           typeof session.DeviceName !== 'string' || !session.DeviceName.trim() || duplicate.has(session.Id)) continue;
+      const video = session.PlayableMediaTypes.includes('Video'), audio = session.PlayableMediaTypes.includes('Audio');
+      if (!video && !audio) continue;
       const item = session.NowPlayingItem, state = session.PlayState;
       const duration = seconds(item?.RunTimeTicks);
       const controls = soundControls(session);
@@ -359,12 +367,13 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       const canSeek = state?.CanSeek === true && !!duration;
       const edits = queue.controls.queue && Array.isArray(session.SupportedCommands) && session.SupportedCommands.filter(
         name => ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'].includes(name)).sort();
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue, edits, !!relative && canSeek]);
+      const key = JSON.stringify([playbackIdentity(session), video, audio, tracks?.tracks, queue, edits, !!relative && canSeek]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) {
         next.set(key, revision);
         if (queue.controls.queue) active.set(revision, session);
       }
+      if (media === 'audio' && !audio || media === 'video' && !video) continue;
       devices.push({
         id: session.Id, name: session.DeviceName.trim().slice(0, 160),
         client: typeof session.Client === 'string' ? session.Client.slice(0, 100) : '',
@@ -390,7 +399,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     const reading = generation;
     const value = await receiverQueue(request, userId, session, queue, queuePrefix);
     if (reading !== generation) throw Error('configuration-changed');
-    const current = (await listPlaybackDevices()).find(device => device.id === id);
+    const current = (await discover('all')).find(device => device.id === id);
     if (current?.playing?.revision !== revision) throw Error('configuration-changed');
     const key = JSON.stringify(value);
     const last = reviews.get(revision);
@@ -416,11 +425,13 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
   /** @param {string} id @param {Command} command @param {string} [revision] */
   async function sendDeviceCommand(id, command, revision) {
     if (!identifier(id)) throw Error('device');
-    const target = (await listPlaybackDevices()).find(device => device.id === id);
+    const sending = command.type === 'play' || command.type === 'enqueue';
+    const target = (await (sending ? listPlaybackDevices(command.media) : discover('all'))).find(device => device.id === id);
     if (!target) throw Error('device');
     if (revision !== undefined && revision !== target.playing?.revision) throw Error('configuration-changed');
     let path = 'Sessions/' + encodeURIComponent(id) + '/Playing';
     if (command.type === 'play') {
+      if (command.media === 'audio' && (command.audio !== undefined || command.subtitle !== undefined)) throw Error('track');
       if (!identifier(command.itemId) || command.versionId !== undefined && !identifier(command.versionId)) throw Error('item');
       if (command.queue && (!itemList(command.queue.itemIds) || !Number.isSafeInteger(command.queue.index) ||
           command.queue.itemIds[command.queue.index] !== command.itemId)) throw Error('queue');

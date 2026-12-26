@@ -10,7 +10,9 @@ import { chromium } from 'playwright';
 import { createServer } from 'vite';
 import { createMusicFixture } from '../integration/music-source.mjs';
 
-for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', 'genre-mix']) test(scenario === 'genre-mix'
+for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'playlist-mix', 'mix', 'genre-mix']) test(scenario === 'playlist-casting'
+  ? 'a read-only music playlist casts the selected occurrence to an audio device across page boundaries'
+  : scenario === 'genre-mix'
   ? 'music genre search opens matching tracks and plays a mix from the selected genre'
   : scenario === 'playlist-mix'
   ? 'a read-only playlist starts its own mix after cancellation and rechecks just the displayed page'
@@ -25,7 +27,7 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', '
   const user = '1'.repeat(32), token = 'music-test-token', fixture = createMusicFixture(user, token);
   const playlist = { Id: '7'.repeat(32), Name: 'Evening concert', Type: 'Playlist', IsFolder: true, Etag: 'concert-1' };
   const genre = { Id: '8'.repeat(32), Name: 'Chamber music', Type: 'MusicGenre' };
-  const pages = [];
+  const pages = [], casts = [];
   let grants = 0;
   const film = { Id: '9'.repeat(32), Type: 'Movie', Name: 'Listening room', RunTimeTicks: 600_000_000 };
   const { intro, main, reports, reads, opened, discReads, lyricReads } = fixture;
@@ -49,6 +51,17 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', '
           const chunks = [];
           for await (const chunk of req) chunks.push(chunk);
           const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
+          if (path === '/Sessions') {
+            assert.equal(params.get('controllableByUserId'), user);
+            return json(['Audio', 'Video'].map(type => ({ Id: 'receiver-' + type, DeviceId: 'target-' + type,
+              UserId: user, Client: 'Stereo', ServerId: 'music-server', DeviceName: type + ' room', PlayableMediaTypes: [type],
+              IsActive: true, SupportsRemoteControl: true })));
+          }
+          if (path === '/Sessions/receiver-Audio/Playing') {
+            assert.equal(req.method, 'POST');
+            casts.push(Object.fromEntries(params));
+            return res.writeHead(204).end();
+          }
           if (quality && path === '/Audio/' + main + '/stream.mp3' && params.get('AudioBitrate') === '96000') {
             tailRequests.push(params.get('PlaySessionId'));
             if (tailRequests.length === 1) return json({ message: 'Encoder unavailable' }, 503);
@@ -161,6 +174,22 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', '
     await button('Your playlists').click();
     await button('Evening concert').click();
     const sheet = page.getByRole('dialog', { name: playlist.Name, exact: true });
+    if (scenario === 'playlist-casting') {
+      await sheet.locator('[data-member="39"]').getByRole('button', { name: 'Play on another device', exact: true }).click();
+      const sending = page.getByRole('dialog', { name: 'Play on another device' });
+      await sending.getByRole('heading', { name: /Audio room/ }).waitFor();
+      assert.equal(await sending.getByText('Video room').count(), 0);
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/Sessions/receiver-Audio/Playing')),
+        sending.getByRole('button', { name: 'Play from here' }).click(),
+      ]);
+      assert.deepEqual(pages, [0, 0, 40]);
+      assert.deepEqual(casts, [{ itemIds: Array.from({ length: 42 }, (_, i) => i % 5 === 4 ? intro : main).join(','),
+        mediaSourceId: intro, startIndex: '39', startPositionTicks: '0', playCommand: 'PlayNow' }]);
+      assert.deepEqual(opened, []);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (scenario === 'playlist-mix') {
       await page.setViewportSize({ width: 360, height: 640 });
       const start = sheet.getByRole('button', { name: 'Instant mix', exact: true });
@@ -404,6 +433,23 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-mix', 'mix', '
   await button('Add disc to queue').click();
   await button('Queue (2)').click();
   assert.equal(await page.getByText('Finale', { exact: true }).count(), 2);
+  await page.locator('.music-row').nth(1).getByRole('button', { name: 'Play on another device', exact: true }).click();
+  const sending = page.getByRole('dialog', { name: 'Play on another device' });
+  await sending.getByRole('heading', { name: /Audio room/ }).waitFor();
+  for (const name of ['Start playback', 'Play from here']) {
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/Sessions/receiver-Audio/Playing')),
+      sending.getByRole('button', { name, exact: true }).click(),
+    ]);
+    await page.waitForFunction(() => !!document.querySelector('.playback-devices .start[aria-disabled=false]'));
+  }
+  assert.deepEqual(casts, [
+    { itemIds: main, startPositionTicks: '0', playCommand: 'PlayNow' },
+    { itemIds: main + ',' + main, startIndex: '1', startPositionTicks: '0', playCommand: 'PlayNow' },
+  ]);
+  assert.deepEqual(opened, []);
+  await page.keyboard.press('Escape');
+  await sending.waitFor({ state: 'hidden' });
   assert.equal(await button('Remove from queue').count(), 2, await page.locator('.music-library').innerText());
   const firstCopy = await page.locator('.music-item').first().elementHandle();
   await button('Move item down').first().press('Enter');

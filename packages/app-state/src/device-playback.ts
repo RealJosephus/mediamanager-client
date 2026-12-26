@@ -8,6 +8,8 @@ export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
   'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice' | 'readDeviceQueue' | 'editDeviceQueue'>;
 type DeviceSelection = DeviceItem & {
   preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
+  /** A track can be sent independently of its album or queue. */
+  allowIndividualPlayback?: boolean;
 };
 export type DeviceMedia = DeviceSelection & Pick<LibraryMovie, 'title'>;
 type Request = DeviceTransport | number | 'next' | 'last' | 'playlist';
@@ -38,23 +40,24 @@ export async function sendPlaybackRequest(client: PlaybackController, movie: Dev
   const slotId = movie.slotId;
   if (!slotId || device.slotId !== slotId) throw Error('forbidden');
   const target = { slotId, id: device.id };
+  const item = { id: movie.id, slotId, ...movie.media && { media: movie.media } };
   if (command === 'playlist') {
     const playlist = await movie.preparePlaylist?.(active);
     if (!active()) return;
     if (!playlist) throw Error('configuration-changed');
-    await client.playOnDevice(target, { id: movie.id, versionId: movie.versionId, slotId }, 0, tracks, playlist);
+    await client.playOnDevice(target, { ...item, versionId: movie.versionId }, 0, tracks, playlist);
     return;
   }
-  if (movie.preparePlaylist && typeof command !== 'object') throw Error('configuration-changed');
+  if (movie.preparePlaylist && !movie.allowIndividualPlayback && typeof command !== 'object') throw Error('configuration-changed');
   if (typeof command === 'number') {
-    await client.playOnDevice(target, { id: movie.id, versionId: movie.versionId, slotId }, command, tracks);
+    await client.playOnDevice(target, { ...item, versionId: movie.versionId }, command, tracks);
     return;
   }
   const current = device.playing;
   if (!current) throw Error('configuration-changed');
   if (typeof command === 'string') {
     if (!current.revision || !current.queueControls) throw Error('configuration-changed');
-    await client.enqueueOnDevice({ ...target, revision: current.revision }, { id: movie.id, slotId }, command);
+    await client.enqueueOnDevice({ ...target, revision: current.revision }, item, command);
     return;
   }
   await client.controlDevice({ ...target, revision: current.revision }, command);
@@ -64,7 +67,7 @@ export async function sendPlaybackRequest(client: PlaybackController, movie: Dev
  * and its receipt never substitutes for the receiver's reported state. */
 export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedia, tracks: Preselection,
   visible: boolean, beforeUpdate?: () => void) {
-  const t = useMessages(), slot = movie.slotId;
+  const t = useMessages(), slot = movie.slotId, media = movie.media;
   const [devices, update] = useState<PlaybackDevice[]>();
   const [expanded, expand] = useState<string>();
   const [queue, setQueue] = useState<ReviewedDeviceQueue>();
@@ -117,7 +120,7 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
       clearTimeout(timer);
       reading = request;
       try {
-        const values = await client.playbackDevices(slotId);
+        const values = await client.playbackDevices(slotId, media);
         if (!active || generation.current !== request) return;
         const device = values.find(row => row.id === selected.current && row.canReviewQueue);
         let review: ReviewedDeviceQueue | undefined;
@@ -150,7 +153,7 @@ export function usePlaybackDevices(client: PlaybackController, movie: DeviceMedi
     readNow.current = read;
     void read(false);
     return () => { active = false; readNow.current = null; clearTimeout(timer); };
-  }, [client, slot, visible]);
+  }, [client, slot, media, visible]);
 
   const pending = busy || refreshing || failed || !visible;
   function toggleQueue(device: PlaybackDevice) {

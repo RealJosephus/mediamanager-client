@@ -53,6 +53,7 @@ export type SourceDomainCapability =
   | 'audiobooks'
   | 'syncPlay'
   | 'devicePlayback'
+  | 'audioCasting'
   | 'profileLock'
   | 'userState'
   | 'crossSourceSyncHub'
@@ -1017,14 +1018,17 @@ export type SourceQueueModeCommand =
   | { type: 'repeat'; mode: 'none' | 'one' | 'all' }
   | { type: 'shuffle'; enabled: boolean };
 
+/** The source must confirm support for the requested media again before sending. */
+export type SourceDeviceMedia = 'video' | 'audio';
+
 export type SourceDeviceCommand =
   | SourceQueueModeCommand
   | SourceSoundCommand
   | SourceTrackCommand
-  | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number;
+  | { type: 'play'; itemId: string; versionId?: string; position: number; audio?: number; subtitle?: number; media?: SourceDeviceMedia;
       /** Ordered source items. The selected ID equals itemIds[index]. Track and resume choices apply to that occurrence only. */
       queue?: { readonly itemIds: readonly string[]; readonly index: number } }
-  | { type: 'enqueue'; placement: 'next' | 'last'; itemIds: readonly string[] }
+  | { type: 'enqueue'; placement: 'next' | 'last'; itemIds: readonly string[]; media?: SourceDeviceMedia }
   | { type: 'next' }
   | { type: 'previous' }
   | { type: 'rewind' }
@@ -1074,7 +1078,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly deliveryModes?: readonly StreamDeliveryMode[];
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
-  listPlaybackDevices?(): Promise<readonly SourcePlaybackDevice[]>;
+  /** Omission selects video. Only sources with audioCasting receive audio requests. */
+  listPlaybackDevices?(media?: SourceDeviceMedia): Promise<readonly SourcePlaybackDevice[]>;
   /** Fetch only when the viewer opens a queue. Recheck the device revision. */
   readDeviceQueue?(device: string, revision: string): Promise<SourceDeviceQueue>;
   /** Re-read the ordered entries before accepting any edit of a reviewed queue. */
@@ -1954,7 +1959,7 @@ const VALID_SOURCE_CAPS = new Set<string>([
   'manageRecordings',
   'catalog', 'metadata', 'search', 'onlineVideo', 'playback', 'vfs', 'urlResolver', 'streamExtractor',
   'qualitySelection', 'transferTest', 'externalMatroskaProxy', 'deviceSignIn', 'connectionFlow', 'approveDeviceSignIn', 'liveTvDvr', 'reader', 'photos', 'music', 'instantMix', 'musicGenres', 'audiobooks',
-  'syncPlay', 'devicePlayback', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin', 'declarativeAccount',
+  'syncPlay', 'devicePlayback', 'audioCasting', 'profileLock', 'userState', 'crossSourceSyncHub', 'declarativeAdmin', 'declarativeItemAdmin', 'declarativeAccount',
 ]);
 const VALID_UI_KINDS = new Set<string>([
   'text', 'secret', 'number', 'switch', 'select', 'multiselect', 'key-value-table', 'record-list',

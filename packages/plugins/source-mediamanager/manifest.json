@@ -45,6 +45,7 @@
     "audiobooks",
     "syncPlay",
     "devicePlayback",
+    "audioCasting",
     "userState",
     "crossSourceSyncHub",
     "declarativeAccount",

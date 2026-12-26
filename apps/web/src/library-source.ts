@@ -187,7 +187,7 @@ export function openLibrarySource(host?: LibraryHost) {
       closeFiles: (...args) => call('closeFiles', ...args),
     } satisfies Pick<Hub, 'browseFiles' | 'openFileVideo' | 'closeFiles'>,
     devices: {
-      playbackDevices: slot => call('playbackDevices', slot),
+      playbackDevices: (...args) => call('playbackDevices', ...args),
       readDeviceQueue: (...args) => call('readDeviceQueue', ...args),
       editDeviceQueue: (...args) => call('editDeviceQueue', ...args),
       playOnDevice: (...args) => call('playOnDevice', ...args),

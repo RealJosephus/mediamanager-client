@@ -3,7 +3,8 @@ import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicCasting, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import type { PlaybackController } from '@mediamanager/app-state/device-playback';
 import { musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -15,6 +16,8 @@ import { Icon } from './icon';
 import { MediaImage } from './media-image';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { LibraryMusicPlayer } from './library-music-player';
+import { DevicePanel } from './device-playback';
+import { Modal } from './modal';
 import { trackDuration } from './music-seek';
 import { focusAndReveal } from './gamepad-navigation';
 import { ListItemTools, useListReorder } from './list-reorder';
@@ -129,7 +132,7 @@ export default function LibraryMusic({ source, lists, target, consumed, slots, c
       </div>
       {!library.queueReady && !library.storageError && <p role="status">{t('library:loading')}</p>}
       {library.queueReady && !listening.readingLyrics && <MusicCatalog library={library} lists={lists} field={field} heading={heading} queueTab={queueTab}
-        pane={pane} editMetadata={editMetadata} />}
+        pane={pane} editMetadata={editMetadata} slots={slots} devices={source.devices} />}
       {!library.queueReady && library.storageError && <RetryNotice message={t(library.storageError)} emptyIcon="list-tree"
         pending={library.retryingStorage} retry={library.retryStorage} />}
     </section>}
@@ -159,7 +162,8 @@ function QueueSaveError({ message, pending, retry, heading }: {
   return <RetryNotice ref={action} message={message} pending={pending} retry={retry} className="music-save-error" />;
 }
 
-function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMetadata }: {
+function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMetadata, slots, devices }: {
+  slots: readonly ConnectionSlot[]; devices: PlaybackController;
   editMetadata: EditMetadata;
   lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>; field: RefObject<HTMLInputElement | null>;
   heading: RefObject<HTMLHeadingElement | null>; queueTab: RefObject<HTMLButtonElement | null>;
@@ -167,6 +171,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
 }) {
   const t = useMessages(), { route } = library;
   const mix = useMusicMix(library);
+  const cast = useMusicCasting(library, slots);
   const list = useRef<HTMLOListElement>(null);
   const { action, request } = usePageAction(list, library.loading, '.music-item', route.album ? heading : field, route);
   const reorder = useListReorder(false);
@@ -208,6 +213,8 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
       const edit = queueId === undefined && editMetadata(origin, item.metadataPage, item.title, item.metadataPageLabel);
       const actions: MenuAction[] = [];
       if (queue) actions.push(queue);
+      const send = cast.action(item);
+      if (send) actions.push({ icon: 'tv', label: t('library:cast'), run: send });
       const notice = mix.message(item);
       if (mix.available(item)) actions.push({ icon: 'music', label: t('library:instantMix'),
         run: () => void mix.start(item, pane.current?.scrollTop) });
@@ -243,7 +250,7 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
             {duration && !position && <bdi className="music-time" dir="ltr">{duration}</bdi>}
             {item.kind !== 'track' && <Icon name="chevron-right" size={16} />}
           </button>
-          {queueId !== undefined ? <ListItemTools title={index + 1 + ' · ' + item.title} add={playlist}
+          {queueId !== undefined ? <ListItemTools title={index + 1 + ' · ' + item.title} add={playlist} cast={send}
             move={reorder.moves(index, library.count, move)} remove={{ label: t('library:removeTrack'), run: () => {
               reorder.rememberFocus(index, () => queueTab.current);
               library.remove(queueId);
@@ -259,6 +266,10 @@ function MusicCatalog({ library, lists, field, heading, queueTab, pane, editMeta
         </div>}
       </li>;
     })}</ol>
+    {cast.target && <Modal title={t('library:cast')} navigation={{ icon: 'back' }} dismissOnBackdrop
+      onCancel={cast.close} className="playback-devices">
+      <DevicePanel controller={devices} movie={cast.target.selection} server={cast.target.server} tracks={{}} resume={cast.target.resume} />
+    </Modal>}
     <PageFooter ref={action} more={library.canLoadMore} loading={library.loading} emptyIcon={library.emptyState.icon}
       error={library.failed ? t(library.canLoadMore ? 'library:moreFailed' : 'library:requestError') : undefined}
       retry={() => request(library.retry)} load={() => request(library.loadMore)} />

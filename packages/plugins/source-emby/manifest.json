@@ -48,6 +48,7 @@
     "musicGenres",
     "audiobooks",
     "devicePlayback",
+    "audioCasting",
     "profileLock",
     "userState"
   ],

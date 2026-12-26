@@ -61,7 +61,7 @@ export function LibraryPlaylists(props: ListProps) {
     if (!play && !member.canMove && !member.canRemove) return null;
     const before = list?.entries[position - 1], after = list?.entries[position + 1];
     return <ListItemTools title={label} disabled={disabled} play={play}
-      cast={state.canCastVideo(member.card) ? () => state.castVideo(member) : undefined} move={member.canMove ? {
+      cast={state.canCast(member.card) ? () => state.castFrom(member) : undefined} move={member.canMove ? {
       up: before && (() => state.move(member, before.index)), down: after && (() => state.move(member, after.index)),
     } : undefined} remove={member.canRemove ? { label: state.removeLabel, run: () => state.confirm(member) } : undefined}>
       {member.canMove && reorder.handle(member.index, to => state.move(member, to), t('catalog:moveItem'))}

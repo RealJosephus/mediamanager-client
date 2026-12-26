@@ -3,7 +3,8 @@ import type { EditMetadata } from '@mediamanager/app-state/admin';
 import { colors } from '@mediamanager/design-tokens';
 import type { useListNavigation } from '@mediamanager/app-state/playlists';
 import type { CatalogCard } from '@mediamanager/app-state/home';
-import { musicShelfLabel, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import { musicShelfLabel, useMusicCasting, useMusicLibrary, useMusicMix, useMusicTarget, type MusicLibraryApi } from '@mediamanager/app-state/music';
+import type { PlaybackController } from '@mediamanager/app-state/device-playback';
 import { musicGainDb, musicProfiles, useMusicListening } from '@mediamanager/app-state/music-playback';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { formatPlaybackTime } from '@mediamanager/i18n';
@@ -11,8 +12,11 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useMemo, useRef, type Ref } from 'react';
 import { Text } from './LocalizedText';
-import { AppState, BackHandler, Image, Pressable, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action, BrowseSearch, CatalogTabs, LibraryHeading, PageFooter, Reorder, RetryNotice } from './Action';
+import { AppState, BackHandler, Image, Pressable, ScrollView, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { Action, BrowseSearch, CatalogTabs, LibraryHeading, NavigationAction, PageFooter, Reorder, RetryNotice } from './Action';
+import { Modal } from './LocalizedModal';
+import { TVPlaybackDevices } from './TVPlaybackDevices';
+import { styles } from './TVCard';
 import { Icon } from './Icon';
 import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
@@ -21,7 +25,7 @@ type Insets = { paddingHorizontal: number; paddingVertical: number };
 export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot, insets, expanded, expand, occupied, compactTitle, editMetadata, editing }: {
   editMetadata: EditMetadata; editing: boolean;
   lists: ReturnType<typeof useListNavigation>; target?: CatalogCard; consumed(): void;
-  hub: MusicLibraryApi; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
+  hub: MusicLibraryApi & PlaybackController; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
   compactTitle: Ref<PressableInstance>;
   expanded: boolean; expand(value: boolean): void; occupied: boolean;
 }) {
@@ -94,15 +98,17 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
         {!current.track.isAudiobook && !readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}
       </View>
     </View>}
-    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} lists={lists} editMetadata={editMetadata} />}
+    {expanded && library.queueReady && !readingLyrics && <MusicCatalog library={library} slots={slots} lists={lists} editMetadata={editMetadata} devices={hub} />}
     </View>
   </TVFocusGuideView>;
 }
 
-function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>;
+function MusicCatalog({ library, slots, lists, editMetadata, devices }: { lists: ReturnType<typeof useListNavigation>; library: ReturnType<typeof useMusicLibrary>;
+  devices: PlaybackController;
   slots: readonly ConnectionSlot[]; editMetadata: EditMetadata }) {
   const t = useMessages(), { route } = library;
   const mix = useMusicMix(library);
+  const cast = useMusicCasting(library, slots);
   return <>
     {slots.length > 1 && <View className="flex-row flex-wrap gap-2">{accountChoices(slots).map(({ value, label }) => <Action key={value}
       label={label} checked={library.slot.slotId === value}
@@ -133,6 +139,7 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
         const disc = library.discHeading(index);
         const queueId = item.kind === 'track' ? item.queueId : undefined;
         const origin = item.kind === 'track' && item.queueSlot || library.slot.slotId;
+        const send = target === 'Cell' && cast.action(item);
         const notice = mix.message(item);
         const edit = target === 'Cell' && queueId === undefined && editMetadata(origin, item.metadataPage, item.title, item.metadataPageLabel);
         const selected = library.isCurrent(item);
@@ -161,6 +168,7 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
             {target === 'Cell' && queueId !== undefined && library.count > 1 &&
               <Reorder compact index={index} count={library.count} move={to => library.move(queueId, to)} />}
             {edit && <Action label={item.metadataPageLabel || t('catalog:editMetadata')} press={edit} />}
+            {send && <Action iconOnly icon="tv" label={t('library:cast') + ' · ' + item.title} press={send} />}
             {target === 'Cell' && mix.available(item) && <Action label={t('library:instantMix')} press={() => void mix.start(item)} />}
             {target === 'Cell' && (item.kind === 'album' || item.kind === 'track') && lists.available(origin) &&
               <Action label={t('catalog:addToPlaylist')} press={() => lists.add(origin, [item.id], item.title)} />}
@@ -174,5 +182,19 @@ function MusicCatalog({ library, slots, lists, editMetadata }: { lists: ReturnTy
           </View>}
         </View>;
       }} />
+    {cast.target && <Modal onRequestClose={cast.close} transparent>
+      <View className="flex-1 items-center justify-center bg-black/70">
+        <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
+          style={[styles.modal, { width: '90%', height: '90%' }]}>
+          <View className="flex-row gap-4 items-center">
+            <NavigationAction preferred press={cast.close} />
+            <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t('library:cast')}</Text>
+          </View>
+          <ScrollView contentContainerStyle={{ gap: 16 }}>
+            <TVPlaybackDevices hub={devices} movie={cast.target.selection} tracks={{}} resume={cast.target.resume} server={cast.target.server} />
+          </ScrollView>
+        </TVFocusGuideView>
+      </View>
+    </Modal>}
   </>;
 }

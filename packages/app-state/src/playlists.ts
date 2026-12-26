@@ -149,7 +149,7 @@ export function playlistSequence(list: SourceMediaList, chosen: SourceListMember
   return reviewPlaylist(list, chosen, read, current, media);
 }
 
-function videoOrder(slotId: string, sequence: { cards: SourceMediaCard[]; start: number }): VideoPlaylist {
+function playbackOrder(slotId: string, sequence: { cards: SourceMediaCard[]; start: number }): VideoPlaylist {
   return { slotId, index: sequence.start, entries: sequence.cards.map(({ id, versionId }) => ({ id, versionId })) };
 }
 
@@ -351,24 +351,30 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   function canPlayVideo(card: SourceMediaCard) {
     return videoPlayback && list?.kind === 'playlist' && account.slot.playable && videoMember(card);
   }
-  function canCastVideo(card: SourceMediaCard) {
-    return canPlayVideo(card) && !account.slot.isApiKeyAdmin && account.slot.capabilities.includes('devicePlayback');
+  function canCast(card: SourceMediaCard) {
+    const source = account.slot;
+    if (source.isApiKeyAdmin || !source.playable || !source.capabilities.includes('devicePlayback')) return false;
+    if (canPlayVideo(card)) return true;
+    return list?.kind === 'playlist' && source.capabilities.includes('audioCasting') && card.playable && !card.missing &&
+      (card.kind === 'track' || card.kind === 'audiobook');
   }
-  function castVideo(member: SourceListMember) {
-    if (disabled || !canCastVideo(member.card) || !list?.entries.includes(member)) return;
+  function castFrom(member: SourceListMember) {
+    if (disabled || !canCast(member.card) || !list?.entries.includes(member)) return;
     navigation.select(member.index);
     cast(member);
   }
-  const casting: DeviceMedia | undefined = castMember && list && canCastVideo(castMember.card) &&
+  const casting: DeviceMedia | undefined = castMember && list && canCast(castMember.card) &&
     list.entries.includes(castMember) ? {
       slotId: slot, id: castMember.card.id, versionId: castMember.card.versionId,
+      media: videoMember(castMember.card) ? 'video' : 'audio',
       title: [list.title, castMember.index + 1, mediaHeading(castMember.card).text].join(' · '),
       async preparePlaylist(active) {
         const serial = generation.current;
         const current = () => active() && serial === generation.current;
         const sequence = await playlistSequence(list, castMember,
-          offset => client.mediaList(slot, revision, list.id, offset, { playback: true }), current, 'video');
-        if (sequence && current()) return videoOrder(slot, sequence);
+          offset => client.mediaList(slot, revision, list.id, offset, { playback: true }), current,
+          videoMember(castMember.card) ? 'video' : 'audio');
+        if (sequence && current()) return playbackOrder(slot, sequence);
       },
     } : undefined;
   function playVideo(member: SourceListMember) {
@@ -422,7 +428,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
       if (!sequence || serial !== generation.current) return;
       const card = sequence.cards[sequence.start]!;
       if (media === 'audio') open({ slot: account.slot, card, musicSequence: { tracks: sequence.cards.map(musicQueueTrack), start: sequence.start } });
-      else open({ slot: account.slot, card, videoSequence: videoOrder(slot, sequence) });
+      else open({ slot: account.slot, card, videoSequence: playbackOrder(slot, sequence) });
     } catch (reason) {
       if (serial !== generation.current) return;
       const error = reason instanceof Error ? reason.message : '';
@@ -490,7 +496,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry, canPlayVideo, playVideo,
-    canCastVideo, castVideo, casting,
+    canCast, castFrom, casting,
     activate, move, remove, more: () => { if (!disabled && next != null) void load(next, id ? next : directory?.entries.length); },
   } as const;
 }

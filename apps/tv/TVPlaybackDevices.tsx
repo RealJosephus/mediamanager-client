@@ -46,13 +46,14 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
           {[device.name, device.client].filter(Boolean).join(' · ')}
         </Text>
         <View className="flex-row items-center flex-wrap gap-3">
-          {movie.preparePlaylist ? <Action primary icon="play" label={t('library:playFromHere')}
-            pending={pending} press={() => void send(device, 'playlist')} /> : <>
+          {(!movie.preparePlaylist || movie.allowIndividualPlayback) && <>
             <Action primary icon="play" label={resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t('common:play')}
               pending={pending} press={() => void send(device, resume)} />
             {resume > 0 && <Action icon="restart" label={t('library:startOver')} pending={pending} press={() => void send(device, 0)} />}
           </>}
-          {!movie.preparePlaylist && queue && <>
+          {movie.preparePlaylist && <Action primary={!movie.allowIndividualPlayback} icon="play" label={t('library:playFromHere')}
+            pending={pending} press={() => void send(device, 'playlist')} />}
+          {(!movie.preparePlaylist || movie.allowIndividualPlayback) && queue && <>
             <Action label={t('library:castNext')} pending={pending} press={() => void send(device, 'next')} />
             <Action label={t('library:castLast')} pending={pending} press={() => void send(device, 'last')} />
           </>}
