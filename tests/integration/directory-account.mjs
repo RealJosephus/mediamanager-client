@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { randomUUID, scryptSync } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { beginConnectionFlow, connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { openConnectionForm } from './first-run.mjs';
 
 export async function verifyDirectoryAccount({ root, runtime, session, address, provision }) {
   const id = 'test-directory', directory = join(root, id);
@@ -33,22 +34,31 @@ export async function verifyDirectoryAccount({ root, runtime, session, address, 
           return true;
         }
       });
+      await context.register('passwordReset', {
+        key: 'main', name: 'Directory assistance',
+        start(account, { signal }) {
+          signal.throwIfAborted();
+          return { Action: assigned(account) ? 'PinCode' : 'ContactAdmin' };
+        }
+      });
     }`);
   const key = 'policy.AuthenticationProviderId';
+  const reset = 'policy.PasswordResetProviderId';
   const load = async () => {
     const form = await session.loadAdminState('user:' + account.Id);
     assert.ok(validateUiSchema(form.schema).valid);
     const text = JSON.stringify(form);
-    for (const secret of [local, external, replacement, 'MediaManager.Authentication.', 'DefaultAuthenticationProvider']) {
+    for (const secret of [local, external, replacement, 'MediaManager.Authentication.', 'DefaultAuthenticationProvider',
+      'MediaManager.PasswordReset.', 'DefaultPasswordResetProvider']) {
       assert.equal(text.includes(secret), false);
     }
     return form;
   };
-  const choices = form => form.schema.sections.flatMap(section => section.fields).find(field => field.id === key).options;
-  const choose = (form, label) => {
-    const option = choices(form).find(row => row.label === label);
+  const choices = (form, field = key) => form.schema.sections.flatMap(section => section.fields).find(item => item.id === field).options;
+  const choose = (form, label, field = key) => {
+    const option = choices(form, field).find(row => row.label === label);
     assert.ok(option, label);
-    return session.saveAdminState({ [key]: option.value }, form.baselineSnapshot);
+    return session.saveAdminState({ [field]: option.value }, form.baselineSnapshot);
   };
   function signIn(password) {
     return connectSource({ address, username, password }, { locale: 'en-US', appVersion: '1', deviceId: randomUUID(),
@@ -75,11 +85,33 @@ export async function verifyDirectoryAccount({ root, runtime, session, address, 
     } finally { await listener.signOut(); }
     await assert.rejects(signIn(external), /unauthorized/);
     await (await signIn(replacement)).signOut();
+    const recovery = await choose(await load(), 'Directory assistance', reset);
+    assert.equal(choices(recovery, reset).find(row => row.value === recovery.values[reset]).label, 'Directory assistance');
+    const flow = await openConnectionForm(beginConnectionFlow, address);
+    try {
+      const prompt = await flow.submit({ username });
+      const program = join(root, 'program');
+      const files = (await readdir(program)).filter(file => /^passwordreset[a-f0-9]{32}\.json$/iu.test(file));
+      const issued = files.filter(file => prompt.description.includes(join(program, file)));
+      assert.equal(issued.length, 1);
+      const file = join(program, issued[0]);
+      const { Pin, UserName } = JSON.parse(await readFile(file, 'utf8'));
+      assert.equal(UserName, username);
+      assert.ok(!JSON.stringify(prompt).includes(Pin));
+      assert.equal(flow.inputs().pin, '');
+      const done = await flow.submit({ pin: Pin });
+      assert.equal(done.title, 'Password reset');
+      assert.ok(!JSON.stringify(done).includes(Pin));
+      await assert.rejects(stat(file), { code: 'ENOENT' });
+      await assert.rejects(signIn(replacement), /unauthorized/);
+      await (await signIn(Pin)).signOut();
+    } finally { await flow.dispose(); }
     await runtime.plugins.setEnabled(id, false);
     const missing = await load();
     assert.equal(choices(missing).find(row => row.value === missing.values[key]).label, 'Current provider is unavailable');
     await assert.rejects(signIn(local), /unauthorized/);
-    await choose(missing, 'Default provider');
+    const restored = await choose(missing, 'Default provider');
+    await choose(restored, 'Default provider', reset);
     await (await signIn(local)).signOut();
   } finally {
     await runtime.plugins.uninstall(id);

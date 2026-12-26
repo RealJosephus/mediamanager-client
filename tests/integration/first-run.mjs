@@ -6,7 +6,7 @@ import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, validateUiSchema,
 } from '../../packages/plugin-sdk/src/index.ts';
 
-async function open(begin, address) {
+export async function openConnectionForm(begin, address) {
   assert.equal(new URL(address).hostname, '127.0.0.1');
   const storage = createScopedStorage(createMemoryBackend(), 'setup-test', randomUUID());
   const flow = await begin({ address, appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(), storage });
@@ -27,7 +27,7 @@ async function open(begin, address) {
 }
 
 export async function provisionFirstAccount({ begin, kind, address, username, password }) {
-  const flow = await open(begin, address);
+  const flow = await openConnectionForm(begin, address);
   try {
     if (flow.page.title === 'Server access') await flow.submit({ action: 'setup' });
     assert.equal(flow.page.title, 'Set up server');
@@ -66,7 +66,7 @@ export async function verifyFirstRun(t, freshInstance, begin) {
   });
   assert.equal((await state.request('/Startup/Configuration')).status, 401);
   assert.equal(state.runtime.networkConfiguration.EnableRemoteAccess, true);
-  const flow = await open(begin, address);
+  const flow = await openConnectionForm(begin, address);
   try {
     assert.equal(flow.page.title, 'Account recovery');
     const pinPage = await flow.submit({ username: name });
