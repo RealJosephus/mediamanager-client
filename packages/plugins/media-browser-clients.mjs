@@ -1,6 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
-import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPath, soundControls, soundPayload,
+import { canNavigate, controllableSessions, modePayload, playbackIdentity, playstatePath, queueState, seconds, seekPath, soundControls, soundPayload,
   trackControls, trackPayload } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
@@ -29,24 +29,13 @@ function state(page, title, sections, values, targets) {
 /** @param {Session} row */
 function sessionIdentity(row) { return { ...playbackIdentity(row), paused: row.PlayState?.IsPaused === true }; }
 
-/** @param {Session} row */
-function sessionControls(row) {
-  const state = row.PlayState;
-  const duration = state?.CanSeek === true && row.NowPlayingItem?.Id ? seconds(row.NowPlayingItem.RunTimeTicks) : undefined;
-  return {
-    duration: duration && duration > 0 ? duration : undefined,
-    ...soundControls(row),
-    selection: row.NowPlayingItem?.Id ? trackControls(row) : undefined,
-    notify: Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes('DisplayMessage'),
-  };
-}
-
 /**
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: 'inline' | 'options', deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
+ * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, shuffleQueue?: boolean,
+ *   deviceNames?: 'inline' | 'options', deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
  */
-export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = 'inline', deviceReview, access }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, shuffleQueue = true, deviceNames = 'inline', deviceReview, access }) {
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, string>} */
@@ -152,6 +141,19 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       rows.map(row => ambiguous(row) ? null : deviceIdentity(row))), ...(pages.length && { pages }), actionDraftKeys };
   }
 
+  /** @param {Session} row */
+  function sessionControls(row) {
+    const state = row.PlayState;
+    const duration = state?.CanSeek === true && row.NowPlayingItem?.Id ? seconds(row.NowPlayingItem.RunTimeTicks) : undefined;
+    return {
+      duration: duration && duration > 0 ? duration : undefined,
+      ...soundControls(row),
+      selection: row.NowPlayingItem?.Id ? trackControls(row) : undefined,
+      order: state && row.NowPlayingItem?.Id ? queueState(row, shuffleQueue) : undefined,
+      notify: Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes('DisplayMessage'),
+    };
+  }
+
   /** @returns {Promise<{ rows: Session[], permitted: Set<string> }>} */
   async function sessions() {
     const rows = await (await request('Sessions', { cache: 'no-store' })).json();
@@ -192,6 +194,8 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       const title = line([row.DeviceName, row.UserName]) || line([row.Client]) || tr('Session') + ' ' + tr.number(i + 1);
       const current = seconds(row.PlayState?.PositionTicks);
       const controls = sessionControls(row);
+      const order = controls.order?.controls;
+      const queue = order?.queue;
       const position = current === undefined ? '' : tr.number(Math.floor(current)) +
         (controls.duration ? ' / ' + tr.number(Math.floor(controls.duration)) : '') + ' s';
       const id = 'session:' + i;
@@ -199,7 +203,9 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       const stream = method === 'DirectPlay' ? tr('Direct play') : method === 'DirectStream' ? tr('Direct stream')
         : method === 'Transcode' ? tr('Transcoding') : method;
       values[id] = [line([row.Client, row.ApplicationVersion, tr.timestamp(row.LastActivityDate)]),
-        line([row.NowPlayingItem?.Name, stream, position])].filter(Boolean).join('\n') || tr('Unknown');
+        line([row.NowPlayingItem?.Name, stream, position]),
+        queue && tr('Queue item {current} of {total}', { current: tr.number(queue.index + 1), total: tr.number(queue.length) }),
+      ].filter(Boolean).join('\n') || tr('Unknown');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: !target.item ? tr('Session') : target.paused ? tr('Paused') : tr('Playing') }];
       if (target.item && permitted.has(row.Id)) {
@@ -207,6 +213,13 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         fields.push(action((target.paused ? 'resume:' : 'pause:') + i, tr(verb),
           tr(target.paused ? 'Resume playback on {name}?' : 'Pause playback on {name}?', { name: title })),
           action('stop:' + i, tr('Stop'), tr('Stop playback on {name}?', { name: title })));
+        if (order && canNavigate(order, 'previous')) fields.push(action('previous:' + i, tr('Previous item'),
+          tr('Play the previous item on {name}?', { name: title })));
+        if (order && canNavigate(order, 'next')) fields.push(action('next:' + i, tr('Next item'),
+          tr('Play the next item on {name}?', { name: title })));
+        if (order?.shuffled !== undefined) fields.push(action('shuffle:' + i,
+          tr(order.shuffled ? 'Restore queue order' : 'Shuffle queue'),
+          tr(order.shuffled ? 'Restore the original queue order on {name}?' : 'Shuffle the queue on {name}?', { name: title })));
       }
       const sessionKey = JSON.stringify([row.Id, row.UserId, row.DeviceId]);
       const sectionId = (!visible.has(sessionKey) ? sessionKeys.get(sessionKey) : undefined) ?? 'client:' + ++serial;
@@ -218,6 +231,20 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       const key = JSON.stringify([playbackIdentity(row), controls.selection?.tracks]);
       const identity = identities.get(key) ?? 'client-' + ++serial;
       next.set(key, identity);
+      if (order?.repeat) {
+        const field = 'repeatMode:' + i;
+        const orderKey = JSON.stringify(['order', playbackIdentity(row), controls.order]);
+        const draft = identities.get(orderKey) ?? 'client-' + ++serial;
+        next.set(orderKey, draft);
+        actionDraftKeys[field] = draft + ':repeat';
+        values[field] = order.repeat;
+        sections.push({ id: 'repeat:' + i, title: tr('Repeat mode') + ' · ' + title, fields: [
+          { id: field, kind: 'select', label: tr('Repeat mode'), required: true, options: [
+            { value: 'none', label: tr('Repeat off') }, { value: 'all', label: tr('Repeat all') }, { value: 'one', label: tr('Repeat one') },
+          ] },
+          action('setRepeat:' + i, tr('Set repeat mode'), tr('Change the repeat mode on {name}?', { name: title })),
+        ] });
+      }
       if (controls.duration !== undefined) {
         const max = controls.duration;
         const field = 'position:' + i;
@@ -320,6 +347,27 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     if (matches.length !== 1 || !row || JSON.stringify(sessionIdentity(row)) !== JSON.stringify(reviewed)) throw Error('configuration-changed');
     if (!permitted.has(row.Id)) throw Error('forbidden');
     const controls = sessionControls(row);
+    if (command === 'previous' || command === 'next' || command === 'setRepeat' || command === 'shuffle') {
+      if (!reviewed.item || !before.order?.controls.queueControls) throw Error('forbidden');
+      if (!controls.order || JSON.stringify(before.order) !== JSON.stringify(controls.order)) throw Error('configuration-changed');
+      const order = controls.order.controls;
+      const field = 'repeatMode:' + index;
+      if (Object.keys(inputs).some(key => command !== 'setRepeat' || key !== field)) throw Error('forbidden');
+      if (command === 'previous' || command === 'next') {
+        if (!canNavigate(order, command)) throw Error('forbidden');
+        await request(playstatePath(row.Id, command), { method: 'POST' });
+      } else {
+        let payload;
+        if (command === 'shuffle') payload = modePayload(order, { type: 'shuffle', enabled: !order.shuffled });
+        else {
+          const mode = inputs[field];
+          if (mode !== 'none' && mode !== 'one' && mode !== 'all') throw Error('invalid-setting');
+          payload = modePayload(order, { type: 'repeat', mode });
+        }
+        await request('Sessions/' + encodeURIComponent(row.Id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      }
+      return { outcome: 'completed', message: tr('Playback command sent.') };
+    }
     if (command === 'notify' && before.notify && controls.notify) {
       const message = inputs['message:' + index];
       const title = inputs['messageTitle:' + index] ?? '';

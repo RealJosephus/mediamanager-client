@@ -1496,6 +1496,88 @@ test('session seek and audio commands bind to the reviewed transport, state and 
   ]);
 });
 
+test('session queues bind navigation, order and repeat to the approved occurrence and current grants', async () => {
+  const queue = ['private-a', 'private-b', 'private-c'].map(PlaylistItemId => ({ Id: 'movie', PlaylistItemId }));
+  const receiver = { DeviceId: 'desk', Id: 'receiver', UserId: id, DeviceName: 'Office', SupportsRemoteControl: true,
+    SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue'], NowPlayingItem: { Id: 'movie' },
+    NowPlayingQueue: queue, PlaylistItemId: 'private-b', PlayState: { RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' } };
+  let grant = receiver;
+  const writes: unknown[] = [];
+  const create = (shuffleQueue: boolean) => adminOperations(async (path, init) => {
+    if (path === 'Sessions') return Response.json([receiver]);
+    if (path === 'Sessions?controllableByUserId=' + id) return Response.json([grant]);
+    assert.equal(init?.method, 'POST');
+    writes.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
+    return new Response(null, { status: 204 });
+  }, address, { currentUser: id, deviceId: 'this', shuffleQueue });
+  const session = create(true);
+  let view = await session.loadAdminState('sessions');
+  const act = (key: string, values = {}) => session.performAdminAction(key + ':0', values, view.baselineSnapshot);
+  const field = (name: string) => view.schema.sections.flatMap(section => section.fields).find(entry => entry.id === name + ':0');
+  const repeat = (mode: unknown) => act('setRepeat', { 'repeatMode:0': mode });
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(checkedActionDraftKeys(view, true), view.actionDraftKeys);
+  assert.doesNotMatch(JSON.stringify(view), /private-|receiver/);
+  assert.equal(view.values['session:0'], 'Queue item 2 of 3');
+  assert.equal(view.values['repeatMode:0'], 'none');
+  assert.deepEqual(field('repeatMode')?.options?.map(option => option.value), ['none', 'all', 'one']);
+  assert.equal(field('shuffle')?.label, 'Shuffle queue');
+  assert.ok(field('previous') && field('next'));
+  for (const invalid of ['RepeatAll', 'ONE', '', undefined, false, 1, 'constructor']) await assert.rejects(repeat(invalid), /invalid-setting/);
+  await assert.rejects(act('shuffle', { 'repeatMode:0': 'one' }), /forbidden/);
+  await act('previous');
+  await act('next');
+  await repeat('all');
+  await repeat('one');
+  await act('shuffle');
+  const draft = view.actionDraftKeys?.['repeatMode:0'];
+  receiver.NowPlayingQueue = [...queue].reverse();
+  await assert.rejects(act('next'), /configuration-changed/);
+  await assert.rejects(repeat('none'), /configuration-changed/);
+  view = await session.loadAdminState('sessions');
+  assert.notEqual(view.actionDraftKeys?.['repeatMode:0'], draft);
+  receiver.PlayState.PlaybackOrder = 'Shuffle';
+  await assert.rejects(act('shuffle'), /configuration-changed/);
+  view = await session.loadAdminState('sessions');
+  assert.equal(field('shuffle')?.label, 'Restore queue order');
+  await act('shuffle');
+  grant = { ...receiver, NowPlayingQueue: queue };
+  await assert.rejects(act('previous'), /forbidden/);
+  grant = receiver;
+  receiver.PlaylistItemId = 'private-a';
+  await assert.rejects(act('previous'), /configuration-changed/);
+  view = await session.loadAdminState('sessions');
+  assert.ok(!field('next') && field('previous'));
+  await assert.rejects(act('next'), /forbidden/);
+  receiver.PlayState.RepeatMode = 'RepeatAll';
+  view = await session.loadAdminState('sessions');
+  assert.ok(field('next'));
+  await act('next');
+  await repeat('none');
+  const limited = create(false);
+  view = await limited.loadAdminState('sessions');
+  assert.ok(!field('shuffle') && field('setRepeat'));
+  await assert.rejects(limited.performAdminAction('shuffle:0', {}, view.baselineSnapshot), /forbidden/);
+  receiver.NowPlayingQueue = queue.concat(queue);
+  view = await session.loadAdminState('sessions');
+  assert.ok(!field('next') && !field('previous') && !field('shuffle') && !field('setRepeat') && field('pause'));
+  await assert.rejects(act('previous'), /forbidden/);
+  receiver.NowPlayingQueue = [];
+  receiver.SupportedCommands = [];
+  view = await session.loadAdminState('sessions');
+  assert.ok(!field('shuffle') && !field('setRepeat') && field('next'));
+  await assert.rejects(repeat('one'), /forbidden/);
+  assert.deepEqual(writes, [
+    ['Sessions/receiver/Playing/PreviousTrack', null], ['Sessions/receiver/Playing/NextTrack', null],
+    ['Sessions/receiver/Command', { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatAll' } }],
+    ['Sessions/receiver/Command', { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatOne' } }],
+    ['Sessions/receiver/Command', { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Shuffle' } }],
+    ['Sessions/receiver/Command', { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: 'Sorted' } }],
+    ['Sessions/receiver/Playing/NextTrack', null],
+    ['Sessions/receiver/Command', { Name: 'SetRepeatMode', Arguments: { RepeatMode: 'RepeatNone' } }],
+  ]);
+});
+
 test('session track actions use the reviewed edition, selected indices and current grants', async () => {
   const tracks = [
     { Type: 'Audio', Index: 1, Title: 'Feature', Language: 'en', Codec: 'aac', Path: 'private-url' },

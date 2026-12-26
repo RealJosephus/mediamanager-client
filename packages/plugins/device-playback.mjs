@@ -115,6 +115,41 @@ function queuePosition(session) {
   if (index >= 0 && matches(queue[index].Id, session.NowPlayingItem?.Id)) return { index, length: queue.length };
 }
 
+/** Some servers omit the queue while playing. A nonempty one must identify
+ * the current occurrence unambiguously, including after a reorder.
+ * @param {Row} session @param {boolean} shuffle */
+export function queueState(session, shuffle) {
+  const queue = queuePosition(session);
+  const entries = session.NowPlayingQueue;
+  const queueControls = !!queue || entries == null || Array.isArray(entries) && entries.length === 0;
+  const commands = Array.isArray(session.SupportedCommands) ? session.SupportedCommands : [];
+  const state = session.PlayState;
+  const repeat = queueControls && commands.includes('SetRepeatMode') ? repeatMode(state?.RepeatMode) : undefined;
+  const shuffled = queueControls && shuffle && commands.includes('SetShuffleQueue') &&
+    (state?.PlaybackOrder === 'Shuffle' || state?.PlaybackOrder === 'Default') ? state.PlaybackOrder === 'Shuffle' : undefined;
+  return {
+    controls: { queueControls, ...queue && { queue }, ...repeat && { repeat }, ...shuffled !== undefined && { shuffled } },
+    occurrences: queue && entries.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId]),
+  };
+}
+
+/** @param {Pick<NonNullable<Device['playing']>, 'queueControls' | 'queue' | 'repeat'>} controls @param {'next' | 'previous'} direction */
+export function canNavigate(controls, direction) {
+  const { queue, queueControls, repeat } = controls;
+  return queueControls === true && (!queue || (direction === 'previous' ? queue.index > 0
+    : queue.index < queue.length - 1 || repeat === 'all' || repeat === 'one'));
+}
+
+/** @param {Pick<NonNullable<Device['playing']>, 'repeat' | 'shuffled'>} controls @param {ModeCommand} command */
+export function modePayload(controls, command) {
+  if (command.type === 'repeat') {
+    if (!controls.repeat || typeof command.mode !== 'string' || !Object.hasOwn(repeats, command.mode)) throw Error('forbidden');
+    return { Name: 'SetRepeatMode', Arguments: { RepeatMode: repeats[command.mode] } };
+  }
+  if (command.type !== 'shuffle' || controls.shuffled === undefined || typeof command.enabled !== 'boolean') throw Error('forbidden');
+  return { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: command.enabled ? 'Shuffle' : 'Sorted' } };
+}
+
 /** @param {unknown} values @returns {values is string[]} */
 function itemList(values) {
   return Array.isArray(values) && values.length > 0 && values.every(identifier);
@@ -282,17 +317,8 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
       const controls = soundControls(session);
       const sound = controls.setVolume || controls.up || controls.down || controls.mute ? { sound: controls } : {};
       const tracks = trackControls(session);
-      const queue = queuePosition(session);
-      // Some servers only publish the full queue when playback stops.
-      // A malformed nonempty queue cannot be used to address a selection.
-      const queueControls = !!queue || session.NowPlayingQueue == null ||
-        Array.isArray(session.NowPlayingQueue) && session.NowPlayingQueue.length === 0;
-      const commands = Array.isArray(session.SupportedCommands) ? session.SupportedCommands : [];
-      const repeat = queueControls && commands.includes('SetRepeatMode') ? repeatMode(state?.RepeatMode) : undefined;
-      const shuffled = queueControls && shuffle && commands.includes('SetShuffleQueue') &&
-        (state?.PlaybackOrder === 'Shuffle' || state?.PlaybackOrder === 'Default') ? state.PlaybackOrder === 'Shuffle' : undefined;
-      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queueControls, repeat, shuffled, queue &&
-        session.NowPlayingQueue.map((/** @type {Row} */ entry) => [entry.Id, entry.PlaylistItemId])]);
+      const queue = queueState(session, shuffle);
+      const key = JSON.stringify([playbackIdentity(session), tracks?.tracks, queue]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
       if (item && identifier(item.Id) && state) next.set(key, revision);
       devices.push({
@@ -301,8 +327,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
-          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, queueControls, ...queue && { queue },
-          ...repeat && { repeat }, ...shuffled !== undefined && { shuffled },
+          canSeek: state.CanSeek === true && !!duration, revision, ...sound, ...tracks, ...queue.controls,
         } : undefined,
       });
     }
@@ -341,11 +366,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
         itemIds: command.itemIds.join(',') });
     } else if (command.type === 'repeat' || command.type === 'shuffle') {
       if (!revision || !target.playing?.queueControls) throw Error('configuration-changed');
-      if (command.type === 'repeat' ? !target.playing.repeat || typeof command.mode !== 'string' || !Object.hasOwn(repeats, command.mode)
-        : target.playing.shuffled === undefined || typeof command.enabled !== 'boolean') throw Error('forbidden');
-      const payload = command.type === 'repeat'
-        ? { Name: 'SetRepeatMode', Arguments: { RepeatMode: repeats[command.mode] } }
-        : { Name: 'SetShuffleQueue', Arguments: { ShuffleMode: command.enabled ? 'Shuffle' : 'Sorted' } };
+      const payload = modePayload(target.playing, command);
       await request('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
       return;
     } else if (command.type === 'seek') {
@@ -364,10 +385,7 @@ export function devicePlayback(request, serverId, userId, deviceId, shuffle = tr
       return;
     } else {
       if (command.type === 'previous' || command.type === 'next') {
-        const queue = target.playing?.queue;
-        if (!revision || !target.playing?.queueControls ||
-            queue && (command.type === 'previous' ? queue.index <= 0 : queue.index >= queue.length - 1 &&
-              target.playing.repeat !== 'all' && target.playing.repeat !== 'one')) {
+        if (!revision || !target.playing?.queueControls || !canNavigate(target.playing, command.type)) {
           throw Error('configuration-changed');
         }
       }

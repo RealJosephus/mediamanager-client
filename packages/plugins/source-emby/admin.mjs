@@ -121,7 +121,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
-  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user',
+  const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user', shuffleQueue: false,
     storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels,
     validateDirectory,
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
