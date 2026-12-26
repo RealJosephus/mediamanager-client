@@ -148,10 +148,13 @@ export function channelAdministration(request, json, userId, serverId, translate
   }
 
   /** @param {Link} link */
-  async function review({ target, provider }: Link) {
+  async function review(link) {
+    const { target, provider } = link;
     const { item, total } = await lookup(target);
     /** @type {Choice[]} */
-    let guides = [], channels = [];
+    let guides = [];
+    /** @type {Choice[]} */
+    let channels = [];
     let selected = item.provider, mapped = item.channel;
     if (!item.disabled) {
       const [detail, options] = await Promise.all([
