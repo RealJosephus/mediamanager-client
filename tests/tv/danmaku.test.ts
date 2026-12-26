@@ -74,7 +74,8 @@ test('screen settings change actual lanes, type size and scrolling time on both 
     assert.ok((commentLanes(layout) - 1) * step + lineHeight <= 720 * area / 100);
   }
   assert.ok(lineMetrics(720, small).font > lineMetrics(720, full).font);
-  assert.ok(danmakuFont(720, small) > danmakuFont(720, full));
+  assert.ok(danmakuFont(1280, 720, small) > danmakuFont(1280, 720, full));
+  assert.deepEqual([540, 720, 1080, 2160].map(height => lineMetrics(height, full).font), [21, 28, 42, 84]);
   const web = layoutDanmaku(comments, 1200, 720, () => 120, small);
   assert.ok(web.placed.length > 0 && web.placed.every(c => c.y + web.lineHeight <= 180));
   assert.equal(visibleDanmaku(web, 6)[0]!.x, 600);

@@ -14,7 +14,7 @@ export function lineMetrics(height: number, layout: CommentLayout, controls?: { 
   const available = Math.max(0, height - top - (controls?.bottom ?? 0));
   const lanes = commentLanes(layout);
   const limit = available * layout.area / 100;
-  const preferred = Math.min(42, height / (laneCount + 4)) * layout.fontScale;
+  const preferred = height * 42 / 1080 * layout.fontScale;
   const font = Math.max(1, Math.floor(Math.min(preferred, limit / (1.25 * lanes))));
   const lineHeight = Math.floor(font * 1.25);
   const step = Math.max(0, limit - lineHeight) / Math.max(1, lanes - 1);

@@ -2,7 +2,7 @@ import type { CommentLayout } from '@mediamanager/app-state/danmaku';
 import { useLayoutEffect, useRef } from 'react';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
 import { createDanmakuRenderer, type RenderUpdate } from './danmaku-renderer';
-import { commentClock, type CommentClock } from './danmaku-layout';
+import { commentClock, commentRasterScale, type CommentClock } from './danmaku-layout';
 import { startMaskSampling } from './video-mask-sampling';
 import type { BrowserMaskSource, MaskPlan } from './video-mask-plan';
 
@@ -31,11 +31,15 @@ export function DanmakuOverlay({ comments, readClock, layout, offset, onError, m
       if (worker) worker.postMessage(data);
       else renderer?.update(data);
     }
+    let pixelRatio = 0;
     function resize() {
-      send({ type: 'size', width: Math.max(1, container.clientWidth), height: Math.max(1, container.clientHeight),
-        scale: Math.min(window.devicePixelRatio || 1, 2) });
+      const width = Math.max(1, container.clientWidth), height = Math.max(1, container.clientHeight);
+      pixelRatio = window.devicePixelRatio || 1;
+      send({ type: 'size', width, height, scale: commentRasterScale(width, height, pixelRatio) });
     }
     function draw(now = performance.now()) {
+      // Moving a window across displays can change density without a ResizeObserver notification.
+      if ((window.devicePixelRatio || 1) !== pixelRatio) resize();
       const { readClock, layout, offset, comments } = latest.current;
       if (previousComments !== comments || previousLayout !== layout) {
         send({ type: 'comments', comments, appearance: layout });

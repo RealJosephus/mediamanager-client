@@ -131,6 +131,23 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await seek(1); await colorFrame(0);
   const overlay = stage.locator('.danmaku-overlay');
   const bounds = await overlay.boundingBox();
+  // Moving a paused player between displays must refresh the raster without changing the layout.
+  const display = await page.context().newCDPSession(page);
+  try {
+    for (const deviceScaleFactor of [1, 1.25, 1.5, 2, 1]) {
+      await display.send('Emulation.setDeviceMetricsOverride', { ...page.viewportSize(), mobile: false, deviceScaleFactor });
+      await page.waitForFunction(ratio => {
+        const canvas = document.querySelector('.danmaku-overlay canvas');
+        return canvas && window.devicePixelRatio === ratio && canvas.width === Math.round(canvas.clientWidth * ratio)
+          && canvas.height === Math.round(canvas.clientHeight * ratio);
+      }, deviceScaleFactor, { timeout: 5000 });
+      assert.deepEqual(await overlay.boundingBox(), bounds);
+      await colorFrame(0);
+    }
+  } finally {
+    await display.send('Emulation.clearDeviceMetricsOverride');
+    await display.detach();
+  }
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await page.mouse.move(0, 0);
   await page.locator('.stage.inactive').waitFor();

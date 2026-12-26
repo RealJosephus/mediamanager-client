@@ -145,7 +145,7 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
           surface.width = Math.max(1, Math.round(width * scale));
           surface.height = Math.max(1, Math.round(height * scale));
         } else { comments = update.comments; appearance = update.appearance; }
-        brush.font = '600 ' + danmakuFont(height, appearance) + 'px sans-serif';
+        brush.font = '600 ' + danmakuFont(width, height, appearance) + 'px sans-serif';
         layout = commentTimeline(comments, width, height, text => brush.measureText(text).width, appearance);
       }
       if (!frame) return;
@@ -154,12 +154,12 @@ export function createDanmakuRenderer(surface: Surface, preferGpu: boolean) {
       hasVisibleText = active.length > 0;
       if (gpu) {
         const rect = maskRect;
-        gpu.render(active, width, height, scale, danmakuFont(height, appearance), layout.lineHeight, frame.maskMode,
+        gpu.render(active, width, height, scale, danmakuFont(width, height, appearance), layout.lineHeight, frame.maskMode,
           active.length && mask && rect && frame.maskMode !== 'off' ? () => mask?.render(rect, width, height, mediaTime) : undefined);
       } else if (canvas) {
         canvas.setTransform(scale, 0, 0, scale, 0, 0);
         canvas.clearRect(0, 0, width, height);
-        for (const { cue, x } of active) paint(canvas, cue, x, cue.y + layout.lineHeight / 2, danmakuFont(height, appearance));
+        for (const { cue, x } of active) paint(canvas, cue, x, cue.y + layout.lineHeight / 2, danmakuFont(width, height, appearance));
       }
     },
     close() { mask?.close(); gpu?.close(); },

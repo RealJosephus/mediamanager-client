@@ -42,6 +42,7 @@ export function DanmakuOverlay({ display, state, failed, mask, controls }: {
   const metrics = useMemo(() => lineMetrics(size.height, layout, controls), [size.height, layout, controls]);
   const [window, setWindow] = useState<{ start: number; cues: TVComment[]; revision: number }>();
   const time = state.time - offset;
+  const rate = state.levels?.rate ?? 1;
   const start = Math.floor(time / windowSeconds) * windowSeconds;
   const [clock] = useState(() => new Animated.Value(0));
   const visible = window && window.revision === revision && time >= window.start && time < window.start + 2 * windowSeconds;
@@ -55,13 +56,13 @@ export function DanmakuOverlay({ display, state, failed, mask, controls }: {
     last.current = state.time;
     if (!drawing) return;
     clock.setValue(time);
-    if (state.paused || state.ended || state.buffering || !Number.isFinite(delta) || delta <= 0 || delta > 0.8) return;
+    if (state.paused || state.ended || state.buffering || !Number.isFinite(delta) || delta <= 0 || delta > 0.8 * rate) return;
     // Correct to each native PTS sample. Coast for at most one poll plus bridge latency.
-    const animation = Animated.timing(clock, { toValue: time + 0.4, duration: 400,
+    const animation = Animated.timing(clock, { toValue: time + 0.4 * rate, duration: 400,
       easing: Easing.linear, useNativeDriver: true, isInteraction: false });
     animation.start();
     return () => animation.stop();
-  }, [clock, state.time, state.paused, state.buffering, state.ended, time, drawing]);
+  }, [clock, state.time, state.paused, state.buffering, state.ended, time, rate, drawing]);
   useEffect(() => {
     let active = true;
     void session.call<TVComment[]>('window', start).then(cues => {

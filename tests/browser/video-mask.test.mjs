@@ -245,7 +245,17 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   await checkSilhouette(false);
   await toggleOsd(false);
   assert.ok(glyphs(await stage.screenshot()).foreground > before.foreground * 0.95);
+  // A paused decoder can have no display rectangle briefly during a presentation change.
+  // Restoring its geometry must not require another seek or an OSD toggle.
+  const surface = stage.locator('video').first();
+  const transform = await surface.evaluate(video => {
+    const original = video.style.transform;
+    video.style.transform = 'scale(0)';
+    return original;
+  });
   await toggleOsd(true);
+  await surface.evaluate((video, original) => { video.style.transform = original; }, transform);
+  await checkSilhouette(false);
   await seek(3.3); await checkSilhouette(true);
   await seek(1); await checkSilhouette(false);
   const [inferenceWorker] = maskWorkers();

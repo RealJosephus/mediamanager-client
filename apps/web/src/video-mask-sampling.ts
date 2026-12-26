@@ -56,6 +56,8 @@ export function startMaskSampling(plan: MaskPlan, source: BrowserMaskSource, ove
       if (closed || document.hidden || pendingEpoch !== epoch) return;
       const time = readTime(), rect = source.rect(overlay);
       if (time !== undefined && rect && Math.abs(time - pendingPts) <= Math.max(0.5, 3 * period / 1000)) {
+        // A transiently empty video rect during resize must not consume a paused frame.
+        sampled = pendingPts;
         publish({ type: 'mask', image: data.image, pts: pendingPts, rect,
           temporalAlpha: time === pendingPts ? 0 : plan.temporalAlpha });
       } else publish({ type: 'mask-clear' });
@@ -76,7 +78,6 @@ export function startMaskSampling(plan: MaskPlan, source: BrowserMaskSource, ove
       try {
         if (closed || epoch !== pendingEpoch) { busy = false; return; }
         submit({ type: 'frame', frame }, [frame]);
-        sampled = time;
       } finally { frame.close(); }
     } catch { fail(); }
   }
