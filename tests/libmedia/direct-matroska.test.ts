@@ -169,9 +169,9 @@ test('a stalled seekability probe releases its input and a late open cannot revi
   const { Input, live } = network();
   const finish = Promise.withResolvers<void>();
   class Delayed extends Input {
-    override async open(info: Parameters<Input['open']>[0]) {
+    override async open(...args: Parameters<InstanceType<typeof Input>['open']>) {
       await finish.promise;
-      return super.open(info);
+      return super.open(...args);
     }
   }
   const opening = openDirectMatroska(url, Delayed, t.signal);
