@@ -648,6 +648,15 @@ test('upstream source plays real media and persists per-account sessions', { tim
       }
       if (kind === 'jellyfin') await verifyPlaylistSettings(scenario, { owner: account, revision, id,
         member: reader, memberId: reader.userId, memberName: guest, kind, version });
+      if (kind === 'emby') {
+        const path = 'Users/' + account.userId + '/Items';
+        const row = await (await admin(path + '/' + id)).json();
+        const { Items } = await (await admin(path + '?' + new URLSearchParams({ Ids: id, Fields: 'CanDelete',
+          Recursive: 'true', IncludeItemTypes: 'Playlist', EnableImages: 'false', EnableUserData: 'false', Limit: '1' }))).json();
+        scenario.diagnostic(JSON.stringify({ kind, version, resource: 'playlist', location: row.LocationType, missing: row.IsMissing,
+          placeholder: row.IsPlaceHolder, detailed: row.CanDelete, projected: Items[0]?.CanDelete, count: Items.length,
+          sameName: Items[0]?.Name === row.Name, sameRevision: Items[0]?.Etag === row.Etag }));
+      }
       await verifyListDeletion(scenario, account, revision, id, 'playlist');
       assert.equal((await admin('Users/' + login.User.Id + '/Items/' + second)).status, 200);
     });

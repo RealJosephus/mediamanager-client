@@ -159,10 +159,11 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       params.set('SortBy', 'ListItemOrder');
       params.set('Fields', 'Overview,ProviderIds,ParentId');
     }
-    const [page, membership, editable] = await Promise.all([
+    const [page, membership, editable, removal] = await Promise.all([
       get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
       playlistGrant && !playlistEntryIds ? restricted(base, signal) : undefined,
       collection ? !playback && (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
+      playback ? false : deletionPermission(item, signal),
     ]);
     const state = check(revision);
     if (!Array.isArray(page.Items) || (page.StartIndex != null && page.StartIndex !== offset)) throw new Error('response');
@@ -204,7 +205,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (!label) throw new Error('response');
     /** @type {MediaList} */
     const list = { id: listId, title: label, kind: collection ? 'collection' : 'playlist', editable, entries,
-      ...(!playback && canDelete(item, state.policy) ? { canDelete: true } : {}),
+      ...(removal && canDelete(item, state.policy) ? { canDelete: true } : {}),
       ...(!collection && (!variant || item.MediaType === 'Audio') &&
         entries.some(({ card }) => card.kind === 'track' && card.playable && !card.missing) ? { canMix: true } : {}),
       ...(!collection && editable && state.playlistSettingsMode ? { canEditSettings: true } : {}),
@@ -217,12 +218,25 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   const mediaList = async (revision, listId, offset, options) =>
     (await readMediaList(revision, listId, offset, undefined, options?.playback === true)).list;
 
-  // Only the standalone item carries the deletion decision. Directory DTOs
-  // can grant it to a playlist editor who does not own the playlist.
+  // Jellyfin directory rows can grant deletion to an editor who does not
+  // own the playlist. Only Emby also uses the explicit CanDelete projection
+  // on the selected playlist. Never replace a negative standalone decision.
+  /** @param {Row} item @param {AbortSignal} [signal] */
+  async function deletionPermission(item, signal) {
+    if (!variant || item.Type !== 'Playlist' || item.CanDelete != null) return item.CanDelete === true;
+    if (!validMetadataId(item.Id)) return false;
+    const params = new URLSearchParams({ Ids: item.Id, Fields: 'CanDelete', Recursive: 'true', IncludeItemTypes: 'Playlist',
+      EnableImages: 'false', EnableUserData: 'false', Limit: '1' });
+    const result = await restricted(accountItems + '?' + params, signal);
+    const row = Array.isArray(result?.Items) && result.Items.length === 1 ? result.Items[0] : undefined;
+    return row?.Type === item.Type && key(row.Id) === key(item.Id) && row.Name === item.Name &&
+      (!item.Etag || !row.Etag || row.Etag === item.Etag) && row.CanDelete === true;
+  }
+
   /** @param {Row} item @param {Row} policy */
   function canDelete(item, policy) {
-    return policy.IsDisabled !== true && item.CanDelete === true && validMetadataId(item.Id) &&
-      !item.IsPlaceHolder && !item.IsMissing && item.LocationType !== 'Virtual' &&
+    return policy.IsDisabled !== true && validMetadataId(item.Id) &&
+      !item.IsPlaceHolder && !item.IsMissing && (variant && item.Type === 'Playlist' || item.LocationType !== 'Virtual') &&
       (item.Type === 'Playlist' || item.Type === 'BoxSet' && managesCollections(policy));
   }
 
@@ -235,7 +249,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     const { policy } = await readAccount(bounded(signal));
     check(revision);
     const item = await get(accountItems + '/' + target.id, signal);
-    if (!canDelete(item, state.policy) || !canDelete(item, policy)) throw new Error('forbidden');
+    if (!canDelete(item, state.policy) || !canDelete(item, policy) || !await deletionPermission(item, signal)) throw new Error('forbidden');
     if (key(item.Id) !== key(target.id) || item.Type !== (target.kind === 'playlist' ? 'Playlist' : 'BoxSet') ||
       typeof item.Name !== 'string' || item.Name.trim() !== target.title ||
       (validId(item.Etag) ? item.Etag : undefined) !== target.membershipRevision) throw new Error('configuration-changed');

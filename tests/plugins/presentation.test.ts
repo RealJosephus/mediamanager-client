@@ -1433,6 +1433,39 @@ test('revoking a slot stops delayed Emby readback and releases its write lock wi
   assert.equal(writes, 2);
 });
 
+test('only an exact Emby playlist permission projection can supply an omitted delete flag', async () => {
+  const item: { Id: string; Name: string; Type: string; Etag: string; CanDelete?: boolean; CanEditItems: boolean; LocationType: string } =
+    { Id: set, Name: 'Encore', Type: 'Playlist', Etag: 'one', CanEditItems: true, LocationType: 'Virtual' };
+  const projected = { ...item, CanDelete: true };
+  let queries = 0;
+  const { session } = await fixture(emby, { pager(path, params) {
+    if (path.endsWith('/Items/' + set)) return Response.json(item);
+    if (params.get('Fields') === 'CanDelete') {
+      queries++;
+      assert.equal(params.get('Ids'), set);
+      assert.equal(params.get('IncludeItemTypes'), 'Playlist');
+      return Response.json({ Items: [projected] });
+    }
+    if (path.endsWith('/DeleteInfo')) return Response.json({ Paths: [] });
+    return Response.json({ Items: [], TotalRecordCount: 0 });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const open = () => session.mediaList!(revision, set, 0);
+  const list = await open();
+  assert.equal(list.canDelete, true);
+  const review = await session.reviewListDeletion!(revision, list);
+  projected.Etag = 'two';
+  await assert.rejects(session.deleteMediaList!(revision, review), /forbidden/);
+  projected.Etag = 'one';
+  projected.Id = b;
+  assert.ok(!(await open()).canDelete);
+  projected.Id = set;
+  item.CanDelete = false;
+  const previous = queries;
+  assert.ok(!(await open()).canDelete);
+  assert.equal(queries, previous);
+});
+
 test('Emby requires a matching editable playlist when item details omit the write flag', async () => {
   let allowed = true;
   const { session, calls } = await fixture(emby, { pager(path, params) {
@@ -1440,6 +1473,7 @@ test('Emby requires a matching editable playlist when item details omit the writ
     if (path.endsWith('/Items/' + set)) return Response.json(item);
     if (params.get('IncludeItemTypes') === 'Playlist') {
       assert.equal(params.get('Ids'), set);
+      if (params.get('Fields') === 'CanDelete') return Response.json({ Items: [] });
       assert.equal(params.get('CanEditItems'), 'true');
       return Response.json({ Items: [{ ...item, Id: allowed ? set : b }] });
     }
