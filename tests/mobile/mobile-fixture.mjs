@@ -38,7 +38,8 @@ export async function serveMobileFixture(engine, port = 0, tls) {
         '<title>MM Playback</title><meta name="apple-mobile-web-app-title" content="MM Playback">' +
         '<meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/app-icon-180.png">' +
         '<link rel="manifest" href="/manifest.webmanifest?device=' + family + '">' +
-        '<meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin:0">' +
+        '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+        '<style>body{margin:0}button,p{font:18px system-ui;margin:8px}button{min-height:44px}</style><body>' +
         '<main style="width:100%;height:160px"></main><button disabled>Loading player</button><p aria-live="polite"></p>' +
         '<script>window.mobileErrors=[];addEventListener("error",e=>mobileErrors.push(e.message||"Resource: "+e.target?.src),true);' +
         'addEventListener("unhandledrejection",e=>mobileErrors.push(String(e.reason)))</script>' +

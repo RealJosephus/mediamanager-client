@@ -230,40 +230,43 @@ final class SafariTests: XCTestCase {
     }
 
     @MainActor
-    private func startPlayback(_ title: String, in app: XCUIApplication) {
+    private func startPlayback(_ title: String, advancesTo successor: String, in app: XCUIApplication) {
         let button = app.buttons[title].firstMatch
+        let progress: Set<String> = [title.replacingOccurrences(of: "Play ", with: "Playing "), successor]
+        let confirmation = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", Array(progress))).firstMatch
         let deadline = Date().addingTimeInterval(60)
-        var started = false
+        var tapped = false
         repeat {
             dismissSafariTip(in: app)
+            // WebKit can replace the first button after a long decode, or
+            // advance past the playing state between two Vision snapshots.
+            if tapped {
+                if confirmation.exists || (button.exists && !button.isEnabled) { return }
+                if app.state == .runningForeground && visibleLabels(in: app).contains(where: { progress.contains($0.text) }) {
+                    print("Confirmed playback after tapping \(title)")
+                    return
+                }
+            }
             if button.waitForExistence(timeout: 1) && button.isEnabled && button.isHittable {
                 button.tap()
-                let disabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    !button.exists || !button.isEnabled
-                }, object: button)
-                started = XCTWaiter.wait(for: [disabled], timeout: 3) == .completed
+                tapped = true
             } else if !button.exists, let visible = playerCoordinate([title], in: app) {
                 print("Tapping the visible player control in the foreground window: \(title)")
                 visible.tap()
-                // The next control and completion message require the page's
-                // click handler, decoded frames and a published receipt.
-                let until = Date().addingTimeInterval(3)
-                repeat {
-                    started = playerCoordinate([title], in: app) == nil
-                } while !started && Date() < until
+                tapped = true
             }
-            if button.exists && !button.isEnabled { started = true }
-        } while !started && Date() < deadline
-        XCTAssertTrue(started, app.debugDescription)
+        } while Date() < deadline
+        XCTFail("No confirmed transition from \(title) to \(successor), tapped=\(tapped)\n\(app.debugDescription)")
     }
 
     @MainActor
     private func playTwenty(in app: XCUIApplication, playReceiver: Bool = false) {
-        startPlayback("Play twenty titles", in: app)
+        startPlayback("Play twenty titles", advancesTo: "Playback complete", in: app)
         let complete = app.staticTexts["Playback complete"].firstMatch
         XCTAssertTrue(waitForPlayer(complete, labels: ["Playback complete"], in: app, timeout: 75), app.debugDescription)
-        startPlayback("Play managed video", in: app)
-        if playReceiver { startPlayback("Play HLS alternative", in: app) }
+        startPlayback("Play managed video", advancesTo: playReceiver ? "Play HLS alternative" : "Managed playback measured", in: app)
+        if playReceiver { startPlayback("Play HLS alternative", advancesTo: "Managed playback measured", in: app) }
         let measured = app.staticTexts["Managed playback measured"].firstMatch
         XCTAssertTrue(waitForPlayer(measured, labels: ["Managed playback measured"], in: app, timeout: 135), app.debugDescription)
     }
