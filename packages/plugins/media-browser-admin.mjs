@@ -26,6 +26,7 @@ import { metadataEditor } from './media-browser-metadata.mjs';
 import { accountCopy } from './account-copy.mjs';
 import { deletePrefix, lyricPrefix, managePrefix, subtitlePrefix } from './metadata-page.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
+import { guideDays, recordingDefaults, recordingInput } from './media-browser-live-settings.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminFormats} AdminFormats */
@@ -191,7 +192,7 @@ function packageForm(settings, record, tr) {
 /** @param {string} name @param {Record<string, unknown>} record @param {string} prefix @param {Record<string, unknown>} values
  * @param {string | undefined} page @param {Translate} tr @param {PolicyControls} [controls]
  * @param {import('./media-browser-policy.mjs').PolicyOptions} [policy] */
-function settingsSection(name, record, prefix, values, page, tr, controls, policy) {
+function settingsSection(name, record, prefix, values, page, tr, controls, policy, minimumPadding = 0) {
   /** @type {AdminField[]} */
   const fields = [];
   for (const [key, value] of Object.entries(record)) {
@@ -203,6 +204,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     if (key.startsWith(clearPrefix)) throw new Error('response');
     const control = controls?.get(key);
     const preference = page === 'network' ? networkInput(id, value, label, tr)
+      : page === 'LiveTv' ? recordingInput(id, value, label, tr, minimumPadding)
       : page === 'encoding' ? encoderInput(id, value, label, tr)
       : page === 'server' ? serverInput(id, value, label, tr)
       : policy && policyInput(id, value, label, tr, policy);
@@ -212,7 +214,8 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
     } else if (control) {
       fields.push({ id, label, labelKey, ...control });
       values[id] = control.kind === 'status-card' ? 'No entries available.' : control.kind === 'select' ? value ?? '' : value;
-    } else if ((value == null || typeof value === 'string') && credentialName.test(key)) {
+    } else if ((value == null || typeof value === 'string') &&
+        (credentialName.test(key) || page === 'LiveTv' && key === 'RecordingPostProcessorArguments')) {
       addCredential(fields, values, { id, label, labelKey, kind: 'secret' }, value, tr);
     } else if (page === 'Branding' && (key === 'LoginDisclaimer' || key === 'CustomCss')) {
       if (value != null && typeof value !== 'string') throw new Error('response');
@@ -368,7 +371,7 @@ function taskStatus(id, record, values, tr) {
  *   access?: Pick<import('./media-browser-policy-access.mjs').AccessOptions, 'subfolders' | 'reportedIds'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
  *   validateDirectory?: ReturnType<typeof directoryValidator>,
- *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork,
+ *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, categoryCountsOnly?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
  *   itemOnly?: boolean, selfPolicy?: boolean, reviewDeletion?: ReviewConfiguration }
@@ -649,6 +652,7 @@ export function adminOperations(request, root, options = {}) {
         }
         delete record.TunerHosts;
         delete record.ListingProviders;
+        recordingDefaults(record, directorySettings.get(page) ?? []);
       }
       const { label: title, labelKey: titleKey } = configuration;
       if (page === 'xbmcmetadata') {
@@ -687,7 +691,7 @@ export function adminOperations(request, root, options = {}) {
         const visible = page === 'server' && options.inlineNetwork
           ? Object.fromEntries(Object.entries(record).filter(([key]) => !options.inlineNetwork?.keys.has(key))) : record;
         const controls = page === 'server' ? await serverLanguages(request, visible) : undefined;
-        sections.push({ ...settingsSection(title, visible, '', values, page, tr, controls), titleKey });
+        sections.push({ ...settingsSection(title, visible, '', values, page, tr, controls, undefined, options.minimumPadding), titleKey });
       }
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
@@ -866,6 +870,7 @@ export function adminOperations(request, root, options = {}) {
       } else {
         if (field.kind === 'secret' && slot(page) && (changes[id] === '' || Object.hasOwn(changes, clearPrefix + id))) throw new Error('invalid-setting');
         target[key] = page === 'trickplay' ? previewValue(field, changes[field.id])
+          : page === 'LiveTv' && key === 'GuideDays' ? guideDays(changes[field.id])
           : page === 'xbmcmetadata' && key === 'UserId'
           ? accountValue(changes[field.id], baseline.accounts, latest.baselineSnapshot.accounts)
           : page === 'server' && field.kind === 'record-list' ? serverRecords(field, changes[field.id], before[key])

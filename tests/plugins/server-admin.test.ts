@@ -127,7 +127,7 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
     return state;
   }
   const parent = await load('LiveTv');
-  assert.deepEqual(parent.editableFields, ['GuideDays']);
+  assert.deepEqual(parent.editableFields, ['GuideDays', 'RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath', 'RecordingPostProcessor']);
   assert.equal(parent.pages?.[0]?.value, 'live-sources');
   const first = await load();
   assert.ok(!first.schema.sections.some(section => section.id === 'TunerHosts:hdhomerun'));
@@ -145,10 +145,68 @@ test('live TV edits never echo subscriptions and merge unrelated settings withou
   await assert.rejects(session.performAdminAction('remove:TunerHosts:0', {}, second.baselineSnapshot), /configuration-changed/);
   const third = await load();
   await session.performAdminAction('save:ListingProviders:0', { 'ListingProviders:0:EnableAllTuners': true }, third.baselineSnapshot);
-  const saved = await session.saveAdminState({ GuideDays: 7 }, parent.baselineSnapshot);
-  assert.equal(saved.values.GuideDays, 7);
+  const saved = await session.saveAdminState({ GuideDays: '7' }, parent.baselineSnapshot);
+  assert.equal(saved.values.GuideDays, '7');
+  assert.equal(config.GuideDays, 7);
   assert.doesNotMatch(JSON.stringify(saved), /hidden-/);
   assert.equal(writes.length, 3);
+});
+
+test('recording settings restore omitted fields, retain private arguments and protect managed locations', async () => {
+  for (const minimumPadding of [0, -900]) {
+    const config: Record<string, unknown> = {
+      TunerHosts: [], ListingProviders: [], PrePaddingSeconds: 0, PostPaddingSeconds: 7, MediaLocationsCreated: ['/library/news'],
+      RecordingPostProcessorArguments: 'private-value', SaveRecordingNFO: false, SaveRecordingImages: true,
+    };
+    const paths: string[] = [];
+    let writes = 0;
+    const admin = adminOperations(async (path, init) => {
+      assert.equal(path, 'System/Configuration/livetv');
+      if (!init?.method) return Response.json(config);
+      assert.equal(init.method, 'POST');
+      writes++;
+      Object.assign(config, JSON.parse(String(init.body)));
+      return new Response(null, { status: 204 });
+    }, address, { minimumPadding, async validateDirectory(path, write) { assert.ok(write); paths.push(path); } });
+    const form = await admin.loadAdminState('LiveTv');
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.doesNotMatch(JSON.stringify(form), /private-value/);
+    assert.equal(form.values.RecordingPostProcessorArguments, '');
+    assert.equal(form.values.GuideDays, 'auto');
+    const field = (id: string) => form.schema.sections.flatMap(section => section.fields).find(field => field.id === id);
+    assert.deepEqual(field('GuideDays')?.options?.map(choice => choice.value),
+      ['auto', ...Array.from({ length: 14 }, (_, day) => String(day + 1))]);
+    assert.equal(field('PrePaddingSeconds')?.min, minimumPadding);
+    assert.equal(field('RecordingPostProcessor')?.kind, 'text');
+    assert.equal(field('MediaLocationsCreated')?.kind, 'status-card');
+    const save = (changes: Record<string, unknown>) => admin.saveAdminState(changes, form.baselineSnapshot);
+    await assert.rejects(save({ MediaLocationsCreated: '[]' }), /forbidden/);
+    for (const value of ['0', '15', '01', '', '1.5', null, [], {}]) await assert.rejects(save({ GuideDays: value }), /invalid-setting/);
+    for (const padding of [minimumPadding - 1, 1.5, 2147483648]) await assert.rejects(save({ PostPaddingSeconds: padding }), /invalid-setting/);
+    assert.equal(writes, 0);
+    config.MediaLocationsCreated = ['/library/new'];
+    const saved = await save({ GuideDays: '14', SeriesRecordingPath: '/news', PrePaddingSeconds: minimumPadding,
+      PostPaddingSeconds: 33, SaveRecordingNFO: true });
+    assert.deepEqual(paths, ['/news']);
+    assert.deepEqual(config.MediaLocationsCreated, ['/library/new']);
+    assert.equal(config.RecordingPostProcessorArguments, 'private-value');
+    assert.equal(config.GuideDays, 14);
+    assert.equal(config.SaveRecordingNFO, true);
+    assert.equal(config.SaveRecordingImages, true);
+    assert.equal(Object.hasOwn(config, 'MovieRecordingPath'), false);
+    assert.equal(Object.hasOwn(config, 'RecordingPostProcessor'), false);
+    assert.equal(saved.values.SeriesRecordingPath, '/news');
+    await assert.rejects(save({ GuideDays: '7' }), /configuration-changed/);
+    config.GuideDays = 1;
+    await assert.rejects(admin.saveAdminState({ GuideDays: 'auto' }, saved.baselineSnapshot), /configuration-changed/);
+    config.GuideDays = -4;
+    const legacy = await admin.loadAdminState('LiveTv');
+    assert.equal(legacy.values.GuideDays, '-4');
+    await admin.saveAdminState({ GuideDays: 'auto', 'clearSecret:RecordingPostProcessorArguments': true }, legacy.baselineSnapshot);
+    assert.equal(config.GuideDays, null);
+    assert.equal(config.RecordingPostProcessorArguments, '');
+    assert.equal(writes, 2);
+  }
 });
 
 test('branding reads and writes the same named cache as the public branding controller', async () => {
@@ -1031,13 +1089,13 @@ test('a live settings write includes the latest private sources and cannot commi
   };
   const admin = adminOperations(request, address, { reviewConfiguration: configurationEditor(request) });
   const view = await admin.loadAdminState('LiveTv');
-  const save = () => admin.saveAdminState({ GuideDays: 9 }, view.baselineSnapshot);
+  const save = () => admin.saveAdminState({ GuideDays: '9' }, view.baselineSnapshot);
   await assert.rejects(save(), /configuration-changed/);
   assert.equal(stored.GuideDays, 5);
   stored.TunerHosts.push({ Url: 'https://guide.test/?key=new-secret' });
   const updated = await save();
   assert.doesNotMatch(JSON.stringify(updated), /private-value|new-secret/);
-  assert.equal(updated.values.GuideDays, 9);
+  assert.equal(updated.values.GuideDays, '9');
 });
 
 test('reviewed repository writes keep signed URLs private and surface changes during the final request', async () => {

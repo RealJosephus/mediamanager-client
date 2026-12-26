@@ -494,6 +494,30 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
   const parent = await owner.loadAdminState('LiveTv');
   assert.ok(parent.pages.some(page => page.value === 'live-sources'));
+  assert.ok(validateUiSchema(parent.schema).valid);
+  const fields = parent.schema.sections.flatMap(section => section.fields);
+  for (const id of ['RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath']) {
+    assert.equal(fields.find(field => field.id === id)?.kind, 'directory-picker');
+  }
+  assert.equal(fields.find(field => field.id === 'GuideDays')?.kind, 'select');
+  assert.equal(parent.values.GuideDays, String(initial.GuideDays ?? 'auto'));
+  const days = initial.GuideDays === 9 ? '10' : '9';
+  const padding = { PrePaddingSeconds: 37, PostPaddingSeconds: 95 };
+  const updated = await owner.saveAdminState({ GuideDays: days, ...padding }, parent.baselineSnapshot);
+  const stored = await read();
+  assert.equal(stored.GuideDays, Number(days));
+  assert.equal(updated.values.GuideDays, days);
+  for (const [key, value] of Object.entries(padding)) {
+    assert.equal(stored[key], value);
+    assert.equal(updated.values[key], value);
+  }
+  assert.equal(stored.RecordingPostProcessorArguments, initial.RecordingPostProcessorArguments);
+  assert.deepEqual(stored.MediaLocationsCreated, initial.MediaLocationsCreated);
+  const reset = await owner.saveAdminState({ GuideDays: 'auto', PrePaddingSeconds: initial.PrePaddingSeconds,
+    PostPaddingSeconds: initial.PostPaddingSeconds }, updated.baselineSnapshot);
+  assert.equal(reset.values.GuideDays, 'auto');
+  assert.equal((await read()).GuideDays ?? null, null);
+  if (initial.GuideDays != null) await owner.saveAdminState({ GuideDays: String(initial.GuideDays) }, reset.baselineSnapshot);
   async function act(key, action, changes = {}) {
     const state = await owner.loadAdminState('live-sources');
     assert.ok(validateUiSchema(state.schema).valid);
