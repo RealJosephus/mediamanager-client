@@ -13,12 +13,11 @@ import { action } from './media-browser-controls.mjs';
  * @param {{ adminToken?: string, postDeletes?: boolean }} options
  */
 export function accessKeys(tr, request, { adminToken, postDeletes = false }) {
-  /** @type {Key[]} */
-  let previous = [];
-  let revision = 0;
+  /** @type {WeakMap<Snapshot, Key[]>} */
+  const revisions = new WeakMap();
   /** @returns {Promise<Key[]>} */
   async function keys() {
-    const { Items } = await (await request('Auth/Keys')).json();
+    const { Items } = await (await request('Auth/Keys', { cache: 'no-store' })).json();
     if (!Array.isArray(Items) || Items.some(key => typeof key?.AccessToken !== 'string' || !key.AccessToken
       || typeof key.AppName !== 'string') || new Set(Items.map(key => key.AccessToken)).size !== Items.length) throw Error('response');
     return Items;
@@ -54,17 +53,24 @@ export function accessKeys(tr, request, { adminToken, postDeletes = false }) {
       ] };
       sections.push(section);
     }
-    previous = rows;
-    return { schema: { version: 1, sections }, values, baselineSnapshot: { page: 'keys', revision: ++revision } };
+    const baselineSnapshot = { page: 'keys' };
+    revisions.set(baselineSnapshot, rows);
+    return { schema: { version: 1, sections }, values, baselineSnapshot, actionDraftKeys: { application: 'new-key-name' } };
   }
 
-  /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
+  /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} consume
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, inputs, baseline) {
-    if (!revision || baseline.revision !== revision) throw Error('configuration-changed');
+  async function act(id, inputs, baseline, consume) {
+    const previous = revisions.get(baseline);
+    if (!previous) throw Error('configuration-changed');
+    function claim() {
+      consume();
+      revisions.delete(baseline);
+    }
     if (id === 'createKey') {
       const name = inputs.application;
       if (typeof name !== 'string' || !name.trim() || /[\u0000-\u001f]/.test(name)) throw Error('invalid-setting');
+      claim();
       const result = await request('Auth/Keys?' + new URLSearchParams({ App: name.trim() }), { method: 'POST' });
       // Some servers return no body. Reveal only after an explicit selection on the reloaded list.
       await result.body?.cancel().catch(() => undefined);
@@ -74,8 +80,9 @@ export function accessKeys(tr, request, { adminToken, postDeletes = false }) {
     const target = match && previous[Number(match[2])];
     if (!match || !target || (match[1] === 'revokeKey' && !removable(target))) throw Error('forbidden');
     const current = (await keys()).find(key => key.AccessToken === target.AccessToken);
-    if (baseline.revision !== revision || !current || current.AppName !== target.AppName
+    if (!current || current.AppName !== target.AppName
       || current.DateCreated !== target.DateCreated) throw Error('configuration-changed');
+    claim();
     if (match[1] === 'revealKey') return { outcome: 'completed', message: tr('API key'), secret: current.AccessToken };
     await request('Auth/Keys/' + encodeURIComponent(current.AccessToken) + (postDeletes ? '/Delete' : ''),
       { method: postDeletes ? 'POST' : 'DELETE' });

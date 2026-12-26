@@ -1562,7 +1562,7 @@ test('key administration keeps bearer tokens inside the session until confirmed 
     writes.push(init?.method + ' ' + path);
     return new Response(null, { status: 204 });
   }, address, { adminToken: self.AccessToken });
-  const view = await session.loadAdminState('keys');
+  let view = await session.loadAdminState('keys');
   assert.ok(validateUiSchema(view.schema).valid);
   assert.doesNotMatch(JSON.stringify(view), /-secret/);
   const act = (id: string, inputs = {}) => session.performAdminAction(id, inputs, view.baselineSnapshot);
@@ -1570,17 +1570,58 @@ test('key administration keeps bearer tokens inside the session until confirmed 
   await assert.rejects(act('revokeKey:2'), /forbidden/);
   await assert.rejects(act('createKey', { application: '  ' }), /invalid-setting/);
   await act('createKey', { application: ' Movies & Music ' });
+  await assert.rejects(act('createKey', { application: 'Duplicate' }), /configuration-changed/);
+  view = await session.loadAdminState('keys');
   items = [player, self];
   const response = await act('revealKey:1');
   assert.equal(response.secret, player.AccessToken);
   assert.ok(!response.message.includes(player.AccessToken));
+  await assert.rejects(act('revealKey:1'), /configuration-changed/);
+  items = [self, player];
+  view = await session.loadAdminState('keys');
+  items = [player, self];
   await act('revokeKey:1');
-  items = [{ ...player, AccessToken: 'new-key' }, self];
+  items = [self, player];
+  view = await session.loadAdminState('keys');
+  items = [self, { ...player, AccessToken: 'new-key' }];
   await assert.rejects(act('revealKey:1'), /configuration-changed/);
   await assert.rejects(act('revokeKey:1'), /configuration-changed/);
   await session.loadAdminState('keys');
   await assert.rejects(act('revokeKey:1'), /configuration-changed/);
   assert.deepEqual(writes, ['POST Auth/Keys?App=Movies+%26+Music', 'DELETE Auth/Keys/player-secret']);
+});
+
+test('key confirmations are isolated across sessions and consumed once even if the response is lost', async () => {
+  const pending = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const events: string[] = [];
+  let delay = false;
+  const create = (token: string) => adminOperations(async (path, init) => {
+    if (path === 'Auth/Keys') {
+      if (delay) { delay = false; pending.resolve(); await finish.promise; }
+      return Response.json({ Items: [{ AppName: 'Player', AccessToken: token }] });
+    }
+    events.push(init?.method + ' ' + path);
+    throw new Error('request');
+  }, address, { postDeletes: true });
+  const first = create('player-first'), second = create('player-second');
+  const saved = (await first.loadAdminState('keys')).baselineSnapshot;
+  const next = (await second.loadAdminState('keys')).baselineSnapshot;
+  assert.notDeepEqual(saved, next);
+  await assert.rejects(second.performAdminAction('revealKey:0', {}, saved), /configuration-changed/);
+  await assert.rejects(second.performAdminAction('revokeKey:0', { application: 'Player' }, next), /forbidden/);
+  await assert.rejects(second.performAdminAction('revokeKey:00', {}, next), /forbidden/);
+  delay = true;
+  const reveal = first.performAdminAction('revealKey:0', {}, saved);
+  await pending.promise;
+  await first.loadAdminState('keys');
+  finish.resolve();
+  await assert.rejects(reveal, /configuration-changed/);
+  const revoke = () => second.performAdminAction('revokeKey:0', {}, next);
+  const replies = await Promise.allSettled([revoke(), revoke()]);
+  assert.deepEqual(replies.map(result => result.status === 'rejected' && result.reason.message).sort(),
+    ['configuration-changed', 'request']);
+  await assert.rejects(revoke(), /configuration-changed/);
+  assert.deepEqual(events, ['POST Auth/Keys/player-second/Delete']);
 });
 
 test('only a stored policy editor exposes saved lyric rights and writable block lists', async () => {

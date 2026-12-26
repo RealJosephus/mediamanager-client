@@ -181,13 +181,14 @@ test('administrator display formats follow device preferences while server times
     assert.equal(system.values['storage:2'], '/vendor\nDaily');
     const lib = await source.loadAdminState('library:Films', undefined, 'zh-CN', formats);
     assert.ok(String(lib.values.scanStatus).includes((0.225).toLocaleString('de-DE', { style: 'percent', minimumFractionDigits: 1 })));
-    const view = await source.loadAdminState('keys', undefined, 'zh-CN', formats);
+    let view = await source.loadAdminState('keys', undefined, 'zh-CN', formats);
     const rendered = new Date(timestamp).toLocaleString('de-DE', { hourCycle });
     assert.equal(view.values['keyInfo:0'], rendered);
     assert.ok(view.schema.sections[1]?.fields.at(-1)?.confirmMessage?.includes(rendered));
     assert.equal(view.values['keyInfo:1'], '2025-03-26');
     const reveal = () => source.performAdminAction('revealKey:0', {}, view.baselineSnapshot);
     assert.equal((await reveal()).secret, 'hidden-value');
+    view = await source.loadAdminState('keys', undefined, 'zh-CN', formats);
     // Both timestamps have the same localized display value.
     keys[0]!.DateCreated = timestamp.replace('7654321', '7654322');
     await assert.rejects(reveal(), /configuration-changed/);

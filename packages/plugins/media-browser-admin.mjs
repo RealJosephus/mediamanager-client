@@ -392,7 +392,7 @@ export function adminOperations(request, root, options = {}) {
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || (packages?.guard && page === 'installed') ? page
     : extension?.pages?.owns(page) ? 'extension'
     : defaults.owns(page) ? 'defaults'
-    : ['libraries', 'sessions', 'devices', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
+    : ['libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
@@ -405,7 +405,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (key === 'users' || key === 'account' || key === 'system' || key === 'devices') {
+    if (key === 'users' || key === 'account' || key === 'system' || key === 'devices' || key === 'keys') {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
       for (const { fields } of state.schema.sections) {
@@ -939,7 +939,10 @@ export function adminOperations(request, root, options = {}) {
       if (baseline?.page === 'sessions') {
         return clients.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
       }
-      if (baseline?.page === 'keys') return keys.act(action, values, baseline);
+      if (baseline?.page === 'keys') {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return keys.act(action, { ...values }, snapshot, consume);
+      }
       if (baseline?.page === 'live-sources' || baseline?.page === 'live-discover') return live.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-lineup:')) return live.lineups.act(action, values, baseline);
       if (typeof baseline?.page === 'string' && baseline.page.startsWith('live-map:')) return live.mappings.act(action, values, baseline);
