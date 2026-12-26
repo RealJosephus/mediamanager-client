@@ -1198,7 +1198,14 @@ def test_home_sections():
     wait_focus("Tags · Alpine", keyboard_closed=True)
     select_button("Cancel", scroll=True)
     select_button("Edit section · Watch later")
-    select_button("Playlist · Weekend", activate=False, scroll=True)
+    # The current choice is now on the second page. Loading it must land on
+    # that radio even after a cold launch, without selecting or saving again.
+    select_button("Playlist · Weekend", scroll=True)
+    wait_button("Evening")
+    select_button("Load more")
+    wait_focus("Weekend")
+    remote("BACK")
+    wait_focus("Playlist · Weekend", keyboard_closed=True)
 
 
 def save_window(case):

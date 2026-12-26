@@ -136,10 +136,18 @@ export function useHomeCandidates({ group, load, types, selected, currentName, m
   }, [scope, group, load, open, search, offset, attempt, remember]);
   const names = selected.map(id => labels?.get(id) || currentName);
   return { open, search, names, failed, pending, entries: page?.entries ?? [], more: page?.next != null,
-    toggle() { expand(!open); setOffset(0); setPage(undefined); setSearch(''); },
-    filter(text: string) { setSearch(text); setOffset(0); setPage(undefined); },
-    next() { if (page?.next != null && !pending) setOffset(page.next); },
-    retry() { retry(number => number + 1); },
+    // Mark the request pending in the same commit as the user's action.
+    // Otherwise the TV picker can focus the footer before the load effect runs.
+    toggle() { busy(!open); fail(false); expand(!open); setOffset(0); setPage(undefined); setSearch(''); },
+    filter(text: string) {
+      if (text === search && offset === 0) return;
+      busy(true); fail(false); setSearch(text); setOffset(0); setPage(undefined);
+    },
+    next() {
+      if (page?.next == null || pending) return;
+      busy(true); setOffset(page.next);
+    },
+    retry() { busy(true); fail(false); retry(number => number + 1); },
     pick(entry: Entry) {
       if (!multiple) { change([entry.value], entry.label); expand(false); return; }
       change(selected.includes(entry.value) ? selected.filter(value => value !== entry.value) : [...selected, entry.value]);
