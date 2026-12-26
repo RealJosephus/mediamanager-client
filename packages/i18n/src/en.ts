@@ -76,6 +76,8 @@ export const messageFields = {
   'danmaku:invalidRule': ["number"],
   'danmaku:loaded': ["count"],
   'danmaku:preview': ["count", "offset"],
+  'library:deviceSignInCharacters': ["length"],
+  'library:deviceSignInDigits': ["length"],
   'library:deviceSignInOnline': ["address"],
   'library:deviceSignInQrScan': ["host"],
   'library:episodeCode': ["episode", "season"],

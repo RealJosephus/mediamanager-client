@@ -214,6 +214,40 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
+  if (kind === 'jellyfin') await t.test('a viewer pairs a new device, restores the account and signs it out independently', async child => {
+    const storage = createScopedStorage(createMemoryBackend(), 'source-jellyfin', 'paired-device');
+    const requests = [];
+    const pairing = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US', storage, nativeApi: true,
+      async fetch(input, options) {
+        const url = new URL(input);
+        assert.equal(url.origin, root.origin);
+        const operation = url.pathname.slice(root.pathname.length);
+        requests.push(operation);
+        const response = await fetch(url, options);
+        child.diagnostic([options.method ?? 'GET', operation, response.status].join(' '));
+        return response;
+      } };
+    const challenge = await plugin.beginDeviceSignIn({ address }, pairing);
+    const signal = AbortSignal.timeout(20000);
+    assert.ok(/^\d{6}$/.test(challenge.code));
+    assert.equal(await challenge.poll(signal), undefined);
+    assert.equal(await storage.get('session'), null);
+    await reader.approveDeviceSignIn(challenge.code.slice(0, 3) + ' ' + challenge.code.slice(3), signal);
+    const paired = await challenge.poll(signal);
+    assert.ok(paired);
+    try {
+      assert.equal(paired.userId, reader.userId);
+      assert.equal(paired.serverId, reader.serverId);
+      const restored = await plugin.restoreSource(pairing);
+      assert.equal(restored.userId, reader.userId);
+      assert.equal((await restored.details(indexed.Id)).title, title);
+      assert.equal(requests.includes('Users/AuthenticateByName'), false);
+      assert.deepEqual(requests.slice(0, 4), ['QuickConnect/Initiate', 'QuickConnect/Connect', 'QuickConnect/Connect',
+        'Users/AuthenticateWithQuickConnect']);
+      await assert.rejects(challenge.poll(signal), /device-sign-in-expired/);
+    } finally { await paired.signOut(); }
+    assert.equal((await reader.details(indexed.Id)).title, title);
+  });
   await headset.verify(t, reader, panoramas, name => eventually('indexed ' + name, async () =>
     (await reader.browseMovies(name, 0)).entries.find(row => row.title === name)), root.origin);
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>

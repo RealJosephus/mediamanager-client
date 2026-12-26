@@ -592,6 +592,7 @@ test('cancels a device code and restores the account paired with a new code', as
   const item = 'b'.repeat(32);
   const token = 'paired-browser';
   let issued = 0, approved = false, redeems = 0;
+  const approvals = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -607,6 +608,11 @@ test('cancels a device code and restores the account paired with a new code', as
     }
     if (url.pathname === '/base/QuickConnect/Connect') {
       return json(200, { Authenticated: approved && url.searchParams.get('secret') === 'private-2' });
+    }
+    if (url.pathname === '/base/QuickConnect/Authorize' && req.method === 'POST'
+        && req.headers.authorization?.includes(`Token="${token}"`)) {
+      approvals.push(url.searchParams.get('code'));
+      return approvals.at(-1) === '012345' ? json(200, true) : json(404, false);
     }
     if (url.pathname === '/base/Users/AuthenticateWithQuickConnect') {
       const body = [];
@@ -644,6 +650,22 @@ test('cancels a device code and restores the account paired with a new code', as
   await libraryCard(page, 'Paired library').waitFor();
   assert.equal(issued, 2);
   assert.equal(redeems, 1);
+  await librarySettings(page, 1).click();
+  await page.locator('summary').filter({ hasText: 'Approve a sign-in code' }).click();
+  const field = page.getByLabel('Sign-in code (6 digits)', { exact: true });
+  assert.equal(await field.getAttribute('inputmode'), 'numeric');
+  const approve = page.getByRole('button', { name: 'Approve a sign-in code', exact: true });
+  for (const value of ['ABCDEF', '900 999']) {
+    await field.fill(value);
+    await approve.click();
+    await page.getByText('The server did not accept this sign-in code.', { exact: true }).waitFor();
+  }
+  assert.deepEqual(approvals, ['900999']);
+  await field.fill('012 345');
+  await approve.click();
+  await page.getByText('Sign-in approved.', { exact: true }).waitFor();
+  assert.equal(await field.inputValue(), '');
+  assert.deepEqual(approvals, ['900999', '012345']);
 });
 
 for (const engine of [chromium, firefox, webkit]) {

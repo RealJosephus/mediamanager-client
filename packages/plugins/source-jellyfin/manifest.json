@@ -17,6 +17,7 @@
   "nativeMediaUserAgent": "Jellyfin for Android/2.7.3 (Linux;Android 13) AndroidXMedia3/1.8.0",
   "version": "1.0.0",
   "slot": "source",
+  "deviceApproval": { "input": "numeric", "length": 6, "ignoreWhitespace": true },
   "serverProbe": {
     "path": "System/Ping", "names": ["Jellyfin", "Jellyfin Server"],
     "info": { "path": "System/Info/Public", "product": "ProductName", "name": "ServerName" }

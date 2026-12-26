@@ -128,6 +128,13 @@ export interface SourceDeviceSignIn {
   poll(signal: AbortSignal): Promise<SourceSession | undefined>;
 }
 
+/** Rules for a code displayed on another device. Omission allows opaque text up to 64 characters. */
+export interface SourceDeviceApproval {
+  input: 'text' | 'numeric';
+  length?: number;
+  ignoreWhitespace?: boolean;
+}
+
 export interface SourceChapter {
   start: number;
   title: string;
@@ -985,7 +992,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   sendDeviceCommand?(device: string, command: SourceDeviceCommand, revision?: string): Promise<void>;
   setPlaybackReceiver?(enabled: boolean, controls?: SourceReceiverControls): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceDeviceCommand | undefined | Promise<SourceDeviceCommand | undefined>;
-  approveDeviceSignIn?(code: string): Promise<void>;
+  approveDeviceSignIn?(code: string, signal?: AbortSignal): Promise<void>;
   /** Resolve one explicitly chosen URL under this connection. The result uses
    * an opaque ID and can be reopened through details without publishing URLs. */
   resolveMediaLink?(address: string): Promise<SourceCatalogEntry>;
@@ -1800,6 +1807,7 @@ export interface PluginManifest {
   entry?: string;
   defaultEnabled?: boolean;
   sourceCapabilities?: readonly SourceDomainCapability[];
+  deviceApproval?: SourceDeviceApproval;
   /** One monochrome path in a 24-unit square, or the application symbol. No SVG markup. */
   sourceMark?: string;
   /** Public product names, read relative to the entered address without account or device data. */
@@ -2151,6 +2159,16 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     if (raw.slot !== 'source') errors.push('sourceCapabilities is only valid for source plugins.');
     else if (!Array.isArray(raw.sourceCapabilities) || raw.sourceCapabilities.some(c => typeof c !== 'string' || !VALID_SOURCE_CAPS.has(c))) {
       errors.push('Manifest contains unknown sourceCapabilities.');
+    }
+  }
+  if (raw.deviceApproval !== undefined) {
+    const rule = raw.deviceApproval;
+    if (raw.slot !== 'source' || !Array.isArray(raw.sourceCapabilities) || !raw.sourceCapabilities.includes('approveDeviceSignIn')
+      || !isPlainRecord(rule) || Object.keys(rule).some(key => !['input', 'length', 'ignoreWhitespace'].includes(key))
+      || rule.input !== 'text' && rule.input !== 'numeric'
+      || rule.length !== undefined && (typeof rule.length !== 'number' || !Number.isInteger(rule.length) || rule.length < 1 || rule.length > 64)
+      || rule.ignoreWhitespace !== undefined && typeof rule.ignoreWhitespace !== 'boolean') {
+      errors.push('Invalid device sign-in approval rules.');
     }
   }
   if (Array.isArray(raw.requiredHostCapabilities) && raw.requiredHostCapabilities.includes('sidecarProcess')

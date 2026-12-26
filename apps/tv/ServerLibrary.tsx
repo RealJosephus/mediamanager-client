@@ -23,7 +23,7 @@ import { TVDeviceDisplaySwitches } from './TVHomeSettings';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useTransferTest } from '@mediamanager/app-state/transfer-test';
 import { discoveryOrders, useLocalePreferences, usePreference } from '@mediamanager/app-state/preferences';
-import { useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
+import { deviceApprovalLabel, useDeviceSignIn } from '@mediamanager/app-state/device-sign-in';
 import { useConnectionForm, withoutSecrets } from '@mediamanager/app-state/connection-form';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
@@ -1285,7 +1285,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
               press={() => setRemoval({ kind: 'slot', slotId: slot.slotId, discovery: discoveryIds.has(slot.pluginId) })} />}
           </View>
           {originSlots.some(origin => origin.slotId === slot.slotId) && slot.capabilities.includes('approveDeviceSignIn')
-            && <ApproveDeviceCode approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
+            && <ApproveDeviceCode rule={plugins.find(entry => entry.id === slot.pluginId)?.deviceApproval}
+              approve={code => hub.approveDeviceSignIn(slot.slotId, code)} />}
           {destinations.filter(item => item.originSlotId === slot.slotId).map(item => <View className="gap-2" key={item.originSlotId}>
             <Text className="text-ink text-lg">{t('library:watchSyncTo')}</Text>
             <View className="flex-row flex-wrap gap-2">{[{ slotId: null, label: t('common:off'), unavailable: false }, ...item.candidates].map(candidate =>
@@ -1402,7 +1403,9 @@ function InstalledPlaybackPlugins() {
   </View>;
 }
 
-function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }) {
+function ApproveDeviceCode({ approve, rule }: {
+  approve(code: string): Promise<void>; rule?: RegisteredSourcePluginInfo['deviceApproval'];
+}) {
   const t = useMessages();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -1410,7 +1413,6 @@ function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }
   const pending = useRef(false);
   async function submit() {
     if (pending.current) return;
-    if (!/^\d{6}$/.test(code)) { setResult('library:deviceSignInInvalid'); return; }
     pending.current = true;
     setResult(undefined);
     try {
@@ -1427,8 +1429,9 @@ function ApproveDeviceCode({ approve }: { approve(code: string): Promise<void> }
       : <Action label={t('library:approveDeviceSignIn')} press={() => setOpen(true)} />}
     {open && <>
       <TextInput className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
-        accessibilityLabel={t('library:deviceSignInCode')} placeholder={t('library:deviceSignInCode')}
-        value={code} keyboardType="numeric" maxLength={6} returnKeyType="go" submitBehavior="blurAndSubmit"
+        accessibilityLabel={deviceApprovalLabel(rule)} placeholder={deviceApprovalLabel(rule)}
+        value={code} keyboardType={rule?.input === 'numeric' ? 'numeric' : 'default'} maxLength={256}
+        autoCorrect={false} autoCapitalize="none" returnKeyType="go" submitBehavior="blurAndSubmit"
         onChangeText={value => { setCode(value); setResult(undefined); }} onSubmitEditing={() => void submit()} />
       <Action label={t('library:approveDeviceSignIn')} press={() => void submit()} />
       {result && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">{t(result)}</Text>}

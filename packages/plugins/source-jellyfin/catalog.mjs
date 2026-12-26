@@ -3,6 +3,7 @@ import { libraryBooks } from '../library-books.mjs';
 import { libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
+import { approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminOperations, connectAdminKey, sidecarOperations } from '../media-browser-admin.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
@@ -869,17 +870,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         if (playback.started) await report(playback, event);
       });
     },
-    /** @param {string} code */
-    async approveDeviceSignIn(code) {
-      if (!/^\d{6}$/.test(code)) throw new Error('invalid-device-code');
-      try {
-        const response = await request('QuickConnect/Authorize?' + new URLSearchParams({ code }), { method: 'POST' });
-        if (await response.json() !== true) throw new Error('invalid-device-code');
-      } catch (error) {
-        if (/** @type {{ status?: number }} */ (error)?.status === 404) throw new Error('invalid-device-code');
-        throw error;
-      }
-    },
+    approveDeviceSignIn: approveQuickConnect(request),
     async signOut() {
       await serialized(async () => {
         if (!token) return;
@@ -934,35 +925,7 @@ export async function beginConnectionFlow(context) {
 export async function beginDeviceSignIn(values, context) {
   const root = serverRoot(String(values.address ?? '').trim());
   const request = createRequest(root, sourceAuthorization(context), context.fetch ?? fetch);
-  let requestState;
-  try { requestState = await (await request('QuickConnect/Initiate', { method: 'POST' })).json(); }
-  catch (error) {
-    const status = /** @type {{ status?: number }} */ (error)?.status;
-    if (status === 401 || status === 404) throw new Error('device-sign-in-unavailable');
-    throw error;
-  }
-  const { Code: code, Secret: secret } = requestState ?? {};
-  if (typeof code !== 'string' || !/^\d{6}$/.test(code) || typeof secret !== 'string' || !secret) throw new Error('response');
-  return {
-    code,
-    expiresAtMs: Date.now() + 10 * 60_000,
-    pollIntervalMs: 3000,
-    async poll(signal) {
-      const query = new URLSearchParams({ secret });
-      let status;
-      try { status = await (await request('QuickConnect/Connect?' + query, { signal })).json(); }
-      catch (error) {
-        if (/** @type {{ status?: number }} */ (error)?.status === 404) throw new Error('device-sign-in-expired');
-        throw error;
-      }
-      if (status?.Authenticated === false) return;
-      if (status?.Authenticated !== true) throw new Error('response');
-      const login = await (await request('Users/AuthenticateWithQuickConnect', {
-        method: 'POST', body: JSON.stringify({ Secret: secret }), signal,
-      })).json();
-      return openSource(values, context, login);
-    },
-  };
+  return beginQuickConnect(request, login => openSource(values, context, login), context.signal);
 }
 
 /** @param {Parameters<typeof connectSource>[1]} context */

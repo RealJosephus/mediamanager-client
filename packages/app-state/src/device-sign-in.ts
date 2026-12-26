@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pairingImage } from './device-qr.ts';
+import { message } from '@mediamanager/i18n';
+import type { SourceDeviceApproval } from '@mediamanager/plugin-sdk';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ConnectSlotRequest, DeviceSignInChallenge } from './library.ts';
+
+export function deviceApprovalLabel(rule?: SourceDeviceApproval) {
+  if (!rule?.length) return message('library:deviceSignInCode');
+  return rule.input === 'numeric'
+    ? message('library:deviceSignInDigits', { length: rule.length })
+    : message('library:deviceSignInCharacters', { length: rule.length });
+}
 
 interface DeviceSignInHost {
   beginDeviceSignIn(input: ConnectSlotRequest): Promise<DeviceSignInChallenge>;

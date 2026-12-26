@@ -5,6 +5,21 @@ import {
   validatePluginManifest, validateUiSchema,
 } from '../../packages/plugin-sdk/src/index.ts';
 
+test('only an approving source can declare bounded, declarative sign-in code rules', () => {
+  const manifest = { id: 'my-source', name: 'My source', version: '1.0.0', slot: 'source',
+    sourceCapabilities: ['approveDeviceSignIn'] };
+  const deviceApproval = { input: 'text', length: 8, ignoreWhitespace: false };
+  assert.ok(validatePluginManifest(manifest).valid);
+  assert.ok(validatePluginManifest({ ...manifest, deviceApproval }).valid);
+  assert.ok(validatePluginManifest({ ...manifest, deviceApproval: { input: 'numeric', ignoreWhitespace: true } }).valid);
+  for (const rule of [null, [], {}, { input: 'password' }, { ...deviceApproval, ignoreWhitespace: 'false' },
+    { ...deviceApproval, url: 'https://other.invalid' }, ...[0, 65, 1.5, '8', null].map(length => ({ input: 'text', length }))]) {
+    assert.equal(validatePluginManifest({ ...manifest, deviceApproval: rule }).valid, false, JSON.stringify(rule));
+  }
+  assert.equal(validatePluginManifest({ ...manifest, deviceApproval, slot: 'metadata' }).valid, false);
+  assert.equal(validatePluginManifest({ ...manifest, deviceApproval, sourceCapabilities: ['deviceSignIn'] }).valid, false);
+});
+
 test('accepts valid portable plugin manifests and rejects native libraries or unsafe paths', () => {
   const valid = validatePluginManifest({
     id: 'source-jellyfin',

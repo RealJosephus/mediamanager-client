@@ -336,6 +336,50 @@ test('waiting playback work never switches accounts and local resume writes reta
   assert.deepEqual(ran, ['explicit', 'offline']);
 });
 
+test('a provider owns code syntax and locking its account revokes an ongoing approval even across unlock', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const entered = Promise.withResolvers<AbortSignal>(), finish = Promise.withResolvers<void>();
+  const deviceApproval = { input: 'text' as const, length: 8 };
+  const received: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'approval-source', name: 'Approval', version: '1.0.0', slot: 'source', deviceApproval,
+      sourceCapabilities: ['playback', 'profileLock', 'approveDeviceSignIn'] },
+    async connect() {
+      return {
+        serverId: 's', serverName: 'Approval', userId: 'u', accountKind: 'user', playable: true,
+        async profileLockEnabled() { return true; }, async setProfileLock() {},
+        async verifyProfilePin(pin) { return pin === '7412' ? 'accepted' : 'rejected'; },
+        async signOut() {},
+        async approveDeviceSignIn(code, signal) {
+          assert.ok(signal);
+          received.push(code);
+          entered.resolve(signal);
+          await finish.promise;
+        },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  assert.deepEqual((await hub.listPlugins())[0]?.deviceApproval, deviceApproval);
+  assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
+  for (const code of ['', 'ABC', '123456789', 'Ab-cD\t42', ' '.repeat(256) + 'Ab-cD 42']) {
+    await assert.rejects(hub.approveDeviceSignIn(slotId, code), /invalid-device-code/);
+  }
+  const pending = hub.approveDeviceSignIn(slotId, ' Ab-cD 42 ');
+  const signal = await Promise.race([entered.promise, pending.then(() => assert.fail('Unexpected approval'))]);
+  assert.equal(signal.aborted, false);
+  await assert.rejects(hub.approveDeviceSignIn(slotId, '12345678'), /configuration-changed/);
+  await hub.lockProfiles();
+  assert.equal(signal.aborted, true);
+  assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+  finish.resolve();
+  await assert.rejects(pending, /forbidden/);
+  await hub.approveDeviceSignIn(slotId, 'Café😀123');
+  assert.deepEqual(received, ['Ab-cD 42', 'Café😀123']);
+});
+
 test('locking a profile cuts off video, tuners, music reservations and metadata even after a new unlock', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();

@@ -1,5 +1,6 @@
 import { accountChoices, sourceAlias, sourceLabels } from '@mediamanager/app-state/accounts';
 import { displayMenus } from '@mediamanager/app-state/home-editor';
+import { deviceApprovalLabel } from '@mediamanager/app-state/device-sign-in';
 import type { LibraryHome } from '@mediamanager/app-state/home';
 import type { usePreference, useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
@@ -388,7 +389,8 @@ export function ClientSettingsModal({
                           <ProfileProxySettings source={source} slotId={slot.slotId} busy={busy} />
                         )}
                         {slot.playable && !unavailable.includes(slot.slotId) && !profile.isLocked(slot.slotId) && slot.capabilities.includes('approveDeviceSignIn') && (
-                          <ApproveDeviceCode busy={busy} approve={code => source.call('approveDeviceSignIn', slot.slotId, code)} />
+                          <ApproveDeviceCode busy={busy} rule={plugins.find(entry => entry.id === slot.pluginId)?.deviceApproval}
+                            approve={code => source.call('approveDeviceSignIn', slot.slotId, code)} />
                         )}
                       </li>
                     );
@@ -733,7 +735,9 @@ function ProfileProxySettings({ source, slotId, busy }: { source: Source; slotId
   );
 }
 
-function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: string): Promise<void> }) {
+function ApproveDeviceCode({ busy, approve, rule }: {
+  busy: boolean; approve(code: string): Promise<void>; rule?: RegisteredSourcePluginInfo['deviceApproval'];
+}) {
   const t = useMessages();
   const [code, setCode] = useState('');
   const [pending, setPending] = useState(false);
@@ -758,13 +762,14 @@ function ApproveDeviceCode({ busy, approve }: { busy: boolean; approve(code: str
         }}
       >
         <label>
-          {t('library:deviceSignInCode')}
+          {deviceApprovalLabel(rule)}
           <input
             value={code}
             required
-            pattern="[0-9]{6}"
-            maxLength={6}
-            inputMode="numeric"
+            maxLength={256}
+            inputMode={rule?.input ?? 'text'}
+            autoCapitalize="off"
+            spellCheck={false}
             autoComplete="one-time-code"
             disabled={pending}
             onChange={event => { setCode(event.target.value); setResult(undefined); }}

@@ -71,6 +71,7 @@ export interface RegisteredSourcePluginInfo {
   playable: boolean;
   capabilities: readonly SourceDomainCapability[];
   sourceMark?: string;
+  deviceApproval?: SourcePlugin['manifest']['deviceApproval'];
   serverProbe?: SourcePlugin['manifest']['serverProbe'];
   mediaLinks?: readonly MediaLinkRule[];
   uiSchema?: UiSchemaDocument;
@@ -429,6 +430,8 @@ export function createLibraryHub(
       if (capability === 'crossSourceSyncHub') return !!session.userId && session.playable
         && !!session.ingestCrossSourceWatchEvents && !!session.listCrossSourceWatchStates;
       if (capability === 'devicePlayback') return hasDevicePlayback(session);
+      if (capability === 'approveDeviceSignIn') return !!session.userId && session.playable
+        && session.accountKind !== 'anonymous' && typeof session.approveDeviceSignIn === 'function';
       if (capability === 'profileLock') return !!session.userId && session.accountKind === 'user'
         && !!session.verifyProfilePin && !!session.profileLockEnabled && !!session.setProfileLock;
       if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
@@ -565,6 +568,7 @@ export function createLibraryHub(
         playable: caps.includes('playback'),
         capabilities: caps,
         sourceMark: plugin.manifest.sourceMark,
+        ...(plugin.manifest.deviceApproval && { deviceApproval: plugin.manifest.deviceApproval }),
         serverProbe: plugin.manifest.serverProbe,
         mediaLinks: plugin.manifest.mediaLinks,
         uiSchema: plugin.manifest.uiSchema,
@@ -826,7 +830,7 @@ export function createLibraryHub(
     if (writes) for (const controller of writes.keys()) controller.abort();
   }
 
-  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording' | 'presentation',
+  async function withRevocableWrite<T>(slotId: string, kind: 'list' | 'recording' | 'presentation' | 'approval',
     write: (session: SourceSession, signal: AbortSignal) => Promise<T>) {
     const writes = pendingWrites.get(slotId) ?? new Map<AbortController, string>();
     if (kind !== 'recording' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
@@ -1866,9 +1870,17 @@ export function createLibraryHub(
     },
 
     async approveDeviceSignIn(slotId: string, code: string): Promise<void> {
-      const { slot, session } = requirePlayable(slotId);
-      if (!slot.capabilities.includes('approveDeviceSignIn') || !session.approveDeviceSignIn) throw new Error('unsupported');
-      await session.approveDeviceSignIn(code.trim());
+      await withRevocableWrite(slotId, 'approval', (session, signal) => {
+        const { slot } = requirePlayable(slotId);
+        if (!slot.capabilities.includes('approveDeviceSignIn') || !session.approveDeviceSignIn) throw new Error('unsupported');
+        const rule = pluginMap.get(slot.pluginId)?.manifest.deviceApproval;
+        if (typeof code !== 'string' || code.length > 256) throw new Error('invalid-device-code');
+        const value = rule?.ignoreWhitespace ? code.replace(/\s/gu, '') : code.trim();
+        const length = Array.from(value).length;
+        if (!length || length > 64 || rule?.length !== undefined && length !== rule.length
+          || rule?.input === 'numeric' && /\D/u.test(value) || /[\x00-\x1f\x7f]/u.test(value)) throw new Error('invalid-device-code');
+        return session.approveDeviceSignIn(value, signal);
+      });
     },
 
     async loadAdminView(slotId: string, page?: string, presentation?: 'form', formats?: SourceAdminFormats, scope?: 'account'): Promise<AdminView> {
