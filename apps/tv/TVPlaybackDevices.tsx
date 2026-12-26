@@ -1,0 +1,141 @@
+import { useEffect, useRef, useState } from 'react';
+import { AppState, TextInput, View } from 'react-native';
+import { deviceQueue, usePlaybackDevices, volumeStep, type PlaybackController } from '@mediamanager/app-state/device-playback';
+import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
+import { displayTrack, mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
+import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
+import { skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
+import { formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
+import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
+import { Action } from './Action';
+import { Text } from './LocalizedText';
+import { TVChoices } from './PluginFields';
+
+type Playing = NonNullable<PlaybackDevice['playing']>;
+type Controls = { pending: boolean; send(command: DeviceTransport): void };
+
+export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
+  hub: PlaybackController; movie: LibraryMovie; tracks: Preselection; server?: string; resume: number;
+}) {
+  const t = useMessages();
+  const [visible, setVisible] = useState(AppState.currentState !== 'background');
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => setVisible(state === 'active'));
+    return () => subscription.remove();
+  }, []);
+  const { devices, refreshing, busy, pending, failed, error, status, send, refresh } =
+    usePlaybackDevices(hub, movie, tracks, visible);
+  return <>
+    <Text className="text-ink text-xl font-semibold">{movie.title}</Text>
+    {!!server && <Text className="text-secondary text-lg">{server}</Text>}
+    <View className="flex-row items-center gap-4">
+      <Action icon="reload" label={t(failed ? 'common:retry' : 'library:refreshDevices')} pending={refreshing || busy} press={refresh} />
+      <Text accessibilityLiveRegion="polite" accessibilityRole={error ? 'alert' : undefined}
+        className={error ? 'flex-1 text-red-200 text-lg' : 'flex-1 text-secondary text-lg'}>
+        {status || (!devices?.length ? t('library:noReceivers') : '')}
+      </Text>
+    </View>
+    {!devices?.length && !failed && !refreshing && <Text className="text-secondary text-lg">{t('library:castHelp')}</Text>}
+    {devices?.map(device => {
+      const current = device.playing;
+      const queue = current && deviceQueue(current);
+      return <View key={device.id} className="gap-3 rounded-xl bg-stage p-4">
+        <Text accessibilityRole="header" className="text-ink text-xl font-semibold">
+          {[device.name, device.client].filter(Boolean).join(' · ')}
+        </Text>
+        <View className="flex-row items-center flex-wrap gap-3">
+          <Action primary icon="play" label={resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t('common:play')}
+            pending={pending} press={() => void send(device, resume)} />
+          {resume > 0 && <Action icon="restart" label={t('library:startOver')} pending={pending} press={() => void send(device, 0)} />}
+          {queue && <>
+            <Action label={t('library:castNext')} pending={pending} press={() => void send(device, 'next')} />
+            <Action label={t('library:castLast')} pending={pending} press={() => void send(device, 'last')} />
+          </>}
+        </View>
+        {queue && (movie.versionId || tracks.audio !== undefined || tracks.subtitle !== undefined) &&
+          <Text className="text-secondary text-lg">{t('library:castDefaults')}</Text>}
+        {current && <Transport current={current} pending={pending}
+          send={command => void send(device, command)} />}
+      </View>;
+    })}
+  </>;
+}
+
+function Transport({ current, pending, send }: Controls & { current: Playing }) {
+  const t = useMessages();
+  const step = useRef<ReturnType<typeof skipTarget> | undefined>(undefined);
+  useEffect(() => { step.current = undefined; }, [current.revision, current.itemId]);
+  const { title, position, duration, paused, sound, tracks, repeat, shuffled } = current;
+  const order = deviceQueue(current);
+  const { back, forward } = skipSteps();
+  const skip = (seconds: number) => {
+    if (!current.canSeek || !duration) return;
+    const target = step.current = skipTarget(step.current, position, duration, seconds, Date.now());
+    if (target.target !== target.base) send({ type: 'seek', position: target.target });
+  };
+  return <>
+    <Text className="text-ink text-lg">{[title, formatPlaybackTime(position) +
+      (duration ? ' / ' + formatPlaybackTime(duration) : '')].filter(Boolean).join(' · ')}</Text>
+    <View className="flex-row items-center flex-wrap gap-3">
+      {order?.navigate && <Action iconOnly icon="previous" label={t('library:castPreviousItem')}
+        disabled={!order.previous} pending={pending} press={() => send({ type: 'previous' })} />}
+      {current.canSeek && !!duration && <Action iconOnly icon={{ skip: -back }} label={t('player:backSeconds', { value: back })}
+        pending={pending} press={() => skip(-back)} />}
+      <Action icon={paused ? 'play' : 'pause'} label={t(paused ? 'library:continueCast' : 'common:pause')}
+        pending={pending} press={() => send({ type: paused ? 'resume' : 'pause' })} />
+      {current.canSeek && !!duration && <Action iconOnly icon={{ skip: forward }} label={t('player:forwardSeconds', { value: forward })}
+        pending={pending} press={() => skip(forward)} />}
+      {order?.navigate && <Action iconOnly icon="next" label={t('library:castNextItem')}
+        disabled={!order.next} pending={pending} press={() => send({ type: 'next' })} />}
+      <Action icon="stop" label={t('library:stopCast')} pending={pending} press={() => send({ type: 'stop' })} />
+    </View>
+    {order && (current.queue || repeat || shuffled !== undefined) && <View className="flex-row items-center flex-wrap gap-3">
+      {current.queue && <Text className="text-secondary text-lg">{t('player:queue')} · {formatNumber(current.queue.index + 1)}
+        {' / '}{formatNumber(current.queue.length)}</Text>}
+      {order.repeat && <Action label={t(repeat === 'one' ? 'library:groupRepeatOne' : repeat === 'all' ? 'library:groupRepeatAll' : 'library:groupRepeatNone')}
+        pending={pending} press={() => send({ type: 'repeat', mode: order.repeat! })} />}
+      {shuffled !== undefined && <Action toggle checked={shuffled} label={t('library:groupShuffle')}
+        pending={pending} press={() => send({ type: 'shuffle', enabled: !shuffled })} />}
+    </View>}
+    {sound && <Sound key={current.revision ?? current.itemId} sound={sound} pending={pending} send={send} />}
+    {!!tracks?.length && <View className="flex-row items-center flex-wrap gap-3">
+      {mediaTrackGroups(tracks, deviceTrackPreferences()).map(({ kind, rows, choices }) => {
+        const options = choices.filter(row => row.value !== -2);
+        const menu = trackMenuOptions(options, rows);
+        const search = menu.searchKeywords && { panelHint: menu.panelHint,
+          keywords: new Map(options.map(row => [String(row.value), menu.searchKeywords!(row)])) };
+        return <TVChoices key={kind} label={t(kind === 'audio' ? 'player:audioTrack' : 'player:subtitles')}
+          disabled={pending} selected={current[kind] === undefined ? [] : [String(current[kind])]}
+          search={search} choices={menu.choices.map(row => ({ value: String(row.value), label: displayTrack(row) }))}
+          choose={id => send({ type: kind === 'audio' ? 'audio-track' : 'subtitle-track', index: Number(id) })} />;
+      })}
+    </View>}
+  </>;
+}
+
+function Sound({ sound, pending, send }: Controls & { sound: NonNullable<Playing['sound']> }) {
+  const t = useMessages(), name = t('player:volume');
+  const { muted, mute, setVolume, volume } = sound;
+  const [draft, setDraft] = useState<string>();
+  useEffect(() => setDraft(undefined), [volume]);
+  const text = draft ?? String(volume ?? '');
+  const valid = /^(?:0|[1-9]\d?|100)$/.test(text) && Number(text) !== volume;
+  const apply = () => { if (!pending && valid) send({ type: 'volume', level: Number(text) }); };
+  const change = (up: boolean) => {
+    if (!(up ? sound.up : sound.down) && (!setVolume || volume === undefined)) return;
+    const command = volumeStep(sound, up);
+    return <Action iconOnly icon={up ? 'plus' : 'minus'} label={t(up ? 'admin:increase' : 'admin:decrease', { name })}
+      disabled={!command} pending={pending} press={() => { if (command) { setDraft(undefined); send(command); } }} />;
+  };
+  return <View className="flex-row items-center flex-wrap gap-3">
+    {mute && <Action label={muted === undefined ? t('player:mute') + ' / ' + t('player:unmute')
+      : t(muted ? 'player:unmute' : 'player:mute')} pending={pending} press={() => send({ type: mute })} />}
+    {change(false)}
+    {setVolume ? <TextInput className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
+      accessibilityLabel={name} keyboardType="number-pad" value={text} maxLength={3} editable={!pending}
+      selectTextOnFocus onChangeText={setDraft} onSubmitEditing={apply} />
+      : volume !== undefined && <Text className="text-ink text-lg">{formatNumber(volume)}%</Text>}
+    {change(true)}
+    {setVolume && <Action label={t('common:apply')} disabled={!valid} pending={pending} press={apply} />}
+  </View>;
+}

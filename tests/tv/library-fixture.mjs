@@ -87,6 +87,9 @@ let seriesRule = { ...program, Name: 'Studio reruns', ProgramId: program.Id, Id:
 let movieRevision = 0, recordingRevision = 0, encoding;
 let lockMetadata = false;
 let position = 32 * 10_000_000;
+const screen = { Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
+  ServerId: 'native-tv-library', UserId: userId, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'],
+  SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue', 'SetVolume', 'Mute', 'Unmute'] };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (!url.pathname.startsWith('/library/')) return res.writeHead(404).end();
@@ -229,6 +232,32 @@ const server = createServer(async (req, res) => {
   const movie = { Id: movieId, Type: 'Movie', Name: title, LockData: lockMetadata, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
     GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
+  if (path === 'Sessions' && query.has('controllableByUserId')) {
+    if (query.get('controllableByUserId') !== userId) return json(403, {});
+    record({ directory: true });
+    return json(200, [screen, { ...screen, Id: 'guest', UserId: guest.Id, DeviceName: 'Private screen' }]);
+  }
+  if (path.startsWith('Sessions/lounge/') && req.method === 'POST') {
+    const operation = path.slice('Sessions/lounge/'.length);
+    if (operation === 'Playing' && query.get('itemIds') === movieId && query.get('playCommand') === 'PlayNow') {
+      screen.NowPlayingItem = movie;
+      screen.PlayState = { PlaySessionId: 'lounge-session', IsPaused: false, CanSeek: true,
+        PositionTicks: Number(query.get('startPositionTicks')), IsMuted: false, VolumeLevel: 35,
+        RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' };
+      screen.NowPlayingQueue = [{ Id: movieId, PlaylistItemId: 'opening' }];
+      screen.PlaylistItemId = 'opening';
+    } else if (operation === 'Playing' && query.get('itemIds') === movieId && query.get('playCommand') === 'PlayNext') {
+      screen.NowPlayingQueue.splice(1, 0, { Id: movieId, PlaylistItemId: 'encore' });
+    } else if (operation === 'Playing/Pause') screen.PlayState.IsPaused = true;
+    else if (operation === 'Command' && body.Name === 'SetRepeatMode') screen.PlayState.RepeatMode = body.Arguments.RepeatMode;
+    else if (operation === 'Playing/Stop') {
+      delete screen.NowPlayingItem;
+      delete screen.PlayState;
+    } else return json(400, {});
+    record({ cast: query.get('playCommand') || body?.Name || operation,
+      position: screen.PlayState?.PositionTicks, repeat: screen.PlayState?.RepeatMode });
+    return res.writeHead(204).end();
+  }
   if (path === 'Users/' + userId) return json(200, {
     Id: userId, Configuration: { HidePlayedInLatest: true },
     Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },

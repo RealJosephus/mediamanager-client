@@ -14,6 +14,7 @@ import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, M
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
 import { TVChoices } from './PluginFields';
+import { TVPlaybackDevices } from './TVPlaybackDevices';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
@@ -39,6 +40,7 @@ type Common = {
 };
 type MovieProps = VideoActions & {
   trackPreferences: TrackPreferences;
+  canCast?: boolean;
   movie: LibraryMovie; historyTarget?: string; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean;
   play(position: number, options: Preselection): void; changeVersion(id: string): void;
   showSpoiler(): void; next?(): void;
@@ -280,6 +282,8 @@ function Controls({ props, inline, values, choose }: {
   const groups = mediaTrackGroups(version?.tracks, deviceTrackPreferences());
   const [technical, explain] = useState(false);
   const play = (position: number) => props.play(position, values);
+  const [casting, cast] = useState(false);
+  const castButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const entered = useRef(false);
   useEffect(() => {
@@ -312,6 +316,14 @@ function Controls({ props, inline, values, choose }: {
         {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? syncItemAction(props.movie).label
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
         <DetailActions item={movie} actions={props} busy={busy} />
+        {props.canCast && <Action ref={castButton} iconOnly icon="tv" label={t('library:cast')} disabled={busy} press={() => cast(true)} />}
+        {props.canCast && casting && <Panel title={t('library:cast')} close={() => {
+          cast(false);
+          requestAnimationFrame(() => castButton.current?.requestTVFocus?.());
+        }}>
+          <TVPlaybackDevices hub={props.hub} movie={movie} tracks={values} server={props.name}
+            resume={resumeAt(movie, props.context)} />
+        </Panel>}
       </>}
       {movie.spoilerHidden && <Action label={t('library:showSpoiler')} disabled={busy} press={props.showSpoiler} />}
       {movie.missing && <Text className="text-secondary text-xl">{t('library:missing')}</Text>}

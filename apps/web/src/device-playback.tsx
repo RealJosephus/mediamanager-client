@@ -1,6 +1,7 @@
 import { formatPlaybackTime, message as localText } from '@mediamanager/i18n';
 import { deviceTrackPreferences } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { deviceQueue, usePlaybackDevices, volumeStep, type PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { DeviceTransport, LibraryMovie, PlaybackDevice } from '@mediamanager/app-state/library';
 import { mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
@@ -39,18 +40,27 @@ export function DevicePlayback({ showLabel, ...props }: Props & { showLabel?: bo
 }
 
 export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
-  const slot = movie.slotId!;
-  const [devices, update] = useState<PlaybackDevice[]>();
-  const [refreshing, setRefreshing] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [failed, fail] = useState(false);
-  const [notice, setNotice] = useState<{ sent: string } | 'error'>();
-  const [retry, refresh] = useState(0);
-  const revision = useRef(0);
-  const sending = useRef(false);
-  const readNow = useRef<() => void>(null);
+  const [visible, setVisible] = useState(!document.hidden);
+  useEffect(() => {
+    const change = () => setVisible(!document.hidden);
+    document.addEventListener('visibilitychange', change);
+    return () => document.removeEventListener('visibilitychange', change);
+  }, []);
+  const controller = useMemo<PlaybackController>(() => ({
+    playbackDevices: slot => source.call('playbackDevices', slot),
+    playOnDevice: (...args) => source.call('playOnDevice', ...args),
+    enqueueOnDevice: (...args) => source.call('enqueueOnDevice', ...args),
+    controlDevice: (...args) => source.call('controlDevice', ...args),
+  }), [source]);
   const reload = useRef<HTMLButtonElement>(null);
   const restore = useRef<HTMLElement | null>(null);
+  const { devices, refreshing, busy, pending, failed, error, status, send, refresh } =
+    usePlaybackDevices(controller, movie, tracks, visible, () => {
+      const active = document.activeElement;
+      if (active && reload.current?.closest('.playback-devices')?.contains(active)) {
+        restore.current = active.closest<HTMLElement>('.playback-devices > section');
+      }
+    });
 
   useLayoutEffect(() => {
     const section = restore.current;
@@ -61,83 +71,19 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
     if (target) focusAndReveal(target);
   }, [devices]);
 
-  useEffect(() => {
-    if (!notice || notice === 'error') return;
-    const timer = setTimeout(() => setNotice(undefined), 3500);
-    return () => clearTimeout(timer);
-  }, [notice]);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let reading = false;
-    const generation = ++revision.current;
-    async function read() {
-      // A manual refresh can join a background poll already in flight.
-      if (reading || sending.current || revision.current !== generation) return;
-      clearTimeout(timer);
-      if (!document.hidden) {
-        reading = true;
-        try {
-          const values = await source.call('playbackDevices', slot);
-          if (revision.current === generation) {
-            const active = document.activeElement;
-            if (active && reload.current?.closest('.playback-devices')?.contains(active)) {
-              restore.current = active.closest<HTMLElement>('.playback-devices > section');
-            }
-            update(values); fail(false);
-          }
-        } catch { if (revision.current === generation) fail(true); }
-        finally {
-          reading = false;
-          if (revision.current === generation) setRefreshing(false);
-        }
-      }
-      if (revision.current === generation) timer = setTimeout(read, 5000);
-    }
-    readNow.current = read;
-    void read();
-    return () => { readNow.current = null; ++revision.current; clearTimeout(timer); };
-  }, [source, slot, retry]);
-
-  async function send(device: PlaybackDevice, command: DeviceTransport | number | 'next' | 'last') {
-    if (sending.current || refreshing || failed) return;
-    sending.current = true;
-    const generation = ++revision.current;
-    setBusy(true);
-    setNotice(undefined);
-    const target = { slotId: device.slotId, id: device.id };
-    try {
-      if (typeof command === 'number') {
-        await source.call('playOnDevice', target, { id: movie.id, versionId: movie.versionId, slotId: slot }, command, tracks);
-      } else if (typeof command === 'string') {
-        if (!device.playing?.revision || !device.playing.queueControls) throw Error('configuration-changed');
-        await source.call('enqueueOnDevice', { ...target, revision: device.playing.revision }, { id: movie.id, slotId: slot }, command);
-      } else await source.call('controlDevice', { ...target, revision: device.playing?.revision }, command);
-      if (revision.current === generation) setNotice({ sent: device.name });
-    } catch {
-      if (revision.current === generation) setNotice('error');
-    } finally {
-      sending.current = false;
-      if (revision.current === generation) { setBusy(false); refresh(value => value + 1); }
-    }
-  }
-
-  const error = !refreshing && (failed || notice === 'error');
-  const status = refreshing ? localText('library:searchingDevices') : failed ? localText('library:deviceRefresh') :
-    notice === 'error' ? localText('library:castError') : notice && localText('library:requestSent', { name: notice.sent });
-  const pending = busy || refreshing || failed;
   return <>
     <div className="receiver-source" data-failed={failed || undefined}>
       <p><bdi>{movie.title}</bdi>
         {!!devices?.length && <span role="status" data-error={error || undefined}>{status || <bdi title={server}>{server}</bdi>}</span>}
       </p>
       <LoadButton compactIcon="reload" ref={reload} label={localText(failed ? 'common:retry' : 'library:refreshDevices')}
-        disabled={busy} pending={refreshing} load={() => { setNotice(undefined); setRefreshing(true); readNow.current?.(); }} />
+        disabled={busy} pending={refreshing} load={refresh} />
     </div>
     {!devices?.length && <EmptyState icon={error ? 'warning' : 'tv'}
       title={status || localText('library:noReceivers')} hint={error || failed ? undefined : localText('library:castHelp')} />}
     {devices?.map(device => {
       const current = device.playing;
+      const order = current && deviceQueue(current);
       return <section key={device.id} aria-label={device.name}>
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
         <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />
@@ -155,8 +101,8 @@ export function DevicePanel({ source, movie, server, resume, tracks }: Props) {
           <ReceiverTransport key={current.revision ?? current.itemId} current={current} pending={pending} send={command => void send(device, command)} />
           {current.revision && current.queueControls && (current.repeat || current.shuffled !== undefined) &&
             <div className="receiver-modes">
-              {current.repeat && <button type="button" className="secondary" aria-disabled={pending}
-                onClick={() => void send(device, { type: 'repeat', mode: current.repeat === 'none' ? 'all' : current.repeat === 'all' ? 'one' : 'none' })}>
+              {order?.repeat && <button type="button" className="secondary" aria-disabled={pending}
+                onClick={() => void send(device, { type: 'repeat', mode: order.repeat! })}>
                 {localText(current.repeat === 'none' ? 'library:groupRepeatNone' :
                   current.repeat === 'all' ? 'library:groupRepeatAll' : 'library:groupRepeatOne')}
               </button>}
@@ -174,6 +120,7 @@ function ReceiverTransport({ current, pending, send }: {
 }) {
   const step = useRef<ReturnType<typeof skipTarget> | undefined>(undefined);
   const { position: time, duration = 0, paused, canSeek: seekable } = current;
+  const order = deviceQueue(current);
   return <><InlineTransport state={{ time, duration, paused, ended: false, seekable }} pending={pending}
     toggle={() => send({ type: paused ? 'resume' : 'pause' })} skip={seconds => {
       const next = step.current = skipTarget(step.current, time, duration, seconds, performance.now());
@@ -181,14 +128,13 @@ function ReceiverTransport({ current, pending, send }: {
     }}>
     <IconButton icon="stop" label={localText('library:stopCast')} aria-disabled={pending} onClick={() => send({ type: 'stop' })} />
   </InlineTransport>
-  {current.revision && current.queueControls && (!current.queue || current.queue.length > 1) &&
+  {order?.navigate &&
     <div className="receiver-queue" role="group" aria-label={localText('player:queue')} dir="ltr">
       <IconButton icon="previous" label={localText('library:castPreviousItem')}
-        aria-disabled={pending || current.queue?.index === 0} onClick={() => send({ type: 'previous' })} />
+        aria-disabled={pending || !order.previous} onClick={() => send({ type: 'previous' })} />
       {current.queue ? <bdi dir="ltr">{current.queue.index + 1} / {current.queue.length}</bdi> : <bdi>{localText('player:queue')}</bdi>}
       <IconButton icon="next" label={localText('library:castNextItem')}
-        aria-disabled={pending || !!current.queue && current.queue.index === current.queue.length - 1 &&
-          current.repeat !== 'one' && current.repeat !== 'all'} onClick={() => send({ type: 'next' })} />
+        aria-disabled={pending || !order.next} onClick={() => send({ type: 'next' })} />
     </div>}
   {current.sound && <ReceiverSound sound={current.sound} pending={pending} send={send} />}
   {!!current.tracks?.length && <div className="receiver-tracks">
@@ -211,13 +157,12 @@ function ReceiverSound({ sound, pending, send }: {
   const valid = /^(?:0|[1-9]\d?|100)$/.test(text);
   const name = localText('player:volume');
   const step = (up: boolean) => {
-    const native = up ? sound.up : sound.down;
-    if (!native && (!setVolume || volume === undefined)) return;
+    if (!(up ? sound.up : sound.down) && (!setVolume || volume === undefined)) return;
+    const command = volumeStep(sound, up);
     return <IconButton icon={up ? 'plus' : 'minus'} label={localText(up ? 'admin:increase' : 'admin:decrease', { name })}
-      aria-disabled={pending || volume === (up ? 100 : 0)} onClick={() => {
+      aria-disabled={pending || !command} onClick={() => {
         setDraft(undefined);
-        if (native) send({ type: up ? 'volume-up' : 'volume-down' });
-        else if (volume !== undefined) send({ type: 'volume', level: Math.min(100, Math.max(0, volume + (up ? 5 : -5))) });
+        if (command) send(command);
       }} />;
   };
   return <form className="receiver-sound" aria-label={name} onSubmit={event => {

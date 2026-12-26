@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { deviceQueue, sendPlaybackRequest, volumeStep, type PlaybackController } from '../../packages/app-state/src/device-playback.ts';
+import type { PlaybackDevice } from '../../packages/app-state/src/library.ts';
+
+const slotId = 'lobby', movie = { slotId, id: 'film', versionId: 'edition' };
+const screen: PlaybackDevice = { id: 'receiver', slotId, name: 'Lounge', client: 'Projector' };
+const playing = { itemId: 'episode', title: 'The coast', paused: true, position: 15, canSeek: false,
+  revision: 'active-edition', queueControls: true, queue: { index: 1, length: 2 } };
+
+test('TV and Web route starts with the selected edition and use the receiver revision for active commands', async () => {
+  const calls: unknown[] = [];
+  const controller: PlaybackController = {
+    async playbackDevices() { return [screen]; },
+    async playOnDevice(...args) { calls.push(['play', ...args]); },
+    async enqueueOnDevice(...args) { calls.push(['queue', ...args]); },
+    async controlDevice(...args) { calls.push(['control', ...args]); },
+  };
+  const tracks = { audio: 4, subtitle: -1 };
+  const device = { ...screen, playing };
+  await sendPlaybackRequest(controller, movie, tracks, screen, 32);
+  await sendPlaybackRequest(controller, movie, tracks, device, 'next');
+  await sendPlaybackRequest(controller, movie, tracks, device, { type: 'repeat', mode: 'one' });
+  await assert.rejects(sendPlaybackRequest(controller, movie, tracks, { ...device, slotId: 'other' }, 0), /forbidden/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, tracks, screen, { type: 'stop' }), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, tracks, { ...screen, playing: { ...playing, revision: undefined } },
+    'last'), /configuration-changed/);
+  const target = { slotId, id: screen.id };
+  assert.deepEqual(calls, [
+    ['play', target, movie, 32, tracks],
+    ['queue', { ...target, revision: playing.revision }, { id: movie.id, slotId }, 'next'],
+    ['control', { ...target, revision: playing.revision }, { type: 'repeat', mode: 'one' }],
+  ]);
+});
+
+test('receiver options respect queue boundaries, repeat state and the reported sound controls', () => {
+  assert.equal(deviceQueue({ ...playing, revision: undefined }), undefined);
+  assert.equal(deviceQueue({ ...playing, queueControls: false }), undefined);
+  assert.deepEqual(deviceQueue({ ...playing, repeat: 'none' }), { navigate: true, previous: true, next: false, repeat: 'all' });
+  assert.deepEqual(deviceQueue({ ...playing, repeat: 'all' }), { navigate: true, previous: true, next: true, repeat: 'one' });
+  assert.deepEqual(deviceQueue({ ...playing, repeat: 'one', queue: { index: 0, length: 2 } }),
+    { navigate: true, previous: false, next: true, repeat: 'none' });
+  const sound = { setVolume: true, up: false, down: false };
+  assert.equal(volumeStep(sound, true), undefined);
+  assert.equal(volumeStep({ ...sound, volume: 0, down: true }, false), undefined);
+  assert.deepEqual(volumeStep({ ...sound, volume: 3 }, false), { type: 'volume', level: 0 });
+  assert.deepEqual(volumeStep({ ...sound, volume: 98 }, true), { type: 'volume', level: 100 });
+  assert.deepEqual(volumeStep({ ...sound, volume: 98, up: true }, true), { type: 'volume-up' });
+});

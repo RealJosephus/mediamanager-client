@@ -1168,6 +1168,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const edit = item.slotId ? editMetadata(item.slotId, item.metadataPage, mediaHeading(item).text, item.metadataPageLabel) : undefined;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
+        canCast={!group && !!slot?.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId)}
         add={add} collect={collect} edit={edit}
         historyTarget={watchHistoryTarget(movie, originSlots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
         favorite={() => void run(() => hub.setFavorite(movie, !movie.favorite), detail => { changed.current = true; setMovie(detail); })}

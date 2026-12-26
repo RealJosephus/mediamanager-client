@@ -180,6 +180,13 @@ const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|L
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
 if (!sqlite) {
+  const cast = requests.filter(row => row.cast);
+  assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode', 'Playing/Stop']);
+  assert.equal(cast[0].position, 320000000);
+  assert.equal(cast[3].repeat, 'RepeatAll');
+  for (const command of cast) {
+    assert.equal(requests.slice(0, requests.indexOf(command)).findLast(row => row.directory || row.cast)?.directory, true);
+  }
   const id = 'b4'.repeat(16);
   const opens = requests.filter(r => r.path === 'Items/' + id + '/PlaybackInfo');
   assert.deepEqual(opens.slice(0, 2).map(row => [row.source, row.position, row.audio, row.subtitle, row.bitrate]), [
