@@ -56,6 +56,11 @@ function observe(page) {
           invalid: body.querySelectorAll('.server-login [aria-invalid=true]').length,
         }),
         comments: body.querySelector('.danmaku-panel [role=switch]')?.getAttribute('aria-checked'),
+        transfers: body.querySelector('.mm-transfer') ? {
+          clicks: Number(body.dataset.transferClicks ?? 0),
+          failed: body.querySelectorAll('.mm-transfer [role=alert]').length,
+          disabled: body.querySelectorAll('.mm-transfer button:disabled').length,
+        } : undefined,
         commentStatus: !!body.querySelector('.danmaku-status [role=status]'),
         canvas: !!body.querySelector('.danmaku-overlay canvas'),
       }), undefined, { timeout: 1500 }).catch(() => null);

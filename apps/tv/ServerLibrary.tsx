@@ -162,6 +162,7 @@ function QualitySettings({ hub, slots, locale, autoLoad = false }: {
       if (!pending) values ? setValues(undefined) : void update();
     }} />}
     {autoLoad && <Text className="text-secondary text-lg">{t('library:qualityDefaultsNote')}</Text>}
+    {autoLoad && !values && !error && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {values && qualitySettings.map(field => <View key={field.key} className="gap-2 rounded-xl bg-stage p-4">
       <Text className="text-ink text-xl font-semibold">{t(field.labelKey)}</Text>
       <TVChoices
@@ -173,7 +174,8 @@ function QualitySettings({ hub, slots, locale, autoLoad = false }: {
       />
     </View>)}
     {error && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:qualityError')}</Text>}
-    {tests.length > 0 && <>
+    {autoLoad && error && !values && <Action label={t('common:retry')} press={() => void update()} />}
+    {(!autoLoad || values || error) && tests.length > 0 && <>
       <Text className="text-ink text-xl font-semibold">{t('library:transferTitle')}</Text>
       <Text className="text-secondary text-lg">{t('library:transferNote')}</Text>
       {tests.map(row => <View key={row.slotId} className="gap-2 rounded-xl bg-stage p-4">

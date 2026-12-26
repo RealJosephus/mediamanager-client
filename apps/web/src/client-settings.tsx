@@ -629,6 +629,9 @@ function QualitySettingsPanel({ source, slots, locale }: { source: Source; slots
   }, []);
 
   const networkField = qualitySettings.find(field => field.key === 'network')!;
+  // Loading preferences inserts several rows above the transfer controls.
+  // Keep the controls out of the hit area until their position is known.
+  const loading = !values && !error;
   const networkGroups = [
     { title: t('library:networkStandard'), video: 'standardVideo', music: 'standardMusic' },
     { title: t('library:networkMetered'), video: 'meteredVideo', music: 'meteredMusic' },
@@ -636,7 +639,8 @@ function QualitySettingsPanel({ source, slots, locale }: { source: Source; slots
 
   return (
     <>
-      <section className="mm-settings-card" aria-label={t('library:qualityDefaults')}>
+      <section className="mm-settings-card" aria-label={t('library:qualityDefaults')} aria-busy={loading || pending}>
+        {loading && <p role="status">{t('library:loading')}</p>}
         {values && <>
           <ChoiceMenu<string>
             label={t(networkField.labelKey)}
@@ -665,9 +669,11 @@ function QualitySettingsPanel({ source, slots, locale }: { source: Source; slots
             ))}
           </div>
         </>}
-        {error && <p role="alert">{t('library:qualityError')}</p>}
+        {error && <p role="alert">{t('library:qualityError')}
+          {!values && <button type="button" className="secondary" onClick={() => void update()}>{t('common:retry')}</button>}
+        </p>}
       </section>
-      {tests.length > 0 && <section className="mm-settings-card" aria-label={t('library:transferTitle')}>
+      {!loading && tests.length > 0 && <section className="mm-settings-card" aria-label={t('library:transferTitle')}>
         <h4>{t('library:transferTitle')}</h4>
         <p className="mm-transfer-note">{t('library:transferNote')}</p>
         <div className="mm-settings-grid-2">

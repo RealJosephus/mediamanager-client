@@ -175,12 +175,29 @@ for (const [engine, secure, backend] of [
     const chooseQuality = page => page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Network and quality' }).click();
     const profile = 'Video on cellular or metered networks ';
     await librarySettings(pages[0]).click();
+    // The test button must never be clickable while the rows above it are
+    // still waiting for the real SQLite read in the library worker.
+    await pages[0].evaluate(() => {
+      const state = document.body.dataset;
+      const observer = new MutationObserver(() => {
+        const button = document.querySelector('.mm-transfer button:enabled');
+        if (!button) return;
+        const preferences = document.querySelector('section[aria-label="Playback quality defaults"]');
+        state.preferencesReady = String(preferences?.getAttribute('aria-busy') === 'false' && !!preferences.querySelector('button'));
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+      document.addEventListener('click', event => {
+        if (event.target.closest('.mm-transfer button')) state.transferClicks = String(Number(state.transferClicks || 0) + 1);
+      }, true);
+    });
     await chooseQuality(pages[0]);
     const speed = pages[0].getByRole('region', { name: 'Server speed test' });
     const alice = speed.getByRole('group', { name: /Alice/ });
     const bob = speed.getByRole('group', { name: /Bob/ });
     const start = alice.getByRole('button', { name: 'Test speed' });
     await start.waitFor();
+    assert.equal(await pages[0].evaluate(() => document.body.dataset.preferencesReady), 'true');
     assert.deepEqual(transfers, []);
     if (engine === chromium && secure) {
       mode = 'short';
@@ -197,8 +214,10 @@ for (const [engine, secure, backend] of [
       assert.deepEqual(transfers.splice(0), Array.from({ length: 2 }, () => ({ account: accounts.Alice.id, size: 131072 })));
       mode = 'complete';
     }
-    await start.click();
-    await alice.getByRole('status').filter({ hasText: /Mbps · .* MiB downloaded/ }).waitFor();
+    await observeStep(t, 'account speed measurement', [pages[0]], async () => {
+      await start.click();
+      await alice.getByRole('status').filter({ hasText: /Mbps · .* MiB downloaded/ }).waitFor();
+    }, () => ({ engine: engine.name(), backend, sizes: transfers.map(entry => entry.size) }));
     const sizes = [131072, 524288, 1048576, 2097152, 2097152];
     assert.ok(transfers.length >= 1 && transfers.length <= sizes.length);
     assert.deepEqual(transfers, sizes.slice(0, transfers.length).map(size => ({ account: accounts.Alice.id, size })));
