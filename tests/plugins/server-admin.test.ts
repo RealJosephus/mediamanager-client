@@ -996,14 +996,16 @@ test('cancellation follows one reviewed installation and completion can win the 
       ] : []);
       if (init?.method === 'POST') {
         assert.equal(path, 'Packages/Installed/Test?' + new URLSearchParams({ assemblyGuid: id, version: release.version,
-          repositoryUrl: release.repositoryUrl, checksum: release.checksum, installOnly: 'true', installationId: operation.id }));
+          repositoryUrl: release.repositoryUrl, checksum: release.checksum, installOnly: 'true',
+          includeNodeDetails: 'true', installationId: operation.id }));
         entered.resolve();
         return finish.promise;
       }
       assert.equal(init?.method, 'DELETE');
       assert.equal(path, 'Packages/Installing/' + id + '?installationId=' + operation.id);
       if (++deletes === 1 && mode === 'early') throw conflict;
-      if (mode === 'committed') finish.resolve(new Response(null, { status: 204 }));
+      if (mode === 'committed') finish.resolve(Response.json({ id: 'test', guid: id,
+        version: release.version, digest: 'c'.repeat(64), enabled: true }));
       else finish.reject(conflict);
       if (mode === 'conflict' || mode === 'committed') throw conflict;
       return new Response(null, { status: 204 });
@@ -1024,10 +1026,35 @@ test('cancellation follows one reviewed installation and completion can win the 
   }
 });
 
+test('repository receipts allow disabled installs and reject replacements with the same version', async () => {
+  const receipt = { guid: id, id: 'fixture', version: '1.0.0', enabled: false, digest: 'd'.repeat(64) };
+  for (const mode of ['disabled', 'replaced', 'enabled', 'incorrect-status', 'extensions', 'wrong-owner'] as const) {
+    let posted = false;
+    const guard = packageGuard(async (path, init) => {
+      if (init?.method === 'POST') {
+        assert.equal(path, 'Packages/Installed/Fixture?assemblyGuid=' + id + '&installOnly=true&includeNodeDetails=true');
+        posted = true;
+        return Response.json(receipt);
+      }
+      assert.equal(path, 'Plugins?includeNodeDetails=true');
+      return Response.json(!posted ? [] : [{
+        Id: id, Name: 'Fixture', Status: mode === 'incorrect-status' || mode === 'enabled' ? 'Active' : 'Disabled',
+        NodePackage: { id: mode === 'wrong-owner' ? 'other' : receipt.id, version: receipt.version,
+          enabled: mode === 'enabled', digest: mode === 'replaced' ? 'c'.repeat(64) : receipt.digest,
+          extensions: mode === 'extensions' ? ['playbackObserver'] : [] },
+      }]);
+    });
+    const result = guard.install('Packages/Installed/Fixture?assemblyGuid=' + id, id, receipt.version);
+    if (mode === 'disabled') assert.deepEqual(await result, { name: 'Fixture', version: receipt.version, enabled: false });
+    else await assert.rejects(result, /configuration-changed/);
+  }
+});
+
 test('directory reviews and cache actions bind the inspected bytes and the installed selection to one connection', async () => {
   const path = '/opt/Server Packages/Example';
   const installed = { id: 'example', version: '1.0.0', enabled: false, digest: 'c'.repeat(64) };
   const candidate = { id: 'example', guid: id, name: 'Example', owner: 'Example Org', version: '1.1.0-rc.2',
+    packageName: '@example/example', enabled: false, installedDigest: installed.digest, retained: false, sameOwner: true,
     targetAbi: '13.0.0', digest: 'd'.repeat(64), compatible: true };
   const mutations: string[] = [];
   const request = async (url: string, init?: RequestInit) => {
@@ -1064,6 +1091,7 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
   const review = await load();
   assert.ok(validateUiSchema(review.schema).valid);
   assert.match(String(review.values.details), /1\.0\.0.*Disabled/);
+  assert.match(String(review.values.details), /Status after installation · Disabled/);
   assert.ok(String(review.values.details).includes(candidate.digest));
   const apply = () => admin.performAdminAction('applyPackage', {}, review.baselineSnapshot);
   await assert.rejects(connect().performAdminAction('applyPackage', {}, review.baselineSnapshot), /configuration-changed/);
@@ -1078,6 +1106,8 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
   const next = await load();
   installed.digest = 'e'.repeat(64);
   await assert.rejects(admin.performAdminAction('clearCache', { cachePlugin: 'example' }, next.baselineSnapshot), /configuration-changed/);
+  await assert.rejects(admin.performAdminAction('inspectPackage', { packagePath: path }, next.baselineSnapshot), /configuration-changed/);
+  candidate.installedDigest = installed.digest;
   candidate.compatible = false;
   await admin.performAdminAction('inspectPackage', { packagePath: path }, next.baselineSnapshot);
   const blocked = await load();
@@ -1085,6 +1115,13 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
   await assert.rejects(admin.performAdminAction('applyPackage', {}, blocked.baselineSnapshot), /forbidden/);
   await admin.performAdminAction('cancelReview', {}, blocked.baselineSnapshot);
   assert.equal((await load()).values.packagePath, '');
+  candidate.compatible = true;
+  candidate.sameOwner = false;
+  await admin.performAdminAction('inspectPackage', { packagePath: path }, (await load()).baselineSnapshot);
+  const conflict = await load();
+  assert.match(String(conflict.values.details), /another package or configuration store/);
+  assert.ok(!conflict.schema.sections.some(section => section.fields.some(field => field.id === 'applyPackage')));
+  await assert.rejects(admin.performAdminAction('applyPackage', {}, conflict.baselineSnapshot), /forbidden/);
   assert.deepEqual(mutations, ['Plugins/example/Update']);
 });
 

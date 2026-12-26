@@ -26,7 +26,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{
  * installations(): Promise<Installed[]>,
  * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
- * install(path: string, guid: string, version: string, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<boolean>,
+ * install(path: string, guid: string, version: string, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string): Promise<void>,
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
@@ -358,7 +358,10 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const [, verb = '', index] = id.split(':');
     if (/^plugin:(Enable|Disable|Uninstall):\d+$/.test(id)) await manage(verb, Number(index), baseline);
     else if (/^install:\d+$/.test(id)) {
-      if (!await install(Number(verb), baseline, operation)) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: false };
+      const result = await install(Number(verb), baseline, operation);
+      if (!result) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: false };
+      if (typeof result === 'object') return { outcome: 'completed',
+        message: result.name + ' ' + result.version + ' · ' + (result.enabled ? tr('Enabled') : tr('Disabled')) };
     } else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
       if (!consume) throw new Error('forbidden');
       await editRepositories(verb, Number(index), inputs, baseline, consume);

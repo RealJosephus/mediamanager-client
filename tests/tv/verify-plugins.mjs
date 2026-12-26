@@ -153,6 +153,7 @@ const server = createServer(async (req, res) => {
     assert.equal(url.searchParams.get('installationId'), attempt);
     assert.equal(url.searchParams.get('assemblyGuid'), movie);
     assert.equal(url.searchParams.get('installOnly'), 'true');
+    assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
     installStarted.resolve();
     await Promise.race([installCancelled.promise, new Promise(resolve => AbortSignal.timeout(15_000).addEventListener('abort', resolve))]);
     return json({}, 409);

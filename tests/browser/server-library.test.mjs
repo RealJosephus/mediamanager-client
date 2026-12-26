@@ -1387,6 +1387,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
       assert.equal(url.searchParams.get('assemblyGuid'), pluginId);
       assert.equal(url.searchParams.get('installedDigest'), 'a'.repeat(64));
       assert.equal(url.searchParams.get('enabled'), 'true');
+      assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
       installationId = url.searchParams.get('installationId');
       assert.match(installationId, /^[0-9a-f]{32}$/);
       installing.resolve();

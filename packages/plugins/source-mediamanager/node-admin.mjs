@@ -5,7 +5,8 @@ import { packageSettings } from './node-settings.mjs';
 
 /** @typedef {{id: string, version: string, digest: string}} Package */
 /** @typedef {Package & {name: string, guid: string, enabled: boolean}} Installed */
-/** @typedef {Package & {name: string, guid: string, compatible: boolean, owner: string, targetAbi: string}} Candidate */
+/** @typedef {Installed & {packageName: string, compatible: boolean, owner: string, targetAbi: string,
+ * sameOwner: boolean, retained: boolean, installedDigest: string | null}} Candidate */
 /** @typedef {{path: string, candidate: Candidate, previous?: Installed}} Review */
 
 const extensionLabels = new Map([
@@ -13,7 +14,8 @@ const extensionLabels = new Map([
   ['configurationPage', 'Configuration page'], ['context', 'Metadata context'],
   ['similar', 'Related items'], ['search', 'Library search'], ['metadata', 'Metadata provider'],
   ['recordingNfo', 'Recording metadata'], ['itemResolver', 'Library item recognition'],
-  ['intro', 'Playback introductions'], ['mediaSegment', 'Media segments'], ['route', 'Server routes'],
+  ['intro', 'Playback introductions'], ['mediaSegment', 'Media segments'], ['playbackObserver', 'Playback activity'],
+  ['route', 'Server routes'],
   ['storage', 'Storage adapter'], ['subtitle', 'Subtitle provider'], ['lyric', 'Lyrics provider'],
   ['task', 'Scheduled task'], ['listings', 'Program guide'], ['tuner', 'TV tuner'], ['channel', 'Media channel'],
 ]);
@@ -33,9 +35,16 @@ function validPackage(pkg) {
     && typeof pkg.digest === 'string' && /^[a-f0-9]{64}$/.test(pkg.digest);
 }
 
-/** @param {Installed | undefined} expected @param {Installed | undefined} actual */
+/** @typedef {Pick<Installed, 'guid' | 'digest' | 'enabled'>} Selection */
+/** @param {Selection | undefined} expected @param {Selection | undefined} actual */
 function matches(expected, actual) {
   return expected?.guid === actual?.guid && expected?.digest === actual?.digest && expected?.enabled === actual?.enabled;
+}
+
+/** @param {Installed & {status: string, features: string[]}} row @param {Package & {guid: string, enabled: boolean}} expected */
+function verified(row, expected) {
+  return row.id === expected.id && row.version === expected.version && matches(row, expected)
+    && (row.enabled ? row.status === 'Active' : row.status === 'Disabled' && row.features.length === 0);
 }
 
 /** @param {Installed} item @param {import('../media-browser-admin.mjs').Translate} tr */
@@ -113,16 +122,19 @@ export function packageGuard(request) {
       if (operation?.signal.aborted) return false;
       const expected = current && selection(current.digest, current.enabled);
       if (previous ? !expected || previous.selection !== expected : !!current) throw new Error('configuration-changed');
-      const guarded = path + '&' + (expected ?? 'installOnly=true');
-      async function verify() {
+      const guarded = path + '&' + (expected ?? 'installOnly=true') + '&includeNodeDetails=true';
+      /** @param {Response} response */
+      async function verify(response) {
+        const receipt = await response.json();
+        if (!validPackage(receipt) || typeof receipt.enabled !== 'boolean'
+          || typeof receipt.guid !== 'string' || !adminGuid.test(receipt.guid)) throw new Error('response');
         const row = await installed(guid);
-        if (row.version !== version || row.enabled !== (current?.enabled ?? true)
-          || row.status !== (row.enabled ? 'Active' : 'Disabled')) throw new Error('configuration-changed');
-        return true;
+        if (receipt.version !== version || !verified(row, receipt)
+          || current && (current.id !== row.id || current.enabled !== row.enabled)) throw new Error('configuration-changed');
+        return { name: row.name, version: row.version, enabled: row.enabled };
       }
       if (!operation) {
-        await request(guarded, { method: 'POST', timeoutMs: 15 * 60_000 });
-        return verify();
+        return verify(await request(guarded, { method: 'POST', timeoutMs: 15 * 60_000 }));
       }
       const { id, signal } = operation;
       if (!adminGuid.test(id) || /^0+$/.test(id.replaceAll('-', ''))) throw new Error('forbidden');
@@ -148,9 +160,9 @@ export function packageGuard(request) {
       const cancel = () => { cancellation = cancelAttempt(); };
       signal.addEventListener('abort', cancel, { once: true });
       try {
-        await request(guarded + '&' + suffix, { method: 'POST', timeoutMs: 15 * 60_000 });
+        const response = await request(guarded + '&' + suffix, { method: 'POST', timeoutMs: 15 * 60_000 });
         pending = false;
-        return verify();
+        return verify(response);
       } catch (error) {
         pending = false;
         if (/** @type {{status?: number}} */ (error)?.status === 409 && await cancellation) return false;
@@ -217,13 +229,17 @@ export function nodePackages(request) {
         const prompt = previous
           ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: path })
           : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: path });
-        const details = [path, candidate.id, candidate.guid, candidate.owner, candidate.targetAbi && 'ABI ' + candidate.targetAbi,
+        const details = [path, candidate.packageName, candidate.id, candidate.guid, candidate.owner, candidate.targetAbi && 'ABI ' + candidate.targetAbi,
           'SHA-256 ' + candidate.digest, previous && tr('Installed version') + ' · ' + describe(previous, tr),
+          !candidate.sameOwner && tr('This plugin ID belongs to another package or configuration store.'),
+          candidate.sameOwner && candidate.retained && tr('Reinstalling will reuse the saved data and settings.'),
+          candidate.sameOwner && !changed && candidate.compatible && tr('Status after installation') + ' · ' +
+            (candidate.enabled ? tr('Enabled') : tr('Disabled')),
           changed && tr('The installed plugin changed. Inspect the directory again.'),
           !candidate.compatible && tr('This package requires an incompatible server version.')].filter(Boolean).join('\n');
         return { schema: { version: 1, sections: [{ id: 'directory', title: tr('Review package'), fields: [
           { id: 'details', kind: 'status-card', label: title },
-          ...(!changed && candidate.compatible ? [action('applyPackage', operation, prompt)] : []),
+          ...(!changed && candidate.compatible && candidate.sameOwner ? [action('applyPackage', operation, prompt)] : []),
           action('cancelReview', tr('Discard review'), tr('Discard this review and return to the directory entry?')),
         ] }] }, values: { details }, baselineSnapshot };
       }
@@ -252,11 +268,17 @@ export function nodePackages(request) {
           const path = inputs.packagePath;
           if (typeof path !== 'string' || !/^(?:\/(?!\/)|[a-z]:[\\/])/i.test(path) || /[\0\r\n]/.test(path)) throw new Error('invalid-setting');
           const candidate = await (await post('Plugins/Inspect', { path })).json();
-          if (!validPackage(candidate) || !adminGuid.test(candidate.guid) || typeof candidate.compatible !== 'boolean'
+          if (!validPackage(candidate) || typeof candidate.guid !== 'string' || !adminGuid.test(candidate.guid) || typeof candidate.compatible !== 'boolean'
+            || typeof candidate.packageName !== 'string' || !candidate.packageName.trim()
+            || typeof candidate.enabled !== 'boolean' || typeof candidate.sameOwner !== 'boolean'
+            || typeof candidate.retained !== 'boolean' || candidate.retained && (candidate.enabled || candidate.installedDigest !== null)
+            || candidate.installedDigest !== null && (typeof candidate.installedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(candidate.installedDigest))
             || typeof candidate.owner !== 'string' || typeof candidate.targetAbi !== 'string'
             || typeof candidate.name !== 'string' || !candidate.name.trim()) throw new Error('response');
           const previous = (await installed()).find(row => row.id === candidate.id);
           if (previous && previous.guid !== candidate.guid) throw new Error('response');
+          if (candidate.installedDigest !== (previous?.digest ?? null) || previous && previous.enabled !== candidate.enabled)
+            throw new Error('configuration-changed');
           review = { path, candidate, previous };
           return { outcome: 'completed', message: tr('Package inspected. No changes were made.') };
         }
@@ -268,17 +290,17 @@ export function nodePackages(request) {
           await request('Plugins/' + row.id + '/Cache?' + query, { method: 'DELETE', timeoutMs: 120_000 });
           return { outcome: 'completed', message: tr('Cleared the cache for {name}.', { name: row.name }) };
         }
-        if (id !== 'applyPackage' || !review?.candidate.compatible || Object.keys(inputs).length) throw new Error('forbidden');
+        if (id !== 'applyPackage' || !review?.candidate.compatible || !review.candidate.sameOwner || Object.keys(inputs).length)
+          throw new Error('forbidden');
         const { path, candidate, previous } = review;
         const current = (await installed()).find(row => row.id === candidate.id);
         if (!matches(previous, current)) throw new Error('configuration-changed');
         const data = { path, checksum: candidate.digest };
         if (previous) await post('Plugins/' + previous.id + '/Update', { ...data, installedDigest: previous.digest, enabled: previous.enabled });
-        else await post('Plugins/Install', data);
+        else await post('Plugins/Install', { ...data, retained: candidate.retained });
         review = undefined;
         const result = (await installed()).find(row => row.id === candidate.id);
-        if (!result || result.guid !== candidate.guid || result.version !== candidate.version || result.digest !== candidate.digest
-          || previous && result.enabled !== previous.enabled) throw new Error('configuration-changed');
+        if (!result || !verified(result, candidate)) throw new Error('configuration-changed');
         return { outcome: 'completed', message: describe(result, tr) };
       } catch (error) {
         if (/** @type {{status?: number}} */ (error)?.status === 409) {

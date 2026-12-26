@@ -928,6 +928,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       async function act(state, id, inputs = {}) {
         const result = await reopenedAdmin.performAdminAction(id, inputs, state.baselineSnapshot);
         assert.equal(result.outcome, 'completed');
+        return result;
       }
       const before = await view('repositories');
       assert.deepEqual(Object.keys(before.baselineSnapshot).sort(), ['page', 'revision']);
@@ -1018,6 +1019,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), false);
       for (const verb of ['Enable', 'Disable', 'Enable', 'Uninstall']) await manage(verb, '1.1.0');
       assert.equal((await view('plugins')).pages.some(entry => entry.value === page.value), false);
+      const reinstalled = await act(await view(pkg.value), 'install:0');
+      assert.equal(reinstalled.message, 'Dashboard fixture 1.1.0 · Disabled');
+      assert.equal(runtime.plugins.get('dashboard-fixture').enabled, false);
+      await manage('Enable', '1.1.0');
+      await manage('Uninstall', '1.1.0');
       const current = await view('repositories');
       const index = current.schema.sections.findIndex((_, i) => current.values['url:' + i] === url);
       assert.ok(index >= 0);
@@ -1037,7 +1043,16 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         return review;
       };
       const slug = 'dashboard-fixture';
+      await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, name: '@other/dashboard-fixture' }));
+      const conflict = await inspect();
+      assert.match(conflict.values.details, /another package or configuration store/);
+      assert.ok(!conflict.schema.sections.some(section => section.fields.some(field => field.id === 'applyPackage')));
+      await act(conflict, 'cancelReview');
+      await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       const install = await inspect();
+      assert.ok(install.values.details.includes(manifest.name));
+      assert.match(install.values.details, /reuse the saved data and settings/);
+      assert.match(install.values.details, /Status after installation · Disabled/);
       assert.equal(runtime.plugins.get(slug).installed, false);
       await act(install, 'applyPackage');
       assert.equal(runtime.plugins.get(slug).enabled, false);
