@@ -54,17 +54,19 @@ export async function verifyWideTracks(t, { load, listen, proxy }) {
     res.end(bytes.subarray(start, end + 1));
   }));
   const { bindStreamDeliveryQuery, negotiateStreamDelivery } = await load('src/playback/stream-delivery.js');
-  const storage = { async resolveStreamDelivery() {
-    return { mode: 'redirect-proxy', source: { url: origin + '/numbered.mkv', redirectAllowed: false } };
-  } };
+  const storage = {
+    async openResponse() { assert.fail('Unexpected storage fallback'); },
+    async resolveStreamDelivery() {
+      return { mode: 'redirect-proxy', source: { url: origin + '/numbered.mkv', redirectAllowed: false } };
+    },
+  };
   const server = await listen(t, createServer(async (req, res) => {
     try {
       const { searchParams } = new URL(req.url, 'http://localhost');
       const selection = bindStreamDeliveryQuery(searchParams, req.headers.range);
-      const result = await negotiateStreamDelivery(storage, '/numbered.mkv', 'video/x-matroska', selection,
-        { send() { assert.fail('Unexpected unfiltered file response'); } }, proxy);
+      const result = await negotiateStreamDelivery(storage, '/numbered.mkv', 'video/x-matroska', selection, proxy);
       await result.send(req, res);
-    } catch (error) { res.destroy(error); }
+    } catch (error) { t.diagnostic(error.stack); res.destroy(error); }
   }));
   const decode = (file, i) => ffmpeg(['-i', 'pipe:0', '-map', '0:a:' + i, '-f', 's16le'], file);
   for (const [i, id] of [257, 65540].entries()) {
