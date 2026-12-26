@@ -222,7 +222,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     else if (pluginPage.current && !busy) pluginTrigger.current?.focus({ preventScroll: true });
     pluginPage.current = connecting && (pluginsPanelOpen || pluginPage.current && busy);
   }, [connecting, pluginsPanelOpen, busy]);
-  const [restored, setRestored] = useState(false);
+  const [restoredSource, setRestoredSource] = useState<Source>();
+  const restored = !!restoredSource && restoredSource === source.current;
   const [visible, setVisible] = useState(() => document.visibilityState === 'visible');
   const [invalidated, setInvalidated] = useState<ReadonlyMap<string, { cardsOnly: boolean }>>(() => new Map());
   const noticeRevision = useRef(0);
@@ -396,6 +397,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     let loaded = false;
     let initializing = true;
     const worker = source.current ??= openSource();
+    // Re-entering from local media can replace the worker without remounting
+    // this component. Preferences and controls must belong to the same worker.
+    setBusy(true);
 
     async function readLibrary(restore: boolean) {
       const request = ++revision;
@@ -441,7 +445,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       } finally {
         if (active && revision === request && initializing) {
           initializing = false;
-          setRestored(true);
+          setRestoredSource(worker);
           setBusy(false);
         }
       }
@@ -471,8 +475,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     return () => {
       active = false;
       document.removeEventListener('visibilitychange', onVisibility);
-      source.current?.close();
-      source.current = null;
+      if (source.current === worker) source.current = null;
+      setRestoredSource(current => current === worker ? undefined : current);
+      worker.close();
     };
   }, [openSource, keepLibrary]);
 

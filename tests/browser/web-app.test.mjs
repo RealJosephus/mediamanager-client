@@ -3830,6 +3830,10 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
       if (method === 'playback_status') return { title, time: 0, duration: 60, ended: false, paused: true };
       if (method === 'stop') { entries.push({ operation: 'stop' }); title = null; return; }
       if (method === 'library_storage') {
+        if (r.operation === 'readPreference' && r.name === 'settings_theme' && window.holdTheme) {
+          window.readingTheme = true;
+          await window.holdTheme;
+        }
         const key = JSON.stringify([r.pluginId, r.slotId, r.key]);
         if (r.operation === 'get') return values.get(key) ?? (r.key === 'history' ? history : null);
         if (r.operation === 'set') { values.set(key, r.value); return; }
@@ -5813,8 +5817,15 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await shortcut.evaluate(node => node === document.activeElement), true);
   assert.ok(await page.locator('.native-stage[data-empty]').evaluate(element =>
     !['transparent', 'rgba(0, 0, 0, 0)'].includes(getComputedStyle(element).backgroundColor)));
+  await page.evaluate(() => {
+    window.holdTheme = new Promise(resolve => { window.releaseTheme = resolve; });
+  });
   await page.locator('.native-header .mm-brand-capsule-home').click();
-  await button('Switch source or view').click();
+  await page.waitForFunction(() => window.readingTheme);
+  await page.locator('.native-library .mm-launch').waitFor();
+  assert.equal(await button('Switch source or view').count(), 0);
+  await page.evaluate(() => { window.releaseTheme(); delete window.holdTheme; });
+  await page.locator('.native-library .start-bar').getByRole('button', { name: 'Switch source or view', exact: true }).click();
   await button('Local media').click();
   await shortcut.waitFor();
   await page.keyboard.press('Enter');
