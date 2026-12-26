@@ -1061,7 +1061,13 @@ export interface SourceRealtimeConnection {
   /** Map server events to affected views. No event payload is shared between views. */
   readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed'>>;
   /** Named subscriptions for administration views. Only invalidations leave the socket owner. */
-  readonly adminFeeds?: Readonly<Record<string, { readonly start: string; readonly stop: string; readonly event: string }>>;
+  readonly adminFeeds?: Readonly<Record<string, {
+    readonly start: string;
+    readonly stop: string;
+    readonly event: string;
+    /** Additional server messages that invalidate this topic without a separate subscription. */
+    readonly additionalEvents?: readonly string[];
+  }>>;
   /** Forward just these message types to the originating session's group event decoder. */
   readonly syncMessageTypes?: readonly string[];
   /** Decoded only by the originating source while a receiver is active. */

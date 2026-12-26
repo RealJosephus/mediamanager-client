@@ -96,6 +96,46 @@ test('administration feeds subscribe once, restore after reconnect and stop on r
   assert.equal(connections, 2);
 });
 
+test('distinct administration topics share one subscription while routing unsolicited events privately', { timeout: 15000 }, async t => {
+  const { WebSocketServer } = createRequire(import.meta.url)('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const frames: string[] = [], updates: LibraryRealtimeNotice[] = [];
+  const sockets = createRealtimeSockets(event => updates.push(event));
+  t.after(async () => { await sockets.close(); server.close(); });
+  await once(server, 'listening');
+  const url = 'ws://127.0.0.1:' + server.address().port;
+  const adminFeeds = { ...feeds,
+    inventory: { ...feeds.log, additionalEvents: ['created', 'removed'] },
+    invalid: { ...feeds.devices, additionalEvents: Array<string>(16).fill('created') },
+    empty: { ...feeds.devices, additionalEvents: [''] },
+  };
+  const first = { ...slot(url, 'log', 'empty', 'invalid'), adminFeeds };
+  const second = { ...slot(url, 'inventory'), adminFeeds };
+  server.on('connection', (ws: WebSocket) => ws.addEventListener('message', ({ data }) => frames.push(String(data))));
+  const connected = once(server, 'connection');
+  sockets.replace([first, second]);
+  const [peer] = await connected;
+  await until(() => frames.includes('watch'));
+  const send = (type: string) => peer.send(JSON.stringify({ type, private: 'do not relay' }));
+  send('record');
+  send('created');
+  const notices = () => updates.filter(update => update.type === 'admin-update');
+  await until(() => notices().length >= 3);
+  sockets.replace([second]);
+  send('record');
+  send('removed');
+  await until(() => notices().length >= 5);
+  sockets.replace([first]);
+  send('created');
+  send('record');
+  await until(() => notices().length >= 6);
+  sockets.replace([slot(url)]);
+  await until(() => frames.includes('unwatch'));
+  assert.deepEqual(frames, ['watch', 'unwatch']);
+  assert.deepEqual(notices(), ['log', 'inventory', 'inventory', 'inventory', 'inventory', 'log'].map(topic =>
+    ({ slotId: 'owner', type: 'admin-update', topic })));
+});
+
 test('native catalog, admin and remote playback reuse one authorized connection through screen changes', { timeout: 15000 }, async t => {
   const { WebSocketServer } = createRequire(import.meta.url)('ws');
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });

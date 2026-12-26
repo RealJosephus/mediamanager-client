@@ -610,7 +610,9 @@ test('plugin actions bind to the installed version, its latest status and the un
   }, address);
   const menu = await admin.loadAdminState('plugins');
   assert.equal(menu.pages?.filter(row => row.value === 'plugin:' + id).length, 1);
+  assert.deepEqual(menu.live, { topic: 'extensions', refreshSeconds: 30 });
   const view = await admin.loadAdminState('installed');
+  assert.deepEqual(view.live, menu.live);
   assert.ok(validateUiSchema(view.schema).valid);
   const act = (verb: string) => admin.performAdminAction('plugin:' + verb, {}, view.baselineSnapshot);
   await assert.rejects(act('Uninstall:0'), /forbidden/);
@@ -624,6 +626,10 @@ test('plugin actions bind to the installed version, its latest status and the un
   rows[0]!.CanUninstall = false;
   await assert.rejects(act('Uninstall:1'), /configuration-changed/);
   assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
+  const reordered = await admin.loadAdminState('installed');
+  assert.deepEqual(reordered.schema.sections.map(section => section.id), view.schema.sections.map(section => section.id).reverse());
+  rows.push({ ...rows[0]! });
+  await assert.rejects(admin.loadAdminState('installed'), /response/);
 });
 
 test('active package features are localized, counted, reviewed again and verified after a change', async () => {

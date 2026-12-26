@@ -45,6 +45,8 @@ Return `live: { topic, refreshSeconds }` on an administration page to request a 
 
 An authenticated source may also declare `realtime.adminFeeds[topic]` with a `start` frame, a `stop` frame and the `event` message type. The host shares the subscription across visible views, restores it after reconnecting and stops it when the last view leaves. Updates invalidate a page. Each view reads the latest state under its own credentials. Event bodies are never exposed to the page or broadcast to other windows. Timed reads also work without a socket.
 
+Use `additionalEvents` for up to 15 other message types delivered on the same connection. Message types must contain 1 to 128 characters. Topics with identical start and stop frames share one subscription. Each topic receives an invalidation only for its own declared message types. The subscription ends when the last interested topic leaves.
+
 ## Edit settings and perform actions
 
 For a list of HTTP or HTTPS origins, declare a `text` field with `multiline: true` and `format: 'http-origins'`. The host validates every line. Use the SDK's `httpOrigins(text)` to check the draft again when saving. It returns distinct normalized origins in input order, an empty array for a blank list or `undefined` for invalid input. Paths, credentials, query strings and fragments are rejected.

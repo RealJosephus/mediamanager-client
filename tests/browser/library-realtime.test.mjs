@@ -23,6 +23,12 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const upgrades = [], reads = [], heartbeats = [], registrations = [], details = [];
     let taskProgress = 12.5, activity = 'First device connected', match = 'Archived request';
     const activityReads = [];
+    const installed = (hex, id, Name) => ({
+      Id: hex.repeat(32), Name, Version: '1.0.0', CanUninstall: true, Status: 'Active',
+      NodePackage: { id, version: '1.0.0', digest: hex.repeat(64), enabled: true, extensions: ['metadata'] },
+    });
+    const packages = [installed('4', 'archives', 'Archives'), installed('5', 'reader', 'Reader')];
+    let packageReads = 0;
     const server = await createPlayerServer();
     const app = server.listeners('request')[0];
     server.off('request', app);
@@ -50,6 +56,10 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         return json(404, {});
       }
       if (pathname === '/media/System/Configuration') return json(200, { ServerName: 'Household' });
+      if (pathname === '/media/Plugins') {
+        packageReads++;
+        return json(200, packages);
+      }
       if (pathname === '/media/Storage/Status') return json(200, { instances: [], delivery: {
         revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] },
       } });
@@ -196,6 +206,32 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     taskProgress = 75;
     upgrades[1].send(JSON.stringify({ MessageType: 'ScheduledTasksInfo', Data: [] }));
     await monitor.getByText(/75%/).first().waitFor({ timeout: 8000 });
+    if (mode === 'shared') {
+      const button = name => monitor.getByRole('button', { name, exact: true });
+      const following = () => heartbeats.filter(type => type === 'ActivityLogEntryStart').length
+        > heartbeats.filter(type => type === 'ActivityLogEntryStop').length;
+      await menu.locator('button').first().click();
+      await button('Server plugins').click();
+      await button('Manage installed versions').click();
+      await button('Reader 1.0.0').click();
+      await until(following, 'The package list did not subscribe');
+      packages.unshift(installed('3', 'art', 'Art'));
+      upgrades[1].send(JSON.stringify({ MessageType: 'PackageInstallationCompleted', Data: { Name: 'Private manifest' } }));
+      await button('Art 1.0.0').waitFor({ timeout: 8000 });
+      assert.equal(await monitor.getByText('Private manifest').count(), 0);
+      // The selected version follows its identity across the insertion.
+      await button('Disable').click();
+      const confirmation = monitor.getByRole('alertdialog').filter({ hasText: 'Reader 1.0.0' });
+      await confirmation.waitFor();
+      await until(() => !following(), 'Confirmation did not suspend the package subscription');
+      packages.shift();
+      const before = packageReads;
+      upgrades[1].send(JSON.stringify({ MessageType: 'PackageUninstalled', Data: { Name: 'Reader' } }));
+      await confirmation.getByRole('button', { name: 'Cancel' }).click();
+      await button('Art 1.0.0').waitFor({ state: 'detached', timeout: 8000 });
+      assert.equal(packageReads, before + 1);
+      assert.equal(await button('Reader 1.0.0').isVisible(), true);
+    }
     assert.equal(upgrades.length, 2);
     await monitor.getByRole('button', { name: 'Back to library', exact: true }).click();
     await until(() => heartbeats.includes('ScheduledTasksInfoStop'), 'Leaving administration kept the task subscription');

@@ -105,11 +105,15 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   async function installed() {
     const rows = await (guard ? guard.installations() : plugins());
     if (!rows.length) return menu('installed', tr('Installed plugins'), []);
+    const identities = new Set();
     /** @type {Record<string, unknown>} */
     const values = {};
     /** @type {Section[]} */
     const sections = rows.map((row, i) => {
       if (!numericVersion.test(row.Version) || !text(row.Status)) throw new Error('response');
+      const identity = 'installed:' + key(row.Id) + ':' + row.Version;
+      if (identities.has(identity)) throw new Error('response');
+      identities.add(identity);
       const title = row.Name + ' ' + row.Version;
       const id = 'status:' + i;
       const status = statuses.get(row.Status);
@@ -117,7 +121,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       const details = guard && row.features && guard.describe(row.features, tr);
       const features = 'features:' + i;
       if (details) values[features] = details.value;
-      return { id: 'installed:' + i, title, fields: [
+      return { id: identity, title, fields: [
         { id, kind: 'status-card', label: tr('Status') },
         ...(details ? [{ id: features, kind: /** @type {const} */ ('status-card'), label: details.label }] : []),
         ...operations(row).map(verb => {

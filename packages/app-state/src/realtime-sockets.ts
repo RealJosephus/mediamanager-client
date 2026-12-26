@@ -33,11 +33,19 @@ function subscriptions(slot: RealtimeSlot) {
     const feed = feeds[key];
     if (!feed || typeof feed.start !== 'string' || typeof feed.stop !== 'string' ||
         typeof feed.event !== 'string' || !feed.event || feed.event.length > 128 ||
+        feed.additionalEvents !== undefined && (!Array.isArray(feed.additionalEvents) || feed.additionalEvents.length > 15 ||
+          feed.additionalEvents.some(event => typeof event !== 'string' || !event || event.length > 128)) ||
         !feed.start || !feed.stop || feed.start.length > 4096 || feed.stop.length > 4096) continue;
     admitted.set(key, feed);
     if (admitted.size === 16) break;
   }
   return admitted;
+}
+
+function subscriptionFrames(topics: ReadonlyMap<string, Feed>) {
+  const frames = new Map<string, Feed>();
+  for (const feed of topics.values()) frames.set(JSON.stringify([feed.start, feed.stop]), feed);
+  return frames;
 }
 
 function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
@@ -49,21 +57,17 @@ function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (n
     let openedAt: number | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const stop = () => socket.close();
-    const subscribed = new Map<string, Feed>();
+    let subscribed = new Map<string, Feed>();
     function sync() {
       if (signal.aborted || socket.readyState !== WebSocket.OPEN) return;
       const next = subscriptions(current());
       try {
-        for (const [topic, feed] of subscribed) {
-          const following = next.get(topic);
-          if (following?.start === feed.start && following.stop === feed.stop && following.event === feed.event) continue;
-          socket.send(feed.stop);
-          subscribed.delete(topic);
-        }
-        for (const [topic, feed] of next) if (!subscribed.has(topic)) {
-          socket.send(feed.start);
-          subscribed.set(topic, feed);
-        }
+        // Distinct views can rely on the same wire subscription and listen
+        // for different unsolicited messages on that connection.
+        const previous = subscriptionFrames(subscribed), following = subscriptionFrames(next);
+        for (const [key, feed] of previous) if (!following.has(key)) socket.send(feed.stop);
+        for (const [key, feed] of following) if (!previous.has(key)) socket.send(feed.start);
+        subscribed = next;
       } catch { stop(); }
     }
     const timeout = setTimeout(stop, 12_000);
@@ -94,7 +98,7 @@ function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (n
       const type = message?.[slot.messageTypeField];
       if (typeof type !== 'string') return;
       let privateUpdate = false;
-      for (const [topic, feed] of subscribed) if (feed.event === type) {
+      for (const [topic, feed] of subscribed) if (feed.event === type || feed.additionalEvents?.includes(type)) {
         // The frame may contain private activity, device or account details.
         // A tab must fetch its own authorized representation.
         privateUpdate = true;

@@ -354,6 +354,14 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const live = !entry?.account && !dirty && !editingQuery && !reviewing && !disclosure && statusSection ? view?.live : undefined;
   const liveTopic = foreground ? live?.topic : undefined;
   const refreshSeconds = live?.refreshSeconds;
+  const suspendedView = useRef<AdminView | undefined>(undefined);
+  useEffect(() => {
+    // The socket interest is withdrawn while a confirmation, input or
+    // background view is active. Reconcile once if that same snapshot
+    // becomes visible again. A successful action already supplied a new one.
+    if (liveTopic && view && suspendedView.current === view) invalidateLive();
+    suspendedView.current = !liveTopic && view?.live ? view : undefined;
+  }, [liveTopic, view, invalidateLive]);
   useEffect(() => {
     if (!liveTopic || !refreshSeconds) return;
     const timer = setInterval(invalidateLive, refreshSeconds * 1000);
