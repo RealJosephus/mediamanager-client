@@ -7,7 +7,7 @@ import { controllableSessions, playbackIdentity, playstatePath, seconds, seekPat
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @typedef {{path: string, revision(row: Snapshot): string, write(tag: string): import('./media-browser-admin.mjs').AdminRequest}} DeviceReview */
-/** @typedef {{ Id: string, Name?: string, CustomName?: string, LastUserId?: string, LastUserName?: string, AppName?: string,
+/** @typedef {{ Id: string, ReportedDeviceId?: string, Name?: string, CustomName?: string, LastUserId?: string, LastUserName?: string, AppName?: string,
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
  *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number, MediaStreams?: unknown[]}, IsActive?: boolean, SupportsRemoteControl?: boolean,
@@ -44,41 +44,52 @@ function sessionControls(row) {
 /**
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean, deviceReview?: DeviceReview }} options
+ * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, deviceNames?: boolean, deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
  */
-export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true, deviceReview }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, deviceNames = true, deviceReview, access }) {
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, string>} */
   let deviceKeys = new Map();
   let serial = 0;
-  /** @returns {Promise<Device[]>} */
+  // The registration used by the Web delete endpoint can be distinct
+  // from the persistent identifier sent at sign-in and used by policies.
+  /** @param {Device} row */
+  function reported(row) {
+    const id = access?.reportedIds && row.ReportedDeviceId || row.Id;
+    if (typeof id !== 'string' || /[\r\n]/u.test(id)) throw Error('response');
+    return id;
+  }
+
+  /** @returns {Promise<{rows: Device[], ambiguous: (row: Device) => boolean}>} */
   async function devices() {
     const data = await (await request(deviceReview?.path ?? 'Devices', { cache: 'no-store' })).json();
     const rows = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Id !== 'string' || !row.Id)) throw Error('response');
-    return rows;
+    const seen = new Set(), duplicate = new Set();
+    for (const row of rows) {
+      for (const id of new Set([row.Id, reported(row)])) {
+        if (seen.has(id)) duplicate.add(id);
+        seen.add(id);
+      }
+    }
+    return { rows, ambiguous: row => duplicate.has(row.Id) || duplicate.has(reported(row)) };
   }
 
   /** @param {Device} row */
   function deviceIdentity(row) {
-    return { id: row.Id, name: row.Name ?? '', custom: row.CustomName ?? '', user: row.LastUserId ?? '',
+    return { id: row.Id, reported: reported(row), name: row.Name ?? '', custom: row.CustomName ?? '', user: row.LastUserId ?? '',
       username: row.LastUserName ?? '', app: row.AppName ?? '', version: row.AppVersion ?? '', revision: deviceReview?.revision(row) };
   }
 
   /** @param {Device} device */
   function removable(device) {
     // A single query value containing a comma is bound as multiple device IDs on some versions.
-    return device.Id !== deviceId && !device.Id.includes(',') && device.Id === device.Id.trim();
+    return [device.Id, reported(device)].every(id => id !== deviceId && !id.includes(',') && id === id.trim());
   }
 
   async function devicePage() {
-    const rows = await devices();
-    const seen = new Set(), duplicate = new Set();
-    for (const { Id } of rows) {
-      if (seen.has(Id)) duplicate.add(Id);
-      seen.add(Id);
-    }
+    const { rows, ambiguous } = await devices();
     const next = new Map();
     /** @type {Record<string, string>} */
     const actionDraftKeys = {};
@@ -88,10 +99,10 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     const sections = rows.map((row, i) => {
       const title = row.CustomName || row.Name || row.Id;
       const id = 'info:' + i;
-      values[id] = [row.Id, line([row.AppName, row.AppVersion]), line([row.LastUserName, tr.timestamp(row.DateLastActivity)])].filter(Boolean).join('\n');
+      values[id] = [reported(row), line([row.AppName, row.AppVersion]), line([row.LastUserName, tr.timestamp(row.DateLastActivity)])].filter(Boolean).join('\n');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: tr('Device details') }];
-      if (deviceNames && !duplicate.has(row.Id)) {
+      if (deviceNames && !ambiguous(row)) {
         const key = JSON.stringify(deviceIdentity(row));
         const identity = deviceKeys.get(key) ?? 'device-' + ++serial;
         next.set(key, identity);
@@ -100,12 +111,12 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         fields.push({ id: 'name:' + i, kind: 'text', label: tr('Custom name (leave blank for the original name)') },
           action('renameDevice:' + i, tr('Save name'), tr('Change the display name for {name}?', { name: title })));
       }
-      if (!duplicate.has(row.Id) && removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + row.Id + ')' })));
+      if (!ambiguous(row) && removable(row)) fields.push(action('removeDevice:' + i, tr('Remove device'), tr('Revoke the sign-ins for {name}?', { name: title + ' (' + reported(row) + ')' })));
       return { id: 'device:' + i, title, fields };
     });
     deviceKeys = next;
     return { ...state('devices', tr('Registered devices'), sections, values,
-      rows.map(row => duplicate.has(row.Id) ? null : deviceIdentity(row))), actionDraftKeys };
+      rows.map(row => ambiguous(row) ? null : deviceIdentity(row))), actionDraftKeys };
   }
 
   /** @returns {Promise<{ rows: Session[], permitted: Set<string> }>} */
@@ -236,9 +247,9 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     const prior = baseline.targets[Number(index)];
     if (!prior) throw Error('forbidden');
     if (baseline.page === 'devices' && (command === 'removeDevice' || command === 'renameDevice')) {
-      const matches = (await devices()).filter(row => row.Id === prior.id);
-      const [row] = matches;
-      if (matches.length !== 1 || !row || JSON.stringify(deviceIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
+      const { rows, ambiguous } = await devices();
+      const row = rows.find(row => row.Id === prior.id);
+      if (!row || ambiguous(row) || JSON.stringify(deviceIdentity(row)) !== JSON.stringify(prior)) throw Error('configuration-changed');
       const query = new URLSearchParams({ id: row.Id });
       const write = deviceReview ? deviceReview.write(prior.revision) : request;
       if (command === 'removeDevice') {

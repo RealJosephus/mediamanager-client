@@ -2651,6 +2651,41 @@ test('device administration scopes revocation to one exact device and preserves 
   assert.deepEqual(writes, ['POST Devices/Options?id=desk+%26+office', 'DELETE Devices?id=desk+%26+office']);
 });
 
+test('Emby displays and protects the reported device but revokes the exact reviewed Web registration', async () => {
+  const current = { Id: '1', Name: 'Here', ReportedDeviceId: 'current' };
+  const remote = { Id: '4', Name: 'Reading room', ReportedDeviceId: 'remote' };
+  const rows = [current, remote];
+  const writes: string[] = [];
+  const session = embyAdmin(async (path, init) => {
+    if (path === 'Users/' + id) return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'Devices') return Response.json({ Items: rows, TotalRecordCount: 0 });
+    writes.push(init?.method + ' ' + path);
+    return new Response(null, { status: 204 });
+  }, id, 'server', 'en-US', address + '/emby/', 'current');
+  const load = () => session.loadAdminState('devices');
+  let view = await load();
+  const remove = (index: number) => session.performAdminAction('removeDevice:' + index, {}, view.baselineSnapshot);
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.equal(String(view.values['info:1']).split('\n')[0], 'remote');
+  assert.deepEqual(view.schema.sections[0]!.fields.map(field => field.id), ['info:0']);
+  await assert.rejects(remove(0), /forbidden/);
+  remote.ReportedDeviceId = 'replacement';
+  await assert.rejects(remove(1), /configuration-changed/);
+  view = await load();
+  rows.push({ ...remote, Id: '5' });
+  await assert.rejects(remove(1), /configuration-changed/);
+  view = await load();
+  assert.ok(view.schema.sections.every(section => section.fields.every(field => field.kind === 'status-card')));
+  rows[2]!.ReportedDeviceId = remote.Id;
+  view = await load();
+  await assert.rejects(remove(1), /forbidden/);
+  rows.pop();
+  view = await load();
+  rows.reverse();
+  await remove(1);
+  assert.deepEqual(writes, ['POST Devices/Delete?id=4']);
+});
+
 test('a device review binds the original registration across ordering, concurrent writes and rejected responses', async () => {
   const receiver = { Id: 'remote', AppName: 'Player', Name: 'Office', LastUserId: id, DateLastActivity: 'previous',
     Revision: '"' + 'a'.repeat(64) + '"' };
