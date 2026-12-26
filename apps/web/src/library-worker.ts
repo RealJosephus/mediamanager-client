@@ -167,6 +167,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'removeSearchGroup': return hub.removeSearchGroup(...command.args);
     case 'recordSearch': return hub.recordSearch(...command.args);
     case 'homeEditor': return hub.homeEditor(...command.args);
+    case 'homeCandidates': return hub.homeCandidates(...command.args);
     case 'editHome': return hub.editHome(...command.args);
     case 'updatePresentation': return hub.updatePresentation(...command.args);
     case 'setPlayed': return hub.setPlayed(...command.args);
