@@ -956,6 +956,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
   env.CLIENT_PROXY_PUBLIC_URL = await listen(proxy);
   // Mount the issuer at the media API origin as in a self-hosted reverse proxy.
   let issued = 0;
+  const approvals = [];
   const gateway = await listen(createServer((req, res) => {
     if (req.url === root.pathname + 'mediamanager-proxy/tickets') {
       issued++;
@@ -978,8 +979,9 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       const headers = new Headers(init.headers);
       headers.set('Origin', origin);
       const response = await fetch(url, { ...init, headers });
-      if (url.pathname.endsWith('/mediamanager-proxy/tickets') && !response.ok) {
-        t.diagnostic('Proxy ticket issuer returned HTTP ' + response.status);
+      if (url.pathname.endsWith('/mediamanager-proxy/tickets')) {
+        if (!response.ok) t.diagnostic('Proxy ticket issuer returned HTTP ' + response.status);
+        else approvals.push((await response.clone().json()).audioStreamIndices);
       }
       return response;
     } };
@@ -1000,6 +1002,8 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       const stream = await opted.prepare(item.id, 0, plugin.playbackTypes, true, { ...options, audioStreamIndex });
       assert.equal(stream.playMethod, 'DirectPlay');
       assert.equal(new URL(stream.url).origin, gateway);
+      assert.equal(approvals.length, ordinal + 1);
+      assert.deepEqual(approvals[ordinal], native.audioIndices, 'The issuer must confirm the complete embedded track order');
       assert.ok(stream.matroskaWindows, 'The same-origin issuer must authorize the actual server response');
       assert.equal(new URL(stream.matroskaWindows.endpoint).origin, env.CLIENT_PROXY_PUBLIC_URL);
       await opted.update(stream.id, 'start', 0, false, { audio: audioStreamIndex });
