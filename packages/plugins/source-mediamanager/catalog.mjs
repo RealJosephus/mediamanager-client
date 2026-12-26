@@ -23,11 +23,12 @@ import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 
 const pageSize = 40;
+const accountHistory = async () => ({ tracks: true, search: false });
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request */
 function adminCapabilities(request) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, labels, extension: storageAdmin(request),
-    accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true,
+    accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
     reviewConfiguration: configurationEditor(request), metadataLockIds, splashscreen: true, allowPublishedEquals: true,
     accountTemplate: { path: 'emby/Users/New', password: true },
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
@@ -654,7 +655,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
     personal: accountProfile(request, login.User.Id, typeof login.ServerId === 'string' ? login.ServerId : '',
-      { reviewConfiguration: configurationEditor(request), history: async () => ({ tracks: true, search: false }) }),
+      { reviewConfiguration: configurationEditor(request), history: accountHistory }),
     admin: policy?.IsAdministrator === true
       ? adminOperations(request, root, { ...adminCapabilities(request), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
       : selfPolicy || policy?.EnableSubtitleManagement === true ? sidecarOperations(request, root, login.User.Id, selfPolicy) : undefined,

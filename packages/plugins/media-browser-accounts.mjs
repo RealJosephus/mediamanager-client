@@ -5,6 +5,8 @@ import { readArtwork, uploadImage } from './artwork-data.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
+/** @typedef {{ tracks: boolean, search: boolean }} HistoryOptions */
+/** @typedef {{ feature: keyof HistoryOptions, path: string, message: string }} HistoryAction */
 /** @typedef {{ Id: string, Name: string, ServerId?: string, PrimaryImageTag?: string | null, HasPassword?: boolean, HasConfiguredPassword?: boolean, Policy?: {IsAdministrator?: boolean, IsDisabled?: boolean, EnableUserPreferenceAccess?: boolean}, Configuration?: object }} User */
 
 /** @param {string} id */
@@ -24,9 +26,9 @@ function secret(id, label, required) { return { id, label, kind: 'secret', requi
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, postDeletes?: boolean, initialPassword?: boolean,
  *   verifyUser?: (user: User) => void, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
- *   accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
+ *   history?(): Promise<HistoryOptions>, accountEditor?: import('./media-browser-admin.mjs').AccountEditor }} options
  */
-export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser }) {
+export function accountAdmin(tr, request, { currentUser, postDeletes = false, initialPassword = true, accountEditor, reviewConfiguration, verifyUser, history }) {
   /** @param {string} id */
   function self(id) { return currentUser !== undefined && key(currentUser) === key(id); }
 
@@ -95,6 +97,27 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     ];
   }
 
+  /** @param {string} name @param {Section[]} sections */
+  async function historyControls(name, sections) {
+    const supported = await history?.();
+    if (!supported?.tracks && !supported?.search) return;
+    /** @type {Map<string, HistoryAction>} */
+    const actions = new Map();
+    const fields = [];
+    if (supported.tracks) {
+      fields.push(action('clearAudioSelections', tr('Clear audio track choices'), tr('Forget audio track choices for {name} on this server?', { name })),
+        action('clearSubtitleSelections', tr('Clear subtitle choices'), tr('Forget subtitle choices for {name} on this server?', { name })));
+      actions.set('clearAudioSelections', { feature: 'tracks', path: 'TrackSelections/audio/Delete', message: tr('Saved audio choices cleared.') });
+      actions.set('clearSubtitleSelections', { feature: 'tracks', path: 'TrackSelections/subtitles/Delete', message: tr('Saved subtitle choices cleared.') });
+    }
+    if (supported.search) {
+      fields.push(action('clearRecentSearches', tr('Clear recent searches'), tr('Clear recent searches for {name} on this server?', { name })));
+      actions.set('clearRecentSearches', { feature: 'search', path: 'RecentlySearched/Delete', message: tr('Recent searches cleared.') });
+    }
+    sections.push({ id: 'history', title: tr('Account history'), fields });
+    return actions;
+  }
+
   /** @param {string} id @param {string} name @returns {Promise<User>} */
   async function current(id, name) {
     if (!adminGuid.test(id) || !name) throw new Error('forbidden');
@@ -148,6 +171,24 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
   async function act(operation, inputs, baseline, ensure) {
     if (operation === 'uploadProfileImage' || operation === 'deleteProfileImage') return changeImage(operation, inputs, baseline, ensure);
+    const clear = /** @type {Map<string, HistoryAction> | undefined} */ (baseline.history)?.get(operation);
+    if (clear) {
+      if (Object.keys(inputs).length) throw new Error('forbidden');
+      const { id, name } = profile(baseline);
+      if (!(await history?.())?.[clear.feature]) throw new Error('configuration-changed');
+      const original = /** @type {User} */ (baseline.record);
+      const path = 'Users/' + id;
+      const review = await reviewConfiguration?.(path);
+      const fresh = review ? /** @type {User} */ (review.document) : await current(id, name);
+      if (review) verifyUser?.(fresh);
+      if (typeof fresh?.Id !== 'string' || key(fresh.Id) !== key(id) || fresh.Name !== name || fresh.ServerId !== original.ServerId ||
+          original.Policy && (fresh.Policy?.IsAdministrator !== original.Policy.IsAdministrator || fresh.Policy?.IsDisabled !== original.Policy.IsDisabled)) {
+        throw new Error('configuration-changed');
+      }
+      ensure();
+      await (review?.write ?? request)(path + '/' + clear.path, { method: 'POST' });
+      return { outcome: 'completed', message: clear.message };
+    }
     if (baseline.page === 'users' && operation === 'createUser') {
       const Name = username(inputs.newUsername);
       if (initialPassword && inputs.initialPassword != null && typeof inputs.initialPassword !== 'string') throw new Error('invalid-setting');
@@ -207,5 +248,5 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
     return { outcome: 'completed', message: reset ? tr('Password removed.') : tr('Password changed.') };
   }
 
-  return { index, controls, act, readImage };
+  return { index, controls, historyControls, act, readImage };
 }

@@ -15,7 +15,7 @@ import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
-import { currentAdmin, embyAdmin } from './admin.mjs';
+import { accountHistory, currentAdmin, embyAdmin } from './admin.mjs';
 
 const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
 const pageSize = 40;
@@ -763,7 +763,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       async history() {
         const info = await (await authorized('System/Info/Public', { cache: 'no-store' })).json();
         if (info.Id !== serverId) throw new Error('unauthorized');
-        return { tracks: atLeast(info.Version, '4.7.0.33'), search: atLeast(info.Version, '4.10.0.5') };
+        return accountHistory(info.Version);
       },
     }),
     admin,

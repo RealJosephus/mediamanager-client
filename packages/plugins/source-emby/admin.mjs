@@ -99,13 +99,25 @@ function options(pages) {
   return Array.from(pages, page => ({ value: page.key, label: page.label }));
 }
 
+/** @param {unknown} version */
+export function accountHistory(version) {
+  return { tracks: atLeast(version, '4.7.0.33'), search: atLeast(version, '4.10.0.5') };
+}
+
 /** @typedef {Required<Pick<SourceSession, 'loadAdminState' | 'saveAdminState' | 'performAdminAction' | 'browseAdminDirectory' | 'readAdminImage'>>} Admin */
 /** @param {Request} request @param {string} userId @param {string} serverId @param {string} locale @param {string} root @param {string} [deviceId] @returns {Admin} */
 export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
-  async function version() {
+  async function readVersion() {
     const info = await json(await request('System/Info/Public', { cache: 'no-store' }));
     if (!record(info) || info.Id !== serverId) throw new Error('unauthorized');
     return info.Version;
+  }
+  // The account form requests history and copy controls together. Share only
+  // the in-flight check so an action always verifies the current server.
+  /** @type {ReturnType<typeof readVersion> | undefined} */
+  let reading;
+  function version() {
+    return reading ??= readVersion().finally(() => { reading = undefined; });
   }
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
@@ -116,6 +128,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,
     listingCatalog: true, mapChannels: false, metadataFormat: 'linked', tunerDefaults: true, legacyDiscovery: true,
+    async history() { return accountHistory(await version()); },
     async copyAccounts() {
       // Older servers dispatch CopyDataOptions as a user ID and return 500.
       return atLeast(await version(), '4.10.0.40');

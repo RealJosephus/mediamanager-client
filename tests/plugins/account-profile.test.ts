@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { accountProfile } from '../../packages/plugins/media-browser-profile.mjs';
+import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const id = '1'.repeat(32), path = 'Users/' + id, server = 'library';
@@ -9,6 +10,58 @@ const original = { Id: id, Name: 'Alex', ServerId: server, Policy: { IsAdministr
   HasConfiguredPassword: true, HasPassword: true, Configuration: { PrivatePreference: 'internal' } };
 const secret = { currentPassword: 'before', newPassword: 'after', repeatPassword: 'after' };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+test('administrators clear only the reviewed account and history type, with fresh identity and conditional writes', async () => {
+  const owner = '2'.repeat(32);
+  let user = original, tracks = true, search = false, conflict = false;
+  const writes: string[] = [];
+  const request: Parameters<typeof adminOperations>[0] = async (target, init) => {
+    if (target === path) return Response.json(user, { headers: { ETag: '"reviewed-target"' } });
+    assert.equal(init?.method, 'POST');
+    assert.equal(init.body, undefined);
+    assert.equal(new Headers(init.headers).get('If-Match'), '"reviewed-target"');
+    writes.push(target);
+    if (conflict) throw Object.assign(new Error('request'), { status: 412 });
+    return new Response(null, { status: 204 });
+  };
+  const editor = adminOperations(request, 'https://library.invalid/', {
+    currentUser: owner, reviewConfiguration: configurationEditor(request), async history() { return { tracks, search }; },
+  });
+  const open = () => editor.loadAdminState('user:' + id);
+  const state = await open();
+  assert.ok(validateUiSchema(state.schema).valid);
+  const buttons = state.schema.sections.find(section => section.id === 'history')!.fields;
+  assert.deepEqual(buttons.map(field => field.id), ['clearAudioSelections', 'clearSubtitleSelections']);
+  assert.ok(buttons.every(field => field.confirmMessage?.includes(original.Name)));
+  assert.doesNotMatch(JSON.stringify(state), /TrackSelections|reviewed-target/);
+  const clear = (action: string, inputs = {}, snapshot = state.baselineSnapshot) =>
+    editor.performAdminAction(action, inputs, snapshot);
+  for (const input of [{ userId: owner }, { type: 'video' }, { path: 'System/Shutdown' }]) {
+    await assert.rejects(clear('clearAudioSelections', input), /forbidden/);
+  }
+  search = true;
+  await assert.rejects(clear('clearRecentSearches'), /forbidden/);
+  tracks = false;
+  await assert.rejects(clear('clearSubtitleSelections'), /configuration-changed/);
+  tracks = true;
+  for (const changes of [{ Id: owner }, { Name: 'Other' }, { ServerId: 'other' },
+    { Policy: { ...original.Policy, IsAdministrator: true } }]) {
+    user = { ...original, ...changes };
+    await assert.rejects(clear('clearAudioSelections'), /configuration-changed/);
+  }
+  assert.deepEqual(writes, []);
+  user = original;
+  await clear('clearAudioSelections');
+  await assert.rejects(clear('clearSubtitleSelections'), /configuration-changed/);
+  const latest = (await open()).baselineSnapshot;
+  conflict = true;
+  await assert.rejects(clear('clearSubtitleSelections', {}, latest), /configuration-changed/);
+  conflict = false;
+  await assert.rejects(clear('clearSubtitleSelections', {}, latest), /configuration-changed/);
+  await clear('clearRecentSearches', {}, (await open()).baselineSnapshot);
+  assert.deepEqual(writes, [path + '/TrackSelections/audio/Delete', path + '/TrackSelections/subtitles/Delete',
+    path + '/RecentlySearched/Delete']);
+});
 
 test('a personal password form rechecks the owner and permissions, consumes the review and never opens account administration', async () => {
   let user = original;

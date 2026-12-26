@@ -563,6 +563,7 @@ export function adminOperations(request, root, options = {}) {
     let policyBindings;
     let accessBindings;
     let pages;
+    let history;
     if (configuration) {
       if (page === 'Branding' && branding) review ??= await options.reviewConfiguration?.(configurationPath(page));
       record = review ? { ...settingsRecord(review.document) } : settingsRecord(await get(settingsPath(page)));
@@ -686,7 +687,7 @@ export function adminOperations(request, root, options = {}) {
       field.kind !== 'status-card' && field.kind !== 'danger-action').map(field => field.id));
     if (page.startsWith('user:') && typeof record.Name === 'string') {
       sections.push(...accounts.controls(page.slice(5), record.Name, values, record.PrimaryImageTag));
-      if (copy) pages = await copy.links(page.slice(5));
+      [history, pages] = await Promise.all([accounts.historyControls(record.Name, sections), copy?.links(page.slice(5))]);
     }
     if (page === 'Branding' && branding && typeof record.SplashscreenEnabled === 'boolean') {
       const displayed = await branding.inspect(record);
@@ -700,7 +701,7 @@ export function adminOperations(request, root, options = {}) {
         baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }),
-      baselineSnapshot: { page, record, ...(policyBindings && { policyBindings, accessBindings }) } };
+      baselineSnapshot: { page, record, ...(history && { history }), ...(policyBindings && { policyBindings, accessBindings }) } };
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]

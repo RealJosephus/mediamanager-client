@@ -92,10 +92,14 @@ test('copies to existing users require server support and the authenticated serv
   };
   const admin = embyAdmin(request, owner, 'server', 'en-US', 'https://fixture.invalid/emby/');
   const page = 'user:' + target, copy = 'user-copy:' + target;
-  for (const version of ['4.8.11.0', '4.9.1.0', '4.10.0.39']) {
+  for (const version of ['4.7.0.32', '4.7.0.33', '4.8.11.0', '4.9.1.0', '4.10.0.4', '4.10.0.5', '4.10.0.39']) {
     info.Version = version;
     const form = await admin.loadAdminState(page);
     assert.equal(form.values['preferences.EnableNextEpisodeAutoPlay'], true);
+    const tracks = ['clearAudioSelections', 'clearSubtitleSelections'];
+    const history = form.schema.sections.find(group => group.id === 'history');
+    assert.deepEqual(history?.fields.map(field => field.id) ?? [], version === '4.7.0.32' ? [] :
+      ['4.10.0.5', '4.10.0.39'].includes(version) ? [...tracks, 'clearRecentSearches'] : tracks);
     assert.ok(!form.pages?.some(entry => entry.value === copy));
     await assert.rejects(admin.loadAdminState(copy), /forbidden/);
   }

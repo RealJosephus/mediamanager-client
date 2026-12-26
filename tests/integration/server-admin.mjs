@@ -815,9 +815,18 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     const recent = kind === 'emby' && (major > 4 || major === 4 && (minor > 10 || minor === 10 && (patch > 0 || build >= 5)));
     if (recent) actions.push('clearRecentSearches');
     assert.deepEqual(history?.fields.map(field => field.id) ?? [], actions);
+    const managedHistory = (await view(added.value)).schema.sections.find(section => section.id === 'history');
+    assert.deepEqual(managedHistory?.fields.map(field => field.id) ?? [], actions);
+    for (const field of managedHistory?.fields ?? []) assert.ok(field.confirmMessage.includes(renamed));
+    async function clearAsAdministrator(action) {
+      const managed = await view(added.value);
+      await perform(managed, action, {});
+      await assert.rejects(session.performAdminAction(action, {}, managed.baselineSnapshot), /configuration-changed|forbidden/);
+    }
     for (const action of actions) {
       if (action !== 'clearRecentSearches') {
         await change(await profile(), action, {});
+        await clearAsAdministrator(action);
         continue;
       }
       const { revision, search } = await personal.presentation({ television: false });
@@ -828,6 +837,10 @@ export async function verifyAccountOperations(session, address, connect, kind, v
       await personal.recordSearch(revision, [movie.id], true);
       assert.ok((await query('')).entries.some(row => row.id === movie.id));
       await change(await profile(), action, {});
+      assert.deepEqual((await query('')).entries, []);
+      await personal.recordSearch(revision, [movie.id], true);
+      assert.ok((await query('')).entries.some(row => row.id === movie.id));
+      await clearAsAdministrator(action);
       assert.deepEqual((await query('')).entries, []);
     }
     const cleared = await profile();
