@@ -3,9 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 
-// An independently authenticated receiver. The controller must discover it via the
-// source's real grants and deliver each command over the server's own WebSocket.
-export async function verifyRemoteSession(t, { root, kind, version, plugin, username, password, itemId, sourceId, load, perform, controller, titles }) {
+export async function connectReceiver({ root, kind, plugin, username, password }) {
   const deviceId = randomUUID(), device = 'Receiver-' + deviceId.slice(0, 8);
   let authenticated;
   const receiver = await plugin.connectSource({ address: root.origin, username, password }, {
@@ -28,6 +26,24 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     const message = JSON.parse(event.data);
     if (['Playstate', 'GeneralCommand', 'Play'].includes(message.MessageType)) commands.push(message);
   });
+  try {
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error('Receiver did not connect')), 8000);
+      socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+      socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
+    });
+    return { receiver, deviceId, device, socket, commands, headers: () => authenticated };
+  } catch (error) {
+    socket.close();
+    await receiver.signOut();
+    throw error;
+  }
+}
+
+// An independently authenticated receiver. The controller must discover it via the
+// source's real grants and deliver each command over the server's own WebSocket.
+export async function verifyRemoteSession(t, { root, kind, version, plugin, username, password, itemId, sourceId, load, perform, controller, titles }) {
+  const { receiver, deviceId, device, socket, commands, headers } = await connectReceiver({ root, kind, plugin, username, password });
   const queue = { entries: [0, 1, 2].map(() => ({ itemId, queueId: randomUUID() })), index: 1, repeat: 'none', shuffled: false };
   const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''),
     NowPlayingQueue: queue.entries.map(entry => ({ Id: entry.itemId, PlaylistItemId: entry.queueId })),
@@ -41,16 +57,11 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
       { volume: playback.VolumeLevel, muted: playback.IsMuted, queue });
     // The SyncPlay database seed has a catalog entry without an on-disk video.
     const path = 'Sessions/Playing' + ({ start: '', progress: '/Progress', stop: '/Stopped' })[event];
-    const response = await fetch(new URL(path, root), { method: 'POST', headers: authenticated,
+    const response = await fetch(new URL(path, root), { method: 'POST', headers: headers(),
       body: JSON.stringify(playback), signal: AbortSignal.timeout(8000) });
     assert.ok(response.ok, path + ' returned HTTP ' + response.status);
   }
   try {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(Error('Receiver did not connect')), 8000);
-      socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
-      socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
-    });
     await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true, messages: true,
       queueModes: true, queueEdits: true });
     if (kind !== 'mediamanager') {
@@ -156,7 +167,7 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     if (controller && kind === 'jellyfin' && /^12\.4(?:\.|$)/.test(version)) {
       await t.test('Jellyfin 12.4 retains occurrence checks without exposing an active queue', async () => {
         const remote = async () => {
-          const response = await fetch(new URL('Sessions', root), { headers: authenticated, signal: AbortSignal.timeout(8000) });
+          const response = await fetch(new URL('Sessions', root), { headers: headers(), signal: AbortSignal.timeout(8000) });
           assert.ok(response.ok);
           const row = (await response.json()).find(value => value.DeviceId === deviceId);
           assert.equal(row.PlaylistItemId, queue.entries[queue.index].queueId);

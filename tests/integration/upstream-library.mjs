@@ -21,6 +21,7 @@ import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
 import { verifyUpstreamAudio } from './upstream-audio.mjs';
 import { verifyRemoteSession } from './remote-session.mjs';
+import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyUpstreamBooks } from './upstream-books.mjs';
 import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
@@ -59,7 +60,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const panoramas = await makeHeadsetMovies(media);
   const headset = observeHeadset();
   await makeLibraryAudioFixture(media);
-  const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC, kind === 'emby');
+  const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC, true);
   const photos = process.env.SOURCE_PHOTOS;
   assert.ok(photos, 'Expected a separate directory for the photo library');
   await makePhotoFixture(photos);
@@ -391,6 +392,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
         load: () => account.loadAdminState('sessions'),
         perform: (view, key, values) => account.performAdminAction(key, values, view.baselineSnapshot) });
     });
+    if (songFile) await child.test('two independent logins cast and review the selected audio recording', t =>
+      verifyAudioReceiver(t, { root, kind, version: info.Version, plugin, username, password, controller: account, file: songFile }));
     await child.test('measure an authenticated transfer after restoring the session', async () => {
       assert.equal((await account.sampleTransfer(131072, AbortSignal.timeout(15000))).bytes, 131072);
     });

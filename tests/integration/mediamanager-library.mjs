@@ -11,6 +11,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
+import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyDirectoryAccount } from './directory-account.mjs';
 import { verifyWideTracks } from './wide-track-numbers.mjs';
 import { provisionProxies, verifyStorageConnections } from './storage-connections.mjs';
@@ -103,7 +104,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const atlas = await PDFDocument.create(), atlasFile = join(spoken, 'Tidal Atlas.pdf');
   for (const width of [400, 480, 560]) atlas.addPage([width, 720]);
   await writeFile(atlasFile, await atlas.save());
-  const music = join(root, 'music'), songFile = await makeMusicFixture(music);
+  const music = join(root, 'music'), songFile = await makeMusicFixture(music, true);
   const photos = join(root, 'photos');
   await makePhotoFixture(photos);
   const filename = join(dir, title + ' (2026).mp4');
@@ -297,6 +298,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     await t.test('an indexed FLAC can switch to a real timed MP3 stream and return to the same edition', child =>
       verifyMusicQuality(child, { catalog, file: songFile, origin: new URL(address).origin, kind: 'mediamanager' }));
+    await t.test('a personal account can cast music between two independent sessions', child =>
+      createViewer('Audio controller', 'eng', fetch, async ({ username, password, deviceId }) => {
+        const controller = await connectSource({ address, username, password }, { deviceId, appVersion: '1', locale: 'en-US',
+          storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'audio-controller') });
+        try {
+          await verifyAudioReceiver(child, { root: new URL(address), kind: 'mediamanager', plugin: { connectSource },
+            username, password, controller, file: songFile });
+        } finally { await controller.signOut(); }
+      }));
     await t.test('watched state advances the viewer to the next scanned episode', child =>
       verifySeries(child, { catalog, setPlayed: catalog.presentation.setPlayed,
         inspect: async path => (await fetch(address + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } })).json() }));
