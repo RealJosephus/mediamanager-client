@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRenditions, nativeRenditions, qualityMenu, separateVideoRenditions, retainVideoQuality } from '../../packages/app-state/src/renditions.ts';
+import { createRenditions, nativeRenditions, qualityMenu, resumeRendition, selectedRendition,
+  separateVideoRenditions, retainVideoQuality } from '../../packages/app-state/src/renditions.ts';
 
 const list = [
   { width: 1280, height: 720, bandwidth: 4e6, codec: 'avc1.42e01e,mp4a.40.2', frameRate: 59.94 },
@@ -31,6 +32,8 @@ test('split video changes serialize, retain the confirmed quality and leave sour
   assert.equal(menu.selected, 'local:low');
   assert.deepEqual(menu.options.map(item => item.id), ['source:other', 'local:high', 'local:low']);
   assert.equal(retainVideoQuality(stream, controls.selected()).selectedQualityId, 'low');
+  assert.equal(selectedRendition(controls), undefined);
+  assert.equal(resumeRendition(controls, undefined, 'high'), undefined);
   assert.equal(stream.selectedQualityId, 'high');
   await assert.rejects(controls.select('other'), /Unknown/);
   life.abort();
@@ -39,6 +42,25 @@ test('split video changes serialize, retain the confirmed quality and leave sour
 
 const slow = { bufferedSeconds: 1, bitsPerSecond: 1400000, stalled: false };
 const fast = { bufferedSeconds: 8, bitsPerSecond: 24000000, stalled: false };
+
+test('reopening a manifest retains ABR or matches a unique representation independent of playlist order', async () => {
+  const open = (items: Parameters<typeof createRenditions>[0]) =>
+    createRenditions(items, 0, async () => {}, new AbortController().signal)!.controls;
+  const previous = open(list), renewed = open(list.toReversed());
+  const automatic = selectedRendition(previous);
+  assert.equal(resumeRendition(renewed, automatic, 'low')?.id, 'abr');
+  await previous.select('variant:0');
+  const saved = selectedRendition(previous);
+  assert.equal(resumeRendition(renewed, saved, 'low')?.id, 'variant:2');
+  assert.equal(resumeRendition(renewed, undefined, 'low')?.id, 'variant:0');
+  assert.equal(resumeRendition(open(list.slice(1)), saved), undefined);
+  assert.equal(resumeRendition(open([...list, list[0]!]), saved), undefined);
+  for (const change of [{ width: 1440 }, { height: 900 }, { bandwidth: 3e6 }, { codec: 'hevc' }, { frameRate: 30 }, { hdr: 'PQ' }]) {
+    const changed = open([{ ...list[0], ...change }, ...list.slice(1)]);
+    assert.equal(resumeRendition(changed, saved), undefined);
+    assert.equal(resumeRendition(changed, saved, 'low')?.height, 360);
+  }
+});
 
 test('native switches bind to the current player revision and keep source choices separate', async () => {
   const manifest = { ...fast, variants: list.map((item, index) => ({ ...item, id: 21 + index })), selectedIndex: 1 };

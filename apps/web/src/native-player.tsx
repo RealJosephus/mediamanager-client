@@ -435,7 +435,8 @@ export function NativePlayerApp() {
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} audioOnly={audioOnly} leading={download ? undefined : returnButton}
       exitImmersive={immersive ? () => void full(false) : undefined}
       exitPlayback={() => void stopOrReturn()} files={files} chapters={media?.chapters}
-      quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision} clock={state} />}
+      quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision}
+        clock={state} onRead={setTrackList} />}
       playback={{
         hide: keepControlsVisible ? wake : hide, levels, state, mediaId: state.trackRevision || state.documentRevision || state.title,
         nativePreview: !audioOnly && state.trackRevision ? { revision: state.trackRevision, open: openNativePreview } : undefined,

@@ -6,12 +6,12 @@ import { applySoundCommand, maximumPlaybackRate, playbackLevels, type PlaybackLe
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryMovie } from '@mediamanager/app-state/library';
 import type { StreamClock, StreamPlayback } from './stream-playback';
-import { matchingTier } from '@mediamanager/app-state/quality-preferences';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { useSegmentSkip, skipSegmentLabel } from '@mediamanager/app-state/timeline';
 import { nativePreviews } from '@mediamanager/app-state/native-previews';
-import { nativeRenditions, qualityMenu, retainVideoQuality, separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
+import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, selectedRendition,
+  separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { receiverTrackOptions, sourceTracks, switchReceiverTrack } from './source-tracks';
@@ -176,6 +176,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
         const latest = snapshot.current;
         if (Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
         setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
+          restoreRendition: latest?.state.rendition ?? network.restoreRendition,
           position: next.isLive ? 0 : latest?.state.time ?? network.position,
           paused: latest?.state.paused ?? network.paused, delays: latest?.delays ?? network.delays,
           levels: latest?.levels?.saved() ?? network.levels,
@@ -204,6 +205,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
   const [state, setState] = useState<PlaybackState & { musicStreamId?: string }>();
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
+  const activeManifest = useRef<Renditions | undefined>(undefined);
   const playbackClock = useRef<PlaybackState | undefined>(undefined);
   const refreshClock = useRef<(() => void) | undefined>(undefined);
   const [pollError, setPollError] = useState("");
@@ -510,8 +512,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                   ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
               };
-              if (snapshot) snapshot.current = { state: observed, tracks: readTracks, delays, levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
-              network.observe({ ...observed, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
+              const rendition = selectedRendition(activeManifest.current);
+              if (snapshot) snapshot.current = { state: { ...observed, rendition }, tracks: readTracks, delays,
+                levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
+              network.observe({ ...observed, rendition, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
                 ? levelState.current?.controller.saved() : undefined }, readTracks);
             }
           }
@@ -542,6 +546,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   // manifest instead of opening a second network request to guess its type.
   const manifestSource = !!device?.open || network?.stream.isHls || network?.stream.extension === 'mpd';
   useEffect(() => {
+    const saved = selectedRendition(activeManifest.current) ?? network?.restoreRendition;
+    activeManifest.current = undefined;
     setRenditions(undefined);
     const handle = surface.current;
     if (!manifestSource || !revision || !handle) return;
@@ -558,10 +564,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
         return readManifest();
       });
       if (!adaptive) return;
-      const tier = network?.stream.preferredTier;
-      const match = tier && matchingTier(adaptive.controls.options, tier);
+      const match = resumeRendition(adaptive.controls, saved, network?.stream.preferredTier);
       if (match) await adaptive.controls.select(match.id).catch(() => {});
       if (life.signal.aborted) return;
+      activeManifest.current = adaptive.controls;
       setRenditions(adaptive.controls);
       async function sample() {
         const clock = playbackClock.current;
@@ -580,7 +586,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       timer = setTimeout(sample, 1000);
     }).catch(() => { if (!life.signal.aborted) setCommandError(t('player:stateUnavailable')); });
     return () => { life.abort(); clearTimeout(timer); };
-  }, [manifestSource, revision, network?.stream.isLive, network?.stream.preferredTier, item.uri, device, t]);
+  }, [manifestSource, revision, network?.stream.isLive, network?.stream.preferredTier, network?.restoreRendition, item.uri, device, t]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {

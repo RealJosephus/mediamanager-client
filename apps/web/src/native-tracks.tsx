@@ -9,8 +9,9 @@ import { DirectQuality } from './playback-quality';
 
 /** Reuse the open decoder and its track IDs. A clock refresh or an audio-track
  * change must not reset a manually selected video rendition to automatic. */
-export function NativeDirectQuality({ revision, manifest, clock }: {
+export function NativeDirectQuality({ revision, manifest, clock, onRead }: {
   revision: number; manifest: NativeManifest;
+  onRead(list: PlaybackTracks): void;
   clock: { paused: boolean; ended: boolean; duration: number; time: number };
 }) {
   const current = useRef(clock);
@@ -25,7 +26,11 @@ export function NativeDirectQuality({ revision, manifest, clock }: {
     }
     const adaptive = nativeRenditions(manifest, revision, signal, async (version, id) => {
       await invoke('select_rendition', { revision: version, id });
-      return read();
+      const list = await invoke<PlaybackTracks>('playback_tracks');
+      if (signal.aborted || list.revision !== revision) return;
+      // The new video program can have a different set of muxed audio tracks.
+      onRead(list);
+      return list.manifest;
     });
     setController(adaptive);
     if (!adaptive) return;
@@ -44,7 +49,7 @@ export function NativeDirectQuality({ revision, manifest, clock }: {
     }
     timer = setTimeout(sample, 1000);
     return () => { lifetime.abort(); clearTimeout(timer); };
-  }, [revision]);
+  }, [revision, onRead]);
   return controller ? <DirectQuality renditions={controller.controls} /> : null;
 }
 

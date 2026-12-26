@@ -1134,7 +1134,10 @@ test('native direct playback switches only confirmed manifest tracks and retains
     const variants = [{ id: 21, height: 720, bandwidth: 2400000 }, { id: 43, height: 360, bandwidth: 500000 }];
     window.__TAURI_INTERNALS__ = { invoke: async (name, args) => {
       if (name === 'playback_status') return { title: 'Direct', time: 12, duration: 96, trackRevision: 75, paused: true, ended: false };
-      if (name === 'playback_tracks') return { revision: 75, tracks: [], chapters: [],
+      if (name === 'playback_tracks') return { revision: 75, chapters: [], tracks: [
+        { kind: 'audio', id: selectedIndex ? 5 : 1, title: selectedIndex ? 'Low program' : 'Main program', selected: true },
+        { kind: 'audio', id: 8, title: 'Alternative', selected: false },
+      ],
         manifest: { variants, selectedIndex, bitsPerSecond: 10000000, bufferedSeconds: 30, stalled: false } };
       if (name === 'select_rendition') {
         window.commands.push(args);
@@ -1160,6 +1163,10 @@ test('native direct playback switches only confirmed manifest tracks and retains
   await chooseTrack(group, 'Auto (ABR)');
   await group.getByRole('button', { name: /Auto \(ABR\)/ }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.commands), [{ revision: 75, id: 43 }, { revision: 75, id: 43 }]);
+  await closePanel(page);
+  await openPanel(page, 'tracks');
+  await page.getByRole('button', { name: /Audio track Low program/ }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Audio track Main program/ }).count(), 0);
 });
 
 test('a restored player acknowledges only the mounted transport of the current document', async t => {

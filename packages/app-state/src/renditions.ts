@@ -1,5 +1,6 @@
-import type { QualityOption, SourcePreparedStream, SourceVideoRepresentation } from '@mediamanager/plugin-sdk';
+import type { QualityOption, SourcePreparedStream, SourceQualityTier, SourceVideoRepresentation } from '@mediamanager/plugin-sdk';
 import type { useMessages } from '@mediamanager/i18n/react';
+import { matchingTier } from './quality-preferences.ts';
 
 export function qualityLabel(entry: QualityOption, t: ReturnType<typeof useMessages>) {
   return entry.original ? t('library:originalQuality')
@@ -98,6 +99,29 @@ export function separateVideoRenditions(source: SplitSource,
 export function retainVideoQuality<T extends SplitSource>(stream: T, id?: string): T {
   return id && stream.separateVideo?.some(item => item.qualityId === id)
     ? { ...stream, selectedQualityId: id } : stream;
+}
+
+/** Remember the user's mode, not whichever representation ABR happens to be playing. */
+export function selectedRendition(controls?: Renditions) {
+  if (!controls || controls.videoQualityIds) return;
+  const selected = controls.selected();
+  return controls.options.find(item => item.deliveryKind === 'rendition' && item.id === selected);
+}
+
+/** Manifest indexes and native track IDs can be reassigned on a decoder reopen. */
+export function resumeRendition(controls: Renditions, saved?: QualityOption, tier?: SourceQualityTier) {
+  if (controls.videoQualityIds) return;
+  const { options } = controls;
+  if (saved?.deliveryKind === 'rendition') {
+    if (saved.auto) return options.find(item => item.auto);
+    if (saved.height || saved.width || saved.bitrate) {
+      const candidates = options.filter(item => item.deliveryKind === 'rendition' && !item.auto &&
+        item.width === saved.width && item.height === saved.height && item.bitrate === saved.bitrate &&
+        item.frameRate === saved.frameRate && item.codec === saved.codec && item.hdr === saved.hdr);
+      if (candidates.length === 1) return candidates[0];
+    }
+  }
+  return tier ? matchingTier(options, tier) : undefined;
 }
 
 export function qualityMenu(options: readonly QualityOption[], selected: string, renditions?: Renditions) {

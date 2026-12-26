@@ -51,7 +51,8 @@ test('television recording switches audio and quality in order and reports a com
   const first = run.network();
   assert.equal(first.position, 11);
   assert.equal(run.calls[0]![4]!.mediaSourceId, undefined);
-  first.observe(state, tracks);
+  const rendition = { id: 'variant:4', deliveryKind: 'rendition' as const, original: false, height: 480, label: '480p' };
+  first.observe({ ...state, rendition }, tracks);
   const release = Promise.withResolvers<void>();
   run.holdRelease(release.promise);
   const pending = first.switchStream!({ qualityId: 'low' }, delays, levels);
@@ -68,12 +69,14 @@ test('television recording switches audio and quality in order and reports a com
   assert.deepEqual(second.levels, levels);
   assert.equal(second.restoreSubtitle, -1);
   assert.equal(second.restoreAudio, 2);
+  assert.equal(second.restoreRendition, undefined);
   first.failed?.('media-open');
   first.observe({ ...state, ended: true }, tracks);
-  second.observe(state, tracks);
+  second.observe({ ...state, rendition }, tracks);
   await second.switchStream!({ audioIndex: 1 }, delays, levels);
   const third = run.network();
   assert.equal(third.stream.audioIndex, 1);
+  assert.equal(third.restoreRendition, rendition);
   assert.deepEqual(run.calls.slice(1).map(([id, seconds, , , options]) => [id, seconds, options?.slotId, options?.qualityId,
     options?.mediaSourceId, options?.audioStreamIndex, options?.subtitleStreamIndex]),
   [2, 1].map(audio => ['episode', 23, 'slot', quality.id, edition, audio, -1]));

@@ -8,7 +8,7 @@ import type { StreamPlayback as NetworkPlayback, StreamClock as PlaybackState } 
 type Hub = Pick<ReturnType<typeof createLibraryHub>, 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>;
 type Stream = NetworkPlayback['stream'];
 type Tracks = Parameters<NetworkPlayback['observe']>[1];
-type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'paused' | 'position'> &
+type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'restoreRendition' | 'paused' | 'position'> &
   { quality?: QualityOption; mediaSourceId?: string };
 type Session = {
   stream: Stream;
@@ -110,6 +110,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
           mediaSourceId: stream.mediaSourceId ?? restore.mediaSourceId,
           restoreAudio: change?.audioIndex ?? tracks?.audio ?? restore.restoreAudio ?? stream.audioIndex,
           restoreSubtitle: tracks?.subtitle ?? restore.restoreSubtitle,
+          restoreRendition: change?.qualityId === undefined ? state?.rendition ?? restore.restoreRendition : undefined,
           quality: change && (change.qualityId !== undefined || !quality?.original) ? quality : restore.quality,
         };
         if (retry?.kind === 'local') return open(stream, retry.mode);
@@ -124,6 +125,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
       render({ kind: 'playing', revision: generation, network: {
         stream, localRecovery, refreshStream: hub.refreshStream, position: restore.position, paused: restore.paused,
         restoreAudio: restore.restoreAudio, restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
+        restoreRendition: restore.restoreRendition,
         beginSeek: () => recovery.beginSeek(),
         switchStream: onDemand && !stream.isLive && !stream.protectedContent
           ? (change, delays, levels) => replace(undefined, delays, levels, change) : undefined,

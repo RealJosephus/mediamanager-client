@@ -73,6 +73,7 @@ type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: Li
   replacement?: Promise<void>; advancing?: boolean; commandActive?: () => boolean; lastTracks?: Preselection;
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; mediaSourceId?: string;
+  rendition?: QualityOption;
   audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
@@ -689,7 +690,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             .catch(() => { if (!session.stopped) showReceiver('command-failed'); });
           return () => { if (session.transport === receive) session.transport = undefined; };
         } : undefined,
-        restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex,
+        restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex, restoreRendition: resume.rendition,
         beginSeek: () => recovery.beginSeek(),
         failed(reason, delays, levels) {
           if (session.stopped || playerRef.current !== session || !mounted.current) return;
@@ -702,6 +703,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             await session.running.catch(() => undefined);
             const tracks = await session.readTracks?.().catch(() => undefined) ?? session.lastTracks;
             const restore: ResumeOptions = { ...resume, paused: state.paused, levels: levels ?? session.seen?.levels ?? resume.levels, delays: delays ?? resume.delays,
+              rendition: session.seen?.rendition ?? resume.rendition,
               mediaSourceId: stream.mediaSourceId, audioStreamIndex: tracks?.audio ?? resume.audioStreamIndex ?? stream.audioIndex,
               subtitleStreamIndex: tracks?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex };
             if (retry?.kind === 'local' && continuing()) {
@@ -749,6 +751,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
             subtitleStreamIndex: selected?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex,
             paused: state.paused, delays, levels: levels ?? state.levels,
+            rendition: change.audioIndex === undefined ? undefined : state.rendition,
             quality: change.qualityId === undefined && quality?.original ? resume.quality : quality,
           }, valid);
         },

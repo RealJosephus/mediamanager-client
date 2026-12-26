@@ -17,8 +17,7 @@ import { useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useForegroundPlayback, type QueueMusic } from '@mediamanager/app-state/music-playback';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
-import { matchingTier } from '@mediamanager/app-state/quality-preferences';
-import { qualityLabel, retainVideoQuality } from '@mediamanager/app-state/renditions';
+import { qualityLabel, resumeRendition, retainVideoQuality, selectedRendition } from '@mediamanager/app-state/renditions';
 import { attachGroupPlayer, groupTransport } from './library-sync-player';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -82,14 +81,14 @@ interface Attempt {
   sample?: () => void;
   stoppedSessionId?: string;
   retiring?: Promise<void>;
-  resume?: { clock: TransportState; tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
+  resume?: NonNullable<StartOptions['restore']> & { clock: TransportState };
   restoreFileOnFailure?: Attempt['resume'];
 }
 interface StartOptions {
   previous?: LibraryStream;
   localRecovery?: LocalRecovery;
   position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number;
-  restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels };
+  restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels; rendition?: QualityOption };
 }
 interface FailedAttempt {
   position: number;
@@ -572,6 +571,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         const tracks = active.player && previous ? trackSelection(active.player, stream, active.rewind)
           : restore?.tracks ?? { audio: options.audioStreamIndex ?? selection?.audio ?? stream.audioIndex, subtitle: selection?.subtitle ?? stream.subtitleIndex };
         const levels = active.player?.levels?.saved() ?? restore?.levels;
+        const rendition = selectedRendition(active.player?.renditions) ?? restore?.rendition;
         const replacement: Attempt = { controller: new AbortController(), recovery: active.recovery, videoLimits: active.videoLimits };
         if (retry.kind === 'local') {
           // Retire only the decoder. Keep the existing watch binding and PlaySession.
@@ -586,7 +586,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         attempt.current = replacement;
         setImmersive(false);
         return start({ previous: stream, position: time, paused: previous?.paused ?? options.paused,
-          quality: options.quality, audioStreamIndex: tracks.audio ?? stream.audioIndex, restore: { tracks, levels },
+          quality: options.quality, audioStreamIndex: tracks.audio ?? stream.audioIndex, restore: { tracks, levels, rendition },
           localRecovery: retry.kind === 'local' ? retry.mode : undefined }, true);
       }
       const problem = playbackFailure(reason, live);
@@ -665,7 +665,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (!previous || previous.state().ended) return expire();
           const clock = previous.state();
           // Keep the source session and its watch binding alive across decoder lifetimes.
-          const resume = { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved() };
+          const resume = { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved(),
+            rendition: selectedRendition(previous.renditions) };
           void replaceDecoder(active, retainVideoQuality(next, previous.renditions?.selected()), resume, options);
         }, expire, async (next, deadline) => {
           const player = active.player;
@@ -729,8 +730,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         signal.addEventListener('abort', active.rewind.cancel, { once: true });
       }
       if (failed) throw new Error(failed);
-      if (stream.preferredTier && player.renditions && !player.renditions.videoQualityIds) {
-        const match = matchingTier(player.renditions.options, stream.preferredTier);
+      if (player.renditions) {
+        const match = resumeRendition(player.renditions, restore?.rendition, stream.preferredTier);
         if (match) await player.renditions.select(match.id).catch(() => {});
         if (signal.aborted) return;
       }
@@ -877,7 +878,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     }
     const tracks = trackSelection(currentPlayer, currentStream, active.rewind);
     const audioIndex = next.audioStreamIndex ?? tracks.audio;
-    const restore = { tracks: { ...tracks, audio: audioIndex }, levels: currentPlayer.levels?.saved() };
+    const restore = { tracks: { ...tracks, audio: audioIndex }, levels: currentPlayer.levels?.saved(),
+      rendition: next.audioStreamIndex === undefined ? undefined : selectedRendition(currentPlayer.renditions) };
     setPhase('opening'); setImmersive(false);
     try { await stop(snapshot.time); } catch { /* Tear down before starting the next stream. */ }
     if (!mounted.current) return;
@@ -942,7 +944,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     async select(index: number) {
       if (!active || active !== attempt.current || !stream || phase !== 'playing') return;
       if (!player.changeAudioFile!(index)) return playingAudio.select(index);
-      const current = { clock: player.state(), tracks: trackSelection(player, stream, active.rewind), levels: player.levels?.saved() };
+      const current = { clock: player.state(), tracks: trackSelection(player, stream, active.rewind), levels: player.levels?.saved(),
+        rendition: selectedRendition(player.renditions) };
       return replaceDecoder(active, stream, { ...current, tracks: { ...current.tracks, audio: index } },
         { quality: active.quality }, current);
     },
