@@ -31,12 +31,13 @@ export function concat(...arrays: readonly Uint8Array[]): Uint8Array {
 
 export const compactFrame = Uint8Array.of(0xe7, 0x81, 0, 0xa3, 0x85, 0x81, 0, 0, 0x80, 55);
 export const compactWindow = Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff, ...compactFrame);
-export function indexedMovie(payload = concat(compactFrame, ebmlElement([0xec], new Uint8Array(120000).fill(42)))) {
+export function indexedMovie(payload = concat(compactFrame, ebmlElement([0xec], new Uint8Array(120000).fill(42))),
+  ...following: Uint8Array[]) {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
   const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
     ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)), ebmlElement([0xf1], Uint8Array.of(offset)))))));
   const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], payload);
   return concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
-    concat(tracks, cues(tracks.length + cues(0).length), cluster)));
+    concat(tracks, cues(tracks.length + cues(0).length), cluster, ...following)));
 }

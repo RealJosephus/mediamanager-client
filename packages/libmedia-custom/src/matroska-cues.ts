@@ -84,6 +84,7 @@ export interface MatroskaHeaderIndex {
   cuesInline?: Uint8Array;
   tracks?: readonly MatroskaTrack[];
   firstCluster?: number;
+  clusterOffsets: readonly number[];
   boundaries: readonly number[];
 }
 
@@ -106,7 +107,7 @@ export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number):
     let timestampScaleNs = 1_000_000;
     let cuesOffset: number | undefined;
     let cuesInline: Uint8Array | undefined;
-    let firstCluster: number | undefined;
+    const clusterOffsets: number[] = [];
     let tracks: MatroskaTrack[] | undefined;
     const boundaries = new Set<number>();
     const segmentEnd = root.size === Infinity ? fileSize : root.start + root.size;
@@ -208,14 +209,14 @@ export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number):
             ...(codecDelayNs === undefined ? {} : { codecDelayNs }) });
         }
         if (trackEnd !== child.end) return;
-      } else if (child.id === CLUSTER_ID && firstCluster === undefined) {
-        firstCluster = child.offset;
+      } else if (child.id === CLUSTER_ID) {
+        clusterOffsets.push(child.offset);
       }
     }
     if ((root.complete || fileSize === header.length) && scanned !== root.end) return;
     return { segmentDataOffset: root.start, ...(segmentEnd === undefined ? {} : { segmentEnd }),
       timestampScaleNs, cuesOffset, cuesInline, boundaries: [...boundaries].sort((a, b) => a - b),
-      ...(tracks?.length ? { tracks } : {}), ...(firstCluster === undefined ? {} : { firstCluster }) };
+      ...(tracks?.length ? { tracks } : {}), clusterOffsets, ...(clusterOffsets.length ? { firstCluster: clusterOffsets[0] } : {}) };
   }
 }
 

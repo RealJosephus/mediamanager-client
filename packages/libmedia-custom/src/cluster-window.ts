@@ -36,6 +36,7 @@ export interface SeekableMatroskaInput {
 interface ByteWindow {
   start: number;
   end: number;
+  nextCluster?: number;
   offsets: number[];
   pieces: Uint8Array[];
 }
@@ -247,7 +248,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     if (prior && (prior.track !== trackNumber || prior.time !== time)) return;
     positions.set(relativePosition, time === undefined ? { track: trackNumber } : { track: trackNumber, time });
   }
-  const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.firstCluster ?? []))].sort((a, b) => a - b);
+  const clusters = [...new Set(entries.map(cue => cue.clusterOffset).concat(header.clusterOffsets))].sort((a, b) => a - b);
   if (!clusters.length || (!descriptor.layoutParameter && clusters.every(cluster => indexed.has(cluster)))) return;
   type ClusterRead = ByteWindow | 'server-range' | null;
   const pending = new Map<number, { controller: AbortController; readers: number; result: Promise<ClusterRead> }>();
@@ -255,6 +256,9 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
 
   async function compactCluster(start: number, limit: number, request: AbortSignal): Promise<ClusterRead> {
     let positions = indexed.get(start);
+    // A muxer can start a new Cluster without writing a CuePoint. Without
+    // an indexed video time, require an exact map of the original payload.
+    if (!timed.has(start) && descriptor.layoutParameter) positions ??= new Map();
     limit = Math.min(limit, boundaries[floorIndex(boundaries, start) + 1] ?? prefix.size);
     if (delegated && fallbackReason || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
     // Include failed bodies and retries in the cost of this particular window.
@@ -332,6 +336,9 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           }
         }
         if (result.end !== end) throw Error('Invalid reconstructed Cluster length');
+        // Only a fully verified Cluster can identify the next sibling.
+        // Never search packet bytes for a Cluster signature after a seek.
+        if (descriptor.layoutParameter && end < limit) result.nextCluster = end;
         request.throwIfAborted();
         if (candidate === fallbackUrl) useServer(candidate);
         strippedBytes += Math.max(0, length - downloaded);
@@ -391,9 +398,13 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     }
   }
 
-  async function readWindow(position: number, cursor: AbortSignal): Promise<ByteWindow> {
+  async function readWindow(position: number, cursor: AbortSignal, nextCluster?: number): Promise<ByteWindow> {
     const index = floorIndex(clusters, position);
-    const start = clusters[index], limit = clusters[index + 1] ?? prefix.size;
+    const limit = clusters[index + 1] ?? prefix.size;
+    let start = nextCluster === position ? position : clusters[index];
+    for (const window of buffered.values()) {
+      if (window && position >= window.start && position < window.end) { start = window.start; break; }
+    }
     let serverOnly = false;
     if (start !== undefined && position < segmentEnd && position - start < maxClusterBytes) {
       const compact = await sharedCluster(start, limit, cursor);
@@ -403,7 +414,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     }
     if (position < prefix.bytes.length) {
       const end = Math.min(prefix.bytes.length, limit);
-      return byteWindow(start ?? 0, prefix.bytes.subarray(start ?? 0, end));
+      return byteWindow(position, prefix.bytes.subarray(position, end));
     }
     const { bytes } = await raw(position, Math.min(limit - 1, position + readAheadBytes - 1), prefix, cursor, { serverOnly });
     return byteWindow(position, bytes);
@@ -482,16 +493,16 @@ function writeWindow(output: { set(bytes: Uint8Array, offset?: number): void }, 
 }
 
 export function createMatroskaLoader(Base: new () => object, size: number, signal: AbortSignal,
-  readWindow: (position: number, cursor: AbortSignal) => Promise<ByteWindow>,
+  readWindow: (position: number, cursor: AbortSignal, nextCluster?: number) => Promise<ByteWindow>,
   failed?: (error: MediaHttpError) => void): SeekableMatroskaInput {
   // The picture and companion audio loaders may be awaiting the same range.
   // A seek must end this reader's wait without cancelling the other decoder.
-  async function loadAtCursor(position: number, reader: AbortSignal) {
+  async function loadAtCursor(position: number, reader: AbortSignal, nextCluster?: number) {
     const cursor = AbortSignal.any([signal, reader]);
     let cancel!: () => void;
     const interrupted = new Promise<undefined>(resolve => { cancel = () => resolve(undefined); });
     cursor.addEventListener('abort', cancel, { once: true });
-    try { return await Promise.race([readWindow(position, cursor), interrupted]); }
+    try { return await Promise.race([readWindow(position, cursor, nextCluster), interrupted]); }
     finally { cursor.removeEventListener('abort', cancel); }
   }
 
@@ -519,7 +530,7 @@ export function createMatroskaLoader(Base: new () => object, size: number, signa
           }
           // Concurrent reads resume in order. The first can exhaust this
           // window, so check the current bounds again before copying.
-          const pending = this.#pending ??= loadAtCursor(this.#position, cursor);
+          const pending = this.#pending ??= loadAtCursor(this.#position, cursor, window?.nextCluster);
           try {
             const next = await pending;
             if (pending === this.#pending) this.#window = next;

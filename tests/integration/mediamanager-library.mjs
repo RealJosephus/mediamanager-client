@@ -19,6 +19,7 @@ import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
+import { verifyClusterCoverage } from './cluster-coverage.mjs';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
@@ -647,11 +648,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       }
     }
     assert.equal(upstreamReads.length, beforeInvalid);
-    const sparseReads = [];
+    const sparseReads = [], windowsRead = [];
     const windows = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
       selectedAudioIndex: negotiated.audioIndex, signal: t.signal,
       async fetcher(input, init) {
         const response = await fetch(input, init);
+        const extent = new URL(input).searchParams.get('mkvWindow');
+        if (extent) windowsRead.push(extent);
         if (new URL(input).searchParams.get('mkvLayout') === 'sparse') {
           assert.equal(new URL(response.url).origin, proxy);
           assert.equal(response.headers.get('X-Stream-Window-Layout'), 'sparse');
@@ -691,6 +694,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       }));
       const recoveredFile = join(root, 'filtered.mkv');
       await writeFile(recoveredFile, reconstructed);
+      await verifyClusterCoverage(delegatedFile, recoveredFile, windowsRead, negotiated.audioIndices.indexOf(negotiated.audioIndex));
       const captions = file => execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' });
       assert.match(captions(recoveredFile), /Library dialogue/);
       assert.equal(captions(recoveredFile), captions(delegatedFile));
