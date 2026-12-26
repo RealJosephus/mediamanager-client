@@ -1,5 +1,8 @@
 // Columns follow the language order in localize.mjs.
 export default {
+  "Allow AV1 conversions": ["Allow AV1 conversions", "允许转换为 AV1", "允許轉換為 AV1", "允許轉換為 AV1", "AV1 への変換を許可", "AV1 변환 허용", "Konvertierung in AV1 erlauben", "Autoriser les conversions en AV1", "Permitir conversiones a AV1", "السماح بالتحويل إلى AV1", "אפשר המרה ל־AV1"],
+  "Tone mapping formats": ["Tone mapping formats", "色调映射格式", "色調映射格式", "色調映射格式", "トーンマッピングの形式", "톤 매핑 형식", "Formate für Tone Mapping", "Formats de mappage de tons", "Formatos de mapeo de tonos", "تنسيقات تعيين درجات الألوان", "פורמטים למיפוי גוונים"],
+  "Tone map extracted images": ["Tone map extracted images", "对提取的图像应用色调映射", "對擷取的影像套用色調映射", "對擷取的影像套用色調映射", "抽出画像にトーンマッピングを適用", "추출한 이미지에 톤 매핑 적용", "Tone Mapping auf extrahierte Bilder anwenden", "Appliquer le mappage de tons aux images extraites", "Aplicar el mapeo de tonos a las imágenes extraídas", "تطبيق تعيين درجات الألوان على الصور المستخرجة", "החלת מיפוי גוונים על תמונות שחולצו"],
   "Video transcoding": ["Video transcoding", "视频转码", "影片轉碼", "影片轉碼", "映像のトランスコード", "비디오 트랜스코딩", "Videotranscodierung", "Transcodage vidéo", "Transcodificación de vídeo", "تحويل ترميز الفيديو", "המרת קידוד וידאו"],
   "Hardware acceleration": ["Hardware acceleration", "硬件加速", "硬體加速", "硬件加速", "ハードウェアアクセラレーション", "하드웨어 가속", "Hardwarebeschleunigung", "Accélération matérielle", "Aceleración por hardware", "تسريع الأجهزة", "האצת חומרה"],
   "Choose codecs and priority": ["Choose codecs and priority", "选择编解码器和优先级", "選擇編解碼器與優先順序", "選擇編解碼器及優先次序", "コーデックと優先順位を選択", "코덱 및 우선순위 선택", "Codecs und Priorität auswählen", "Choisir les codecs et leur priorité", "Elegir códecs y prioridad", "اختيار برامج الترميز وأولويتها", "בחירת מקודדים וסדר עדיפויות"],

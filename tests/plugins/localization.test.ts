@@ -57,7 +57,7 @@ test('shared administrator translations preserve placeholders, user data and ser
       for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(manager[match[1]!], match[1]);
     }
   }
-  for (const module of ['admin', 'generic-edit', 'network-admin']) {
+  for (const module of ['admin', 'generic-edit', 'network-admin', 'encoder-pages']) {
     const code = await readFile(new URL('../../packages/plugins/source-emby/' + module + '.mjs', import.meta.url), 'utf8');
     for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(Object.hasOwn(embyLabels, match[1]!), match[1]);
   }

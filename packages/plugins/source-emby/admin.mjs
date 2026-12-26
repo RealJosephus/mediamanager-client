@@ -12,6 +12,7 @@ import { serverPaths } from '../media-browser-paths.mjs';
 import sharedLabels from '../media-browser-labels.mjs';
 import adminLabels from './admin-labels.mjs';
 import { readTranscoding, saveTranscoding, videoOptions } from './transcoding.mjs';
+import { encoderLinks, encoderOwner, openEncoder } from './encoder-pages.mjs';
 import { json } from '../media-browser-values.mjs';
 import { channelAdministration, channelDirectory } from '../media-browser-channels.mjs';
 import { inlineNetwork } from './network-admin.mjs';
@@ -104,6 +105,10 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   const validateDirectory = directoryValidator(request, 'ValidateWriteable');
   const paths = serverPaths(request, true);
   let legacyVideo = true;
+  /** @type {string | undefined} */
+  let encoderPlugin;
+  /** @type {Awaited<ReturnType<typeof openEncoder>> | undefined} */
+  let encoder;
   // Counts report zero for ItemCount even in a populated library and ignore IsFavorite.
   const shared = adminOperations(request, root, { currentUser: userId, deviceId, deviceNames: 'options', activityMode: 'user', orderField: 'Shuffle',
     storageInfo: false, categoryCountsOnly: true, inlineNetwork, labels: adminLabels, minimumPadding: -900,
@@ -135,7 +140,8 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       // hardware endpoints with pages advertised by the server.
       const editors = options(Array.from(pages.values()).filter(page => page.kind === 'plugin' && page.parent === page.id &&
         /(?:^|:)(?:transcoding|videoprocessing|encoding|hardwareacceleration|subtitleprocessing|tonemapping)/i.test(page.id)));
-      if (legacyVideo && Object.hasOwn(settings, 'HardwareAccelerationMode')) {
+      if (encoderPlugin) editors.unshift(...encoderLinks(translate));
+      else if (legacyVideo && Object.hasOwn(settings, 'HardwareAccelerationMode')) {
         editors.unshift({ value: videoOptions, label: translate('Video transcoding') });
       }
       return editors;
@@ -171,12 +177,13 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
   }
   /** @param {string} path */
   const get = async path => json(await request(path));
+  const menu = async () => rows(await get('web/ConfigurationPages?' + new URLSearchParams({
+    PageType: 'PluginConfiguration', UserId: userId, EnableInUserMenu: 'false',
+  })));
   /** @param {'plugin' | 'codec'} kind */
   async function advertised(kind) {
-    const path = kind === 'plugin' ? 'web/ConfigurationPages?' + new URLSearchParams({
-      PageType: 'PluginConfiguration', UserId: userId, EnableInUserMenu: 'false',
-    }) : codecList;
-    const items = rows(await get(path));
+    const items = kind === 'plugin' ? await menu() : rows(await get(codecList));
+    if (kind === 'plugin') encoderPlugin = encoderOwner(items);
     const list = /** @type {Map<string, Page>} */ (new Map());
     for (const item of items) {
       const page = kind === 'plugin' ? pluginPage(item) : codecPage(item);
@@ -185,11 +192,13 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return list;
   }
   async function index() {
+    encoderPlugin = undefined;
     const tone = /** @type {Page} */ ({ key: 'tone-mapping', kind: 'tone', label: tr('Tone mapping') });
     const available = /** @type {Map<string, Page>} */ (new Map());
     const messages = /** @type {string[]} */ ([]);
     let codecEndpoint = true;
     for (const kind of /** @type {const} */ (['plugin', 'codec'])) {
+      if (kind === 'codec' && encoderPlugin) break;
       try {
         const list = await advertised(kind);
         for (const [k, p] of list) available.set(k, p);
@@ -200,7 +209,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         messages.push(kind === 'plugin' ? tr('Plugin page discovery is unavailable.') : tr('Codec discovery is unavailable.'));
       }
     }
-    try {
+    if (!encoderPlugin) try {
       const container = await get(tonePath);
       if (record(container) && record(container.EditorRoot)) available.set(tone.key, tone);
     } catch (e) {
@@ -209,10 +218,10 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       messages.push(tr('Tone mapping is unavailable on this server at present.'));
     }
     pages.clear();
-    legacyVideo = codecEndpoint || available.has(tone.key);
+    legacyVideo = !encoderPlugin && (codecEndpoint || available.has(tone.key));
     for (const [key, page] of available) pages.set(key, page);
     return notice(tr('Server settings'), messages.join(' ') || tr('Choose a settings page.'),
-      [...options(available.values()), ...sharedPages()]);
+      [...options(available.values()), ...encoderPlugin ? encoderLinks(tr) : [], ...sharedPages()]);
   }
   /** @param {string} id */
   async function view(id) {
@@ -286,9 +295,11 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     return { page, form, type: String(container.TypeName ?? ''), save, stage, etag, state };
   }
   /** @param {SourceAdminState} state @param {Editor} [editor] @param {boolean} [sharedPage]
-   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding] @returns {SourceAdminState} */
-  function publish(state, editor, sharedPage = false, transcoding) {
+   * @param {Awaited<ReturnType<typeof readTranscoding>>} [transcoding]
+   * @param {Awaited<ReturnType<typeof openEncoder>>} [controller] @returns {SourceAdminState} */
+  function publish(state, editor, sharedPage = false, transcoding, controller) {
     current = editor;
+    encoder = controller;
     video = transcoding;
     settings = sharedPage ? state : undefined;
     paths.clear();
@@ -334,6 +345,16 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
         tr = localize(adminLabels, clientLocale);
       }
       if (page === undefined) return publish(await index());
+      const link = encoderPlugin && encoderLinks(tr).find(item => item.value === page);
+      if (link && encoderPlugin) {
+        try {
+          const view = await openEncoder(request, menu, encoderPlugin, serverId, tr, page);
+          return publish(view.state, undefined, false, undefined, view);
+        } catch (error) {
+          if (!unavailable(error) && !(error instanceof Error && error.message === 'unsupported')) throw error;
+          return publish(notice(link.label, tr('This editor is unavailable on the current server.')));
+        }
+      }
       if (page === videoOptions) {
         if (!legacyVideo) throw Error('forbidden');
         try {
@@ -364,6 +385,14 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       }
     }),
     saveAdminState: (changes, snapshot) => serialized(async () => {
+      if (encoder) {
+        if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+        if (!encoder.save) throw new Error('forbidden');
+        await authorize();
+        const view = encoder;
+        const state = await encoder.save(changes, () => { encoder = undefined; });
+        return publish(state, undefined, false, undefined, { ...view, state });
+      }
       if (video) {
         if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
         await authorize();
@@ -418,6 +447,12 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       return image;
     },
     performAdminAction: (id, values, snapshot) => serialized(async () => {
+      if (encoder) {
+        if (snapshot?.revision !== sessionId + '/' + revision) throw new Error('configuration-changed');
+        if (!encoder.act) throw new Error('forbidden');
+        await authorize();
+        return encoder.act(id, { ...values }, () => { encoder = undefined; });
+      }
       if (settings) {
         const state = await settingsBaseline(snapshot);
         const section = state.schema.sections.find(group => group.fields.some(field => field.id === id && field.kind === 'danger-action'));

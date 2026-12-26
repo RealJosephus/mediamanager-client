@@ -88,6 +88,26 @@ function manualConfiguration(groups, stored, changes) {
 }
 
 const modes = ['off', 'auto', 'manual'];
+/** @param {unknown} width @param {Translate} tr @returns {Field} */
+export function resolution(width, tr) {
+  if (typeof width !== 'number' || !Number.isSafeInteger(width) || width < 0) throw Error('response');
+  const sizes = new Map([[0, tr('No limit')], [3840, '4K'], [1920, '1080p'], [1280, '720p'], [720, '480p']]);
+  if (!sizes.has(width)) sizes.set(width, width + ' px');
+  return { id: 'maxWidth', label: tr('Maximum transcoding resolution'), kind: 'select', required: true,
+    options: Array.from(sizes, ([value, label]) => ({ value: String(value), label })) };
+}
+
+/** @param {Wire} info @param {(path: string) => Promise<unknown>} get */
+export async function hardwareAccess(info, get) {
+  if (info.HardwareAccelerationRequiresPremiere !== true) return info.HardwareAccelerationRequiresPremiere === false;
+  try {
+    const security = await get('Plugins/SecurityInfo');
+    return record(security) && security.IsMBSupporter === true;
+  } catch (error) {
+    if (!(error instanceof Error && 'status' in error && [404, 405, 500, 501, 503].some(code => code === error.status))) throw error;
+    return false;
+  }
+}
 /** @param {(path: string, init?: RequestInit) => Promise<Response>} request
  * @param {(response: Response) => Promise<unknown>} json @param {string} serverId @param {Translate} tr */
 export async function readTranscoding(request, json, serverId, tr) {
@@ -115,15 +135,7 @@ export async function readTranscoding(request, json, serverId, tr) {
   const groups = inventory(devices, mode === 1 ? configuration(defaults) : stored, tr);
   const advertised = typeof info.HardwareAccelerationRequiresPremiere === 'boolean';
   const paid = info.HardwareAccelerationRequiresPremiere === true;
-  let writable = advertised && !paid;
-  if (paid) {
-    try {
-      const security = await get('Plugins/SecurityInfo');
-      writable = record(security) && security.IsMBSupporter === true;
-    } catch (error) {
-      if (!(error instanceof Error && 'status' in error && [404, 405, 500, 501, 503].some(code => code === error.status))) throw error;
-    }
-  }
+  const writable = await hardwareAccess(info, get);
   /** @type {Field[]} */
   const fields = [];
   /** @type {Wire} */
@@ -137,12 +149,7 @@ export async function readTranscoding(request, json, serverId, tr) {
     if (editable) editableFields.push(field.id);
   }
   if (advertised && config.TranscodingMaxWidth != null && atLeast(info.Version, '4.9.0.39')) {
-    const width = config.TranscodingMaxWidth;
-    if (typeof width !== 'number' || !Number.isSafeInteger(width) || width < 0) throw Error('response');
-    const sizes = new Map([[0, tr('No limit')], [3840, '4K'], [1920, '1080p'], [1280, '720p'], [720, '480p']]);
-    if (!sizes.has(width)) sizes.set(width, width + ' px');
-    add({ id: 'maxWidth', label: tr('Maximum transcoding resolution'), kind: 'select', required: true,
-      options: Array.from(sizes, ([value, label]) => ({ value: String(value), label })) }, String(width));
+    add(resolution(config.TranscodingMaxWidth, tr), String(config.TranscodingMaxWidth));
   }
   if (advertised && typeof config.EnableOnTheFlyAttachmentExtraction === 'boolean' && atLeast(info.Version, '4.9.0.48')) {
     add({ id: 'extractFonts', kind: 'switch', label: tr('Extract embedded fonts during playback') }, config.EnableOnTheFlyAttachmentExtraction);

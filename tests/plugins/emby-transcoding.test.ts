@@ -69,6 +69,55 @@ test('Emby encoding navigation follows advertised GenericUI pages after the code
   await assert.rejects(page.loadAdminState('encoding-video'), /forbidden/);
 });
 
+test('paired encoder controllers manage output formats without committing a hardware draft or replacing newer fields', async () => {
+  let owner = 'a'.repeat(32), writes = 0, lost = false;
+  const config = { TranscodingMaxWidth: 3840, EnableAV1Conversions: false, EnableToneMapForImageExtraction: true,
+    DisabledToneMappingFormats: ['TonemapHdrDovi', 'UnknownFormat'], HardwareAccelerationMode: 1,
+    EnableThrottling: true, Secret: 'private' };
+  const page = embyAdmin(async (path, init) => {
+    if (path === 'Users/user') return Response.json({ Id: 'user', ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'System/Info') return Response.json({ Id: 'server', HardwareAccelerationRequiresPremiere: true });
+    if (path.startsWith('web/ConfigurationPages?')) return Response.json([
+      { PluginId: owner, Name: 'Hwa', MenuSection: 'transcoding', EnableInMainMenu: true },
+      { PluginId: owner, Name: 'Transcoding' },
+    ]);
+    if (path === 'Encoding/HwaConfig') return Response.json({ IsInitialized: true, HasUnsavedChanges: true });
+    assert.equal(path, 'System/Configuration/encoding');
+    if (init?.method !== 'POST') return Response.json(config, { headers: { ETag: '"review"' } });
+    assert.equal(new Headers(init.headers).get('if-match'), '"review"');
+    writes++;
+    Object.assign(config, JSON.parse(String(init.body)));
+    if (lost) throw Error('lost');
+    return new Response(null, { status: 204 });
+  }, 'user', 'server', 'zh-CN', 'https://server.example/emby/');
+  const index = await page.loadAdminState();
+  assert.ok(index.pages?.some(link => link.value === 'encoder-output'));
+  const output = (await page.loadAdminState('encoding')).pages!.find(link => link.value === 'encoder-output')!;
+  const view = await page.loadAdminState(output.value);
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.doesNotMatch(JSON.stringify(view), /UnknownFormat|private|review|HardwareAccelerationMode/);
+  assert.deepEqual(view.values.toneFormats, ['TonemapHdr10', 'TonemapHdr10Plus', 'TonemapHdrHlg']);
+  await assert.rejects(page.saveAdminState({ mode: 'auto' }, view.baselineSnapshot), /forbidden/);
+  await assert.rejects(page.saveAdminState({ toneFormats: ['UnknownFormat'] }, view.baselineSnapshot), /invalid-setting/);
+  config.TranscodingMaxWidth = 0;
+  await assert.rejects(page.saveAdminState({ maxWidth: '1920' }, view.baselineSnapshot), /configuration-changed/);
+  config.EnableThrottling = false;
+  const current = await page.saveAdminState({ av1: true, toneFormats: [], toneImages: false }, view.baselineSnapshot);
+  assert.equal(current.values.maxWidth, '0');
+  assert.equal(config.EnableThrottling, false);
+  assert.equal(config.EnableAV1Conversions, true);
+  assert.equal(config.EnableToneMapForImageExtraction, false);
+  assert.deepEqual(config.DisabledToneMappingFormats, ['UnknownFormat', 'TonemapHdr10', 'TonemapHdr10Plus', 'TonemapHdrDovi', 'TonemapHdrHlg']);
+  assert.equal(config.Secret, 'private');
+  owner = 'b'.repeat(32);
+  await assert.rejects(page.saveAdminState({ av1: false }, current.baselineSnapshot), /configuration-changed/);
+  owner = 'a'.repeat(32);
+  lost = true;
+  await assert.rejects(page.saveAdminState({ av1: false }, current.baselineSnapshot), /lost/);
+  await assert.rejects(page.saveAdminState({ av1: false }, current.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 2);
+});
+
 test('Emby waits for encoder initialization without granting access on a failed license check', async () => {
   const { control, page } = fixture();
   control.initializing = 1;

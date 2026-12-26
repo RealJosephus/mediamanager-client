@@ -697,10 +697,28 @@ export async function verifyEmbyEncoding(owner, read, restore, folder, backend) 
     assert.equal(cleared.EnableThrottling, before.EnableThrottling);
     assert.equal(cleared.TranscodingTempPath ?? '', '');
     if (backend === 'generic') {
-      assert.ok(view.pages.length > 0 && view.pages.every(page => page.value.startsWith('ui:')));
+      assert.ok(view.pages.some(page => page.value.startsWith('ui:')));
       await assert.rejects(owner.loadAdminState('encoding-video'), /forbidden/);
       assert.deepEqual(cleared.CodecConfigurations, before.CodecConfigurations);
       assert.equal(cleared.HardwareAccelerationMode, before.HardwareAccelerationMode);
+      assert.ok(view.pages.some(page => page.value === 'encoder-output'));
+      const output = await owner.loadAdminState('encoder-output');
+      assert.ok(validateUiSchema(output.schema).valid);
+      assert.equal(output.values.maxWidth, String(cleared.TranscodingMaxWidth));
+      assert.equal(output.values.av1, cleared.EnableAV1Conversions);
+      assert.equal(output.values.toneImages, cleared.EnableToneMapForImageExtraction);
+      const formats = ['TonemapHdr10', 'TonemapHdr10Plus', 'TonemapHdrDovi', 'TonemapHdrHlg'];
+      assert.deepEqual(output.values.toneFormats, formats.filter(key => !cleared.DisabledToneMappingFormats.includes(key)));
+      const edits = { maxWidth: output.values.maxWidth === '1920' ? '1280' : '1920', av1: !output.values.av1,
+        toneFormats: formats.slice(1), toneImages: !output.values.toneImages };
+      const saved = await owner.saveAdminState(edits, output.baselineSnapshot);
+      for (const [id, value] of Object.entries(edits)) assert.deepEqual(saved.values[id], value, id);
+      const actual = await read();
+      assert.equal(actual.TranscodingMaxWidth, Number(edits.maxWidth));
+      assert.equal(actual.EnableAV1Conversions, edits.av1);
+      assert.equal(actual.EnableToneMapForImageExtraction, edits.toneImages);
+      assert.deepEqual(actual.DisabledToneMappingFormats, [...cleared.DisabledToneMappingFormats.filter(key => !formats.includes(key)), formats[0]]);
+      assert.equal(actual.HardwareAccelerationMode, before.HardwareAccelerationMode);
       return;
     }
     const video = await owner.loadAdminState('encoding-video');
@@ -736,6 +754,9 @@ export async function verifyEmbyEncoding(owner, read, restore, folder, backend) 
     const current = await read();
     assert.equal(current.EnableThrottling, before.EnableThrottling);
     assert.equal(current.TranscodingTempPath ?? '', before.TranscodingTempPath ?? '');
+    if (backend === 'generic') for (const key of ['TranscodingMaxWidth', 'EnableAV1Conversions', 'EnableToneMapForImageExtraction', 'DisabledToneMappingFormats']) {
+      assert.deepEqual(current[key], before[key], key);
+    }
     assert.equal(current.TranscodingMaxWidth, before.TranscodingMaxWidth);
     assert.equal(current.EnableOnTheFlyAttachmentExtraction, before.EnableOnTheFlyAttachmentExtraction);
   }
