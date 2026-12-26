@@ -142,7 +142,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     const sections = [];
     for (const [i, row] of rows.entries()) {
       const target = sessionIdentity(row);
-      const title = line([row.DeviceName, row.UserName]) || row.Client || row.Id;
+      const title = line([row.DeviceName, row.UserName]) || line([row.Client]) || tr('Session') + ' ' + tr.number(i + 1);
       const current = seconds(row.PlayState?.PositionTicks);
       const controls = sessionControls(row);
       const position = current === undefined ? '' : tr.number(Math.floor(current)) +
@@ -152,7 +152,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       const stream = method === 'DirectPlay' ? tr('Direct play') : method === 'DirectStream' ? tr('Direct stream')
         : method === 'Transcode' ? tr('Transcoding') : method;
       values[id] = [line([row.Client, row.ApplicationVersion, tr.timestamp(row.LastActivityDate)]),
-        line([row.NowPlayingItem?.Name, stream, position])].filter(Boolean).join('\n') || row.Id;
+        line([row.NowPlayingItem?.Name, stream, position])].filter(Boolean).join('\n') || tr('Unknown');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: !target.item ? tr('Session') : target.paused ? tr('Paused') : tr('Playing') }];
       if (target.item && permitted.has(row.Id)) {

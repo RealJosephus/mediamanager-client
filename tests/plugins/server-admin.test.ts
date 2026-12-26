@@ -1442,6 +1442,7 @@ test('session track actions use the reviewed edition, selected indices and curre
   assert.doesNotMatch(JSON.stringify(view), /private-|receiver/);
   assert.equal(view.values['audioTrack:0'], '1');
   assert.equal(view.values['subtitleTrack:0'], '-1');
+  assert.equal(view.values['session:0'], 'Unknown');
   assert.deepEqual(field('audio')?.options?.map(option => option.value), ['1', '7']);
   assert.deepEqual(field('subtitle')?.options?.map(option => option.value), ['-1', '11']);
   assert.match(field('audio')?.options?.[0]?.label ?? '', /Feature.*en.*aac/);
@@ -1471,6 +1472,10 @@ test('session track actions use the reviewed edition, selected indices and curre
   view = await session.loadAdminState('sessions');
   assert.equal(field('audio'), undefined);
   assert.equal(field('subtitle')?.kind, 'select');
+  receiver.DeviceName = '';
+  view = await session.loadAdminState('sessions');
+  assert.equal(view.schema.sections[0]?.title, 'Session 1');
+  assert.doesNotMatch(JSON.stringify(view), /private-|receiver/);
   assert.deepEqual(writes, [{ Name: 'SetAudioStreamIndex', Arguments: { Index: '7' } },
     { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '11' } }, { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } }]);
 });
