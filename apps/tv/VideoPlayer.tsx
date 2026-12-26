@@ -712,7 +712,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
-    if ((inactive || scrubbing || preferTransport) && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
+    if (!menuOpen && !network?.audioOnly && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) returnToPlay();
     switch (key) {
       case "playPause": setPaused(null); break;
       case "play": setPaused(false); break;

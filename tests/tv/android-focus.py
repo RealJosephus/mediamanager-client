@@ -433,6 +433,7 @@ def test_network_library():
     select_button("Move up · Now playing · Queue item 2 · Network television")
     wait_button("Play · Queue item 2 · Network television")
     select_button("Remove from queue · Queue item 2 · Network television")
+    wait_focus("Play queue")
     wait_button("Remove from queue · Queue item 2 · Network television", present=False)
     select_button("Play queue", scroll="up")
     select_button("Stop", scroll="up")

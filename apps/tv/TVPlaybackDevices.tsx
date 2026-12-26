@@ -9,6 +9,7 @@ import { skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
 import { formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { Action } from './Action';
+import type { FocusButton } from './LocalizedModal';
 import { Text } from './LocalizedText';
 import { TVChoices } from './PluginFields';
 
@@ -20,6 +21,7 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
 }) {
   const t = useMessages();
   const [visible, setVisible] = useState(AppState.currentState !== 'background');
+  const queueToggle = useRef<FocusButton>(null);
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => setVisible(state === 'active'));
     return () => subscription.remove();
@@ -64,11 +66,16 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
           send={command => void send(device, command)} />}
         {device.canReviewQueue && <>
           <View className="flex-row">
-            <Action label={t('player:queue')} toggle checked={expanded === device.id} pending={pending}
+            <Action ref={expanded === device.id ? queueToggle : undefined}
+              label={t('player:queue')} toggle checked={expanded === device.id} pending={pending}
               press={() => toggleQueue(device)} />
           </View>
           {expanded === device.id && (review && review.deviceId === device.id
-            ? <TVReceiverQueue queue={review} pending={pending} submit={edit => void send(device, { type: 'queue-edit', review, edit })} />
+            ? <TVReceiverQueue queue={review} pending={pending} submit={edit => {
+              // Keep focus inside this device when the selected row disappears.
+              if (edit.type === 'remove-entries') queueToggle.current?.requestTVFocus?.();
+              void send(device, { type: 'queue-edit', review, edit });
+            }} />
             : <Text className="text-secondary text-lg" accessibilityLiveRegion="polite">
               {t(queueFailed || failed ? 'library:musicRestoreError' : 'library:loading')}</Text>)}
         </>}
