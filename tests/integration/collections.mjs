@@ -147,8 +147,21 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
   assert.equal(renamed.title, 'Season finale');
   const current = await owner.playlistSettings(revision, id);
   assert.equal(current.title, renamed.title);
-  if (old) await assert.rejects(owner.savePlaylistSettings(revision, { expected: current, public: true }), /forbidden/);
-  const removed = await owner.savePlaylistSettings(revision, { expected: current,
+  let reviewed = current;
+  if (old) {
+    await assert.rejects(owner.savePlaylistSettings(revision, { expected: current, public: true }), /forbidden/);
+    // The 10.9 scan can publish an updated item tag after the editor rename.
+    // Review the full grant list after the denied action before revoking it.
+    // Only the native item tag may change while this projection settles.
+    let previous;
+    reviewed = await waitForProjection(() => owner.playlistSettings(revision, id), snapshot => {
+      assert.deepEqual({ ...snapshot, revision: current.revision }, current);
+      const stable = previous && previous.revision === snapshot.revision;
+      previous = snapshot;
+      return stable;
+    });
+  }
+  const removed = await owner.savePlaylistSettings(revision, { expected: reviewed,
     permissions: grant('none'), ...(old ? {} : { public: true }) });
   assert.equal(recipient(removed).access, 'none');
   if (!old) {
