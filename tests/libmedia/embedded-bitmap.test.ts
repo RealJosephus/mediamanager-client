@@ -27,6 +27,18 @@ test('assembles split PGS headers, payloads, timestamps and explicit clears with
   }
 });
 
+test('a seek publishes a complete bitmap history without flashing earlier compositions', () => {
+  const timeline = new BitmapTimeline(pgs);
+  const display = Uint8Array.of(...pcs(), ...end);
+  const clear = Uint8Array.of(...pcs(false), ...end);
+  assert.deepEqual([...timeline.push({ ...pgs, packets: [packet(0, display)], preroll: true }, 7000)], []);
+  assert.deepEqual([...timeline.push({ ...pgs, packets: [packet(2000, display)], preroll: true }, 7000)], []);
+  assert.deepEqual([...timeline.push({ ...pgs, packets: [packet(6000, clear)] }, 7000)], [0, 2000, 6000]);
+  assert.equal(timeline.displays.at(-1)?.clear, true);
+  assert.deepEqual(timeline.displays[0]!.data, display);
+  assert.deepEqual([...timeline.push({ ...pgs, packets: [packet(9000, display)] }, 10000)], [0, 2000, 6000, 9000]);
+});
+
 test('PGS acquisition points release earlier objects only after the delayed replay window', () => {
   const track = new BitmapTimeline(pgs);
   const display = (time: number, state: number) => {

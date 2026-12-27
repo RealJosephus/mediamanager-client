@@ -3173,6 +3173,20 @@ test('embedded PGS and external SUP recolor the same object, clear it and restor
       const box = await seek.boundingBox();
       const canvas = page.locator('.surface .bitmap-subtitles canvas');
       await canvas.waitFor({ state: 'attached' });
+      // The canvas can go blank at the start of a seek, then briefly show a
+      // past palette while the worker is still reconstructing the clear.
+      // Observe all paints through the next seek as well as the final pixels.
+      const replay = await canvas.evaluateHandle(element => {
+        const flashes = [];
+        const observer = new MutationObserver(() => {
+          const time = Number(AVPlayer.Instances[0]?.currentTime);
+          if (!element.hidden && time >= 6000 && time < 9000) {
+            flashes.push({ time, pixel: [...element.getContext('2d').getImageData(60, 24, 1, 1).data] });
+          }
+        });
+        observer.observe(element, { attributes: true, attributeFilter: ['hidden', 'width', 'height'] });
+        return { flashes, observer };
+      });
       for (const [seconds, color] of [[1, 'white'], [3, 'red'], [5, 'green'], [7, 'clear'], [10, 'white'],
         [5, 'green'], [3, 'red'], [1, 'white']]) {
         await seek.click({ position: { x: box.width * seconds / 18, y: box.height / 2 } });
@@ -3201,6 +3215,11 @@ test('embedded PGS and external SUP recolor the same object, clear it and restor
         if (color === 'red') assert.ok(r > 200 && Math.max(g, b) < 60);
         if (color === 'green') assert.ok(g > 85 && g < 145 && Math.max(r, b) < 40);
       }
+      assert.deepEqual(await replay.evaluate(({ flashes, observer }) => {
+        observer.disconnect();
+        return flashes;
+      }), [], 'a previous PGS composition appeared during the clear interval');
+      await replay.dispose();
       await openPanel(page, 'tracks');
       await chooseTrack(group, 'Off');
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });

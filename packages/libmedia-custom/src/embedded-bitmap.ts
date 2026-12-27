@@ -12,6 +12,8 @@ export interface BitmapUpdate {
   format: 'pgs' | 'vobsub' | 'dvb' | 'xsub';
   header?: Uint8Array<ArrayBuffer>;
   packets: BitmapPacket[];
+  /** More queued packets are needed to reconstruct this seek position. */
+  preroll?: boolean;
   ended: boolean;
   invalid: boolean;
 }
@@ -95,7 +97,9 @@ export class BitmapTimeline {
   }
   push(update: BitmapUpdate, position: number) {
     this.append(update, position);
-    return this.starts();
+    // Keep the palette and object history, but do not expose an intermediate
+    // composition to the renderer while the demuxer drains the seek backlog.
+    return update.preroll && !update.ended ? new Float64Array() : this.starts();
   }
   starts() {
     return Float64Array.from(this.displays, cue => cue.time);
