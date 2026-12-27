@@ -149,7 +149,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [mergedMode, setMergedMode] = useState(false);
   const [preferredSlotId, setPreferredSlotId] = useState<string>();
   const [unavailable, setUnavailable] = useState<string[]>([]);
-  const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots'>>({});
+  const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots' | 'accessFailures'>>({});
   // Another tab can connect or disconnect while this form still owns an unfinished draft.
   const [connection, setConnection] = useState<{ adding: boolean; renewing?: ProfileRenewal }>();
   const connecting = !!connection;
@@ -301,7 +301,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   });
   const catalogAvailable = mediaSlots.some(slot => !isDirectoryOnly(slot) && (mergedMode || slot.slotId === activeSlotId));
   const hasMultipleSlots = mediaSlots.length > 1;
-  const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, locked: locks.locked },
+  const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable,
+    locked: locks.locked, accessFailures: locks.accessFailures },
     { locale, television: false }, String(revision), source.current, plugins);
   const { videoPrefs } = home;
   const lists = useListNavigation(home);
@@ -332,7 +333,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setDownloadTarget(item => downloads.some(slot => slot.slotId === item?.slotId) ? item : undefined);
     setDownloadStart(start => downloads.some(slot => slot.slotId === start?.item.slotId) ? start : undefined);
     setLocalResult(value => downloads.some(slot => slot.slotId === value?.item.slotId) ? value : undefined);
-    setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots });
+    setLocks({ locked: saved.locked, protectedSlots: saved.protectedSlots, accessFailures: saved.accessFailures });
     setWatchDestinations([]);
     setSlots(saved.slots);
     setConnection(current => current?.renewing && !saved.slots.some(slot => slot.slotId === current.renewing?.slotId)

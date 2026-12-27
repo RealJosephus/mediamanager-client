@@ -218,8 +218,10 @@ export function TVHome(props: Props) {
         <Action label={t('library:unlockProfile')} press={() => props.reconnect(slot)} />
       </View> : <View key={slot.slotId} className="flex-row items-center gap-3">
         <Text className="flex-1 text-secondary text-lg">{slot.error === 'unauthorized' ? home.sourceName(slot) + ' · ' + t('library:expired') :
+          slot.error === 'identity-mismatch' ? home.sourceName(slot) + ' · ' + t('library:differentIdentity') :
+          slot.error === 'forbidden' ? home.sourceName(slot) + ' · ' + t('library:forbidden') :
           t('library:sourceUnavailable', { names: home.sourceName(slot) })}</Text>
-        <Action label={t('home:retry')} press={props.retry} />
+        {slot.error !== 'unauthorized' && !home.scope.accessFailures?.[slot.slotId] && <Action label={t('home:retry')} press={props.retry} />}
         <Action label={t('home:reconnect')} press={() => props.reconnect(slot)} />
       </View>)}
       {page === 'settings' ? home.template && <TVHomeSettings hub={hub} home={home} localePrefs={props.localePrefs} close={() => navigate({ path: [] })} />

@@ -98,7 +98,12 @@ export interface HomePage {
   pending?: boolean;
   failed?: string;
 }
-type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable' | 'locked'>;
+type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable' | 'locked' | 'accessFailures'>;
+
+function blockedSource(scope: Scope, slotId: string) {
+  if (scope.locked?.includes(slotId)) return 'forbidden';
+  if (scope.unavailable.includes(slotId)) return scope.accessFailures?.[slotId] ?? 'unavailable';
+}
 export function homeSlots(scope: Scope) {
   return scope.slots.filter(slot => slot.enabled && slot.playable && !slot.isApiKeyAdmin && (scope.merged || scope.activeSlotId === slot.slotId)
     && (!isDirectoryOnly(slot) || scope.unavailable.includes(slot.slotId) || scope.locked?.includes(slot.slotId)));
@@ -297,7 +302,7 @@ type Load = { model?: OrderedPresentation; received?: string; error?: { code: st
 type HomeState = { scope: string; accounts: Map<string, Load>; pages: Map<string, HomePage> };
 
 function settlePresentation(previous: Load | undefined, value: Load, revision: string): Load {
-  if (value.error && previous?.model && !['unauthorized', 'forbidden', 'configuration-changed'].includes(value.error.code)) {
+  if (value.error && previous?.model && !['unauthorized', 'forbidden', 'identity-mismatch', 'configuration-changed'].includes(value.error.code)) {
     return { ...previous, error: value.error, received: revision };
   }
   return { ...value, received: revision };
@@ -361,7 +366,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const slots = homeSlots(scope);
   // Enabling a PIN leaves the current session unlocked. An empty lock list and
   // an absent list describe the same visible library and must keep its rows.
-  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked ?? [], options]);
+  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked ?? [], scope.accessFailures, options]);
   const revision = JSON.stringify([version, attempt]);
   const epoch = useRef(0);
   const initial = useMemo<HomeState>(() => ({ scope: key, accounts: new Map(), pages: new Map() }), [key, client]);
@@ -404,8 +409,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     // candidates as the grid, even when servers collate titles differently.
     const request = scope.merged && slots.length > 1 ? { ...options, videoShelfLimit: catalogPageSize } : options;
     for (const { slotId } of slots) {
-      if (scope.unavailable.includes(slotId)) { put(slotId, { error: { code: 'unavailable', revision } }); continue; }
-      if (scope.locked?.includes(slotId)) { put(slotId, { error: { code: 'forbidden', revision } }); continue; }
+      const code = blockedSource(scope, slotId);
+      if (code) { put(slotId, { error: { code, revision } }); continue; }
       if (!background) void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
       void client.presentation(slotId, request, scope.merged).then(
         model => put(slotId, { model }), error => put(slotId, { error: { code: reason(error), revision } }));
@@ -539,8 +544,8 @@ export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled:
     let active = true;
     for (const slot of identity.slots) {
       const put = (value: Load) => { if (active) searchProfiles.put(slot.slotId, value); };
-      if (scope.locked?.includes(slot.slotId)) { put({ error: { code: 'forbidden', revision } }); continue; }
-      if (scope.unavailable.includes(slot.slotId)) { put({ error: { code: 'unavailable', revision } }); continue; }
+      const code = blockedSource(scope, slot.slotId);
+      if (code) { put({ error: { code, revision } }); continue; }
       void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: { code: reason(error), revision } }));
     }
     return () => { active = false; };

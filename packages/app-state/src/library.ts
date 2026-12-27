@@ -204,6 +204,15 @@ export interface MergedBrowseResult {
   retryCursor?: MergedBrowseCursor;
 }
 
+type AccessFailure = 'unauthorized' | 'forbidden' | 'identity-mismatch';
+
+function accessFailure(reason: unknown): AccessFailure | undefined {
+  if (reason instanceof Error) {
+    const code = reason.message;
+    if (code === 'unauthorized' || code === 'forbidden' || code === 'identity-mismatch') return code;
+  }
+}
+
 interface SlotRuntime {
   slot: ConnectionSlot;
   session: SourceSession;
@@ -266,6 +275,7 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const locked = new Map<string, SlotRuntime>();
+  const accessFailures = new Map<string, AccessFailure>();
   const accessReviews = new Map<string, { controller: AbortController; repeat: boolean; done: Promise<boolean> }>();
   const retiring = new WeakMap<SlotRuntime, Promise<void>>();
   const protectedSlots = new Set<string>();
@@ -423,6 +433,7 @@ export function createLibraryHub(
 
   function removeRuntime(slotId: string, retainPriority = false) {
     catalogRevision++;
+    accessFailures.delete(slotId);
     revokePersonalAccess(slotId);
     locked.delete(slotId);
     protectedSlots.delete(slotId);
@@ -517,6 +528,7 @@ export function createLibraryHub(
     const slots = await mediaStore.listConnectionSlots('enabled');
     const eligible = slots.filter(visibleSlot);
     const admitted = new Map(eligible.map(slot => [slot.slotId, slot] as const));
+    for (const id of accessFailures.keys()) if (!admitted.has(id)) accessFailures.delete(id);
     for (const id of [...runtimes.keys(), ...locked.keys()]) {
       const runtime = runtimes.get(id) ?? locked.get(id);
       const saved = admitted.get(id);
@@ -543,11 +555,13 @@ export function createLibraryHub(
       const plugin = pluginMap.get(slot.pluginId);
       if (!plugin?.restore) continue;
       let session: SourceSession | undefined;
+      accessFailures.delete(slot.slotId);
       try {
         const context = contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true);
         session = await plugin.restore(context);
         const restored = restoredSlot(slot, plugin, session);
-        if (context.signal.aborted || !restored) continue;
+        if (context.signal.aborted) continue;
+        if (!restored) throw new Error('identity-mismatch');
         if (!await mediaStore.confirmConnection(restored, restored !== slot)) continue;
         const protect = restored.capabilities.includes('profileLock') && await session.profileLockEnabled!().catch(() => true);
         if (context.signal.aborted) continue;
@@ -564,7 +578,12 @@ export function createLibraryHub(
         }
         (protect ? locked : runtimes).set(slot.slotId, { slot: { ...restored, ...names }, session });
         session = undefined;
-      } catch { /* A missing plugin or invalid session does not block the rest of the library. */ }
+      } catch (reason) {
+        // A failed probe must not block other accounts. Publish only the
+        // recovery code, never a provider's response or error details.
+        const failure = accessFailure(reason);
+        if (failure && !starting.get(slot.slotId)?.controller.signal.aborted) accessFailures.set(slot.slotId, failure);
+      }
       finally { starting.delete(slot.slotId); await session?.dispose?.(); }
     }
     syncPriority(eligible);
@@ -1241,6 +1260,7 @@ export function createLibraryHub(
     if (!current() || retiring.has(runtime)) return false;
     let next: SourceSession | undefined;
     let slot: ConnectionSlot | undefined;
+    let failure: AccessFailure | undefined;
     let draining: Promise<void> | undefined;
     try {
       try {
@@ -1267,8 +1287,8 @@ export function createLibraryHub(
           return true;
         }
       } catch (reason) {
-        if (!current() || !draining && (!(reason instanceof Error) ||
-          !['unauthorized', 'forbidden', 'identity-mismatch'].includes(reason.message))) return false;
+        failure = accessFailure(reason);
+        if (!current() || !draining && !failure) return false;
         // Keep the saved slot for reauthentication. Do not send a logout
         // with credentials that may belong to another window or server.
         slot = undefined;
@@ -1281,8 +1301,10 @@ export function createLibraryHub(
         if (!current()) return false;
         runtimes.set(slotId, { slot: { ...runtime.slot, username: slot.username, capabilities: slot.capabilities }, session: next });
         next = undefined;
-      } else if (current()) removeRuntime(slotId, true);
-      else return false;
+      } else if (current()) {
+        removeRuntime(slotId, true);
+        if (failure) accessFailures.set(slotId, failure);
+      } else return false;
       try { await runtime.session.dispose?.(); } catch { /* The old session has already been retired. */ }
       return true;
     } finally {
@@ -1486,6 +1508,7 @@ export function createLibraryHub(
         if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()
           || (runtimes.get(target.slotId) ?? locked.get(target.slotId)) !== old) throw new Error('unavailable');
         await renewal.promote();
+        accessFailures.delete(target.slotId);
         reauthenticating.delete(slotId);
         const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
           ...savedConnectionName(target, session) };
@@ -2314,6 +2337,7 @@ export function createLibraryHub(
 
     async connectionOverview(): Promise<{
       slots: ConnectionSlot[]; unavailable: string[]; activeSlotId?: string; preferredSlotId?: string;
+      accessFailures?: Readonly<Record<string, AccessFailure>>;
       locked?: string[]; protectedSlots?: string[];
       merged: boolean; landing: 'home' | 'discovery' | 'administration' | 'welcome';
     }> {
@@ -2324,6 +2348,7 @@ export function createLibraryHub(
       const slots = saved.filter(visibleSlot)
         .map(s => (runtimes.get(s.slotId) ?? locked.get(s.slotId))?.slot ?? s);
       const unavailable = slots.filter(s => !runtimes.has(s.slotId)).map(s => s.slotId);
+      const failures = unavailable.filter(id => !locked.has(id) && accessFailures.has(id));
       const personal = slots.filter(isPersonalMediaSlot);
       const preferredSlotId = personal.find(slot => slot.slotId === preferred)?.slotId ?? personal[0]?.slotId;
       const selected = personal.find(slot => slot.slotId === (selectedId ?? activeSlotId)) ?? personal[0];
@@ -2333,6 +2358,7 @@ export function createLibraryHub(
       const active = catalog ?? selected ?? discovery[0];
       const landing = active ? active.playable ? 'home' : 'discovery' : slots.length ? 'administration' : 'welcome';
       return { slots, unavailable, preferredSlotId, activeSlotId: active?.slotId ?? slots[0]?.slotId,
+        ...failures.length && { accessFailures: Object.fromEntries(failures.map(id => [id, accessFailures.get(id)!])) },
         ...protectedSlots.size && { locked: [...locked.keys()], protectedSlots: [...protectedSlots] },
         merged, landing } as const;
     },

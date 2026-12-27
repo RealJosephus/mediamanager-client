@@ -213,7 +213,21 @@ test('overlapping notices coalesce and an expired account stays available only f
   assert.equal(media.accessSignal?.aborted, true);
   assert.deepEqual(f.hub.realtimeSlots(), []);
   assert.deepEqual((await f.hub.connectionOverview()).unavailable, [f.slotId]);
+  assert.deepEqual((await f.hub.connectionOverview()).accessFailures, { [f.slotId]: 'unauthorized' });
   assert.equal(f.events.at(-1), 'dispose:1');
+  for (const reason of ['forbidden', 'identity-mismatch', 'unauthorized', 'request', 'private response text']) {
+    f.onRestore(async () => { throw Error(reason); });
+    await f.hub.restorePersistedState();
+    const overview = await f.hub.connectionOverview();
+    assert.deepEqual(overview.unavailable, [f.slotId]);
+    assert.deepEqual(overview.accessFailures, ['request', 'private response text'].includes(reason)
+      ? undefined : { [f.slotId]: reason });
+  }
+  f.onRestore();
+  await f.hub.restorePersistedState();
+  const restored = await f.hub.connectionOverview();
+  assert.deepEqual(restored.unavailable, []);
+  assert.equal(restored.accessFailures, undefined);
 });
 
 test('a failed restore after confirmed revocation cannot retain the previous dashboard', async t => {
@@ -226,5 +240,6 @@ test('a failed restore after confirmed revocation cannot retain the previous das
   assert.equal(await f.check(), true);
   assert.deepEqual(f.hub.realtimeSlots(), []);
   assert.deepEqual((await f.hub.connectionOverview()).unavailable, [f.slotId]);
+  assert.equal((await f.hub.connectionOverview()).accessFailures, undefined);
   assert.equal(f.events.at(-1), 'dispose:2');
 });
