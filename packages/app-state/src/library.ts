@@ -441,10 +441,12 @@ export function createLibraryHub(
     if (session.accountKind === 'admin-api-key' || session.isApiKeyAdmin) {
       return declared.filter(capability => capability === 'declarativeAdmin' && session.loadAdminState);
     }
-    const music = declared.includes('music') && session.playable && !!session.userId && session.accountKind !== 'anonymous'
+    const mayPlay = session.playbackAllowed !== false;
+    const music = mayPlay && declared.includes('music') && session.playable && !!session.userId && session.accountKind !== 'anonymous'
       && [session.browseArtists, session.browseAlbums, session.browseTracks, session.albumTracks, session.prepareTrack, session.update]
         .every(method => typeof method === 'function');
     return declared.filter(capability => {
+      if (!mayPlay && ['playback', 'devicePlayback', 'qualitySelection', 'syncPlay', 'externalMatroskaProxy', 'streamExtractor'].includes(capability)) return false;
       if (capability === 'syncPlay') return hasGroupPlayback(session);
       if (capability === 'crossSourceSyncHub') return !!session.userId && session.playable
         && !!session.ingestCrossSourceWatchEvents && !!session.listCrossSourceWatchStates;
@@ -1389,6 +1391,7 @@ export function createLibraryHub(
       musicEdition?: string;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
     } = {}) {
+    if (session.playbackAllowed === false) throw new Error('forbidden');
     const runtime = runtimes.get(slotId);
     const grant = personalGrant(slotId, 'online');
     if (!runtime || runtime.session !== session || !grant.current()) throw new Error('closed');
@@ -1959,7 +1962,7 @@ export function createLibraryHub(
       if (!session.listRecordings) throw new Error('unsupported');
       const page = await withPersonalAccess(slotId, 'online', () => session.listRecordings!(offset, 30));
       return { next: page.next, entries: page.entries.map(row => ({ ...row,
-        canPlay: row.canPlay && !!session.prepare && !!session.update,
+        canPlay: row.canPlay && session.playbackAllowed !== false && !!session.prepare && !!session.update,
       })) };
     },
     async recordingTimers(slotId: string) {

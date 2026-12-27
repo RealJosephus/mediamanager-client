@@ -86,6 +86,7 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     response = () => Response.json({ ...current, Policy: { ...current.Policy,
       EnableMediaPlayback: false, EnableContentDownloading: false } });
     const restricted: SourceSession = await restore(context);
+    assert.equal(restricted.playbackAllowed, false);
     const item = 'a'.repeat(32);
     assert.ok(restricted.scheduleRecording, 'A playback restriction does not revoke DVR administration');
     await assert.rejects(restricted.prepare!(item, 0, [], true), /forbidden/);

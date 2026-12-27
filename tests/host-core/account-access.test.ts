@@ -9,19 +9,20 @@ async function fixture(t: test.TestContext) {
   const store = new ClientMediaStore(await libraryDatabase(t));
   const events: string[] = [];
   let username = 'Viewer', manager = false, protectedProfile = false, generation = 0;
+  let mayPlay = true;
   let probe: ((signal: AbortSignal) => Promise<void>) | undefined;
   let restore: (() => Promise<void>) | undefined;
   function session(): SourceSession {
-    const elevated = manager, key = ++generation;
+    const elevated = manager, key = ++generation, playbackAllowed = mayPlay;
     return {
       address: 'https://account.test/base', serverId: 'home', userId: 'user', username,
-      serverName: 'Server', accountKind: 'user', playable: true,
+      serverName: 'Server', accountKind: 'user', playable: true, playbackAllowed,
       realtime: { url: 'wss://account.test/socket', messageTypeField: 'type', invalidationTypes: {},
         adminFeeds: { sessions: { start: 'start', stop: 'stop', event: 'update' } } },
       async reviewAccess(signal) {
         events.push('check:' + key);
         await probe?.(signal);
-        return { reload: elevated !== manager, username };
+        return { reload: elevated !== manager || playbackAllowed !== mayPlay, username };
       },
       ...elevated && { async loadAdminState() { throw Error('unused'); } },
       async profileLockEnabled() { return protectedProfile; },
@@ -47,6 +48,7 @@ async function fixture(t: test.TestContext) {
   return { hub, slotId, store, events, check: () => hub.refreshAccess(slotId),
     rename(name: string) { username = name; },
     elevate(value: boolean) { manager = value; },
+    playback(value: boolean) { mayPlay = value; },
     onCheck(callback?: typeof probe) { probe = callback; },
     onRestore(callback?: typeof restore) { restore = callback; } };
 }
@@ -78,6 +80,25 @@ test('renaming the signed-in user retains playback, while new grants replace the
   assert.equal(overview.slots[0]?.username, 'Current name');
   assert.equal(overview.slots[0]?.capabilities.includes('declarativeAdmin'), false);
   assert.equal(events.some(step => step.startsWith('logout:')), false);
+});
+
+test('playback grants can change independently of the media profile and administration', async t => {
+  const f = await fixture(t);
+  f.elevate(true);
+  f.playback(false);
+  assert.equal(await f.check(), true);
+  const [slot] = (await f.hub.connectionOverview()).slots;
+  assert.equal(slot?.playable, true);
+  assert.equal(slot?.capabilities.includes('playback'), false);
+  assert.ok(slot?.capabilities.includes('declarativeAdmin'));
+  assert.ok(slot.capabilities.includes('profileLock'));
+  await assert.rejects(f.hub.prepare('film', 0, [], true, { slotId: f.slotId }), /forbidden/);
+  f.playback(true);
+  assert.equal(await f.check(), true);
+  assert.ok((await f.store.listConnectionSlots())[0]?.capabilities.includes('playback'));
+  const stream = await f.hub.prepare('film', 0, [], true, { slotId: f.slotId });
+  assert.equal(stream.accessSignal?.aborted, false);
+  assert.ok(!f.events.some(step => step.startsWith('logout:')));
 });
 
 test('access is withdrawn before a slow restore can deliver a new session', async t => {

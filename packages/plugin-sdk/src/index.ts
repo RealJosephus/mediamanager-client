@@ -1095,6 +1095,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly userId?: string;
   readonly username?: string;
   readonly playable: boolean;
+  /** Current playback grant. A media account can retain catalog access and DVR
+   * management when this is false. Omit to defer authorization to playback commands. */
+  readonly playbackAllowed?: boolean;
   /** Providers interpret their own identity format. User IDs are opaque to the host. */
   readonly accountKind?: SourceAccountKind;
   readonly isApiKeyAdmin?: boolean;

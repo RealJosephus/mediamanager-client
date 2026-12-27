@@ -34,8 +34,10 @@ export function LiveTv(props: Props) {
 function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
   recordingRevisions, foreground }: Props & { slot: ConnectionSlot; choose(id: string): void }) {
   const t = useMessages();
+  const canWatch = supportsVideo && slot.capabilities.includes('playback');
   const [watching, watch] = useState<SourceChannelEntry | SourceRecordingEntry | undefined>(() => {
-    if (target?.kind === 'recording') return { ...target, inProgress: true, canPlay: target.playable };
+    if (!canWatch) return undefined;
+    if (target?.kind === 'recording' && target.playable) return { ...target, inProgress: true, canPlay: target.playable };
     if (target?.kind === 'channel') return { id: target.id, name: target.title };
     return undefined;
   });
@@ -83,7 +85,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
       {!!timer?.status && <Text className="text-ink text-lg">{timer.status}</Text>}
       {timer?.series && <Text className="text-ink text-lg">{[t('library:seriesTimer'),
         timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
-      {!setup && selectedChannel && program && supportsVideo && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
+      {!setup && selectedChannel && program && canWatch && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
         <Action label={t('library:watchChannel')} primary disabled={guide.saving} press={() => watch(selectedChannel)} />}
       {canRecord && guide.programTimers.map(item => <Action key={item.label} label={t(item.label)}
         disabled={guide.saving} press={() => void item.open()} />)}
@@ -154,7 +156,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
         data={guide.recordings} keyExtractor={row => row.id}
         ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noRecordings')}</Text>}
         renderItem={({ item }) => <View className="p-2"><Action label={[item.title, recordingInfo(guide, item, t)].join(' · ')}
-          disabled={!supportsVideo || !item.canPlay} press={() => watch(item)} /></View>} />}
+          disabled={!canWatch || !item.canPlay} press={() => watch(item)} /></View>} />}
     </> : guide.timersOpen ? <>
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
         data={guide.timers} keyExtractor={row => String(row.series) + row.id}
@@ -172,7 +174,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
         <Action iconOnly icon="chevron-left" label={t(channel ? 'library:guidePreviousDay' : 'library:guideEarlier')} press={() => guide.move(-1)} />
         <Action label={t('library:guideNow')} press={guide.now} />
         <Action iconOnly icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
-        {channel && supportsVideo && <Action label={t('library:watchChannel')} disabled={guide.saving} primary press={() => watch(channel)} />}
+        {channel && canWatch && <Action label={t('library:watchChannel')} disabled={guide.saving} primary press={() => watch(channel)} />}
       </TVFocusGuideView>}
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
         ? t('library:channelSchedule') : programTime(guide, guide, true)}</Text>
@@ -190,7 +192,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
             return <View className="p-2 gap-3">
               <View className="flex-row gap-3 items-center">
                 <Action label={channelLabel(item)} description={item.favorite ? t('catalog:favorites') : undefined} press={() => guide.setChannel(item)} />
-                {supportsVideo && <Action iconOnly icon="play" label={t('library:watchChannel')} press={() => watch(item)} />}
+                {canWatch && <Action iconOnly icon="play" label={t('library:watchChannel')} press={() => watch(item)} />}
                 {guide.section === 'channels' && <Text className="text-ink text-lg">{item.currentProgramTitle}</Text>}
               </View>
               {!airing.length && guide.section === 'onNow' && !guide.loading && !guide.error && <Text className="text-secondary text-lg">{t('library:noGuidePrograms')}</Text>}

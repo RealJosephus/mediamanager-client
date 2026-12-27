@@ -473,6 +473,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           if (changed) await readLibrary(false);
           if (!active || !changed && notice.type !== 'configuration-changed') return;
           const revision = ++noticeRevision.current;
+          if (changed) setRecordingRevisions(previous => new Map(previous).set(notice.slotId, revision));
           setRevision(value => value + 1);
           setAdminRevisions(previous => new Map(previous).set(notice.slotId, revision));
         });

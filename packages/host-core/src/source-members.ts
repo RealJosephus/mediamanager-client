@@ -8,6 +8,7 @@ export const sourceMembers = {
   reviewAccess: 'method',
   discoverySettings: 'value', discoveryCredentialKey: 'value',
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
+  playbackAllowed: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
   playlistDirectory: 'method', mediaList: 'method', editPlaylist: 'method',
   playlistSettings: 'method', savePlaylistSettings: 'method',

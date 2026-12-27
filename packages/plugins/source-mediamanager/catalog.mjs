@@ -657,6 +657,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     },
     prepareTrack, prepareNextTrack,
     realtime,
+    playbackAllowed: policy?.EnableMediaPlayback !== false,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId,
         { acceptQueueEdits: true }),
@@ -1054,6 +1055,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...identity,
     accountKind: /** @type {const} */ ('user'),
     playable: true,
+    playbackAllowed: client.playbackAllowed,
     realtime: client.realtime,
     reviewAccess: client.reviewAccess,
     ...client.devicePlayback,

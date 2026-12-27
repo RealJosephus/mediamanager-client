@@ -27,7 +27,10 @@ export function useLibraryEvents(hub: Hub | undefined, slots: readonly { slotId:
     }
     if (type === 'configuration-changed' || type === 'connected') {
       void hub.refreshAccess(slotId).catch(() => false).then(changed => {
-        if (changed) setAccessRevision(revision => revision + 1);
+        if (changed) {
+          setAccessRevision(revision => revision + 1);
+          setRecordingRevisions(previous => new Map(previous).set(slotId, (previous.get(slotId) ?? 0) + 1));
+        }
         if (changed || type === 'configuration-changed') {
           setAdminRevisions(previous => new Map(previous).set(slotId, (previous.get(slotId) ?? 0) + 1));
         }

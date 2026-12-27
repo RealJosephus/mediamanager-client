@@ -48,9 +48,10 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     cancelRecordingTimer: (...args) => source.call('cancelRecordingTimer', ...args),
   }), [source]);
   const grid = useRef<HTMLDivElement>(null);
-  const [watching, watch] = useState<SourceChannelEntry | undefined>(() => target?.kind === 'channel' ?
+  const canWatch = slot.capabilities.includes('playback');
+  const [watching, watch] = useState<SourceChannelEntry | undefined>(() => canWatch && target?.kind === 'channel' ?
     { id: target.id, name: target.title } : undefined);
-  const [recording, play] = useState<SourceRecordingEntry | undefined>(() => target?.kind === 'recording' ?
+  const [recording, play] = useState<SourceRecordingEntry | undefined>(() => canWatch && target?.kind === 'recording' && target.playable ?
     { ...target, inProgress: true, canPlay: target.playable } : undefined);
   const guide = useLiveGuide(api, slot.slotId, locale, hourCycle, guideSettings(slot.slotId), target,
     recordingRevisions.get(slot.slotId), foreground && !recording && !watching);
@@ -155,7 +156,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           {canRecord && guide.programTimers.map(item => <button key={item.label} className="secondary"
             data-live-item={item.series ? 'series-rule' : 'recording-timer'} disabled={guide.saving}
             onClick={() => void item.open()}>{t(item.label)}</button>)}
-          {selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
+          {canWatch && selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
             <button className="primary" data-live-item="watch" disabled={guide.saving} onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
           {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() && <>
             <RecordingAction guide={guide} action="program" label={t('library:recordProgram')} />
@@ -212,7 +213,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       </> : guide.isRecordings ? <>
         {!guide.loading && !guide.error && (!guide.recordings.length
           ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="live-list">
-          {guide.recordings.map(row => <li key={row.id}><button data-live-item={row.id} disabled={!row.canPlay} onClick={() => play(row)}>
+          {guide.recordings.map(row => <li key={row.id}><button data-live-item={row.id} disabled={!canWatch || !row.canPlay} onClick={() => play(row)}>
             <Icon name="play" size={18} /><strong dir="auto">{row.title}</strong>
             <span>{recordingInfo(guide, row, t)}</span>
           </button></li>)}
@@ -244,7 +245,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             <button className="secondary" onClick={() => { guide.now(); grid.current?.scrollTo({ left: 0 }); }}>{t('library:guideNow')}</button>
             <IconButton icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} onClick={() => guide.move(1)} />
           </nav>}
-          {channel && <button className="primary" disabled={guide.saving} data-live-item="watch" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
+          {canWatch && channel && <button className="primary" disabled={guide.saving} data-live-item="watch" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
         </div>}
         {!guide.loading && !guide.error && !guide.channels.length && <EmptyState icon={guide.favorites ? 'heart' : 'tv'}
           title={t(guide.favorites ? 'library:noFavoriteChannels' : 'library:noLiveChannels')} />}
@@ -264,7 +265,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
                   <AiringProgress start={Date.parse(row.startIso)} end={Date.parse(row.endIso)} clock={guide.clock} /></button>)}
                 {!airing.length && guide.section === 'onNow' && !guide.loading && !guide.error && <small>{t('library:noGuidePrograms')}</small>}
               </div>
-              <IconButton icon="play" data-live-item={'play-' + item.id} label={t('library:watchChannel')} aria-description={channelLabel(item)} onClick={() => watch(item)} />
+              {canWatch && <IconButton icon="play" data-live-item={'play-' + item.id} label={t('library:watchChannel')} aria-description={channelLabel(item)} onClick={() => watch(item)} />}
             </li>;
           })}</ul>)}
         {!channel && <div className="library-nav">

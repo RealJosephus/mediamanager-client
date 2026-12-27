@@ -632,6 +632,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     },
     prepareTrack, prepareNextTrack,
     realtime,
+    playbackAllowed: policy?.EnableMediaPlayback !== false,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, serverId, userId, deviceId),
     syncPlay,
@@ -989,6 +990,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...identity,
     accountKind: /** @type {const} */ ('user'),
     playable: true,
+    playbackAllowed: client.playbackAllowed,
     ...client.personal,
     ...client.admin,
     ...client.bookReader(context.storage),

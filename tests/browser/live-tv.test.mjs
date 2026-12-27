@@ -701,6 +701,21 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       assert.equal(after.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
       assert.equal(after.filter(req => req.path.endsWith('/PlaybackInfo')).length, 0);
     } finally { holdRestore.resolve(); }
+    await button('Back').click();
+    await recording.and(page.locator(':disabled')).waitFor();
+    assert.ok(revokedReads >= 2);
+    await button('On now').click();
+    await nowPlaying.waitFor();
+    assert.equal(await button('Watch live').count(), 0);
+    assert.ok(await button('Recording timers').isEnabled());
+    await button('Recordings').click();
+    await recording.and(page.locator(':disabled')).waitFor();
+    account.Policy.EnableMediaPlayback = true;
+    announce('UserUpdated', { Policy: { EnableMediaPlayback: false } });
+    await recording.and(page.locator(':enabled')).waitFor();
+    await button('On now').click();
+    await station.getByRole('button', { name: 'Watch live' }).waitFor();
+    assert.equal(requests.slice(beforeRevocation).filter(req => req.path.endsWith('/PlaybackInfo')).length, 0);
     assert.deepEqual(errors, []);
   } catch (error) {
     t.diagnostic(JSON.stringify({ pending: [...pending.values()], errors }));

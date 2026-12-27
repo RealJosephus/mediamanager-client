@@ -777,6 +777,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     prepareTrack, prepareNextTrack,
     realtime: administrator ? { ...realtime, adminFeeds: embyAdminFeeds } : realtime,
     profileLock,
+    playbackAllowed: policy?.EnableMediaPlayback !== false,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, serverId, userId, deviceId, { orderField: 'Shuffle', relativeSeek, numericItemIds: true }),
     serverId,
@@ -1208,6 +1209,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...identity,
     accountKind: /** @type {const} */ ('user'),
     playable: true,
+    playbackAllowed: client.playbackAllowed,
     ...client.bookReader(context.storage),
     ...client.personal,
     ...client.admin,
