@@ -60,7 +60,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   loadRemoteSubtitle(revision: number, source: string, title: string, language: string): Promise<number>;
   playbackLevel(revision: number, key: keyof PlaybackLevels, value: number): Promise<void>;
   playbackState(includeStatistics: boolean): Promise<string>;
-  pictureInPicture?(revision: number, live: boolean, expiresAtMs: number): Promise<void>;
+  pictureInPicture?(revision: number, exit: boolean, live: boolean, expiresAtMs: number): Promise<void>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
   seekTrack(revision: number, seconds: number): Promise<boolean>;
@@ -222,6 +222,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
   const [state, setState] = useState<PlaybackState & { musicStreamId?: string }>();
   const [picturePending, setPicturePending] = useState(false);
+  const pictureAction = useRef(false);
   const pictureReport = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1] } | undefined>(undefined);
   const pictureTracks = useRef<{ revision: number; audio?: number; subtitle?: number } | undefined>(undefined);
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
@@ -727,16 +728,21 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   }
 
   function togglePicture() {
-    if (!revision || picturePending) return;
+    if (!revision || pictureAction.current) return;
+    const exit = !!state?.pictureInPictureActive, turn = interruptions.current;
     command(async handle => {
       if (!handle.pictureInPicture) return;
+      pictureAction.current = true;
       setPicturePending(true);
       try {
         const report = pictureReport.current;
-        if (!state?.pictureInPictureActive && report?.state.trackRevision === revision) await report.tracks();
-        if (handle === surface.current && foreground() && trackRevision.current === revision)
-          await handle.pictureInPicture(revision, !!network?.stream.isLive, network?.stream.expiresAtMs ?? 0);
-      } finally { setPicturePending(false); }
+        if (!exit && report?.state.trackRevision === revision) await report.tracks();
+        if (handle === surface.current && foreground() && turn === interruptions.current && trackRevision.current === revision)
+          await handle.pictureInPicture(revision, exit, !!network?.stream.isLive, network?.stream.expiresAtMs ?? 0);
+      } finally {
+        pictureAction.current = false;
+        setPicturePending(false);
+      }
     });
   }
 

@@ -179,21 +179,20 @@ final class TVPlaybackView: ExpoView {
             && AVPictureInPictureController.isPictureInPictureSupported() && mm_ios_player_can_output_samples(player)
     }
 
-    func pictureInPicture(revision: Int, live: Bool, expiresAtMs: Double, promise: Promise) {
+    func pictureInPicture(revision: Int, exit: Bool, live: Bool, expiresAtMs: Double, promise: Promise) {
         guard let player, !backgrounded, window != nil, UIApplication.shared.applicationState == .active,
               expiresAtMs.isFinite, expiresAtMs == 0 || expiresAtMs > Date().timeIntervalSince1970 * 1000,
               let state = try? snapshot(player, statistics: false), state["trackRevision"] as? Int == revision
         else { promise.reject("ERR_TV_PIP", "The movie is no longer available"); return }
-        if let pip {
-            guard pip.started, pip.revision == revision else {
-                promise.reject("ERR_TV_PIP", "Picture in Picture is already starting")
+        if exit {
+            guard let pip, pip.revision == revision else {
+                promise.reject("ERR_TV_PIP", "The selected picture is no longer active")
                 return
             }
-            pip.stop()
-            promise.resolve()
+            pip.stop(promise)
             return
         }
-        guard canPresentPicture(player, state: state) else {
+        guard pip == nil, canPresentPicture(player, state: state) else {
             promise.reject("ERR_TV_PIP", "Picture in Picture is unavailable for this movie")
             return
         }
@@ -236,16 +235,17 @@ final class TVPlaybackView: ExpoView {
         guard session === pip else { return }
         pendingMetal = false
         pip = nil
+        let restored = !close && !inactive && mm_ios_player_set_sample_output(player, nil)
         if close {
             source = nil
             releasePlayer()
-        } else if inactive || !mm_ios_player_set_sample_output(player, nil) {
+        } else if !restored {
             if inactive { resumePaused = true }
             destroyDecoder()
             attempted = false
             if !inactive { openIfReady() }
         }
-        session.disconnect()
+        session.disconnect(restored: restored)
         pictureChange(session, active: false, closed: close, ended: ended)
     }
 
@@ -542,8 +542,8 @@ public final class TVPlaybackModule: Module {
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
                 try view.state(includeStatistics: includeStatistics)
             }
-            AsyncFunction("pictureInPicture") { (view: TVPlaybackView, revision: Int, live: Bool, expiresAtMs: Double, promise: Promise) in
-                view.pictureInPicture(revision: revision, live: live, expiresAtMs: expiresAtMs, promise: promise)
+            AsyncFunction("pictureInPicture") { (view: TVPlaybackView, revision: Int, exit: Bool, live: Bool, expiresAtMs: Double, promise: Promise) in
+                view.pictureInPicture(revision: revision, exit: exit, live: live, expiresAtMs: expiresAtMs, promise: promise)
             }
             AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool?) in try view.setPaused(value) }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }

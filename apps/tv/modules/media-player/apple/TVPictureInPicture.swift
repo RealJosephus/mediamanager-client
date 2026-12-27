@@ -16,6 +16,7 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
     private var controller: AVPictureInPictureController?
     private var ready: NSKeyValueObservation?
     private var startup: Promise?
+    private var exit: Promise?
     private var timeout: DispatchWorkItem?
     private var expiry: DispatchWorkItem?
     private var tick: DispatchWorkItem?
@@ -91,12 +92,23 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         if previous.0 != paused || previous.1 != duration { controller?.invalidatePlaybackState() }
     }
 
-    func stop() {
+    func stop(_ promise: Promise) {
+        guard let controller, started, exit == nil else {
+            promise.reject("ERR_TV_PIP", "The picture is not ready to restore")
+            return
+        }
         restoring = true
-        controller?.stopPictureInPicture()
+        exit = promise
+        let timeout = DispatchWorkItem { [weak self] in
+            guard let self, self.exit != nil else { return }
+            self.view?.finishPicture(self)
+        }
+        self.timeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+        controller.stopPictureInPicture()
     }
 
-    func disconnect() {
+    func disconnect(restored: Bool = false) {
         ready = nil
         timeout?.cancel()
         expiry?.cancel()
@@ -110,6 +122,9 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         layer.removeFromSuperlayer()
         startup?.reject("ERR_TV_PIP", "Picture in Picture did not start")
         startup = nil
+        if restored { exit?.resolve() }
+        else { exit?.reject("ERR_TV_PIP", "Cannot restore the movie output") }
+        exit = nil
         view = nil
     }
 
@@ -137,6 +152,7 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
+        timeout?.cancel()
         view?.finishPicture(self, close: started && !restoring && UIApplication.shared.applicationState != .active)
     }
 

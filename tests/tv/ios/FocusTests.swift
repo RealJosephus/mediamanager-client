@@ -95,11 +95,16 @@ final class FocusTests: XCTestCase {
         if AVPictureInPictureController.isPictureInPictureSupported() {
             selectButton(label, type: .any)
             XCTAssertTrue(samples.waitForExistence(timeout: 12), app.debugDescription)
-            let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let value = button.value as? String
-                return button.isEnabled && (value == "1" || value?.components(separatedBy: ", ").contains("checked") == true)
-            }, object: button)
-            XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 12), .completed, app.debugDescription)
+            func waitForPicture(_ expected: Bool) {
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    guard button.exists, button.isEnabled else { return false }
+                    let value = button.value as? String
+                    let active = value == "1" || value?.components(separatedBy: ", ").contains("checked") == true
+                    return active == expected
+                }, object: button)
+                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed, app.debugDescription)
+            }
+            waitForPicture(true)
             let evidence = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             evidence.name = codec + " movie in system Picture in Picture"
             evidence.lifetime = .keepAlways
@@ -120,6 +125,7 @@ final class FocusTests: XCTestCase {
             // tvOS can restore the inline renderer when the app is activated.
             if samples.exists { selectButton(label, type: .any) }
             XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
+            waitForPicture(false)
             XCTAssertFalse(samples.exists, app.debugDescription)
         } else {
             XCTAssertFalse(button.exists, app.debugDescription)
