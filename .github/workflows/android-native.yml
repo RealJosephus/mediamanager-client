@@ -75,6 +75,8 @@ on:
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
       - 'tools/patches/mpv-timeline-preview.patch'
+      - 'tools/patches/mpv-subtitle-layout.patch'
+      - 'packages/subtitle-layout/**'
       - 'tests/native/android-*'
       - 'tests/native/android_host_core.py'
       - 'tests/native/linux_core.py'

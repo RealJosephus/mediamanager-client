@@ -49,6 +49,8 @@ on:
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
       - 'tools/patches/mpv-timeline-preview.patch'
+      - 'tools/patches/mpv-subtitle-layout.patch'
+      - 'packages/subtitle-layout/**'
       - 'tools/patches/mpv-apple-sample-output.patch'
       - 'tools/patches/ffmpeg-ios-simulator-videotoolbox.patch'
       - 'tools/patches/ffmpeg-ios-rubberband-libcxx.patch'

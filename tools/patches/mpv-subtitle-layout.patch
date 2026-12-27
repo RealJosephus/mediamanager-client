@@ -1,0 +1,487 @@
+diff --git a/meson.build b/meson.build
+index b15f310..3b31f05 100644
+--- a/meson.build
++++ b/meson.build
+@@ -213,6 +213,8 @@ sources = files(
+     'sub/filter_sdh.c',
+     'sub/img_convert.c',
+     'sub/lavc_conv.c',
++    'sub/layout.c',
++    'sub/mpv_layout.c',
+     'sub/osd.c',
+     'sub/osd_libass.c',
+     'sub/packer.c',
+diff --git a/options/options.c b/options/options.c
+index a432414..6444c9c 100644
+--- a/options/options.c
++++ b/options/options.c
+@@ -427,6 +427,12 @@ const struct m_sub_options mp_osd_render_sub_opts = {
+         {"osd-scale-by-window", OPT_BOOL(osd_scale_by_window)},
+         {"osd-selected-color", OPT_COLOR(osd_selected_color)},
+         {"osd-selected-outline-color", OPT_COLOR(osd_selected_outline_color)},
++        {"sub-layout", OPT_CHOICE(sub_layout, {"auto", 0}, {"original", 1},
++                                  {"split", 2}, {"bar", 3})},
++        {"sub-layout-primary-margin", OPT_INT(sub_layout_margin[0]), M_RANGE(-90, 90)},
++        {"sub-layout-secondary-margin", OPT_INT(sub_layout_margin[1]), M_RANGE(-90, 90)},
++        {"sub-layout-primary-lock", OPT_BOOL(sub_layout_lock[0])},
++        {"sub-layout-secondary-lock", OPT_BOOL(sub_layout_lock[1])},
+         {"force-rgba-osd-rendering", OPT_BOOL(force_rgba_osd)},
+         {"osd-prune-delay", OPT_DOUBLE(osd_ass_prune_delay), M_RANGE(-1.0, 10000.0)},
+         {"osd-glyph-limit", OPT_INT(osd_glyph_limit)},
+diff --git a/options/options.h b/options/options.h
+index 1f8e7cb..bd92dab 100644
+--- a/options/options.h
++++ b/options/options.h
+@@ -152,6 +152,9 @@ struct mp_osd_render_opts {
+     struct m_color osd_selected_outline_color;
+     struct osd_style_opts *osd_style;
+     struct osd_bar_style_opts *osd_bar_style;
++    int sub_layout;
++    int sub_layout_margin[2];
++    bool sub_layout_lock[2];
+     bool force_rgba_osd;
+     double osd_ass_prune_delay;
+     int osd_glyph_limit;
+diff --git a/player/command.c b/player/command.c
+index 981fe47..5b1746c 100644
+--- a/player/command.c
++++ b/player/command.c
+@@ -3148,6 +3148,13 @@ static int mp_property_gpu_context(void *ctx, struct m_property *p, int action,
+                                 mpctx->video_out->context_name : NULL);
+ }
+ 
++static int mp_property_sub_layout_collision(void *ctx, struct m_property *prop,
++                                            int action, void *arg)
++{
++    struct MPContext *mpctx = ctx;
++    return m_property_bool_ro(action, arg, osd_subtitle_collision(mpctx->osd));
++}
++
+ static int mp_property_osd_dim(void *ctx, struct m_property *prop,
+                                int action, void *arg)
+ {
+@@ -4813,6 +4820,7 @@ static const struct m_property mp_properties_base[] = {
+     {"estimated-frame-count", mp_property_frame_count},
+     {"estimated-frame-number", mp_property_frame_number},
+ 
++    {"sub-layout-collision", mp_property_sub_layout_collision},
+     {"osd-dimensions", mp_property_osd_dim},
+     M_PROPERTY_ALIAS("osd-width", "osd-dimensions/w"),
+     M_PROPERTY_ALIAS("osd-height", "osd-dimensions/h"),
+diff --git a/player/screenshot.c b/player/screenshot.c
+index 76074f4..1b557e9 100644
+--- a/player/screenshot.c
++++ b/player/screenshot.c
+@@ -334,7 +334,7 @@ static void add_osd(struct MPContext *mpctx, struct mp_image *image, int mode)
+                             osd_res_from_image_params(&image->params);
+     if (mode & MODE_SUBTITLES) {
+         osd_draw_on_image(mpctx->osd, res, mpctx->video_pts,
+-                          OSD_DRAW_SUB_ONLY, image);
++                          OSD_DRAW_SUB_ONLY | OSD_DRAW_CAPTURE, image);
+     }
+     if (mode & MODE_OSD) {
+         osd_draw_on_image(mpctx->osd, res, mpctx->video_pts,
+diff --git a/player/sub.c b/player/sub.c
+index 294922a..0ac3714 100644
+--- a/player/sub.c
++++ b/player/sub.c
+@@ -66,6 +66,7 @@ void redraw_subs(struct MPContext *mpctx)
+ 
+ void reset_subtitle_state(struct MPContext *mpctx)
+ {
++    osd_reset_subtitle_layout(mpctx->osd);
+     for (int n = 0; n < mpctx->num_tracks; n++)
+         reset_subtitles(mpctx, mpctx->tracks[n]);
+     term_osd_clear_subs(mpctx);
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+index 33b3878..b73c138 100644
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -420,7 +420,7 @@ void sub_redecode_cached_packets(struct dec_sub *sub)
+ 
+ // Unref sub_bitmaps.rc to free the result. May return NULL.
+ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+-                                    int format, double pts)
++                                    int format, double pts, bool pair)
+ {
+     mp_mutex_lock(&sub->lock);
+ 
+@@ -431,6 +431,7 @@ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+ 
+     struct sub_bitmaps *res = NULL;
+ 
++    sub->sd->layout_pair = pair;
+     if (!(sub->end != MP_NOPTS_VALUE && pts >= sub->end) &&
+         sub->sd->driver->get_bitmaps)
+         res = sub->sd->driver->get_bitmaps(sub->sd, dim, format, pts);
+diff --git a/sub/dec_sub.h b/sub/dec_sub.h
+index 63832cb..d9da232 100644
+--- a/sub/dec_sub.h
++++ b/sub/dec_sub.h
+@@ -62,7 +62,7 @@ void sub_redecode_cached_packets(struct dec_sub *sub);
+ void sub_read_packets(struct dec_sub *sub, double video_pts, bool force,
+                       bool *packets_read, bool *sub_updated);
+ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+-                                    int format, double pts);
++                                    int format, double pts, bool pair);
+ char *sub_get_text(struct dec_sub *sub, double pts, enum sd_text_type type);
+ char *sub_ass_get_extradata(struct dec_sub *sub);
+ struct sd_times sub_get_times(struct dec_sub *sub, double pts);
+diff --git a/sub/osd.c b/sub/osd.c
+index 0a073bd..bcf5780 100644
+--- a/sub/osd.c
++++ b/sub/osd.c
+@@ -37,6 +37,7 @@
+ #include "player/command.h"
+ #include "osd.h"
+ #include "osd_state.h"
++#include "mpv_layout.h"
+ #include "dec_sub.h"
+ #include "img_convert.h"
+ #include "draw_bmp.h"
+@@ -218,6 +219,7 @@ void osd_set_sub(struct osd_state *osd, int index, struct dec_sub *dec_sub)
+     mp_mutex_lock(&osd->lock);
+     if (index >= 0 && index < 2) {
+         struct osd_object *obj = osd->objs[OSDTYPE_SUB + index];
++        mm_layout_clear_locked(osd);
+         obj->sub = dec_sub;
+         obj->vo_change_id += 1;
+     }
+@@ -317,6 +319,7 @@ void osd_resize(struct osd_state *osd, struct mp_osd_res res)
+ static struct sub_bitmaps *render_object(struct osd_state *osd,
+                                          struct osd_object *obj,
+                                          struct mp_osd_res osdres, double video_pts,
++                                         bool pair,
+                                          const bool sub_formats[SUBBITMAP_COUNT])
+ {
+     int format = SUBBITMAP_LIBASS;
+@@ -329,10 +332,10 @@ static struct sub_bitmaps *render_object(struct osd_state *osd,
+ 
+     if (obj->type == OSDTYPE_SUB) {
+         if (obj->sub && sub_is_primary_visible(obj->sub))
+-            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
++            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, pair);
+     } else if (obj->type == OSDTYPE_SUB2) {
+         if (obj->sub && sub_is_secondary_visible(obj->sub))
+-            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
++            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, pair);
+     } else if (obj->type == OSDTYPE_EXTERNAL2 ||
+                obj->type == OSDTYPE_DISC_MENU) {
+         if (obj->image_overlay && obj->image_overlay->format) {
+@@ -382,6 +385,12 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+     if (draw_flags & OSD_DRAW_SUB_FILTER)
+         draw_flags |= OSD_DRAW_SUB_ONLY;
+ 
++    bool subtitles = !(draw_flags & OSD_DRAW_OSD_ONLY) &&
++        (!osd->render_subs_in_filter || (draw_flags & OSD_DRAW_SUB_FILTER));
++    bool pair = subtitles && mm_layout_pair_locked(osd);
++    if (subtitles && !pair && !(draw_flags & OSD_DRAW_CAPTURE))
++        mm_layout_clear_locked(osd);
++
+     for (int n = 0; n < MAX_OSD_PARTS; n++) {
+         struct osd_object *obj = osd->objs[n];
+ 
+@@ -398,7 +407,7 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+         stats_time_start(osd->stats, stat_type_render);
+ 
+         struct sub_bitmaps *imgs =
+-            render_object(osd, obj, res, video_pts, formats);
++            render_object(osd, obj, res, video_pts, pair, formats);
+ 
+         stats_time_end(osd->stats, stat_type_render);
+ 
+@@ -418,6 +427,9 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+         talloc_free(imgs);
+     }
+ 
++    if (pair)
++        mm_layout_render_locked(osd, list, video_pts, draw_flags);
++
+     double elapsed = MP_TIME_NS_TO_MS(mp_time_ns() - start_time);
+     bool slow = elapsed > 5;
+     mp_msg(osd->log, slow ? MSGL_DEBUG : MSGL_TRACE, "Spent %.3f ms in %s%s\n",
+diff --git a/sub/osd.h b/sub/osd.h
+index b62836e..8798a88 100644
+--- a/sub/osd.h
++++ b/sub/osd.h
+@@ -93,10 +93,13 @@ struct sub_bitmaps {
+ 
+     int change_id;  // Incremented on each change (0 is never used)
+ 
++    // Metadata belongs to this decoder snapshot, not the packed image.
++    int mm_cue, mm_flags, mm_lines, mm_peak, mm_reserve;
+     bool video_color_space; // True if the bitmap is in video color space
+ };
+ 
+ struct sub_bitmap_list {
++    bool subtitle_bar;
+     // Combined change_id - of any of the existing items change (even if they
+     // e.g. go away and are removed from items[]), this is incremented.
+     int64_t change_id;
+@@ -199,6 +202,9 @@ struct dec_sub;
+ 
+ struct osd_state *osd_create(struct mpv_global *global);
+ void osd_changed(struct osd_state *osd);
++void osd_reset_subtitle_layout(struct osd_state *osd);
++bool osd_subtitle_bar(struct osd_state *osd);
++bool osd_subtitle_collision(struct osd_state *osd);
+ void osd_free(struct osd_state *osd);
+ 
+ bool osd_query_and_reset_want_redraw(struct osd_state *osd);
+@@ -225,6 +231,7 @@ enum mp_osd_draw_flags {
+     OSD_DRAW_SUB_FILTER = (1 << 0),
+     OSD_DRAW_SUB_ONLY   = (1 << 1),
+     OSD_DRAW_OSD_ONLY   = (1 << 2),
++    OSD_DRAW_CAPTURE    = (1 << 3),
+ };
+ 
+ void osd_draw(struct osd_state *osd, struct mp_osd_res res,
+diff --git a/sub/osd_state.h b/sub/osd_state.h
+index 57bd565..5fcc2e3 100644
+--- a/sub/osd_state.h
++++ b/sub/osd_state.h
+@@ -85,6 +85,7 @@ struct osd_state {
+     struct stats_ctx *stats;
+ 
+     struct mp_draw_sub_cache *draw_cache;
++    struct mm_osd_layout *subtitle_layout;
+ };
+ 
+ // defined in osd_libass.c
+diff --git a/sub/sd.h b/sub/sd.h
+index d7cea26..e8baf46 100644
+--- a/sub/sd.h
++++ b/sub/sd.h
+@@ -33,6 +33,7 @@ struct sd {
+ 
+     // Set to false as soon as the decoder discards old subtitle events.
+     // (only needed if sd_functions.accept_packets_in_advance == false)
++    bool layout_pair;
+     bool preload_ok;
+ };
+ 
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+index c329b61..048892b 100644
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -40,6 +40,7 @@
+ #include "ass_mp.h"
+ #include "packer.h"
+ #include "sd.h"
++#include "mpv_layout.h"
+ 
+ struct sd_ass_priv {
+     struct ass_library *ass_library;
+@@ -47,6 +48,8 @@ struct sd_ass_priv {
+     struct ass_track *ass_track;
+     struct ass_track *shadow_track; // for --sub-ass=no rendering
+     bool ass_configured;
++    bool layout_pair;
++    struct mm_ass_window layout_window;
+     bool is_converted;
+     struct lavc_conv *converter;
+     struct sd_filter **filters;
+@@ -564,6 +567,11 @@ static void configure_ass(struct sd *sd, struct mp_osd_res *dim,
+     }
+     if (converted || shared_opts->ass_style_override[sd->order]) {
+         set_sub_pos = 100.0f - shared_opts->sub_pos[sd->order];
++        // Plain converted dialogue shares the primary baseline when the
++        // second track uses its original style. Leave authored ASS untouched.
++        if (sd->layout_pair && sd->order == 1 && converted &&
++            shared_opts->ass_style_override[1] == ASS_STYLE_OVERRIDE_NONE)
++            set_sub_pos = 0;
+         set_line_spacing = opts->sub_line_spacing;
+         set_hinting = opts->sub_hinting;
+     }
+@@ -772,7 +780,10 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+         if (isnormal(par))
+             scale *= par;
+     }
+-    if (!ctx->ass_configured || !osd_res_equals(old_osd, ctx->osd)) {
++    if (!ctx->ass_configured || ctx->layout_pair != sd->layout_pair ||
++        !osd_res_equals(old_osd, ctx->osd)) {
++        ctx->layout_pair = sd->layout_pair;
++        ctx->layout_window = (struct mm_ass_window){0};
+         configure_ass(sd, &dim, converted, track);
+         ctx->ass_configured = true;
+     }
+@@ -792,6 +803,8 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+     int changed;
+     ASS_Image *imgs = ass_render_frame(renderer, track, ts, &changed);
+     mp_sub_packer_pack_ass(ctx->packer, &imgs, 1, changed, !converted, format, res);
++    if (sd->layout_pair && res->num_parts)
++        mm_ass_describe(&ctx->layout_window, track, ts, res);
+ 
+ done:
+     // mangle_colors() modifies the color field, so copy the thing _before_.
+diff --git a/sub/sd_lavc.c b/sub/sd_lavc.c
+index ce9416e..74567ec 100644
+--- a/sub/sd_lavc.c
++++ b/sub/sd_lavc.c
+@@ -34,6 +34,7 @@
+ #include "img_convert.h"
+ #include "sd.h"
+ #include "dec_sub.h"
++#include "mpv_layout.h"
+ 
+ #define MAX_QUEUE 4
+ 
+@@ -48,6 +49,7 @@ struct sub {
+     double pts;
+     double endpts;
+     int64_t id;
++    int layout_height;
+ };
+ 
+ struct seekpoint {
+@@ -177,6 +179,7 @@ static void alloc_sub(struct sd_lavc_priv *priv)
+     priv->subs[0].src_w = 0;
+     priv->subs[0].src_h = 0;
+     priv->subs[0].id = priv->new_id++;
++    priv->subs[0].layout_height = -1;
+ }
+ 
+ static void convert_pal(uint32_t *colors, size_t count, bool gray)
+@@ -361,6 +364,7 @@ static void rerender_queued_subs(struct sd *sd)
+         sub->src_w = 0;
+         sub->src_h = 0;
+         sub->id = priv->new_id++;
++        sub->layout_height = -1;
+         read_sub_bitmaps(sd, sub);
+     }
+ }
+@@ -568,7 +572,34 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res d,
+         }
+     }
+ 
++    if (sd->layout_pair) {
++        res->mm_cue = (int)current->id;
++        // The palette queue is newest first. Walk only the connected segment.
++        double until = current->endpts;
++        for (int n = (int)(current - priv->subs) - 1; n >= 0; n--) {
++            struct sub *next = &priv->subs[n];
++            if (!next->valid || next->pts == MP_NOPTS_VALUE ||
++                next->pts > pts + MM_AHEAD_MS * 0.001 ||
++                (until != MP_NOPTS_VALUE && next->pts >= until + MM_GAP_MS * 0.001))
++                break;
++            until = next->count ? next->endpts : next->pts;
++            if (next->layout_height < 0)
++                next->layout_height = mm_bitmap_height(next->inbitmaps, next->count, h);
++            res->mm_reserve = MPMAX(res->mm_reserve, next->layout_height);
++        }
++    }
++
+     osd_rescale_bitmaps(res, w, h, d, video_par);
++    if (res->mm_reserve > 0) {
++        for (int n = 0; n < res->num_parts; n++) {
++            struct sub_bitmap *part = &res->parts[n];
++            if (part->h > 0 && part->dh > 0) {
++                res->mm_reserve = MPMIN(d.h, ((int64_t)res->mm_reserve * part->dh +
++                                              part->h - 1) / part->h);
++                break;
++            }
++        }
++    }
+ 
+     if (shared_opts->sub_scale[sd->order] != 1.0 && shared_opts->ass_style_override[sd->order]) {
+         for (int n = 0; n < res->num_parts; n++) {
+diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
+index b6d6930..5da5f43 100644
+--- a/video/out/vo_gpu_next.c
++++ b/video/out/vo_gpu_next.c
+@@ -41,6 +41,7 @@
+ #include "sub/draw_bmp.h"
+ #include "video/fmt-conversion.h"
+ #include "video/mp_image.h"
++#include "video/out/aspect.h"
+ #include "video/out/placebo/ra_pl.h"
+ #include "placebo/utils.h"
+ #include "gpu/context.h"
+@@ -154,6 +155,7 @@ struct priv {
+     bool want_seek_reset;
+     bool flush_cache;
+     bool frame_pending;
++    bool subtitle_bar;
+     bool paused;
+     int last_ref_white;
+     int last_srgb_power22;
+@@ -183,6 +185,20 @@ struct priv {
+     struct mp_image_params target_params;
+ };
+ 
++static void resize(struct vo *vo);
++
++static bool subtitle_bar_enabled(struct vo *vo)
++{
++#ifdef __ANDROID__
++    // Spatial output has an independent eye-space subtitle canvas. Its outer
++    // renderer reserves the band while projecting the picture onto both eyes.
++    if (vo->opts->android_subtitle_wid && vo->opts->android_subtitle_size.w > 0 &&
++        vo->opts->android_subtitle_size.h > 0)
++        return false;
++#endif
++    return osd_subtitle_bar(vo->osd);
++}
++
+ static void update_render_options(struct vo *vo);
+ static void update_lut(struct priv *p, struct user_lut *lut);
+ 
+@@ -1359,6 +1375,8 @@ static void update_hook_opts_dynamic(struct priv *p, const struct pl_hook *hook,
+ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+ {
+     struct priv *p = vo->priv;
++    if (p->subtitle_bar != subtitle_bar_enabled(vo))
++        resize(vo);
+     pl_options pars = p->pars;
+     pl_gpu gpu = p->gpu;
+     update_options(vo);
+@@ -1369,6 +1387,13 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
+     bool cache_frame = will_redraw || frame->still || p->paused;
+     bool can_interpolate = opts->interpolation && frame->display_synced &&
+                            !frame->still && frame->num_frames > 1 && !p->paused;
++    // A band outside the picture always needs destination-frame overlays.
++    struct gl_video_opts band_opts;
++    if (p->subtitle_bar && opts->blend_subs) {
++        band_opts = *opts;
++        band_opts.blend_subs = 0;
++        opts = &band_opts;
++    }
+     double pts_offset = can_interpolate ? frame->ideal_frame_vsync : 0;
+     params.info_callback = info_callback;
+     params.info_priv = vo;
+@@ -1851,7 +1876,17 @@ static void resize(struct vo *vo)
+     struct priv *p = vo->priv;
+     struct mp_rect src, dst;
+     struct mp_osd_res osd;
+-    vo_get_src_dst_rects(vo, &src, &dst, &osd);
++    p->subtitle_bar = subtitle_bar_enabled(vo);
++    if (p->subtitle_bar && vo->params) {
++        struct mp_vo_opts local = *vo->opts;
++        local.keepaspect = true;
++        local.margin_y[1] = MPMAX(local.margin_y[1], 0.25f);
++        mp_get_src_dst_rects(vo->log, &local, vo->driver->caps, vo->params,
++                            vo->dwidth, vo->dheight, vo->monitor_par,
++                            &src, &dst, &osd);
++    } else {
++        vo_get_src_dst_rects(vo, &src, &dst, &osd);
++    }
+     if (vo->dwidth && vo->dheight) {
+         gpu_ctx_resize(p->context, vo->dwidth, vo->dheight);
+         vo->want_redraw = true;
+@@ -2067,14 +2102,14 @@ static void video_screenshot(struct vo *vo, struct voctrl_screenshot *args)
+     apply_crop(&target, dst, fbo->params.w, fbo->params.h);
+     update_tm_viz(&pars->color_map_params, &target);
+ 
+-    int osd_flags = 0;
++    int osd_flags = OSD_DRAW_CAPTURE;
+     if (!args->subs)
+         osd_flags |= OSD_DRAW_OSD_ONLY;
+     if (!args->osd)
+         osd_flags |= OSD_DRAW_SUB_ONLY;
+ 
+     struct frame_priv *fp = mpi->priv;
+-    if (opts->blend_subs) {
++    if (opts->blend_subs && !p->subtitle_bar) {
+         float w = pl_rect_w(opts->blend_subs == BLEND_SUBS_VIDEO ? image.crop : target.crop);
+         float h = pl_rect_h(opts->blend_subs == BLEND_SUBS_VIDEO ? image.crop : target.crop);
+         float rx = w / pl_rect_w(image.crop);
