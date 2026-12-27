@@ -341,7 +341,37 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     const video = document.querySelector('.surface video');
     return video && !video.seeking && video.currentTime >= position - 0.3 && video.currentTime < position + 2;
   }, stoppedAt);
+  async function returnToDetails(stage) {
+    try {
+      await videoBack(page).click();
+      await page.locator('button.start:enabled').waitFor();
+      assert.deepEqual(await page.evaluate(() => ({
+        decoders: AVPlayer.Instances.length, captions: document.querySelectorAll('canvas.JASSUB').length,
+        fonts: [...document.fonts].filter(face => face.family.includes('Caption')).length,
+      })), { decoders: 0, captions: 0, fonts: 0 });
+    } catch (error) {
+      const state = await page.evaluate(() => ({
+        active: !!document.querySelector('.detail-playing'), busy: !!document.querySelector('.stage[aria-busy=true]'),
+        start: [...document.querySelectorAll('button.start')].map(button => [button.disabled, !!button.getClientRects().length]),
+        decoders: window.AVPlayer?.Instances.map(player => player.getStatus?.()),
+        video: [...document.querySelectorAll('.surface video')].map(el => [el.readyState, el.paused, el.ended]),
+        captions: document.querySelectorAll('canvas.JASSUB').length,
+        alerts: document.querySelectorAll('[role=alert]').length,
+      })).catch(() => undefined);
+      t.diagnostic(JSON.stringify({ stage, state, workers: page.workers().length,
+        stopped: reports.filter(report => report.path.endsWith('/Stopped')).length }));
+      throw error;
+    }
+  }
   await outputTone(page, 960);
+  // The replacement demuxer can reach EOF while restoring the first cue.
+  // Check its actual output before stopping, even if the media clock has advanced.
+  await page.waitForFunction(() => {
+    const time = document.querySelector('.surface video')?.currentTime;
+    if (time === undefined) return false;
+    const expected = time < 10 ? 'Opening line' : time < 16 ? 'Middle line' : 'Closing line';
+    return [...document.querySelectorAll('.ASS-dialogue')].some(line => line.textContent.includes(expected));
+  }, undefined, { timeout: 5000 }).catch(reportSeek);
   assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4,5,6,7'));
   assert.equal(playbackDecisions - profileChecks.length, 2, JSON.stringify({ issuerRequests, profileChecks: profileChecks.length,
     reports: reports.map(({ path, body }) => [path, body.PlaySessionId, body.AudioStreamIndex]) }));
@@ -355,8 +385,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(profileChecks.length, 2);
   }
   await toggleStats(page);
-  await videoBack(page).click();
-  await page.locator('button.start:enabled').waitFor();
+  await returnToDetails('filtered commentary');
   assert.deepEqual(reports.filter(report => report.path.endsWith('/Stopped')).map(report => report.body.AudioStreamIndex), [1, 2]);
   if (external) {
     const previousReads = streamRequests;
@@ -370,8 +399,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(issuerRequests, 3);
     assert.equal(streamRequests, previousReads);
     await toggleStats(page);
-    await videoBack(page).click();
-    await page.locator('button.start:enabled').waitFor();
+    await returnToDetails('external proxy fallback');
     await page.locator('.detail-back').click();
     const sources = librarySettings(page, 1);
     await sources.click();
@@ -413,11 +441,6 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(issuerRequests, 3);
     assert.equal(profileChecks.length, 2);
     assert.equal(streamRequests, previousReads);
-    await videoBack(page).click();
-    await page.locator('button.start:enabled').waitFor();
-    assert.deepEqual(await page.evaluate(() => ({
-      decoders: AVPlayer.Instances.length, captions: document.querySelectorAll('canvas.JASSUB').length,
-      fonts: [...document.fonts].filter(face => face.family.includes('Caption')).length,
-    })), { decoders: 0, captions: 0, fonts: 0 });
+    await returnToDetails('direct styled subtitles');
   }
 });
