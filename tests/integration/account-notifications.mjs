@@ -24,6 +24,8 @@ export async function verifyAccountNotifications(kind, version, address, usernam
     return fetch(url, init);
   } });
   const slots = [], notices = [];
+  const withdrawn = [];
+  hub.subscribeCatalogRevoked(id => withdrawn.push(id));
   const sockets = createRealtimeSockets(notice => notices.push(notice));
   async function wait(description, predicate, timeout = 12000) {
     const end = Date.now() + timeout;
@@ -94,6 +96,19 @@ export async function verifyAccountNotifications(kind, version, address, usernam
     for (const { slotId } of slots) {
       const { id } = before.get(slotId);
       assert.equal((await hub.details(id, undefined, slotId)).playable, true);
+    }
+    const expected = slots.map(slot => slot.slotId).sort();
+    for (const library of ['Series', null]) {
+      withdrawn.length = 0;
+      await change({ library }, false, username);
+      assert.deepEqual(withdrawn.sort(), expected);
+      for (const { slotId } of slots) {
+        const { library: { views } } = await hub.presentation(slotId, { television: false });
+        assert.ok(views.some(row => row.name === 'Series'));
+        assert.equal(views.some(row => row.name === 'Movies'), !library);
+        const films = await hub.browse('', 0, false, slotId);
+        assert.equal(films.entries.some(row => row.id === before.get(slotId).id), !library);
+      }
     }
     if (kind === 'mediamanager') {
       // Disabling an account revokes every token. An authenticated reconnect

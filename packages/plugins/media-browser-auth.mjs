@@ -45,7 +45,39 @@ const policyFields = [
   'EnableLiveTvAccess', 'EnableLiveTvManagement', 'SyncPlayAccess', 'EnableUserPreferenceAccess',
   'EnableContentDeletion', 'EnableContentDeletionFromFolders', 'EnableContentDownloading', 'EnableMediaPlayback',
   'EnableAudioPlaybackTranscoding', 'EnablePlaybackRemuxing', 'EnableVideoPlaybackTranscoding',
+  'EnableRemoteControlOfOtherUsers', 'EnableSharedDeviceControl', 'EnableAllDevices', 'EnabledDevices',
+  'EnableRemoteAccess', 'RemoteClientBitrateLimit',
 ];
+
+// Each list is an unordered set. A changed order from a dashboard round trip
+// must not stop playback, but replacing one allowed library with another must.
+const restrictions = ['EnabledFolders', 'BlockedMediaFolders', 'ExcludedSubFolders', 'EnabledChannels', 'BlockedChannels',
+  'AllowedTags', 'BlockedTags', 'BlockUnratedItems'];
+
+/** @param {Record<string, any> | undefined} policy */
+function visibility(policy) {
+  const schedules = Array.isArray(policy?.AccessSchedules) ? policy.AccessSchedules : [];
+  return JSON.stringify([
+    policy?.EnableAllFolders ?? true, policy?.EnableAllChannels ?? true,
+    policy?.MaxParentalRating, policy?.MaxParentalSubRating, policy?.IsAdministrator ?? false,
+    ...restrictions.map(key => Array.isArray(policy?.[key]) ? [...new Set(policy[key])].sort() : []),
+    schedules.map(row => JSON.stringify([row?.DayOfWeek, row?.StartHour, row?.EndHour])).sort(),
+  ]);
+}
+
+/** A stable digest allows an authorized cold launch to reuse the identity
+ * index without disclosing library IDs or moderation rules to the host.
+ * @param {Record<string, any> | undefined} policy
+ */
+export function catalogScope(policy) {
+  const scope = visibility(policy);
+  /** @param {Pick<import('../plugin-sdk/src/index.ts').SourcePluginConnectContext, 'sha256'>} context */
+  return async context => {
+    const bytes = new TextEncoder().encode(scope);
+    const hash = context.sha256 ? await context.sha256(bytes) : new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+  };
+}
 
 /** @param {Record<string, any> | undefined} policy */
 function grants(policy) {
@@ -68,8 +100,10 @@ function grants(policy) {
 export function accessReview(request, user, server, path) {
   if (!server || isManagementIdentity(user.Id)) return;
   const baseline = grants(user.Policy);
+  const catalog = visibility(user.Policy);
   return async signal => {
     const current = await restoreUserAccess(request, user, server, path, signal);
+    if (visibility(current.Policy) !== catalog) return { reload: true, username: current.Name, catalogChanged: true };
     return { reload: grants(current.Policy) !== baseline, username: current.Name };
   };
 }

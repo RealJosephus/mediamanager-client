@@ -98,7 +98,8 @@ export interface HomePage {
   pending?: boolean;
   failed?: string;
 }
-type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable' | 'locked' | 'accessFailures'>;
+type Scope = Pick<ConnectionOverview, 'slots' | 'preferredSlotId' | 'activeSlotId' | 'merged' | 'unavailable' | 'locked' | 'accessFailures'>
+  & { visibilityRevision?: number };
 
 function blockedSource(scope: Scope, slotId: string) {
   if (scope.locked?.includes(slotId)) return 'forbidden';
@@ -366,7 +367,10 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const slots = homeSlots(scope);
   // Enabling a PIN leaves the current session unlocked. An empty lock list and
   // an absent list describe the same visible library and must keep its rows.
-  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked ?? [], scope.accessFailures, options]);
+  // Ordinary refreshes retain the previous rows. Access changes must discard
+  // them even when the replacement login has identical public capabilities.
+  const key = JSON.stringify([slots, scope.merged, scope.preferredSlotId, scope.unavailable, scope.locked ?? [],
+    scope.accessFailures, options, scope.visibilityRevision]);
   const revision = JSON.stringify([version, attempt]);
   const epoch = useRef(0);
   const initial = useMemo<HomeState>(() => ({ scope: key, accounts: new Map(), pages: new Map() }), [key, client]);

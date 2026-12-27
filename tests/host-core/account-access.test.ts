@@ -10,19 +10,26 @@ async function fixture(t: test.TestContext) {
   const events: string[] = [];
   let username = 'Viewer', manager = false, protectedProfile = false, generation = 0;
   let mayPlay = true;
+  let visibility = 'original';
   let probe: ((signal: AbortSignal) => Promise<void>) | undefined;
   let restore: (() => Promise<void>) | undefined;
   function session(): SourceSession {
-    const elevated = manager, key = ++generation, playbackAllowed = mayPlay;
+    const elevated = manager, key = ++generation, playbackAllowed = mayPlay, catalogScope = visibility;
     return {
       address: 'https://account.test/base', serverId: 'home', userId: 'user', username,
       serverName: 'Server', accountKind: 'user', playable: true, playbackAllowed,
+      catalogScope,
+      async browseMovies() {
+        return { entries: [{ id: 'film', title: 'Private feature', overview: '', position: 0, duration: 123,
+          providerIds: { tmdb: '42' } }], next: null };
+      },
       realtime: { url: 'wss://account.test/socket', messageTypeField: 'type', invalidationTypes: {},
         adminFeeds: { sessions: { start: 'start', stop: 'stop', event: 'update' } } },
       async reviewAccess(signal) {
         events.push('check:' + key);
         await probe?.(signal);
-        return { reload: elevated !== manager || playbackAllowed !== mayPlay, username };
+        const catalogChanged = catalogScope !== visibility;
+        return { reload: catalogChanged || elevated !== manager || playbackAllowed !== mayPlay, catalogChanged, username };
       },
       ...elevated && { async loadAdminState() { throw Error('unused'); } },
       async profileLockEnabled() { return protectedProfile; },
@@ -49,9 +56,42 @@ async function fixture(t: test.TestContext) {
     rename(name: string) { username = name; },
     elevate(value: boolean) { manager = value; },
     playback(value: boolean) { mayPlay = value; },
+    visibility(value: string) { visibility = value; },
     onCheck(callback?: typeof probe) { probe = callback; },
     onRestore(callback?: typeof restore) { restore = callback; } };
 }
+
+test('a narrower catalog withdraws rendered media and partitions cached identities before a slow restore completes', async t => {
+  const f = await fixture(t);
+  const { hub, slotId, store } = f;
+  const withdrawn: string[] = [];
+  const off = hub.subscribeCatalogRevoked(id => withdrawn.push(id));
+  const find = (scope?: string) => store.findCatalog('movie', { tmdb: '42' }, Date.now(), scope ? { [slotId]: scope } : undefined);
+  await hub.browseMerged('movie');
+  assert.equal((await find('original'))[0]?.itemId, 'film');
+  assert.deepEqual(await find(), []);
+  const media = await hub.prepare('film', 0, [], true, { slotId });
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  f.onRestore(async () => { entered.resolve(); await finish.promise; });
+  f.visibility('limited');
+  const review = f.check();
+  try {
+    await entered.promise;
+    assert.deepEqual(withdrawn, [slotId]);
+    assert.equal(media.accessSignal?.aborted, true);
+    assert.deepEqual(await find('limited'), []);
+  } finally { finish.resolve(); }
+  assert.equal(await review, true);
+  assert.equal(await f.check(), false);
+  assert.deepEqual(withdrawn, [slotId]);
+  await hub.browseMerged('movie');
+  assert.deepEqual(await find('original'), []);
+  assert.equal((await find('limited'))[0]?.title, 'Private feature');
+  off();
+  f.visibility('other');
+  assert.equal(await f.check(), true);
+  assert.deepEqual(withdrawn, [slotId]);
+});
 
 test('renaming the signed-in user retains playback, while new grants replace the old session without signing out', async t => {
   const f = await fixture(t);

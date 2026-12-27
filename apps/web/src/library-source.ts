@@ -24,7 +24,7 @@ import type {
 } from '@mediamanager/app-state/library';
 
 type Hub = ReturnType<typeof createLibraryHub>;
-type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource'> & {
+type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource' | 'subscribeCatalogRevoked'> & {
   listPlaybackPlugins(): Promise<PlaybackPluginInfo[]>;
   setPlaybackPlugin(id: string, preference: PlaybackPluginPreference): Promise<PlaybackPluginInfo[]>;
   downloadsAvailable(): boolean;
@@ -56,7 +56,7 @@ export type LibraryRequest = {
   [K in keyof WorkerCommands]: { id: number; method: K; args: Parameters<WorkerCommands[K]> }
 }[keyof WorkerCommands];
 
-export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
+export function openPluginWorker(host?: LibraryHost, onClosed?: () => void, catalogRevoked?: (slotId: string) => void) {
   const worker = new Worker(new URL('./library-worker.ts', import.meta.url), { type: 'module' });
   const providers = providerWorkers();
   let closeHost: (() => void) | undefined;
@@ -86,7 +86,8 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
   worker.onerror = worker.onmessageerror = terminate;
   worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown; readingId?: string;
       streamId?: string; renewed?: boolean }
-    | { readingRevoked: string } | { streamRevoked: string } | OfflinePlayerRequest | ProviderRequest>) => {
+    | { readingRevoked: string } | { streamRevoked: string } | { catalogRevoked: string } | OfflinePlayerRequest | ProviderRequest>) => {
+    if ('catalogRevoked' in data) { catalogRevoked?.(data.catalogRevoked); return; }
     if ('providerPort' in data) { providers.start(data); return; }
     if ('offlinePlayerPort' in data) { void forwardOfflinePlayerRequest(data); return; }
     if ('streamRevoked' in data) {
@@ -135,6 +136,7 @@ export function openLibrarySource(host?: LibraryHost) {
   const rooms = new Set<SyncPlayRoom>();
   const receivers = new Set<() => Promise<void>>();
   const livePages = new Set<{ slotId: string; topic: string; update(): void }>();
+  const catalogListeners = new Set<(slotId: string) => void>();
   const retiring = new Set<Promise<void>>();
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   const realtime = openLibraryRealtime(notice => {
@@ -158,8 +160,9 @@ export function openLibrarySource(host?: LibraryHost) {
     for (const room of rooms) void room.disconnect();
     realtime.close();
     changes?.close();
+    catalogListeners.clear();
     window.removeEventListener('online', retryWatchQueue);
-  });
+  }, slotId => { for (const listener of catalogListeners) listener(slotId); });
   async function call<K extends keyof Commands>(method: K, ...args: Parameters<Commands[K]>): Promise<Awaited<ReturnType<Commands[K]>>> {
     const value = await worker.call(method, ...args);
     if (!closing && !closed) {
@@ -295,6 +298,10 @@ export function openLibrarySource(host?: LibraryHost) {
       void done.then(release, release);
     },
     subscribe(listener: () => void) { if (changes) changes.onmessage = listener; },
+    subscribeCatalogRevoked(listener: (slotId: string) => void) {
+      catalogListeners.add(listener);
+      return () => { catalogListeners.delete(listener); };
+    },
     subscribeRealtime(listener: (notice: LibraryRealtimeNotice) => void) { onRealtime = listener; },
     watchAdmin(slotId: string, topic: string, update: () => void) {
       const page = { slotId, topic, update };

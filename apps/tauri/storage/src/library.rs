@@ -48,6 +48,7 @@ pub enum LibraryStorageRequest {
         domain: String,
         ids: Value,
         now: i64,
+        scopes: Option<Value>,
     },
     UpsertSlot {
         slot: ConnectionSlot,
@@ -414,20 +415,29 @@ impl MediaStore {
                 self.0.execute(
                     "INSERT INTO media_cache (slot_id, domain, item_id, title, provider_ids_json, payload_json, cached_at, ttl_ms)
                      SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'),
-                       CASE WHEN ?2 = 'series' AND json_type(value, '$.episodeOrder') = 'object'
-                         THEN json_object('episodeOrder', json_extract(value, '$.episodeOrder')) ELSE '{}' END, ?4, ?5
+                       json_patch(CASE WHEN ?2 = 'series' AND json_type(value, '$.episodeOrder') = 'object'
+                         THEN json_object('episodeOrder', json_extract(value, '$.episodeOrder')) ELSE '{}' END,
+                         json_object('catalogScope', json_extract(value, '$.catalogScope'))), ?4, ?5
                      FROM json_each(?3)
                      WHERE EXISTS (SELECT 1 FROM connection_slot WHERE slot_id = ?1 AND playable AND enabled AND NOT is_api_key_admin)
                      ON CONFLICT(slot_id, domain, item_id) DO UPDATE SET title = excluded.title,
-                       payload_json = json_patch(json_remove(media_cache.payload_json, '$.episodeOrder'), excluded.payload_json),
+                       payload_json = json_patch(json_remove(media_cache.payload_json, '$.episodeOrder', '$.catalogScope'), excluded.payload_json),
                        provider_ids_json = excluded.provider_ids_json, cached_at = excluded.cached_at, ttl_ms = excluded.ttl_ms
                      WHERE excluded.cached_at >= media_cache.cached_at",
                     params![slot_id, domain, json!(entries).to_string(), cached_at, ttl_ms],
                 )?;
                 Ok(Value::Null)
             }
-            FindCatalog { domain, ids, now } => {
-                if !matches!(domain.as_str(), "movie" | "series") || !ids.is_object() {
+            FindCatalog {
+                domain,
+                ids,
+                now,
+                scopes,
+            } => {
+                if !matches!(domain.as_str(), "movie" | "series")
+                    || !ids.is_object()
+                    || scopes.as_ref().is_some_and(|scope| !scope.is_object())
+                {
                     return Err(Error::InvalidParameterName("Invalid catalog lookup".into()));
                 }
                 let mut statement = self.0.prepare(
@@ -436,27 +446,31 @@ impl MediaStore {
                          THEN json_extract(c.payload_json, '$.episodeOrder') END
                      FROM media_cache c JOIN connection_slot s ON s.slot_id = c.slot_id
                      WHERE c.domain = ?1 AND c.cached_at + c.ttl_ms > ?3 AND s.playable AND s.enabled AND NOT s.is_api_key_admin
+                       AND ((?4 IS NULL AND json_extract(c.payload_json, '$.catalogScope') IS NULL)
+                         OR EXISTS (SELECT 1 FROM json_each(?4) v WHERE v.key = c.slot_id AND v.value IS json_extract(c.payload_json, '$.catalogScope')))
                        AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)
                      ORDER BY c.slot_id, c.item_id",
                 )?;
-                let rows = statement.query_map(params![domain, ids.to_string(), now], |row| {
-                    let raw: String = row.get(3)?;
-                    let ids: Value = serde_json::from_str(&raw).map_err(|error| {
-                        Error::FromSqlConversionFailure(3, Type::Text, Box::new(error))
-                    })?;
-                    let mut hit = json!({
-                        "slotId": row.get::<_, String>(0)?,
-                        "itemId": row.get::<_, String>(1)?,
-                        "title": row.get::<_, String>(2)?,
-                        "providerIds": ids
-                    });
-                    if let Some(raw) = row.get::<_, Option<String>>(4)? {
-                        hit["episodeOrder"] = serde_json::from_str(&raw).map_err(|error| {
-                            Error::FromSqlConversionFailure(4, Type::Text, Box::new(error))
+                let scopes = scopes.map(|value| value.to_string());
+                let rows =
+                    statement.query_map(params![domain, ids.to_string(), now, scopes], |row| {
+                        let raw: String = row.get(3)?;
+                        let ids: Value = serde_json::from_str(&raw).map_err(|error| {
+                            Error::FromSqlConversionFailure(3, Type::Text, Box::new(error))
                         })?;
-                    }
-                    Ok(hit)
-                })?;
+                        let mut hit = json!({
+                            "slotId": row.get::<_, String>(0)?,
+                            "itemId": row.get::<_, String>(1)?,
+                            "title": row.get::<_, String>(2)?,
+                            "providerIds": ids
+                        });
+                        if let Some(raw) = row.get::<_, Option<String>>(4)? {
+                            hit["episodeOrder"] = serde_json::from_str(&raw).map_err(|error| {
+                                Error::FromSqlConversionFailure(4, Type::Text, Box::new(error))
+                            })?;
+                        }
+                        Ok(hit)
+                    })?;
                 Ok(Value::Array(rows.collect::<Result<Vec<_>>>()?))
             }
             SwapPriorities { first, second } => {
@@ -883,6 +897,22 @@ mod tests {
             .remove("episodeOrder");
         execute(series);
         assert!(find("series", 14)[0].get("episodeOrder").is_none());
+        let visible = |scopes: Value| {
+            execute(json!({ "operation": "findCatalog", "domain": "movie",
+            "now": 14, "ids": { "imdb": "tt41" }, "scopes": scopes }))
+        };
+        assert_eq!(visible(json!({ "one": null }))[0]["itemId"], "film");
+        assert_eq!(visible(json!({ "one": "first" })), json!([]));
+        let mut scoped = page.clone();
+        scoped["entries"][0]["catalogScope"] = json!("first");
+        execute(scoped);
+        assert_eq!(visible(json!({ "one": "first" }))[0]["itemId"], "film");
+        assert_eq!(visible(json!({ "other": "first" })), json!([]));
+        assert_eq!(visible(json!({ "one": "second" })), json!([]));
+        assert_eq!(find("movie", 14), json!([]));
+        execute(page.clone());
+        assert_eq!(visible(json!({ "one": "first" })), json!([]));
+        assert_eq!(find("movie", 14)[0]["itemId"], "film");
         execute(json!({ "operation": "deleteSlot", "slotId": "one" }));
         execute(page);
         assert_eq!(find("movie", 14), json!([]));

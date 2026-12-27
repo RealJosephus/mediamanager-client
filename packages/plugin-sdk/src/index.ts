@@ -1110,12 +1110,15 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly deliveryModes?: readonly StreamDeliveryMode[];
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
+  /** Opaque cache partition for this account's visible media. Change it when
+   * prior catalog identities may no longer be valid. Never use credentials. */
+  readonly catalogScope?: string;
   /**
    * Re-read this account after a configuration notification or reconnect.
    * Request a fresh restore only if the existing session's grants changed.
    * Credentials and provider policy values stay inside the source.
    */
-  reviewAccess?(signal: AbortSignal): Promise<{ reload: boolean; username?: string }>;
+  reviewAccess?(signal: AbortSignal): Promise<{ reload: boolean; username?: string; catalogChanged?: boolean }>;
   /** Omission selects video. Only sources with audioCasting receive audio requests. */
   listPlaybackDevices?(media?: SourceDeviceMedia): Promise<readonly SourcePlaybackDevice[]>;
   /** Optional for audioCasting. Omission keeps this surface a video-only receiver. */

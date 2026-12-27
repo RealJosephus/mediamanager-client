@@ -183,6 +183,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const events = useLibraryEvents(hub, slots);
   const [overview, setOverview] = useState<ConnectionOverview>();
+  const [visibilityRevision, invalidateVisibility] = useState(0);
   useEffect(() => {
     if (!hub || !events.accessRevision) return;
     let active = true;
@@ -293,7 +294,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const sourceSlot = overview?.landing === 'discovery' ? undefined :
     originSlots.find(slot => slot.slotId === (scope || overview?.activeSlotId)) ?? (scope ? undefined : originSlots[0]);
   const catalogSlot = shelf === 'next' || shelf === 'resume' ? sourceSlot?.slotId ?? '' : scope;
-  const home = useLibraryHome(hub, overview ?? { slots: [], unavailable: [], merged: false },
+  const home = useLibraryHome(hub, { ...(overview ?? { slots: [], unavailable: [], merged: false }), visibilityRevision },
     { television: true, locale: locales.uiLocale }, String(revision), hub, plugins);
   const lists = useListNavigation(home);
   const photoSlots = originSlots.filter(slot => slot.capabilities.includes('photos'));
@@ -306,6 +307,26 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.capabilities.includes('reader'));
   const occupied = musicPriority.occupied || !!player || !!receiver;
+  useLayoutEffect(() => hub?.subscribeCatalogRevoked(id => {
+    invalidateVisibility(value => value + 1);
+    setOverview(current => !current || current.unavailable.includes(id) ? current
+      : { ...current, unavailable: [...current.unavailable, id] });
+    if (lists.route?.slot === id) lists.close();
+    if (receiver?.slotId === id) leaveReceiver();
+    if (targetCard?.slot.slotId === id) {
+      setTargetCard(undefined); setLiveOpen(false); setBooksOpen(false); setPhotosOpen(false); setMusicOpen(false);
+    }
+    if (sourceSlot?.slotId === id || !catalogSlot || overview?.merged) {
+      navigate({ path: [] });
+      setCatalog(undefined); setPaging(undefined); setAlternatives(undefined);
+      setDiscovery(undefined); setTrail([]);
+      setLegacy(overview?.landing === 'discovery');
+    }
+    if (movie?.slotId === id || series?.detail.slotId === id || work?.origin?.slotId === id) {
+      setMovie(undefined); setSeries(undefined); selectEpisode(undefined); selectWork(undefined);
+      setAlternatives(undefined); setDiscovery(undefined); setTrail([]); setIssue(undefined);
+    }
+  }));
   const expanded = musicOpen && !adminSlot && musicSlots.length > 0 && !occupied;
   type FocusButton = PressableInstance & { requestTVFocus?(): void };
   const cards = useRef(new Map<string, FocusButton>());

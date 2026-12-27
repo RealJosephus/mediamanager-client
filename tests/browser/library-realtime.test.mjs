@@ -25,6 +25,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const library = { Name: 'Films', ItemId: '4'.repeat(32), Locations: ['/films'], RefreshStatus: 'Queued' };
     let folderReads = 0;
     let serverName = 'Household', configurationReads = 0, administrator = true, playback = true, negotiations = 0;
+    let restricted = false, holdRestore, visibilityReads = 0;
     const activityReads = [];
     const installed = (hex, id, Name) => ({
       Id: hex.repeat(32), Name, Version: '1.0.0', CanUninstall: true, Status: 'Active',
@@ -49,9 +50,13 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         return json(200, { User: { Id: userId, Name: 'Viewer', Policy: { IsAdministrator: true, EnableMediaPlayback: true } }, AccessToken: token, ServerId: 'realtime-fixture' });
       }
       if (!authorization.includes('Token="' + token + '"')) return json(401, {});
-      if (pathname === '/media/Users/Me') return json(200, {
-        Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: administrator, EnableMediaPlayback: playback },
-      });
+      if (pathname === '/media/Users/Me') {
+        if (holdRestore && ++visibilityReads > 1) await holdRestore.promise;
+        return json(200, {
+          Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: administrator,
+            EnableMediaPlayback: playback, EnableAllFolders: !restricted, EnabledFolders: restricted ? ['radio'] : [] },
+        });
+      }
       if (['/media/Sessions/Capabilities/Full', '/media/emby/Sessions/Capabilities/Full'].includes(pathname) && request.method === 'POST') {
         const parts = [];
         for await (const part of request) parts.push(part);
@@ -60,7 +65,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       }
       if (pathname.endsWith('/PlaybackInfo')) negotiations++;
       if (pathname === '/media/Users/' + userId + '/Items/' + movieId)
-        return json(200, { Id: movieId, Type: 'Movie', Name: title, RunTimeTicks: 1_200_000_000, PlayAccess: playback ? 'Full' : 'None',
+        return restricted ? json(404, {}) : json(200, { Id: movieId, Type: 'Movie', Name: title, RunTimeTicks: 1_200_000_000, PlayAccess: playback ? 'Full' : 'None',
           UserData: { IsFavorite: false, Played: false }, MediaSources: [{ Id: movieId, Name: 'Feature', Container: 'mp4' }] });
       if (pathname.startsWith('/media/Users/' + userId + '/Items/')) {
         details.push(pathname.split('/').at(-1));
@@ -97,7 +102,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       if (pathname === '/media/Users/' + userId + '/Items') {
         const search = searchParams.get('SearchTerm');
         reads.push(search);
-        const items = !search || title.includes(search) ? [{ Id: movieId, Type: 'Movie', Name: title, PlayAccess: playback ? 'Full' : 'None' }] : [];
+        const items = !restricted && (!search || title.includes(search)) ? [{ Id: movieId, Type: 'Movie', Name: title, PlayAccess: playback ? 'Full' : 'None' }] : [];
         return json(200, { Items: items, TotalRecordCount: items.length });
       }
       if (pathname === '/media/Sessions/Logout') { logouts++; return response.writeHead(204).end(); }
@@ -378,7 +383,27 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       await sheet.getByRole('button', { name: 'Play on another device' }).waitFor();
       assert.equal(negotiations, 0);
       assert.equal(signIns, 1);
-      await sheet.locator('.detail-back').click();
+      const current = [...sockets.clients][0];
+      const review = () => current.send(JSON.stringify({ MessageType: 'UserUpdated', Data: { Policy: { EnableAllFolders: restricted } } }));
+      // The title and the retained wall must disappear while the replacement
+      // session is still blocked. Re-granting the library keeps the search.
+      const previousReads = reads.length;
+      restricted = true;
+      holdRestore = Promise.withResolvers();
+      try {
+        review();
+        await sheet.waitFor({ state: 'detached', timeout: 3500 });
+        await second.getByText(title, { exact: true }).waitFor({ state: 'detached', timeout: 3500 });
+        await until(() => visibilityReads >= 2, 'The replacement session was not being restored');
+      } finally { holdRestore.resolve(); }
+      await until(() => reads.slice(previousReads).includes('movie'), 'Missing filtered refresh after withdrawal');
+      assert.equal(await second.getByText(title, { exact: true }).count(), 0);
+      restricted = false;
+      review();
+      await second.getByText(title, { exact: true }).waitFor();
+      assert.equal(await second.getByLabel('Search movies').inputValue(), 'movie');
+      assert.equal(signIns, 1);
+      assert.equal(negotiations, 0);
     }
     await librarySettings(second).click();
     await signOut(second);

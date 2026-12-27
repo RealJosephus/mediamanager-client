@@ -278,6 +278,7 @@ export function createLibraryHub(
   const locked = new Map<string, SlotRuntime>();
   const accessFailures = new Map<string, AccessFailure>();
   const accessReviews = new Map<string, { controller: AbortController; repeat: boolean; done: Promise<boolean> }>();
+  const catalogListeners = new Set<(slotId: string) => void>();
   const retiring = new WeakMap<SlotRuntime, Promise<void>>();
   const protectedSlots = new Set<string>();
   let lockRevision = 0;
@@ -670,6 +671,7 @@ export function createLibraryHub(
     access.check();
     if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
       const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title,
+        catalogScope: runtime.session.catalogScope,
         ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
         providerIds: normalizeProviderIds(entry.providerIds) }));
       // List membership is short-lived. Never store signed posters or the user's watch state here.
@@ -1270,6 +1272,14 @@ export function createLibraryHub(
     let slot: ConnectionSlot | undefined;
     let failure: AccessFailure | undefined;
     let draining: Promise<void> | undefined;
+    let withdrawn = false;
+    const withdraw = () => {
+      if (withdrawn) return;
+      withdrawn = true;
+      for (const listener of catalogListeners) {
+        try { listener(slotId); } catch { /* A closed view cannot block retirement. */ }
+      }
+    };
     try {
       try {
         const review = await runtime.session.reviewAccess(controller.signal);
@@ -1285,13 +1295,15 @@ export function createLibraryHub(
         // Stop decoders and revoke command authority synchronously. A slow
         // restore or a late tuner release cannot prolong the old grant.
         draining = retire(runtime, true);
+        if (review.catalogChanged) withdraw();
         next = await plugin.restore(contextFor(pluginId, slotId, deviceId, address, true, controller));
         if (!current()) return false;
+        if (next.catalogScope !== runtime.session.catalogScope) withdraw();
         slot = restoredSlot(runtime.slot, plugin, next);
         if (next.accountKind !== 'user' || next.address !== address || !slot) throw Error('identity-mismatch');
         if (slot.capabilities.includes('profileLock') && !protectedSlots.has(slotId) &&
           await next.profileLockEnabled!().catch(() => true)) {
-          if (current()) await suspendProfile(runtime);
+          if (current()) { withdraw(); await suspendProfile(runtime); }
           return true;
         }
       } catch (reason) {
@@ -1303,6 +1315,7 @@ export function createLibraryHub(
       }
       if (!current()) return false;
       draining ??= retire(runtime, true);
+      if (!slot) withdraw();
       await draining;
       if (!current()) return false;
       if (next && slot && (!mediaStore || await mediaStore.confirmConnection(slot, true).catch(() => false))) {
@@ -1310,6 +1323,7 @@ export function createLibraryHub(
         runtimes.set(slotId, { slot: grantSlot(runtime.slot, slot), session: next });
         next = undefined;
       } else if (current()) {
+        withdraw();
         removeRuntime(slotId, true);
         if (failure) accessFailures.set(slotId, failure);
       } else return false;
@@ -1622,7 +1636,8 @@ export function createLibraryHub(
     const access = catalogAccess(playableRuntimes);
     await access.verify();
     const cached = playableRuntimes.every(rt => known.some(source => source.slotId === rt.slot.slotId)) ? []
-      : await mediaStore?.findCatalog(entry.domain, ids, Date.now()) ?? [];
+      : await mediaStore?.findCatalog(entry.domain, ids, Date.now(), Object.fromEntries(
+        playableRuntimes.map(rt => [rt.slot.slotId, rt.session.catalogScope ?? null]))) ?? [];
     access.check();
 
     const seed: CatalogCandidate = {
@@ -2047,6 +2062,10 @@ export function createLibraryHub(
     },
     restorePersistedState,
     refreshAccess,
+    subscribeCatalogRevoked(listener: (slotId: string) => void) {
+      catalogListeners.add(listener);
+      return () => { catalogListeners.delete(listener); };
+    },
     cancelDeviceSignIn,
     async setLocale(nextLocale: string): Promise<void> {
       if (typeof nextLocale === 'string' && nextLocale.trim()) {
@@ -3193,6 +3212,7 @@ export function createLibraryHub(
     /** Terminal shutdown preserves saved logins and drains any late playback allocation. */
     async close(): Promise<void> {
       closed = true;
+      catalogListeners.clear();
       await hub.release();
       await Promise.allSettled([...negotiating.keys(), ...disconnecting.values()]);
       await Promise.all([...runtimes.values(), ...locked.values()].map(runtime => runtime.session.dispose?.()));

@@ -149,6 +149,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [mergedMode, setMergedMode] = useState(false);
   const [preferredSlotId, setPreferredSlotId] = useState<string>();
   const [unavailable, setUnavailable] = useState<string[]>([]);
+  const [visibilityRevision, invalidateVisibility] = useState(0);
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots' | 'accessFailures'>>({});
   // Another tab can connect or disconnect while this form still owns an unfinished draft.
   const [connection, setConnection] = useState<{ adding: boolean; renewing?: ProfileRenewal }>();
@@ -301,7 +302,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   });
   const catalogAvailable = mediaSlots.some(slot => !isDirectoryOnly(slot) && (mergedMode || slot.slotId === activeSlotId));
   const hasMultipleSlots = mediaSlots.length > 1;
-  const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable,
+  const home = useLibraryHome(source.current?.home, { slots, activeSlotId, preferredSlotId, merged: mergedMode, unavailable, visibilityRevision,
     locked: locks.locked, accessFailures: locks.accessFailures },
     { locale, television: false }, String(revision), source.current, plugins);
   const { videoPrefs } = home;
@@ -381,6 +382,33 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const visiblePages = (section === 'shows' ? seriesPage : section === 'books' ? bookPage
     : section === 'nextUp' ? nextUpPage : page)?.pageCount ?? 1;
   const loadedSources = mergedPage?.loaded;
+
+  // Withdraw the affected account before the replacement session finishes
+  // opening. A second account can keep its own player and detail page.
+  useLayoutEffect(() => restoredSource?.subscribeCatalogRevoked(id => {
+    invalidateVisibility(value => value + 1);
+    setUnavailable(current => current.includes(id) ? current : [...current, id]);
+    if (lists.route?.slot === id) lists.close();
+    if (receiverId === id) setReceiverId(undefined);
+    if (credits?.slotId === id) setCredits(undefined);
+    if (book?.slotId === id) setBook(undefined);
+    if (bookPage?.slotId === id) setBookPage(undefined);
+    if (downloadSlotId === id) closeDownloads();
+    if (localResult?.item.slotId === id) setLocalResult(undefined);
+    if (musicTarget?.slot.slotId === id) setMusicTarget(undefined);
+    if (liveTarget?.slot.slotId === id) { setLiveTarget(undefined); setLiveOpen(false); }
+    if (activeSlotId === id || mergedMode || discovery || scopedSlotId === id) {
+      listing.current?.abort();
+      setPage(undefined); setMergedPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
+      setPaging(undefined); setDetailRetry(undefined);
+      setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
+      setTrail([]);
+    }
+    if (movie?.slotId === id || series?.slotId === id || playlistPlayback?.movie.slotId === id) {
+      listing.current?.abort();
+      clearDetail(); setDetailRetry(undefined);
+    }
+  }));
 
   useEffect(() => {
     let active = true;
@@ -474,7 +502,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           if (changed) await readLibrary(false);
           if (!active || !changed && notice.type !== 'configuration-changed') return;
           const revision = ++noticeRevision.current;
-          if (changed) setRecordingRevisions(previous => new Map(previous).set(notice.slotId, revision));
+          if (changed) {
+            setRecordingRevisions(previous => new Map(previous).set(notice.slotId, revision));
+            setInvalidated(previous => new Map(previous).set(notice.slotId, { cardsOnly: false }));
+          }
           setRevision(value => value + 1);
           setAdminRevisions(previous => new Map(previous).set(notice.slotId, revision));
         });

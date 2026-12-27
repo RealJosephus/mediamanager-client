@@ -1073,6 +1073,15 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   await verifyAccountNotifications(kind, version, address, renamed, replacement, async update => {
     const state = await view(added.value);
     if (typeof update === 'string') return perform(state, 'renameUser', { accountName: update });
+    if (typeof update === 'object' && 'library' in update) {
+      const field = state.schema.sections.flatMap(group => group.fields).find(field => field.id === folders);
+      const selected = update.library ? [field.options.find(option => option.label === update.library).value] : [];
+      const saved = await session.saveAdminState({ ...(state.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {}),
+        'policy.EnableAllFolders': !update.library, [folders]: selected }, state.baselineSnapshot);
+      assert.equal(saved.values['policy.EnableAllFolders'], !update.library);
+      assert.deepEqual(saved.values[folders], selected);
+      return;
+    }
     const [field, value] = typeof update === 'boolean' ? ['policy.IsAdministrator', update] :
       'playback' in update ? ['policy.EnableMediaPlayback', update.playback] : ['policy.IsDisabled', update.disabled];
     assert.equal(typeof state.values[field], 'boolean', field);

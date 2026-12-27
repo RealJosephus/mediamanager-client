@@ -22,7 +22,7 @@ import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
-import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview } from '../media-browser-auth.mjs';
+import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 
@@ -670,6 +670,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     serverId: typeof login.ServerId === 'string' ? login.ServerId : '',
     userId: String(login.User.Id),
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
+    catalogScope: catalogScope(policy),
     reviewAccess: accessReview(request, login.User, login.ServerId),
     personal: accountProfile(request, login.User.Id, typeof login.ServerId === 'string' ? login.ServerId : '',
       { reviewConfiguration: configurationEditor(request), history: accountHistory }),
@@ -1058,6 +1059,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     playbackAllowed: client.playbackAllowed,
     realtime: client.realtime,
     reviewAccess: client.reviewAccess,
+    catalogScope: await client.catalogScope(context),
     ...client.devicePlayback,
     ...client.syncPlay,
     searchSyncItems: client.syncPlay ? client.searchSyncItems : undefined,

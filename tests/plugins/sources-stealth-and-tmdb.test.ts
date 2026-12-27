@@ -101,6 +101,25 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     assert.deepEqual(await promoted.reviewAccess!(signal), { username: 'Renamed', reload: false });
     response = () => Response.json({ ...current, Policy: { ...current.Policy, EnableLiveTvAccess: false } });
     assert.deepEqual(await promoted.reviewAccess!(signal), { username: 'New name', reload: true });
+    const policy = { ...current.Policy, EnableAllFolders: false, EnabledFolders: ['north', 'south'],
+      BlockedTags: ['Private'], AccessSchedules: [{ DayOfWeek: 'Tuesday', StartHour: 10, EndHour: 18 }] };
+    response = () => Response.json({ ...current, Policy: policy });
+    assert.deepEqual(await promoted.reviewAccess!(signal), { username: 'New name', reload: true, catalogChanged: true });
+    const limited: SourceSession = await restore(context);
+    assert.match(limited.catalogScope!, /^[0-9a-f]{64}$/);
+    assert.notEqual(limited.catalogScope, promoted.catalogScope);
+    response = () => Response.json({ ...current, Policy: { ...policy, EnabledFolders: ['south', 'north'],
+      AccessSchedules: [{ StartHour: 10, EndHour: 18, DayOfWeek: 'Tuesday' }] } });
+    assert.deepEqual(await limited.reviewAccess!(signal), { username: 'New name', reload: false });
+    assert.equal((await restore(context)).catalogScope, limited.catalogScope);
+    const edits = [{ BlockedTags: [] }, { EnabledFolders: ['north'] }, { BlockedMediaFolders: ['south'] },
+      { AllowedTags: ['Family'] }, { ExcludedSubFolders: ['first'] }, { MaxParentalRating: 12 },
+      { MaxParentalSubRating: 2 }, { BlockUnratedItems: ['Movie'] }, { EnableAllChannels: false },
+      { BlockedChannels: ['station'] }, { AccessSchedules: [{ DayOfWeek: 'Tuesday', StartHour: 10, EndHour: 17 }] }];
+    for (const edit of edits) {
+      response = () => Response.json({ ...current, Policy: { ...policy, ...edit } });
+      assert.deepEqual(await limited.reviewAccess!(signal), { username: 'New name', reload: true, catalogChanged: true });
+    }
     login.User.Policy.IsAdministrator = true;
     await persist();
     for (response of [() => Response.json({ ...current, Policy: { IsAdministrator: false, EnableLiveTvAccess: false } }),
@@ -134,7 +153,7 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     response = () => new Response(null, { status: 401 });
     await assert.rejects(restore(context), /unauthorized/);
     await assert.rejects(restore({ ...context, address: address + '/unrelated' }), /forbidden/);
-    assert.equal(requests, 11, 'The denied sources never issue playback or download requests');
+    assert.equal(requests, 11 + 4 + edits.length, 'The denied sources never issue playback or download requests');
   });
 }
 
