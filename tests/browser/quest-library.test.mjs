@@ -86,12 +86,12 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           case 'activeSlot': return activeSlot;
           case 'setActiveSlot': activeSlot = r.slotId; return;
           case 'listSlots': return Array.from(slots.values());
-          case 'upsertSlot': slots.set(r.slot.slotId, r.slot); return;
+          case 'upsertSlot': slots.set(r.slot.slotId, r.slot); return true;
           case 'confirmConnection': {
             const saved = slots.get(r.slotId);
             if (!saved?.enabled || ['pluginId', 'serverId', 'userId', 'deviceId', 'address', 'playable', 'isApiKeyAdmin']
               .some(field => saved[field] !== r[field])) return false;
-            if (r.capabilities) saved.capabilities = r.capabilities;
+            if (r.capabilities) { saved.capabilities = r.capabilities; saved.username = r.username; }
             return true;
           }
           case 'linkPlaybackPlugin':

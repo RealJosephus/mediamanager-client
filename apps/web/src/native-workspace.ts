@@ -95,10 +95,10 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
 }
 
 function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): ScopedStorage {
-  const scope = { pluginId, slotId };
+  const scope = { pluginId, slotId, requireConnection: false };
   return {
     get: key => host.storage({ operation: 'get', ...scope, key }) as Promise<string | null>,
-    async set(key, value) { await host.storage({ operation: 'set', ...scope, key, value, updatedAt: Date.now(), requireConnection: false }); },
+    async set(key, value) { await host.storage({ operation: 'set', ...scope, key, value, updatedAt: Date.now() }); },
     async delete(key) { await host.storage({ operation: 'delete', ...scope, key }); },
     listKeys: () => host.storage({ operation: 'listKeys', ...scope }) as Promise<string[]>,
   };

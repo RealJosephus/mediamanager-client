@@ -20,7 +20,7 @@ export type StorageCommand =
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'setConnectionName'; slotId: string; name: string; original?: string }
   | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; credentials?: Readonly<Record<string, string>> }
-    & Pick<ConnectionSlot, 'slotId' | 'pluginId' | 'serverId' | 'userId' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
+    & Pick<ConnectionSlot, 'slotId' | 'pluginId' | 'serverId' | 'userId' | 'username' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
   | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean; onlyIfUnset?: boolean }
@@ -32,8 +32,9 @@ export type StorageCommand =
   | { operation: 'pendingWatchEvents'; targetSlotId: string; originSlotIds?: readonly string[] }
   | { operation: 'acknowledgeWatchEvents'; targetSlotId: string; eventIds: readonly string[] }
   | { operation: 'setWatchSyncDestination'; originSlotId: string; targetSlotId: string | null }
-  | ({ operation: 'linkPlaybackPlugin' | 'clearScope' | 'listKeys' } & Scope)
-  | ({ operation: 'get' | 'delete'; key: string } & Scope)
+  | ({ operation: 'linkPlaybackPlugin' | 'clearScope' } & Scope)
+  | ({ operation: 'listKeys'; requireConnection: boolean } & Scope)
+  | ({ operation: 'get' | 'delete'; key: string; requireConnection: boolean } & Scope)
   | ({ operation: 'set'; key: string; value: string; updatedAt: number; requireConnection: boolean } & Scope);
 
 interface HttpRequest {
@@ -168,12 +169,15 @@ export function libraryServicesFromPort(port: MessagePort) {
     readMusicQueue: () => call({ operation: 'readMusicQueue' }),
     writeMusicQueue: value => call({ operation: 'writeMusicQueue', value }),
     listConnectionSlots: scope => call({ operation: 'listSlots', enabledOnly: scope === 'enabled' }),
-    upsertConnectionSlot: slot => call({ operation: 'upsertSlot', slot }),
+    async upsertConnectionSlot(slot) {
+      if (!await call<boolean>({ operation: 'upsertSlot', slot })) throw Error('forbidden');
+    },
     setConnectionName: (slotId, name, original) => call({ operation: 'setConnectionName', slotId, name, original }),
     confirmConnection: (slot, refreshCapabilities, credentials) => {
       const { slotId, pluginId, serverId, userId, deviceId, address, playable, isApiKeyAdmin } = slot;
       return call<boolean>({ operation: 'confirmConnection', slotId, pluginId, serverId, userId, deviceId, address, playable,
-        isApiKeyAdmin, credentials, capabilities: refreshCapabilities ? slot.capabilities : undefined });
+        isApiKeyAdmin, credentials, username: refreshCapabilities ? slot.username : undefined,
+        capabilities: refreshCapabilities ? slot.capabilities : undefined });
     },
     deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),
     swapConnectionPriorities: (first, second) => call({ operation: 'swapPriorities', first, second }),
@@ -197,10 +201,10 @@ export function libraryServicesFromPort(port: MessagePort) {
     clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
     scopedPluginStorage(pluginId, slotId, requireConnection = false) {
       return {
-        get: key => call({ operation: 'get', pluginId, slotId, key }),
+        get: key => call({ operation: 'get', pluginId, slotId, key, requireConnection }),
         set: (key, value) => call({ operation: 'set', pluginId, slotId, key, value, requireConnection, updatedAt: Date.now() }),
-        delete: key => call({ operation: 'delete', pluginId, slotId, key }),
-        listKeys: () => call({ operation: 'listKeys', pluginId, slotId }),
+        delete: key => call({ operation: 'delete', pluginId, slotId, key, requireConnection }),
+        listKeys: () => call({ operation: 'listKeys', pluginId, slotId, requireConnection }),
       };
     },
   };

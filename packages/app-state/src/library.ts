@@ -345,19 +345,22 @@ export function createLibraryHub(
     if (closed) throw new Error('closed');
     const controller = review ?? new AbortController();
     const base = address || pluginMap.get(pluginId)?.manifest.networkOrigins?.[0];
-    const persisted = mediaStore?.scopedPluginStorage(pluginId, slotId, true);
+    const persisted = mediaStore?.scopedPluginStorage(pluginId, slotId, true)
+      ?? createScopedStorage(storageBackend, pluginId, slotId);
     const staging = !restoring && mediaStore?.scopedPluginStorage(pluginId, slotId);
-    // Initial authentication may need to save a token before the slot exists.
-    // Once registered, even the first session must check the slot inside SQLite
-    // because another window can sign it out before the next change event.
-    const storage = persisted && staging ? {
-      ...persisted,
-      set(key: string, value: string) {
-        const provisioning = !controller.signal.aborted && !runtimes.has(slotId)
-          && (starting.get(slotId)?.controller === controller || pendingDeviceSignIns.has(slotId));
-        return (provisioning ? staging : persisted).set(key, value);
-      },
-    } : persisted ?? createScopedStorage(storageBackend, pluginId, slotId);
+    // Initial authentication needs a private scope before the slot exists.
+    // Once registered, every operation must check the slot inside SQLite
+    // because another window can disable or sign it out before the next event.
+    function current() {
+      return staging && !controller.signal.aborted && !runtimes.has(slotId) && !locked.has(slotId)
+        && (starting.get(slotId)?.controller === controller || pendingDeviceSignIns.has(slotId)) ? staging : persisted;
+    }
+    const storage = staging ? {
+      get: (key: string) => current().get(key),
+      set: (key: string, value: string) => current().set(key, value),
+      delete: (key: string) => current().delete(key),
+      listKeys: () => current().listKeys(),
+    } : persisted;
     const capabilities = pluginMap.get(pluginId)?.manifest.sourceCapabilities;
     const discovery = capabilities?.includes('metadata') && !capabilities.includes('playback');
     const context = { deviceId, appVersion: version, locale: discovery ? metadataLocale : locale, address,

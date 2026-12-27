@@ -58,6 +58,7 @@ pub enum LibraryStorageRequest {
         plugin_id: String,
         server_id: String,
         user_id: Option<String>,
+        username: Option<String>,
         device_id: String,
         address: Option<String>,
         playable: bool,
@@ -153,6 +154,7 @@ pub enum LibraryStorageRequest {
         plugin_id: String,
         slot_id: String,
         key: String,
+        require_connection: bool,
     },
     Set {
         plugin_id: String,
@@ -166,10 +168,12 @@ pub enum LibraryStorageRequest {
         plugin_id: String,
         slot_id: String,
         key: String,
+        require_connection: bool,
     },
     ListKeys {
         plugin_id: String,
         slot_id: String,
+        require_connection: bool,
     },
 }
 
@@ -268,9 +272,7 @@ impl MediaStore {
                     "SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
                             device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
                      FROM connection_slot
-                     WHERE ?1 = 0 OR (enabled AND NOT EXISTS (
-                       SELECT 1 FROM source_plugin_preference AS p WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled
-                     ))
+                     WHERE ?1 = 0 OR slot_id IN (SELECT slot_id FROM enabled_connection)
                      ORDER BY priority_rank ASC, slot_id ASC",
                 )?;
                 let rows = statement.query_map([enabled_only], |row| {
@@ -301,12 +303,13 @@ impl MediaStore {
             }
             UpsertSlot { slot } => {
                 validate_scope(&slot.plugin_id, &slot.slot_id)?;
-                self.0.execute(
+                let saved = self.0.execute(
                     "INSERT INTO connection_slot (
                        slot_id, plugin_id, server_id, server_name, address, user_id, username, device_id,
                        capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-                       COALESCE((SELECT MAX(priority_rank) + 1 FROM connection_slot), 0), ?13)
+                     ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+                       COALESCE((SELECT MAX(priority_rank) + 1 FROM connection_slot), 0), ?13
+                     WHERE NOT EXISTS (SELECT 1 FROM source_plugin_preference WHERE plugin_id = ?2 AND NOT enabled)
                      ON CONFLICT(slot_id) DO UPDATE SET
                        plugin_id = excluded.plugin_id, server_id = excluded.server_id, server_name = excluded.server_name,
                        reported_server_name = excluded.reported_server_name,
@@ -316,13 +319,14 @@ impl MediaStore {
                     params![slot.slot_id, slot.plugin_id, slot.server_id, slot.server_name, slot.address, slot.user_id,
                         slot.username, slot.device_id, json!(slot.capabilities).to_string(), slot.playable, slot.is_api_key_admin, slot.enabled, slot.reported_server_name],
                 )?;
-                Ok(Value::Null)
+                Ok(Value::Bool(saved == 1))
             }
             ConfirmConnection {
                 slot_id,
                 plugin_id,
                 server_id,
                 user_id,
+                username,
                 device_id,
                 address,
                 playable,
@@ -332,7 +336,8 @@ impl MediaStore {
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 const MATCH: &str = "slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4
-                    AND device_id = ?5 AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8 AND enabled = 1";
+                    AND device_id = ?5 AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8
+                    AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2)";
                 if let Some(values) = credentials.filter(|values| !values.is_empty()) {
                     if capabilities.is_some() {
                         return Err(Error::InvalidParameterName(
@@ -356,7 +361,7 @@ impl MediaStore {
                     match capabilities {
                         Some(values) => self.0.execute(
                             &format!(
-                                "UPDATE connection_slot SET capabilities_json = ?9 WHERE {MATCH}"
+                                "UPDATE connection_slot SET capabilities_json = ?9, username = ?10 WHERE {MATCH}"
                             ),
                             params![
                                 slot_id,
@@ -367,7 +372,8 @@ impl MediaStore {
                                 address,
                                 playable,
                                 is_api_key_admin,
-                                json!(values).to_string()
+                                json!(values).to_string(),
+                                username
                             ],
                         )? == 1,
                         None => self.0.query_row(
@@ -699,7 +705,8 @@ impl MediaStore {
                 validate_scope(&plugin_id, &slot_id)?;
                 let linked = self.0.execute(
                     "INSERT INTO playback_plugin_scope (slot_id, plugin_id)
-                     SELECT slot_id, ?1 FROM connection_slot WHERE slot_id = ?2 AND enabled = 1 AND plugin_id <> ?1
+                     SELECT slot_id, ?1 FROM enabled_connection WHERE slot_id = ?2 AND plugin_id <> ?1
+                       AND NOT EXISTS (SELECT 1 FROM source_plugin_preference WHERE plugin_id = ?1 AND NOT enabled)
                      ON CONFLICT(slot_id, plugin_id) DO UPDATE SET plugin_id = excluded.plugin_id",
                     [plugin_id, slot_id],
                 )?;
@@ -717,10 +724,16 @@ impl MediaStore {
                 plugin_id,
                 slot_id,
                 key,
+                require_connection,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 validate_key(&key)?;
-                Ok(json!(self.plugin_storage_get(&plugin_id, &slot_id, &key)?))
+                Ok(json!(self.read_plugin_value(
+                    &plugin_id,
+                    &slot_id,
+                    &key,
+                    require_connection
+                )?))
             }
             Set {
                 plugin_id,
@@ -746,20 +759,30 @@ impl MediaStore {
                 plugin_id,
                 slot_id,
                 key,
+                require_connection,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 validate_key(&key)?;
-                self.0.execute("DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3",
-                    [plugin_id, slot_id, key])?;
+                self.0.execute("DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
+                    AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))",
+                    params![plugin_id, slot_id, key, require_connection])?;
                 Ok(Value::Null)
             }
-            ListKeys { plugin_id, slot_id } => {
+            ListKeys {
+                plugin_id,
+                slot_id,
+                require_connection,
+            } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 let mut statement = self.0.prepare(
-                    "SELECT storage_key FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 ORDER BY storage_key ASC",
+                    "SELECT storage_key FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2
+                     AND (?3 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))
+                     ORDER BY storage_key ASC",
                 )?;
-                let keys =
-                    statement.query_map([plugin_id, slot_id], |row| row.get::<_, String>(0))?;
+                let keys = statement
+                    .query_map(params![plugin_id, slot_id, require_connection], |row| {
+                        row.get::<_, String>(0)
+                    })?;
                 Ok(json!(keys.collect::<Result<Vec<_>>>()?))
             }
         }
@@ -782,24 +805,39 @@ mod tests {
         };
         let write = json!({"operation":"set", "slotId":"one", "pluginId":"source-fixture",
             "requireConnection":true, "key":"session", "value":"current", "updatedAt":1});
-        let read = json!({"operation":"get", "slotId":"one", "pluginId":"source-fixture", "key":"session"});
+        let read = json!({"operation":"get", "slotId":"one", "pluginId":"source-fixture", "key":"session", "requireConnection":true});
         let mut confirm = json!({"operation":"confirmConnection", "slotId":"one", "pluginId":"source-fixture",
             "serverId":"server", "userId":"viewer", "deviceId":"device", "playable":true, "isApiKeyAdmin":false});
         run(write.clone());
         assert_eq!(run(read.clone()), Value::Null);
-        run(json!({"operation":"upsertSlot", "slot":{
+        let create = json!({"operation":"upsertSlot", "slot":{
             "slotId":"one", "pluginId":"source-fixture", "serverId":"server", "serverName":"Server",
             "deviceId":"device", "userId":"viewer", "capabilities":["playback"], "playable":true,
             "enabled":true, "isApiKeyAdmin":false
-        }}));
+        }});
+        assert_eq!(run(create.clone()), true);
         assert_eq!(run(confirm.clone()), true);
         let enabled = json!({"operation":"listSlots", "enabledOnly":true});
         let all = json!({"operation":"listSlots"});
         assert_eq!(run(enabled.clone()), run(all.clone()));
+        run(write.clone());
         run(json!({"operation":"setPluginEnabled", "pluginId":"source-fixture", "enabled":false}));
         assert_eq!(run(enabled.clone()), json!([]));
         assert_eq!(run(all.clone())[0]["slotId"], "one");
+        assert_eq!(run(create), false);
+        assert_eq!(run(confirm.clone()), false);
+        let mut stale = confirm.clone();
+        stale["credentials"] = json!({"session":"stale"});
+        assert_eq!(run(stale), false);
+        assert_eq!(run(read.clone()), Value::Null);
+        let keys = json!({"operation":"listKeys", "slotId":"one", "pluginId":"source-fixture", "requireConnection":true});
+        assert_eq!(run(keys.clone()), json!([]));
+        let mut delete = read.clone();
+        delete["operation"] = json!("delete");
+        run(delete);
         run(json!({"operation":"resetPluginPreference", "pluginId":"source-fixture"}));
+        assert_eq!(run(keys), json!(["session"]));
+        assert_eq!(run(read.clone()), "current");
         assert_eq!(run(enabled), run(all));
         run(write.clone());
         assert_eq!(run(read.clone()), "current");
@@ -813,6 +851,7 @@ mod tests {
         assert_eq!(run(read.clone()), "fresh");
         run(write.clone());
         confirm["capabilities"] = json!(["catalog"]);
+        confirm["username"] = json!("New name");
         confirm["userId"] = json!("stranger");
         assert_eq!(run(confirm.clone()), false);
         assert_eq!(
@@ -821,6 +860,10 @@ mod tests {
         );
         confirm["userId"] = json!("viewer");
         assert_eq!(run(confirm.clone()), true);
+        assert_eq!(
+            run(json!({"operation":"listSlots"}))[0]["username"],
+            "New name"
+        );
         assert_eq!(
             run(json!({"operation":"listSlots"}))[0]["capabilities"],
             json!(["catalog"])
@@ -836,6 +879,15 @@ mod tests {
         assert_eq!(run(link.clone()), true);
         assert_eq!(run(link.clone()), true);
         run(effect_write.clone());
+        assert_eq!(run(effect_read.clone()), "current");
+        run(json!({"operation":"setPluginEnabled", "pluginId":"effect-fixture", "enabled":false}));
+        assert_eq!(run(link.clone()), false);
+        assert_eq!(run(effect_read.clone()), Value::Null);
+        let mut stale = effect_write.clone();
+        stale["value"] = json!("stale");
+        run(stale);
+        assert_eq!(run(read.clone()), "current");
+        run(json!({"operation":"resetPluginPreference", "pluginId":"effect-fixture"}));
         assert_eq!(run(effect_read.clone()), "current");
         run(json!({"operation":"deleteSlot", "slotId":"one"}));
         assert_eq!(run(effect_read.clone()), Value::Null);
@@ -1128,7 +1180,7 @@ mod tests {
             assert_eq!(
                 execute(
                     &mut store,
-                    json!({ "operation": "get", "pluginId": "source-fixture", "slotId": id, "key": "session" })
+                    json!({ "operation": "get", "pluginId": "source-fixture", "slotId": id, "key": "session", "requireConnection": true })
                 ),
                 value
             );

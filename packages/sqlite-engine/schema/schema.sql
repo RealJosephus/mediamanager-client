@@ -46,12 +46,25 @@ CREATE TABLE IF NOT EXISTS playback_plugin_scope (
     PRIMARY KEY (slot_id, plugin_id)
 ) WITHOUT ROWID;
 
-CREATE VIEW IF NOT EXISTS active_plugin_scope AS
+CREATE TABLE IF NOT EXISTS source_plugin_preference (
+    plugin_id TEXT PRIMARY KEY NOT NULL CHECK (length(plugin_id) > 0),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+) WITHOUT ROWID;
+
+-- A disable can commit in another window before the account is removed.
+-- Recheck both the owning source and any linked effect inside the write.
+CREATE VIEW IF NOT EXISTS enabled_connection AS
     SELECT slot_id, plugin_id FROM connection_slot WHERE enabled = 1
+    AND NOT EXISTS (SELECT 1 FROM source_plugin_preference AS p
+        WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled);
+
+CREATE VIEW IF NOT EXISTS enabled_plugin_scope AS
+    SELECT slot_id, plugin_id FROM enabled_connection
     UNION ALL
     SELECT account.slot_id, scope.plugin_id
-    FROM connection_slot AS account JOIN playback_plugin_scope AS scope ON account.slot_id = scope.slot_id
-    WHERE account.enabled = 1;
+    FROM enabled_connection AS account JOIN playback_plugin_scope AS scope ON account.slot_id = scope.slot_id
+    WHERE NOT EXISTS (SELECT 1 FROM source_plugin_preference AS p
+        WHERE p.plugin_id = scope.plugin_id AND NOT p.enabled);
 
 CREATE TRIGGER IF NOT EXISTS cleanup_playback_plugins AFTER DELETE ON connection_slot BEGIN
     DELETE FROM plugin_storage WHERE instance_slot_id = OLD.slot_id AND plugin_id IN
@@ -129,11 +142,6 @@ CREATE TABLE IF NOT EXISTS offline_download (
 CREATE TRIGGER IF NOT EXISTS cleanup_offline_download AFTER DELETE ON connection_slot BEGIN
     DELETE FROM offline_download WHERE slot_id = OLD.slot_id;
 END;
-
-CREATE TABLE IF NOT EXISTS source_plugin_preference (
-    plugin_id TEXT PRIMARY KEY NOT NULL CHECK (length(plugin_id) > 0),
-    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
-) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS library_preference (
     name TEXT PRIMARY KEY NOT NULL CHECK (length(name) > 0),

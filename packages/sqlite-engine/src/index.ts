@@ -164,12 +164,13 @@ export class ClientMediaStore {
   }
 
   async upsertConnectionSlot(slot: ConnectionSlot, priorityRank: number | null = null): Promise<void> {
-    await this.#db.run(
+    const saved = await this.#db.query(
       `INSERT INTO connection_slot (
         slot_id, plugin_id, server_id, server_name, address, user_id, username,
         device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
-        COALESCE(?13, (SELECT MAX(priority_rank) + 1 FROM connection_slot), 0), ?14)
+      ) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12,
+        COALESCE(?13, (SELECT MAX(priority_rank) + 1 FROM connection_slot), 0), ?14
+      WHERE NOT EXISTS (SELECT 1 FROM source_plugin_preference WHERE plugin_id = ?2 AND NOT enabled)
       ON CONFLICT(slot_id) DO UPDATE SET
         plugin_id = excluded.plugin_id, server_id = excluded.server_id,
         server_name = excluded.server_name, reported_server_name = excluded.reported_server_name,
@@ -177,7 +178,7 @@ export class ClientMediaStore {
         username = excluded.username, device_id = excluded.device_id,
         capabilities_json = excluded.capabilities_json, playable = excluded.playable,
         is_api_key_admin = excluded.is_api_key_admin, enabled = excluded.enabled,
-        priority_rank = COALESCE(?13, connection_slot.priority_rank)`,
+        priority_rank = COALESCE(?13, connection_slot.priority_rank) RETURNING slot_id`,
       [
         slot.slotId, slot.pluginId, slot.serverId, slot.serverName,
         slot.address ?? null, slot.userId ?? null, slot.username ?? null, slot.deviceId,
@@ -185,12 +186,14 @@ export class ClientMediaStore {
         slot.enabled ? 1 : 0, priorityRank, slot.reportedServerName ?? null,
       ],
     );
+    if (!saved.length) throw Error('forbidden');
   }
 
   /** A delayed plugin restore may refresh an existing account, but cannot recreate one after logout. */
   async confirmConnection(slot: ConnectionSlot, refreshCapabilities: boolean, credentials?: Readonly<Record<string, string>>): Promise<boolean> {
     const match = `slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4 AND device_id = ?5
-      AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8 AND enabled = 1`;
+      AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8
+      AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2)`;
     const params: SqlValue[] = [slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null,
       slot.deviceId, slot.address ?? null, slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0];
     if (credentials && Object.keys(credentials).length) {
@@ -215,9 +218,7 @@ export class ClientMediaStore {
       `SELECT slot_id, plugin_id, server_id, server_name, reported_server_name, address, user_id, username,
               device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
        FROM connection_slot
-       WHERE ?1 = 0 OR (enabled AND NOT EXISTS (
-         SELECT 1 FROM source_plugin_preference AS p WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled
-       ))
+       WHERE ?1 = 0 OR slot_id IN (SELECT slot_id FROM enabled_connection)
        ORDER BY priority_rank ASC, slot_id ASC`, [scope === 'enabled' ? 1 : 0],
     );
     return rows.map(row => ({
@@ -325,7 +326,8 @@ export class ClientMediaStore {
   async linkPlaybackPlugin(pluginId: string, slotId: string): Promise<boolean> {
     const rows = await this.#db.query(
       `INSERT INTO playback_plugin_scope (slot_id, plugin_id)
-       SELECT slot_id, ?1 FROM connection_slot WHERE slot_id = ?2 AND enabled = 1 AND plugin_id <> ?1
+       SELECT slot_id, ?1 FROM enabled_connection WHERE slot_id = ?2 AND plugin_id <> ?1
+         AND NOT EXISTS (SELECT 1 FROM source_plugin_preference WHERE plugin_id = ?1 AND NOT enabled)
        ON CONFLICT(slot_id, plugin_id) DO UPDATE SET plugin_id = excluded.plugin_id RETURNING slot_id`,
       [pluginId, slotId],
     );
@@ -346,8 +348,9 @@ export class ClientMediaStore {
     return {
       get: async key => {
         const rows = await this.#db.query(
-          'SELECT value FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3',
-          [pluginId, instanceSlotId, validateKey(key)],
+          `SELECT value FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
+           AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))`,
+          [pluginId, instanceSlotId, validateKey(key), requireConnection ? 1 : 0],
         );
         return rows[0]?.value == null ? null : String(rows[0].value);
       },
@@ -355,7 +358,7 @@ export class ClientMediaStore {
         await this.#db.run(
           `INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
            SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR EXISTS
-             (SELECT 1 FROM active_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2)
+             (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2)
            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at`,
           [pluginId, instanceSlotId, validateKey(key), value, this.#now(), requireConnection ? 1 : 0],
@@ -363,14 +366,17 @@ export class ClientMediaStore {
       },
       delete: async key => {
         await this.#db.run(
-          'DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3',
-          [pluginId, instanceSlotId, validateKey(key)],
+          `DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
+           AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))`,
+          [pluginId, instanceSlotId, validateKey(key), requireConnection ? 1 : 0],
         );
       },
       listKeys: async () => {
         const rows = await this.#db.query(
-          'SELECT storage_key FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 ORDER BY storage_key ASC',
-          [pluginId, instanceSlotId],
+          `SELECT storage_key FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2
+           AND (?3 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))
+           ORDER BY storage_key ASC`,
+          [pluginId, instanceSlotId, requireConnection ? 1 : 0],
         );
         return rows.map(row => String(row.storage_key));
       },

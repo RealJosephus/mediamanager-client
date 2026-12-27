@@ -62,6 +62,51 @@ test('connection aliases survive reopening the current schema', async t => {
   assert.deepEqual(await store.listConnectionSlots(), []);
 });
 
+test('a durable plugin disable revokes existing source and effect scopes before slot removal', async t => {
+  const raw = new DatabaseSync(':memory:');
+  t.after(() => raw.close());
+  const db = nodeSqliteAdapter(raw);
+  await initializeSchema(db, await loadSchema());
+  const owner = new ClientMediaStore(db), other = new ClientMediaStore(db);
+  const slot = createConnectionSlot({ slotId: 'viewer', pluginId: 'source-fixture', serverId: 'one',
+    serverName: 'Cinema', userId: 'viewer', username: 'Initial', deviceId: 'living-room', capabilities: ['playback'] });
+  await owner.upsertConnectionSlot(slot);
+  const source = owner.scopedPluginStorage(slot.pluginId, slot.slotId, true);
+  const effect = playbackPluginStorage(owner, 'effect-fixture', slot.slotId);
+  const local = playbackPluginStorage(owner, 'effect-fixture', 'local');
+  await source.set('session', 'original');
+  await effect.set('offset', '1');
+  await local.set('offset', '2');
+  const denied = async (storage: typeof source, key: string) => {
+    assert.equal(await storage.get(key), null);
+    assert.deepEqual(await storage.listKeys(), []);
+    await storage.set(key, 'late');
+    await storage.delete(key);
+  };
+  await other.setPluginEnabled('effect-fixture', false);
+  await denied(effect, 'offset');
+  assert.equal(await owner.linkPlaybackPlugin('effect-fixture', slot.slotId), false);
+  assert.equal(await source.get('session'), 'original');
+  await other.resetPluginPreference('effect-fixture');
+  assert.equal(await effect.get('offset'), '1');
+  await other.setPluginEnabled(slot.pluginId, false);
+  await denied(source, 'session');
+  await denied(effect, 'offset');
+  assert.equal(await owner.linkPlaybackPlugin('other-effect', slot.slotId), false);
+  assert.equal(await local.get('offset'), '2');
+  assert.equal(await owner.confirmConnection(slot, false), false);
+  assert.equal(await owner.confirmConnection(slot, false, { session: 'renewed' }), false);
+  assert.equal(await owner.confirmConnection({ ...slot, username: 'Stale' }, true), false);
+  await assert.rejects(owner.upsertConnectionSlot({ ...slot, slotId: 'new' }), /forbidden/);
+  await assert.rejects(owner.upsertConnectionSlot({ ...slot, username: 'Stale' }), /forbidden/);
+  assert.deepEqual((await owner.listConnectionSlots()).map(row => row.username), ['Initial']);
+  await other.setPluginEnabled(slot.pluginId, true);
+  assert.equal(await source.get('session'), 'original');
+  assert.equal(await effect.get('offset'), '1');
+  assert.equal(await owner.confirmConnection({ ...slot, username: 'Current' }, true), true);
+  assert.equal((await owner.listConnectionSlots('enabled'))[0]!.username, 'Current');
+});
+
 test('initializes the shared SQLite schema and persists connections, scoped plugin storage, cache and watch progress', async t => {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());
