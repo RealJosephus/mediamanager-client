@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
-export async function verifyVersions(t, account, first, title, inspect) {
+export async function verifyVersions(t, account, first, title, inspect, verifyPlayback) {
   const second = (await account.browseMovies(title, 0)).entries.find(row => row.title === title)?.id;
   assert.ok(second && second !== first);
   const ids = [first, second];
@@ -48,7 +48,9 @@ export async function verifyVersions(t, account, first, title, inspect) {
     assert.equal(detail.versions.length, 2);
     assert.equal(detail.versionId, version.id);
   }
-  await (await open(primary)).act('splitVersions');
+  try {
+    await verifyPlayback?.({ itemId: primary, sourceIds: original.map(([source]) => source.id) });
+  } finally { await (await open(primary)).act('splitVersions'); }
   assert.deepEqual((await account.browseMovies('', 0)).entries.filter(entry => ids.includes(entry.id)).map(row => row.id).sort(), ids.slice().sort());
   assert.deepEqual(await Promise.all(ids.map(sources)), original);
 }

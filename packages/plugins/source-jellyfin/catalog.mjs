@@ -1,7 +1,7 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
 import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
-import { libraryFonts } from '../library-fonts.mjs';
+import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
@@ -301,7 +301,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const userId = String(login.User.Id);
   const serverId = [login.ServerId, login.User.ServerId, login.SessionInfo?.ServerId].find(id => typeof id === 'string' && id.trim()) ?? '';
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -638,7 +638,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, serverId, userId, deviceId),
     syncPlay,
-    subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
+    subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? playback : undefined, () => token),
     sampleTransfer: transferSampler(authorized, policy),
     serverId,
     userId,
@@ -760,6 +760,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           return external.sort((a, b) => a.index - b.index);
         }
         const metadata = videoMetadata(source);
+        const fontAttachments = editionFonts(source.MediaAttachments, itemId, source.Id, root, token, resolveServerUrl);
         const audioIndices = embeddedIndices(streams, 'Audio');
         const embeddedSubtitleIndices = embeddedIndices(streams, 'Subtitle');
         const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
@@ -784,7 +785,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           const externalSubtitles = collectExternalSubtitles(Boolean(!playlist && !remux && matchedDecoder && !matchedFormat));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, videoStream);
-          playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod: remux ? 'DirectStream' : 'DirectPlay',
+          playback = { id: result.PlaySessionId, itemId, fontAttachments, sourceId: source.Id, playMethod: remux ? 'DirectStream' : 'DirectPlay',
             activeEncoding: remux, started: false, position, paused: false, tracks: { audio: audioIndex } };
           const url = direct && http ? http : new URL('Videos/' + encodeURIComponent(itemId) + '/stream' + (remux ? '.' + container : ''), root);
           if (url !== http) {
@@ -839,7 +840,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
         const externalSubtitles = collectExternalSubtitles(false);
         const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
-        playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
+        playback = { id: result.PlaySessionId, itemId, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,

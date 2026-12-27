@@ -1,4 +1,4 @@
-import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
+import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
 
 export interface SubtitleFontFace {
   names: string[];
@@ -73,32 +73,85 @@ export function webFontBudget(bytes: Uint8Array) {
   return Math.max(bytes.length, size);
 }
 
-export type SubtitleFontList = () => Promise<readonly { url: string; size: number }[]>;
+type FontResource = { url: string; size: number; attachment?: false }
+  | { url: string; attachment: true; size?: number; fileName?: string };
+export type SubtitleFontList = () => Promise<readonly FontResource[]>;
+
+// Keep provenance on the particular bytes returned by this read. A different
+// playback or a transcode can include another subset with the same name.
+const embeddedNames = new WeakMap<Uint8Array, string>();
+
+function uniqueNames<T>(items: readonly T[], key: (item: T) => unknown) {
+  const names = new Map<string, T | undefined>();
+  for (const item of items) {
+    const name = key(item);
+    if (typeof name === 'string' && name) names.set(name, names.has(name) ? undefined : item);
+  }
+  return names;
+}
+
+function usableFont(bytes: Uint8Array) {
+  try {
+    const size = webFontBudget(bytes);
+    return size === undefined ? readSubtitleFontFaces(bytes).length > 0 : size <= maxSubtitleFontBytes;
+  } catch { return false; }
+}
+
+function sameFont(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 /** Embedded faces retain their order and first claim on the byte budget.
  * A failed or delayed optional resource must not disable the subtitle track. */
 export async function readFallbackSubtitleFonts(embedded: readonly Uint8Array[], list: SubtitleFontList,
-  owner: AbortSignal, maxBytes = maxSubtitleFontBytes) {
-  const fonts = [...embedded];
-  let remaining = embedded.reduce((budget, bytes) => budget - bytes.length, maxBytes);
+  owner: AbortSignal, maxBytes = maxSubtitleFontBytes, originalFile = false) {
   owner.throwIfAborted();
+  const fonts: Uint8Array[] = [];
+  const add = (bytes: Uint8Array) => {
+    if (!fonts.some(font => sameFont(font, bytes))) fonts.push(bytes);
+  };
+  let remaining = maxBytes;
+  for (const bytes of embedded) {
+    remaining -= bytes.length;
+    add(bytes);
+  }
   if (remaining <= 0) return fonts;
   const signal = AbortSignal.any([owner, AbortSignal.timeout(10000)]);
   const seen = new Set<string>();
+  let requests = 0;
   try {
     const descriptors = await awaitMedia(list(), signal);
-    for (const { url, size } of descriptors) {
+    const originals = descriptors.filter(entry => entry.attachment === true);
+    const names = originalFile ? uniqueNames(originals, entry => entry.fileName) : undefined;
+    for (const entry of [...originals, ...descriptors.filter(entry => !entry.attachment)]) {
       signal.throwIfAborted();
-      if (!Number.isSafeInteger(size) || size <= 0 || size > remaining || seen.has(url)) continue;
+      if (remaining <= 0 || requests >= 64) break;
+      const { url, size } = entry;
+      if (!url || seen.has(url) || (size === undefined ? !entry.attachment
+        : !Number.isSafeInteger(size) || size <= 0 || size > remaining)) continue;
       seen.add(url);
-      remaining -= size;
+      if (entry.attachment && entry.fileName && names?.get(entry.fileName) === entry &&
+        embedded.some(bytes => embeddedNames.get(bytes) === entry.fileName &&
+          (size === undefined || size === bytes.length) && usableFont(bytes))) continue;
       try {
+        requests++;
         const response = await fetchMediaResponse(fetch, url, {
           signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
         });
-        if (response.status !== 200 || response.redirected) { discardMedia(response); continue; }
-        const bytes = await boundedBody(response, size, undefined, signal);
-        if (bytes.length === size) fonts.push(bytes);
+        const headers = response.headers, length = headers.get('Content-Length');
+        if (response.status !== 200 || response.redirected || headers.has('Content-Range') || !singleMediaBody(headers)
+          || length !== null && (!/^\d+$/.test(length) || !Number(length) || Number(length) > remaining
+            || size !== undefined && Number(length) !== size)) {
+          discardMedia(response);
+          continue;
+        }
+        // A missing length is common for source attachments. Even failed,
+        // truncated or duplicate bodies spend the same aggregate read budget.
+        const expected = size ?? (length === null ? undefined : Number(length));
+        const bytes = await boundedBody(response, expected ?? remaining, count => { remaining -= count; }, signal);
+        if ((expected === undefined || bytes.length === expected) && usableFont(bytes)) add(bytes);
       } catch { signal.throwIfAborted(); }
     }
   } catch { owner.throwIfAborted(); }
@@ -209,13 +262,17 @@ const maxRangeBytes = 8 * 1024 * 1024;
 
 function fontRanges(streams: FontStreams, maxBytes: number, size = Number.MAX_SAFE_INTEGER) {
   const ranges = [];
+  const names = uniqueNames(streams, stream => stream.mediaType === 'Attachment' && stream.metadata.title);
   let remaining = maxBytes;
-  for (const { mediaType, metadata } of streams) {
+  for (const stream of streams) {
+    const { mediaType, metadata } = stream;
     if (mediaType !== 'Attachment' || metadata.attachmentOffset == null || metadata.attachmentLength == null) continue;
     const start = Number(metadata.attachmentOffset), length = Number(metadata.attachmentLength);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(length) || start < 0 || length <= 0 ||
       length > size - start || length > remaining) continue;
-    ranges.push({ start, end: start + length - 1 });
+    const title = metadata.title;
+    const fileName = typeof title === 'string' && names.get(title) === stream ? title : undefined;
+    ranges.push({ start, end: start + length - 1, fileName });
     remaining -= length;
   }
   return ranges;
@@ -223,9 +280,11 @@ function fontRanges(streams: FontStreams, maxBytes: number, size = Number.MAX_SA
 
 export async function readSubtitleFonts(file: Blob, streams: FontStreams, signal: AbortSignal, maxBytes = maxSubtitleFontBytes) {
   const fonts: Uint8Array[] = [];
-  for (const { start, end } of fontRanges(streams, maxBytes, file.size)) {
+  for (const { start, end, fileName } of fontRanges(streams, maxBytes, file.size)) {
     signal.throwIfAborted();
-    fonts.push(new Uint8Array(await file.slice(start, end + 1).arrayBuffer()));
+    const bytes = new Uint8Array(await file.slice(start, end + 1).arrayBuffer());
+    if (fileName) embeddedNames.set(bytes, fileName);
+    fonts.push(bytes);
     signal.throwIfAborted();
   }
   return fonts;
@@ -273,7 +332,9 @@ export async function readRemoteSubtitleFonts(source: string | ReadRange, stream
       }
       for (let j = first; j <= i; j++) {
         const range = ranges[j]!;
-        fonts.push(data!.subarray(range.start - start, range.end - start + 1));
+        const bytes = data!.subarray(range.start - start, range.end - start + 1);
+        if (range.fileName) embeddedNames.set(bytes, range.fileName);
+        fonts.push(bytes);
       }
     } catch { signal.throwIfAborted(); }
   }

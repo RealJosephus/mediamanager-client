@@ -29,6 +29,11 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     if (!['source-mediamanager', 'source-emby', 'source-jellyfin'].includes(id)) continue;
     assert.ok(program.manifest.sourceCapabilities?.includes('playback'));
     const itemId = '2'.repeat(32);
+    const edition = '22222222-2222-2222-2222-222222222222';
+    const fontPath = '/Videos/' + edition + '/' + itemId + '/Attachments/';
+    const attachment = { Index: 3, FileName: 'Edition.otf', MimeType: 'font/otf', DeliveryUrl: fontPath + '3' };
+    const checking = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let listing = 0;
     let allowed = true;
     const plans: { rate: number; ticks: number; direct: boolean }[] = [];
     const context = { storage: createScopedStorage(createMemoryBackend(), id, 'session'), locale: 'en-US',
@@ -45,8 +50,23 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
           return Response.json({ PlaySessionId: '4'.repeat(32),
             MediaSources: [{ Id: itemId, Container: 'mp4', SupportsDirectPlay: direct, SupportsTranscoding: true,
               TranscodingSubProtocol: 'hls', TranscodingUrl: 'videos/' + itemId + '/master.m3u8?TranscodeReasons=ContainerBitrateExceedsLimit',
+              MediaAttachments: [null,
+                { ...attachment, DeliveryUrl: 'https://other.invalid/media' + fontPath + '3' },
+                { ...attachment, DeliveryUrl: 'https://test.invalid/unrelated' + fontPath + '3' },
+                { ...attachment, DeliveryUrl: fontPath.replace(itemId, '5'.repeat(32)) + '3' },
+                { ...attachment, DeliveryUrl: fontPath.replace(edition, '6'.repeat(32)) + '3' },
+                { ...attachment, DeliveryUrl: fontPath + '4' },
+                { ...attachment, DeliveryUrl: '/Videos/' + edition + '/' + itemId + '/stream' },
+                { ...attachment, MimeType: 'image/png' }, attachment, attachment,
+                { Index: 7, Filename: 'Résumé.ttc', MimeType: 'application/octet-stream',
+                  DeliveryUrl: '/media' + fontPath + '7?sig=a%20b%2Bc' },
+              ],
               Bitrate: 66000000, MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0, Width: 3840, Height: 2160,
                 VideoRangeType: 'HDR10', AverageFrameRate: 59.94 }, { Type: 'Audio', Codec: 'aac', Index: 1, IsDefault: true }] }] });
+        }
+        if (target.pathname === '/media/System/Configuration/encoding') {
+          if (++listing === 1) { checking.resolve(); await finish.promise; }
+          return new Response(null, { status: 403 });
         }
         if (target.pathname.endsWith('/ActiveEncodings') && init.method === 'DELETE') return new Response(null, { status: 204 });
         assert.match(String(url), /^https:\/\/test\.invalid\/media\/(?:emby\/)?Users\/AuthenticateByName$/);
@@ -72,7 +92,20 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     assert.equal(direct.qualities[0].hdr, 'HDR10');
     assert.equal(direct.qualities[0].frameRate, 59.94);
     assert.ok(direct.qualities.some((option: QualityOption) => option.tierHint === 'ultra'));
-    assert.equal((await select(restored, 'bitrate:4000000')).selectedQualityId, 'bitrate:4000000');
+    const pending = id === 'source-emby' ? undefined : restored.subtitleFonts(direct.id);
+    if (pending) await Promise.race([checking.promise, pending.then(() => assert.fail('Expected a pending font list'))]);
+    const transcode = await select(restored, 'bitrate:4000000');
+    assert.equal(transcode.selectedQualityId, 'bitrate:4000000');
+    if (pending) {
+      // The server deliberately reuses its play session ID. A late reply for
+      // the direct file must not leak its attachments into the new session.
+      finish.resolve();
+      assert.deepEqual(await pending, []);
+      assert.deepEqual(await restored.subtitleFonts(transcode.id), [
+        { url: 'https://test.invalid/media' + fontPath + '3?ApiKey=approved', fileName: 'Edition.otf', attachment: true },
+        { url: 'https://test.invalid/media' + fontPath + '7?sig=a%20b%2Bc', fileName: 'Résumé.ttc', attachment: true },
+      ]);
+    }
     assert.equal((await select(restored, 'auto')).selectedQualityId, 'auto');
     await assert.rejects(select(restored, 'bitrate:Infinity'), /unsupported/);
     await assert.rejects(select(restored, 'bitrate:3500000'), /unsupported/);

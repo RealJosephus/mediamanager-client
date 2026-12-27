@@ -2,22 +2,156 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFallbackSubtitleFonts, readRemoteSubtitleFonts, readSubtitleFontFaces, webFontBudget } from '../../packages/libmedia-custom/src/subtitle-fonts.ts';
 
+function font(weight = 400) {
+  const file = collection();
+  file.writeUInt16BE(weight, 260);
+  return Uint8Array.from(file);
+}
+
+function original(url: string, fileName?: string) {
+  return { url, attachment: true as const, fileName };
+}
+
 test('fallback fonts respect attachment priority, exact lengths and the remaining budget', async t => {
   const calls: [string, RequestInit][] = [];
+  const good = font(), size = good.length;
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     calls.push([url, init]);
-    return new Response(url === 'short' ? 'a' : url === 'oversized' ? 'abc' : 'OK', { status: url === 'partial' ? 206 : 200 });
+    const body = url === 'short' ? good.slice(0, -1) : url === 'oversized' ? new Uint8Array(size + 1) : good;
+    return new Response(body, { status: url === 'partial' ? 206 : 200 });
   });
   const embedded = Uint8Array.of(9, 8, 7);
   const list = async () => ['short', 'oversized', 'partial', 'good', 'good', 'next', 'last']
-    .map(url => ({ url, size: 2 }));
-  const fonts = await readFallbackSubtitleFonts([embedded], list, t.signal, 13);
-  assert.deepEqual(fonts, [embedded, Uint8Array.of(79, 75), Uint8Array.of(79, 75)]);
+    .map(url => ({ url, size }));
+  const fonts = await readFallbackSubtitleFonts([embedded], list, t.signal, embedded.length + 4 * size);
+  assert.deepEqual(fonts, [embedded, good]);
   assert.deepEqual(calls.map(([url]) => url), ['short', 'oversized', 'partial', 'good', 'next']);
   for (const [, init] of calls) {
     assert.deepEqual([init.credentials, init.redirect, init.referrerPolicy, init.cache], ['omit', 'error', 'no-referrer', 'no-store']);
   }
   assert.deepEqual(await readFallbackSubtitleFonts([embedded], async () => { throw Error('Disconnected'); }, t.signal), [embedded]);
+});
+
+test('original attachments precede configured fallbacks and only byte-identical subsets are deduplicated', async t => {
+  const calls: string[] = [];
+  const embedded = font(300), source = font(400), fallback = font(500);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    if (url === 'expired') return new Response(null, { status: 401 });
+    if (url === 'broken') return new Response('Not a font');
+    if (url === 'duplicate') return new Response(embedded);
+    if (url === 'fallback') return new Response(fallback, { headers: { 'Content-Length': String(fallback.length) } });
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(source.subarray(0, 9));
+        controller.enqueue(source.subarray(9));
+        controller.close();
+      },
+    }));
+  });
+  const fonts = await readFallbackSubtitleFonts([embedded, embedded.slice()], async () => [
+    { url: 'fallback', size: fallback.length }, original('expired'), original('broken'),
+    original('duplicate'), original('source'), original('source'), { url: 'copy', size: source.length },
+  ], t.signal);
+  assert.deepEqual(calls, ['expired', 'broken', 'duplicate', 'source', 'fallback', 'copy']);
+  assert.deepEqual(fonts, [embedded, source, fallback]);
+});
+
+test('only direct reads of a usable, unambiguous original file attachment can skip its URL', async t => {
+  const names = ['direct.ttc', 'missing.ttc', 'bad.ttc', 'shared.ttc', 'shared.ttc', 'alias.ttc'];
+  const streams = names.map((title, i) => ({ mediaType: 'Attachment',
+    metadata: { title, attachmentOffset: i * 10000, attachmentLength: 512 } }));
+  const embedded = await readRemoteSubtitleFonts(async start => {
+    if (start === 10000 || start === 40000) throw Error('Range unavailable');
+    if (start === 20000) return new Uint8Array(512);
+    return font();
+  }, streams, t.signal);
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return new Response(font());
+  });
+  const list = async () => [
+    original('direct', 'direct.ttc'), original('missing', 'missing.ttc'), original('bad', 'bad.ttc'),
+    original('shared', 'shared.ttc'), original('a1', 'alias.ttc'), original('a2', 'alias.ttc'),
+    original('unnamed'), { url: 'fallback', size: 512 },
+  ];
+  await readFallbackSubtitleFonts(embedded, list, t.signal, undefined, true);
+  assert.deepEqual(calls, ['missing', 'bad', 'shared', 'a1', 'a2', 'unnamed', 'fallback']);
+  calls.length = 0;
+  await readFallbackSubtitleFonts(embedded, async () => [{ ...original('mismatch', 'direct.ttc'), size: 513 }],
+    t.signal, undefined, true);
+  await readFallbackSubtitleFonts(embedded, async () => [original('remux', 'direct.ttc')], t.signal);
+  assert.deepEqual(calls, ['mismatch', 'remux']);
+});
+
+test('a size-less font stream cannot exceed the remaining bytes or follow a redirect', async t => {
+  const reads: string[] = [], cancelled: string[] = [];
+  const headers: Record<string, Record<string, string>> = {
+    large: { 'Content-Length': '513' }, malformed: { 'Content-Length': '5e2' },
+    range: { 'Content-Range': 'bytes 0-511/1000' }, partial: { 'Content-Length': '511' },
+  };
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.credentials, 'omit');
+    reads.push(url);
+    const response = new Response(new ReadableStream({
+      start(controller) { controller.enqueue(font()); if (url === 'limit') controller.enqueue(Uint8Array.of(1)); },
+      cancel() { cancelled.push(url); },
+    }), { headers: headers[url] });
+    if (url === 'redirect') Object.defineProperty(response, 'redirected', { value: true });
+    return response;
+  });
+  const embedded = font(600);
+  const fonts = await readFallbackSubtitleFonts([embedded], async () => [
+    original('redirect'), original('large'), original('malformed'), original('range'),
+    { ...original('partial'), size: 512 }, original('limit'), original('next'),
+  ], t.signal, embedded.length + 512);
+  assert.deepEqual(fonts, [embedded]);
+  assert.deepEqual(reads, ['redirect', 'large', 'malformed', 'range', 'partial', 'limit']);
+  assert.deepEqual(cancelled, reads);
+});
+
+test('attachment and fallback requests share one count limit and deadline', async t => {
+  const deadline = new AbortController();
+  const timeouts: number[] = [];
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => { timeouts.push(ms); return deadline.signal; });
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return new Response(null, { status: 403 });
+  });
+  await readFallbackSubtitleFonts([], async () => [
+    ...Array.from({ length: 63 }, (_, i) => original('source-' + i)),
+    { url: 'fallback', size: 12 }, { url: 'next', size: 12 },
+  ], t.signal);
+  assert.equal(calls.length, 64);
+  assert.equal(calls.at(-1), 'fallback');
+  assert.deepEqual(timeouts, [10000]);
+});
+
+test('the list deadline stops a stalled source body and preserves already loaded fonts', { timeout: 5000 }, async t => {
+  const deadline = new AbortController(), reading = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  let cancelled = 0;
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    if (url === 'first') return new Response(font());
+    return new Response(new ReadableStream({
+      start(controller) { controller.enqueue(font().subarray(0, 123)); },
+      pull() { reading.resolve(); },
+      cancel() { cancelled++; return new Promise<void>(() => {}); },
+    }, { highWaterMark: 0 }));
+  });
+  const pending = readFallbackSubtitleFonts([], async () => [
+    original('first'), original('stalled'), { url: 'fallback', size: 512 },
+  ], t.signal);
+  await reading.promise;
+  deadline.abort(new DOMException('Font read timed out', 'TimeoutError'));
+  assert.deepEqual(await pending, [font()]);
+  assert.deepEqual(calls, ['first', 'stalled']);
+  assert.equal(cancelled, 1);
 });
 
 test('changing subtitle tracks cancels both a pending list and a pending font body', async t => {
@@ -30,7 +164,7 @@ test('changing subtitle tracks cancels both a pending list and a pending font bo
   t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
     pull() { started.resolve(); }, cancel() { stopped.resolve(); },
   })));
-  const reading = readFallbackSubtitleFonts([], async () => [{ url: 'font', size: 100 }], second.signal);
+  const reading = readFallbackSubtitleFonts([], async () => [original('font')], second.signal);
   await started.promise;
   second.abort();
   await assert.rejects(reading, error => error === second.signal.reason);

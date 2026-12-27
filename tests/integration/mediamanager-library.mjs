@@ -26,7 +26,7 @@ import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.m
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
-import { verifyFallbackFonts } from './library-fonts.mjs';
+import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
@@ -125,7 +125,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   execFileSync('ffmpeg', ['-loglevel', 'error', '-i', filename, '-f', 'lavfi', '-i', 'sine=frequency=480',
     '-f', 'lavfi', '-i', 'sine=frequency=960', '-f', 'srt', '-i', 'pipe:0', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0',
     '-map', '3:s:0', '-c:v', 'copy', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-disposition:a:0', 'default',
-    '-metadata:s:a:1', 'language=fra', '-disposition:a:1', '0', '-t', '60', mkvFile],
+    '-metadata:s:a:1', 'language=fra', '-disposition:a:1', '0', '-t', '60', ...editionFontArgs, mkvFile],
   { input: '1\n00:00:00,000 --> 00:01:00,000\nLibrary dialogue\n' });
   await writeFile(join(mkvDir, 'movie.nfo'), '<movie><title>Container playback</title><year>2026</year>' + filmClassification + '</movie>');
   const delegatedTitle = 'Delegated playback', delegatedLibrary = join(root, 'delegated-library');
@@ -265,11 +265,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   }
   const headset = observeHeadset();
   const observe = observeNextUp(t);
+  const fonts = observeEditionFonts();
+  const fontSettings = { media, root: media, read: () => readConfiguration('/encoding'),
+    write: value => provision('/System/Configuration/encoding', value) };
   const catalog = await createViewer('Movie viewer', 'fra', async (input, init) => {
     const response = await fetch(input, init);
     await observe(new URL(input), response);
     if (response.ok && new URL(input).pathname.endsWith('/PlaybackInfo')) {
-      const { MediaSources } = await response.clone().json();
+      const { MediaSources, PlaySessionId } = await response.clone().json();
+      fonts.observe(init, { MediaSources, PlaySessionId });
       headset.observe(init, MediaSources);
     }
     return response;
@@ -546,8 +550,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
     const stream = await catalog.prepare(movie.id, 0, playbackTypes);
     await t.test('subtitle fonts use the authorized directory and the active viewer session', child =>
-      verifyFallbackFonts(child, { source: catalog, stream, media, root: media, read: () => readConfiguration('/encoding'),
-        write: value => provision('/System/Configuration/encoding', value) }));
+      verifyFallbackFonts(child, { source: catalog, stream, ...fontSettings }));
     const response = await fetch(stream.url, { headers: { Range: 'bytes=8-47' } });
     assert.equal(response.status, 206);
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), (await readFile(filename)).subarray(8, 48));
@@ -1852,7 +1855,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           });
           assert.equal(response.status, 200);
           return response.json();
-        }));
+        }, editions => scenario.test('viewer reads font attachments only from the selected edition', subtest =>
+          fonts.verify(subtest, { ...editions, source: catalog, types: playbackTypes, settings: fontSettings }))));
       await child.test('an independent metadata provider identifies the selected film and refreshes the persistent record', scenario =>
         verifyIdentification(scenario, manager, mkv.id, { runtime, root, read: async () => {
           const response = await fetch(address + '/Users/' + user.Id + '/Items/' + mkv.id, {

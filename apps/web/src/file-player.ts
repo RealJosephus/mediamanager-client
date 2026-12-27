@@ -433,7 +433,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   const list = movie.subtitleFonts;
   if (list) {
     const embedded = session.loadSubtitleFonts;
-    session.loadSubtitleFonts = async owner => readFallbackSubtitleFonts(await embedded?.(owner) ?? [], list, owner);
+    const originalFile = movie.playMethod === 'DirectPlay' && !split && !movie.isHls && !movie.isLive;
+    session.loadSubtitleFonts = async owner => readFallbackSubtitleFonts(await embedded?.(owner) ?? [], list, owner,
+      undefined, originalFile);
   }
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
   const player = withOrderedSeeks({ ...playback, switchAudioRequiresNewSession: Boolean(cluster), statistics() {

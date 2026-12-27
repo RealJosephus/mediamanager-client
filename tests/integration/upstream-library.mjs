@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
-import { verifyFallbackFonts } from './library-fonts.mjs';
+import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
@@ -88,7 +88,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
     '-f', 'srt', '-i', 'pipe:0', '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s',
-    '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', 'srt', '-cluster_time_limit', '300', mkv],
+    '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', 'srt', '-cluster_time_limit', '300',
+    ...(kind === 'jellyfin' ? editionFontArgs : []), mkv],
     { input: '1\n00:00:00,000 --> 00:00:03,000\nMountain opening\n\n2\n00:00:03,000 --> 00:00:06,000\nMountain ending\n' });
   await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year>' + filmClassification + '<lockdata>true</lockdata></movie>');
 
@@ -161,6 +162,10 @@ test('upstream source plays real media and persists per-account sessions', { tim
   // Exercise the first viewer session before other devices, playback or configuration changes.
   const writes = [];
   const musicResponses = new Map();
+  const fonts = observeEditionFonts();
+  const fontSettings = { media, root: '/media',
+    read: async () => (await admin('System/Configuration/encoding')).json(),
+    write: value => admin('System/Configuration/encoding', 'POST', value) };
   const observe = observeNextUp(t);
   const context = {
     appVersion: '1.0', locale: 'en-US', deviceId: randomUUID(),
@@ -181,6 +186,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
+        if (kind === 'jellyfin') fonts.observe(options, { MediaSources, PlaySessionId });
         headset.observe(options, MediaSources);
         t.diagnostic(JSON.stringify({ operation: 'PlaybackInfo', status: response.status,
           isPlayback: url.searchParams.get('IsPlayback'), directPlay: url.searchParams.get('EnableDirectPlay'),
@@ -221,7 +227,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     }
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
-    verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id }));
+    verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id, fontSettings }));
   if (kind === 'jellyfin') await t.test('a viewer pairs a new device, restores the account and signs it out independently', async child => {
     const storage = createScopedStorage(createMemoryBackend(), 'source-jellyfin', 'paired-device');
     const requests = [];
@@ -954,7 +960,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
         read: async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json() }));
     await child.test('group two library records, select each edition and restore both records', scenario =>
       verifyVersions(scenario, account, indexed.Id, mkvTitle, async id =>
-        (await admin('Users/' + account.userId + '/Items/' + id)).json()));
+        (await admin('Users/' + account.userId + '/Items/' + id)).json(),
+        kind === 'jellyfin' ? editions => scenario.test('viewer reads font attachments only from the selected edition', subtest =>
+        fonts.verify(subtest, { ...editions, source: reader, types: plugin.playbackTypes, settings: fontSettings })) : undefined));
     await child.test('review and delete a disposable movie with the native media action', async () => {
       const target = (await account.browseMovies(discard, 0)).entries.find(item => item.title === discard);
       assert.ok(target);
@@ -992,7 +1000,7 @@ async function verifyRange(root, stream, file) {
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), (await readFile(file)).subarray(8, 48));
 }
 
-async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, admin, ownerId }) {
+async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, admin, ownerId, fontSettings }) {
   const { entries, next } = await reader.browseMovies(title, 0);
   assert.equal(next, null);
   assert.deepEqual(entries.map(row => row.title), [title]);
@@ -1003,9 +1011,7 @@ async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, adm
   const stream = await reader.prepare(id, 0, plugin.playbackTypes);
   assert.equal(stream.playMethod, 'DirectPlay');
   if (kind === 'jellyfin') await t.test('viewer reads only enabled fonts for the current video', child =>
-    verifyFallbackFonts(child, { source: reader, stream, media, root: '/media',
-      read: async () => (await admin('System/Configuration/encoding')).json(),
-      write: value => admin('System/Configuration/encoding', 'POST', value) }));
+    verifyFallbackFonts(child, { source: reader, stream, ...fontSettings }));
   else assert.equal(reader.subtitleFonts, undefined);
   await verifyRange(root, stream, file);
   await reader.update(stream.id, 'start', 0, false);

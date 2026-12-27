@@ -1,7 +1,7 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
 import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
-import { libraryFonts } from '../library-fonts.mjs';
+import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
@@ -350,7 +350,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   }
   /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
   /** @typedef {'DirectPlay' | 'DirectStream' | 'Transcode'} PlayMethod */
-  /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, tracks?: TrackSelection }} PlaybackSession */
+  /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, tracks?: TrackSelection }} PlaybackSession */
   /** @type {PlaybackSession | undefined} */
   let playback;
   /** @type {typeof playback} */
@@ -691,7 +691,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId,
         { acceptQueueEdits: true }),
     syncPlay,
-    subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? token : undefined),
+    subtitleFonts: libraryFonts(request, root, id => playback?.id === id ? playback : undefined, () => token),
     sampleTransfer: transferSampler(async (path, options) => {
       if (!token) throw Error('unauthorized');
       return request(path, options);
@@ -803,7 +803,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
           },
         }) })).json();
-        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, LiveStreamId?: string, Protocol?: string, SupportsDirectPlay?: boolean, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, DefaultSubtitleStreamIndex?: number | null, MediaStreams?: unknown[] }} NegotiatedSource */
+        /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, LiveStreamId?: string, Protocol?: string, SupportsDirectPlay?: boolean, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, DefaultSubtitleStreamIndex?: number | null, MediaStreams?: unknown[], MediaAttachments?: unknown[] }} NegotiatedSource */
         if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
         if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
         const sources = /** @type {NegotiatedSource[]} */ (Array.isArray(result.MediaSources) ? result.MediaSources : [])
@@ -845,6 +845,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         }
         const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
         const metadata = videoMetadata(source);
+        const fontAttachments = editionFonts(source.MediaAttachments, itemId, String(source.Id), root, token, resolveServerUrl);
         const audioStreams = streams.filter(stream => stream.Type === 'Audio');
         const audio = (requestedAudio !== undefined ? audioStreams.find(stream => stream.Index === requestedAudio) : undefined)
           ?? audioStreams.find(stream => stream.Index != null && stream.Index === source.DefaultAudioStreamIndex)
@@ -898,7 +899,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           const externalSubtitles = collectExternalSubtitles(Boolean(!remux && decoder && !format));
           const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(entry => entry.index)])].sort((a, b) => a - b);
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, video);
-          playback = { id: result.PlaySessionId, itemId, sourceId: String(source.Id), playMethod: remux ? 'DirectStream' : 'DirectPlay',
+          playback = { id: result.PlaySessionId, itemId, fontAttachments, sourceId: String(source.Id), playMethod: remux ? 'DirectStream' : 'DirectPlay',
             activeEncoding: remux, started: false, position, paused: false, tracks: { audio: audioIndex } };
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream' + (remux ? '.' + container : ''), root);
           if (!remux) url.searchParams.set('Static', 'true');
@@ -948,7 +949,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
         const externalSubtitles = collectExternalSubtitles(false);
         const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(entry => entry.index)])].sort((a, b) => a - b);
-        playback = { id: result.PlaySessionId, itemId, sourceId: String(source.Id), playMethod,
+        playback = { id: result.PlaySessionId, itemId, fontAttachments, sourceId: String(source.Id), playMethod,
           activeEncoding: true, started: false, position, paused: false };
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),

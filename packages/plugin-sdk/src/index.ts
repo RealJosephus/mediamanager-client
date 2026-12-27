@@ -411,10 +411,12 @@ export interface SourceStreamStripStats {
   strippedTracks?: number;
 }
 
-export interface SourceSubtitleFont {
-  url: string;
-  size: number;
-}
+/** Embedded in the selected edition, or supplied by the source as a fallback.
+ * A container's attachment list may omit byte lengths. The reader must bound
+ * the response body even then. File names are for matching, never local paths. */
+export type SourceSubtitleFont =
+  | { url: string; attachment: true; fileName?: string; size?: number }
+  | { url: string; attachment?: false; size: number };
 
 export interface SourceMatroskaWindows {
   /** Base stream URL returned by the source's negotiated delivery route. */
@@ -1188,8 +1190,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
   /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
-  /** Optional server fonts for the active subtitle renderer, in fallback order.
-   * URLs are temporary and scoped to the connected source. Size is in bytes. */
+  /** Original edition attachments followed by optional fallback fonts.
+   * URLs are temporary and scoped to the connected source. Sizes are in bytes. */
   subtitleFonts?(sessionId: string): Promise<readonly SourceSubtitleFont[]>;
   /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
   matroskaProxyBase?(value?: string | null): Promise<string | null>;

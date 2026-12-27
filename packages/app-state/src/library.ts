@@ -3263,9 +3263,16 @@ export function createLibraryHub(
       const descriptors = await withPersonalAccess<readonly SourceSubtitleFont[]>(binding.slotId, 'online', async () => current()
         ? session.subtitleFonts!(binding.sourceSessionId!) : []);
       if (!current() || !Array.isArray(descriptors)) return [];
-      return descriptors.flatMap(entry => {
+      return descriptors.flatMap<SourceSubtitleFont>(entry => {
         const url = scopedMediaLink(address, entry?.url);
-        return url && Number.isSafeInteger(entry.size) && entry.size > 0 ? [{ url, size: entry.size }] : [];
+        if (!url || (entry.size !== undefined && (!Number.isSafeInteger(entry.size) || entry.size <= 0))) return [];
+        if (entry.attachment === true) {
+          const name = entry.fileName;
+          const fileName = typeof name === 'string' && name.length <= 512 && !/[/\\\u0000-\u001f\u007f]/.test(name) ? name : undefined;
+          return [{ url, attachment: true, ...(fileName && { fileName }),
+            ...(entry.size !== undefined && { size: entry.size }) }];
+        }
+        return entry.size !== undefined ? [{ url, size: entry.size }] : [];
       });
     },
 

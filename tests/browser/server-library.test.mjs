@@ -2658,19 +2658,21 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
     '-c:v', 'libvpx', '-c:a', 'libopus', '-threads', '1', '-g', '8', videoFile]);
   const videoBytes = await readFile(videoFile);
   const fallbackBytes = await readFile((process.env.TTC_FIXTURE ?? '.test-input/caption.ttc') + '.ttf');
+  const editionBytes = await readFile((process.env.TTC_FIXTURE ?? '.test-input/caption.ttc') + '.bold.ttf');
   const fontRequests = () => requests.map(entry => entry.url.pathname)
-    .filter(path => path.includes('FallbackFont') || path.endsWith('/Configuration/encoding'));
+    .filter(path => path.includes('FallbackFont') || path.includes('/Attachments/') || path.endsWith('/Configuration/encoding'));
   const fontPath = '/media/FallbackFont/Fonts/Caption%20Fixture.ttf';
   const srtBody = '1\n00:00:00,000 --> 00:00:10,000\nExternal SRT line\n';
   const assBody = [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 128', 'PlayResY: 72', '',
     '[V4+ Styles]', 'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    'Style: Default,Caption Fixture,28,&H0000FF00,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1', '',
+    'Style: Default,Caption Fixture,28,&H0000FF00,&H000000FF,&H00000000,&H00000000,-1,-1,0,0,100,100,0,0,1,0,0,5,0,0,0,1', '',
     '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
     'Dialogue: 0,0:00:00.00,0:00:10.00,Default,,0,0,0,,AAAA',
   ].join('\n');
 
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '8'.repeat(32);
+  const editionPath = '/Videos/' + itemId + '/' + itemId + '/Attachments/12';
   const requests = [], subtitleFetches = [];
   let savedSubtitle = -1;
   const resumedStart = Promise.withResolvers();
@@ -2696,6 +2698,12 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
       await allowStop.promise;
     }
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (url.pathname === '/media' + editionPath && url.searchParams.get('ApiKey') === token) {
+      res.writeHead(200, { 'Content-Type': 'font/ttf' });
+      res.write(editionBytes.subarray(0, 100));
+      res.end(editionBytes.subarray(100));
+      return;
+    }
     if (url.pathname === fontPath && url.searchParams.get('ApiKey') === token) {
       res.writeHead(200, { 'Content-Type': 'font/ttf', 'Content-Length': fallbackBytes.length }).end(fallbackBytes);
       return;
@@ -2756,6 +2764,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
         PlaySessionId: 'd'.repeat(32),
         MediaSources: [{
           Id: itemId, Container: 'webm', SupportsDirectPlay: true, DefaultSubtitleStreamIndex: savedSubtitle,
+          MediaAttachments: [{ Index: 12, FileName: 'Bold.ttf', MimeType: 'font/ttf', DeliveryUrl: editionPath }],
           MediaStreams: [
             { Type: 'Video', Index: 0, Codec: 'vp8' },
             { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true },
@@ -2819,10 +2828,10 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   }
   assert.ok(greenPixels >= 20, 'External ASS subtitle should render visible green glyphs over the black video');
   assert.deepEqual(subtitleFetches, ['srt', 'ass']);
-  assert.deepEqual(fontRequests(), ['/media/System/Configuration/encoding', '/media/FallbackFont/Fonts', fontPath]);
+  assert.deepEqual(fontRequests(), ['/media/System/Configuration/encoding', '/media/FallbackFont/Fonts', '/media' + editionPath, fontPath]);
   const activeFaces = () => page.evaluate(() => [...document.fonts].filter(font => font.family.includes('Caption'))
     .map(font => [font.status, font.weight]));
-  assert.deepEqual(await activeFaces(), [['loaded', '400']]);
+  assert.deepEqual(await activeFaces(), [['loaded', '700'], ['loaded', '400']]);
 
   await page.locator('.surface video').evaluate(video => { video.pause(); video.currentTime = 1; });
   const next = page.waitForRequest(request => request.url().includes('/Subtitles/6/') &&
@@ -2840,7 +2849,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   assert.deepEqual(rangeHeaders, ['bytes=0-1048575', 'bytes=1048576-' + (graphics.length - 1)]);
   assert.deepEqual(subtitleFetches, ['srt', 'ass', 'pgs']);
   assert.deepEqual(await activeFaces(), []);
-  assert.equal(fontRequests().length, 3);
+  assert.equal(fontRequests().length, 4);
   await chooseTrack(subtitles, 'Off');
   await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
   await closePanel(page);
