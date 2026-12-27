@@ -88,7 +88,7 @@ interface StartOptions {
   previous?: LibraryStream;
   localRecovery?: LocalRecovery;
   position?: number; paused?: boolean; quality?: QualityOption; audioStreamIndex?: number;
-  restore?: { tracks: ReturnType<typeof trackSelection>; levels?: PlaybackLevels; rendition?: QualityOption };
+  restore?: { tracks: LocalTracks; levels?: PlaybackLevels; rendition?: QualityOption };
 }
 interface FailedAttempt {
   position: number;
@@ -390,7 +390,21 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: R
   };
 }
 
-async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, tracks: ReturnType<typeof trackSelection>,
+type LocalTracks = ReturnType<typeof trackSelection> & {
+  secondary?: number; primaryDelay?: number; secondaryDelay?: number;
+  layout?: import('@mediamanager/app-state/subtitle-layout').SubtitleLayout;
+};
+
+// Only the player uses these extra fields. Providers and session reports
+// retain their existing single SubtitleStreamIndex contract.
+function localTracks(player: LibraryPlayer, stream: LibraryStream, rewind?: RewindSubtitles): LocalTracks {
+  const menu = captionMenu(player, stream), secondaryId = menu?.menu.secondary?.selected();
+  const secondary = secondaryId === -1 ? -1 : menu && [...menu.byIndex].find(([, id]) => id === secondaryId)?.[0];
+  return { ...trackSelection(player, stream, rewind), secondary, layout: menu?.menu.layout?.(),
+    primaryDelay: menu?.menu.delayMs?.(0), secondaryDelay: menu?.menu.delayMs?.(1) };
+}
+
+async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, tracks: LocalTracks,
   delays: { audio: number; subtitle: number }, signal: AbortSignal) {
   const audio = player.audio;
   if (!signal.aborted && stream.playMethod === 'DirectPlay' && !stream.separateVideo && !player.switchAudioRequiresNewSession
@@ -404,7 +418,15 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
     if (id !== undefined) await captions.menu.select(id);
   }
   if (!signal.aborted && delays.audio) await player.audio?.delay?.(delays.audio);
-  if (!signal.aborted && delays.subtitle) await player.captions?.delay(delays.subtitle);
+  const primaryDelay = tracks.primaryDelay ?? delays.subtitle;
+  if (!signal.aborted && (primaryDelay || tracks.primaryDelay !== undefined)) await player.captions?.delay(primaryDelay);
+  if (!signal.aborted && captions?.menu.secondary && tracks.secondary !== undefined) {
+    const id = tracks.secondary === -1 ? -1 : captions.byIndex.get(tracks.secondary);
+    if (id !== undefined && id !== captions.menu.selected() && captions.menu.secondary.selected() !== id)
+      await captions.menu.secondary.select(id);
+    if (!signal.aborted && tracks.secondaryDelay !== undefined) await captions.menu.secondary.delay(tracks.secondaryDelay);
+    if (!signal.aborted && tracks.layout) await captions.menu.setLayout?.(tracks.layout);
+  }
 }
 
 export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
@@ -457,7 +479,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const snapshot = active.player?.state() ?? active.resume?.clock;
     const output = receiverVideo && { ...(active.player?.levels?.saved() ?? active.resume?.levels), queue: receiverVideo.queue };
     // Both the media element and the decoder release their clocks during teardown.
-    const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume?.tracks;
+    const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume && {
+      audio: active.resume.tracks.audio, subtitle: active.resume.tracks.subtitle,
+    };
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
@@ -568,7 +592,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         ? active.recovery.next(stream, reason, !!playback.nativeSurface) : undefined;
       if (retry && stream) {
         const previous = active.lastClock;
-        const tracks = active.player && previous ? trackSelection(active.player, stream, active.rewind)
+        const tracks = active.player && previous ? localTracks(active.player, stream, active.rewind)
           : restore?.tracks ?? { audio: options.audioStreamIndex ?? selection?.audio ?? stream.audioIndex, subtitle: selection?.subtitle ?? stream.subtitleIndex };
         const levels = active.player?.levels?.saved() ?? restore?.levels;
         const rendition = selectedRendition(active.player?.renditions) ?? restore?.rendition;
@@ -669,7 +693,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (!previous || previous.state().ended) return expire();
           const clock = previous.state();
           // Keep the source session and its watch binding alive across decoder lifetimes.
-          const resume = { clock, tracks: trackSelection(previous, stream, active.rewind), levels: previous.levels?.saved(),
+          const resume = { clock, tracks: localTracks(previous, stream, active.rewind), levels: previous.levels?.saved(),
             rendition: selectedRendition(previous.renditions) };
           void replaceDecoder(active, retainVideoQuality(next, previous.renditions?.selected()), resume, options);
         }, expire, async (next, deadline) => {
@@ -722,7 +746,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (!menu || signal.aborted) return;
           return {
             selected: menu.selected,
-            selectable: index => index === -1 || menu.byIndex.has(index),
+            selectable: index => index === -1 || menu.byIndex.has(index) && menu.byIndex.get(index) !== menu.menu.secondary?.selected(),
             async select(index) {
               if (signal.aborted) return;
               await menu.menu.select(index === -1 ? -1 : menu.byIndex.get(index)!);
@@ -880,7 +904,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       try { await group.reopening(snapshot.time, !snapshot.paused); } catch { return; }
       if (!group.active || attempt.current !== active) return;
     }
-    const tracks = trackSelection(currentPlayer, currentStream, active.rewind);
+    const tracks = localTracks(currentPlayer, currentStream, active.rewind);
     const audioIndex = next.audioStreamIndex ?? tracks.audio;
     const restore = { tracks: { ...tracks, audio: audioIndex }, levels: currentPlayer.levels?.saved(),
       rendition: next.audioStreamIndex === undefined ? undefined : selectedRendition(currentPlayer.renditions) };
@@ -948,7 +972,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     async select(index: number) {
       if (!active || active !== attempt.current || !stream || phase !== 'playing') return;
       if (!player.changeAudioFile!(index)) return playingAudio.select(index);
-      const current = { clock: player.state(), tracks: trackSelection(player, stream, active.rewind), levels: player.levels?.saved(),
+      const current = { clock: player.state(), tracks: localTracks(player, stream, active.rewind), levels: player.levels?.saved(),
         rendition: selectedRendition(player.renditions) };
       return replaceDecoder(active, stream, { ...current, tracks: { ...current.tracks, audio: index } },
         { quality: active.quality }, current);

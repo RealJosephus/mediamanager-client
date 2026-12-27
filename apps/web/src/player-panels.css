@@ -109,6 +109,11 @@
 .player-drawer .danmaku-panel { min-width: 0; max-width: 100%; }
 .player-drawer .native-tracks fieldset, .player-drawer fieldset.audio-options { display: flex; }
 .player-drawer .track-group { display: flex; flex-direction: column; min-width: 0; gap: var(--mm-space-sm); }
+.subtitle-layout { display: flex; flex-direction: column; gap: var(--mm-space-xs); }
+.caption-offset { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) 4ch; column-gap: var(--mm-space-sm); }
+.caption-offset span { grid-column: 1 / -1; color: var(--mm-ink-secondary); }
+.caption-offset input { width: 100%; min-width: 0; }
+.caption-offset bdi { text-align: end; font-variant-numeric: tabular-nums; }
 .player-drawer .track-group .choice-trigger {
   gap: 8px; padding-inline: 10px 6px; border-radius: 10px; background-color: var(--mm-surface-2);
   color: var(--mm-ink); font-size: 14px; font-weight: 500;

@@ -271,6 +271,31 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
 .bitmap-subtitles canvas { position: absolute; }
+[data-dual-subtitles] .bitmap-subtitles { overflow: visible; }
+[data-dual-subtitles] [data-subtitle-slot] { pointer-events: none; }
+.subtitle-safe-area {
+  position: absolute; pointer-events: none; visibility: hidden;
+  inset: max(1%, env(safe-area-inset-top, 0px)) max(1%, var(--safe-right, 0px))
+    min(40%, max(1%, var(--safe-bottom, 0px), var(--caption-bottom, 0px))) max(1%, var(--safe-left, 0px));
+}
+.subtitle-text-plane {
+  position: absolute; inset: 0; pointer-events: none; container-type: size; color: white;
+}
+.subtitle-lines {
+  position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: center; padding-bottom: 6cqh; gap: 1px; font-size: clamp(14px, 5cqh, min(5.2cqw, 38px));
+  line-height: 1.24; font-weight: 500; text-align: center;
+}
+.subtitle-line {
+  flex: none; max-width: 90%; box-sizing: border-box; white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: .08em .3em; border-radius: .15em; background: #080808bc; text-shadow: 0 1px 2px #000;
+}
+.subtitle-lines.preview { visibility: hidden; }
+.subtitle-line.authored { position: absolute; max-width: 100%; }
+[data-subtitle-band] > :is(video, .engine-surface, canvas.video-shader-output) {
+  height: 75% !important; bottom: auto; object-fit: contain;
+}
+[data-subtitle-band] > :is(.ass-surface, .bitmap-subtitles, .subtitle-text-plane) { bottom: 25%; }
 /* Plain dialogue uses the same clear row above the seek bar across rendering paths. */
 :is(.stage, .native-stage):not(.inactive, [data-controls-locked]):has(> .controls) {
   --caption-bottom: calc(var(--skip-bottom) + var(--safe-bottom));

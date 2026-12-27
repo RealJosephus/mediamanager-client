@@ -29,8 +29,11 @@ export function attachController() {
   };
 }
 
-export async function chooseTrack(group, name) {
-  await group.getByRole('button', { expanded: false }).click();
+export async function chooseTrack(group, name, menu) {
+  // A subtitle fieldset has two track selectors followed by layout controls.
+  // Existing callers operate on the first (primary) selector.
+  const buttons = group.getByRole('button', { expanded: false, name: menu });
+  await (menu ? buttons : buttons.first()).click();
   await group.getByRole('option', { name, exact: true }).click();
 }
 

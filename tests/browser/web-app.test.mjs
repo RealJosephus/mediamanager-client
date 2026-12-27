@@ -2939,7 +2939,8 @@ test('positions external and embedded bitmap and styled subtitles inside an anam
   execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', second, '-map', '0:s:0', '-c:s', 'dvdsub',
     '-palette', dvdPalette, '-f', 'matroska', dvd]);
   execFileSync('ffmpeg', ['-v', 'error', '-i', join(directory, 'Film.mp4'), '-i', join(directory, 'Film.en.sup'),
-    '-i', dvd, '-map', '0:v:0', '-map', '1:s:0', '-map', '2:s:0', '-c', 'copy',
+    '-i', dvd, '-map', '0:v:0', '-map', '1:s:0', '-map', '2:s:0', '-map', '1:s:0', '-c', 'copy',
+    '-metadata:s:s:2', 'title=Twin graphics', '-disposition:s:2', '0',
     '-metadata:s:s:0', 'title=Blu-ray graphics', '-metadata:s:s:1', 'title=DVD graphics',
     '-disposition:s:0', 'default', '-disposition:s:1', '0', '-cluster_time_limit', '1000', embedded]);
   await page.getByLabel('Media files').setInputFiles(embedded);
@@ -2981,6 +2982,58 @@ test('positions external and embedded bitmap and styled subtitles inside an anam
     await shown(x, y);
     await openPanel(page, 'tracks');
   }
+  // Two independent embedded streams occupy exactly the same authored rectangle.
+  // Read actual worker pixels, compare final CSS coordinates and verify the
+  // composited video frame has two separate white bands.
+  await chooseTrack(group, /Twin graphics/, /^Secondary subtitles/);
+  const secondaryDelay = group.getByRole('spinbutton', { name: 'Secondary delay (ms)' });
+  async function separated() {
+    await page.waitForFunction(() => {
+      const layers = [...document.querySelectorAll('.bitmap-subtitles canvas[data-subtitle-slot]')];
+      if (layers.length !== 2 || !layers.every(c => !c.hidden && c.getContext('2d')
+        .getImageData(c.width >> 1, c.height >> 1, 1, 1).data.every(n => n > 210))) return false;
+      const [a, b] = layers.map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return a.height > 4 && b.height > 4 && a.bottom <= b.top && Math.abs(a.left - b.left) < 1;
+    });
+  }
+  await separated();
+  assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
+  await closePanel(page);
+  const frame = PNG.sync.read(await page.locator('.surface').screenshot());
+  let bands = 0, lit = false;
+  for (let y = 0; y < frame.height; y++) {
+    const at = (y * frame.width + Math.floor(frame.width / 2)) * 4;
+    const white = Math.min(...frame.data.subarray(at, at + 3)) > 200;
+    if (white && !lit) bands++;
+    lit = white;
+  }
+  assert.ok(bands >= 2, 'Expected two independently placed bitmap subtitle bands');
+  const box = await seek.boundingBox();
+  await seek.click({ position: { x: box.width * 0.41, y: box.height / 2 } });
+  await page.waitForFunction(() => [...document.querySelectorAll('.bitmap-subtitles canvas')].every(c => c.hidden));
+  await seek.click({ position: { x: box.width * 0.68, y: box.height / 2 } });
+  await separated();
+  await seek.press('Home');
+  await page.waitForFunction(() => window.AVPlayer.Instances[0].currentTime < 1000n);
+  await separated();
+  await openPanel(page, 'tracks');
+  await secondaryDelay.fill('20000');
+  await page.waitForFunction(() => document.querySelectorAll('.bitmap-subtitles canvas:not([hidden])').length === 1);
+  await group.getByRole('button', { name: 'Swap subtitles' }).click();
+  await group.getByRole('button', { name: /^Subtitle track .*Twin graphics/ }).waitFor();
+  assert.equal(await delay.inputValue(), '20000');
+  assert.equal(await secondaryDelay.inputValue(), '0');
+  await delay.fill('0');
+  await separated();
+  await chooseTrack(group, 'Original positions', /^Subtitle layout/);
+  await page.waitForFunction(() => document.querySelector('.surface[data-subtitle-collision]'));
+  await chooseTrack(group, 'Subtitle band', /^Subtitle layout/);
+  await page.locator('.surface[data-subtitle-band]').waitFor();
+  await separated();
+  await chooseTrack(group, 'Avoid overlaps', /^Subtitle layout/);
+  await separated();
+  await chooseTrack(group, 'Off', /^Secondary subtitles/);
+  await shown(300, 96);
   await chooseTrack(group, 'Off');
   await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
   await closePanel(page);
@@ -3160,6 +3213,21 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
       await pixels(false);
     }
+    // SUP + DVD in MKS share a baseline. Each parser survives independent
+    // pauses, delay changes, swaps and restoring a single track.
+    await chooseTrack(group, 'Film.en.sup');
+    await chooseTrack(group, 'Film.ja.mks', /^Secondary subtitles/);
+    await page.waitForFunction(() => {
+      const items = [...document.querySelectorAll('.surface .bitmap-subtitles canvas[data-subtitle-slot]')];
+      if (items.length !== 2 || items.some(item => item.hidden)) return false;
+      const [a, b] = items.map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return a.height > 0 && b.height > 0 && a.bottom <= b.top && a.left < b.right && b.left < a.right;
+    });
+    assert.equal(page.workers().filter(bitmapWorker).length, 2);
+    await chooseTrack(group, 'Off', /^Secondary subtitles/);
+    await page.waitForFunction(() => document.querySelectorAll('.bitmap-subtitles').length === 1);
+    await chooseTrack(group, 'Off');
+    await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
     const frenchDvd = 'Film.dvd.idx · Commentaire du r\u00e9alisateur · French';
     await chooseTrack(group, frenchDvd);
     await group.getByRole('button', { name: 'Subtitle track ' + frenchDvd, exact: true }).waitFor();
@@ -3203,6 +3271,17 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     assert.equal(await page.evaluate(() => [...document.fonts].filter(f => f.family.includes('Caption')).length), 0);
     const subRip = page.locator('track[label="Film.it.SRT"]');
     if (route !== 'software') assert.equal(await subRip.getAttribute('src'), null);
+    await chooseTrack(group, 'Film.it.SRT', /^Secondary subtitles/);
+    await page.waitForFunction(opening => {
+      const lines = [...document.querySelectorAll('.subtitle-lines:not(.preview) .subtitle-line')];
+      if (lines.length !== 2 || !lines.some(el => el.textContent.includes(opening)) ||
+          !lines.some(el => el.textContent.includes('SubRip opening'))) return false;
+      const [a, b] = lines.map(el => el.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return a.bottom <= b.top && a.width > 0 && b.width > 0;
+    }, opening);
+    await chooseTrack(group, 'Off', /^Secondary subtitles/);
+    await page.locator('.subtitle-text-plane').waitFor({ state: 'detached' });
+    if (route !== 'software') assert.equal(await subRip.evaluate(node => node.track.mode), 'disabled');
     await chooseTrack(group, 'Film.it.SRT');
     let subtitleUrl;
     if (route === 'software') {

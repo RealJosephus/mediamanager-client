@@ -41,3 +41,35 @@ export function createCueDelay() {
     }
   };
 }
+
+/** Hidden TextTracks continue to load cues. The browser has already applied the
+ * per-track time shift, so expose the original time base to the compositor. */
+export function createTimedCueReader() {
+  let previous: import('./file-player').TimedCaption[] = [];
+  let previousDelay = 0;
+  return (track: TextTrack | undefined, now: number, ahead: number, delay: number) => {
+    const list = track?.cues;
+    if (!list?.length) return [];
+    const cues = Array.from(track.activeCues ?? []).filter((c): c is VTTCue => c instanceof VTTCue);
+    let low = 0, high = list.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (list[mid]!.startTime * 1000 <= now) low = mid + 1;
+      else high = mid;
+    }
+    for (let i = low; i < list.length && cues.length < 128; i++) {
+      const cue = list[i]!;
+      if (cue.startTime * 1000 > now + ahead) break;
+      if (cue instanceof VTTCue && !cues.includes(cue)) cues.push(cue);
+    }
+    if (previousDelay !== delay || cues.length !== previous.length || cues.some((cue, i) => {
+      const old = previous[i]!;
+      return old.cue !== cue || old.text !== cue.text || old.start !== cue.startTime * 1000 - delay || old.end !== cue.endTime * 1000 - delay;
+    })) {
+      previousDelay = delay;
+      previous = cues.map(cue => ({ cue, start: cue.startTime * 1000 - delay, end: cue.endTime * 1000 - delay,
+        text: cue.text, webvtt: true }));
+    }
+    return previous;
+  };
+}

@@ -24,7 +24,7 @@ import type { PlaybackStatistics } from './playback-statistics';
 import { bufferedAhead, engineNavigation } from './engine-navigation';
 import { browserPlaybackFilters } from './playback-filter-target';
 import { browserMaskSource } from './video-mask-source';
-import { createCueDelay } from './video-cues';
+import { createCueDelay, createTimedCueReader } from './video-cues';
 import { shaderLifetime, webShaderTarget, type ShaderTarget } from './video-shader-target';
 import type { MaskFrameSource } from './video-mask-plan';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
@@ -32,7 +32,10 @@ import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overla
 import { readFallbackSubtitleFonts, type SubtitleFontList } from '@mediamanager/libmedia-custom/subtitle-fonts';
 import type { SourceAudioTrack, SourceExternalAudioFile, SourceMatroskaWindows, SourceSpatialVideo, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
+import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
+
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
+
 type EngineInput = File | string | SeekableMatroskaInput;
 type HybridFactory = Parameters<typeof openHybridPlayback<EngineInput>>[0]['createPlayer'];
 interface EnginePlayer extends ReturnType<HybridFactory> {
@@ -57,19 +60,25 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getHybridAudioStreamId(preferIndependent?: boolean): number;
   readonly currentTime: bigint;
   on(event: string, handler: () => void): void;
-  getSelectedSubtitleStreamId(): number;
-  selectSubtitle(id: number): Promise<unknown>;
-  setSubtitleEnable(enabled: boolean): Promise<void>;
-  setSubtitleDelay(milliseconds: number): void;
-  getSubtitleDelay(): number;
-  readAssDialogues(generation: number, count: number): AssDialogueUpdate | null;
-  readBitmapSubtitles: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
-  delegateAss(enabled: boolean): void;
+  getSubtitleStreams?(): { id: number; index: number; title?: string; language?: string; styledSubtitle?: boolean;
+    bitmapSubtitle?: boolean; subtitleSupported?: boolean }[];
+  getSelectedSubtitleStreamId(slot?: 0 | 1): number;
+  isSubtitleEnabled?(slot?: 0 | 1): boolean;
+  selectSubtitle(id: number, slot?: 0 | 1): Promise<unknown>;
+  swapSubtitles?(): Promise<void>;
+  setSubtitleEnable(enabled: boolean, slot?: 0 | 1): Promise<void>;
+  setSubtitleDelay(milliseconds: number, slot?: 0 | 1): void;
+  getSubtitleDelay(slot?: 0 | 1): number;
+  readAssDialogues(generation: number, count: number, slot?: 0 | 1): AssDialogueUpdate | null;
+  readBitmapSubtitles(generation: number, slot?: 0 | 1): ReturnType<NonNullable<CaptionSlot['readBitmaps']>>;
+  delegateAss(enabled: boolean, slot?: 0 | 1): void;
+  delegateText?(enabled: boolean, slot?: 0 | 1): void;
+  readTextSubtitles?(slot: 0 | 1, time: number, lookahead: number): readonly TimedCaption[];
 }
 interface EngineConstructor {
   audioContext?: AudioContext;
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean;
-    delegateBitmapSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
+    delegateBitmapSubtitles?: boolean; delegateDvbSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
   IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
 }
@@ -99,6 +108,26 @@ export function audioTrackLabel(track: AudioTrack, ordinal: number) {
   return mediaTrackLabel(track, ordinal + 1);
 }
 
+export interface TimedCaption {
+  start: number;
+  end: number;
+  text: string;
+  webvtt: boolean;
+  cue?: VTTCue;
+}
+
+export interface CaptionSlot {
+  selected(): number;
+  select(id: number): Promise<void>;
+  delay(milliseconds: number): void | Promise<void>;
+  ass?: { read(generation: number, count: number): AssDialogueUpdate | null; delegate(enabled: boolean): void };
+  readBitmaps?: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
+  text?: {
+    delegate(enabled: boolean): void;
+    read(time: number, lookahead: number): readonly TimedCaption[];
+  };
+}
+
 export interface FilePlayback {
   levels?: LevelController;
   renditions?: Renditions;
@@ -117,13 +146,16 @@ export interface FilePlayback {
   changeAudioFile?(index: number): boolean;
   originalTracks?: readonly AudioTrack[];
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
-  captions?: {
+  captions?: CaptionSlot & {
     tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean }[];
-    selected(): number;
-    select(id: number): Promise<void>;
-    delay(milliseconds: number): void | Promise<void>;
-    ass?: { read(generation: number, count: number): AssDialogueUpdate | null; delegate(enabled: boolean): void };
-    readBitmaps?: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
+    secondary?: CaptionSlot;
+    swap?(): Promise<void>;
+    delayMs?(slot: 0 | 1): number;
+    layout?(): SubtitleLayout;
+    setLayout?(value: SubtitleLayout): Promise<void>;
+    collision?(): boolean;
+    rebind?(): Promise<void>;
+    observeDisabled?(callback: (slot: 0 | 1) => void): void;
   };
   systemFullscreen?(): Promise<boolean>;
   pictureInPicture?(): Promise<boolean>;
@@ -173,75 +205,116 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
   const list = Array.from(video.textTracks).filter(t => t.kind === 'captions' || t.kind === 'subtitles');
   if (!list.length) return;
   const shift = createCueDelay();
-  let seconds = 0;
-  const apply = (track: TextTrack) => shift(track, seconds);
-  for (const element of video.querySelectorAll('track')) {
-    element.addEventListener('load', () => { if (seconds) apply(element.track); }, { signal });
+  let disabled: ((slot: 0 | 1) => void) | undefined;
+  const states = [list.findIndex(track => track.mode === 'showing'), -1].map(id =>
+    ({ id, ms: 0, hidden: false, read: createTimedCueReader() }));
+  function apply() {
+    list.forEach((track, id) => {
+      const current = states.find(state => state.id === id);
+      track.mode = current ? current.hidden ? 'hidden' : 'showing' : 'disabled';
+      if (current) shift(track, current.ms / 1000);
+    });
   }
-  return { tracks: list.map((track, id) => ({ id, language: track.language, get label() {
-    return track.label || mediaLanguageName(track.language) || t('player:numberedTrack', { number: id + 1 });
-  } })),
-    selected: () => list.findIndex(track => track.mode === 'showing'),
-    async select(id) { list.forEach((track, index) => {
-      track.mode = index === id ? 'showing' : 'disabled';
-      if (index === id) apply(track);
-    }); },
+  for (const element of video.querySelectorAll('track')) element.addEventListener('load', apply, { signal });
+  video.textTracks.addEventListener('change', () => {
+    for (const index of [0, 1] as const) {
+      const current = states[index]!;
+      if (current.id !== -1 && list[current.id]?.mode === 'disabled') {
+        current.id = -1;
+        disabled?.(index);
+      }
+    }
+  }, { signal });
+  const slot = (index: number): CaptionSlot => ({
+    selected: () => states[index]!.id,
+    async select(id) {
+      if (id !== -1 && !list[id]) throw Error(t('player:subtitleUnavailable'));
+      states[index]!.id = id;
+      apply();
+    },
     delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
-      if (milliseconds / 1000 === seconds) return;
-      const saved = seconds;
-      seconds = milliseconds / 1000;
-      try { list.forEach(apply); }
-      catch (reason) { seconds = saved; list.forEach(apply); throw reason; }
-    } };
+      const state = states[index]!, saved = state.ms;
+      state.ms = milliseconds;
+      try { apply(); } catch (reason) { state.ms = saved; apply(); throw reason; }
+    },
+    text: {
+      delegate(hidden) { if (states[index]!.hidden !== hidden) { states[index]!.hidden = hidden; apply(); } },
+      read(time, lookahead) {
+        const { read, id, ms } = states[index]!;
+        return read(list[id], time, lookahead, ms);
+      },
+    },
+  });
+  return { tracks: list.map((track, id) => ({ id, language: track.language, get label() {
+    return track.label || mediaLanguageName(track.language) || t('player:numberedTrack', { number: id + 1 });
+  } })), ...slot(0), secondary: slot(1), async swap() { states.reverse(); apply(); },
+    observeDisabled(callback) { disabled = callback; } };
 }
 
 function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['captions'] {
-  const subtitles = player.getStreams().filter(s => s.mediaType === 'Subtitle');
+  const subtitles = player.getSubtitleStreams?.() ?? player.getStreams().filter(s => s.mediaType === 'Subtitle')
+    .map(s => ({ ...s, language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined,
+      title: s.metadata.title ? String(s.metadata.title) : undefined }));
   if (!subtitles.length) return;
-  const layout = (id: number) => host.toggleAttribute('data-plain-captions',
-    subtitles.some(stream => stream.id === id && !stream.styledSubtitle && !stream.bitmapSubtitle));
-  // The demuxer can enumerate tracks without a subtitle renderer. Turning captions
-  // off keeps the selected stream ID, whereas a missing renderer starts at -1.
-  const initial = player.getSelectedSubtitleStreamId();
-  layout(initial);
-  let enabled = true;
-  let desiredDelay = player.getSubtitleDelay();
-  return {
-    tracks: initial === -1 ? [] : subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
-      id: s.id, index: s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle,
-      language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined, get label() {
-      return String(s.metadata.title || mediaLanguageName(s.metadata.language) || t('player:numberedTrack', { number: s.id + 1 }));
-    } })),
-    ass: { read: (generation, count) => player.readAssDialogues(generation, count), delegate: enabled => player.delegateAss(enabled) },
-    readBitmaps: generation => player.readBitmapSubtitles(generation),
-    selected: () => enabled ? player.getSelectedSubtitleStreamId() : -1,
+  const states = ([0, 1] as const).map(slot => ({
+    enabled: player.isSubtitleEnabled?.(slot) ?? (slot === 0 && player.getSelectedSubtitleStreamId() !== -1),
+    delay: player.getSubtitleDelay(slot) || 0,
+    delegated: false,
+  }));
+  function layout() {
+    host.toggleAttribute('data-plain-captions', states.some(({ enabled, delegated }, slot) => enabled && !delegated &&
+      subtitles.some(s => s.id === player.getSelectedSubtitleStreamId(slot as 0 | 1) && !s.styledSubtitle && !s.bitmapSubtitle)));
+  }
+  const slot = (index: 0 | 1): CaptionSlot => ({
+    ass: { read: (generation, count) => player.readAssDialogues(generation, count, index),
+      delegate: enabled => player.delegateAss(enabled, index) },
+    readBitmaps: generation => player.readBitmapSubtitles(generation, index),
+    text: player.readTextSubtitles && player.delegateText ? {
+      delegate(value) {
+        if (states[index]!.delegated === value) return;
+        player.delegateText!(value, index);
+        states[index]!.delegated = value;
+        layout();
+      },
+      read: (time, lookahead) => player.readTextSubtitles!(index, time, lookahead),
+    } : undefined,
+    selected: () => states[index]!.enabled ? player.getSelectedSubtitleStreamId(index) : -1,
     async delay(milliseconds) {
       if (!Number.isFinite(milliseconds)) throw new RangeError(t('player:invalidSubtitleDelay'));
-      const next = Math.round(milliseconds);
-      const saved = player.getSubtitleDelay();
-      if (next !== saved) {
-        player.setSubtitleDelay(next);
+      const next = Math.round(milliseconds), state = states[index]!, saved = player.getSubtitleDelay(index);
+      if (saved !== next) {
+        player.setSubtitleDelay(next, index);
         try {
-          if (enabled && !subtitles.some(stream => stream.bitmapSubtitle && stream.id === player.getSelectedSubtitleStreamId())) {
-            await player.setSubtitleEnable(true);
-          }
-        }
-        catch (reason) { player.setSubtitleDelay(saved); throw reason; }
+          if (state.enabled && !subtitles.some(s => s.bitmapSubtitle && s.id === player.getSelectedSubtitleStreamId(index)))
+            await player.setSubtitleEnable(true, index);
+        } catch (reason) { player.setSubtitleDelay(saved, index); throw reason; }
       }
-      desiredDelay = next;
+      state.delay = next;
     },
     async select(id) {
-      if (enabled && id !== -1 && player.getSelectedSubtitleStreamId() === id) return;
-      if (id !== -1 && player.getSelectedSubtitleStreamId() !== id) {
-        await player.selectSubtitle(id);
-        if (player.getSelectedSubtitleStreamId() !== id) throw Error(t('player:subtitleUnavailable'));
+      const state = states[index]!;
+      if (state.enabled && id !== -1 && player.getSelectedSubtitleStreamId(index) === id) return;
+      if (id !== -1 && (!state.enabled || player.getSelectedSubtitleStreamId(index) !== id)) {
+        await player.selectSubtitle(id, index);
+        state.delegated = false;
+        if (player.getSelectedSubtitleStreamId(index) !== id) throw Error(t('player:subtitleUnavailable'));
       }
-      enabled = id !== -1;
-      if (enabled && desiredDelay !== player.getSubtitleDelay()) player.setSubtitleDelay(desiredDelay);
-      await player.setSubtitleEnable(enabled);
-      layout(id);
+      if (id !== -1 && state.delay !== player.getSubtitleDelay(index)) player.setSubtitleDelay(state.delay, index);
+      await player.setSubtitleEnable(id !== -1, index);
+      state.enabled = id !== -1;
+      layout();
     },
+  });
+  layout();
+  return {
+    tracks: !player.getSubtitleStreams && player.getSelectedSubtitleStreamId() === -1 ? [] :
+      subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
+        id: s.id, index: s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle, language: s.language,
+        get label() { return s.title || mediaLanguageName(s.language) || t('player:numberedTrack', { number: s.id + 1 }); },
+      })),
+    ...slot(0), secondary: player.swapSubtitles ? slot(1) : undefined,
+    swap: player.swapSubtitles ? async () => { await player.swapSubtitles!(); states.reverse(); layout(); } : undefined,
   };
 }
 
@@ -452,9 +525,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
           Object.assign(session, binding);
           Object.assign(player, binding);
         });
-        const selected = player.captions?.selected();
-        if (!signal.aborted && selected !== undefined && selected !== -1)
-          await player.captions!.select(selected).catch(() => onSubtitleError(t('library:trackError')));
+        if (!signal.aborted) await player.captions?.rebind?.().catch(() => onSubtitleError(t('library:trackError')));
       }, signal);
   }
   return player;
@@ -584,7 +655,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     host.className = 'engine-surface';
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE,
-      delegateBitmapSubtitles: !media.protectedContent, ...software });
+      delegateBitmapSubtitles: !media.protectedContent, delegateDvbSubtitles: !media.protectedContent, ...software });
     try {
       await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,
         formatOptions: { deferFontAttachments: true, collectCuePreviews: collectCues }, externalSubtitles }), signal);

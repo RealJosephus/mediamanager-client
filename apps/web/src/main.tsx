@@ -42,11 +42,14 @@ const empty = { time: 0, duration: 0, paused: true, ended: false };
 
 function resumeState(player: FilePlayback) {
   const tracks = player.captions?.tracks ?? [];
-  const id = player.captions?.selected();
-  const track = tracks.find(item => item.id === id);
-  // A new playback route assigns its own stream IDs. Keep equally named tracks in menu order.
-  const subtitle = track && { label: track.label, occurrence: tracks.filter(item => item.label === track.label).indexOf(track) };
-  return { ...player.state(), subtitle, levels: player.levels?.saved() };
+  function choice(id?: number) {
+    const track = tracks.find(item => item.id === id);
+    // A new playback route assigns its own stream IDs. Keep equally named tracks in menu order.
+    return track && { label: track.label, occurrence: tracks.filter(item => item.label === track.label).indexOf(track) };
+  }
+  return { ...player.state(), subtitle: choice(player.captions?.selected()), secondary: choice(player.captions?.secondary?.selected()),
+    primaryDelay: player.captions?.delayMs?.(0), secondaryDelay: player.captions?.delayMs?.(1),
+    layout: player.captions?.layout?.(), levels: player.levels?.saved() };
 }
 
 function PlayerApp() {
@@ -246,20 +249,25 @@ function PlayerApp() {
         if (controller.signal.aborted) return;
       }
       player.audio?.delay?.(delay);
-      await player.captions?.delay(subtitleDelay);
+      await player.captions?.delay(resume?.primaryDelay ?? subtitleDelay);
       if (resume) {
         if (resume.paused) await player.pause();
         if (resume.levels) await player.levels?.update(resume.levels);
         const audio = player.audio, track = audio?.tracks[restoreTrack];
         if (audio && track && track.id !== audio.selected()) await audio.select(track.id);
         if (resume.time > 0) await player.seek(resume.time);
-        const captions = player.captions, subtitle = resume.subtitle;
+        const captions = player.captions;
         if (captions && !controller.signal.aborted) {
-          const track = subtitle && captions.tracks.filter(item => item.label === subtitle.label)[subtitle.occurrence];
-          const id = track?.id ?? -1;
-          if (captions.selected() !== id) await captions.select(id).catch(reason => {
-            if (!controller.signal.aborted) setError(String(reason));
-          });
+          const match = (choice: ReturnType<typeof resumeState>['subtitle']) => choice
+            ? captions.tracks.filter(item => item.label === choice.label)[choice.occurrence]?.id ?? -1 : -1;
+          const primary = match(resume.subtitle), second = match(resume.secondary);
+          try {
+            if (captions.selected() !== primary) await captions.select(primary);
+            if (second !== primary && captions.secondary && captions.secondary.selected() !== second)
+              await captions.secondary.select(second);
+            if (resume.secondaryDelay !== undefined) await captions.secondary?.delay(resume.secondaryDelay);
+            if (resume.layout) await captions.setLayout?.(resume.layout);
+          } catch (reason) { if (!controller.signal.aborted) setError(String(reason)); }
         }
       }
       if (!controller.signal.aborted) { setState(player.state()); setPhase('playing'); }

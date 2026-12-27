@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 export const delayLimitMs = 100_000;
-export type TrackDelays = { audio: number; subtitle: number };
+export type TrackDelays = { audio: number; subtitle: number; secondary?: number };
 
 export function parseDelay(text: string) {
   const clean = text.trim().replace(/^−/, '-');

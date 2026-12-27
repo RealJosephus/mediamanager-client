@@ -2807,7 +2807,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
 
   await openPanel(page, 'tracks');
   const subtitles = page.getByRole('group', { name: 'Subtitles' });
-  await subtitles.getByRole('button', { expanded: false }).click();
+  await subtitles.getByRole('button', { expanded: false, name: /^Subtitle track/ }).click();
   assert.deepEqual(await page.getByRole('option').allTextContents(), choices.slice(1));
   await page.getByRole('option', { name: /Team North · SDH/ }).click();
   await page.waitForFunction(() => Array.from(document.querySelector('.surface video')?.textTracks ?? [])
