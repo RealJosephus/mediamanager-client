@@ -161,6 +161,7 @@ int mm_bitmap_height(const struct sub_bitmap *parts, int count, int height)
 struct mask {
     struct mm_rect *rects;
     int count, id, top, bottom;
+    unsigned rows;
     bool valid, overflow;
 };
 
@@ -170,9 +171,23 @@ struct mm_osd_layout {
     struct mask masks[2];
     struct mm_cue previous[2];
     struct mm_position displayed[2];
+    int width, height;
+    unsigned rows;
     bool collision;
     uint64_t frames, solves, sampled, moved_bytes;
 };
+
+// Project a half-open interval onto the 30 equal-height comment lanes. A
+// pixel straddling a boundary at non-integral display scales protects both.
+static unsigned occupied_rows(int top, int bottom, int height)
+{
+    top = MPMAX(top, 0);
+    bottom = MPMIN(bottom, height);
+    if (bottom <= top) return 0;
+    int first = top * 30 / height;
+    int limit = (bottom * 30 + height - 1) / height;
+    return (1u << limit) - (1u << first);
+}
 
 static bool visible(const struct sub_bitmap *b, const uint8_t *row, int x, bool a8)
 {
@@ -191,6 +206,7 @@ static void sample_mask(struct mm_osd_layout *state, int k, struct sub_bitmaps *
     int *last = state->scratch->starts;
     for (int x = 0; x < width; x++) last[x] = -1;
     m->count = m->bottom = 0;
+    m->rows = 0;
     m->top = height;
     m->id = img->change_id;
     m->overflow = false;
@@ -207,6 +223,7 @@ static void sample_mask(struct mm_osd_layout *state, int k, struct sub_bitmaps *
             if (y1 <= y0) continue;
             const uint8_t *row = (uint8_t *)b->bitmap + (ptrdiff_t)y * b->stride;
             int x = 0;
+            bool mapped = false;
             while (x < b->w) {
                 while (x < b->w && !visible(b, row, x, a8)) x++;
                 int start = x;
@@ -215,6 +232,13 @@ static void sample_mask(struct mm_osd_layout *state, int k, struct sub_bitmaps *
                 int x0 = MPCLAMP(b->x + (int64_t)start * b->dw / b->w, 0, width);
                 int x1 = MPCLAMP(b->x + ((int64_t)x * b->dw + b->w - 1) / b->w, 0, width);
                 if (x1 <= x0) continue;
+                if (!mapped) {
+                    m->rows |= occupied_rows(y0, y1, height);
+                    mapped = true;
+                }
+                // Continue collecting exact occupied rows even if the mask
+                // is too fragmented for the geometry solver.
+                if (m->overflow) break;
                 m->top = MPMIN(m->top, y0);
                 m->bottom = MPMAX(m->bottom, y1);
                 struct mm_rect *r = last[x0] < 0 ? NULL : &m->rects[last[x0]];
@@ -224,7 +248,7 @@ static void sample_mask(struct mm_osd_layout *state, int k, struct sub_bitmaps *
                 }
                 if (m->count == MM_MAX_RECTS) {
                     m->overflow = true;
-                    return;
+                    break;
                 }
                 last[x0] = m->count;
                 MP_TARRAY_APPEND(state, m->rects, m->count, ((struct mm_rect){x0, y0, x1, y1}));
@@ -307,6 +331,16 @@ bool osd_subtitle_collision(struct osd_state *osd)
     return status;
 }
 
+int osd_subtitle_rows(struct osd_state *osd)
+{
+    if (!osd) return 0;
+    mp_mutex_lock(&osd->lock);
+    int rows = osd->subtitle_layout && mm_layout_pair_locked(osd)
+        ? (int)osd->subtitle_layout->rows : 0;
+    mp_mutex_unlock(&osd->lock);
+    return rows;
+}
+
 static bool cue_changed(const struct mm_cue *a, const struct mm_cue *b)
 {
     return a->count != b->count || a->id != b->id || a->flags != b->flags ||
@@ -332,6 +366,7 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
     int width = list->w, height = list->h;
     if (width <= 0 || height <= 0 || width > MM_MAX_DIM || height > MM_MAX_DIM) {
         state->collision = true;
+        state->rows = 0;
         state->layout.valid = false;
         return;
     }
@@ -345,8 +380,11 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
     int64_t time = pts != MP_NOPTS_VALUE && isfinite(pts)
         ? llrint(MPCLAMP(pts * 1000.0, INT32_MIN, INT32_MAX)) : layout->screen.pts_ms;
     struct mm_screen view = {width, height, 0, 0, width, height, time, opts->sub_layout, 0};
-    bool resized = !layout->valid || width != layout->screen.width || height != layout->screen.height;
-    bool dirty = capture || resized || view.mode != layout->screen.mode ||
+    // An unplaceable mask is still a valid sample at this resolution.
+    bool resized = width != state->width || height != state->height;
+    state->width = width;
+    state->height = height;
+    bool dirty = capture || resized || !layout->valid || view.mode != layout->screen.mode ||
                  time < layout->screen.pts_ms || time - layout->screen.pts_ms > MM_AHEAD_MS;
     struct mm_cue cues[2] = {0};
     bool overflow = false;
@@ -413,11 +451,24 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
             if (layout->visible & (1 << k)) layout->last_shown[k] = time;
     }
 
+    if (dirty) state->rows = 0;
     for (int k = 0; k < 2; k++) {
         struct sub_bitmaps *img = images[k];
         struct mm_position old = state->displayed[k];
         struct mm_position delta = (layout->visible & (1 << k)) ?
                                    layout->delta[k] : (struct mm_position){0};
+        if (dirty && img) {
+            // Never reserve a lane for a hidden history witness. Cache this
+            // union with the frame, so polling doesn't rescan the atlas.
+            const struct mask *m = &state->masks[k];
+            if (!delta.y) {
+                state->rows |= m->rows;
+            } else {
+                for (int i = 0; i < m->count; i++)
+                    state->rows |= occupied_rows(m->rects[i].y0 + delta.y,
+                                                 m->rects[i].y1 + delta.y, height);
+            }
+        }
         if (capture || old.x != delta.x || old.y != delta.y) {
             // Software compositors cache the entire list, GPU textures cache
             // individual items. Invalidate both even on a paused redraw.

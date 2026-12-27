@@ -43,10 +43,10 @@ index 1f8e7cb..bd92dab 100644
      double osd_ass_prune_delay;
      int osd_glyph_limit;
 diff --git a/player/command.c b/player/command.c
-index 981fe47..5b1746c 100644
+index 981fe47..a69d355 100644
 --- a/player/command.c
 +++ b/player/command.c
-@@ -3148,6 +3148,13 @@ static int mp_property_gpu_context(void *ctx, struct m_property *p, int action,
+@@ -3148,6 +3148,20 @@ static int mp_property_gpu_context(void *ctx, struct m_property *p, int action,
                                  mpctx->video_out->context_name : NULL);
  }
  
@@ -57,14 +57,22 @@ index 981fe47..5b1746c 100644
 +    return m_property_bool_ro(action, arg, osd_subtitle_collision(mpctx->osd));
 +}
 +
++static int mp_property_sub_layout_rows(void *ctx, struct m_property *prop,
++                                       int action, void *arg)
++{
++    struct MPContext *mpctx = ctx;
++    return m_property_int_ro(action, arg, osd_subtitle_rows(mpctx->osd));
++}
++
  static int mp_property_osd_dim(void *ctx, struct m_property *prop,
                                 int action, void *arg)
  {
-@@ -4813,6 +4820,7 @@ static const struct m_property mp_properties_base[] = {
+@@ -4813,6 +4827,8 @@ static const struct m_property mp_properties_base[] = {
      {"estimated-frame-count", mp_property_frame_count},
      {"estimated-frame-number", mp_property_frame_number},
  
 +    {"sub-layout-collision", mp_property_sub_layout_collision},
++    {"sub-layout-rows", mp_property_sub_layout_rows},
      {"osd-dimensions", mp_property_osd_dim},
      M_PROPERTY_ALIAS("osd-width", "osd-dimensions/w"),
      M_PROPERTY_ALIAS("osd-height", "osd-dimensions/h"),
@@ -280,7 +288,7 @@ index 0a073bd..4ca06ea 100644
      bool slow = elapsed > 5;
      mp_msg(osd->log, slow ? MSGL_DEBUG : MSGL_TRACE, "Spent %.3f ms in %s%s\n",
 diff --git a/sub/osd.h b/sub/osd.h
-index b62836e..5fe3121 100644
+index b62836e..83fc531 100644
 --- a/sub/osd.h
 +++ b/sub/osd.h
 @@ -93,10 +93,15 @@ struct sub_bitmaps {
@@ -299,17 +307,18 @@ index b62836e..5fe3121 100644
      // Combined change_id - of any of the existing items change (even if they
      // e.g. go away and are removed from items[]), this is incremented.
      int64_t change_id;
-@@ -199,6 +204,9 @@ struct dec_sub;
+@@ -199,6 +204,10 @@ struct dec_sub;
  
  struct osd_state *osd_create(struct mpv_global *global);
  void osd_changed(struct osd_state *osd);
 +void osd_reset_subtitle_layout(struct osd_state *osd);
 +bool osd_subtitle_bar(struct osd_state *osd);
 +bool osd_subtitle_collision(struct osd_state *osd);
++int osd_subtitle_rows(struct osd_state *osd);
  void osd_free(struct osd_state *osd);
  
  bool osd_query_and_reset_want_redraw(struct osd_state *osd);
-@@ -225,6 +233,7 @@ enum mp_osd_draw_flags {
+@@ -225,6 +234,7 @@ enum mp_osd_draw_flags {
      OSD_DRAW_SUB_FILTER = (1 << 0),
      OSD_DRAW_SUB_ONLY   = (1 << 1),
      OSD_DRAW_OSD_ONLY   = (1 << 2),

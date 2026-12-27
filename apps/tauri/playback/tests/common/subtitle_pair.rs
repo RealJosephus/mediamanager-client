@@ -47,6 +47,12 @@ impl Player {
         Some(text)
     }
 
+    fn rows(&self) -> u32 {
+        let rows = self.get("sub-layout-rows").unwrap().parse::<u32>().unwrap();
+        assert!(rows < (1 << 30));
+        rows
+    }
+
     fn attach(&self, path: &Path) -> String {
         let before = self.get("track-list/count").unwrap();
         self.run(&["sub-add", path.to_str().unwrap(), "auto"]);
@@ -190,17 +196,30 @@ fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dy
         y.is_some_and(|y| y > 110) && count > 20
     });
     let alone = shape();
+    let alone_rows = player.rows();
+    assert_ne!(alone_rows, 0);
     player.run(&["seek", "2", "absolute+exact"]);
     until("the two plain lines were not stacked", || {
         let (y, count) = shape();
         y.is_some() && y < alone.0 && count > alone.1 * 3 / 2
     });
     let stacked = shape();
+    let stacked_rows = player.rows();
+    assert_eq!(stacked_rows & alone_rows, alone_rows);
+    assert_ne!(stacked_rows, alone_rows);
     for (time, y) in [("2.25", stacked.0), ("2.5", alone.0), ("2.25", stacked.0)] {
         player.run(&["seek", time, "absolute+exact"]);
         until(&format!("incorrect caption reservation at {time}"), || {
             let (top, count) = shape();
-            top == y && count.abs_diff(alone.1) <= 5
+            let rows = player.rows();
+            let exact = if y == stacked.0 {
+                // Only the upper line survived. Its expired reservation must
+                // not keep the lower comment lanes occupied.
+                rows != stacked_rows && rows | alone_rows == stacked_rows
+            } else {
+                rows == alone_rows
+            };
+            top == y && count.abs_diff(alone.1) <= 5 && exact
         });
     }
     // At 2.25 the same line had actually overlapped the ended caption.
@@ -333,6 +352,13 @@ fn collisions(surface: &Surface, player: &Player, dir: &Path) {
             moved = inverse_translation(&a, &b, &frame(surface));
             collision("no") && moved.is_some_and(|[first, second]| first == 0 && second < 0)
         });
+        let image = frame(surface);
+        let rows = player.rows();
+        for color in [ink as fn(&[u8; 3]) -> bool, white] {
+            let y = top(&image, color).unwrap() + 4;
+            assert_ne!(rows & (1 << (y / 6)), 0, "missing {name} row at {y}");
+        }
+        assert_eq!(rows & ((1 << 29) | 1), 0);
         println!("{name} original overlap={overlap}, restored BGR translations={moved:?}");
         player.run(&["set", "sub-layout-secondary-lock", "yes"]);
         until(&format!("{name} ignored a locked secondary"), || {
@@ -366,6 +392,7 @@ fn collisions(surface: &Surface, player: &Player, dir: &Path) {
             until("PGS display clear left stale pixels", || {
                 !frame(surface).iter().any(|p| ink(p) || white(p))
                     && surface.matches(10, 165, [0, 255, 0])
+                    && player.rows() == 0
             });
             for at in ["10", "2"] {
                 player.run(&["seek", at, "absolute+exact"]);
@@ -382,6 +409,7 @@ fn collisions(surface: &Surface, player: &Player, dir: &Path) {
         || {
             let image = frame(surface);
             collision("no")
+                && player.rows() == (1 << 30) - 1
                 && white(&image[320 + 160])
                 && white(&image[178 * 320 + 160])
                 && ink(&image[90 * 320 + 160])
@@ -396,7 +424,7 @@ fn collisions(surface: &Surface, player: &Player, dir: &Path) {
     player.run(&["set", "secondary-sid", "no"]);
     until(
         "detaching the second decoder retained its collision",
-        || collision("no") && ink(&frame(surface)[90 * 320 + 160]),
+        || collision("no") && player.rows() == 0 && ink(&frame(surface)[90 * 320 + 160]),
     );
     assert_eq!(player.get("pause").as_deref(), Some("yes"));
 }
