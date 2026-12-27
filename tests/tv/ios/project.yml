@@ -22,8 +22,12 @@ targets:
       - RuleFileTests.swift
       - MediaDownloadTests.swift
       - ../../../apps/tv/modules/media-player/apple/MediaDownload.swift
+      - ../../../apps/tv/modules/media-player/apple/TVHTTPRoute.swift
+      - ../../../apps/tv/modules/media-player/apple/TVSocket.swift
       - ../../../apps/tv/modules/book-reader/apple/BookError.swift
       - ../../../apps/tv/modules/book-reader/apple/PDFRanges.swift
+      - path: ../../../.test-output/tvos/tv-proxy-port.txt
+        buildPhase: resources
       - path: ../../../.test-output/tvos/tv-cache-port.txt
         buildPhase: resources
     dependencies:

@@ -1,4 +1,8 @@
+import { createHash } from 'node:crypto';
+import { createServer as createProxy } from 'node:http';
 import { createServer } from 'node:https';
+import { connect } from 'node:net';
+import { dirname, join } from 'node:path';
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const [, , directory, portFile, picture, document] = process.argv;
@@ -9,7 +13,7 @@ const server = createServer({
   key: readFileSync(directory + '/server.key'),
 }, (request, response) => {
   const path = new URL(request.url, 'https://localhost').pathname;
-  if (request.headers.cookie || request.headers.authorization || request.method !== 'GET') {
+  if (request.headers.cookie || request.headers.authorization || request.headers['proxy-authorization'] || request.method !== 'GET') {
     response.writeHead(401).end();
     return;
   }
@@ -38,6 +42,9 @@ const server = createServer({
       return;
     case '/Login.png':
       response.writeHead(200, { 'Content-Type': 'text/html' }).end('<html><body>Please sign in</body></html>');
+      return;
+    case '/delivery':
+      response.writeHead(302, { Location: '/complete' }).end('review');
       return;
     case '/redirect':
       response.writeHead(302, { Location: '/chunked', 'Set-Cookie': 'session=unexpected' }).end();
@@ -75,4 +82,38 @@ const server = createServer({
       response.writeHead(403).end('denied');
   }
 });
-server.listen(0, '127.0.0.1', () => writeFileSync(portFile, String(server.address().port)));
+server.on('upgrade', (request, socket) => {
+  socket.on('error', () => {});
+  if (request.url !== '/events' || request.headers['proxy-authorization'] || !request.headers['sec-websocket-key']) {
+    return socket.destroy();
+  }
+  const key = request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+  const accept = createHash('sha1').update(key).digest('base64');
+  socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n');
+  socket.write(Buffer.from([0x81, 2, 0x6f, 0x6b]));
+  socket.on('data', () => socket.end());
+});
+
+// No DNS records exist for the fixture host. A successful response proves
+// URLSession actually used this authenticated tunnel and retained host TLS.
+const proxy = createProxy((_, response) => response.writeHead(400).end());
+const authorization = 'Basic ' + Buffer.from('fixture:token').toString('base64');
+proxy.on('connect', (request, client, head) => {
+  client.on('error', () => {});
+  if (request.headers['proxy-authorization'] !== authorization) {
+    return client.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="MediaManager"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+  }
+  if (!['tv-proxy.invalid:443', 'tv-mismatch.invalid:443'].includes(request.url)) return client.destroy();
+  const upstream = connect(server.address().port, '127.0.0.1', () => {
+    client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    if (head.length) upstream.write(head);
+    upstream.pipe(client);
+    client.pipe(upstream);
+  });
+  upstream.on('error', () => client.destroy());
+  client.on('close', () => upstream.destroy());
+});
+server.listen(0, '127.0.0.1', () => proxy.listen(0, '127.0.0.1', () => {
+  writeFileSync(join(dirname(portFile), 'tv-proxy-port.txt'), String(proxy.address().port));
+  writeFileSync(portFile, String(server.address().port));
+}));

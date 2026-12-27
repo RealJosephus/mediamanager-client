@@ -7,7 +7,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 class TVMediaCacheModule : Module() {
-    private val client = mediaClient()
+    private val client = mediaClient(TVNetwork.routes.client(okhttp3.OkHttpClient.Builder()).newBuilder())
     private val active = ConcurrentHashMap<String, MediaDownload>()
 
     override fun definition() = ModuleDefinition {

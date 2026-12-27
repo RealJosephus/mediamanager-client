@@ -14,4 +14,7 @@ Pod::Spec.new do |s|
   s.libraries = 'z', 'bz2', 'iconv', 'xml2'
   s.frameworks = 'CoreText', 'CoreGraphics', 'ImageIO', 'UIKit'
   s.dependency 'ExpoModulesCore'
+  s.dependency 'TVPlayback'
+  bridge = File.expand_path('../../../../tauri/mobile/ios/Bridge', __dir__)
+  s.pod_target_xcconfig = { 'SWIFT_INCLUDE_PATHS' => %Q[$(inherited) "#{bridge}"] }
 end

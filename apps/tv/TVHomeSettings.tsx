@@ -13,8 +13,9 @@ import { Action, ConfirmationDialog, LibraryHeading, Reorder, RetryNotice, TVCon
 import { TVChoices } from './PluginFields';
 import { HomeCandidates } from './HomeCandidates';
 import { TVLocaleSettings } from './TVLocaleSettings';
+import { TVProxySettings } from './TVProxySettings';
 
-type Panel = HomeSettingsPanel | 'language';
+type Panel = HomeSettingsPanel | 'language' | 'proxy';
 type Editor = ReturnType<typeof useHomeEditor>;
 type Confirmation = { text: string; label: string; confirm(): void };
 
@@ -37,7 +38,7 @@ export function TVHomeSettings({ hub, home, localePrefs, close }: {
   const account = home.accounts.find(row => row.slot.slotId === selected) ?? home.template!;
   const [panel, setPanel] = useState<Panel>('sections');
   const [confirmation, ask] = useState<Confirmation>();
-  const controller = useHomeEditor(hub, home, account, panel);
+  const controller = useHomeEditor(hub, home, account, panel === 'proxy' ? 'language' : panel);
   const { editor, error, saving, saved } = controller;
   function change(action: () => void) {
     controller.leave(action, confirm => ask({ text: t('catalog:discard'), label: t('catalog:discardChanges'), confirm }));
@@ -51,14 +52,15 @@ export function TVHomeSettings({ hub, home, localePrefs, close }: {
     {home.accounts.length > 1 && <TVChoices label={t('home:server')} selected={[account.slot.slotId]} disabled={saving}
       choices={accountChoices(home.accounts.map(row => row.slot))} choose={id => change(() => select(id))} />}
     <View className="flex-row flex-wrap gap-3">
-      {(['sections', 'libraries', 'display', 'language'] as const).map(key => <Action key={key} checked={panel === key} disabled={saving}
-        label={t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : key === 'display' ? 'home:display' : 'home:languageAndRegion')}
+      {(['sections', 'libraries', 'display', 'language', 'proxy'] as const).map(key => <Action key={key} checked={panel === key} disabled={saving}
+        label={t(key === 'sections' ? 'catalog:sections' : key === 'libraries' ? 'home:libraries' : key === 'display' ? 'home:display'
+          : key === 'proxy' ? 'home:outboundProxy' : 'home:languageAndRegion')}
         press={() => { if (panel !== key) change(() => setPanel(key)); }} />)}
     </View>
     {error && <RetryNotice preferred loading={saving} retryLabel={t('catalog:refresh')}
       error={t(error)} retry={() => change(controller.refresh)} />}
     {saved && !controller.showSave && <SavedStatus />}
-    {panel === 'language' ? (
+    {panel === 'proxy' ? <ScrollView className="flex-1" contentContainerStyle={{ padding: 8 }}><TVProxySettings /></ScrollView> : panel === 'language' ? (
       <ScrollView className="flex-1" contentContainerStyle={{ gap: 16, padding: 8 }}>
         <TVLocaleSettings localePrefs={localePrefs} preferredAccount={account} homeClient={hub} home={home} />
       </ScrollView>

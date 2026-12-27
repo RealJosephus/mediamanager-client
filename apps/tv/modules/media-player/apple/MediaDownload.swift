@@ -4,12 +4,14 @@ import Foundation
 // complete, anonymous HTTPS representation can enter the app's staging area.
 final class MediaDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let pending: URL
+    private let route: TVHTTPRoute
     private let progress: (Int64, Int64) -> Void
     private let complete: (Int64?) -> Void
     private var lastProgress: TimeInterval?
     private var size: Int64?
 
-    init(pending: URL, progress: @escaping (Int64, Int64) -> Void, complete: @escaping (Int64?) -> Void) {
+    init(pending: URL, route: TVHTTPRoute = .current, progress: @escaping (Int64, Int64) -> Void, complete: @escaping (Int64?) -> Void) {
+        self.route = route
         self.pending = pending
         self.progress = progress
         self.complete = complete
@@ -30,6 +32,7 @@ final class MediaDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
         config.urlCredentialStorage = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
+        route.configure(config, for: url)
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         return session.downloadTask(with: request)
     }
@@ -38,6 +41,11 @@ final class MediaDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(allowed(request.url) ? request : nil)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        route.authenticate(challenge, completionHandler)
     }
 
     private func accepted(_ task: URLSessionTask) -> Bool {

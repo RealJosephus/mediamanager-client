@@ -19,7 +19,7 @@ cat > server.cnf <<'EOF'
 basicConstraints = critical,CA:false
 keyUsage = critical,digitalSignature,keyEncipherment
 extendedKeyUsage = serverAuth
-subjectAltName = IP:127.0.0.1,DNS:localhost
+subjectAltName = IP:127.0.0.1,DNS:localhost,DNS:tv-proxy.invalid
 EOF
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -sha256 -config ca.cnf -keyout ca.key -out ca.crt
 openssl req -new -newkey rsa:2048 -nodes -sha256 -subj '/CN=localhost' -keyout server.key -out server.csr

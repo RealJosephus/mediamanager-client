@@ -2,7 +2,96 @@ import CoreGraphics
 import Foundation
 import XCTest
 
+private final class ManualRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 final class MediaDownloadTests: XCTestCase {
+    func testAuthenticatedProxyForFetchDownloadsReaderAndRealtime() throws {
+        func port(_ name: String) throws -> String {
+            let resource = try XCTUnwrap(Bundle(for: MediaDownloadTests.self).url(forResource: name, withExtension: "txt"))
+            return try String(contentsOf: resource, encoding: .utf8)
+        }
+        let bridge = try port("tv-proxy-port")
+        let host = try port("tv-cache-port")
+        XCTAssertThrowsError(try TVHTTPRoute.bridge("http://fixture:token@example.invalid:8080", realm: "MediaManager"))
+        XCTAssertThrowsError(try TVHTTPRoute.bridge("http://127.0.0.1:8080", realm: "MediaManager"))
+        let route = try TVHTTPRoute.bridge("http://fixture:token@127.0.0.1:\(bridge)", realm: "MediaManager")
+        let original = TVHTTPRoute.current
+        let config = TVNetworkProtocol.configuration()
+        config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel(); TVHTTPRoute.replace(original) }
+        TVHTTPRoute.replace(route)
+
+        let expected = Data(repeating: 97, count: 512 * 1024)
+        let complete = try XCTUnwrap(URL(string: "https://tv-proxy.invalid/complete"))
+        let pending = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: pending) }
+        let downloaded = expectation(description: "anonymous media through CONNECT")
+        let transfer = MediaDownload(pending: pending, progress: { _, _ in }, complete: { count in
+            XCTAssertEqual(count, Int64(expected.count))
+            XCTAssertEqual(try? Data(contentsOf: pending), expected)
+            downloaded.fulfill()
+        })
+        try XCTUnwrap(transfer.task(for: complete)).resume()
+        wait(for: [downloaded], timeout: 15)
+
+        let source = try PDFRanges(XCTUnwrap(URL(string: "https://tv-proxy.invalid/stable.pdf")))
+        defer { source.cancel() }
+        XCTAssertEqual(try source.document().numberOfPages, 2)
+
+        let hello = expectation(description: "shared library socket through CONNECT")
+        let socket = TVSocket(try XCTUnwrap(URL(string: "wss://tv-proxy.invalid/events"))) { _, type, message, _ in
+            if type == "message" {
+                XCTAssertEqual(message, "ok")
+                hello.fulfill()
+            }
+        }
+        socket.start()
+        wait(for: [hello], timeout: 15)
+        socket.close()
+
+        func fetch(_ url: URL, accepted: Bool) {
+            let done = expectation(description: url.host ?? "")
+            var request = URLRequest(url: url)
+            request.setValue("Basic untrusted", forHTTPHeaderField: "Proxy-Authorization")
+            session.dataTask(with: request) { data, response, error in
+                if accepted {
+                    XCTAssertNil(error)
+                    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+                    XCTAssertEqual(data, expected)
+                } else {
+                    XCTAssertNotNil(error)
+                    XCTAssertNil(response)
+                }
+                done.fulfill()
+            }.resume()
+            wait(for: [done], timeout: 15)
+        }
+        let delivery = try XCTUnwrap(URL(string: "https://tv-proxy.invalid/delivery"))
+        let manual = URLSession(configuration: config, delegate: ManualRedirects(), delegateQueue: nil)
+        defer { manual.invalidateAndCancel() }
+        let reviewed = expectation(description: "source plugin receives the original redirect for authorization")
+        manual.dataTask(with: delivery) { data, response, error in
+            XCTAssertNil(error)
+            let redirect = response as? HTTPURLResponse
+            XCTAssertEqual(redirect?.statusCode, 302)
+            XCTAssertEqual(redirect?.value(forHTTPHeaderField: "Location"), "/complete")
+            XCTAssertEqual(data, Data("review".utf8))
+            reviewed.fulfill()
+        }.resume()
+        wait(for: [reviewed], timeout: 15)
+        fetch(delivery, accepted: true)
+        fetch(complete, accepted: true)
+        fetch(try XCTUnwrap(URL(string: "https://tv-mismatch.invalid/complete")), accepted: false)
+        TVHTTPRoute.replace(.direct)
+        fetch(try XCTUnwrap(URL(string: "https://127.0.0.1:\(host)/complete")), accepted: true)
+    }
+
     func testCoreGraphicsRequiresStableRangesEvenWithUnchangedLengthAndTimestamp() throws {
         let resource = try XCTUnwrap(Bundle(for: MediaDownloadTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
         let port = try String(contentsOf: resource, encoding: .utf8)

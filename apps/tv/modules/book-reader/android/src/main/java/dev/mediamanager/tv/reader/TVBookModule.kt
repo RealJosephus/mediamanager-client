@@ -16,7 +16,8 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
+import com.facebook.react.modules.network.OkHttpClientProvider
+import okhttp3.CookieJar
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -28,7 +29,8 @@ private fun denied() = WebResourceResponse("text/plain", "utf-8", 403, "Unavaila
 class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
     override val shouldUseAndroidLayout = true
     private val browser = WebView(context)
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).build()
+    private val client = OkHttpClientProvider.createClient().newBuilder().cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false).followSslRedirects(false).build()
     private val onReaderEvent by EventDispatcher()
     @Volatile private var file: HttpUrl? = null
     @Volatile private var format = ""

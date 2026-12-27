@@ -12,8 +12,9 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.resources = 'VideoMasks'
   s.swift_version = '5.9'
-  s.source_files = '*.swift', 'TVDanmakuVM.{h,mm}'
-  s.public_header_files = 'TVDanmakuVM.h'
+  s.source_files = '*.swift', 'TVDanmakuVM.{h,mm}', 'TVHTTP.{h,mm}'
+  s.public_header_files = 'TVDanmakuVM.h', 'TVHTTP.h'
+  s.dependency 'React-RCTNetwork'
   s.dependency 'ExpoModulesCore'
   s.dependency 'React-jsi'
   s.dependency 'hermes-engine'

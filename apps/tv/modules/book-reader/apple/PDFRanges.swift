@@ -1,10 +1,14 @@
 import CoreGraphics
 import Foundation
+#if canImport(TVPlayback)
+import TVPlayback
+#endif
 
 // Core Graphics calls its provider synchronously. All document operations run on
 // the reader queue; URLSession delivers responses on a separate serial queue.
 final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let url: URL
+    private let route: TVHTTPRoute
     private let io = NSLock()
     private let lifetime = NSLock()
     private var closed = false
@@ -21,20 +25,27 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let completed = DispatchSemaphore(value: 0)
     private var session: URLSession!
 
-    init(_ url: URL) throws {
+    init(_ url: URL, route: TVHTTPRoute = .current) throws {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
               url.user == nil, url.password == nil else { throw BookError.invalid }
         self.url = url
+        self.route = route
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
         config.urlCache = nil
+        route.configure(config, for: url)
         config.timeoutIntervalForRequest = 20
         config.timeoutIntervalForResource = 60
         let callbacks = OperationQueue()
         callbacks.maxConcurrentOperationCount = 1
         session = URLSession(configuration: config, delegate: self, delegateQueue: callbacks)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        route.authenticate(challenge, completionHandler)
     }
 
     func cancel() {

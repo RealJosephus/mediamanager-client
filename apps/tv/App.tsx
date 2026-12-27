@@ -10,6 +10,8 @@ import {
   AppState, BackHandler, Image, Platform, Pressable, ScrollView, StyleSheet, TextInput, TVEventControl, TVFocusGuideView, useWindowDimensions, View, type ViewProps,
 } from "react-native";
 import { TVPhotoLightbox } from "./TVPhotoLightbox";
+import { initializeTVNetwork } from './tv-network';
+import { TVProxySettings } from './TVProxySettings';
 import { Action, LibraryHeading } from "./Action";
 import { VideoPlayer, supportsVideo } from "./VideoPlayer";
 import { ServerLibrary } from "./ServerLibrary";
@@ -65,7 +67,12 @@ function MediaGrid({ items, kind, returnTo, open, manage }: {
 
 export function App() {
   const direction = useInterfaceDirection();
-  return <View style={{ flex: 1, direction }}><Television /></View>;
+  const [network, ready] = useState<'loading' | 'ready' | 'failed'>('loading');
+  useEffect(() => { void initializeTVNetwork().then(() => ready('ready'), () => ready('failed')); }, []);
+  return <View style={{ flex: 1, direction }}>
+    {network === 'ready' ? <Television /> : network === 'failed' &&
+      <ScrollView contentContainerStyle={{ padding: 48 }}><TVProxySettings recover={() => ready('ready')} /></ScrollView>}
+  </View>;
 }
 
 function Television() {

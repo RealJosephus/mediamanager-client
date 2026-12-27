@@ -59,6 +59,7 @@ import { FormScroll } from './FormScroll';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
 import { TVLocaleSettings } from './TVLocaleSettings';
+import { TVProxySettings } from './TVProxySettings';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type TextInputHandle = ComponentRef<typeof TextInput>;
@@ -176,7 +177,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const movieOrder = usePreference(hub, 'discovery_order', 'popular');
   const seriesOrder = usePreference(hub, 'discovery_series_order', 'popular');
   const period = usePreference(hub, 'trending_window', 'day');
-  const [settingsTab, setSettingsTab] = useState<'sources' | 'display' | 'language' | 'quality'>('sources');
+  const [settingsTab, setSettingsTab] = useState<'sources' | 'display' | 'language' | 'quality' | 'proxy'>('sources');
   const [installedSources, setPlugins] = useState<RegisteredSourcePluginInfo[]>([]);
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
     [installedSources, locales.resolvedLanguage]);
@@ -1420,6 +1421,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           ['display', 'home:display'],
           ['language', 'home:languageAndRegion'],
           ['quality', 'library:qualityDefaults'],
+          ['proxy', 'home:outboundProxy'],
         ] as const).map(([tabKey, labelKey]) => (
           <Action key={tabKey} label={t(labelKey)} checked={settingsTab === tabKey} press={() => setSettingsTab(tabKey)} />
         ))}
@@ -1493,7 +1495,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         <InstalledPlaybackPlugins />
       </> : settingsTab === 'display' ? <View className="gap-3 rounded-xl bg-stage p-4 border border-[#262628]">
         <TVDeviceDisplaySwitches home={home} />
-      </View> : settingsTab === 'language' ? (
+      </View> : settingsTab === 'proxy' ? <TVProxySettings /> : settingsTab === 'language' ? (
         <TVLocaleSettings
           localePrefs={localePrefs}
           preferredAccount={home.accounts.find(row => row.slot.slotId === (overview?.preferredSlotId ?? sourceSlot?.slotId)) ?? home.accounts[0]}
