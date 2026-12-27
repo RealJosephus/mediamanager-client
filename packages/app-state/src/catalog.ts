@@ -47,10 +47,11 @@ const nameSorts = ['title', 'random'] as const;
 
 export function catalogControls(tab?: SourceLibraryTab) {
   const named = !!tab && ['persons', 'authors', 'artists', 'album-artists', 'genres', 'studios', 'tags'].includes(tab);
-  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed'].includes(tab);
-  const canFilter = film || !!tab && ['series', 'books', 'songs', 'albums', 'audiobooks'].includes(tab);
+  const film = !!tab && ['movies', 'episodes', 'videos', 'music-videos', 'mixed', 'trailers'].includes(tab);
+  const playbackFilter = film || !!tab && ['series', 'books', 'songs', 'albums', 'audiobooks', 'collections', 'playlists'].includes(tab);
+  const canFilter = playbackFilter || tab === 'photos' || tab === 'photo-albums';
   const sorts = tab === 'suggestions' || tab === 'upcoming' ? undefined : named ? nameSorts : mediaSorts;
-  return { film, canFilter, sorts, named };
+  return { film, playbackFilter, canFilter, sorts, named };
 }
 
 export function catalogCount(count: number, t: typeof message, total?: number) {
@@ -125,7 +126,8 @@ export function useCatalogLayout(tab?: SourceLibraryTab, fallback?: SourceCardSh
 }
 
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
-export function catalogFilters(filters: Filters, t: typeof message, prefix?: string) {
+export function catalogFilters(filters: Filters, t: typeof message, prefix?: string,
+  menus: ReturnType<typeof useLibraryFilters>['menus'] = []) {
   const active: { key: keyof Filters | 'letter'; label: string }[] = [];
   if (prefix) active.push({ key: 'letter', label: prefix });
   if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
@@ -133,7 +135,10 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
   for (const key of facetNames) {
     const values = filters[key];
-    if (values?.length) active.push({ key, label: t(facetTitles[key]) + ' ' + values.join(', ') });
+    if (!values?.length) continue;
+    const choices = menus.find(menu => menu.name === key)?.choices;
+    const labels = values.map(value => choices?.find(item => item.value === value)?.label ?? value);
+    active.push({ key, label: t(facetTitles[key]) + ' ' + labels.join(', ') });
   }
   if (filters.ultraHd) active.push({ key: 'ultraHd', label: t('catalog:ultra') });
   if (filters.hdr) active.push({ key: 'hdr', label: t('catalog:hdr') });
@@ -273,7 +278,7 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
   // A prefix narrows the results. A jump only positions the current ordered list.
   const letter = sort === 'title' ? index?.value : undefined;
   const prefix = index?.mode === 'filter' ? letter : undefined;
-  const applied = catalogFilters(filters, t, prefix);
+  const appliedFilters = (menus: ReturnType<typeof useLibraryFilters>['menus']) => catalogFilters(filters, t, prefix, menus);
   function jump(value: string, pages: Pick<ReturnType<typeof useCatalogPages>, 'alphabet' | 'single' | 'reload'>) {
     const { single: page, alphabet: mode } = pages;
     if (value === letter && page?.failed && !page.entries.length) {
@@ -306,7 +311,7 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
   }
   const releaseLabel = tab === 'episodes' || tab === 'series' ? 'airDate' : tab === 'movies' ? 'movieDate' : 'release';
   return { tabs, tab, selectTab, sort, descending, order, releaseLabel, ...controls,
-    letter, jump, filters, filter, applied, removeFilter, reset } as const;
+    letter, jump, filters, filter, appliedFilters, removeFilter, reset } as const;
 }
 
 interface Cursor extends SourceCardPage {
@@ -386,7 +391,10 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     options = { ...options, excludeGroups: defaultSearchExclusions };
   }
   const targets = libraryTargets(route, home, options);
-  const facets = useLibraryFilters(client, home, targets, route, foreground && showFilters);
+  // Language values are source codes. Refresh their display names with the
+  // current account and library even when the filter sheet is closed.
+  const needsLabels = !!(options.filters?.audioLanguages?.length || options.filters?.subtitleLanguages?.length);
+  const facets = useLibraryFilters(client, home, targets, route, foreground && (showFilters || needsLabels));
   const [revision, retry] = useState(0);
   const key = JSON.stringify([route, options, home.key]);
   const refreshToken = JSON.stringify([revision, home.revision]);

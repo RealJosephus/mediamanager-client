@@ -28,8 +28,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), first = views[0]?.view;
-  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film,
-    letter, jump, filters, filter, applied, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
+  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film, playbackFilter,
+    letter, jump, filters, filter, appliedFilters, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
   const [query, type] = useState(restore?.term ?? ''), [term, commit] = useState(query), [group, choose] = useState(restore?.group);
   const [draft, edit] = useState<Filters>();
   const { shape: libraryShape, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
@@ -63,6 +63,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     text: identifiers ? undefined : term, identifiers, limit: catalogPageSize, letter,
     sourceIds: search ? scope.selected : undefined }, true, visitFolder, !!draft);
   const { facets } = pages;
+  const applied = appliedFilters(facets.menus);
   const indexVisible = !actions.merged && !!pages.alphabet;
   const results = search && searchLayout(pages.entries, currentGroup);
   const shape = results && !results.mixed.length ? results.shape : libraryShape;
@@ -207,11 +208,11 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           style={{ backgroundColor: '#141416', width: '52%', maxHeight: '85%', padding: 28, gap: 16, borderRadius: 24 }}>
           <Text accessibilityRole="header" className="text-ink text-2xl">{t('catalog:filter')}</Text>
           <ScrollView contentContainerStyle={actionListContent} style={{ flexShrink: 1 }}>
-            <TVChoices label={t('catalog:state')} disabled={false} selected={[draft.resumable ? 'progress' :
+            {playbackFilter && <TVChoices label={t('catalog:state')} disabled={false} selected={[draft.resumable ? 'progress' :
               draft.played === undefined ? 'all' : draft.played ? 'played' : 'unplayed']}
               choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
               choose={value => edit({ ...draft, played: ['played', 'unplayed'].includes(value) ? value === 'played' : undefined,
-                resumable: value === 'progress' || undefined })} />
+                resumable: value === 'progress' || undefined })} />}
             <Action label={t('catalog:favorites')} toggle checked={!!draft.favorite} press={() => edit({ ...draft, favorite: !draft.favorite || undefined })} />
             {facets.loading && !facets.failed.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
             {!!facets.failed.length && <RetryNotice error={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
@@ -221,7 +222,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               choose={next => edit({ ...draft, [name]: next.length ? next : undefined })} />)}
             {film && <>
               <Action label={t('catalog:ultra')} toggle checked={!!draft.ultraHd} press={() => edit({ ...draft, ultraHd: !draft.ultraHd || undefined })} />
-              {views.every(v => v.view.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
+              {pages.targets.every(v => v.view?.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
             </>}
             {tab === 'movies' && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}

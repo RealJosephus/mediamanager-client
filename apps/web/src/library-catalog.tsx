@@ -218,8 +218,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const t = useMessages(), search = route.type === 'search';
   const views = routeViews(route, home), first = views[0]?.view;
   const [photo, viewPhoto] = useState<string>();
-  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film,
-    letter, jump, filters, filter, applied, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
+  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film, playbackFilter,
+    letter, jump, filters, filter, appliedFilters, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
   const [draft, type] = useState(''), [term, commit] = useState('');
   const [preferredExclusions, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const filterButton = useRef<HTMLButtonElement>(null);
@@ -293,6 +293,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
     excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined },
     foreground, visitFolder, popup === 'filters');
+  const applied = appliedFilters(pages.facets.menus);
   const slots = local && foreground && !link ? actions.offline?.slots ?? [] : [];
   const stored = useDownloadEntries(actions.source, slots);
   const needle = term.toLocaleLowerCase();
@@ -636,13 +637,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         choices={catalogSizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
         onChange={value => { rememberAnchor(); change({ size: value as -1 | 0 | 1 }); }} />
     </AnchoredPopover>}
-    {popup === 'filters' && <FilterPanel initial={filters} facets={pages.facets} film={film} hdr={views.every(item => item.view.canFilterHdr)}
+    {popup === 'filters' && canFilter && <FilterPanel initial={filters} facets={pages.facets} film={film} playbackFilter={playbackFilter}
+      hdr={pages.targets.every(item => item.view?.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
       close={() => open(undefined)} apply={next => { filter(next); open(undefined); }} />}
   </section>;
 }
 
-function FilterPanel({ initial, facets, film, group, hdr, close, apply }: { initial: Filters; film: boolean; group: boolean; hdr: boolean;
+function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, close, apply }: { initial: Filters; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
   facets: ReturnType<typeof useCatalogPages>['facets'];
   close(): void; apply(filters: Filters): void }) {
   const t = useMessages(), [values, change] = useState(initial);
@@ -654,10 +656,10 @@ function FilterPanel({ initial, facets, film, group, hdr, close, apply }: { init
       apply(values);
     }}>
       <div className="catalog-filter-fields">
-        <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
+        {playbackFilter && <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
           choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
           onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
-            resumable: value === 'progress' || undefined })} />
+            resumable: value === 'progress' || undefined })} />}
         <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
         {facets.loading && !facets.failed.length && <span role="status">{t('library:loading')}</span>}
         {!!facets.failed.length && <RetryNotice message={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}

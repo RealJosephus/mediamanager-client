@@ -8,7 +8,7 @@ import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-sta
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -41,6 +41,12 @@ test('merged filter menus resolve each selection into that library alone before 
   assert.deepEqual(scopeLibraryFilters(selection, second), { genres: ['Travel'], tags: ['17'], audioLanguages: ['fra'], played: false });
   assert.equal(scopeLibraryFilters({ ...selection, tags: ['Personal archive'] }, first), undefined);
   assert.equal(scopeLibraryFilters(selection, {}), undefined);
+  const active = { audioLanguages: ['fra', 'und'] };
+  const label = (key: string, ..._args: unknown[]) => key;
+  assert.deepEqual(catalogFilters(active, label, undefined, menus),
+    [{ key: 'audioLanguages', label: 'catalog:trackLanguages Français, und' }]);
+  assert.deepEqual(catalogFilters(active, label, undefined, mergeLibraryFilters([second])),
+    [{ key: 'audioLanguages', label: 'catalog:trackLanguages French, und' }]);
 });
 
 test('switching search scope temporarily falls back to usable media types without forgetting the prior filter', () => {
@@ -143,6 +149,12 @@ test('catalog controls and empty messages reflect the entries users can browse',
   }
   assert.ok(catalogControls('movies').sorts?.some(sort => sort === 'duration'));
   assert.equal(catalogControls('series').canFilter, true);
+  for (const tab of ['photos', 'photo-albums', 'collections', 'playlists', 'trailers'] as const) {
+    const controls = catalogControls(tab);
+    assert.ok(controls.canFilter);
+    assert.equal(controls.film, tab === 'trailers');
+    assert.equal(controls.playbackFilter, tab !== 'photos' && tab !== 'photo-albums');
+  }
   assert.equal(catalogControls('upcoming').sorts, undefined);
   assert.equal(catalogEmpty('upcoming').title, 'library:noNextUp');
   assert.equal(catalogEmpty('playlists').title, 'catalog:playlistNone');

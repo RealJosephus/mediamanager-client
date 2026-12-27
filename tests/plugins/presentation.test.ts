@@ -209,6 +209,44 @@ test('Emby retrieves every page of scoped choices even when tags omit counts', a
     filters: { tags: ['11', '211'], genres: ['72'], ratings: ['PG'] } });
 });
 
+test('filter scopes follow photo, album, collection, playlist and trailer pages across sources and offsets', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const pictures = { Id: a, Name: 'Pictures', CollectionType: 'photos' };
+    const { session, calls } = await fixture(connect, {
+      views: [pictures, defaults[0]!], version: connect === emby ? '4.9.5.0' : '12.4',
+      pager(path, query) {
+        const type = query.get('IncludeItemTypes');
+        assert.equal(query.get('ParentId'), type === 'Photo' || type === 'PhotoAlbum' ? a : b);
+        assert.equal(query.get('UserId'), user);
+        assert.equal(query.get('Recursive'), 'true');
+        if (path === 'Items/Filters2') return Response.json({ Genres: [], Years: [2018], Tags: ['Lake'], OfficialRatings: [] });
+        if (path === 'Years' || path === 'Tags' || path === 'Genres' || path === 'OfficialRatings') {
+          const Items = path === 'Years' ? [{ Name: '2018' }] : path === 'Tags' ? [{ Name: 'Lake', Id: '42' }] : [];
+          return Response.json({ Items, TotalRecordCount: Items.length });
+        }
+        assert.equal(path, 'Users/' + user + '/Items');
+        assert.equal(query.get('Years'), '2018');
+        assert.equal(query.get(connect === emby ? 'TagIds' : 'Tags'), connect === emby ? '42' : 'Lake');
+        assert.equal(query.get('IsFavorite'), 'true');
+        assert.equal(query.get('IsPlayed'), null);
+        return Response.json({ Items: [], TotalRecordCount: 0 });
+      },
+    });
+    const { revision } = await session.presentation!({ television: false });
+    for (const [viewId, tab, type] of [[a, 'photos', 'Photo'], [a, 'photo-albums', 'PhotoAlbum'],
+      [b, 'collections', 'BoxSet'], [b, 'playlists', 'Playlist'], [b, 'trailers', 'Trailer']] as const) {
+      if (tab === 'trailers' && connect !== emby) continue;
+      const start = calls.length;
+      const choices = await session.libraryFilters!(revision, { viewId, tab });
+      assert.equal(choices.tags?.[0]?.label, 'Lake');
+      const filters = { favorite: true, years: choices.years!.map(row => row.value), tags: choices.tags!.map(row => row.value) };
+      for (const offset of [0, 40]) await session.libraryPage!(revision, { viewId, tab, offset, limit: 40, filters });
+      assert.ok(calls.slice(start).every(row => row.query.get('IncludeItemTypes') === type));
+      assert.deepEqual(calls.slice(-2).map(row => row.query.get('StartIndex')), ['0', '40']);
+    }
+  }
+});
+
 test('playback language menus use the native codes and keep legacy selections scoped to their original field', async () => {
   for (const connect of [mediaManager, jellyfin, emby]) {
     const french = { DisplayName: 'French', ThreeLetterISOLanguageName: 'fra', TwoLetterISOLanguageName: 'fr',

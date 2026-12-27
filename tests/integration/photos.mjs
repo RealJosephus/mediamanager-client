@@ -88,6 +88,42 @@ export async function verifyPhotos(t, { catalog, origin, kind, query, eventually
   assert.deepEqual(found.entries.map(item => item.id), [stills.at(-1).id]);
   const cover = stills.find(item => item.title === frame);
   assert.ok(cover);
+  const source = kind === 'mediamanager' ? catalog.presentation : catalog;
+  const { revision, library } = await source.presentation({ television: false });
+  const view = library.views.find(view => view.name === 'Pictures');
+  assert.ok(view?.canListFilters);
+  const page = (tab, offset = 0, filters = {}) => source.libraryPage(revision, {
+    viewId: view.id, tab, offset, limit: 40, sort: 'title', filters,
+  });
+  // Emby can restrict a home video view to its own list of Subviews.
+  // Exercise each advertised tab independently of the standalone gallery.
+  for (const tab of ['photos', 'photo-albums']) {
+    if (kind === 'emby' && !view.tabs.includes(tab)) {
+      t.diagnostic('Pictures does not advertise ' + tab + ' on this Emby version');
+      continue;
+    }
+    assert.ok(view.tabs.includes(tab));
+    const choices = await source.libraryFilters(revision, { viewId: view.id, tab });
+    assert.ok(choices.tags && choices.years);
+    const first = await page(tab);
+    const expected = tab === 'photos' ? stills : [album];
+    if (tab === 'photos') assert.equal(first.next, 40);
+    const last = first.next === null ? undefined : await page(tab, first.next);
+    if (last) assert.equal(last.next, null);
+    const all = [...first.entries, ...last?.entries ?? []];
+    assert.equal(all.length, expected.length);
+    assert.deepEqual(new Set(all.map(row => row.id)), new Set(expected.map(row => row.id ?? row.Id)));
+    const target = all.at(-1);
+    const favorites = () => page(tab, 0, { favorite: true });
+    assert.deepEqual((await favorites()).entries, []);
+    await catalog.setFavorite(target.id, true);
+    try {
+      const selected = await favorites();
+      assert.deepEqual(selected.entries.map(row => [row.id, row.favorite]), [[target.id, true]]);
+      assert.equal(selected.next, null);
+    } finally { await catalog.setFavorite(target.id, false); }
+    assert.deepEqual((await favorites()).entries, []);
+  }
   const detail = await catalog.photo(cover.id);
   assert.equal(detail.title, frame);
   assert.equal(detail.id, cover.id);

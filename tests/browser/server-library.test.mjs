@@ -7595,6 +7595,9 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (path === '/UserViews') return json(200, { Items: views });
     if (path === '/Items/Filters2') {
       if (++filterRequests === 1) return json(503, {});
+      if (url.searchParams.get('IncludeItemTypes') === 'Playlist') {
+        return json(200, { Genres: [], Tags: ['Evening'], Years: [], OfficialRatings: [] });
+      }
       return json(200, { Genres: [{ Id: '7'.repeat(32), Name: 'Drama' }, { Id: '6'.repeat(32), Name: 'History' }],
         Tags: ['Alpine', 'Tour', ...Array.from({ length: 10 }, (_, n) => 'Series ' + n)],
         Years: [1901, 2023, 2024], OfficialRatings: ['PG', 'PG-13'],
@@ -7630,6 +7633,12 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (path.endsWith('/AdditionalParts')) return json(200, { Items: [] });
     if (path.endsWith('/Items/Resume')) return json(200, { Items: resumeItems, TotalRecordCount: resumeItems.length });
     if (path.endsWith('/Items') && url.searchParams.get('Years') === '1901') return json(200, { Items: [], TotalRecordCount: 0 });
+    if (path.endsWith('/Items') && url.searchParams.get('IncludeItemTypes') === 'Playlist') {
+      const lists = [{ Id: 'b'.repeat(32), Type: 'Playlist', Name: 'Late screening' },
+        { Id: 'd'.repeat(32), Type: 'Playlist', Name: 'Weekend shorts' }];
+      const Items = url.searchParams.get('Tags') === 'Evening' ? lists.slice(0, 1) : lists;
+      return json(200, { Items, TotalRecordCount: Items.length });
+    }
     if (path.endsWith('/Items')) return json(200, { Items: [item], TotalRecordCount: 1 });
     return json(404, {});
   }));
@@ -7947,7 +7956,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   const chips = page.locator('.catalog-applied');
   await page.locator('.mm-empty-state').waitFor();
   assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Genres Drama, History', 'Tags Alpine',
-    'Year 1901', 'Parental rating PG, PG-13', 'Audio language eng', 'Subtitle language jpn']);
+    'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)']);
   const combined = reads.find(url => url.pathname === '/Items' && url.searchParams.get('Years') === '1901').searchParams;
   assert.deepEqual(['GenreIds', 'Tags', 'OfficialRatings', 'AudioLanguages', 'SubtitleLanguages', 'IsFavorite'].map(key => combined.get(key)),
     ['7'.repeat(32) + ',' + '6'.repeat(32), 'Alpine', 'PG|PG-13', 'eng', 'jpn', 'true']);
@@ -7962,6 +7971,22 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.equal(await chips.count(), 0);
   assert.ok(await button('Filters').evaluate(node => node.matches(':focus')));
   await page.setViewportSize(catalogViewport);
+  const catalogTabs = page.locator('.catalog-view .catalog-tabs');
+  await catalogTabs.getByRole('button', { name: 'Playlists', exact: true }).click();
+  await gridCard.filter({ hasText: 'Weekend shorts' }).waitFor();
+  await button('Filters').click();
+  await filters.getByRole('button', { name: 'Tags Any', exact: true }).waitFor();
+  assert.equal(await filters.getByRole('button', { name: /Audio language|Subtitle language|Year Any/ }).count(), 0);
+  await chooseFilter('Tags', ['Evening']);
+  await filters.getByRole('button', { name: 'Apply' }).click();
+  await gridCard.filter({ hasText: 'Weekend shorts' }).waitFor({ state: 'detached' });
+  await gridCard.filter({ hasText: 'Late screening' }).waitFor();
+  assert.equal(await gridCard.count(), 1);
+  const listRequest = reads.find(url => url.searchParams.get('Tags') === 'Evening').searchParams;
+  assert.deepEqual([listRequest.get('ParentId'), listRequest.get('IncludeItemTypes')], [library, 'Playlist']);
+  await catalogTabs.getByRole('button', { name: 'Movies', exact: true }).click();
+  await gridCard.filter({ hasText: 'A rainy afternoon' }).waitFor();
+  assert.equal(await chips.count(), 0);
   await page.evaluate(() => window.dispatchEvent(new Event('host-back')));
   await button('Cinema').waitFor();
   assert.equal(await button('Cinema').evaluate(node => document.activeElement === node), true);
