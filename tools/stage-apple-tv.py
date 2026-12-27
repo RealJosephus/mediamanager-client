@@ -23,7 +23,8 @@ for sdk in ("appletvos", "appletvsimulator"):
         continue
     environment = {**os.environ, "PKG_CONFIG_PATH": "", "PKG_CONFIG_LIBDIR": str(prefix / "lib/pkgconfig")}
     mpv = subprocess.check_output(["pkg-config", "--static", "--libs", "mpv"], env=environment, text=True)
-    link_args = ["-L" + str(prefix / "lib"), "-lmediamanager_ios", *shlex.split(mpv)]
+    link_args = ["-L" + str(prefix / "lib"), "-lmediamanager_ios", "-framework", "CFNetwork",
+                 "-framework", "Network", "-framework", "Security", *shlex.split(mpv)]
     flags[f"OTHER_LDFLAGS[sdk={sdk}*]"] = "$(inherited) " + " ".join(quote_xcode_flag(arg) for arg in link_args)
     common = set.intersection(*(set(subprocess.check_output(
         ["xcrun", "lipo", "-archs", prefix / "lib" / archive], text=True).split())

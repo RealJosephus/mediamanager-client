@@ -15,6 +15,6 @@ host=$(rustc -vV | sed -n 's/^host: //p')
 rust_nm="$(rustc --print sysroot)/lib/rustlib/$host/bin/llvm-nm"
 "$rust_nm" --extern-only --defined-only --just-symbol-name "$prefix/lib/libmediamanager_ios.a" > "$work/exports-$sdk.txt"
 header=apps/tauri/mobile/ios/Bridge/MMMetalPlayer.h
-grep -Eo 'mm_ios_player_[[:alnum:]_]+' "$header" | sort -u | while IFS= read -r symbol; do
+grep -Eo 'mm_ios_[[:alnum:]_]+' "$header" | sort -u | while IFS= read -r symbol; do
   grep -Fxq "_$symbol" "$work/exports-$sdk.txt" || { echo "Missing $sdk playback export: $symbol" >&2; exit 1; }
 done

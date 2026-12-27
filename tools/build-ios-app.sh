@@ -30,7 +30,7 @@ mkdir -p "$licenses"
 cp -R "$prefix/share/licenses/." "$licenses/"
 cp "$root/LICENSE" "$licenses/MediaManager"
 cp "$prefix/share/ios-sources.json" "$root/apps/web/dist/THIRD-PARTY-NOTICES.md" "$licenses/"
-export MM_PLAYER_LDFLAGS="$(pkg-config --static --libs mpv) -framework AVKit -framework UniformTypeIdentifiers"
+export MM_PLAYER_LDFLAGS="$(pkg-config --static --libs mpv) -framework AVKit -framework UniformTypeIdentifiers -framework CFNetwork -framework Network -framework Security"
 # Xcode starts Tauri's Cargo build in a separate environment. Persist the
 # resolved arguments per Rust target alongside the generated Xcode project.
 link_dir=gen/apple/playback-link
