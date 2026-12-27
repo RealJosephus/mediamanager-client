@@ -236,8 +236,10 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     };
     const reportUnreadable = (label: string) => {
       if (!live()) return;
-      state.selected = -1;
-      state.ink = undefined;
+      // An HTML track can fail after it has already been attached. Detach
+      // this slot before refreshing, or delegation could show it again.
+      request.abort();
+      void release(state).catch(() => {});
       refresh();
       onError(t('player:subtitleReadFailed', { name: label }));
     };
@@ -256,11 +258,11 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       (generation: number) => current()?.readBitmaps?.(generation) ?? null : undefined;
     if (!file && !remoteEntry && !feed && !bitmaps) {
       if (id !== -1 && !current()) throw Error(t('player:subtitleUnavailable'));
-      await current()?.select(id);
+      await current()?.select(id, request.signal);
       if (live()) state.selected = current()?.selected() ?? -1;
       return;
     }
-    await current()?.select(feed || bitmaps ? id : -1);
+    await current()?.select(feed || bitmaps ? id : -1, request.signal);
     if (!live()) return;
     const video = session.video;
     const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };

@@ -64,7 +64,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
     bitmapSubtitle?: boolean; subtitleSupported?: boolean }[];
   getSelectedSubtitleStreamId(slot?: 0 | 1): number;
   isSubtitleEnabled?(slot?: 0 | 1): boolean;
-  selectSubtitle(id: number, slot?: 0 | 1): Promise<unknown>;
+  selectSubtitle(id: number, slot?: 0 | 1, signal?: AbortSignal): Promise<unknown>;
   swapSubtitles?(): Promise<void>;
   setSubtitleEnable(enabled: boolean, slot?: 0 | 1): Promise<void>;
   setSubtitleDelay(milliseconds: number, slot?: 0 | 1): void;
@@ -120,7 +120,7 @@ export interface TimedCaption {
 
 export interface CaptionSlot {
   selected(): number;
-  select(id: number): Promise<void>;
+  select(id: number, signal?: AbortSignal): Promise<void>;
   delay(milliseconds: number): void | Promise<void>;
   ass?: { read(generation: number, count: number): AssDialogueUpdate | null; delegate(enabled: boolean): void };
   readBitmaps?: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
@@ -294,12 +294,14 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
       }
       state.delay = next;
     },
-    async select(id) {
+    async select(id, signal) {
+      signal?.throwIfAborted();
       const state = states[index]!;
       if (state.enabled && id !== -1 && player.getSelectedSubtitleStreamId(index) === id) return;
       if (id !== -1 && (!state.enabled || player.getSelectedSubtitleStreamId(index) !== id)) {
-        await player.selectSubtitle(id, index);
+        await player.selectSubtitle(id, index, signal);
         state.delegated = false;
+        signal?.throwIfAborted();
         if (player.getSelectedSubtitleStreamId(index) !== id) throw Error(t('player:subtitleUnavailable'));
       }
       if (id !== -1 && state.delay !== player.getSubtitleDelay(index)) player.setSubtitleDelay(state.delay, index);
