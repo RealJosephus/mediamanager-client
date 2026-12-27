@@ -400,6 +400,116 @@ test('capped reads reject a disappearing version even through the same URL', asy
   }
 });
 
+test('a direct route needs a strong tag or date before resuming the same movie at a different address', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const backup = url + '?server';
+  for (const date of [false, true]) for (const weak of [false, true]) {
+    const { Input } = network(), calls: string[] = [];
+    let switched = 0, interrupted = false;
+    const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+      const start = Number(new Headers(options?.headers).get('Range')!.slice(6).split('-')[0]);
+      calls.push(String(entry));
+      if (entry === url && start === MiB) throw Error('Attachment unavailable');
+      if (entry === url && start && !interrupted) { interrupted = true; throw Error('Interrupted'); }
+      const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
+      if (date) headers.set('Last-Modified', 'Sun, 06 Nov 1994 08:49:37 GMT');
+      if (weak) headers.set('ETag', 'W/"cut"');
+      return new Response(new Uint8Array(8).fill(entry === url ? 1 : 2), { status: 206, headers });
+    }, { url: backup, selected: () => { switched++; } });
+    assert.ok(source?.readAttachmentRange);
+    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    assert.equal(await decoder.read(sample), 8);
+    const font = source.readAttachmentRange(MiB, MiB + 7, t.signal);
+    if (date) assert.deepEqual(await font, new Uint8Array(8).fill(2));
+    else await assert.rejects(font, /Attachment unavailable/);
+    assert.equal(switched, 0);
+    assert.deepEqual(calls.splice(0), date ? [url, url, backup] : [url, url]);
+    const resume = decoder.read(sample);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(1000);
+    assert.equal(await resume, 8);
+    assert.deepEqual(sample, new Uint8Array(8).fill(date ? 2 : 1));
+    assert.deepEqual(calls, [url, date ? backup : url]);
+    assert.equal(switched, Number(date));
+    source.close();
+  }
+});
+
+test('a failed first response cannot bind the edition before any media bytes arrive', async t => {
+  const { Input } = network(), backup = url + '?server', calls: string[] = [];
+  let switched = 0;
+  const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+    const start = Number(new Headers(options?.headers).get('Range')!.slice(6).split('-')[0]);
+    calls.push(String(entry));
+    const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
+    if (entry === url) headers.set('ETag', '"unused"');
+    return new Response(new Uint8Array(entry === url ? 0 : 8).fill(start), { status: 206, headers });
+  }, { url: backup, selected: () => { switched++; } });
+  assert.ok(source);
+  const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+  for (const start of [0, 8]) {
+    assert.equal(await decoder.read(sample), 8);
+    assert.deepEqual(sample, new Uint8Array(8).fill(start));
+  }
+  assert.deepEqual(calls, [url, backup, backup]);
+  assert.equal(switched, 1);
+  source.close();
+});
+
+test('parallel cursors pin the first delivered bytes and recheck delayed bodies before copying', { timeout: 5000 }, async t => {
+  for (const cancel of [true, false]) {
+    const { Input } = network(), ready = Promise.withResolvers<void>();
+    let release!: () => void, cancelled = false;
+    const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+      const start = Number(new Headers(options?.headers).get('Range')!.slice(6).split('-')[0]);
+      const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
+      if (start) {
+        headers.set('ETag', '"active"');
+        return new Response(new Uint8Array(8).fill(13), { status: 206, headers });
+      }
+      if (cancel) headers.set('ETag', '"unused"');
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          release = () => controller.enqueue(new Uint8Array(8).fill(91));
+          ready.resolve();
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }), { status: 206, headers });
+    });
+    assert.ok(source);
+    const a = source.createLoader(class {}), b = source.createLoader(class {});
+    const old = new Uint8Array(8).fill(47), sample = new Uint8Array(8);
+    const pending = a.read(old);
+    await ready.promise;
+    if (cancel) await a.stop();
+    await b.seek(BigInt(MiB));
+    assert.equal(await b.read(sample), 8);
+    assert.deepEqual(sample, new Uint8Array(8).fill(13));
+    if (!cancel) release();
+    assert.equal(await pending, -(1 << 20) + (cancel ? 4 : 3));
+    assert.deepEqual(old, new Uint8Array(8).fill(47));
+    assert.equal(cancelled, true);
+    source.close();
+  }
+});
+
+test('an unchanged movie URL cannot join unversioned redirects to different storage hosts', async t => {
+  const { Input } = network();
+  const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+    const start = Number(new Headers(options?.headers).get('Range')!.slice(6).split('-')[0]);
+    const response = new Response(new Uint8Array(8).fill(start), { status: 206, headers: {
+      'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length,
+    } });
+    return Object.defineProperties(response, { redirected: { value: true }, url: { value: 'https://storage-' + start + '.example/movie' } });
+  });
+  assert.ok(source);
+  const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+  assert.equal(await decoder.read(sample), 8);
+  assert.ok(await decoder.read(sample) < 0);
+  assert.deepEqual(sample, new Uint8Array(8));
+  source.close();
+});
+
 test('a rotated redirect resumes the missing suffix and shares the validated route with audio and previews', async t => {
   const { Input } = network();
   const backup = url + '?server';

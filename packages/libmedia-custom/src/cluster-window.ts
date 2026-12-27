@@ -1,5 +1,5 @@
 import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
-  readMediaRange as readMatroskaRange, singleMediaBody, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
+  readMediaRange as readMatroskaRange, singleMediaBody, storageOrigin, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';
@@ -105,17 +105,19 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const original = delegated && originalUrl ? mediaUrl(originalUrl) : undefined;
   let renewal: Promise<MatroskaWindowEndpoint | undefined> | undefined;
   let strippedBytes = 0, retainedBytes = 0, deliveryMode: string | undefined, fallbackReason: string | undefined;
+  let retired = false;
+  let unversionedOrigin: string | undefined;
   async function endpoint(cursor?: AbortSignal) {
     signal.throwIfAborted();
     cursor?.throwIfAborted();
     if (!delegated) return activeUrl;
-    if (fallbackReason) throw Error('Window ticket unavailable');
+    if (retired) throw Error('Window ticket unavailable');
     renewal ??= awaitMedia(Promise.resolve(renew?.()), AbortSignal.any([signal, AbortSignal.timeout(15000)]))
       .finally(() => { renewal = undefined; });
     const next = await (cursor ? awaitMedia(renewal, cursor) : renewal);
     signal.throwIfAborted();
     cursor?.throwIfAborted();
-    if (!next?.expiresAtMs || next.expiresAtMs <= Date.now() || fallbackReason) throw Error('Window ticket expired');
+    if (!next?.expiresAtMs || next.expiresAtMs <= Date.now() || retired) throw Error('Window ticket expired');
     const address = mediaUrl(next.endpoint);
     if (address.origin !== initialUrl.origin || address.pathname !== initialUrl.pathname) throw Error('Window endpoint changed');
     return address;
@@ -138,6 +140,10 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     return withMediaReadDeadline(owner, async (lifetime, progress) => {
       const response = await fetchMediaResponse(fetcher, url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
         ...(delegated ? { redirect: 'error' } : {}), signal: lifetime });
+      if (response.ok && unversionedOrigin !== undefined && storageOrigin(url.href, response) !== unversionedOrigin) {
+        discardMedia(response);
+        throw Error('Unverified Matroska storage change');
+      }
       return consume(response, progress, lifetime);
     }, account);
   }
@@ -148,11 +154,11 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const validator = rangeValidator(expected);
     if (validator) headers.set('If-Range', validator);
     return fetchMedia(url, { headers, signal: cursor ?? null }, account, async (response, progress, lifetime) => ({
-      ...await readMatroskaRange(response, start, end, expected, progress, lifetime), status: response.status,
+      ...await readMatroskaRange(response, start, end, expected, progress, lifetime), status: response.status, origin: storageOrigin(url.href, response),
     }));
   }
   async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal,
-    { account = received, attachment = false, select = useServer, serverOnly = false }: {
+    { account = received, attachment = false, select = delegated ? useOriginal : useServer, serverOnly = false }: {
       account?: typeof received; attachment?: boolean; select?: typeof useServer; serverOnly?: boolean;
     } = {}) {
     const read = (url: URL) => readRange(url, start, end, expected, cursor, account);
@@ -164,28 +170,36 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       return result;
     }
     if (serverOnly && fallbackUrl) return server(fallbackUrl);
-    if (fallbackReason && original) return read(original);
+    if (retired && original) return server(original);
     let address: URL | undefined;
     try {
       address = await endpoint(cursor);
       const result = await read(address);
-      if (!attachment && delegated && !fallbackReason) deliveryMode = 'client-proxy';
+      if (!attachment && delegated && !retired) deliveryMode = 'client-proxy';
       return result;
     } catch (error) {
       signal.throwIfAborted();
       cursor?.throwIfAborted();
       // Only a delegated endpoint uses a separate, revocable ticket. Its
       // denial says nothing about the owner's permission on the original.
-      if (delegated && !expected && error instanceof MediaHttpError) throw Error('Window ticket unavailable');
+      if (delegated && !rangeValidator(expected) && error instanceof MediaHttpError) throw Error('Window ticket unavailable');
       if (!attachment && !delegated && error instanceof MediaHttpError && error.refused) throw error;
+      if (expected && !rangeValidator(expected)) throw error;
       if (fallbackUrl && address?.href !== fallbackUrl.href) return server(fallbackUrl);
       if (!original || !expected) throw error;
-      if (!attachment) useOriginal();
-      return read(original);
+      if (!attachment) retired = true;
+      return server(original);
     }
   }
   let prefix = await raw(0, sizeProbe - 1);
   const validator = rangeValidator(prefix);
+  // Keep the first successful route for unversioned media. A second URL
+  // or storage host can serve a different edition with the same length.
+  if (!validator) {
+    if (prefix.origin === undefined) return;
+    unversionedOrigin = prefix.origin;
+  }
+  const alternate = validator ? fallbackUrl : undefined;
   let header = parseMatroskaHeaderIndex(prefix.bytes, prefix.size);
   // Large attachments can precede either the track table or inline Cues.
   // Retain every verified byte for the demuxer, font loader and timeline.
@@ -267,7 +281,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     // an indexed video time, require an exact map of the original payload.
     if (!timed.has(start) && descriptor.layoutParameter) positions ??= new Map();
     limit = Math.min(limit, boundaries[floorIndex(boundaries, start) + 1] ?? prefix.size);
-    if (delegated && fallbackReason || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
+    if (retired || (positions && !descriptor.layoutParameter) || limit - start <= clusterHeaderProbe) return null;
     // Include failed bodies and retries in the cost of this particular window.
     // Other decoders and previews can be downloading unrelated ranges concurrently.
     let downloaded = 0;
@@ -291,8 +305,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const end = header.payloadLength === Infinity ? limit : start + header.headerLength + header.payloadLength;
     const length = end - start;
     if (end > limit || length > maxClusterBytes) return rawRoute();
-    for (const candidate of new Set([recover ? fallbackUrl : activeUrl, fallbackUrl])) {
-      if (!candidate || delegated && fallbackReason) continue;
+    for (const candidate of new Set([recover ? alternate : activeUrl, alternate])) {
+      if (!candidate || retired) continue;
       try {
         const url = new URL(candidate === initialUrl ? await endpoint(request) : candidate);
         request.throwIfAborted();
@@ -356,8 +370,8 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       } catch (error) {
         request.throwIfAborted();
         if (!delegated && error instanceof MediaHttpError && error.refused) throw error;
-        if (original) useOriginal();
-        if (fallbackUrl && candidate !== fallbackUrl) recover = true;
+        if (original && validator) retired = true;
+        if (alternate && candidate !== alternate) recover = true;
       }
     }
     return rawRoute();
@@ -473,7 +487,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
         || end >= prefix.size || end - start >= 512 * 1024) throw Error('Invalid preview range');
       // One speculative read per hover. Never renew a delegated ticket, retry a
       // retired route or switch the movie's delivery mode for a thumbnail.
-      const url = delegated ? original : activeUrl;
+      const url = delegated ? validator && original : activeUrl;
       if (!url) throw Error('No preview origin');
       const { status, bytes } = await readRange(url, start, end, prefix, hover);
       hover.throwIfAborted();

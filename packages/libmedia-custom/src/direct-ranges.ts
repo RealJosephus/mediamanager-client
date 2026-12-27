@@ -1,22 +1,8 @@
-import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange,
-  readAttachmentResponse, readMediaRange, withMediaReadDeadline } from './media-range.ts';
-
-function identity(headers: Headers) {
-  // Compare the entire opaque tag. Dropping a long tag would let a capped
-  // response silently replace a version that an earlier cursor pinned.
-  return { etag: headers.get('ETag'), modified: headers.get('Last-Modified') };
-}
+import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, mediaVersion, originalMediaBytes,
+  parseContentRange, rangeValidator, readAttachmentResponse, readMediaRange, storageOrigin, withMediaReadDeadline,
+  type MediaVersion } from './media-range.ts';
 
 class InvalidRange extends Error {}
-
-function storageOrigin(entry: string, response: Response) {
-  if (!response.redirected) return '';
-  try {
-    const target = new URL(response.url);
-    if (target.username || target.password || target.hash) return;
-    if (target.protocol === 'https:' || target.protocol === 'http:' && new URL(entry).protocol === 'http:') return target.origin;
-  } catch { /* An opaque redirect cannot authorize a preview. */ }
-}
 
 export interface DirectRangeFallback {
   url: string;
@@ -28,29 +14,36 @@ export interface DirectRangeFallback {
 export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal, fallback?: DirectRangeFallback) {
   // Keep the source-issued entry point, never a response's temporary redirect.
   let active = url;
-  const origins = new Map<string, string>();
-  let version: ReturnType<typeof identity> | undefined, blocked = false;
-  function observe(entry: string, response: Response, switching: boolean) {
-    const current = identity(response.headers);
-    if (switching && version && (version.etag !== current.etag || version.modified !== current.modified))
-      throw new InvalidRange('Matroska fallback representation changed');
-    // Let the same movie entry obtain another short-lived address only after
-    // a playback GET exposed a stable storage origin and a strong entity tag.
+  const origins = new Map<string, string | undefined>();
+  let version: MediaVersion | undefined, blocked = false;
+  function observe(entry: string, response: Response, knownRange: boolean) {
+    const current = mediaVersion(size, response.headers);
     const origin = storageOrigin(entry, response);
-    if (origin === undefined || (origin && !current.etag?.startsWith('"'))
-      || (origins.has(entry) && origins.get(entry) !== origin)) blocked = true;
-    else origins.set(entry, origin);
-    if (version && (version.etag !== current.etag || version.modified !== current.modified)) {
-      blocked = true;
-      // A retry can reach a different storage host through the very same
-      // signed entry point. Never lose a validator already used by a cursor.
-      if ((version.etag && version.etag !== current.etag) || (version.modified && version.modified !== current.modified)) {
+    function verify() {
+      if (!version) return;
+      const changed = version.etag !== current.etag || version.modified !== current.modified;
+      const redirected = origins.has(entry) && origins.get(entry) !== origin;
+      if (entry !== active || redirected) {
+        // Two equally sized, unversioned cuts cannot be joined. This also
+        // covers a storage host change behind the same signed entry point.
+        if (changed || !knownRange || !rangeValidator(version))
+          throw new InvalidRange('Matroska fallback representation changed');
+      } else if (changed && (version.etag && version.etag !== current.etag || version.modified && version.modified !== current.modified)) {
+        blocked = true;
         throw new InvalidRange('Matroska source changed during playback');
       }
     }
-    // An earlier response may have hidden a validator that later ranges
-    // expose. Once observed, it must also survive every subsequent retry.
-    version = current;
+    // Reject bad headers before pulling. A parallel cursor can pin a newer
+    // validator during that pull, while a cancelled seek may yield no bytes.
+    verify();
+    return () => {
+      verify();
+      if (!knownRange || origin === undefined || origin && !current.etag?.startsWith('"')
+        || origins.has(entry) && origins.get(entry) !== origin
+        || version && (version.etag !== current.etag || version.modified !== current.modified)) blocked = true;
+      origins.set(entry, origin);
+      version = current;
+    };
   }
   function request(entry: string, start: number, end: number, signal: AbortSignal, preview = false) {
     signal.throwIfAborted();
@@ -68,6 +61,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     let preferFallback = false;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let rest: Uint8Array | undefined;
+    let confirm: (() => void) | undefined;
     function discard() {
       signal.removeEventListener('abort', discard);
       if (reader) {
@@ -76,6 +70,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       }
       reader = undefined;
       rest = undefined;
+      confirm = undefined;
     }
     function stop() { lifetime.abort(); discard(); }
     async function open(opening: AbortSignal) {
@@ -99,13 +94,10 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
         opening.throwIfAborted();
         throw new InvalidRange('Unexpected Matroska stream range (HTTP ' + response.status + ')');
       }
-      // Playback can still consume an origin which hides Content-Range from
-      // cross-origin requests. A speculative read cannot verify its offsets.
-      if (!range || whole || unknownSize) blocked = true;
       responseEnd = whole ? size - 1 : range?.end ?? (length ? offset + count - 1 : end);
       reader = response.body.getReader();
       signal.addEventListener('abort', discard, { once: true });
-      observe(entry, response, switching);
+      confirm = observe(entry, response, !!range && !unknownSize);
     }
     // A user can pause for hours. Limit only the time spent waiting for the
     // next non-empty chunk, including a redirect that never returns headers.
@@ -138,6 +130,8 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
             continue;
           }
           if (chunk.value.byteLength > responseEnd + 1 - offset) throw new InvalidRange('Oversized Matroska range');
+          confirm?.();
+          confirm = undefined;
           rest = chunk.value.subarray(0, end + 1 - offset);
           // A cancelled seek cannot retire the preferred route for the
           // remaining cursors. Commit after receiving validated media bytes.
@@ -151,7 +145,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
           if (reason instanceof InvalidRange || reason instanceof MediaHttpError) throw reason;
           // A redirect may allow HEAD but block GET, or lose CORS after a
           // signed URL rotates. Resume the missing suffix without a new seek.
-          if (fallback && entry !== fallback.url) {
+          if (fallback && entry !== fallback.url && (!version || rangeValidator(version))) {
             preferFallback = true;
             continue;
           }
@@ -182,7 +176,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
         end < start || end >= size || end - start >= 512 * 1024) throw Error('Unavailable preview range');
     const entry = active;
     const response = await request(entry, start, end, signal, true);
-    const current = identity(response.headers);
+    const current = mediaVersion(size, response.headers);
     if (blocked || !originalMediaBytes(response.headers) || origins.get(entry) !== storageOrigin(entry, response)
       || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;
@@ -201,14 +195,14 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     ownerSignal.throwIfAborted();
     const initial = active, expected = version;
     if (!expected) throw Error('Unavailable Matroska attachment');
-    const matches = (current: ReturnType<typeof identity>) => current.etag === expected.etag && current.modified === expected.modified;
+    const matches = (current: MediaVersion) => current.etag === expected.etag && current.modified === expected.modified;
     function read(entry: string) {
       return withMediaReadDeadline(ownerSignal, async (signal, progress) => {
         const response = await request(entry, start, end, signal);
         checkMediaStatus(response);
         const origin = storageOrigin(entry, response);
         if (origin === undefined || origins.has(entry) && origins.get(entry) !== origin
-          || !matches(identity(response.headers))) {
+          || !matches(mediaVersion(size, response.headers))) {
           discardMedia(response);
           throw new InvalidRange('Matroska attachment source changed');
         }
@@ -223,7 +217,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     try { return await read(initial); }
     catch (error) {
       ownerSignal.throwIfAborted();
-      if (!fallback || fallback.url === initial || error instanceof MediaHttpError && error.refused) throw error;
+      if (!fallback || fallback.url === initial || !rangeValidator(expected) || error instanceof MediaHttpError && error.refused) throw error;
       return read(fallback.url);
     }
   }

@@ -92,19 +92,29 @@ export function rangeValidator(version?: MediaVersion) {
   return strongTag(version?.etag) ?? version?.modified;
 }
 
-function modificationDate(etag: string | null, date: string | null) {
-  return date && !strongTag(etag) && Number.isFinite(Date.parse(date)) && new Date(date).toUTCString() === date
+// Only one validator can go into If-Range. Compare both when the origin
+// exposed both on the first read, even across a storage or proxy handoff.
+function modificationDate(date: string | null) {
+  return date && Number.isFinite(Date.parse(date)) && new Date(date).toUTCString() === date
     ? date : undefined;
 }
 
 export function mediaVersion(size: number, headers: Headers): MediaVersion {
-  const etag = headers.get('ETag');
-  return { size, etag, modified: modificationDate(etag, headers.get('Last-Modified')) };
+  return { size, etag: headers.get('ETag'), modified: modificationDate(headers.get('Last-Modified')) };
 }
 
 export function matchesMediaVersion(expected: MediaVersion, etag: string | null, date: string | null) {
   return validVersionFields(etag, date) && (expected.etag === undefined || expected.etag === etag)
-    && (!('modified' in expected) || expected.modified === modificationDate(etag, date));
+    && (!('modified' in expected) || expected.modified === modificationDate(date));
+}
+
+export function storageOrigin(entry: string, response: Response) {
+  if (!response.redirected) return '';
+  try {
+    const target = new URL(response.url);
+    if (target.username || target.password || target.hash) return;
+    if (target.protocol === 'https:' || target.protocol === 'http:' && new URL(entry).protocol === 'http:') return target.origin;
+  } catch { /* An opaque redirect cannot authorize another read. */ }
 }
 
 export function singleMediaBody(headers: Headers) {
@@ -129,7 +139,7 @@ export async function readMediaRange(response: Response, start: number, end: num
   const range = parseContentRange(response.headers.get('Content-Range'));
   const etag = response.headers.get('ETag');
   const date = response.headers.get('Last-Modified');
-  const modified = modificationDate(etag, date);
+  const modified = modificationDate(date);
   const length = response.headers.get('Content-Length');
   if (response.status !== 206 || !originalMediaBytes(response.headers)
     || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)

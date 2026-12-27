@@ -709,9 +709,83 @@ test('a failed origin read or mismatched compact edition switches to the validat
   }
 });
 
-test('date-only media checks each route, counts rejected window bodies and refuses stale previews', async t => {
+test('unversioned windows retain their original route and reject storage changes behind the same URL', async t => {
+  const bytes = indexedMovie();
+  for (const weak of [true, false]) {
+    const calls: string[] = [];
+    const source = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+      fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'tracks' },
+      signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), request = new Headers(init?.headers);
+        const span = url.searchParams.get('extent');
+        const [start, end] = (span ?? request.get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        calls.push(url.pathname + (span ? '/window' : '/' + start));
+        if (span) return new Response(null, { status: 502 });
+        if (start === 71234 && url.pathname === '/auto') throw Error('Attachment unavailable');
+        const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length });
+        if (weak) headers.set('ETag', 'W/"cut"');
+        const body = url.pathname === '/auto' ? bytes.slice(start, end + 1) : new Uint8Array(end - start + 1);
+        const response = new Response(body, { status: 206, headers });
+        const host = start === 72345 ? 'other' : 'first';
+        return Object.defineProperties(response, { redirected: { value: true }, url: { value: 'https://' + host + '.example/movie' } });
+      } });
+    assert.ok(source);
+    const io = source.createLoader(class {}), sample = new Uint8Array(8);
+    await io.seek(70000n);
+    assert.equal(await io.read(sample), 8);
+    assert.deepEqual(sample, bytes.slice(70000, 70008));
+    await assert.rejects(source.readAttachmentRange(71234, 71249, t.signal), /Attachment unavailable/);
+    await assert.rejects(source.previewRange(72345, 72360, t.signal), /storage change/);
+    assert.deepEqual((await source.previewRange(73000, 73015, t.signal)).bytes, bytes.slice(73000, 73016));
+    assert.ok(calls.includes('/auto/window'));
+    assert.ok(calls.every(path => path.startsWith('/auto/')));
+    assert.equal(source.stats().fallbackReason, undefined);
+    await io.stop();
+  }
+});
+
+test('a delegated preview cannot cross to an unversioned original, and a failed replacement cannot select its route', async t => {
+  const bytes = indexedMovie();
+  const descriptor = { endpoint: 'https://proxy.example/stream?ticket=temp', expiresAtMs: Date.now() + 300000,
+    windowParameter: 'extent', tracksParameter: 'tracks' };
+  const originalUrl = 'https://library.example/media';
+  for (const versioned of [true, false]) {
+    let replaced = true, originals = 0;
+    const source = await openMatroskaWindows({ descriptor, originalUrl, renew: async () => descriptor,
+      signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
+      async fetcher(input, init) {
+        const [start, end] = new Headers(init?.headers).get('Range')!.slice(6).split('-').map(Number) as [number, number];
+        const original = String(input) === originalUrl;
+        if (original) originals++;
+        if (start && !original) return new Response(null, { status: 403 });
+        const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length });
+        if (versioned) headers.set('ETag', original && replaced ? '"other"' : '"cut"');
+        return new Response(bytes.slice(start, end + 1), { status: 206, headers });
+      } });
+    assert.ok(source);
+    if (!versioned) await assert.rejects(source.previewRange(66000, 66511, t.signal), /No preview origin/);
+    const io = source.createLoader(class {}), sample = new Uint8Array(8).fill(59);
+    await io.seek(70000n);
+    assert.ok(await io.read(sample) < 0);
+    assert.deepEqual(sample, new Uint8Array(8).fill(59));
+    assert.equal(source.stats().fallbackReason, undefined);
+    assert.equal(source.stats().deliveryMode, 'client-proxy');
+    assert.equal(originals, Number(versioned));
+    if (versioned) {
+      replaced = false;
+      assert.equal(await io.read(sample), 8);
+      assert.deepEqual(sample, bytes.slice(70000, 70008));
+      assert.equal(source.stats().deliveryMode, 'server');
+      assert.equal(originals, 2);
+    }
+    await io.stop();
+  }
+});
+
+test('each route verifies dates even alongside strong tags, counts rejected bodies and refuses stale previews', async t => {
   const bytes = indexedMovie(), date = 'Sun, 06 Nov 1994 08:49:37 GMT', next = 'Sun, 06 Nov 1994 08:49:38 GMT';
-  for (const fault of ['stale', 'missing', 'incomplete', 'appearing-tag']) {
+  for (const tag of [undefined, '"cut"']) for (const fault of ['stale', 'missing', 'incomplete', 'appearing-tag']) {
     let replaced = false, windowLength = 0;
     const calls: (string | null)[] = [];
     const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
@@ -723,11 +797,15 @@ test('date-only media checks each route, counts rejected window bodies and refus
         const span = url.searchParams.get('extent');
         const [start, end] = (span ?? request.get('Range')!.slice(6)).split('-').map(Number) as [number, number];
         const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
-        if (!span) return new Response(bytes.slice(start, end + 1), { status: 206,
-          headers: { 'Content-Range': extent, 'Last-Modified': replaced ? next : date } });
+        if (!span) {
+          const headers = new Headers({ 'Content-Range': extent, 'Last-Modified': replaced ? next : date });
+          if (tag) headers.set('ETag', tag);
+          return new Response(bytes.slice(start, end + 1), { status: 206, headers });
+        }
         windowLength = end - start + 1;
         const headers = new Headers({ 'X-Stream-Window-Range': extent, 'X-Stream-Keep-Tracks': '1,3',
           'X-Stream-Source-Last-Modified': date, 'X-Stream-Raw-Bytes': String(windowLength) });
+        if (tag) headers.set('X-Stream-Source-ETag', tag);
         if (url.pathname === '/auto') {
           if (fault === 'missing') headers.delete('X-Stream-Source-Last-Modified');
           if (fault === 'appearing-tag') headers.set('X-Stream-Source-ETag', '"new-edition"');
@@ -746,7 +824,7 @@ test('date-only media checks each route, counts rejected window bodies and refus
     assert.equal(stream.stats().strippedBytes, windowLength - cost);
     replaced = true;
     await assert.rejects(stream.previewRange(66000, 66511, t.signal), /expected byte range/);
-    assert.deepEqual(calls, [null, date, date, date, date]);
+    assert.deepEqual(calls, [null, ...Array(4).fill(tag ?? date)]);
     await io.stop();
   }
 });
