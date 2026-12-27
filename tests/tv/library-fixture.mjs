@@ -75,12 +75,12 @@ const remoteMovie = { Id: remoteId, Name: 'Receiver movie', Type: 'Movie', RunTi
       { ...translations[0], DeliveryUrl: '/receiver/captions/5.srt?ApiKey=' + token }] }],
   UserData: { Played: false, PlaybackPositionTicks: 0 } };
 const receiver = receiverFixture(userId, token, remoteMovie, tracks[1], spoken);
-let remoteRevision = 0;
+let remoteRevision = 0, musicRevision = 0;
 const sessions = new Map([
   [remoteId, { id: '', source: remoteId, name: remoteMovie.Name }],
   [movieId, { id: playSessionId, source: movieId, name: title }],
   ...shorts.map(short => [short.Id, { id: '', source: short.MediaSourceId, name: short.Name }]),
-  ...[...tracks, spoken].map(track => [track.Id, { id: 'music-' + track.Id, source: track.Id, name: track.Name }]),
+  ...[...tracks, spoken].map(track => [track.Id, { id: '', source: track.Id, name: track.Name }]),
   [channel.Id, { id: liveSession, source: 'studio-source', name: channel.Name }],
   [recording.Id, { id: '', source: recordedEdition, name: recording.Name }],
 ]);
@@ -203,7 +203,8 @@ const server = createServer(async (req, res) => {
     const end = range?.[2] ? Math.min(Number(range[2]), bytes.length - 1) : bytes.length - 1;
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${bytes.length}` }).end();
     if (range) res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
-    record({ item: sessions.get(receiving ? remoteId : replay ? recording.Id : song ?? clip?.Id ?? movieId).name, range: req.headers.range });
+    record({ item: sessions.get(receiving ? remoteId : replay ? recording.Id : song ?? clip?.Id ?? movieId).name,
+      session: query.get('PlaySessionId'), range: req.headers.range });
     return res.writeHead(range ? 206 : 200, { 'Content-Type': song ? 'audio/wav' : 'video/x-matroska', 'Accept-Ranges': 'bytes',
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
@@ -498,8 +499,10 @@ const server = createServer(async (req, res) => {
   }
   if (track && req.method === 'POST') {
     if (!body?.DeviceProfile?.DirectPlayProfiles?.some(p => p.Type === 'Audio' && p.Container.split(',').includes('wav'))) return json(400, {});
-    record({ item: track.Name, cue: body.StartTimeTicks });
-    return json(200, { PlaySessionId: sessions.get(track.Id).id, MediaSources: [{ Id: track.Id, Container: 'wav',
+    const session = 'music-' + ++musicRevision;
+    sessions.get(track.Id).id = session;
+    record({ item: track.Name, cue: body.StartTimeTicks, session });
+    return json(200, { PlaySessionId: session, MediaSources: [{ Id: track.Id, Container: 'wav',
       HasSegments: track === spoken, RunTimeTicks: track.RunTimeTicks,
       SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
   }

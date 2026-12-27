@@ -162,7 +162,21 @@ assert.ok(requests.some(r => r.type === 'Audio' && r.filter === 'music-genre'));
 for (const type of ['MusicAlbum', 'Audio', 'AudioBook']) assert.ok(requests.some(r => r.type === type), type);
 const audioReads = requests.filter(r => r.method === 'GET' && r.path.startsWith('Audio/') && !r.status);
 assert.deepEqual([...new Set(audioReads.map(r => r.item))], ['Prelude', 'Coda', 'Tidal Reading'], 'Read both discs followed by the audiobook');
-const prelude = session('Prelude'), coda = session('Coda');
+// Android also receives a remote queue containing the same song and book.
+// Check every decoder lifetime independently, including repeated occurrences.
+const music = requests.filter(r => r.path.endsWith('/PlaybackInfo') && ['Prelude', 'Coda', 'Tidal Reading'].includes(r.item));
+assert.deepEqual(music.map(r => [r.item, r.cue]), [
+  ['Prelude', 0], ['Coda', 0], ['Tidal Reading', 170_000_000],
+  ...(sqlite ? [] : [['Coda', 150_000_000], ['Tidal Reading', 0]]),
+]);
+assert.equal(new Set(music.map(r => r.session)).size, music.length);
+const [prelude, coda, spoken, receivedSong, receivedBook] = music.map(open => {
+  const reports = session(open.item, open.session);
+  const firstRead = audioReads.find(r => r.item === open.item && r.session === open.session);
+  assert.ok(requests.indexOf(open) < requests.indexOf(firstRead) && requests.indexOf(firstRead) < requests.indexOf(reports[0]),
+    'Read the negotiated audio stream before reporting playback');
+  return reports;
+});
 assert.equal(prelude.at(-1).position, 30_000_000, 'The first track must reach its native end');
 assert.ok(requests.indexOf(prelude.at(-1)) < requests.indexOf(coda[0]), 'Close the completed track before starting the next one');
 assert.ok(coda.some(r => r.path === progress && r.paused && r.position > 0), 'Report the remote pause on the second track');
@@ -172,8 +186,6 @@ assert.ok(!coda.some(r => r.paused && r.position === 300_000_000), 'A cancelled 
 assert.equal(coda.at(-1).position, 250_000_000, 'Closing the library preserves the selected lyric');
 assert.equal(coda.at(-1).paused, true);
 
-const spoken = session('Tidal Reading');
-assert.equal(requests.find(r => r.item === 'Tidal Reading' && r.path.endsWith('/PlaybackInfo'))?.cue, 170_000_000);
 assert.ok(requests.some(r => r.item === 'Tidal Reading' && r.path === 'MediaSegments/' + 'b'.repeat(32)));
 assert.ok(spoken.some(r => r.path === progress && r.paused && r.position === 540_000_000), 'Skip the introduction while paused');
 assert.ok(!spoken.some(r => r.paused && r.position === 740_000_000), 'Crossing a chapter boundary in a preview does not report a seek');
@@ -211,6 +223,20 @@ const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|L
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
 if (!sqlite) {
+  assert.ok(requests.indexOf(receivedSong.at(-1)) < requests.indexOf(receivedBook[0]));
+  const order = receivedSong[0].queue;
+  assert.deepEqual(order.map(row => row.Id), ['7'.repeat(32), '7'.repeat(32), 'b'.repeat(32)]);
+  assert.equal(new Set(order.map(row => row.PlaylistItemId)).size, 3);
+  for (const [reports, index] of [[receivedSong, 1], [receivedBook, 2]]) {
+    for (const row of reports) {
+      assert.deepEqual(row.queue, order);
+      assert.equal(row.occurrence, order[index].PlaylistItemId);
+    }
+  }
+  assert.ok(receivedSong.at(-1).paused && Math.abs(receivedSong.at(-1).position - 120_000_000) < 10_000_000);
+  assert.equal(receivedBook[0].muted, true);
+  assert.equal(receivedBook[0].volume, 52);
+  assert.equal(receivedBook.at(-1).muted, false);
   const cast = requests.filter(row => row.cast);
   assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode',
     'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist', 'Playing/Stop',
