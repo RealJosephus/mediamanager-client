@@ -354,9 +354,19 @@ export interface SourcePlaylistSettingsChange {
   /** Deltas only. Unmentioned grants must be preserved. */
   permissions?: readonly Pick<SourcePlaylistRecipient, 'id' | 'access'>[];
 }
+export interface SourcePlaylistAddition {
+  id: string;
+  title: string;
+  itemIds: readonly string[];
+}
+export interface SourcePlaylistAdditionReview {
+  review: string;
+  itemCount: number;
+  containsDuplicates: boolean;
+}
 export type SourcePlaylistEdit =
   | { type: 'create'; name: string; itemIds: readonly string[] }
-  | { type: 'add'; id: string; itemIds: readonly string[] }
+  | { type: 'add'; id: string; itemIds: readonly string[]; decision?: { review: string; duplicates: 'skip' | 'keep' } }
   | { type: 'move'; id: string; index: number; entryId: string; itemId: string; to: number }
   | { type: 'remove'; id: string; index: number; entryId: string; itemId: string; confirmAllCopies: boolean };
 export interface SourcePlaylistContract {
@@ -370,7 +380,9 @@ export interface SourcePlaylistContract {
   reviewListDeletion?(revision: string, target: SourceListTarget, signal?: AbortSignal): Promise<SourceListDeletion>;
   /** Reauthorize and consume a matching review before committing, then verify removal. */
   deleteMediaList?(revision: string, confirmed: SourceListDeletion, signal?: AbortSignal): Promise<void>;
-  editPlaylist(revision: string, change: SourcePlaylistEdit, signal?: AbortSignal): Promise<{ id: string }>;
+  /** Resolve expandable items before prompting. A decision is bound to this exact account and selection. */
+  reviewPlaylistAddition?(revision: string, target: SourcePlaylistAddition, signal?: AbortSignal): Promise<SourcePlaylistAdditionReview | undefined>;
+  editPlaylist(revision: string, change: SourcePlaylistEdit, signal?: AbortSignal): Promise<{ id: string; addedCount?: number }>;
 }
 
 /** Collections can be visible to other profiles. Membership has no user-defined order. */

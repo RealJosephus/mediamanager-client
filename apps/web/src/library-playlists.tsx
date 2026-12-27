@@ -149,6 +149,13 @@ export function LibraryPlaylists(props: ListProps) {
       </>}
     </div>
     {state.editor && <PlaylistSettings {...state.editor} />}
+    {state.duplicate && <Confirmation title={state.duplicateLabel} onCancel={state.back} busy={state.saving}
+      action={{ label: t('catalog:addAgain'), run: () => state.resolveDuplicates('keep') }}
+      alternative={{ label: t('catalog:skipDuplicates'), run: () => state.resolveDuplicates('skip') }}>
+      <p><bdi>{state.duplicate.title}</bdi></p>
+      <p dir="auto">{route.title}</p>
+      <p dir="auto">{subtitle}</p>
+    </Confirmation>}
     {state.deletion && <Confirmation title={state.deleteLabel} onCancel={state.back} busy={state.saving}
       action={{ label: t('common:delete'), danger: true, run: state.confirmDeletion }}>
       <p><bdi>{state.deletion.title}</bdi></p>

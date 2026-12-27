@@ -78,7 +78,24 @@ export async function verifyPlaylist(t, source, kind, first, second, { version, 
     return list.entries;
   };
   await rows(revision, [first]);
-  await source.editPlaylist(revision, { type: 'add', id, itemIds: [second, first] });
+  const itemIds = [second, first];
+  if (kind === 'jellyfin') {
+    assert.equal(await source.reviewPlaylistAddition(revision, { id, title: name, itemIds }), undefined);
+    await source.editPlaylist(revision, { type: 'add', id, itemIds });
+  } else {
+    const append = async (itemIds, duplicates, expected) => {
+      const summary = await source.reviewPlaylistAddition(revision, { id, title: name, itemIds });
+      assert.equal(summary.containsDuplicates, true);
+      assert.equal(summary.itemCount, itemIds.length);
+      const change = { type: 'add', id, itemIds, decision: { review: summary.review, duplicates } };
+      const result = await source.editPlaylist(revision, change);
+      assert.equal(result.addedCount, expected);
+      await assert.rejects(source.editPlaylist(revision, change), /configuration-changed/);
+    };
+    await append([first], 'skip', 0);
+    await rows(revision, [first]);
+    await append(itemIds, 'keep', 2);
+  }
   const original = await rows(revision, distinct ? [first, second] : [first, second, first]);
   if (probe) await probe(id);
   if (playback) await playback(id, [first, second]);

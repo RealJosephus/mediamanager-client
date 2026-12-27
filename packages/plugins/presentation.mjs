@@ -133,6 +133,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const playlistEntryIds = rules?.entryIds ?? variant, playlistMove = rules?.move;
     /** @type {import('./playlist-settings.mjs').SettingsMode | undefined} */
     const playlistSettingsMode = native ? 'conditional' : rules?.settings;
+    const playlistAdditionReview = native || variant && atLeast(version, '4.8.0.30');
     const [{ prefs }, dynamicRows, nextUp] = await Promise.all([
       readDisplay(dictionary),
       server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' })).then(list) : [],
@@ -174,7 +175,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       return card;
     }
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
-      modernFilters, supportsNextUpOptions, playlistEntryIds, playlistMove, playlistSettingsMode, plan, map };
+      modernFilters, supportsNextUpOptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
   }
   /** @param {string} revision @param {AbortSignal} [signal] */
   function check(revision, signal) {

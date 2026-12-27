@@ -23,7 +23,7 @@ import {
   AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
-  type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion,
+  type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions, type SourceSubtitleFont,
@@ -299,6 +299,7 @@ export function createLibraryHub(
   const pendingWrites = new Map<string, Map<AbortController, string>>();
   const receivers = new Map<string, { owner: DeviceSession; enabled: boolean; pending: Promise<void> }>();
   const listDeletions = new Map<string, { revision: string; session: SourceSession; value: SourceListDeletion }>();
+  const listAdditions = new Map<string, { revision: string; session: SourceSession; review: string; selection: string }>();
   const transferTests = new Map<string, { id: string; controller: AbortController }>();
   const readingGrants = new Map<string, { readingId: string; controller: AbortController; book?: Pick<SourceBookManifest, 'id' | 'format'> }>();
   const directories = mediaDirectories(createId);
@@ -889,6 +890,7 @@ export function createLibraryHub(
       if (binding.slotId === slotId) binding.access?.abort();
     }
     listDeletions.delete(slotId);
+    listAdditions.delete(slotId);
     revokeReader(slotId);
     transferTests.get(slotId)?.controller.abort();
     transferTests.delete(slotId);
@@ -902,7 +904,7 @@ export function createLibraryHub(
     write: (session: SourceSession, signal: AbortSignal) => Promise<T>) {
     const writes = pendingWrites.get(slotId) ?? new Map<AbortController, string>();
     if (kind !== 'recording' && kind !== 'device' && [...writes.values()].includes(kind)) throw new Error('configuration-changed');
-    if (kind === 'list') listDeletions.delete(slotId);
+    if (kind === 'list') { listDeletions.delete(slotId); listAdditions.delete(slotId); }
     const active = new AbortController();
     writes.set(active, kind);
     pendingWrites.set(slotId, writes);
@@ -1862,9 +1864,27 @@ export function createLibraryHub(
         return session.savePlaylistSettings(revision, change, signal);
       });
     },
+    async reviewPlaylistAddition(slotId: string, revision: string, target: SourcePlaylistAddition) {
+      return withRevocableWrite(slotId, 'list', async (session, signal) => {
+        if (!session.editPlaylist) throw new Error('forbidden');
+        const selection = JSON.stringify([target.id, target.itemIds]);
+        const summary = await session.reviewPlaylistAddition?.(revision, { ...target, itemIds: [...target.itemIds] }, signal);
+        if (signal.aborted) throw new Error('forbidden');
+        if (summary === undefined) return;
+        const { review, itemCount, containsDuplicates } = summary;
+        if (!review || typeof review !== 'string' || typeof containsDuplicates !== 'boolean' ||
+          !Number.isSafeInteger(itemCount) || itemCount < 1) throw new Error('response');
+        listAdditions.set(slotId, { revision, session, review, selection });
+        return { review, itemCount, containsDuplicates };
+      });
+    },
     async editPlaylist(slotId: string, revision: string, change: SourcePlaylistEdit) {
+      const preview = listAdditions.get(slotId);
       return withRevocableWrite(slotId, 'list', (session, signal) => {
         if (!session.editPlaylist) throw new Error('forbidden');
+        if (change.type === 'add' && change.decision && (!preview || preview.revision !== revision || preview.session !== session ||
+          preview.review !== change.decision.review || preview.selection !== JSON.stringify([change.id, change.itemIds])))
+          throw new Error('configuration-changed');
         return session.editPlaylist(revision, change, signal);
       });
     },

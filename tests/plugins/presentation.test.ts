@@ -1400,6 +1400,56 @@ for (const version of ['10.10.2', '10.10.7']) test('Jellyfin ' + version + ' reo
   assert.equal(writes, 1);
 });
 
+test('a playlist duplicate decision is scoped to the selection, edit grant and current membership', async () => {
+  const contents = [a], writes: Row[] = [];
+  let allowed = true, edition = 'first';
+  const { session } = await fixture(emby, {
+    playlistWrite(path, body) {
+      assert.equal(path, 'Playlists/' + set + '/Items');
+      writes.push(body);
+      contents.push(b);
+      return Response.json({ ItemAddedCount: 1 });
+    },
+    pager(path, params) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist', Etag: edition, CanEditItems: allowed });
+      if (path.endsWith('/AddToPlaylistInfo')) {
+        assert.equal(params.get('Ids'), [a, b].join(','));
+        assert.equal(params.get('userId'), user);
+        return Response.json({ ContainsDuplicates: true, ItemCount: 2 });
+      }
+      assert.equal(params.get('ParentId'), set);
+      return Response.json({ Items: contents.map((Id, index) => ({ Id, Name: 'Live', Type: 'Audio', ListItemEntryId: 'p' + index })),
+        TotalRecordCount: contents.length });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const target = { title: 'Encore', id: set, itemIds: [a, b] };
+  const prepare = async () => {
+    const summary = await session.reviewPlaylistAddition!(revision, target);
+    assert.ok(summary?.containsDuplicates);
+    assert.equal(summary.itemCount, 2);
+    return { type: 'add' as const, id: set, itemIds: [a, b], decision: { review: summary.review, duplicates: 'skip' as const } };
+  };
+  const save = (change: Awaited<ReturnType<typeof prepare>>) => session.editPlaylist!(revision, change);
+  const swapped = await prepare();
+  await assert.rejects(save({ ...swapped, itemIds: [b, a] }), /configuration-changed/);
+  const stale = await prepare();
+  edition = 'second';
+  await assert.rejects(save(stale), /configuration-changed/);
+  const revoked = await prepare();
+  allowed = false;
+  await assert.rejects(save(revoked), /forbidden/);
+  allowed = true;
+  const older = await prepare();
+  await prepare();
+  await assert.rejects(save(older), /configuration-changed/);
+  assert.equal(writes.length, 0);
+  const confirmed = await prepare();
+  assert.deepEqual(await save(confirmed), { id: set, addedCount: 1 });
+  await assert.rejects(save(confirmed), /configuration-changed/);
+  assert.deepEqual(writes, [{ Ids: [a, b].join(','), userId: user, SkipDuplicates: true }]);
+});
+
 test('Emby checks every appended occurrence across pages, including album and season expansion, without repeating the write', async () => {
   const existing = Array.from({ length: 39 }, (_, index) => ({ Id: String(100 + index), Type: 'Audio', Name: 'Track ' + index }));
   const song = { Id: '401', AlbumId: '400', Type: 'Audio', Name: 'Overture' };

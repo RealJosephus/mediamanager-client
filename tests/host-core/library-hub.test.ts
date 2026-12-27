@@ -934,6 +934,10 @@ test('a PIN lock revokes a collection edit during preflight even if the same acc
     if (path.endsWith('/DisplayPreferences/usersettings')) return Response.json({ CustomPrefs: {} });
     if (path.endsWith('/Users/' + user + '/Items/811')) return Response.json({ Id: '811', Name: 'Films', Type: 'BoxSet', CanDelete: true });
     if (path.endsWith('/Items/811/DeleteInfo')) return Response.json({ Paths: [] });
+    if (path.endsWith('/Users/' + user + '/Items/812')) return Response.json({ Id: '812', Name: 'Films', Type: 'Playlist', CanEditItems: true });
+    if (path.endsWith('/Playlists/812/AddToPlaylistInfo')) return Response.json({ ContainsDuplicates: true, ItemCount: 1 });
+    if (path.endsWith('/Users/' + user + '/Items') && url.searchParams.get('ParentId') === '812')
+      return Response.json({ Items: [movie], TotalRecordCount: 1 });
     if (path.endsWith('/Users/' + user + '/Items')) {
       assert.equal(url.searchParams.get('Ids'), movie.Id);
       preflight = init?.signal ?? undefined;
@@ -958,6 +962,14 @@ test('a PIN lock revokes a collection edit during preflight even if the same acc
   await hub.lockProfiles();
   assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
   await assert.rejects(hub.deleteMediaList(slotId, revision, review), /configuration-changed/);
+  const afterLock = await hub.presentation(slotId, { television: false });
+  const target = { id: '812', itemIds: [movie.Id], title: 'Films' };
+  const duplicate = await hub.reviewPlaylistAddition(slotId, afterLock.revision, target);
+  assert.ok(duplicate?.containsDuplicates);
+  await hub.lockProfiles();
+  assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
+  await assert.rejects(hub.editPlaylist(slotId, afterLock.revision, { type: 'add', id: target.id, itemIds: target.itemIds,
+    decision: { review: duplicate.review, duplicates: 'keep' } }), /configuration-changed/);
   const change = { type: 'create' as const, itemIds: [movie.Id], name: 'Old' };
   const unlocked = await hub.presentation(slotId, { television: false });
   assert.notEqual(unlocked.revision, revision);

@@ -676,7 +676,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
         verified = await verifyPlaylist(scenario, account, kind, first, second, { version,
           playback: kind === 'jellyfin' ? playback : undefined,
           probe: kind === 'emby' ? id => queue(scenario, first, second, id, 'playlist') : undefined });
-        if (kind === 'emby') assert.deepEqual(writes, ['create', 'append', 'move', 'remove']);
+        if (kind === 'emby') assert.deepEqual(writes, ['create', 'append', 'append', 'move', 'remove']);
       } catch (error) {
         if (playlist) for (const order of [{}, { SortBy: 'ListItemOrder', SortOrder: 'Ascending' }]) {
           try {

@@ -8222,6 +8222,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const other = { Id: '6'.repeat(32), Name: 'Another film', Type: 'Movie' };
   const favorites = [feature, other];
   const items = [], writes = [];
+  const additions = [];
   const guest = '8'.repeat(32), former = '9'.repeat(32), settingsWrites = [];
   let shares = [{ UserId: former, CanEdit: false }], published = false, settingsVersion = 0, conflict = true;
   let editable = true, created = false, paged = false, denyDirectory = false;
@@ -8304,9 +8305,19 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       return json(200, { Id: id });
     }
     if (!editable) return json(403, {});
-    if (path === '/Playlists/' + id + '/Items' && req.method === 'POST') {
-      const adding = url.searchParams.get('Ids');
+    if (path === '/emby/Playlists/' + id + '/AddToPlaylistInfo' && req.method === 'GET') {
+      if (url.searchParams.get('userId') !== user) return json(403, {});
+      return json(200, { ItemCount: 1, ContainsDuplicates: items.some(row => row.Id === url.searchParams.get('Ids')) });
+    }
+    if (path === '/emby/Playlists/' + id + '/Items' && req.method === 'POST') {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const body = JSON.parse(Buffer.concat(parts));
+      additions.push(body);
+      const adding = body.Ids;
+      if (body.SkipDuplicates && items.some(row => row.Id === adding)) return json(200, { ItemAddedCount: 0 });
       writes.push('add-' + adding); items.push(adding === short.Id ? short : feature);
+      return json(200, { ItemAddedCount: 1 });
     } else if (path === '/Playlists/' + id + '/Items' && req.method === 'DELETE') {
       const itemId = url.searchParams.get('EntryIds');
       writes.push('remove-' + itemId); items.splice(0, items.length, ...items.filter(row => row.Id !== itemId));
@@ -8348,7 +8359,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   assert.ok(await tabs.getByRole('button', { name: 'Movies', exact: true })
     .evaluate(node => node.matches(':focus[aria-pressed=true]')));
   await button('Home').click();
-  async function add(title, create = false) {
+  async function add(title, create = false, skip = false) {
     denyDirectory = create;
     await button('More actions for ' + title).click();
     await button('Add to playlist').click();
@@ -8397,8 +8408,18 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
         await button('Back').click();
       }
       await picker.getByRole('button', { name: 'Weekend' }).click();
+      if (title === feature.Name) {
+        const prompt = page.getByRole('dialog', { name: 'This item is already in the playlist.' });
+        await prompt.getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
+        const previous = additions.length;
+        await page.keyboard.press('Escape');
+        await prompt.waitFor({ state: 'detached' });
+        assert.equal(additions.length, previous);
+        await picker.getByRole('button', { name: 'Weekend' }).click();
+        await prompt.getByRole('button', { name: skip ? 'Skip duplicates' : 'Add again' }).click();
+      }
     }
-    await picker.getByText('Added to playlist.').waitFor();
+    await picker.getByText(skip ? 'Everything was already in the playlist.' : 'Added to playlist.').waitFor();
     await picker.getByText('Weekend', { exact: true }).waitFor();
     assert.ok(await picker.getByRole('button', { name: 'Done' }).evaluate(node => node.matches(':focus')));
     await picker.getByRole('button', { name: create ? 'Done' : 'Back', exact: true }).click();
@@ -8407,7 +8428,10 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   }
   await add(feature.Name, true);
   await add(episodeLabel);
+  await add(feature.Name, false, true);
+  assert.deepEqual(items.map(row => row.Id), [feature.Id, short.Id]);
   await add(feature.Name);
+  assert.deepEqual(additions, [short.Id, feature.Id, feature.Id].map((Ids, index) => ({ Ids, userId: user, SkipDuplicates: index < 2 })));
   paged = true;
   await button('Library').click();
   await button('Your playlists').click();

@@ -220,6 +220,7 @@ export function openLibrarySource(host?: LibraryHost) {
       mediaList: (...args) => call('mediaList', ...args),
       instantMix: (...args) => call('instantMix', ...args),
       editPlaylist: (...args) => call('editPlaylist', ...args),
+      reviewPlaylistAddition: (...args) => call('reviewPlaylistAddition', ...args),
       playlistSettings: (...args) => call('playlistSettings', ...args),
       savePlaylistSettings: (...args) => call('savePlaylistSettings', ...args),
       reviewListDeletion: (...args) => call('reviewListDeletion', ...args),
@@ -227,7 +228,7 @@ export function openLibrarySource(host?: LibraryHost) {
       collectionDirectory: (...args) => call('collectionDirectory', ...args),
       editCollection: (...args) => call('editCollection', ...args),
     } satisfies Pick<Hub, 'playlistDirectory' | 'mediaList' | 'instantMix' | 'editPlaylist' | 'playlistSettings' | 'savePlaylistSettings'
-      | 'reviewListDeletion' | 'deleteMediaList' | 'collectionDirectory' | 'editCollection' | 'photo'>,
+      | 'reviewPlaylistAddition' | 'reviewListDeletion' | 'deleteMediaList' | 'collectionDirectory' | 'editCollection' | 'photo'>,
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),

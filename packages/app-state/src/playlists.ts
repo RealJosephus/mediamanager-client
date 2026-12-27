@@ -11,7 +11,7 @@ import type { PlaylistEditorClient, PlaylistEditorProps } from './playlist-setti
 export { usePlaylistEditor, type PlaylistEditorProps } from './playlist-settings.ts';
 
 type Client = PlaylistEditorClient & Pick<ReturnType<typeof createLibraryHub>, 'playlistDirectory' | 'collectionDirectory' | 'mediaList'
-  | 'editPlaylist' | 'editCollection' | 'photo' | 'instantMix' | 'reviewListDeletion' | 'deleteMediaList'>;
+  | 'editPlaylist' | 'reviewPlaylistAddition' | 'editCollection' | 'photo' | 'instantMix' | 'reviewListDeletion' | 'deleteMediaList'>;
 type ListEdit = { collection: true; change: SourceCollectionEdit } | { collection: false; change: SourcePlaylistEdit };
 export type AddToPlaylist = (slot: string, ids: string[], title: string) => void;
 export type ListRoute = { slot: string; collection?: boolean; id?: string; title?: string; itemIds?: string[]; selected?: number; selectedId?: string };
@@ -174,12 +174,13 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [list, set] = useState<SourceMediaList>();
   const [name, rename] = useState(''), [removing, confirm] = useState<SourceListMember>();
   const [deletion, review] = useState<SourceListDeletion>();
+  const [duplicate, ask] = useState<{ id: string; title: string; itemCount: number; review: string }>();
   const [creating, setCreating] = useState(false);
   const [editing, editSettings] = useState<string>(), [updated, savedSettings] = useState<string>();
   const [onlineMetadata, setOnlineMetadata] = useState(false);
   const collection = list ? list.kind === 'collection' : route.collection === true;
   const [failed, fail] = useState(''), [reading, pending] = useState<number | undefined>(0), [saving, save] = useState(false);
-  const [saved, success] = useState<{ title?: string }>();
+  const [saved, success] = useState<{ title?: string; skipped?: boolean }>();
   const [photo, view] = useState<string>();
   const [castMember, cast] = useState<SourceListMember>();
   const [mixNotice, setMixNotice] = useState<'library:loading' | 'library:mixEmpty' | 'library:mixFailed'>();
@@ -252,7 +253,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     } finally { if (serial === generation.current) pending(undefined); }
   }
   useEffect(() => {
-    editSettings(undefined); savedSettings(undefined); review(undefined);
+    editSettings(undefined); savedSettings(undefined); review(undefined); ask(undefined);
     cast(undefined);
     void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
@@ -267,11 +268,29 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     const serial = generation.current;
     save(true); fail(''); confirm(undefined);
     try {
-      const result = command.collection ? await client.editCollection(slot, revision, command.change)
-        : await client.editPlaylist(slot, revision, command.change);
+      let result: { id: string; addedCount?: number };
+      if (command.collection) result = await client.editCollection(slot, revision, command.change);
+      else {
+        let request = command.change;
+        if (request.type === 'add' && !request.decision) {
+          const { id, itemIds } = request;
+          const title = directory?.entries.find(row => row.id === id)?.title;
+          if (!title) throw new Error('configuration-changed');
+          const summary = await client.reviewPlaylistAddition(slot, revision, { id, title, itemIds });
+          if (serial !== generation.current) return;
+          if (summary?.containsDuplicates) {
+            restore(retryAt.current.index);
+            ask({ id, title, itemCount: summary.itemCount, review: summary.review });
+            return;
+          }
+          if (summary) request = { ...request, decision: { review: summary.review, duplicates: 'skip' } };
+        }
+        result = await client.editPlaylist(slot, revision, request);
+      }
       if (serial !== generation.current) return;
-      navigation.changed(command.collection && change.type === 'create');
-      if (itemIds) success({ title: change.type === 'create' ? change.name : directory?.entries.find(row => row.id === result.id)?.title });
+      if (result.addedCount !== 0) navigation.changed(command.collection && change.type === 'create');
+      if (itemIds) success({ skipped: result.addedCount === 0,
+        title: change.type === 'create' ? change.name : directory?.entries.find(row => row.id === result.id)?.title });
       else {
         // Keep the disabled rows in place until the server confirms the new order.
         if (target != null) navigation.select(target);
@@ -289,7 +308,14 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
         const denied = error === 'unauthorized' || error === 'forbidden';
         fail(denied ? error : 'collection-unconfirmed');
       } else fail(error);
-    } finally { writing.current = false; save(false); }
+    } finally {
+      if (serial === generation.current && change.type === 'add' && 'decision' in change) ask(undefined);
+      writing.current = false; save(false);
+    }
+  }
+  function resolveDuplicates(duplicates: 'skip' | 'keep') {
+    if (duplicate && itemIds && !collection) void edit({ collection: false, change: { type: 'add', itemIds,
+      id: duplicate.id, decision: { review: duplicate.review, duplicates } } });
   }
   const deleteLabel = message(collection ? 'catalog:deleteCollection' : 'catalog:deletePlaylist');
   const deleteHint = message(collection ? 'catalog:deleteCollectionHint' : 'catalog:deletePlaylistHint');
@@ -343,6 +369,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   function back() {
     if (saving) return;
     if (castMember) { restore(castMember.index); cast(undefined); }
+    else if (duplicate) ask(undefined);
     else if (deletion) review(undefined);
     else if (removing) confirm(undefined);
     else if (creating && !saved) { setCreating(false); fail(''); }
@@ -483,7 +510,8 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const nameLabel = message(collection ? 'catalog:collectionName' : 'catalog:playlistName');
   const removeLabel = message(collection ? 'catalog:removeFromCollection' : 'catalog:removeItem');
   const confirmRemoval = removing && message(collection ? 'catalog:confirmCollectionRemoval' : removalMessage(removing));
-  const savedLabel = message(collection ? 'catalog:collectionSaved' : 'catalog:playlistSaved');
+  const savedLabel = message(collection ? 'catalog:collectionSaved' : saved?.skipped ? 'catalog:playlistUnchanged' : 'catalog:playlistSaved');
+  const duplicateLabel = message(duplicate?.itemCount === 1 ? 'catalog:playlistDuplicate' : 'catalog:playlistDuplicates');
   const emptyLabel = message(collection ? 'catalog:emptyCollection' : 'catalog:emptyList');
   const metadataToggle = collection && account.model.collectionEditing?.onlineMetadata
     ? { label: message('catalog:collectionMetadata'), checked: onlineMetadata, onChange: setOnlineMetadata } : undefined;
@@ -493,6 +521,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     editor, openSettings, settingsSaved: !!editorKey && updated === editorKey && !failed && !loading,
     deleteLabel, deleteHint, deletion, openDeletion: deletable ? () => void deleteList() : undefined,
     confirmDeletion: () => { if (deletion) void deleteList(deletion); },
+    duplicate, duplicateLabel, resolveDuplicates,
     collection, metadataToggle, createLabel, nameLabel, savedLabel, removeLabel, confirmRemoval, emptyLabel,
     title, creating, showForm, beginCreate: () => { fail(''); setCreating(true); }, next: creating || error ? undefined : next,
     error, focus, back, removing, confirm, create, choose, unavailable, selectDisabled, retryPage, retry, canPlayVideo, playVideo,

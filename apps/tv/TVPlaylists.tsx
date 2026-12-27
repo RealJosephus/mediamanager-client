@@ -53,6 +53,18 @@ export function TVPlaylists(props: ListProps) {
           <View className="flex-row gap-4">
             <ConfirmationActions label={t('common:delete')} cancel={state.back} confirm={state.confirmDeletion} busy={state.saving} />
           </View>
+        </View> : state.duplicate ? <View className="gap-6 flex-1">
+          <ScrollView contentContainerStyle={{ gap: 16 }}>
+            <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{state.duplicateLabel}</Text>
+            <Text className="text-ink text-2xl">{state.duplicate.title}</Text>
+            <Text className="text-secondary text-lg">{route.title}</Text>
+            <Text className="text-secondary text-lg">{[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')}</Text>
+          </ScrollView>
+          <View className="flex-row flex-wrap gap-4">
+            <Action preferred label={t('common:cancel')} disabled={state.saving} press={state.back} />
+            <Action label={t('catalog:skipDuplicates')} disabled={state.saving} press={() => state.resolveDuplicates('skip')} />
+            <Action primary label={t('catalog:addAgain')} disabled={state.saving} press={() => state.resolveDuplicates('keep')} />
+          </View>
         </View> : removing ? <View className="gap-6 justify-center flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{mediaHeading(removing.card).text}</Text>
           <Text className="text-ink text-xl">{state.confirmRemoval}</Text>

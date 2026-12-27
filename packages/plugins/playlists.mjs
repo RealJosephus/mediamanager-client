@@ -19,6 +19,8 @@ import { validMetadataId } from './metadata-page.mjs';
 /** @typedef {Awaited<ReturnType<Contract['mediaList']>>} MediaList */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListTarget} Target */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceListDeletion} Review */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistAddition} Addition */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaylistAdditionReview} AdditionReview */
 /** @typedef {{ list: MediaList; rows: Row[]; order?: readonly string[] }} ListPage */
 const limit = 40;
 
@@ -67,7 +69,7 @@ function entryId(value) {
  * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
  *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; collectionWrites?: CollectionWrites;
  *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean;
- *     playlistMove?: PlaylistMoves; playlistSettingsMode?: SettingsMode } }} api
+ *     playlistMove?: PlaylistMoves; playlistSettingsMode?: SettingsMode; playlistAdditionReview?: boolean } }} api
  * @returns {Contract}
  */
 export function playlistMethods({ userId, variant, root, request, check, readAccount, collectionWrites }) {
@@ -78,6 +80,8 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   let serial = 0;
   /** @type {{ revision: string; display: Review; signature: string } | undefined} */
   let deletion;
+  /** @type {{ turn: number; revision: string; title: string; selection: string; signature: string; summary: AdditionReview } | undefined} */
+  let addition;
   /** @param {AbortSignal} [signal] */
   function bounded(signal) {
     if (signal?.aborted) throw new Error('forbidden');
@@ -340,12 +344,13 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   // An album, season or series may expand to multiple consecutive members.
   // Keep the possible boundaries between selections while streaming the new
   // suffix. This also distinguishes a repeated song from an unrelated write.
-  /** @param {string} revision @param {number} start @param {string[]} ids @param {AbortSignal} [signal] */
-  function appended(revision, start, ids, signal) {
+  /** @param {string} revision @param {number} start @param {string[]} ids @param {AbortSignal} [signal]
+   * @param {{ count: number; skip: boolean }} [result] */
+  function appended(revision, start, ids, signal, result) {
     const requested = ids.map(key);
     /** @param {MediaList} first @param {Row[]} rows @param {number} offset */
     return async (first, rows, offset) => {
-      if (first.total === undefined || first.total < start + requested.length) return false;
+      if (first.total === undefined || (result ? first.total !== start + result.count : first.total < start + requested.length)) return false;
       let positions = new Set([0]);
       for (;;) {
         for (const row of rows.slice(Math.max(0, start - offset))) {
@@ -354,6 +359,14 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
           const parents = [row.ParentId, row.AlbumId, row.SeasonId, row.SeriesId].filter(validId).map(key);
           /** @type {Set<number>} */
           const next = new Set();
+          // A skipped selection can be an individual entry or a whole album.
+          // Even when the server omits it, every observed addition must still
+          // match the remaining selections in their original order.
+          if (result?.skip) {
+            for (let i = Math.min(...positions); i < requested.length; i++) {
+              if (item === requested[i] || parents.includes(requested[i])) next.add(i + 1);
+            }
+          }
           for (const count of positions) {
             if (count && parents.includes(requested[count - 1])) next.add(count);
             if (count < requested.length && (item === requested[count] || parents.includes(requested[count]))) next.add(count + 1);
@@ -362,7 +375,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
           positions = next;
         }
         offset += rows.length;
-        if (offset >= first.total) return offset === first.total && positions.has(requested.length);
+        if (offset >= first.total) return offset === first.total && (result?.skip || positions.has(requested.length));
         if (!rows.length) return false;
         const page = await readMediaList(revision, first.id, offset, signal);
         if (!page.list.editable || page.list.kind !== 'playlist' || signal?.aborted) throw new Error('forbidden');
@@ -455,9 +468,47 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     } finally { writing = false; }
   };
 
+  /** @param {string} revision @param {Addition} target @param {AbortSignal} [signal] */
+  async function additionSnapshot(revision, target, signal) {
+    const state = check(revision);
+    if (!state.playlistAdditionReview || state.policy.IsDisabled === true) throw new Error('forbidden');
+    const { base, editable, collection, item } = await access(id(target.id), signal);
+    if (collection || !editable) throw new Error('forbidden');
+    if (item.Name.trim() !== target.title) throw new Error('configuration-changed');
+    if (!Array.isArray(target.itemIds) || !target.itemIds.length) throw new Error('response');
+    const ids = target.itemIds.map(id);
+    const path = (variant ? '' : 'emby/') + base;
+    const query = new URLSearchParams({ Ids: ids.join(','), userId });
+    const info = await get(path + '/AddToPlaylistInfo?' + query, signal);
+    const itemCount = totalCount(info.ItemCount);
+    if (!itemCount || typeof info.ContainsDuplicates !== 'boolean') throw new Error('response');
+    const { list, rows } = await readMediaList(revision, target.id, 0, signal, 'playback');
+    if (list.kind !== 'playlist' || list.title !== target.title || list.total === undefined) throw new Error('configuration-changed');
+    const signature = JSON.stringify([itemCount, info.ContainsDuplicates, list.membershipRevision, list.total,
+      rows.map(row => [row.Id, row.ListItemEntryId ?? row.PlaylistItemId])]);
+    return { path, signature, start: list.total, itemCount, containsDuplicates: info.ContainsDuplicates };
+  }
+
+  /** @type {NonNullable<Contract['reviewPlaylistAddition']>} */
+  const reviewPlaylistAddition = async (revision, target, signal) => {
+    if (writing) throw new Error('configuration-changed');
+    const turn = ++serial;
+    addition = deletion = undefined;
+    if (!check(revision).playlistAdditionReview) return;
+    const selection = JSON.stringify([target.id, target.itemIds]);
+    const { signature, itemCount, containsDuplicates } = await additionSnapshot(revision, target, signal);
+    check(revision);
+    if (turn !== serial || writing || signal?.aborted) throw new Error('configuration-changed');
+    const summary = { review: instance + ':' + turn, itemCount, containsDuplicates };
+    addition = { turn, revision, title: target.title, selection, signature, summary };
+    return { ...summary };
+  };
+
   /** @type {Contract['editPlaylist']} */
   const editPlaylist = async (revision, change, signal) => {
     if (writing) throw new Error('configuration-changed');
+    const preview = addition?.turn === serial ? addition : undefined;
+    addition = undefined;
     deletion = undefined; ++serial;
     writing = true;
     try {
@@ -476,6 +527,26 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
           const playlistId = id(record(await created.json()).Id);
           check(revision);
           return { id: playlistId };
+        }
+        if (change.decision) {
+          const { review, duplicates } = change.decision;
+          if (!preview || preview.revision !== revision || preview.summary.review !== review ||
+            preview.selection !== JSON.stringify([change.id, ids]) || !['keep', 'skip'].includes(duplicates))
+            throw new Error('configuration-changed');
+          const current = await additionSnapshot(revision, { id: change.id, title: preview.title, itemIds: ids }, signal);
+          if (preview.signature !== current.signature) throw new Error('configuration-changed');
+          const skip = duplicates === 'skip';
+          check(revision);
+          const response = await send(current.path + '/Items', { method: 'POST',
+            body: JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: skip }) }, signal);
+          const count = totalCount(record(await response.json()).ItemAddedCount);
+          if (count === undefined || count > current.itemCount || (!skip || !current.containsDuplicates) && count !== current.itemCount)
+            throw new Error('configuration-changed');
+          const { start } = current;
+          await confirmOrder(revision, change.id, count ? start : 0, count
+            ? appended(revision, start, ids, signal, { count, skip }) : list => list.total === start, signal);
+          check(revision);
+          return { id: change.id, addedCount: count };
         }
         const { base, editable, collection } = await access(change.id, signal);
         check(revision);
@@ -635,7 +706,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
   return {
     playlistDirectory: (revision, offset) => directory(revision, offset, 'Playlist'),
     collectionDirectory: (revision, offset) => directory(revision, offset, 'BoxSet'),
-    mediaList, editPlaylist, editCollection, reviewListDeletion, deleteMediaList,
+    mediaList, reviewPlaylistAddition, editPlaylist, editCollection, reviewListDeletion, deleteMediaList,
     ...(!variant ? { playlistSettings, savePlaylistSettings } : {}),
   };
 }
