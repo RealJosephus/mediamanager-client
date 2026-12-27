@@ -26,6 +26,7 @@ on:
       - 'packages/libmedia-custom/src/subtitle-fonts.ts'
       - 'tests/integration/metadata.mjs'
       - 'tests/integration/account-copy.mjs'
+      - 'tests/integration/account-notifications.mjs'
       - 'tests/integration/video-versions.mjs'
       - 'packages/plugins/account-copy*.mjs'
       - 'tests/integration/artwork.mjs'

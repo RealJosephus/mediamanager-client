@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { createRealtimeSockets } from '../../packages/app-state/src/realtime-sockets.ts';
+import * as manager from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
+import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
+import managerManifest from '../../packages/plugins/source-mediamanager/manifest.json' with { type: 'json' };
+import jellyfinManifest from '../../packages/plugins/source-jellyfin/manifest.json' with { type: 'json' };
+import embyManifest from '../../packages/plugins/source-emby/manifest.json' with { type: 'json' };
+
+const profiles = { mediamanager: [managerManifest, manager], jellyfin: [jellyfinManifest, jellyfin], emby: [embyManifest, emby] };
+
+// The administrator edits an independent account through the normal form.
+// The clients only see invalidations. They must read their own permissions.
+export async function verifyAccountNotifications(kind, address, username, password, modify) {
+  const sources = (kind === 'mediamanager' ? Object.values(profiles) : [profiles[kind]])
+    .map(([manifest, module]) => ({ manifest, connect: module.connectSource, restore: module.restoreSource }));
+  const logins = [];
+  const hub = createLibraryHub(sources, '1', { fetchSource: () => async (url, init) => {
+    if (new URL(url).pathname.endsWith('/Users/AuthenticateByName')) logins.push(url.pathname);
+    return fetch(url, init);
+  } });
+  const slots = [], notices = [];
+  const sockets = createRealtimeSockets(notice => notices.push(notice));
+  async function wait(description, predicate) {
+    const end = Date.now() + 12000;
+    while (!predicate() && Date.now() < end) await delay(25);
+    assert.ok(predicate(), description + ': ' + JSON.stringify(notices.map(n => [n.type, n.slotId])));
+  }
+  try {
+    for (const { manifest } of sources) {
+      const slot = await hub.connectSlot({ pluginId: manifest.id, deviceId: randomUUID(), values: { address, username, password } });
+      assert.equal(slot.capabilities.includes('declarativeAdmin'), false);
+      slots.push(slot);
+    }
+    sockets.replace(hub.realtimeSlots());
+    await wait('connected accounts', () => slots.every(slot => sockets.isConnected(slot.slotId)));
+    async function change(input, admin, name) {
+      const previous = notices.length;
+      await modify(input);
+      await wait('authenticated account change', () => slots.every(({ slotId }) => notices.slice(previous)
+        .some(n => n.slotId === slotId && n.type === 'configuration-changed')));
+      for (const { slotId } of slots) assert.equal(await hub.refreshAccess(slotId), true);
+      sockets.replace(hub.realtimeSlots());
+      const view = await hub.connectionOverview();
+      assert.equal(view.slots.length, slots.length);
+      assert.deepEqual(view.unavailable, []);
+      for (const slot of view.slots) {
+        assert.equal(slot.username, name);
+        assert.equal(slot.capabilities.includes('declarativeAdmin'), admin);
+        const wire = hub.realtimeSlots().find(item => item.slotId === slot.slotId);
+        assert.ok(wire);
+        assert.equal(!!wire.adminFeeds, admin);
+        if (admin) {
+          const tasks = await hub.loadAdminView(slot.slotId, 'tasks');
+          assert.equal(tasks.live?.topic, 'tasks');
+          assert.ok(tasks.pages.length);
+        } else await assert.rejects(hub.loadAdminView(slot.slotId), /forbidden/);
+      }
+    }
+    await change(true, true, username);
+    await change(username + ' East', true, username + ' East');
+    await change(false, false, username + ' East');
+    await change(username, false, username);
+    assert.equal(logins.length, slots.length);
+    assert.equal(notices.filter(n => n.type === 'connected').length, slots.length);
+    for (const notice of notices.filter(n => n.type === 'configuration-changed')) {
+      assert.deepEqual(notice, { slotId: notice.slotId, type: 'configuration-changed' });
+    }
+  } finally {
+    await sockets.close();
+    await hub.signOut();
+    await hub.close();
+  }
+}

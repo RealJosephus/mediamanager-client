@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
+import { verifyAccountNotifications } from './account-notifications.mjs';
 
 export async function verifyLibraryOptions(owner, page, read, restore, kind = 'mediamanager') {
   const original = await read();
@@ -1048,6 +1049,13 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   const changed = await view(added.value);
   assert.equal(changed.values.accountName, renamed);
   await perform(changed, 'changePassword', { newPassword: replacement, repeatPassword: replacement });
+  await verifyAccountNotifications(kind, address, renamed, replacement, async update => {
+    const state = await view(added.value);
+    if (typeof update === 'string') return perform(state, 'renameUser', { accountName: update });
+    const grants = { ...(state.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {}), 'policy.IsAdministrator': update };
+    const applied = await session.saveAdminState(grants, state.baselineSnapshot);
+    assert.equal(applied.values['policy.IsAdministrator'], update);
+  });
   const personal = await signIn(renamed, replacement);
   const next = randomUUID();
   try {
