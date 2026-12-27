@@ -1,4 +1,5 @@
 import { streamAddress } from '@mediamanager/app-state/stream-address';
+import { discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
 
 export interface ParsedDirectStream {
   readonly url: string;
@@ -57,14 +58,18 @@ export function parseDirectStreamUrl(
 }
 
 const probeBytes = 4096;
-async function inspectPrefix(response: Response) {
+async function inspectPrefix(response: Response, signal: AbortSignal) {
   const reader = response.body?.getReader();
   if (!reader) return;
   const bytes = new Uint8Array(probeBytes);
   let length = 0;
+  const cancel = () => { void reader.cancel(signal.reason).catch(() => undefined); };
+  signal.addEventListener('abort', cancel, { once: true });
   try {
+    signal.throwIfAborted();
     while (length < bytes.length) {
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       if (done) break;
       const part = value.subarray(0, bytes.length - length);
       bytes.set(part, length); length += part.length;
@@ -83,19 +88,44 @@ async function inspectPrefix(response: Response) {
         return text.includes('webm') ? 'webm' : 'mkv';
       if (length >= 377 && bytes[0] === 71 && bytes[188] === 71 && bytes[376] === 71) return 'ts';
     }
-  } finally { reader.releaseLock(); }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    reader.releaseLock();
+  }
+}
+
+async function probe<T>(url: string, owner: AbortSignal, fetcher: typeof fetch,
+  inspect: (response: Response, signal: AbortSignal) => Promise<T>) {
+  owner.throwIfAborted();
+  const transport = new AbortController();
+  const signal = AbortSignal.any([owner, transport.signal]);
+  const deadline = setTimeout(() => transport.abort(new DOMException('Media probe timed out', 'TimeoutError')), 15000);
+  let response: Response | undefined;
+  try {
+    response = await fetchMediaResponse(fetcher, url, { headers: { Range: 'bytes=0-' + (probeBytes - 1) },
+      credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal });
+    signal.throwIfAborted();
+    if (response.status >= 400) throw Error('media-http-' + response.status);
+    const result = await inspect(response, signal);
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+    // The player reopens the original URL. Stop a server that ignored Range
+    // as soon as the format is known, even if reader cleanup is still pending.
+    transport.abort();
+    if (response) discardMedia(response);
+  }
 }
 
 /** Bound probes even if the server ignores Range. A mislabeled movie must
  * never be buffered in full by the playlist parser. */
 export async function confirmHls(url: string, signal: AbortSignal, fetcher: typeof fetch = fetch) {
-  const response = await fetcher(url, { headers: { Range: 'bytes=0-' + (probeBytes - 1) },
-    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
-  try {
-    signal.throwIfAborted();
-    if (response.status >= 400) throw Error('media-http-' + response.status);
-    return response.ok && await inspectPrefix(response) === 'm3u8';
-  } finally { await response.body?.cancel().catch(() => undefined); }
+  return probe(url, signal, fetcher, async (response, lifetime) =>
+    response.ok && await inspectPrefix(response, lifetime) === 'm3u8');
 }
 
 /** Some media servers expose a signed endpoint with no container name. Only
@@ -104,19 +134,15 @@ export async function resolveDirectStream(stream: ParsedDirectStream, signal: Ab
   fetcher: typeof fetch = fetch, canPlayType?: (mimeType: string) => boolean): Promise<ParsedDirectStream | undefined> {
   signal.throwIfAborted();
   if (stream.extension && !['php', 'aspx', 'cgi', 'ashx', 'jsp', 'bin'].includes(stream.extension)) return stream;
-  const response = await fetcher(stream.url, { headers: { Range: 'bytes=0-' + (probeBytes - 1) },
-    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
-  try {
-    signal.throwIfAborted();
-    if (response.status >= 400) throw Error('media-http-' + response.status);
+  return probe(stream.url, signal, fetcher, async (response, lifetime) => {
     if (response.status !== 200 && response.status !== 206) return;
     const range = response.headers.get('Content-Range');
     if (response.status === 206 && range && !/^bytes 0-\d+\/(?:\d+|\*)$/i.test(range)) return;
     const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() ?? '';
-    const extension = formats.get(type) ?? await inspectPrefix(response);
-    signal.throwIfAborted();
+    const extension = formats.get(type) ?? await inspectPrefix(response, lifetime);
+    lifetime.throwIfAborted();
     if (!extension) return;
     const candidate = type === 'audio/webm' ? type : nativeStreamTypes[extension];
     return { ...stream, extension, isHls: extension === 'm3u8', contentType: playableType(candidate, canPlayType) };
-  } finally { await response.body?.cancel().catch(() => undefined); }
+  });
 }

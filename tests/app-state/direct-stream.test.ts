@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import test from 'node:test';
-import { parseDirectStreamUrl, resolveDirectStream } from '../../apps/web/src/direct-stream.ts';
+import { confirmHls, parseDirectStreamUrl, resolveDirectStream } from '../../apps/web/src/direct-stream.ts';
 
 test('parseDirectStreamUrl accepts HTTP(S) media and adaptive stream URLs and rejects unsafe schemes', () => {
   assert.equal(parseDirectStreamUrl(''), null);
@@ -89,4 +91,64 @@ test('direct stream probes release failed responses and report only the HTTP sta
       { message: 'media-http-' + status });
     assert.ok(cancelled);
   }
+});
+
+test('direct probes disconnect an origin that ignores Range as soon as the format is known', { timeout: 8000 }, async t => {
+  const closed = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const server = createServer((request, response) => {
+    assert.equal(request.headers.range, 'bytes=0-4095');
+    const playlist = request.url === '/playlist';
+    const end = closed[playlist ? 0 : 1]!;
+    response.once('close', () => end.resolve());
+    response.writeHead(200, { 'Content-Type': playlist ? 'application/octet-stream' : 'video/mp4' });
+    response.write(playlist ? '#EXTM3U\n' : 'movie');
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = 'http://127.0.0.1:' + address.port;
+  assert.equal(await confirmHls(base + '/playlist', t.signal), true);
+  await closed[0]!.promise;
+  const stream = parseDirectStreamUrl(base + '/movie')!;
+  assert.equal((await resolveDirectStream(stream, t.signal))?.extension, 'mp4');
+  await closed[1]!.promise;
+  assert.equal(t.signal.aborted, false);
+});
+
+test('caller cancellation and the probe deadline stop a partial prefix despite stalled body cleanup', { timeout: 5000 }, async t => {
+  const stream = parseDirectStreamUrl('https://media.example/play')!;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const ownerCancelled of [true, false]) {
+    const owner = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('#EX')); },
+      pull() { waiting.resolve(); },
+      cancel() { cancelled++; return new Promise<void>(() => {}); },
+    }, { highWaterMark: 0 });
+    const stalled = async () => new Response(body);
+    const pending = ownerCancelled ? confirmHls(stream.url, owner.signal, stalled)
+      : resolveDirectStream(stream, owner.signal, stalled);
+    await waiting.promise;
+    if (ownerCancelled) owner.abort();
+    else t.mock.timers.tick(15000);
+    await assert.rejects(pending, { name: ownerCancelled ? 'AbortError' : 'TimeoutError' });
+    assert.equal(cancelled, 1);
+    assert.equal(body.locked, false);
+  }
+});
+
+test('an aborted direct probe rejects before late headers and discards the eventual body', { timeout: 5000 }, async () => {
+  const headers = Promise.withResolvers<Response>();
+  const owner = new AbortController();
+  let discarded = false;
+  const pending = confirmHls('https://media.example/play', owner.signal, () => headers.promise);
+  owner.abort(Error('new selection'));
+  await assert.rejects(pending, /new selection/);
+  headers.resolve(new Response(new ReadableStream({ cancel() { discarded = true; } })));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(discarded, true);
 });
