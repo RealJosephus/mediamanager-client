@@ -125,7 +125,6 @@ assert.equal(sharing.filter(r => r.method === 'POST').length, 1, 'Cancelling the
 assert.ok(grant >= 3 && sharing.slice(0, grant).every(r => r.method === 'GET' && !r.sharing));
 assert.ok(sharing[grant].sharing && sharing.slice(grant + 1).filter(r => r.method === 'GET' && r.sharing).length >= 2,
   'Confirm the change and load the saved list after leaving the settings screen');
-const opening = session('Hillside'), closing = session('Sunset');
 const programme = requests.filter(r => r.path === 'emby/Playlists/' + 'af'.repeat(16) + '/Items');
 assert.deepEqual(programme.map(r => r.offset), [0, 0, 0], 'Recheck the read-only playlist separately for remote and local playback');
 const remote = requests.filter(r => r.cast && r.index !== null);
@@ -136,25 +135,30 @@ assert.equal(remote[0].position, 0);
 assert.equal(remote[0].edition, 'e2'.repeat(16));
 assert.ok(requests.indexOf(programme[1]) < requests.indexOf(remote[0]) && requests.indexOf(remote[0]) < requests.indexOf(programme[2]));
 const prepared = requests.filter(r => r.path.endsWith('/PlaybackInfo') && ['Hillside', 'Sunset'].includes(r.item));
-assert.deepEqual(prepared.map(r => [r.item, r.source, r.position]), [
+const editions = [
   ['Hillside', 'e1'.repeat(16), 0], ['Sunset', 'e2'.repeat(16), 320_000_000],
-]);
+];
+assert.deepEqual(prepared.map(r => [r.item, r.source, r.position]), sqlite ? editions : [...editions, ...editions]);
+assert.equal(new Set(prepared.map(r => r.session)).size, prepared.length);
+const visits = prepared.map(play => session(play.item, play.session));
 for (const [index, play] of prepared.entries()) {
-  const history = requests.findIndex(r => r.method === 'GET' && r.edition === play.source && r.position === play.position);
-  assert.ok(history > requests.indexOf(index ? opening.at(-1) : programme[2]) && history < requests.indexOf(play),
+  const after = requests.indexOf(index ? visits[index - 1].at(-1) : programme[2]);
+  const history = requests.findIndex((r, i) => i > after && r.method === 'GET' && r.edition === play.source && r.position === play.position);
+  assert.ok(history > after && history < requests.indexOf(play),
     'Read the selected edition history before negotiating ' + play.item);
+  const read = requests.find(r => r.method === 'GET' && r.path.startsWith('Videos/') && r.item === play.item && r.session === play.session && r.range);
+  assert.ok(requests.indexOf(play) < requests.indexOf(read) && requests.indexOf(read) < requests.indexOf(visits[index][0]),
+    'Read the selected video before reporting playback');
+  assert.ok(visits[index].some(r => r.path === progress && r.paused), 'Report the pause before leaving ' + play.item);
 }
+const [opening, closing] = visits;
 assert.deepEqual([opening[0].session, closing[0].session], ['a1'.repeat(16), 'a2'.repeat(16)]);
 assert.ok(requests.indexOf(programme[1]) < requests.indexOf(prepared[0]));
 assert.ok(requests.indexOf(opening.at(-1)) < requests.indexOf(prepared[1]));
-assert.ok(opening.some(row => row.path === progress && row.paused), 'Report the pause before selecting the next video');
 assert.ok(closing.some(row => row.path === progress && row.paused && row.position >= 310_000_000 && row.position < 600_000_000),
   'Report the pause on the resumed last edition before the natural end');
 assert.ok(requests.indexOf(prepared[1]) < requests.indexOf(closing[0]));
 assert.ok(opening.at(-1).position < 240_000_000 && closing[0].position >= 310_000_000);
-for (const item of ['Hillside', 'Sunset']) {
-  assert.ok(requests.some(r => r.method === 'GET' && r.path.startsWith('Videos/') && r.item === item && r.range));
-}
 
 assert.ok(requests.some(r => r.path === 'Artists'));
 assert.ok(requests.some(r => r.path === 'MusicGenres'));
@@ -167,10 +171,10 @@ assert.deepEqual([...new Set(audioReads.map(r => r.item))], ['Prelude', 'Coda', 
 const music = requests.filter(r => r.path.endsWith('/PlaybackInfo') && ['Prelude', 'Coda', 'Tidal Reading'].includes(r.item));
 assert.deepEqual(music.map(r => [r.item, r.cue]), [
   ['Prelude', 0], ['Coda', 0], ['Tidal Reading', 170_000_000],
-  ...(sqlite ? [] : [['Coda', 150_000_000], ['Tidal Reading', 0]]),
+  ...(sqlite ? [] : [['Coda', 150_000_000], ['Coda', 0], ['Coda', 0], ['Tidal Reading', 0]]),
 ]);
 assert.equal(new Set(music.map(r => r.session)).size, music.length);
-const [prelude, coda, spoken, receivedSong, receivedBook] = music.map(open => {
+const [prelude, coda, spoken, receivedSong, priorSong, repeatedSong, receivedBook] = music.map(open => {
   const reports = session(open.item, open.session);
   const firstRead = audioReads.find(r => r.item === open.item && r.session === open.session);
   assert.ok(requests.indexOf(open) < requests.indexOf(firstRead) && requests.indexOf(firstRead) < requests.indexOf(reports[0]),
@@ -223,19 +227,21 @@ const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|L
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
 if (!sqlite) {
-  assert.ok(requests.indexOf(receivedSong.at(-1)) < requests.indexOf(receivedBook[0]));
   const order = receivedSong[0].queue;
   assert.deepEqual(order.map(row => row.Id), ['7'.repeat(32), '7'.repeat(32), 'b'.repeat(32)]);
   assert.equal(new Set(order.map(row => row.PlaylistItemId)).size, 3);
-  for (const [reports, index] of [[receivedSong, 1], [receivedBook, 2]]) {
+  for (const [reports, index] of [[receivedSong, 1], [priorSong, 0], [repeatedSong, 1], [receivedBook, 2]]) {
     for (const row of reports) {
       assert.deepEqual(row.queue, order);
       assert.equal(row.occurrence, order[index].PlaylistItemId);
     }
   }
   assert.ok(receivedSong.at(-1).paused && Math.abs(receivedSong.at(-1).position - 120_000_000) < 10_000_000);
-  assert.equal(receivedBook[0].muted, true);
-  assert.equal(receivedBook[0].volume, 52);
+  for (const [before, after] of [[receivedSong, priorSong], [priorSong, repeatedSong], [repeatedSong, receivedBook]]) {
+    assert.ok(requests.indexOf(before.at(-1)) < requests.indexOf(after[0]), 'Close the previous receiver session before the next start');
+    assert.equal(after[0].muted, true);
+    assert.equal(after[0].volume, 52);
+  }
   assert.equal(receivedBook.at(-1).muted, false);
   const cast = requests.filter(row => row.cast);
   assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode',

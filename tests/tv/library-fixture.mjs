@@ -75,7 +75,7 @@ const remoteMovie = { Id: remoteId, Name: 'Receiver movie', Type: 'Movie', RunTi
       { ...translations[0], DeliveryUrl: '/receiver/captions/5.srt?ApiKey=' + token }] }],
   UserData: { Played: false, PlaybackPositionTicks: 0 } };
 const receiver = receiverFixture(userId, token, remoteMovie, tracks[1], spoken);
-let remoteRevision = 0, musicRevision = 0;
+let remoteRevision = 0, musicRevision = 0, playlistRevision = 0;
 const sessions = new Map([
   [remoteId, { id: '', source: remoteId, name: remoteMovie.Name }],
   [movieId, { id: playSessionId, source: movieId, name: title }],
@@ -406,7 +406,7 @@ const server = createServer(async (req, res) => {
       if (!body?.EnableDirectPlay || body.MediaSourceId !== short.MediaSourceId) return json(400, {});
       const session = sessions.get(short.Id);
       if (session.id) return json(409, {});
-      session.id = (short === shorts[0] ? 'a1' : 'a2').repeat(16);
+      session.id = (0xa1 + playlistRevision++).toString(16).repeat(16);
       record({ item: short.Name, session: session.id, position: body.StartTimeTicks, source: body.MediaSourceId });
       return json(200, { PlaySessionId: session.id, MediaSources: short.MediaSources });
     }
@@ -598,6 +598,7 @@ const server = createServer(async (req, res) => {
     if (path.endsWith('/Stopped')) {
       if (body.ItemId === movieId) position = body.PositionTicks;
       if (body.ItemId === channel.Id) tunedAt = undefined;
+      if (shorts.some(short => short.Id === body.ItemId)) session.id = '';
     }
     return res.writeHead(204).end();
   }

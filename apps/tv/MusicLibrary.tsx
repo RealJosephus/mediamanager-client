@@ -62,7 +62,7 @@ export function TVReceivedMusic({ hub, clip, current, clear, insets, leave, stat
     <View className={readingLyrics ? 'flex-1 rounded-lg bg-stage p-4 gap-3' : 'rounded-lg bg-stage p-4 gap-3'}>
       <Text className="text-secondary text-lg">{t('player:queue')} · {clip.queue.index + 1} / {clip.queue.entries.length}</Text>
       {network && <VideoPlayer key={player.output?.decoderId} item={{ uri: network.stream.url, name: track.title }}
-        network={network} insets={insets} close={stop}
+        network={network} insets={insets} close={stop} previousInPlaylist={previous} nextInPlaylist={next}
         audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={lyrics} time={time} seek={seek} /> : undefined} />}
       {!network && !player.failed && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
       {player.failed && <RetryNotice error={t(player.failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}
@@ -95,6 +95,8 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
   const { player, readingLyrics } = listening;
   const { output } = player;
   const network = useMusicNetwork(output, current?.track);
+  const previous = current && library.previous ? () => library.step(current.key, -1) : undefined;
+  const next = current && library.next ? () => library.step(current.key, 1) : undefined;
   const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;
   const backRef = useRef(back);
   backRef.current = back;
@@ -129,6 +131,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
           <Text className="text-ink text-lg" numberOfLines={1}>{current.track.title}</Text>
         </Pressable>}
       {network && <VideoPlayer key={output?.decoderId} item={{ uri: network.stream.url, name: current.track.title }}
+        previousInPlaylist={previous} nextInPlaylist={next}
         network={network} sleep={{ selected: library.sleep?.preset ?? 0, select: library.controls.setSleep }} insets={insets} close={library.stop} compactAudio={!expanded}
         audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={listening.lyrics} time={time} seek={seek} /> : undefined} />}
       {readingLyrics && !network && <MusicLyrics lyrics={listening.lyrics} time={library.position}
@@ -144,8 +147,8 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
       {player.reportError && <Text accessibilityRole="alert" className="text-osd">{t('library:reportError')}</Text>}
       <View className="flex-row items-center gap-3">
         {expanded && <Action label={t('library:minimizePlayer')} press={listening.minimize} />}
-        {library.previous && <Action label={t('library:previousTrack')} press={() => library.step(current.key, -1)} />}
-        {library.next && <Action label={t('library:nextTrack')} press={() => library.step(current.key, 1)} />}
+        {previous && <Action label={t('library:previousTrack')} press={previous} />}
+        {next && <Action label={t('library:nextTrack')} press={next} />}
         {expanded && <Action label={t('player:stop')} press={library.stop} />}
         {(!expanded || readingLyrics) && <Action label={t('library:musicQueue') + ' (' + library.count + ')'} press={listening.openQueue} />}
         {!current.track.isAudiobook && !readingLyrics && <Action label={t('library:lyrics')} press={listening.openLyrics} />}

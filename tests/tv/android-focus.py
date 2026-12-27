@@ -614,6 +614,8 @@ def test_network_library():
     # each directional step before activating a different queue entry.
     remote("MEDIA_PAUSE")
     wait_focus("Play")
+    remote("MEDIA_PREVIOUS")
+    wait_focus("Play")
     remote("DPAD_RIGHT")
     wait_focus("Forward 30 s")
     remote("DPAD_RIGHT")
@@ -626,6 +628,15 @@ def test_network_library():
     remote("MEDIA_PAUSE")
     wait_focus("Play")
     wait_button("Next video in playlist", present=False)
+    for key, color, has_next in (("MEDIA_PREVIOUS", (0, 255, 0), True), ("MEDIA_NEXT", (255, 0, 254), False)):
+        remote(key)
+        wait_focus("Pause")
+        wait_pixel("playlist-" + key.lower(), color)
+        remote("MEDIA_PAUSE")
+        wait_focus("Play")
+        wait_button("Next video in playlist", present=has_next)
+    remote("MEDIA_NEXT")
+    wait_focus("Play")
     remote("BACK")
     wait_button("Add to collection")
     reopen_library()
@@ -742,6 +753,8 @@ def test_music():
     wait_button(r"Queue \(2\)")
     wait_text(r"(?:0:(?:0[1-9]|[1-5]\d)|1:[0-5]\d) / 2:00")
     select_button("Pause")
+    wait_transport("Play", "Play")
+    remote("MEDIA_NEXT")
     wait_transport("Play", "Play")
     select_button("Minimize player")
     wait_button("Coda")
@@ -985,6 +998,12 @@ def test_cached_media():
     remote("DPAD_CENTER")
     wait_focus("Play")
     green = wait_pixel("video-paused", (0, 255, 0))
+    remote("INFO")
+    wait_button("Video output · Automatic")
+    wait_text(r".*(?:gpu-next|mediacodec_embed).*h264.*", timeout=10)
+    remote("INFO")
+    wait_button("Video output · Automatic", present=False)
+    wait_focus("Play")
     local_comments()
     for commit in [False, True]:
         remote("DPAD_UP")
@@ -1287,6 +1306,17 @@ def test_receiver():
     wait_event(send("mute"), lambda event: event.get("muted") is True and event.get("item") == "Coda")
     announcements = [event for event in events()[audio:] if event["path"].endswith("Sessions/Capabilities/Full")]
     assert len(announcements) == 1 and {"Mute", "SetVolume"}.issubset(announcements[0]["commands"]), announcements
+    # Two queue entries refer to the same song. A hardware key must change
+    # occurrence exactly once and keep the receiver's current sound settings.
+    for key, index in (("MEDIA_PREVIOUS", 0), ("MEDIA_NEXT", 1)):
+        offset = len(events())
+        remote(key)
+        wait_event(offset, lambda event: event["path"] == "Sessions/Playing/Stopped"
+                   and event.get("occurrence") == song["occurrence"])
+        song = wait_event(offset, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Coda", 40)
+        assert song["queue"] == order and song["occurrence"] == order[index]["PlaylistItemId"]
+        assert song["volume"] == 52 and song["muted"] is True
+        wait_text(f"Play queue · {index + 1} / 3")
     next_item = send("next")
     wait_event(next_item, lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("occurrence") == song["occurrence"])
     reading = wait_event(next_item, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Tidal Reading", 40)

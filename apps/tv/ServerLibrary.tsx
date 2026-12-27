@@ -621,25 +621,36 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     });
   }
 
-  function stopPlayback(completed = false, skipItem = false) {
+  function previousPlaylistVideo(playlist?: VideoPlaylist): VideoPlaylist | undefined {
+    return playlist && playlist.entries[playlist.index - 1] ? { ...playlist, index: playlist.index - 1 } : undefined;
+  }
+
+  function stopPlayback(completed = false, skipItem?: 'previous' | 'next') {
     if (!hub) return;
     const session = playerRef.current;
     if (!session) return;
-    if (session.stopped) { session.cancelled = true; return; }
+    if (session.stopped) {
+      if (!skipItem) session.cancelled = true;
+      return;
+    }
     const { queue } = session;
     const next = completed && queue.index + 1 < queue.steps.length;
-    if (receiver && remote.current && !next && (completed || skipItem) && receiverHasNext(queue.receiver)) {
+    const previous = skipItem === 'previous';
+    const canStep = previous ? !!queue.receiver?.index : receiverHasNext(queue.receiver);
+    if (receiver && remote.current && !next && (completed || skipItem) && canStep) {
       if (session.advancing) return;
       session.advancing = true;
       const current = () => playerRef.current === session && !session.stopped && mounted.current;
-      void remote.current.advance(current).finally(() => {
+      void remote.current.advance(current, skipItem).finally(() => {
         session.advancing = false;
         if (completed && current()) stopPlayback();
       });
       return;
     }
+    const playlist = !receiver && !next && (completed || skipItem) ? queue.playlist : undefined;
+    const following = previous ? previousPlaylistVideo(playlist) : nextPlaylistVideo(playlist);
+    if (skipItem && !following) return;
     session.stopped = true;
-    const following = !receiver && !next && (completed || skipItem) ? nextPlaylistVideo(queue.playlist) : undefined;
     const autoplay = !receiver && !queue.playlist && completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
     void run(async () => {
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
@@ -1155,9 +1166,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }} />;
   if (editor && !(adminEntry && (photosOpen && photoSlots.length || booksOpen && readerSlots.length))) return withMusic(editor);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
+    previousInPlaylist={player.queue.receiver?.index ||
+      previousPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
+      ? () => { if (playerRef.current === player) stopPlayback(false, 'previous'); } : undefined}
     nextInPlaylist={receiverHasNext(player.queue.receiver) ||
       nextPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
-      ? () => stopPlayback(false, true) : undefined}
+      ? () => { if (playerRef.current === player) stopPlayback(false, 'next'); } : undefined}
     movie={player.movie} seriesLogo={series && player.movie.seriesId === series.detail.id && player.movie.slotId === series.detail.slotId
       ? series.detail.logoUrl : undefined}
     insets={insets} close={() => stopPlayback()} network={player.network} />);

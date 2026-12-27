@@ -134,6 +134,7 @@ function VideoScrims() {
 }
 
 interface VideoProps {
+  previousInPlaylist?(): void;
   nextInPlaylist?(): void;
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
   movie?: LibraryMovie; seriesLogo?: string;
@@ -197,7 +198,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nextInPlaylist, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
@@ -731,6 +732,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       return;
     }
     if (Number(event.eventKeyAction) !== 1) return;
+    if (key === 'next' || key === 'previous' || key === 'info') {
+      if (menuOpen || !state?.trackRevision || AppState.currentState && AppState.currentState !== 'active') return;
+      if (key === 'info') {
+        if (!network?.audioOnly) {
+          returnToPlay();
+          setStatistics(visible => !visible);
+        }
+        return;
+      }
+      if (group || network?.audioOnly && state.musicStreamId !== network.stream.id) return;
+      const step = key === 'previous' ? previousInPlaylist : nextInPlaylist;
+      step?.();
+      return;
+    }
     if (!menuOpen && ['playPause', 'play', 'pause', 'fastForward', 'rewind'].includes(key)) {
       // If the overlay is hidden or the timeline owns focus, return to the
       // transport. Playing from a visible menu button keeps that selection.
@@ -786,7 +801,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
   </>;
   const transport = {
     t, back, forward,
-    next: nextInPlaylist, nextLabel: nextInPlaylist ? t('library:nextPlaylistVideo') : undefined,
+    next: audio ? undefined : nextInPlaylist, nextLabel: nextInPlaylist && !audio ? t('library:nextPlaylistVideo') : undefined,
     state: { time: rawTime, duration, paused: state?.paused ?? true, ended: !!state?.ended, seekable: canSeek && !(audio && compactAudio) },
     skip(delta: number) { if (!audio) peek(delta); seekBy(delta); },
     toggle: () => setPaused(null),
