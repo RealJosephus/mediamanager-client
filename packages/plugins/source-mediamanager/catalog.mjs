@@ -833,7 +833,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
           const subtitles = subtitleDelivery(streams, resolveMedia, { item: itemId, edition: String(source.Id),
             selected: separate ? -1 : requestedSubtitle ?? source.DefaultSubtitleStreamIndex ?? undefined,
-            original: useDirectPlay, decoder: Boolean(decoder && !format), remux: remux ? container : undefined,
+            original: useDirectPlay, decoder: transcode ? useDecoder : Boolean(decoder && !format), remux: remux ? container : undefined,
             supplied: transcode?.url });
           return { result, source, streams, metadata, video, audioStreams, audio, containers, associated, associatedTracks,
             localSidecars, format, decoder, canDirectPlayLocally, useDirectPlay, container, remux, transcode, subtitles };

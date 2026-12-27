@@ -141,6 +141,19 @@ test('Emby ignores undelivered source indices and limits rewind captions to the 
   assert.equal(result.rewindSubtitles, undefined);
   assert.equal(result.subtitleIndex, 8);
   assert.equal(remux.calls.length, 1);
+  const offered = media.MediaStreams.map(track => track.Index === 8 ? {
+    ...track, DeliveryMethod: 'External', DeliveryUrl: '/Videos/123/src-1/Subtitles/8/0/Stream.sup',
+  } : track);
+  const supplied = await fixture([{ ...media, MediaStreams: offered, DirectStreamUrl: DirectStreamUrl.replace('Static=false&', '') }]);
+  const selected = await supplied.client.prepare(movie, 0, [], true);
+  assert.equal(selected.playMethod, 'DirectStream');
+  assert.equal(selected.subtitleIndex, 8);
+  assert.deepEqual(selected.subtitleIndices, [8, 11]);
+  assert.deepEqual(selected.externalSubtitles.map(track => track.index), [11]);
+  const progressive = await fixture([{ ...media, MediaStreams: offered, DirectStreamUrl: '/Videos/123/stream.mkv?SubtitleStreamIndex=8' }]);
+  const baked = await progressive.client.prepare(movie, 0, [], true);
+  assert.deepEqual(baked.subtitleIndices, []);
+  assert.deepEqual(baked.externalSubtitles, []);
   const encoded = await fixture([{ ...media, StreamUrl: '/Videos/123/master.m3u8?SubtitleStreamIndex=8&SubtitleMethod=Encode&sig=a%2bb' }]);
   const fixed = await encoded.client.prepare(movie, 0, [], true, { subtitleStreamIndex: 8, preferSeparateSubtitles: true });
   assert.deepEqual(fixed.subtitleIndices, []);

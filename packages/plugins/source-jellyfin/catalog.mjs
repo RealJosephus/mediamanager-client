@@ -729,7 +729,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
           const subtitles = subtitleDelivery(streams, resolveMedia, { item: itemId, edition: String(source.Id),
             selected: separate ? -1 : requestedSubtitle ?? source.DefaultSubtitleStreamIndex ?? undefined,
-            original: direct && !playlist, decoder: Boolean(matchedDecoder && !matchedFormat), remux: remux ? container : undefined,
+            original: direct && !playlist, decoder: transcode ? useDecoder : Boolean(matchedDecoder && !matchedFormat), remux: remux ? container : undefined,
             supplied: transcode?.url ?? (playlist ? http : undefined) });
           return { result, source, profile, http, playlist, direct, container, remux, transcode, subtitles };
         });

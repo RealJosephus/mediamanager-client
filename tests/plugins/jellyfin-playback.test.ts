@@ -87,6 +87,20 @@ const burned = { ...remux, ...hls, Id: edition, SupportsDirectStream: false, Def
 const secondSession = 'e'.repeat(32);
 const unburned = { ...burned, DefaultSubtitleStreamIndex: -1, TranscodingUrl: hls.TranscodingUrl };
 
+test('Jellyfin can recover an explicitly paired edition when no burner is available for the first profile', async () => {
+  const second = { PlaySessionId: secondSession, MediaSources: [unburned] };
+  const { client, calls } = await fixture([], [], second);
+  const request = { preferSeparateSubtitles: true, subtitleStreamIndex: 5 };
+  const stream = await client.prepare(movie, 3, [], true, { ...request, mediaSourceId: edition });
+  assert.equal(stream.id, secondSession);
+  assert.equal(stream.subtitleIndex, 5);
+  assert.deepEqual(stream.subtitleIndices, [5, 12]);
+  assert.deepEqual(calls.map(call => [call.body.MediaSourceId, call.body.SubtitleStreamIndex]), [[edition, 5], [edition, -1]]);
+  const unpinned = await fixture([], [], second);
+  await assert.rejects(unpinned.client.prepare(movie, 3, [], true, request), /unsupported/);
+  assert.equal(unpinned.calls.length, 1);
+});
+
 test('Jellyfin retries an automatic burn with one pinned, unburned session and two authorized resources', async () => {
   const { client, calls } = await fixture([burned], [], { PlaySessionId: secondSession, MediaSources: [file, unburned] });
   const stream = await client.prepare(movie, 17.5, [], true);

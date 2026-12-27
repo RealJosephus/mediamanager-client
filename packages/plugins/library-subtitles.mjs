@@ -69,15 +69,21 @@ export function setRemuxSubtitle(url, output, requested) {
  * @param {URL} url @param {number | undefined} selected @param {Stream[]} streams
  * @returns {OutputSubtitle | undefined} */
 function suppliedSubtitle(url, selected, streams) {
-  let index = selected, method, force = false;
+  let index = selected, method, force = false, explicit = false;
   for (const [field, value] of url.searchParams) {
-    if (/^subtitlestreamindex$/i.test(field)) index = /^-1$|^\d+$/.test(value) ? Number(value) : undefined;
+    if (/^subtitlestreamindex$/i.test(field)) {
+      explicit = true;
+      index = /^-1$|^\d+$/.test(value) ? Number(value) : undefined;
+    }
     if (/^subtitlemethod$/i.test(field)) method = value.toLowerCase();
     if (/^alwaysburninsubtitlewhentranscoding$/i.test(field)) force = /^(true|1)$/i.test(value);
   }
   if (index === undefined || !Number.isSafeInteger(index) || index < 0) return;
   const stream = streams.find(entry => entry.Type === 'Subtitle' && entry.Index === index);
-  if (!force && method === 'embed' && stream) return { index, method: 'Embed' };
+  if (!force && method === 'embed' && explicit && stream) return { index, method: 'Embed' };
+  // The progressive video route defaults to Encode. HLS uses a different default.
+  if (explicit && !method && /\/videos\/[^/]+\/stream(?:\.[a-z0-9_-]+)?$/i.test(url.pathname) &&
+      !/\.(?:m3u8|mpd)$/i.test(url.pathname)) method = 'encode';
   if (force || (method ?? stream?.DeliveryMethod?.toLowerCase()) === 'encode') return { index, method: 'Encode' };
 }
 
@@ -88,6 +94,8 @@ export function subtitleDelivery(streams, resolve, video) {
   const { item, edition, selected, original, decoder, remux, supplied } = video;
   const embeddedTracks = original && decoder ? embeddedIndices(streams, 'Subtitle') : [];
   const indices = new Set(embeddedTracks);
+  let output = !original && supplied ? suppliedSubtitle(supplied, selected, streams) : undefined;
+  if (output?.method === 'Embed' && decoder) indices.add(output.index);
   const candidates = new Set();
   const urls = new Set();
   /** @type {ExternalSubtitle[]} */
@@ -111,25 +119,26 @@ export function subtitleDelivery(streams, resolve, video) {
     externalSubtitles.push({ index, url: url.href, format, title: label(stream.Title) ?? label(stream.DisplayTitle),
       language: label(stream.Language), isDefault: stream.IsDefault === true, isForced: stream.IsForced === true });
   }
-  /** @type {OutputSubtitle | undefined} */
-  let output;
-  if (!original && supplied) {
-    output = suppliedSubtitle(supplied, selected, streams);
-  } else if (remux && selected !== undefined && selected >= 0 && !indices.has(selected)) {
+  if (remux && selected !== undefined && selected >= 0 && !indices.has(selected)) {
     const stream = streams.find(entry => entry.Type === 'Subtitle' && entry.Index === selected);
     const codec = stream?.Codec?.toLowerCase();
     if (stream?.DeliveryMethod === 'Embed' && decoder && /^(mkv|matroska)$/i.test(remux) && embedded.some(entry => entry.Format === codec)) {
       output = { index: selected, method: 'Embed', codec };
+      indices.add(selected);
     } else if (stream?.DeliveryMethod === 'Encode') {
       output = { index: selected, method: 'Encode' };
     }
   }
-  if (output?.method === 'Embed' && decoder) indices.add(output.index);
   const burned = output?.method === 'Encode' ? output.index : undefined;
   // A burnt subtitle cannot be turned off, moved or paired by the client.
   return { output, burned, available: candidates.size,
     subtitleIndices: burned === undefined ? [...indices].sort((a, b) => a - b) : [],
     externalSubtitles: burned === undefined ? externalSubtitles.sort((a, b) => a.index - b.index) : [] };
+}
+
+/** @param {readonly number[]} indices @param {number | undefined} primary */
+function hasPair(indices, primary) {
+  return indices.length >= 2 && (primary === undefined || primary < 0 || indices.includes(primary));
 }
 
 /** Negotiate a second, edition-pinned plan only when the first loses a possible
@@ -139,17 +148,26 @@ export function subtitleDelivery(streams, resolve, video) {
  * @param {string | undefined} edition @param {number | undefined} requested @param {boolean | undefined} prefer
  * @param {(edition: string | undefined, separate: boolean) => Promise<T>} offer */
 export async function negotiateSubtitles(edition, requested, prefer, offer) {
-  const first = await offer(edition, false);
+  let first;
+  try {
+    first = await offer(edition, false);
+  } catch (reason) {
+    // A server without a subtitle burner may reject the entire first plan.
+    // Retrying without the primary is safe only for a known edition.
+    if (!prefer || !edition || !(reason instanceof Error) || reason.message !== 'unsupported') throw reason;
+    const next = await offer(edition, true);
+    if (key(next.source.Id) !== key(edition) || !hasPair(next.subtitles.subtitleIndices, requested)) throw reason;
+    return { ...next, primary: requested };
+  }
   const { subtitleIndices, burned, available } = first.subtitles;
-  const primary = requested ?? burned ?? first.source.DefaultSubtitleStreamIndex ?? undefined;
+  const primary = requested ?? first.subtitles.output?.index ?? first.source.DefaultSubtitleStreamIndex ?? undefined;
   const missing = primary !== undefined && primary >= 0 && !subtitleIndices.includes(primary);
   if (first.source.Id && (available > 1 || prefer) && (burned !== undefined || missing || subtitleIndices.length < 2 ||
       prefer && subtitleIndices.length < available)) {
     try {
       const next = await offer(first.source.Id, true);
       const indices = next.subtitles.subtitleIndices;
-      if (key(next.source.Id) === key(first.source.Id) && indices.length >= 2 &&
-          (primary === undefined || primary < 0 || indices.includes(primary)) &&
+      if (key(next.source.Id) === key(first.source.Id) && hasPair(indices, primary) &&
           subtitleIndices.every(index => indices.includes(index))) return { ...next, primary };
     } catch (reason) {
       // A server can reject this alternate profile. Never mask revoked access,

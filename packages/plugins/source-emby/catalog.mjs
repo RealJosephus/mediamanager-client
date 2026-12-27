@@ -133,11 +133,15 @@ function isOriginalStream(url, root, itemId, sourceId) {
   const [videos, item, stream, ...rest] = url.pathname.slice(base.pathname.length).split('/');
   if (videos?.toLowerCase() !== 'videos' || sourceKey(item) !== sourceKey(encodeURIComponent(itemId)) || rest.length ||
     !/^(?:stream|original)(?:\.[a-z0-9_-]+)?$/i.test(stream ?? '')) return false;
+  let original = /^original(?:\.|$)/i.test(stream ?? '');
   for (const [key, value] of url.searchParams) {
     if (/^mediasourceid$/i.test(key) && sourceKey(value) !== sourceKey(sourceId)) return false;
-    if (/^static$/i.test(key) && !/^true$/i.test(value)) return false;
+    if (/^static$/i.test(key)) {
+      if (!/^true$/i.test(value)) return false;
+      original = true;
+    }
   }
-  return true;
+  return original;
 }
 
 /** @param {unknown} raw */
@@ -874,7 +878,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
             options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
           const subtitles = subtitleDelivery(streams, resolveMedia, { item: itemId, edition: String(source.Id),
             selected: separate ? -1 : requestedSubtitle ?? source.DefaultSubtitleStreamIndex ?? undefined,
-            original, decoder: Boolean(matchedDecoder && !matchedFormat), supplied: stream ?? transcode?.url });
+            original, decoder: transcode ? useDecoder : Boolean(matchedDecoder && !matchedFormat), supplied: stream ?? transcode?.url });
           return { result, source, profile, streamUrl, playlist, stream, original, transcode, subtitles };
         });
         const { result, source, profile, streamUrl, playlist, stream, original, transcode, subtitles, primary } = plan;
