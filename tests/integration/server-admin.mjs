@@ -1052,9 +1052,11 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   await verifyAccountNotifications(kind, address, renamed, replacement, async update => {
     const state = await view(added.value);
     if (typeof update === 'string') return perform(state, 'renameUser', { accountName: update });
-    const grants = { ...(state.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {}), 'policy.IsAdministrator': update };
+    const field = typeof update === 'boolean' ? 'policy.IsAdministrator' : 'policy.IsDisabled';
+    const value = typeof update === 'boolean' ? update : update.disabled;
+    const grants = { ...(state.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {}), [field]: value };
     const applied = await session.saveAdminState(grants, state.baselineSnapshot);
-    assert.equal(applied.values['policy.IsAdministrator'], update);
+    assert.equal(applied.values[field], value);
   });
   const personal = await signIn(renamed, replacement);
   const next = randomUUID();

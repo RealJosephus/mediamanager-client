@@ -317,6 +317,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     ...(login.User.Policy?.IsAdministrator === true ? { adminFeeds } : {}),
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
     invalidationTypes,
+    accessReviewCloseCodes: [1008],
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';

@@ -42,6 +42,29 @@ test('recording changes discard private payloads and follow the current source d
   assert.deepEqual(notices, ['connected', 'recordings-changed', 'catalog'].map(type => ({ type, slotId: 'owner' })));
 });
 
+test('only a declared remote close requests a private account review', { timeout: 15000 }, async t => {
+  const { WebSocketServer } = createRequire(import.meta.url)('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const notices: LibraryRealtimeNotice[] = [];
+  const sockets = createRealtimeSockets(event => notices.push(event));
+  t.after(async () => { await sockets.close(); server.close(); });
+  await once(server, 'listening');
+  const current = slot('ws://127.0.0.1:' + server.address().port);
+  for (const [code, review] of [[1000, false], [1008, true], [1008, false]] as const) {
+    notices.length = 0;
+    const connection = once(server, 'connection');
+    sockets.replace([current]);
+    const [peer] = await connection;
+    await until(() => sockets.isConnected(current.slotId));
+    if (review || code === 1000) sockets.replace([{ ...current, accessReviewCloseCodes: [1008] }]);
+    peer.close(code, 'private account state');
+    await until(() => !sockets.isConnected(current.slotId));
+    await sockets.close();
+    assert.deepEqual(notices, ['connected', ...review ? ['configuration-changed'] : [], 'disconnected']
+      .map(type => ({ type, slotId: current.slotId })));
+  }
+});
+
 test('only windows with the same account and endpoint share feed interests', () => {
   const first = slot('wss://server/one', 'devices');
   const latest = slot(first.url, 'devices', 'log');

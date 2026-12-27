@@ -1058,6 +1058,9 @@ export interface SourceRealtimeConnection {
   /** Socket URL for this authenticated source. May include per-session credentials. */
   readonly url: string;
   readonly messageTypeField: string;
+  /** After an established connection closes with one of these codes, read the
+   * account again over the authenticated transport. Close reasons stay private. */
+  readonly accessReviewCloseCodes?: readonly number[];
   /** Map server events to affected views. No event payload is shared between views. */
   readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed'>>;
   /** Named subscriptions for administration views. Only invalidations leave the socket owner. */

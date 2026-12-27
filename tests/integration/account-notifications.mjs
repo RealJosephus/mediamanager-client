@@ -19,7 +19,7 @@ export async function verifyAccountNotifications(kind, address, username, passwo
     .map(([manifest, module]) => ({ manifest, connect: module.connectSource, restore: module.restoreSource }));
   const logins = [];
   const hub = createLibraryHub(sources, '1', { fetchSource: () => async (url, init) => {
-    if (new URL(url).pathname.endsWith('/Users/AuthenticateByName')) logins.push(url.pathname);
+    if (new URL(url).pathname.endsWith('/Users/AuthenticateByName')) logins.push(new URL(url).pathname);
     return fetch(url, init);
   } });
   const slots = [], notices = [];
@@ -64,6 +64,21 @@ export async function verifyAccountNotifications(kind, address, username, passwo
     await change(username + ' East', true, username + ' East');
     await change(false, false, username + ' East');
     await change(username, false, username);
+    if (kind === 'mediamanager') {
+      // Disabling an account revokes every token. An authenticated reconnect
+      // cannot carry the notice that would remove the previous session.
+      const previous = notices.length;
+      await modify({ disabled: true });
+      try {
+        await wait('revoked accounts', () => slots.every(({ slotId }) =>
+          !sockets.isConnected(slotId) && notices.slice(previous)
+            .some(n => n.slotId === slotId && n.type === 'configuration-changed')));
+        for (const { slotId } of slots) assert.equal(await hub.refreshAccess(slotId), true);
+        sockets.replace(hub.realtimeSlots());
+        assert.deepEqual(hub.realtimeSlots(), []);
+        assert.deepEqual((await hub.connectionOverview()).slots, []);
+      } finally { await modify({ disabled: false }); }
+    }
     assert.equal(logins.length, slots.length);
     assert.equal(notices.filter(n => n.type === 'connected').length, slots.length);
     for (const notice of notices.filter(n => n.type === 'configuration-changed')) {

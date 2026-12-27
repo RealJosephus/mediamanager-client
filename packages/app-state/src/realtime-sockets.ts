@@ -81,12 +81,19 @@ function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (n
       sync();
       notify({ slotId: slot.slotId, type: 'connected' });
     });
-    socket.addEventListener('close', () => {
+    socket.addEventListener('close', event => {
       onChange();
       clearTimeout(timeout);
       clearInterval(heartbeat);
       signal.removeEventListener('abort', stop);
-      if (openedAt !== undefined) notify({ slotId: slot.slotId, type: 'disconnected' });
+      if (openedAt !== undefined) {
+        const codes = current().accessReviewCloseCodes;
+        if (!signal.aborted && Array.isArray(codes) && codes.includes(event.code)) {
+          // A revoked credential can prevent the next handshake entirely.
+          notify({ slotId: slot.slotId, type: 'configuration-changed' });
+        }
+        notify({ slotId: slot.slotId, type: 'disconnected' });
+      }
       resolve(openedAt === undefined ? 0 : performance.now() - openedAt);
     }, { once: true });
     socket.addEventListener('message', ({ data }) => {

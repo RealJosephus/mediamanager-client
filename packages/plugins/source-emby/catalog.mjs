@@ -322,6 +322,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     messageTypeField: 'MessageType',
     deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
     invalidationTypes,
+    accessReviewCloseCodes: [1008],
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);
