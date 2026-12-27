@@ -12,7 +12,10 @@ use std::io::{self, ErrorKind};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirectional_with_sizes},
+    io::{
+        AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, copy,
+        copy_bidirectional_with_sizes,
+    },
     net::{TcpListener, TcpStream},
     sync::Semaphore,
     time::timeout,
@@ -33,6 +36,8 @@ enum Connection {
         remote: Pipe,
         upgrade: bool,
         head_only: bool,
+        upload: Framing,
+        buffered: Vec<u8>,
     },
 }
 
@@ -172,9 +177,18 @@ fn start() -> io::Result<String> {
                                 mut remote,
                                 upgrade,
                                 head_only,
+                                upload,
+                                buffered,
                             }))) => {
-                                let _ =
-                                    response(&mut client, &mut remote, upgrade, head_only).await;
+                                let _ = response(
+                                    &mut client,
+                                    &mut remote,
+                                    upgrade,
+                                    head_only,
+                                    upload,
+                                    &buffered,
+                                )
+                                .await;
                             }
                             Ok(Ok(Some(Connection::Tunnel(mut peer)))) => {
                                 let _ = copy_bidirectional_with_sizes(
@@ -201,22 +215,46 @@ fn invalid() -> io::Error {
     ErrorKind::InvalidData.into()
 }
 
-async fn head(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<(Vec<u8>, usize)> {
+// Bound the entire chain of informational and final headers, including
+// replies split across reads or coalesced with the start of the body.
+async fn head(stream: &mut (impl AsyncRead + Unpin), reply: bool) -> io::Result<(Vec<u8>, usize)> {
     let mut bytes = Vec::with_capacity(4096);
     let mut block = [0; 4096];
+    let (mut start, mut seen) = (0, 0);
     loop {
-        let start = bytes.len().saturating_sub(3);
+        if let Some(at) = bytes[start..].windows(4).position(|w| w == b"\r\n\r\n") {
+            let end = start + at + 4;
+            seen += end;
+            if seen > LIMIT {
+                return Err(invalid());
+            }
+            if reply {
+                let mut fields = [httparse::EMPTY_HEADER; 256];
+                let mut message = httparse::Response::new(&mut fields);
+                if message
+                    .parse(&bytes[..end])
+                    .map_err(|_| invalid())?
+                    .is_partial()
+                {
+                    return Err(invalid());
+                }
+                if matches!(message.code, Some(100 | 102..=199)) {
+                    bytes.drain(..end);
+                    start = 0;
+                    continue;
+                }
+            }
+            return Ok((bytes, end));
+        }
+        if seen + bytes.len() >= LIMIT {
+            return Err(invalid());
+        }
+        start = bytes.len().saturating_sub(3);
         let count = stream.read(&mut block).await?;
         if count == 0 {
             return Err(invalid());
         }
         bytes.extend_from_slice(&block[..count]);
-        if let Some(at) = bytes[start..].windows(4).position(|w| w == b"\r\n\r\n") {
-            return Ok((bytes, start + at + 4));
-        }
-        if bytes.len() >= LIMIT {
-            return Err(invalid());
-        }
     }
 }
 
@@ -261,7 +299,7 @@ fn proxy_auth(bytes: &mut Vec<u8>, upstream: &Option<Endpoint>) {
 }
 
 async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<Connection>> {
-    let (bytes, end) = head(client).await?;
+    let (bytes, end) = head(client, false).await?;
     let mut headers = [httparse::EMPTY_HEADER; 256];
     let mut request = httparse::Request::new(&mut headers);
     if request
@@ -275,7 +313,11 @@ async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<C
     let path = request.path.ok_or_else(invalid)?;
     let tunnel = method == "CONNECT";
     let mut target = if tunnel {
-        if path.contains(['/', '?', '#', '@', '\\']) {
+        if path.contains(['/', '?', '#', '@', '\\'])
+            || !path
+                .rsplit_once(':')
+                .is_some_and(|(_, port)| port.parse::<u16>().is_ok_and(|n| n > 0))
+        {
             return Err(invalid());
         }
         Url::parse(&format!("https://{path}/"))
@@ -304,6 +346,10 @@ async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<C
         client.write_all(access.challenge.as_bytes()).await?;
         return Ok(None);
     }
+    let upload = framing(request.headers, Framing::Fixed(0))?;
+    if tunnel && !matches!(upload, Framing::Fixed(0)) {
+        return Err(invalid());
+    }
     let upstream = current().endpoint(&target).map_err(|_| invalid())?;
     let mut remote = if let Some(proxy) = &upstream {
         peer(&proxy.address, proxy.address.scheme() == "https", access).await?
@@ -323,7 +369,7 @@ async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<C
             request.extend_from_slice(b"\r\n");
             remote.write_all(&request).await?;
             remote.flush().await?;
-            let (response, end) = head(&mut remote).await?;
+            let (response, end) = head(&mut remote, true).await?;
             let mut headers = [httparse::EMPTY_HEADER; 128];
             let mut reply = httparse::Response::new(&mut headers);
             if reply
@@ -350,7 +396,6 @@ async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<C
         };
         let mut outbound = format!("{method} {location} HTTP/1.1\r\n").into_bytes();
         let mut upgrade = false;
-        let mut length = None;
         for header in request.headers.iter() {
             if [
                 "proxy-authorization",
@@ -362,17 +407,6 @@ async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<C
             .any(|h| header.name.eq_ignore_ascii_case(h))
             {
                 continue;
-            }
-            // All native uploads are buffered. Never forward a second request,
-            // ambiguous framing or a new proxy header through the same pipe.
-            if header.name.eq_ignore_ascii_case("transfer-encoding") {
-                return Err(invalid());
-            }
-            if header.name.eq_ignore_ascii_case("content-length") {
-                if length.is_some() {
-                    return Err(invalid());
-                }
-                length = Some(content_length(header.value)?);
             }
             if header.name.eq_ignore_ascii_case("expect") {
                 if !header.value.eq_ignore_ascii_case(b"100-continue") {
@@ -400,35 +434,151 @@ async fn connect(client: &mut TcpStream, access: &Access) -> io::Result<Option<C
         } else {
             b"Connection: close\r\n\r\n"
         });
-        let buffered = &bytes[end..];
-        let remaining = length
-            .unwrap_or_default()
-            .checked_sub(buffered.len() as u64)
-            .ok_or_else(invalid)?;
         remote.write_all(&outbound).await?;
-        remote.write_all(buffered).await?;
-        if remaining > 0
-            && tokio::io::copy(&mut client.take(remaining), &mut remote).await? != remaining
-        {
-            return Err(invalid());
-        }
         remote.flush().await?;
         Ok(Some(Connection::Request {
             remote,
             upgrade,
             head_only: method == "HEAD",
+            upload,
+            buffered: bytes[end..].to_vec(),
         }))
     }
 }
 
-fn content_length(bytes: &[u8]) -> io::Result<u64> {
-    if !bytes.iter().all(u8::is_ascii_digit) {
-        return Err(invalid());
+enum Framing {
+    Fixed(u64),
+    Chunked,
+    Close,
+}
+
+// Never admit two interpretations of a message boundary. Body sizes control
+// streamed reads only, never allocations (seekable films can be many GiB).
+fn framing(headers: &[httparse::Header<'_>], default: Framing) -> io::Result<Framing> {
+    let mut frame = None;
+    for field in headers {
+        let next = if field.name.eq_ignore_ascii_case("content-length") {
+            if !field.value.iter().all(u8::is_ascii_digit) {
+                return Err(invalid());
+            }
+            let length = std::str::from_utf8(field.value)
+                .map_err(|_| invalid())?
+                .parse()
+                .map_err(|_| invalid())?;
+            Framing::Fixed(length)
+        } else if field.name.eq_ignore_ascii_case("transfer-encoding") {
+            if !field.value.eq_ignore_ascii_case(b"chunked") {
+                return Err(invalid());
+            }
+            Framing::Chunked
+        } else {
+            continue;
+        };
+        if frame.replace(next).is_some() {
+            return Err(invalid());
+        }
     }
-    std::str::from_utf8(bytes)
-        .map_err(|_| invalid())?
-        .parse()
-        .map_err(|_| invalid())
+    Ok(frame.unwrap_or(default))
+}
+
+async fn transfer(
+    initial: &[u8],
+    source: &mut (impl AsyncRead + Unpin),
+    target: &mut (impl AsyncWrite + Unpin),
+    frame: Framing,
+) -> io::Result<()> {
+    let mut input = initial.chain(source);
+    match frame {
+        Framing::Close => {
+            copy(&mut input, target).await?;
+        }
+        Framing::Fixed(length) => {
+            if copy(&mut input.take(length), target).await? != length {
+                return Err(invalid());
+            }
+        }
+        Framing::Chunked => {
+            let mut reader = BufReader::new(input);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                (&mut reader)
+                    .take(1024)
+                    .read_until(b'\n', &mut line)
+                    .await?;
+                let httparse::Status::Complete((end, size)) =
+                    httparse::parse_chunk_size(&line).map_err(|_| invalid())?
+                else {
+                    return Err(invalid());
+                };
+                if end != line.len() {
+                    return Err(invalid());
+                }
+                if size == 0 {
+                    break;
+                }
+                target.write_all(format!("{size:x}\r\n").as_bytes()).await?;
+                let mut remaining = size;
+                while remaining > 0 {
+                    let bytes = reader.fill_buf().await?;
+                    if bytes.is_empty() {
+                        return Err(invalid());
+                    }
+                    let count = remaining.min(bytes.len() as u64) as usize;
+                    target.write_all(&bytes[..count]).await?;
+                    reader.consume(count);
+                    remaining -= count as u64;
+                }
+                if reader.read_u16().await? != 0x0d0a {
+                    return Err(invalid());
+                }
+                target.write_all(b"\r\n").await?;
+            }
+            // Validate trailers independently and forbid credentials or fields
+            // that could change routing or the framing already forwarded.
+            line.clear();
+            loop {
+                let start = line.len();
+                let count = (&mut reader)
+                    .take((LIMIT - start) as u64)
+                    .read_until(b'\n', &mut line)
+                    .await?;
+                if count == 0 || !line.ends_with(b"\r\n") {
+                    return Err(invalid());
+                }
+                if count == 2 {
+                    break;
+                }
+            }
+            let mut fields = [httparse::EMPTY_HEADER; 128];
+            let httparse::Status::Complete((end, trailers)) =
+                httparse::parse_headers(&line, &mut fields).map_err(|_| invalid())?
+            else {
+                return Err(invalid());
+            };
+            if end != line.len()
+                || trailers.iter().any(|h| {
+                    let name = h.name.to_ascii_lowercase();
+                    name.starts_with("proxy-")
+                        || matches!(
+                            name.as_str(),
+                            "content-length"
+                                | "transfer-encoding"
+                                | "connection"
+                                | "host"
+                                | "authorization"
+                                | "upgrade"
+                                | "trailer"
+                        )
+                })
+            {
+                return Err(invalid());
+            }
+            target.write_all(b"0\r\n").await?;
+            target.write_all(&line).await?;
+        }
+    }
+    target.flush().await
 }
 
 async fn response(
@@ -436,12 +586,27 @@ async fn response(
     remote: &mut Pipe,
     upgrade: bool,
     head_only: bool,
+    upload: Framing,
+    buffered: &[u8],
 ) -> io::Result<()> {
-    // Drop an in-flight origin request when its owner aborts before headers.
+    // An origin may reject an upload while it is still arriving. Keep a
+    // partially read response head alive when the upload finishes first.
     let mut extra = [0; 1];
-    let (bytes, end) = tokio::select! {
-        result = head(remote) => result?,
-        _ = client.read(&mut extra) => return Ok(()),
+    let ((bytes, end), early) = {
+        let (mut input, mut output) = tokio::io::split(&mut *remote);
+        let mut incoming = std::pin::pin!(head(&mut input, true));
+        let reply = tokio::select! {
+            biased;
+            sent = transfer(buffered, client, &mut output, upload) => { sent?; None },
+            ready = &mut incoming => Some(ready?),
+        };
+        match reply {
+            Some(data) => (data, true),
+            None => tokio::select! {
+                result = incoming => (result?, false),
+                _ = client.read(&mut extra) => return Ok(()),
+            },
+        }
     };
     let mut headers = [httparse::EMPTY_HEADER; 256];
     let mut reply = httparse::Response::new(&mut headers);
@@ -459,8 +624,7 @@ async fn response(
     }
     let mut output =
         bytes[..bytes.iter().position(|b| *b == b'\n').ok_or_else(invalid)? + 1].to_vec();
-    let mut length = None;
-    let mut chunked = false;
+    let frame = framing(reply.headers, Framing::Close)?;
     for header in reply.headers.iter() {
         if [
             "proxy-authenticate",
@@ -474,20 +638,10 @@ async fn response(
         {
             continue;
         }
-        if header.name.eq_ignore_ascii_case("content-length") {
-            if length.is_some() {
-                return Err(invalid());
-            }
-            length = Some(content_length(header.value)?);
-        }
-        chunked |= header.name.eq_ignore_ascii_case("transfer-encoding");
         output.extend_from_slice(header.name.as_bytes());
         output.extend_from_slice(b": ");
         output.extend_from_slice(header.value);
         output.extend_from_slice(b"\r\n");
-    }
-    if chunked && length.is_some() {
-        return Err(invalid());
     }
     output.extend_from_slice(if websocket {
         b"Connection: Upgrade\r\n\r\n"
@@ -495,25 +649,26 @@ async fn response(
         b"Connection: close\r\n\r\n"
     });
     client.write_all(&output).await?;
-    if head_only || matches!(status, 204 | 304) {
-        return Ok(());
-    }
     let buffered = &bytes[end..];
     if websocket {
         client.write_all(buffered).await?;
         copy_bidirectional_with_sizes(client, remote, 16 * 1024, 64 * 1024).await?;
-    } else {
-        let count = length.unwrap_or(u64::MAX);
-        let sent = count.min(buffered.len() as u64);
-        client.write_all(&buffered[..sent as usize]).await?;
-        if sent < count {
-            let (mut reader, mut writer) = client.split();
-            let mut remaining = remote.take(count - sent);
-            tokio::select! {
-                result = tokio::io::copy(&mut remaining, &mut writer) => { result?; }
-                _ = reader.read(&mut extra) => {}
-            }
+    } else if !head_only && !matches!(status, 204 | 304) {
+        let (mut reader, mut writer) = client.split();
+        tokio::select! {
+            result = transfer(buffered, remote, &mut writer, frame) => { result?; },
+            _ = reader.read(&mut extra), if !early => {}
         }
+    }
+    if early {
+        // Send the final status before draining a small amount of in-flight
+        // upload data. Never forward another request on this connection.
+        client.shutdown().await?;
+        let _ = timeout(
+            Duration::from_millis(250),
+            copy(&mut client.take(256 * 1024), &mut tokio::io::sink()),
+        )
+        .await;
     }
     Ok(())
 }

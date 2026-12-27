@@ -161,11 +161,80 @@ fn assert_upstream(text: &str) {
     assert!(!text.contains(&STANDARD.encode("mediamanager:")[..12]));
 }
 
+async fn streaming(proxy: &TcpListener) {
+    const START: &str = "PUT http://films.invalid/upload HTTP/1.1\r\nHost: films.invalid\r\n";
+    for framing in [
+        "Content-Length: 1\r\nTransfer-Encoding: chunked\r\n",
+        "Content-Length: 1\r\nContent-Length: 2\r\n",
+        "Content-Length: 18446744073709551616\r\n",
+        "Transfer-Encoding: gzip, chunked\r\n",
+    ] {
+        let mut bad = open(&format!("{START}{framing}"), true).await;
+        assert!(header(&mut bad).await.starts_with("HTTP/1.1 502 "));
+    }
+
+    let mut upload = open(
+        &format!("{START}Transfer-Encoding: chunked\r\nExpect: 100-continue\r\n"),
+        true,
+    )
+    .await;
+    let (mut origin, _) = proxy.accept().await.unwrap();
+    assert!(header(&mut upload).await.starts_with("HTTP/1.1 100 "));
+    let request = header(&mut origin).await;
+    assert_upstream(&request);
+    assert!(!request.to_lowercase().contains("expect:"));
+    for part in [
+        b"3;note=part\r".as_slice(),
+        b"\nabc\r\n1\r\nd\r",
+        b"\n0\r\nX-Checksum: yes\r\n\r\n",
+    ] {
+        upload.write_all(part).await.unwrap();
+    }
+    let expected = b"3\r\nabc\r\n1\r\nd\r\n0\r\nX-Checksum: yes\r\n\r\n";
+    let mut data = vec![0; expected.len()];
+    origin.read_exact(&mut data).await.unwrap();
+    assert_eq!(data.as_slice(), expected);
+    origin.write_all(b"HTTP/1.1 103 Early Hints\r\nLink: </art>\r\n\r\nHTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\nextra").await.unwrap();
+    assert!(header(&mut upload).await.starts_with("HTTP/1.1 200 "));
+    data.clear();
+    upload.read_to_end(&mut data).await.unwrap();
+    assert_eq!(data, b"2\r\nok\r\n0\r\n\r\n");
+
+    // A final response must reach the client without waiting for the
+    // declared upload size, even if it is still writing the next bytes.
+    let mut upload = open(&format!("{START}Content-Length: 8000000000\r\n"), true).await;
+    let (mut origin, _) = proxy.accept().await.unwrap();
+    assert_upstream(&header(&mut origin).await);
+    upload.write_all(b"data").await.unwrap();
+    let mut first = [0; 4];
+    origin.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"data");
+    origin
+        .write_all(b"HTTP/1.1 413 Too Large\r\nContent-Length: 4\r\n\r\nstop")
+        .await
+        .unwrap();
+    assert!(header(&mut upload).await.starts_with("HTTP/1.1 413 "));
+    upload.read_exact(&mut first).await.unwrap();
+    assert_eq!(&first, b"stop");
+
+    let mut upload = open(&format!("{START}Transfer-Encoding: chunked\r\n"), true).await;
+    let (mut origin, _) = proxy.accept().await.unwrap();
+    assert_upstream(&header(&mut origin).await);
+    upload
+        .write_all(b"0\r\nProxy-Authorization: Basic stale\r\n\r\nGET /other HTTP/1.1\r\n\r\n")
+        .await
+        .unwrap();
+    data.clear();
+    origin.read_to_end(&mut data).await.unwrap();
+    assert!(data.is_empty());
+}
+
 async fn exchanges() {
     let proxy = local().await;
     let url = format!("http://media:p%40ss@{}", proxy.local_addr().unwrap());
     activate(manual(&url, "").unwrap());
 
+    streaming(&proxy).await;
     let request = "CONNECT films.invalid:443 HTTP/1.1\r\nHost: films.invalid:443\r\n";
     let mut plain = open("GET / HTTP/1.1\r\nHost: localhost\r\n", false).await;
     assert!(
