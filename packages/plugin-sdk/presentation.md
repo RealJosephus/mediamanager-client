@@ -33,6 +33,13 @@ A `saved` lookup resolves up to 32 previously selected values from the same edit
 
 ## Writes and cancellation
 
+A series can expose a played toggle for individual seasons. Supply both
+`played` and `canSetPlayed: true` only for a season owned by the selected
+series whose ID can be passed directly to the session's `setPlayed` method.
+Each action targets one season on one account. The host refreshes the series
+and episodes after the write. Locally grouped episodes have no season write
+target.
+
 For a fixed layout, `replace` supplies the complete ordered list of slot choices. For a dynamic layout, `save` creates a block with an empty ID or updates an existing block by ID. A `move` index is the final zero-based position in the full editor order. Confirm the resulting order, including unknown rows. A `delete` targets a single block. Report `resetsWhenEmpty` if removing the final block restores a default layout.
 
 Apply `updatePresentation` as a patch. Read the latest document and compare affected fields against the editor baseline before saving. Use source preconditions when available and preserve unrelated fields. Return a fresh presentation after a successful change. Reject changed preconditions and unconfirmed writes with `configuration-changed`.

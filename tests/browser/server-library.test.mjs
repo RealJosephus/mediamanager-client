@@ -2868,11 +2868,11 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
   const requests = [];
   let sessions = 0, holdPlayback;
-  let episodeRetry;
+  let episodeRetry, seasonPlayed = true;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range');
     if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
     const url = new URL(req.url, 'http://localhost');
@@ -2967,11 +2967,14 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
         Studios: [{ Id: studioId, Name: 'Blue Planet' }, 'A & B', { Name: 'Blue Planet' }],
         People: [{ Id: personId, Type: 'Actor', Name: 'Taylor', Role: 'Guide' },
           ...Array.from({ length: 5 }, (_, i) => ({ Id: String(i + 1).repeat(32), Type: 'Actor', Name: 'Cast ' + i }))] });
+    } else if (url.pathname === '/media/Users/' + user + '/PlayedItems/' + s2Id) {
+      seasonPlayed = req.method === 'POST';
+      json(200, { ItemId: s2Id, Played: seasonPlayed });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Seasons') {
       json(200, { Items: [
-        { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1, BackdropImageTags: ['season-art'] },
+        { Id: s1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1, BackdropImageTags: ['season-art'], UserData: { UnplayedItemCount: 1 } },
         { Id: s2Id, Type: 'Season', Name: '第 2 季（Orbit）', IndexNumber: 2, ChildCount: 1, ProductionYear: 2026, Overview: 'New orbit.',
-          ImageTags: { Primary: 'c'.repeat(32) }, UserData: { UnplayedItemCount: 1 } },
+          ImageTags: { Primary: 'c'.repeat(32) }, UserData: { Played: seasonPlayed, UnplayedItemCount: seasonPlayed ? 0 : 1 } },
       ] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Episodes') {
       const season = url.searchParams.get('SeasonId');
@@ -2981,7 +2984,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       }
       json(200, { Items: season === s2Id ? [
         { Id: ep3Id, Type: 'Episode', Name: 'Orbit', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s2Id,
-          ParentIndexNumber: 2, IndexNumber: 1, Overview: longOverview, RunTimeTicks: 100000000, UserData: { Played: true, PlaybackPositionTicks: saved.get(ep3Id) } },
+          ParentIndexNumber: 2, IndexNumber: 1, Overview: longOverview, RunTimeTicks: 100000000, UserData: { Played: seasonPlayed, PlaybackPositionTicks: saved.get(ep3Id) } },
       ] : [
         { Id: ep1Id, Type: 'Episode', Name: 'Launch', SeriesId: seriesId, SeriesName: 'Starlight', SeasonId: s1Id,
           ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, RunTimeTicks: 100000000, UserData: { Played: true, PlaybackPositionTicks: saved.get(ep1Id) } },
@@ -3258,6 +3261,16 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await hidePlayed.click();
   await page.getByText('All episodes in this season have been played.').waitFor();
   assert.equal(await page.locator('.episode-link').count(), 0);
+  const markSeason = played => page.getByRole('button', { name: 'Season 2 · Mark as ' + (played ? 'played' : 'unplayed'), exact: true });
+  assert.equal(await markSeason(false).getAttribute('aria-pressed'), 'true');
+  await markSeason(false).click();
+  await markSeason(true).waitFor();
+  await page.locator('.episode-link').waitFor();
+  assert.equal(await hidePlayed.getAttribute('aria-pressed'), 'true');
+  await markSeason(true).click();
+  await page.getByText('All episodes in this season have been played.').waitFor();
+  assert.deepEqual(requests.filter(row => row.url.pathname.includes('/PlayedItems/')).map(row => [row.method, row.url.pathname]),
+    ['DELETE', 'POST'].map(method => [method, '/media/Users/' + user + '/PlayedItems/' + s2Id]));
   await hidePlayed.click();
   assert.equal(await page.getByText('Orbital chronicle.').count(), 0);
   await page.getByRole('button', { name: 'E1 Orbit 0:10', exact: true }).waitFor();
@@ -3501,7 +3514,8 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const second = seasons.getByRole('button', { name: /Season 2/ });
   assert.equal(await second.locator('strong').innerText(), 'Season 2 · Orbit');
   assert.equal(await second.locator('small').textContent(), '2026 · 1 episode');
-  assert.equal(await second.locator('.card-flag.count').innerText(), '1');
+  assert.equal(await seasons.getByRole('button', { name: /Season 1/ }).locator('.card-flag.count').innerText(), '1');
+  assert.equal(await second.locator('.card-flag svg').count(), 1);
   await second.locator('img').evaluate(image => image.decode());
   await second.tap();
   await heading.getByRole('heading', { name: 'Season 2', exact: true }).waitFor();

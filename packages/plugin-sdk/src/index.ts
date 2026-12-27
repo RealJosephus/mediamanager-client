@@ -283,6 +283,8 @@ export interface SourceSeasonEntry extends SourceVideoArtwork {
   overview?: string;
   episodeCount?: number;
   played?: boolean;
+  /** Only opt in when setPlayed accepts this server-owned season ID. */
+  canSetPlayed?: boolean;
   unplayedCount?: number;
 }
 

@@ -255,6 +255,8 @@ export function videoLibrary(options) {
       episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
         const item = card({ ...row, Type: 'Season' });
         return item ? [{ ...item, name: item.title, number: count(row.IndexNumber),
+          canSetPlayed: item.canSetPlayed === true && row.Type === 'Season' && isId(item.id) && key(item.id) !== key(seriesId)
+            && (row.SeriesId == null || key(row.SeriesId) === key(seriesId)),
           episodeCount: count(row.RecursiveItemCount) ?? count(row.ChildCount) }] : [];
       }) };
   }

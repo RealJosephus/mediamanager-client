@@ -48,6 +48,7 @@ type MovieProps = VideoActions & {
 };
 type ShowProps = {
   actions?: VideoActions;
+  seasonAction?: { label: string; press(): void };
   show: EpisodeContext; season(id: string): void; episode(id: string): void; selected?: string;
 };
 
@@ -484,6 +485,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
         {show.show.detail.display !== 'episodes' && show.show.detail.seasons.length > 1 && <TVChoices
           label={t('library:season')} selected={[show.show.seasonId ?? '']} disabled={busy}
           choices={show.show.detail.seasons.map(row => ({ label: seasonHeading(row, show.show.detail.title).text, value: row.id }))} choose={show.season} />}
+        {show.seasonAction && <Action label={show.seasonAction.label} disabled={busy} press={show.seasonAction.press} />}
       </View>
       {!show.show.episodes.length && <Text className="text-secondary text-lg">{t('library:noEpisodes')}</Text>}
     </>}

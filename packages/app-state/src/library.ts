@@ -115,7 +115,7 @@ interface PendingDeviceSignIn {
 
 export type LibraryPage = SourceCatalogPage;
 export type LibrarySeriesPage = SourceCatalogPage;
-export type LibrarySeries = SourceSeriesDetail & { slotId?: string };
+export type LibrarySeries = SourceSeriesDetail & { slotId?: string; canSetPlayed?: boolean };
 export type LibraryEpisode = SourceEpisodeEntry;
 export type LibraryNextUpPage = SourceNextUpPage;
 export type LibraryMovie = SourceVideoDetail & { slotId?: string; canReadDanmakuSidecar?: boolean; canSetPlayed?: boolean };
@@ -2929,7 +2929,7 @@ export function createLibraryHub(
       if (!runtime.session.seriesSeasons) throw new Error('unsupported');
       const show = await withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.seriesSeasons!(seriesId));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
-      return { ...show, slotId: runtime.slot.slotId };
+      return { ...show, slotId: runtime.slot.slotId, ...!runtime.session.setPlayed && { canSetPlayed: false } };
     },
 
     async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string): Promise<readonly LibraryEpisode[]> {

@@ -396,8 +396,8 @@ test('browses TV series, seasons, multi-episode ranges and next up items', async
     if (url.pathname === `/sub/Shows/${seriesId}/Seasons`) {
       json(200, {
         Items: [
-          { Id: season1Id, Type: 'Season', Name: 'Season 1', IndexNumber: 1, UserData: { UnplayedItemCount: 2 } },
-          { Id: season2Id, Type: 'Season', Name: 'Season 2', IndexNumber: 2, UserData: { UnplayedItemCount: 1 } },
+          { Id: season1Id, Type: 'Season', SeriesId: seriesId, Name: 'Season 1', IndexNumber: 1, UserData: { Played: false, UnplayedItemCount: 2 } },
+          { Id: season2Id, Type: 'Season', SeriesId: '9'.repeat(32), Name: 'Season 2', IndexNumber: 2, UserData: { Played: false, UnplayedItemCount: 1 } },
         ],
       });
       return;
@@ -452,6 +452,7 @@ test('browses TV series, seasons, multi-episode ranges and next up items', async
       [season1Id, 'Season 1', 1],
       [season2Id, 'Season 2', 2],
     ]);
+    assert.deepEqual(show.seasons.map(s => s.canSetPlayed), [true, false]);
     const s1Episodes = await catalog.seasonEpisodes(seriesId, season1Id);
     assert.equal(s1Episodes[0]?.episodeNumber, 1);
     assert.equal(s1Episodes[0]?.episodeNumberEnd, 2);

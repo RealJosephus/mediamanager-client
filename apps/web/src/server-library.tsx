@@ -47,7 +47,7 @@ import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { canPlayVideo, currentVideoSources, detailSeasons, flatSeries, editionFor, episodeSeasons, watchHistoryTarget, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
+import { canPlayVideo, currentVideoSources, detailSeasons, flatSeries, editionFor, episodeSeasons, watchHistoryTarget, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, seasonPlayedAction, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -1463,6 +1463,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     {openMusic && <button aria-current={subpage === 'music' ? 'page' : undefined} disabled={busy} onClick={openMusic}><Icon name="music" size={17} />{t('library:music')}</button>}
   </div>;
   const season = seasons.find(row => row.id === seasonId);
+  const seasonAction = series && !movie && detailSlot && isPersonalMediaSlot(detailSlot)
+    ? seasonPlayedAction(series, season?.id) : undefined;
   const discoveryArt = !movie && !series ? metadataOnlyItem?.discoveryDetail : undefined;
   const seasonRows = season?.rows ?? episodes;
   const visibleEpisodes = season && hidePlayed ? seasonRows?.filter(entry => !entry.played) : seasonRows;
@@ -1789,6 +1791,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         </div>
         {season ? <>
           <SeasonHeading series={series} season={season} count={seasonRows?.length} heading={seriesTitle}>
+            {seasonAction && <button className="detail-term episode-filter" type="button" disabled={busy}
+              aria-pressed={seasonAction.played} aria-label={seasonAction.title} onClick={() => void run(async active => {
+                await active.call('setPlayed', seasonAction.slotId, seasonAction.id, !seasonAction.played);
+                return readSeries(active, series.id, seasonAction.slotId, { id: seasonAction.id });
+              }, ({ show, season, list }) => { setSeries(show); setSeasonId(season); setEpisodes(list); home.refresh(); })}>
+              <Icon name="check" size={16} />{seasonAction.label}
+            </button>}
             {!!seasonRows?.length && <button className="detail-term episode-filter" type="button" aria-pressed={hidePlayed}
               onClick={() => setHidePlayed(value => !value)}>
               <Icon name="filter" size={16} />{t('library:hidePlayed')}

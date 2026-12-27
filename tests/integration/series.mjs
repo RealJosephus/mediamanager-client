@@ -95,4 +95,13 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
     assert.equal(!!(await catalog.details(second.id)).played, false);
   } finally { await setPlayed(first.id, false); }
   assert.equal(!!(await catalog.details(first.id)).played, false);
+  assert.equal(season.canSetPlayed, true);
+  const states = async () => (await catalog.seasonEpisodes(show.id, season.id)).map(row => [row.id, !!row.played]);
+  try {
+    await setPlayed(season.id, true);
+    assert.deepEqual(await states(), episodes.map(row => [row.id, true]));
+    const updated = await catalog.seriesSeasons(show.id);
+    assert.equal(updated.seasons.find(row => row.id === season.id)?.played, true);
+  } finally { await setPlayed(show.id, false); }
+  assert.deepEqual(await states(), episodes.map(row => [row.id, false]));
 }

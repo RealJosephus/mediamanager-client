@@ -13,7 +13,7 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { canPlayVideo, currentVideoSources, discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, refreshVisiblePages, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
@@ -1215,6 +1215,18 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (discovery) return withMusic(<TVDiscoveryDetail key={discovery.key} entry={discovery} {...navigation} />);
     const item = movie ?? series!.detail;
     const slot = slots.find(row => row.slotId === item.slotId);
+    const seasonAction = !movie && series && slot && isPersonalMediaSlot(slot)
+      ? seasonPlayedAction(series.detail, series.seasonId) : undefined;
+    const markSeriesPart = (id: string, played: boolean) => {
+      if (!series || !slot || !isPersonalMediaSlot(slot)) return;
+      void run(async () => {
+        await hub.setPlayed(slot.slotId, id, played);
+        const detail = await hub.seriesSeasons(series.detail.id, slot.slotId);
+        const seasonId = detail.seasons.some(row => row.id === series.seasonId) ? series.seasonId : firstSeasonId(detail);
+        const episodes = await hub.seasonEpisodes(detail.id, seasonId, slot.slotId);
+        return { ...series, detail, seasonId, episodes };
+      }, value => { changed.current = true; setSeries(value); });
+    };
     const shared = { ...navigation, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
       alternatives: choices && currentVideoSources(choices, originSlots) };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
@@ -1239,18 +1251,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId), setMovie)}
         showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
+          seasonAction={seasonAction && { label: seasonAction.title, press: () => markSeriesPart(seasonAction.id, !seasonAction.played) }}
           actions={slot && isPersonalMediaSlot(slot) ? {
             add, collect, edit,
             favorite: () => void run(async () => {
               await hub.setCardFavorite(slot.slotId, { id: item.id, kind: 'series' }, !item.favorite);
               return { ...series.detail, favorite: !item.favorite };
             }, detail => { changed.current = true; setSeries({ ...series, detail }); }),
-            played: () => void run(async () => {
-              await hub.setPlayed(slot.slotId, item.id, !item.played);
-              const detail = await hub.seriesSeasons(item.id, slot.slotId);
-              const episodes = await hub.seasonEpisodes(item.id, series.seasonId, slot.slotId);
-              return { ...series, detail, episodes };
-            }, value => { changed.current = true; setSeries(value); }),
+            played: () => markSeriesPart(item.id, !item.played),
           } : undefined}
           show={series} selected={lastEpisode} season={id => {
             if (id !== series.seasonId) void run(() => hub.seasonEpisodes(series.detail.id, id, series.detail.slotId), episodes => {

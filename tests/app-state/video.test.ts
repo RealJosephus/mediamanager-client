@@ -8,7 +8,7 @@ import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDe
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
 import { diagnosticId, initialVideoTracks, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
-import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, refreshEditedVideo, seasonHeading, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
+import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, refreshEditedVideo, seasonHeading, seasonPlayedAction, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('opening a video prefers explicit choices and limits account defaults to the current edition', () => {
   const stream = { playMethod: 'DirectPlay' as const, audioIndex: 5, audioIndices: [1, 5], subtitleIndex: 7, subtitleIndices: [2, 7] };
@@ -48,8 +48,23 @@ test('detail actions keep the same order and toggle state across media and playb
     ['add', 'queue-add', undefined], ['favorite', 'heart-filled', true], ['played', 'check', false],
   ]);
   assert.deepEqual(videoActions(item, handlers, true).map(a => a.key), ['favorite']);
+  assert.deepEqual(videoActions({ ...item, canSetPlayed: false }, handlers).map(a => a.key), ['add', 'favorite']);
   assert.deepEqual(videoActions({ ...item, missing: true }, handlers), []);
   assert.deepEqual(videoActions({ ...item, slotId: undefined }, handlers), []);
+});
+
+test('only a season with a known state and a server write target offers a played action', () => {
+  const season = { id: 'real', name: 'Season 2', number: 2, played: true, canSetPlayed: true };
+  const show = { id: 'show', title: 'The lagoon', slotId: 'viewer', overview: '', seasons: [season] };
+  const action = seasonPlayedAction(show, 'real');
+  assert.deepEqual([action?.slotId, action?.id, action?.played], ['viewer', 'real', true]);
+  assert.equal(action?.label, message('home:markUnplayed'));
+  assert.equal(seasonPlayedAction({ ...show, seasons: [{ ...season, played: false }] }, 'real')?.label, message('home:markPlayed'));
+  assert.equal(seasonPlayedAction({ ...show, display: 'episodes' }, '2'), undefined);
+  assert.equal(seasonPlayedAction({ ...show, canSetPlayed: false }, 'real'), undefined);
+  assert.equal(seasonPlayedAction({ ...show, slotId: undefined }, 'real'), undefined);
+  assert.equal(seasonPlayedAction({ ...show, seasons: [{ ...season, canSetPlayed: undefined }] }, 'real'), undefined);
+  assert.equal(seasonPlayedAction({ ...show, seasons: [{ ...season, played: undefined }] }, 'real'), undefined);
 });
 
 test('work links keep provider identity, language and domain for both discovery and library details', () => {
