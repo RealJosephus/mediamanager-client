@@ -92,6 +92,7 @@ export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
   edition?: import('@mediamanager/plugin-sdk').SourceMediaVersion;
   audioOnly?: boolean;
+  audioLevels?: { saved?: PlaybackLevels };
   advance?: MusicOutput['advance'];
   trackDuration?: number;
   gainDb?: number;
@@ -316,7 +317,24 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
   const receiverTracks = useRef<ReceiverTracks | undefined>(undefined);
   const delays = useRef<TrackDelays>({ audio: network?.delays?.audio ?? 0, subtitle: network?.delays?.subtitle ?? 0 }).current;
-  const levelState = useRef<{ revision: number; controller: LevelController } | undefined>(undefined);
+  const levelState = useRef<{ revision: number; controller: LevelController; scope?: NetworkPlayback['audioLevels'] } | undefined>(undefined);
+  const audioLevels = network?.audioLevels;
+  const levels = levelState.current?.revision === state?.trackRevision && levelState.current?.scope === audioLevels &&
+    (!network?.audioOnly || state?.musicStreamId === network.stream.id) ? levelState.current?.controller : undefined;
+  useLayoutEffect(() => {
+    if (!audioLevels || !levels) return;
+    // Capture a change before a quality switch, skip or decoder failure can
+    // unmount us. The same subscription rolls back a rejected native write.
+    const remember = () => {
+      if (levelState.current?.controller !== levels) return;
+      const { rate, volume, muted } = levels.saved();
+      if (rate === undefined && volume === undefined && muted === undefined) return;
+      audioLevels.saved = { rate: rate ?? audioLevels.saved?.rate, volume: volume ?? audioLevels.saved?.volume,
+        muted: muted ?? audioLevels.saved?.muted };
+    };
+    remember();
+    return levels.subscribe(remember);
+  }, [levels, audioLevels]);
   const nativeAudio = useMemo(() => {
     const s = network?.stream;
     if (s?.playMethod !== 'DirectPlay' || s.isLive || s.protectedContent) return;
@@ -460,18 +478,22 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             delay = 100;
             return;
           }
-          if ((!network?.audioOnly || network.bindTransport) && clock.trackRevision && clock.levels && typeof handle.playbackLevel === 'function') {
+          if (clock.trackRevision && clock.levels && typeof handle.playbackLevel === 'function') {
             const revision = clock.trackRevision;
             const next = { ...clock.levels, rate: group || network?.stream.isLive ? undefined : clock.levels.rate };
-            if (levelState.current?.revision === revision) {
+            if (levelState.current?.revision === revision && levelState.current.scope === audioLevels) {
               levelState.current.controller.refresh(next);
             } else {
-              const restore = levelState.current?.controller.saved() ?? network?.levels;
+              const prior = levelState.current;
+              // A gapless handover can cross from music to a book. Reset the
+              // listening speed without forcing a muted decoder to full volume.
+              const restore = prior && prior.scope === audioLevels ? prior.controller.saved() : network?.levels ??
+                (prior && audioLevels ? { rate: 1 } : undefined);
               const controller = playbackLevels(next, maximumPlaybackRate, async (key, value) => {
                 if (surface.current !== handle) throw new Error(t('player:stateUnavailable'));
                 await handle.playbackLevel(revision, key, value);
               });
-              levelState.current = { revision, controller };
+              levelState.current = { revision, controller, scope: audioLevels };
               if (restore) {
                 await controller.update(restore);
                 if (!current()) return;
@@ -611,7 +633,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     refreshClock.current = refresh;
     void read();
     return () => { active = false; clearTimeout(timer); refreshClock.current = undefined; };
-  }, [surfaceAttached, item.uri, item.name, network, device, statistics, t, group, groupPlayer, nativeAudio, audioControls, loadExternal, split, delays]);
+  }, [surfaceAttached, item.uri, item.name, network, device, statistics, t, group, groupPlayer, nativeAudio, audioControls, audioLevels, loadExternal, split, delays]);
 
   // Direct streams can have extensionless URLs. Inspect the active decoder's
   // manifest instead of opening a second network request to guess its type.
@@ -957,7 +979,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       <TransportButtons {...transport}>{renderButton}</TransportButtons>
       {!compactAudio && <View style={styles.flexible} />}
       <TVControlsActive.Provider value={!leavingTimeline}>
-        {!compactAudio && <PlaybackMenus audioOnly chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters}
+        {!compactAudio && <PlaybackMenus audioOnly levels={levels} chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters}
           onChapters={setLocalChapters} timeline={timeline} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
           seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd} quality={quality} />}
         {filterControls}
@@ -988,7 +1010,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       accessibilityElementsHidden={inactive} style={[insets, { flex: 1, justifyContent: "space-between", opacity }]}>
       <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
         chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd}
-        levels={levelState.current?.revision === state?.trackRevision ? levelState.current?.controller : undefined}
+        levels={levels}
         temporary={temporary !== undefined} manualSubtitle={rewind?.cancel} onSelection={rememberTrack}
         expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
         quality={quality} delays={delays}

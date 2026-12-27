@@ -25,18 +25,24 @@ import { VideoPlayer, type NetworkPlayback } from './VideoPlayer';
 import { MusicLyrics } from './MusicLyrics';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
-function useMusicNetwork(output?: MusicOutput, track?: ReceivedAudio['entry']['track'], clip?: ReceivedAudio) {
+function useMusicNetwork(output: MusicOutput | undefined, entry: ReceivedAudio['entry'] | undefined, clip?: ReceivedAudio) {
+  const track = entry?.track;
+  // Quality switches and recovery can replace the whole native surface. Keep
+  // listening settings for this queue, separately from a receiver or a book.
+  const audioLevels = useMemo<NonNullable<NetworkPlayback['audioLevels']>>(
+    () => ({ saved: clip?.receiver.savedSound() }), [entry?.slotId, !!track?.isAudiobook, clip?.receiver]);
   return useMemo<NetworkPlayback | undefined>(() => output && ({
     stream: output.stream, position: output.startTime, paused: output.paused, audioOnly: true, failed: output.failed,
     gainDb: track ? musicGainDb(track) : 0, advance: output.advance, chapters: track?.chapters,
     trackDuration: track?.duration, reposition: output.reposition,
     async switchStream(change) { if (change.qualityId !== undefined) output.selectQuality(change.qualityId); },
-    levels: clip?.receiver.savedSound(), bindTransport: clip ? receive => clip.attach({ apply: receive }) : undefined,
+    audioLevels, get levels() { return audioLevels.saved; },
+    bindTransport: clip ? receive => clip.attach({ apply: receive }) : undefined,
     observe(state) {
       clip?.updateLevels(state.levels);
       output.observe(state);
     },
-  }), [output, track, clip]);
+  }), [output, track, clip, audioLevels]);
 }
 
 // A restored queue has a saved cue but no decoder. Preview and commit changes
@@ -74,7 +80,7 @@ export function TVReceivedMusic({ hub, clip, current, clear, insets, leave, stat
   const { player, previous, next, stop, readingLyrics, openLyrics, closeLyrics, lyrics } =
     useReceiverListening(hub, musicProfiles, clip, current, clear);
   const { track } = clip.entry;
-  const network = useMusicNetwork(player.output, track, clip);
+  const network = useMusicNetwork(player.output, clip.entry, clip);
   const back = readingLyrics ? closeLyrics : stop;
   const backRef = useRef(back);
   backRef.current = back;
@@ -123,7 +129,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
   const listening = useMusicListening(hub, musicProfiles, library, expanded, expand, occupied);
   const { player, readingLyrics } = listening;
   const { output } = player;
-  const network = useMusicNetwork(output, current?.track);
+  const network = useMusicNetwork(output, current);
   const previous = current && library.previous ? () => library.step(current.key, -1) : undefined;
   const next = current && library.next ? () => library.step(current.key, 1) : undefined;
   const back = readingLyrics ? listening.closeLyrics : library.nested ? library.back : listening.minimize;

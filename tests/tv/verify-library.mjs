@@ -242,6 +242,9 @@ if (!sqlite) {
     }
   }
   assert.ok(receivedSong.at(-1).paused && Math.abs(receivedSong.at(-1).position - 120_000_000) < 10_000_000);
+  const muteChanges = receivedSong.filter(row => row.paused && row.volume === 52).map(row => row.muted);
+  assert.deepEqual(muteChanges.filter((value, i) => value !== muteChanges[i - 1]), [false, true, false, true],
+    'Report remote and local mute changes on the same paused receiver occurrence');
   for (const [before, after] of [[receivedSong, priorSong], [priorSong, repeatedSong], [repeatedSong, receivedBook]]) {
     assert.ok(requests.indexOf(before.at(-1)) < requests.indexOf(after[0]), 'Close the previous receiver session before the next start');
     assert.equal(after[0].muted, true);
