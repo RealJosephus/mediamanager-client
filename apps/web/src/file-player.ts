@@ -365,7 +365,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       // thumbnails. A single missing sheet may need one of these keyframes.
       cuePreviews: !split && !movie.protectedContent && !movie.isLive && !movie.hidePreviews && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function',
-      rangeFallback: !filtered && !split && !files?.length && movie.fallbackUrl && input !== movie.fallbackUrl
+      rangeFallback: !filtered && !split && movie.fallbackUrl && input !== movie.fallbackUrl
         ? { url: movie.fallbackUrl, selected() {
             streamStripStats = { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable during a range read' };
           } } : undefined,
@@ -492,6 +492,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   const software = media.software ? { enableHardware: false, enableWebCodecs: false, checkUseMSE: () => false } : undefined;
   const canChangeSpeed = !media.groupTransport && !media.isLive;
   const matroska = media.extension?.toLowerCase() === 'mkv' || typeof input !== 'string' && /\.mkv$/i.test(input.name);
+  const adaptive = !!media.isHls || media.extension === 'mpd' || media.extension === 'm3u8';
   const preferMediaSource = matroska && !software && !media.isLive && !media.protectedContent &&
     (typeof MediaSource === 'function' || 'ManagedMediaSource' in window);
   // Seek the demuxer before attaching MSE. Starting at zero and immediately clearing both
@@ -516,6 +517,20 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       bufferedCue: player.bufferedCue.bind(player) };
   }
   let direct: Awaited<ReturnType<typeof openDirectMatroska>>;
+  let probed = false;
+  // A decoder retry still belongs to the same movie. Keep the validated
+  // route, file version and loaded ranges until the playback session ends.
+  async function prepareDirect(Engine: EngineConstructor) {
+    if (probed || typeof input !== 'string' || !matroska || media.playMethod !== 'DirectPlay' || media.cluster ||
+      media.isLive || media.protectedContent || adaptive || !Engine.IOLoader?.CustomIOLoader || !Engine.IOLoader.FetchIOLoader) return;
+    probed = true;
+    direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback).catch(() => undefined);
+    signal.throwIfAborted();
+  }
+  function started(session: FilePlayback): FilePlayback {
+    ready = true;
+    return direct ? { ...session, async destroy() { direct?.close(); await session.destroy(); } } : session;
+  }
   const decoderInput = (Engine: EngineConstructor) => Engine.IOLoader?.CustomIOLoader
     ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader, readFailed) ?? input : input;
   const file = typeof input === 'string' ? undefined : input;
@@ -582,7 +597,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     adoptPreparedAudioContext(Engine);
     const volumes = new Map<EnginePlayer, number>();
     let opening = true;
-    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, libraryAudio: media.libraryAudio, loadOptions, signal,
+    // A server can list both container tracks and separate files. Only the
+    // container audio demuxer may reuse the video's verified byte windows.
+    const libraryAudio = media.libraryAudio?.map(group => group.containerIndices && group.file.input === input && direct
+      ? { ...group, file: { ...group.file, input: decoderInput(Engine) } } : group);
+    const hybrid = await openHybridPlayback({ container: surface, presentationContainer: stage, video: input, audio, libraryAudio, loadOptions, signal,
       groupTransport: media.groupTransport, startAtMs,
       preparedVideo: prepared && { ...prepared, subtitles: prepared.player.getStreams().some(s => s.mediaType === 'Subtitle') },
       metadata: { title }, createPlayer: options => {
@@ -592,7 +611,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       } });
     let releaseText: (() => void) | undefined;
     const abort = () => { void destroy().catch(error => onError(error instanceof Error ? error.message : String(error))); };
-    const destroy = async () => { stopFilters(); signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
+    const releaseHybrid = async () => { signal.removeEventListener('abort', abort); releaseText?.(); await hybrid.destroy(); };
+    const destroy = () => { stopFilters(); return releaseHybrid(); };
     signal.addEventListener('abort', abort, { once: true });
     try {
       signal.throwIfAborted();
@@ -640,18 +660,26 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       }, captions: choices?.tracks.length ? choices : videoCaptions(video, signal) ?? choices, audio: audioTracks,
         play: () => hybrid.play(selected), pause: hybrid.pause, seek: hybrid.seek, setImmersive: hybrid.setImmersive,
         state: () => ({ time: video.currentTime, duration: hybrid.duration(), paused: video.paused, ended: video.ended }) };
-    } catch (error) { await destroy(); throw error; }
+    } catch (error) { await releaseHybrid(); throw error; }
   }
   if (companion || media.libraryAudio?.length) {
     if (!browserDecoderAvailable()) throw Error('media-audio-output');
     const Engine = await loadPlaybackDecoder();
     signal.throwIfAborted();
-    return playHybrid(Engine, companion ?? media.libraryAudio![0]!.file,
-      !media.libraryAudio && !media.selectedFile && native ? undefined : await loadPlayer(Engine, () => true));
+    try {
+      const prepare = Boolean(media.libraryAudio || media.selectedFile || !native);
+      if (prepare) await prepareDirect(Engine);
+      return started(await playHybrid(Engine, companion ?? media.libraryAudio![0]!.file,
+        prepare ? await loadPlayer(Engine, () => true) : undefined));
+    } catch (error) {
+      stopFilters();
+      direct?.close();
+      signal.throwIfAborted();
+      throw error;
+    }
   }
   const type = native?.contentType.split(';', 1)[0];
   const url = typeof input === 'string' ? input : URL.createObjectURL(type && input.type !== type ? input.slice(0, input.size, type) : input);
-  const adaptive = !!media.isHls || media.extension === 'mpd' || media.extension === 'm3u8';
   const preferManifestEngine = adaptive && !media.protectedContent && browserDecoderAvailable() &&
     (typeof MediaSource !== 'undefined' || 'ManagedMediaSource' in window);
   try {
@@ -662,14 +690,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         if (typeof input === 'string' && !media.extension) throw new Error('unsupported');
         const Engine = await loadPlaybackDecoder();
         signal.throwIfAborted();
-        direct?.close();
-        direct = undefined;
-        if (typeof input === 'string' && matroska && media.playMethod === 'DirectPlay' && !media.cluster &&
-          !software && !media.isLive && !media.protectedContent && !adaptive && !failure && !retryMuxed &&
-          Engine.IOLoader?.CustomIOLoader && Engine.IOLoader.FetchIOLoader) {
-          direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback).catch(() => undefined);
-          signal.throwIfAborted();
-        }
+        await prepareDirect(Engine);
         const { host, player } = await loadPlayer(Engine, failure === undefined ? undefined : () => false);
         let embeddedIndex: number | undefined, initialAudioId: number | undefined;
         try {
@@ -859,11 +880,11 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       if (selected.route === 'engine' && startAtMs === undefined && media.startTime && media.startTime > 0) await waitForMedia(session.seek(media.startTime), signal);
       signal.throwIfAborted();
     } catch (error) { await session.destroy(); throw error; }
+    if (!file) return started(session);
     ready = true;
-    if (direct) return { ...session, async destroy() { direct?.close(); await session.destroy(); } };
-    if (!file) return session;
     return { ...session, async destroy() { try { await session.destroy(); } finally { URL.revokeObjectURL(url); } } };
   } catch (error) {
+    stopFilters();
     direct?.close();
     if (file) URL.revokeObjectURL(url);
     signal.throwIfAborted();

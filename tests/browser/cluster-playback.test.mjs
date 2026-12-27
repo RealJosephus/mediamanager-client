@@ -137,7 +137,9 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ locale: 'en-US' });
+  let probes = 0;
   page.on('request', request => {
+    if (request.method() === 'HEAD' && new URL(request.url()).pathname.endsWith('/Videos/' + id + '/stream')) probes++;
     if (request.headers().range === fontRange) {
       const url = new URL(request.url());
       fontReads.push([url.origin, request.headers()['if-range'], url.searchParams.has('window')]);
@@ -347,9 +349,26 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
     await libraryCard(page, movie.Name).click();
     fontReads.length = 0;
+    probes = 0;
+    // Cover a successful hybrid start as well as a real software decoder
+    // reopening the same direct file after its MSE surface fails.
+    if (provider === 'Emby') await page.evaluate(() => {
+      const play = AVPlayer.prototype.play;
+      AVPlayer.prototype.play = function (options) {
+        if (options?.preferMSE && !options.audio) {
+          AVPlayer.prototype.play = play;
+          window.failedHybrid = true;
+          throw Error('Simulated native surface initialization failure');
+        }
+        return play.call(this, options);
+      };
+    });
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+    if (provider === 'Emby') await page.waitForFunction(() => window.failedHybrid && AVPlayer.Instances.length === 1 &&
+      !AVPlayer.Instances[0].isMSE() && Number(AVPlayer.Instances[0].getStats().videoFrameRenderCount) > 0);
     await outputTone(page, 480);
+    assert.equal(probes, 1, 'Every decoder must use the direct session opened by the first size probe');
     // The direct reader already loaded the attached face on its way to
     // the first frame. Selecting ASS must use those same original bytes.
     await openPanel(page, 'tracks');
