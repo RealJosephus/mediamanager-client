@@ -456,7 +456,7 @@ export function adminOperations(request, root, options = {}) {
   /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'], actions?: Map<string, Set<string>> }>} */
   const forms = new Map();
   /** @param {string} page */
-  const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || ((packages?.guard || packages?.channels) && page === 'installed') ? page
+  const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || page === 'installed' ? page
     : extension?.pages?.owns(page) ? 'extension'
     : page === 'live-sources' || page === 'live-discover' ? 'live-sources'
     : stations && (stations.channelDirectory(page) || page.startsWith(stations.details)) ? 'live-station'
@@ -475,7 +475,8 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories', 'live-station'].includes(key) ||
+    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories', 'live-station', 'installed', 'catalog'].includes(key) ||
+        key === packages?.local?.link.value ||
         key === 'library' && page.endsWith(':refresh')) {
       /** @type {Map<string, Set<string>>} */
       const actions = new Map();
@@ -1042,11 +1043,10 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline?.page === 'string' && metadata.owns(baseline.page)) {
         return metadata.act(baseline.page, action, values, resolveForm(baseline));
       }
-      if (baseline?.page === 'repositories') {
+      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
-        return manager.act(action, { ...values }, snapshot, operation, consume);
+        return manager.act(action, { ...values }, snapshot, consume, operation);
       }
-      if (typeof baseline?.page === 'string' && manager.owns(baseline.page)) return manager.act(action, values, resolveForm(baseline), operation);
       if (typeof baseline?.page === 'string' && libraries.owns(baseline.page)) {
         if (baseline.page.endsWith(':refresh')) {
           const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);

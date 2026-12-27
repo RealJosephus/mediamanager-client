@@ -971,10 +971,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           { id: randomUUID().replaceAll('-', ''), signal: controller.signal });
         await Promise.race([admission.promise, pending.then(() => assert.fail('Installation ended before admission'))]);
         controller.abort();
-        assert.equal((await pending).message, 'Installation cancelled.');
+        const cancelled = await pending;
+        assert.equal(cancelled.message, 'Installation cancelled.');
+        assert.equal(cancelled.refresh, true);
         assert.ok(!runtime.plugins.nativeList().some(entry => entry.Name === 'Dashboard fixture'));
       } finally { delete runtime.plugins.installRelease; }
-      await act(detail, 'install:0');
+      await assert.rejects(act(detail, 'install:0'), /configuration-changed/);
+      await act(await view(pkg.value), 'install:0');
       assert.equal(runtime.plugins.get('dashboard-fixture').enabled, true);
       const sample = join(runtime.plugins.directory, 'data', 'dashboard-fixture', 'sample.json');
       const deadline = AbortSignal.timeout(15_000);

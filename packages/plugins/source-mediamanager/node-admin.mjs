@@ -131,7 +131,7 @@ export function packageGuard(request) {
       });
       return { label: tr('Active extensions'), value: names.length ? tr.list(names) : tr('No active extensions') };
     },
-    async install(path, guid, version, previous, operation) {
+    async install(path, guid, version, consume, previous, operation) {
       if (operation?.signal.aborted) return false;
       const current = await lookup(guid);
       if (operation?.signal.aborted) return false;
@@ -149,6 +149,7 @@ export function packageGuard(request) {
         return { name: row.name, version: row.version, enabled: row.enabled };
       }
       if (!operation) {
+        consume();
         return verify(await request(guarded, { method: 'POST', timeoutMs: 15 * 60_000 }));
       }
       const { id, signal } = operation;
@@ -173,6 +174,7 @@ export function packageGuard(request) {
         return false;
       }
       const cancel = () => { cancellation = cancelAttempt(); };
+      consume();
       signal.addEventListener('abort', cancel, { once: true });
       try {
         const response = await request(guarded + '&' + suffix, { method: 'POST', timeoutMs: 15 * 60_000 });
@@ -280,11 +282,12 @@ export function nodePackages(request) {
       ] });
       return { schema: { version: 1, sections }, values: { packagePath: '', ...(rows[0] && { cachePlugin: rows[0].id }) }, baselineSnapshot };
     },
-    async act(id, inputs, baseline, tr) {
+    async act(id, inputs, baseline, tr, consume) {
       if (busy || baseline.review !== review) throw new Error('configuration-changed');
       busy = true;
       try {
         if (id === 'cancelReview' && review) {
+          consume();
           review = undefined;
           return { outcome: 'completed', message: tr('Package review discarded.') };
         }
@@ -303,6 +306,7 @@ export function nodePackages(request) {
           if (previous && previous.guid !== candidate.guid) throw new Error('response');
           if (candidate.installedDigest !== (previous?.digest ?? null) || previous && previous.enabled !== candidate.enabled)
             throw new Error('configuration-changed');
+          consume();
           review = { path, candidate, previous };
           return { outcome: 'completed', message: tr('Package inspected. No changes were made.') };
         }
@@ -311,6 +315,7 @@ export function nodePackages(request) {
           if (!row) throw new Error('invalid-setting');
           if (!matches(row, (await installed()).find(item => item.id === row.id))) throw new Error('configuration-changed');
           const query = selection(row.digest, row.enabled);
+          consume();
           await request('Plugins/' + row.id + '/Cache?' + query, { method: 'DELETE', timeoutMs: 120_000 });
           return { outcome: 'completed', message: tr('Cleared the cache for {name}.', { name: row.name }) };
         }
@@ -320,9 +325,10 @@ export function nodePackages(request) {
         const current = (await installed()).find(row => row.id === candidate.id);
         if (!matches(previous, current)) throw new Error('configuration-changed');
         const data = { path, checksum: candidate.digest };
+        consume();
+        review = undefined;
         if (previous) await post('Plugins/' + previous.id + '/Update', { ...data, installedDigest: previous.digest, enabled: previous.enabled });
         else await post('Plugins/Install', { ...data, retained: candidate.retained });
-        review = undefined;
         const result = (await installed()).find(row => row.id === candidate.id);
         if (!result || !verified(result, candidate)) throw new Error('configuration-changed');
         return { outcome: 'completed', message: describe(result, tr) };

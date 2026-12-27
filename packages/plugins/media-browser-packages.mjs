@@ -6,7 +6,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{
  * link: import('../plugin-sdk/src/index.ts').UiSchemaOption,
  * load(tr: import('./media-browser-admin.mjs').Translate): Promise<State>,
- * act(id: string, inputs: Snapshot, baseline: Snapshot, tr: import('./media-browser-admin.mjs').Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
+ * act(id: string, inputs: Snapshot, baseline: Snapshot, tr: import('./media-browser-admin.mjs').Translate, consume: () => void): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
  * }} PackagePage */
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ source: string, address: string | null, enabled: boolean }} UpdatePolicy */
@@ -27,7 +27,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{
  * installations(): Promise<Installed[]>,
  * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
- * install(path: string, guid: string, version: string, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
+ * install(path: string, guid: string, version: string, consume: () => void, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string): Promise<void>,
  * changeUpdates(id: string, selection: string, policy: UpdatePolicy): Promise<void>,
  * selection(id: string): Promise<string>,
@@ -314,8 +314,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     throw new Error('forbidden');
   }
 
-  /** @param {string} verb @param {number} i @param {Snapshot} baseline */
-  async function manage(verb, i, baseline) {
+  /** @param {string} verb @param {number} i @param {Snapshot} baseline @param {() => void} consume */
+  async function manage(verb, i, baseline, consume) {
     const original = Array.isArray(baseline.rows) && baseline.rows[i];
     if (baseline.page !== 'installed' || !original || !actions(original).includes(verb)) throw new Error('forbidden');
     const rows = await (guard ? guard.installations() : plugins());
@@ -323,7 +323,10 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const [row] = matches;
     if (matches.length !== 1 || !row || !numericVersion.test(row.Version) || row.Status !== original.Status
       || row.Name !== original.Name || !actions(row).includes(verb)) throw new Error('configuration-changed');
-    if (channels) return channels.uninstall(row);
+    if (channels) {
+      consume();
+      return channels.uninstall(row);
+    }
     const path = 'Plugins/' + row.Id + '/' + row.Version + (verb === 'Uninstall' ? '' : '/' + verb);
     const method = verb === 'Uninstall' ? 'DELETE' : 'POST';
     if (guard) {
@@ -332,14 +335,19 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
           JSON.stringify(row.updates) !== JSON.stringify(original.updates)) throw new Error('configuration-changed');
       if (verb === 'AllowUpdates' || verb === 'StopUpdates') {
         if (!row.updates) throw new Error('forbidden');
+        consume();
         return guard.changeUpdates(row.Id, row.selection, row.updates);
       }
+      consume();
       await guard.change(path, method, row.selection, row.Id, verb);
-    } else await request(path, { method });
+    } else {
+      consume();
+      await request(path, { method });
+    }
   }
 
-  /** @param {number} i @param {Snapshot} baseline @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation] */
-  async function install(i, baseline, operation) {
+  /** @param {number} i @param {Snapshot} baseline @param {() => void} consume @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation] */
+  async function install(i, baseline, consume, operation) {
     const original = /** @type {Package | undefined} */ (baseline.pkg);
     const selected = original?.versions?.[i];
     if (!original || !selected || baseline.page !== 'package:' + original.guid || !selectable(original, selected)) throw new Error('forbidden');
@@ -353,6 +361,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       const previous = (await channels.installations()).find(row => key(row.Id) === key(pkg.guid));
       if (JSON.stringify(previous) !== JSON.stringify(baseline.previous)) throw new Error('configuration-changed');
       if (operation?.signal.aborted) return false;
+      consume();
       await channels.install(pkg, release);
       return true;
     }
@@ -370,7 +379,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     if (pinRepository) query.set('checksum', release.checksum);
     try {
       const path = 'Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query;
-      if (guard) return await guard.install(path, pkg.guid, release.version, /** @type {Installed | undefined} */ (baseline.previous), operation);
+      if (guard) return await guard.install(path, pkg.guid, release.version, consume, /** @type {Installed | undefined} */ (baseline.previous), operation);
+      consume();
       await request(path, { method: 'POST', timeoutMs: 15 * 60_000 });
       return true;
     } catch (error) {
@@ -412,20 +422,19 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   }
 
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
+   * @param {() => void} consume
    * @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation]
-   * @param {() => void} [consume]
    * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-  async function act(id, inputs, baseline, operation, consume) {
-    if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline, tr);
+  async function act(id, inputs, baseline, consume, operation) {
+    if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline, tr, consume);
     const [, verb = '', index] = id.split(':');
-    if (/^plugin:(Enable|Disable|Uninstall|AllowUpdates|StopUpdates):\d+$/.test(id)) await manage(verb, Number(index), baseline);
+    if (/^plugin:(Enable|Disable|Uninstall|AllowUpdates|StopUpdates):\d+$/.test(id)) await manage(verb, Number(index), baseline, consume);
     else if (/^install:\d+$/.test(id)) {
-      const result = await install(Number(verb), baseline, operation);
-      if (!result) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: false };
+      const result = await install(Number(verb), baseline, consume, operation);
+      if (!result) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: true };
       if (typeof result === 'object') return { outcome: 'completed',
         message: result.name + ' ' + result.version + ' · ' + (result.enabled ? tr('Enabled') : tr('Disabled')) };
     } else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
-      if (!consume) throw new Error('forbidden');
       await editRepositories(verb, Number(index), inputs, baseline, consume);
       return { outcome: 'completed', message: tr('Plugin repositories updated.') };
     } else throw new Error('forbidden');

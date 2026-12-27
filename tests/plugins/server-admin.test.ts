@@ -612,6 +612,7 @@ test('plugin actions bind to the installed version, its latest status and the un
   assert.equal(menu.pages?.filter(row => row.value === 'plugin:' + id).length, 1);
   assert.deepEqual(menu.live, { topic: 'extensions', refreshSeconds: 30 });
   const view = await admin.loadAdminState('installed');
+  assert.deepEqual(Object.keys(view.baselineSnapshot).sort(), ['page', 'revision']);
   assert.deepEqual(view.live, menu.live);
   assert.ok(validateUiSchema(view.schema).valid);
   const act = (verb: string) => admin.performAdminAction('plugin:' + verb, {}, view.baselineSnapshot);
@@ -621,13 +622,20 @@ test('plugin actions bind to the installed version, its latest status and the un
   await assert.rejects(act('Disable:0'), /configuration-changed/);
   rows[0]!.Status = 'Active';
   rows.reverse();
-  await act('Disable:0');
-  await act('Uninstall:1');
-  rows[0]!.CanUninstall = false;
+  await assert.rejects(admin.performAdminAction('plugin:Disable:0', { Id: id }, view.baselineSnapshot), /forbidden/);
+  const pending = await Promise.allSettled([act('Disable:0'), act('Disable:0')]);
+  assert.equal(pending.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(String(pending.find(result => result.status === 'rejected')?.reason), /configuration-changed/);
   await assert.rejects(act('Uninstall:1'), /configuration-changed/);
-  assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
   const reordered = await admin.loadAdminState('installed');
   assert.deepEqual(reordered.schema.sections.map(section => section.id), view.schema.sections.map(section => section.id).reverse());
+  const remove = () => admin.performAdminAction('plugin:Uninstall:0', {}, reordered.baselineSnapshot);
+  rows[0]!.CanUninstall = false;
+  await assert.rejects(remove(), /configuration-changed/);
+  rows[0]!.CanUninstall = true;
+  await remove();
+  await assert.rejects(remove(), /configuration-changed/);
+  assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
   rows.push({ ...rows[0]! });
   await assert.rejects(admin.loadAdminState('installed'), /response/);
 });
@@ -1037,6 +1045,41 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   assert.ok(!(await pinned.loadAdminState(page)).schema.sections.some(section => section.fields.some(field => field.id === 'install:1')));
 });
 
+test('a replaced package review cannot authorize a delayed install and a lost receipt cannot be replayed', async () => {
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const release = { version: '1.2.3', checksum: 'a'.repeat(64), sourceUrl: 'https://downloads.example/test.zip',
+    repositoryUrl: 'https://repository.example/index.json', repositoryName: 'Stable' };
+  let delay = false, writes = 0;
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === 'Packages') return Response.json([{ guid: id, name: 'Example', owner: 'Example', versions: [release] }]);
+    if (path === 'Plugins?includeNodeDetails=true') {
+      if (delay) {
+        delay = false;
+        started.resolve();
+        await finish.promise;
+      }
+      return Response.json([]);
+    }
+    assert.equal(init?.method, 'POST');
+    writes++;
+    throw new Error('connection-lost');
+  };
+  const admin = adminOperations(request, address, { packages: { guard: packageGuard(request), pinRepository: true } });
+  const load = () => admin.loadAdminState('package:' + id);
+  const first = await load();
+  delay = true;
+  const pending = admin.performAdminAction('install:0', {}, first.baselineSnapshot);
+  await Promise.race([started.promise, pending.then(() => assert.fail('Unexpected install'))]);
+  const next = await load();
+  finish.resolve();
+  await assert.rejects(pending, /configuration-changed/);
+  assert.equal(writes, 0);
+  const install = () => admin.performAdminAction('install:0', {}, next.baselineSnapshot);
+  await assert.rejects(install(), /connection-lost/);
+  await assert.rejects(install(), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
 test('cancellation follows one reviewed installation and completion can win the race', async () => {
   for (const mode of ['cancel', 'early', 'committed', 'conflict', 'before'] as const) {
     const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
@@ -1102,9 +1145,11 @@ test('repository receipts allow disabled installs and reject replacements with t
           extensions: mode === 'extensions' ? ['playbackObserver'] : [] },
       }]);
     });
-    const result = guard.install('Packages/Installed/Fixture?assemblyGuid=' + id, id, receipt.version);
+    let consumed = 0;
+    const result = guard.install('Packages/Installed/Fixture?assemblyGuid=' + id, id, receipt.version, () => { consumed++; });
     if (mode === 'disabled') assert.deepEqual(await result, { name: 'Fixture', version: receipt.version, enabled: false });
     else await assert.rejects(result, /configuration-changed/);
+    assert.equal(consumed, 1);
   }
 });
 
