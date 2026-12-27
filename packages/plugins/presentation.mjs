@@ -46,7 +46,7 @@ function list(input) {
 /**
  * All provider DTOs, including policy, PIN and unknown preference fields, stay inside this instance.
  * @param {{request(path: string, options?: RequestInit): Promise<Response>; root: URL | string;
- *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage; selfPolicy?: boolean;
+ *   deviceStorage?: import('../plugin-sdk/src/index.ts').ScopedStorage; selfPolicy?: boolean; loginPolicy?: Row;
  *   collectionWrites?: import('./playlists.mjs').CollectionWrites;
  *   reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration;
  *   sectionEditor?: SectionEditor;
@@ -56,7 +56,7 @@ function list(input) {
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
 export function presentationMethods({ request, userId, root, variant, native, providerIds, chapters, onModel, deviceStorage,
-  collectionWrites, playlistRules, selfPolicy, reviewConfiguration, sectionEditor }) {
+  collectionWrites, playlistRules, selfPolicy, loginPolicy, reviewConfiguration, sectionEditor }) {
   const accountPath = 'Users/' + encodeURIComponent(checkedId(userId));
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
@@ -165,10 +165,10 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     function map(row, kind, canHide = false, episodeImages = true) {
       if (!kind && variant && row.Type === 'Audio' && row.SupportsResume === true) kind = 'audiobook';
       const card = mediaCard(row, { root, providerIds, hideSpoilers: settings.hideSpoilers, kind, episodeImages,
-        canDownload: native && policy.EnableContentDownloading !== false, canHide });
+        playbackAllowed: loginPolicy?.EnableMediaPlayback !== false && policy.EnableMediaPlayback !== false,
+        canDownload: native && loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false, canHide });
       if (!card || card.missing && model.library.hideMissingEpisodes) return;
       if (card.kind === 'audiobook' && chapters && Array.isArray(row.Chapters)) card.chapters = chapters(row.Chapters, card.duration);
-      if (policy.EnableMediaPlayback === false) card.playable = false;
       if (!card.missing) Object.assign(card, itemEditor(row, policy, variant, options.locale));
       if (model.collectionEditing && !card.missing && collectionCandidate(row, variant)) card.canAddToCollection = true;
       return card;

@@ -118,7 +118,7 @@ export function videoLibrary(options) {
   /** @type {Row} */
   let config = {};
   /** @type {Row} */
-  let policy = {};
+  let policy = options.loginPolicy ?? {};
   /** @type {string | undefined} */
   let editorLocale;
   /** @type {Map<string, Row[]>} */
@@ -171,11 +171,12 @@ export function videoLibrary(options) {
   }
   /** @param {Row} row @param {boolean} [reveal] @param {boolean} [inResume] */
   function card(row, reveal = false, inResume = false) {
-    const value = mediaCard(row, { root, providerIds, canDownload: native && policy.EnableContentDownloading !== false,
+    const value = mediaCard(row, { root, providerIds,
+      canDownload: native && options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false,
+      playbackAllowed: options.loginPolicy?.EnableMediaPlayback !== false && policy.EnableMediaPlayback !== false,
       canHide: variant && inResume, hideSpoilers: !reveal && model?.settings.hideSpoilers,
       episodeImages: !inResume || model?.settings.useEpisodeImages === true });
     if (!value || value.missing && model?.library.hideMissingEpisodes) return;
-    if (policy.EnableMediaPlayback === false) value.playable = false;
     if (model && !value.missing) Object.assign(value, itemEditor(row, policy, variant, editorLocale));
     return value;
   }
@@ -331,7 +332,7 @@ export function videoLibrary(options) {
       if (!own && key(backing) !== key(item.Id) && isId(backing)) {
         try {
           const result = record(await get(items + '/' + pathId(backing)));
-          if (key(result.Id) === key(backing) && result.PlayAccess !== 'None') row = result;
+          if (key(result.Id) === key(backing) && (result.PlayAccess !== 'None' || policy.EnableMediaPlayback === false)) row = result;
         } catch (reason) {
           if (reason instanceof Error && ['unauthorized', 'configuration-changed'].includes(reason.message)) throw reason;
           // A stream may have no independent item. Never copy the main item's playback position.
@@ -342,7 +343,8 @@ export function videoLibrary(options) {
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
-        positionKnown: position !== undefined, downloadable: native && isId(id) && row?.CanDownload === true && policy.EnableContentDownloading !== false,
+        positionKnown: position !== undefined, downloadable: native && isId(id) && row?.CanDownload === true &&
+          options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false,
         chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount ?? item.PartCount), ...summary(streams) };

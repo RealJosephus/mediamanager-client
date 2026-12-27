@@ -17,9 +17,10 @@ const profiles = { mediamanager: [managerManifest, manager], jellyfin: [jellyfin
 export async function verifyAccountNotifications(kind, address, username, password, modify) {
   const sources = (kind === 'mediamanager' ? Object.values(profiles) : [profiles[kind]])
     .map(([manifest, module]) => ({ manifest, connect: module.connectSource, restore: module.restoreSource }));
-  const logins = [];
+  const logins = [], negotiations = [];
   const hub = createLibraryHub(sources, '1', { fetchSource: () => async (url, init) => {
     if (new URL(url).pathname.endsWith('/Users/AuthenticateByName')) logins.push(new URL(url).pathname);
+    if (new URL(url).pathname.endsWith('/PlaybackInfo')) negotiations.push(new URL(url).pathname);
     return fetch(url, init);
   } });
   const slots = [], notices = [];
@@ -37,7 +38,7 @@ export async function verifyAccountNotifications(kind, address, username, passwo
     }
     sockets.replace(hub.realtimeSlots());
     await wait('connected accounts', () => slots.every(slot => sockets.isConnected(slot.slotId)));
-    async function change(input, admin, name) {
+    async function change(input, admin, name, playback = true) {
       const previous = notices.length;
       await modify(input);
       await wait('authenticated account change', () => slots.every(({ slotId }) => notices.slice(previous)
@@ -50,6 +51,8 @@ export async function verifyAccountNotifications(kind, address, username, passwo
       for (const slot of view.slots) {
         assert.equal(slot.username, name);
         assert.equal(slot.capabilities.includes('declarativeAdmin'), admin);
+        assert.equal(slot.playbackAllowed !== false, playback);
+        assert.equal(slot.capabilities.includes('playback'), playback);
         const wire = hub.realtimeSlots().find(item => item.slotId === slot.slotId);
         assert.ok(wire);
         assert.equal(!!wire.adminFeeds, admin);
@@ -64,6 +67,29 @@ export async function verifyAccountNotifications(kind, address, username, passwo
     await change(username + ' East', true, username + ' East');
     await change(false, false, username + ' East');
     await change(username, false, username);
+    const before = new Map();
+    for (const { slotId } of slots) {
+      const [movie] = (await hub.browse('', 0, false, slotId)).entries;
+      assert.ok(movie?.id);
+      before.set(slotId, movie);
+    }
+    await change({ playback: false }, false, username, false);
+    for (const { slotId } of slots) {
+      const { id, title } = before.get(slotId);
+      const [movie] = (await hub.browse('', 0, false, slotId)).entries;
+      assert.equal(movie?.id, id);
+      assert.equal(movie.playable, false);
+      const detail = await hub.details(id, undefined, slotId);
+      assert.equal(detail.title, title);
+      assert.equal(detail.playable, false);
+      await assert.rejects(hub.prepare(id, 0, [], true, { slotId }), /forbidden/);
+    }
+    assert.deepEqual(negotiations, []);
+    await change({ playback: true }, false, username);
+    for (const { slotId } of slots) {
+      const { id } = before.get(slotId);
+      assert.equal((await hub.details(id, undefined, slotId)).playable, true);
+    }
     if (kind === 'mediamanager') {
       // Disabling an account revokes every token. An authenticated reconnect
       // cannot carry the notice that would remove the previous session.

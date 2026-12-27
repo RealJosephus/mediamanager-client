@@ -175,12 +175,15 @@ function cardIdentity(kind, raw, ids) {
 /**
  * Remove spoilers before serializing the result, including images used by previews and accessibility summaries.
  * @param {Row} row
- * @param {{ root: URL | string; hideSpoilers?: boolean; episodeImages?: boolean; canHide?: boolean; canDownload?: boolean;
+ * @param {{ root: URL | string; hideSpoilers?: boolean; episodeImages?: boolean; canHide?: boolean; canDownload?: boolean; playbackAllowed?: boolean;
  *   kind?: Card['kind']; providerIds?: (raw: Row | undefined) => Card['providerIds'] }} options
  * @returns {Card | undefined}
  */
 export function mediaCard(row, options) {
-  if (!row || (row.PlayAccess === 'None' || row.IsPlaceHolder) && !row.IsMissing && row.LocationType !== 'Virtual') return;
+  // An account-wide playback restriction marks even browsable series and
+  // folders as None. Keep filtering item-specific denials and placeholders.
+  if (!row || (row.PlayAccess === 'None' && options.playbackAllowed !== false || row.IsPlaceHolder) &&
+      !row.IsMissing && row.LocationType !== 'Virtual') return;
   const id = checkedId(row.Id), { root } = options;
   const kind = options.kind ?? (Object.hasOwn(cardKinds, row.Type) ? cardKinds[row.Type] : row.IsFolder ? 'folder' : undefined);
   if (!kind || kind === 'photo' && row.MediaType && String(row.MediaType).toLowerCase() !== 'photo') return;
@@ -227,7 +230,7 @@ export function mediaCard(row, options) {
     backdropUrl: backdrop ?? parentBackdrop ?? parentThumb, logoUrl: hide ? undefined : image(root, id, 'Logo', row.ImageTags?.Logo, 800),
     spoilerHidden: hide, missing, providerIds: cardIdentity(kind, row.ProviderIds, options.providerIds?.(row.ProviderIds)),
     episodeOrder: kind === 'series' ? episodeOrder(row) : undefined,
-    playable: !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
+    playable: options.playbackAllowed !== false && !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
     canDownload: !!options.canDownload && !missing && row.CanDownload === true && (video || ['track', 'audiobook', 'book'].includes(kind)),
     canSetPlayed: !missing && (video || ['series', 'season', 'track', 'audiobook'].includes(kind)), canHideFromResume: options.canHide === true,
   };

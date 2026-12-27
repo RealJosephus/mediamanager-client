@@ -1052,8 +1052,9 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   await verifyAccountNotifications(kind, address, renamed, replacement, async update => {
     const state = await view(added.value);
     if (typeof update === 'string') return perform(state, 'renameUser', { accountName: update });
-    const field = typeof update === 'boolean' ? 'policy.IsAdministrator' : 'policy.IsDisabled';
-    const value = typeof update === 'boolean' ? update : update.disabled;
+    const [field, value] = typeof update === 'boolean' ? ['policy.IsAdministrator', update] :
+      'playback' in update ? ['policy.EnableMediaPlayback', update.playback] : ['policy.IsDisabled', update.disabled];
+    assert.equal(typeof state.values[field], 'boolean', field);
     const grants = { ...(state.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {}), [field]: value };
     const applied = await session.saveAdminState(grants, state.baselineSnapshot);
     assert.equal(applied.values[field], value);

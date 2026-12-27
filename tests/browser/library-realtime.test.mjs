@@ -59,7 +59,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       }
       if (pathname.endsWith('/PlaybackInfo')) negotiations++;
       if (pathname === '/media/Users/' + userId + '/Items/' + movieId)
-        return json(200, { Id: movieId, Type: 'Movie', Name: title, RunTimeTicks: 1_200_000_000,
+        return json(200, { Id: movieId, Type: 'Movie', Name: title, RunTimeTicks: 1_200_000_000, PlayAccess: playback ? 'Full' : 'None',
           UserData: { IsFavorite: false, Played: false }, MediaSources: [{ Id: movieId, Name: 'Feature', Container: 'mp4' }] });
       if (pathname.startsWith('/media/Users/' + userId + '/Items/')) {
         details.push(pathname.split('/').at(-1));
@@ -96,7 +96,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       if (pathname === '/media/Users/' + userId + '/Items') {
         const search = searchParams.get('SearchTerm');
         reads.push(search);
-        const items = !search || title.includes(search) ? [{ Id: movieId, Type: 'Movie', Name: title }] : [];
+        const items = !search || title.includes(search) ? [{ Id: movieId, Type: 'Movie', Name: title, PlayAccess: playback ? 'Full' : 'None' }] : [];
         return json(200, { Items: items, TotalRecordCount: items.length });
       }
       if (pathname === '/media/Sessions/Logout') { logouts++; return response.writeHead(204).end(); }
@@ -366,6 +366,11 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       assert.equal(await playMovie.count(), 0);
       assert.equal(await sheet.getByRole('button', { name: 'Play on another device' }).count(), 0);
       assert.ok(await sheet.getByRole('button', { name: 'Favorite', exact: true }).isEnabled());
+      await sheet.locator('.detail-back').click();
+      await sheet.waitFor({ state: 'detached' });
+      await second.getByText(title, { exact: true }).click();
+      await sheet.getByText('This account does not have access.', { exact: true }).waitFor();
+      assert.equal(await playMovie.count(), 0);
       change(true);
       await playMovie.waitFor();
       await sheet.getByRole('button', { name: 'Play on another device' }).waitFor();

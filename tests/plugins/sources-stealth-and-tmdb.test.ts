@@ -9,12 +9,27 @@ import { beginDeviceSignIn as beginEmbySignIn, connectEmby, connectSource as ope
 import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfTypes, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
 import { restoreSource as restoreManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { mediaCard } from '../../packages/plugins/presentation-cards.mjs';
 
 async function readJson(req: IncomingMessage) {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : undefined;
 }
+
+test('a session-wide playback denial retains browsable metadata without making blocked items playable', () => {
+  const root = 'https://library.example/media/';
+  const movie = { Id: 'b'.repeat(32), Name: 'Film', Type: 'Movie', PlayAccess: 'None', CanDownload: true };
+  assert.equal(mediaCard(movie, { root }), undefined);
+  assert.equal(mediaCard(movie, { root, playbackAllowed: true }), undefined);
+  const readonly = { root, playbackAllowed: false, canDownload: true };
+  const card = mediaCard(movie, readonly);
+  assert.equal(card?.playable, false);
+  assert.equal(card?.canDownload, true);
+  assert.equal(mediaCard({ ...movie, PlayAccess: 'Full' }, readonly)?.playable, false);
+  assert.equal(mediaCard({ ...movie, Type: 'Series', IsFolder: true }, readonly)?.kind, 'series');
+  assert.equal(mediaCard({ ...movie, IsPlaceHolder: true }, readonly), undefined);
+});
 
 test('restoring an Emby dashboard verifies the current administrator before admitting subscriptions', async () => {
   const address = 'https://library.example/media', user = 'f'.repeat(32);
