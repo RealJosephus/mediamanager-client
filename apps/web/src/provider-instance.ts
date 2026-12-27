@@ -1,6 +1,6 @@
 import type { DownloadDescription, SourceAccess, SourceInstance } from '@mediamanager/host-core/source-runtime';
 import type { SourceFetch, SourcePluginConnectContext } from '@mediamanager/plugin-sdk';
-import { providerChannel, type ProviderHttpRequest, type ProviderRequest } from './provider-channel';
+import { providerChannel, type ProviderHttpRequest, type ProviderRequest } from './provider-channel.ts';
 
 interface Transfer {
   controller: AbortController;
@@ -9,19 +9,43 @@ interface Transfer {
   body?: ReadableStreamDefaultReader<Uint8Array>;
 }
 
-function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
+function discard(response: Response) {
+  // A tee or a host transport may finish releasing the body asynchronously.
+  void response.body?.cancel().catch(() => {});
+}
+
+function openResponse(pending: Promise<Response>, signal: AbortSignal) {
+  return new Promise<Response>((resolve, reject) => {
+    const abort = () => reject(Error('aborted'));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    pending.then(response => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted) discard(response);
+      else resolve(response);
+    }, error => {
+      signal.removeEventListener('abort', abort);
+      reject(error);
+    });
+  });
+}
+
+export function providerRequests(access: SourceAccess, context?: Pick<SourcePluginConnectContext, 'fetch'>) {
   const transfers = new Map<number, Transfer>();
-  function abort(id: number) {
+  function abort(id: number, expected?: Transfer) {
     const item = transfers.get(id);
-    if (!item) return;
+    if (!item || expected && item !== expected) return;
     transfers.delete(id);
     clearTimeout(item.timer);
     item.controller.abort();
-    void item.body?.cancel().catch(() => {});
+    if (item.body) {
+      void item.body.cancel().catch(() => {});
+      item.body.releaseLock();
+    }
   }
   function arm(id: number, item: Transfer) {
     clearTimeout(item.timer);
-    item.timer = setTimeout(() => abort(id), item.timeout);
+    item.timer = setTimeout(() => abort(id, item), item.timeout);
   }
   async function start(id: number, options: ProviderHttpRequest) {
     const url = new URL(options.url);
@@ -41,12 +65,13 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
     transfers.set(id, item);
     arm(id, item);
     try {
-      const response = await transport(url.href, { method: options.method, body: options.body, headers,
+      const pending = transport(url.href, { method: options.method, body: options.body, headers,
         keepalive: options.keepalive, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
         redirect: follow ? 'follow' : 'error', signal: item.controller.signal, timeoutMs: timeout, sessionCookies: options.sessionCookies });
-      if (item.controller.signal.aborted) { await response.body?.cancel(); throw Error('aborted'); }
+      const response = await openResponse(pending, item.controller.signal);
+      if (item.controller.signal.aborted) { discard(response); throw Error('aborted'); }
       if (response.redirected && (!follow || (url.protocol === 'https:' && !response.url.startsWith('https://')))) {
-        await response.body?.cancel();
+        discard(response);
         throw Error('forbidden');
       }
       // Some engines expose an empty ReadableStream for HEAD and null-body
@@ -56,14 +81,14 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
       if (empty) {
         clearTimeout(item.timer);
         transfers.delete(id);
-        await response.body?.cancel();
+        if (response.body) { item.controller.abort(); discard(response); }
       } else {
         item.body = response.body!.getReader();
         arm(id, item);
       }
       return { status: response.status, statusText: response.statusText, url: response.url,
         redirected: response.redirected, headers: Array.from(response.headers), empty } satisfies DownloadDescription;
-    } catch (error) { abort(id); throw error; }
+    } catch (error) { abort(id, item); throw error; }
   }
   async function read(id: number) {
     const item = transfers.get(id);
@@ -77,7 +102,7 @@ function requests(access: SourceAccess, context?: SourcePluginConnectContext) {
       transfers.delete(id);
       item.body.releaseLock();
       return null;
-    } catch (error) { abort(id); throw error; }
+    } catch (error) { abort(id, item); throw error; }
   }
   return { start, read, abort, close() { for (const id of transfers.keys()) abort(id); } };
 }
@@ -87,7 +112,7 @@ export function openProvider(program: string, access: SourceAccess, context?: So
   let extracting = false;
   const lifetime = new AbortController();
   const control = new MessageChannel(), wire = new MessageChannel();
-  const http = requests(access, context);
+  const http = providerRequests(access, context);
   const writes = new Set<Promise<void>>();
   let closing: Promise<void> | undefined;
   async function service(method: string, args: unknown[]) {
