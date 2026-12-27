@@ -2509,6 +2509,7 @@ export function createLibraryHub(
           const protocol = address.protocol === 'https:' ? 'wss:' : address.protocol === 'http:' ? 'ws:' : undefined;
           if (socket.protocol === protocol && socket.host === address.host && !socket.username && !socket.password && !socket.hash) {
             slots.push({ ...session.realtime, slotId: slot.slotId,
+              accessReviewIntervalMs: session.reviewAccess ? session.realtime.accessReviewIntervalMs : undefined,
               adminFeeds: slot.capabilities.includes('declarativeAdmin') ? session.realtime.adminFeeds : undefined,
               adminTopics: undefined,
               deviceMessageTypes: slot.capabilities.includes('devicePlayback') ? session.realtime.deviceMessageTypes : undefined,

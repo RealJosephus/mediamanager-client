@@ -294,6 +294,8 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
     invalidationTypes,
     accessReviewCloseCodes: [1008],
+    // Older releases publish UserUpdated on rename but omit policy edits.
+    accessReviewIntervalMs: 30_000,
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);

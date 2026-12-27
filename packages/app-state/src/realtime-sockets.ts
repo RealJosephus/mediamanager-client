@@ -2,6 +2,7 @@ import type { RealtimeSlot } from './library.ts';
 
 export type LibraryRealtimeNotice =
   | { slotId: string; type: 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed' | 'connected' }
+  | { slotId: string; type: 'access-review' }
   | { slotId: string; type: 'disconnected'; detaching?: boolean }
   | { slotId: string; type: 'admin-update'; topic: string }
   | { slotId: string; type: 'group-frame'; message: unknown };
@@ -156,7 +157,8 @@ interface SocketLocks {
 
 export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks, receive?: DeviceListener) {
   const connected = new Set<string>();
-  const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void>; sync?: () => void }>();
+  const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void>;
+    sync?: () => void; scheduleReview?: () => void }>();
   const retiring = new Map<string, Promise<void>>();
 
   function remove(slotId: string) {
@@ -180,6 +182,7 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
         remove(id);
       } else {
         connection.slot = next;
+        if (previous.accessReviewIntervalMs !== next.accessReviewIntervalMs) connection.scheduleReview?.();
         connection.sync?.();
       }
     }
@@ -202,11 +205,32 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
           await retryDelay(Math.min(30_000, 500 * 2 ** failures), signal);
         }
       };
+      // Only the lock holder owns the clock. Keep it across reconnects so a
+      // rejected handshake cannot hide a silently revoked account forever.
+      const subscribe = async () => {
+        const owner = active.get(slot.slotId);
+        if (owner?.abort !== abort || signal.aborted) return;
+        let timer: ReturnType<typeof setInterval> | undefined;
+        owner.scheduleReview = () => {
+          clearInterval(timer);
+          const ms = owner.slot.accessReviewIntervalMs;
+          if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 30_000 || ms > 86_400_000) return;
+          timer = setInterval(() => {
+            if (!signal.aborted) notify({ type: 'access-review', slotId: slot.slotId });
+          }, ms);
+        };
+        owner.scheduleReview();
+        try { await run(); }
+        finally {
+          owner.scheduleReview = undefined;
+          clearInterval(timer);
+        }
+      };
       const stopped = Promise.resolve(retiring.get(slot.slotId)).then(async () => {
         if (signal.aborted) return;
         // Use the same lock in the SharedWorker and in fallback tabs, including during app updates.
-        if (locks) await locks.request('mediamanager.library.socket:' + slot.slotId, { signal }, run);
-        else await run();
+        if (locks) await locks.request('mediamanager.library.socket:' + slot.slotId, { signal }, subscribe);
+        else await subscribe();
       }).catch(() => undefined);
       active.set(slot.slotId, { slot, abort, stopped });
     }
@@ -252,7 +276,7 @@ function sharedSockets(source: SlotAuthority) {
         owner.connected.add(id);
       } else if (notice.type === 'disconnected') {
         if (!owner.connected.delete(id)) continue;
-      } else if (!owner.connected.has(id)) continue;
+      } else if (notice.type !== 'access-review' && !owner.connected.has(id)) continue;
       if (notice.type === 'admin-update' && !slot.adminTopics?.includes(notice.topic)) continue;
       if (notice.type === 'group-frame' && !slot.syncMessageTypes?.length) continue;
       owner.notify(notice);

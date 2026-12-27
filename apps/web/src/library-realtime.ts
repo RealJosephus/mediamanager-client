@@ -121,7 +121,7 @@ export function openLibraryRealtime(listener: Listener, native = false) {
     }
     if (notice.type === 'disconnected' && !connected.delete(notice.slotId)) return;
     if (notice.type === 'catalog' || notice.type === 'user-state' || notice.type === 'configuration-changed' || notice.type === 'connected' || notice.type === 'disconnected'
-      || notice.type === 'recordings-changed' || notice.type === 'group-frame') {
+      || notice.type === 'recordings-changed' || notice.type === 'access-review' || notice.type === 'group-frame') {
       listener(notice);
     }
   }

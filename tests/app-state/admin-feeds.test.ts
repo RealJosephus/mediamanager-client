@@ -65,6 +65,44 @@ test('only a declared remote close requests a private account review', { timeout
   }
 });
 
+test('one private review clock follows the active subscription and survives an unexpected disconnect', async t => {
+  const { WebSocketServer } = createRequire(import.meta.url)('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const notices: LibraryRealtimeNotice[] = [];
+  const sockets = createRealtimeSockets(event => notices.push(event));
+  t.after(async () => { await sockets.close(); server.close(); });
+  await once(server, 'listening');
+  const current = slot('ws://127.0.0.1:' + server.address().port);
+  const connection = once(server, 'connection');
+  sockets.replace([current]);
+  const [peer] = await connection;
+  await until(() => sockets.isConnected(current.slotId));
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const reviews = () => notices.filter(event => event.type === 'access-review');
+  for (const ms of [1, NaN, 30_000.1, 86_400_001]) {
+    sockets.replace([{ ...current, accessReviewIntervalMs: ms }]);
+    t.mock.timers.tick(100_000);
+  }
+  const subscribed = { ...current, accessReviewIntervalMs: 30_000 };
+  sockets.replace([subscribed, subscribed]);
+  t.mock.timers.tick(29_999);
+  sockets.replace([{ ...subscribed }]);
+  assert.equal(reviews().length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(reviews(), [{ type: 'access-review', slotId: current.slotId }]);
+  sockets.replace([current]);
+  t.mock.timers.tick(60_000);
+  assert.equal(reviews().length, 1);
+  sockets.replace([{ ...subscribed, accessReviewIntervalMs: 45_000 }]);
+  peer.close();
+  await until(() => !sockets.isConnected(current.slotId));
+  t.mock.timers.tick(45_000);
+  assert.equal(reviews().length, 2);
+  await sockets.close();
+  t.mock.timers.tick(90_000);
+  assert.equal(reviews().length, 2);
+});
+
 test('only windows with the same account and endpoint share feed interests', () => {
   const first = slot('wss://server/one', 'devices');
   const latest = slot(first.url, 'devices', 'log');

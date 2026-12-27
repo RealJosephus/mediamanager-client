@@ -14,7 +14,7 @@ const profiles = { mediamanager: [managerManifest, manager], jellyfin: [jellyfin
 
 // The administrator edits an independent account through the normal form.
 // The clients only see invalidations. They must read their own permissions.
-export async function verifyAccountNotifications(kind, address, username, password, modify) {
+export async function verifyAccountNotifications(kind, version, address, username, password, modify) {
   const sources = (kind === 'mediamanager' ? Object.values(profiles) : [profiles[kind]])
     .map(([manifest, module]) => ({ manifest, connect: module.connectSource, restore: module.restoreSource }));
   const logins = [], negotiations = [];
@@ -25,8 +25,8 @@ export async function verifyAccountNotifications(kind, address, username, passwo
   } });
   const slots = [], notices = [];
   const sockets = createRealtimeSockets(notice => notices.push(notice));
-  async function wait(description, predicate) {
-    const end = Date.now() + 12000;
+  async function wait(description, predicate, timeout = 12000) {
+    const end = Date.now() + timeout;
     while (!predicate() && Date.now() < end) await delay(25);
     assert.ok(predicate(), description + ': ' + JSON.stringify(notices.map(n => [n.type, n.slotId])));
   }
@@ -39,10 +39,15 @@ export async function verifyAccountNotifications(kind, address, username, passwo
     sockets.replace(hub.realtimeSlots());
     await wait('connected accounts', () => slots.every(slot => sockets.isConnected(slot.slotId)));
     async function change(input, admin, name, playback = true) {
+      // Older Jellyfin releases announce a rename, but not a policy edit.
+      // Exercise the real subscription clock only on those silent changes.
+      const silent = kind === 'jellyfin' && Number(version.split('.')[0]) < 12 && typeof input !== 'string';
+      const event = silent ? 'access-review' : 'configuration-changed';
       const previous = notices.length;
       await modify(input);
-      await wait('authenticated account change', () => slots.every(({ slotId }) => notices.slice(previous)
-        .some(n => n.slotId === slotId && n.type === 'configuration-changed')));
+      const start = silent ? notices.length : previous;
+      await wait('authenticated account change via ' + event, () => slots.every(({ slotId }) => notices.slice(start)
+        .some(n => n.slotId === slotId && n.type === event)), silent ? 42_000 : 12_000);
       for (const { slotId } of slots) assert.equal(await hub.refreshAccess(slotId), true);
       sockets.replace(hub.realtimeSlots());
       const view = await hub.connectionOverview();
@@ -107,8 +112,8 @@ export async function verifyAccountNotifications(kind, address, username, passwo
     }
     assert.equal(logins.length, slots.length);
     assert.equal(notices.filter(n => n.type === 'connected').length, slots.length);
-    for (const notice of notices.filter(n => n.type === 'configuration-changed')) {
-      assert.deepEqual(notice, { slotId: notice.slotId, type: 'configuration-changed' });
+    for (const notice of notices.filter(n => ['configuration-changed', 'access-review'].includes(n.type))) {
+      assert.deepEqual(notice, { slotId: notice.slotId, type: notice.type });
     }
   } finally {
     await sockets.close();

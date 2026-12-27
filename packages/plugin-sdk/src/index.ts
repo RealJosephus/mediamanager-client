@@ -1061,6 +1061,9 @@ export interface SourceRealtimeConnection {
   /** After an established connection closes with one of these codes, read the
    * account again over the authenticated transport. Close reasons stay private. */
   readonly accessReviewCloseCodes?: readonly number[];
+  /** Request a private review while subscribed when the server omits some
+   * grant changes. An integer from 30,000 to 86,400,000 milliseconds. */
+  readonly accessReviewIntervalMs?: number;
   /** Map server events to affected views. No event payload is shared between views. */
   readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed'>>;
   /** Named subscriptions for administration views. Omit both frames when the

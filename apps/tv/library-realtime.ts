@@ -25,10 +25,11 @@ export function useLibraryEvents(hub: Hub | undefined, slots: readonly { slotId:
       setRecordingRevisions(previous => new Map(previous).set(slotId, (previous.get(slotId) ?? 0) + 1));
       if (type === 'recordings-changed') return;
     }
-    if (type === 'configuration-changed' || type === 'connected') {
+    if (type === 'configuration-changed' || type === 'connected' || type === 'access-review') {
       void hub.refreshAccess(slotId).catch(() => false).then(changed => {
         if (changed) {
           setAccessRevision(revision => revision + 1);
+          if (type === 'access-review') setChanges(previous => new Map(previous).set(slotId, { cardsOnly: false }));
           setRecordingRevisions(previous => new Map(previous).set(slotId, (previous.get(slotId) ?? 0) + 1));
         }
         if (changed || type === 'configuration-changed') {
@@ -36,6 +37,7 @@ export function useLibraryEvents(hub: Hub | undefined, slots: readonly { slotId:
         }
       });
     }
+    if (type === 'access-review') return;
     setChanges(previous => new Map(previous).set(slotId, {
       cardsOnly: type === 'user-state' && previous.get(slotId)?.cardsOnly !== false,
     }));

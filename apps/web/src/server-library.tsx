@@ -466,7 +466,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         setRecordingRevisions(previous => new Map(previous).set(notice.slotId, version));
         if (notice.type === 'recordings-changed') return;
       }
-      if (notice.type === 'configuration-changed' || notice.type === 'connected') {
+      if (notice.type === 'configuration-changed' || notice.type === 'connected' || notice.type === 'access-review') {
         // A reconnect may have missed a role change. Update the slot first
         // so an editor never reloads through a retired source session.
         void worker.call('refreshAccess', notice.slotId).catch(() => false).then(async changed => {
@@ -478,7 +478,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           setRevision(value => value + 1);
           setAdminRevisions(previous => new Map(previous).set(notice.slotId, revision));
         });
-        if (notice.type === 'configuration-changed') return;
+        if (notice.type !== 'connected') return;
       }
       // A catalog change or reconnect in the same burst still needs a full refresh.
       setInvalidated(previous => new Map(previous).set(notice.slotId, {

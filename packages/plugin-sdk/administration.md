@@ -47,6 +47,22 @@ An authenticated source may also declare `realtime.adminFeeds[topic]` with a `st
 
 Use `additionalEvents` for up to 15 other message types delivered on the same connection. Message types must contain 1 to 128 characters. Topics with identical start and stop frames share one subscription. Each topic receives an invalidation only for its own declared message types. The subscription ends when the last interested topic leaves.
 
+## Keep account grants current
+
+Implement `reviewAccess(signal)` to read the authenticated account and return
+`{ reload, username }`. Request a reload when the source needs a new session
+to apply changed grants. A name change alone can use `reload: false`. Never
+infer authorization from a message body or socket close reason.
+
+Map account events to `configuration-changed` in `realtime.invalidationTypes`.
+Use `realtime.accessReviewCloseCodes` for remote closes that can mean the
+credential was revoked. If a server silently changes grants, set
+`realtime.accessReviewIntervalMs` to an integer from 30000 to 86400000.
+The socket owner schedules one review per subscribed account, including
+during reconnects. Each window reads its own account. An unchanged review
+leaves forms, playback and subscriptions intact. Removing the last
+subscription stops the timer.
+
 ## Edit settings and perform actions
 
 For a list of HTTP or HTTPS origins, declare a `text` field with `multiline: true` and `format: 'http-origins'`. The host validates every line. Use the SDK's `httpOrigins(text)` to check the draft again when saving. It returns distinct normalized origins in input order, an empty array for a blank list or `undefined` for invalid input. Paths, credentials, query strings and fragments are rejected.

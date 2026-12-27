@@ -1049,7 +1049,7 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   const changed = await view(added.value);
   assert.equal(changed.values.accountName, renamed);
   await perform(changed, 'changePassword', { newPassword: replacement, repeatPassword: replacement });
-  await verifyAccountNotifications(kind, address, renamed, replacement, async update => {
+  await verifyAccountNotifications(kind, version, address, renamed, replacement, async update => {
     const state = await view(added.value);
     if (typeof update === 'string') return perform(state, 'renameUser', { accountName: update });
     const [field, value] = typeof update === 'boolean' ? ['policy.IsAdministrator', update] :
