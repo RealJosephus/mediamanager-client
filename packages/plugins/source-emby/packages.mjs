@@ -85,14 +85,22 @@ export function serverPackages(request, root) {
       return { ...current, description: display(info.shortDescription), overview: display(info.overview),
         premium: info.isPremium === true, versions };
     },
-    async install(pkg, release) {
+    async install(pkg, release, previous) {
       if (!release.channel) throw Error('forbidden');
       const query = new URLSearchParams({ updateClass: release.channel, AssemblyGuid: pkg.guid, version: release.version });
       await request('Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query,
         { method: 'POST', timeoutMs: 15 * 60_000 });
+      // Some builds only expose the loaded assembly until the next restart.
+      // A successful submission alone cannot prove which channel was installed.
+      const current = await this.installations().catch(() => undefined);
+      const saved = current?.find(row => key(row.Id) === key(pkg.guid));
+      return !!saved && saved.Version === release.version && previous?.Version !== saved.Version
+        && ['Installed', 'Active', 'Disabled', 'Restart'].includes(saved.Status);
     },
     async uninstall(plugin) {
       await request('Plugins/' + plugin.Id + '/Delete', { method: 'POST' });
+      const current = await this.installations().catch(() => undefined);
+      return !!current && !current.some(row => key(row.Id) === key(plugin.Id));
     },
   };
 }

@@ -39,8 +39,8 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * installations(): Promise<Installed[]>,
  * packages(): Promise<Pick<Package, 'guid' | 'name' | 'owner'>[]>,
  * detail(id: string): Promise<Package>,
- * install(pkg: Package, release: Release): Promise<void>,
- * uninstall(plugin: Installed): Promise<void>
+ * install(pkg: Package, release: Release, previous?: Installed): Promise<boolean>,
+ * uninstall(plugin: Installed): Promise<boolean>
  * }} ChannelCatalog */
 
 const numericVersion = /^\d+(?:\.\d+){1,3}$/;
@@ -363,6 +363,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       if (!saved || saved.Name !== row.Name || saved.Status !== target && saved.Status !== 'Restart') {
         throw new Error('configuration-changed');
       }
+      if (saved.Status === row.Status) return false;
     }
   }
 
@@ -382,8 +383,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       if (JSON.stringify(previous) !== JSON.stringify(baseline.previous)) throw new Error('configuration-changed');
       if (operation?.signal.aborted) return false;
       consume();
-      await channels.install(pkg, release);
-      return true;
+      return await channels.install(pkg, release, previous) ? true : undefined;
     }
     const rows = await packages(operation?.signal).catch(error => {
       if (operation?.signal.aborted) return [];
@@ -407,6 +407,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       await request(path, { method: 'POST', timeoutMs: 15 * 60_000 });
       const saved = (await versions(pkg.guid)).find(row => row.Version === release.version);
       if (!saved || !['Active', 'Disabled', 'Restart', 'Superseded', 'Superceded'].includes(saved.Status)) throw new Error('configuration-changed');
+      if (current.some(row => row.Version === saved.Version && row.Status === saved.Status)) return undefined;
       return true;
     } catch (error) {
       if (pinRepository && /** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');
@@ -446,6 +447,12 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     else await request('Repositories', { method: 'POST', body: JSON.stringify(rows) });
   }
 
+  /** @returns {import('../plugin-sdk/src/index.ts').SourceAdminActionResult} */
+  function unverified() {
+    return { outcome: 'blocked', refresh: true,
+      message: tr('The plugin change could not be verified. Check installed versions and restart requirements before retrying.') };
+  }
+
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline
    * @param {() => void} consume
    * @param {import('../plugin-sdk/src/index.ts').SourceAdminOperation} [operation]
@@ -453,9 +460,11 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   async function act(id, inputs, baseline, consume, operation) {
     if (local && baseline.page === local.link.value) return local.act(id, inputs, baseline, tr, consume);
     const [, verb = '', index] = id.split(':');
-    if (/^plugin:(Enable|Disable|Uninstall|AllowUpdates|StopUpdates):\d+$/.test(id)) await manage(verb, Number(index), baseline, consume);
-    else if (/^install:\d+$/.test(id)) {
+    if (/^plugin:(Enable|Disable|Uninstall|AllowUpdates|StopUpdates):\d+$/.test(id)) {
+      if (await manage(verb, Number(index), baseline, consume) === false) return unverified();
+    } else if (/^install:\d+$/.test(id)) {
       const result = await install(Number(verb), baseline, consume, operation);
+      if (result === undefined) return unverified();
       if (!result) return { outcome: 'blocked', message: tr('Installation cancelled.'), refresh: true };
       if (typeof result === 'object') return { outcome: 'completed',
         message: result.name + ' ' + result.version + ' · ' + (result.enabled ? tr('Enabled') : tr('Disabled')) };

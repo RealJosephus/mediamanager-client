@@ -642,6 +642,29 @@ test('plugin actions bind to the installed version, its latest status and the un
   await assert.rejects(admin.loadAdminState('installed'), /response/);
 });
 
+test('an unchanged Jellyfin restart flag cannot confirm removal or reinstallation', async () => {
+  const release = { version: '2.0.0.0', checksum: 'a'.repeat(32), sourceUrl: 'https://downloads.example/test.zip',
+    repositoryUrl: 'https://repository.example/index.json', repositoryName: 'Stable' };
+  const row = { Id: id, Name: 'Reader', Version: release.version, CanUninstall: true, Status: 'Restart' };
+  const writes: string[] = [];
+  const admin = adminOperations(async (path, init) => {
+    if (path === 'Packages') return Response.json([{ guid: id, name: row.Name, owner: 'Example', versions: [release] }]);
+    if (path === 'Plugins') return Response.json([row]);
+    writes.push(init!.method!);
+    return new Response(null, { status: 204 });
+  }, address);
+  for (const [page, action] of [['installed', 'plugin:Uninstall:0'], ['package:' + id, 'install:0']] as const) {
+    const view = await admin.loadAdminState(page);
+    const submit = () => admin.performAdminAction(action, {}, view.baselineSnapshot);
+    const outcome = await submit();
+    assert.equal(outcome.outcome, 'blocked');
+    assert.equal(outcome.refresh, true);
+    assert.match(outcome.message, /could not be verified/);
+    await assert.rejects(submit(), /configuration-changed/);
+  }
+  assert.deepEqual(writes, ['DELETE', 'POST']);
+});
+
 test('Jellyfin plugin changes must be visible on the exact version or awaiting restart', async () => {
   for (const [command, initial, changed, accepted] of [
     ['Disable', 'Active', 'Active', false],
@@ -652,6 +675,8 @@ test('Jellyfin plugin changes must be visible on the exact version or awaiting r
     ['Uninstall', 'Active', 'Active', false],
     ['Uninstall', 'Disabled', undefined, true],
     ['Uninstall', 'Active', 'Restart', true],
+    ['Uninstall', 'Restart', 'Deleted', true],
+    ['Uninstall', 'Restart', undefined, true],
   ] as const) {
     let submitted = false;
     const admin = adminOperations(async path => {

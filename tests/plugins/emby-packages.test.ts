@@ -7,7 +7,7 @@ const guid = 'e73bbd09-16e6-40c3-8d38-b0ec6abdcd80', title = 'Reader & Lists';
 const root = 'https://server.example/sub/emby/';
 const page = 'package:' + guid;
 
-function fixture() {
+function fixture(receipt: 'saved' | 'pending' | 'unreadable' | 'duplicate' | 'wrong' = 'saved') {
   const versions = ['Release', 'Beta'].map(classification => ({
     versionStr: '2.1.4.0', classification, description: '<b>New lists</b>',
     sourceUrl: 'https://owner:password@archives.example/plugin.zip?token=private#hidden',
@@ -26,10 +26,18 @@ function fixture() {
     if (init?.method === 'POST') {
       assert.equal(init.body, undefined);
       writes.push(path);
+      if (receipt === 'saved') {
+        if (url.pathname.endsWith('/Delete')) installed.length = 0;
+        else plugin.Version = url.searchParams.get('version')!;
+      } else if (receipt === 'duplicate') installed.push({ ...plugin, Id: guid.replaceAll('-', '').toUpperCase() });
+      else if (receipt === 'wrong') plugin.Version = '3.0.0.0';
       return new Response(null, { status: 204 });
     }
     if (path === 'Users/operator') return Response.json({ Id: 'operator', ServerId: 'server', Policy: { IsAdministrator: admin } });
-    if (path === 'Plugins') return Response.json(installed);
+    if (path === 'Plugins') {
+      if (writes.length && receipt === 'unreadable') throw new Error('Connection closed');
+      return Response.json(installed);
+    }
     if (path === 'Packages?TargetSystems=Server&IsAdult=false&PackageType=UserInstalled') {
       return Response.json([pkg, { ...pkg, targetSystem: 'Client' }, { ...pkg, isAdult: true }, { ...pkg, packageType: 'System' }]);
     }
@@ -106,4 +114,23 @@ test('Emby removes only a uniquely installed plugin whose current permissions ma
   const reviewed = await session.loadAdminState('installed');
   assert.equal((await session.performAdminAction('plugin:Uninstall:0', {}, reviewed.baselineSnapshot)).outcome, 'completed');
   assert.deepEqual(writes, ['Plugins/' + guid + '/Delete']);
+});
+
+test('Emby requires a visible package change, consumes the review and never repeats an uncertain write', async () => {
+  for (const receipt of ['pending', 'unreadable', 'duplicate', 'wrong', 'same-version'] as const) {
+    for (const remove of [false, true]) {
+      if (remove && receipt === 'same-version') continue;
+      const { session, writes, plugin } = fixture(receipt === 'same-version' ? 'saved' : receipt);
+      if (receipt === 'same-version') plugin.Version = '2.1.4.0';
+      const state = await session.loadAdminState(remove ? 'installed' : page);
+      const submit = () => session.performAdminAction(remove ? 'plugin:Uninstall:0' : 'install:1', {}, state.baselineSnapshot);
+      const outcome = await submit();
+      assert.equal(outcome.outcome, 'blocked', receipt);
+      assert.equal(outcome.refresh, true, receipt);
+      assert.match(outcome.message, /could not be verified/);
+      assert.doesNotMatch(outcome.message, /private|password|hidden|Connection closed/);
+      await assert.rejects(submit(), /forbidden|configuration-changed/);
+      assert.equal(writes.length, 1, receipt);
+    }
+  }
 });
