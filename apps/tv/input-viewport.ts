@@ -7,8 +7,11 @@ export function inputOverlap(screen: number, y: number, height: number, editing:
   if (!keyboard && !editing) return 0;
   const edge = keyboard && keyboard.screenY > 0 && keyboard.screenY < screen ? keyboard.screenY : screen;
   const fromHeight = keyboard && keyboard.height > 0 ? screen - keyboard.height : screen;
-  const top = Math.min(edge, fromHeight);
-  const visible = (top < screen ? top : screen / 2) - y - 8;
+  // The IME frame is rounded in native dp while Dimensions divides the
+  // physical pixel height in JS. A floating keyboard can report the bottom
+  // just inside the display, or only a thin system inset.
+  const top = Math.min(edge, fromHeight, keyboard && keyboard.height >= 56 ? screen : screen / 2);
+  const visible = top - y - 8;
   return Math.max(0, height - Math.max(56, visible));
 }
 

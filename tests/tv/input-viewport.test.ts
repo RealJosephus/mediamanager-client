@@ -4,6 +4,7 @@ import { inputOverlap, inputScrollTarget } from '../../apps/tv/input-viewport.ts
 
 test('TV input stays above a floating or docked keyboard when Next moves focus without a new inset', () => {
   for (const keyboard of [null, undefined, { screenY: 720, height: 0 }, { screenY: 720, height: 320 },
+    { screenY: 719.99997, height: 0 }, { screenY: 696, height: 24 },
     { screenY: 400, height: 0 }, { screenY: 400, height: 320 }]) {
     const viewport = 565 - inputOverlap(720, 123, 565, true, keyboard);
     const top = 463 - 123;
@@ -18,4 +19,17 @@ test('TV input stays above a floating or docked keyboard when Next moves focus w
   assert.equal(inputScrollTarget(10, 52, 200), 0);
   assert.equal(inputScrollTarget(280, 46, 60), 274);
   assert.equal(inputScrollTarget(280, 72, 60), 280);
+});
+
+test('TV form clearance survives fractional display coordinates and follows a taller docked keyboard', () => {
+  const scale = Math.fround(214 / 160);
+  const screen = 720 / scale;
+  const keyboard = { screenY: Math.fround(screen), height: 0 };
+  assert.ok(keyboard.screenY < screen);
+  const y = 123 / scale, height = 565 / scale;
+  const visible = height - inputOverlap(screen, y, height, true, keyboard);
+  assert.ok((y + visible) * scale <= 400);
+  const taller = { screenY: 220, height: screen - 220 };
+  assert.ok(Math.abs(y + height - inputOverlap(screen, y, height, true, taller) - 212) < 0.001);
+  assert.equal(inputOverlap(screen, y, height, false, undefined), 0);
 });

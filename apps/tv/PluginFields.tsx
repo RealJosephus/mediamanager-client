@@ -185,7 +185,7 @@ const controls = {
   },
   Input: function Input({ field, label, value, disabled, change, multiline }) {
     const { light, inputRef, submit, lastInput, nativeCredentials } = useContext(FormContext);
-    const updateFocus = useFormInputFocus();
+    const editor = useFormInputFocus();
     const [numericDraft, draft] = useState<string>();
     const id = field?.id, number = field?.kind === 'number';
     const advance = !!submit && !!id && !multiline;
@@ -199,7 +199,7 @@ const controls = {
     const lower = number ? stepNumber(field, value, -1) : undefined, higher = number ? stepNumber(field, value, 1) : undefined;
     return <View className="gap-1">
       <Text className={ink(light)}>{label}</Text>
-      <TextInput ref={node => { if (id) inputRef?.(id, node); }} accessibilityLabel={label}
+      <TextInput ref={node => { editor.input.current = node; if (id) inputRef?.(id, node); }} accessibilityLabel={label}
         className={light ? 'bg-admin-card text-admin-ink border-2 border-secondary focus:border-admin-ink rounded-lg px-4 py-2 text-xl'
           : 'bg-stage text-ink border-2 border-secondary focus:border-white rounded-lg px-4 py-2 text-xl'}
         defaultValue={initialText} value={nativeText ? undefined : number ? numericDraft ?? value : value}
@@ -211,7 +211,7 @@ const controls = {
         submitBehavior={advance ? id === lastInput ? 'blurAndSubmit' : 'submit' : undefined}
         onSubmitEditing={advance ? event => submit(id!, event.nativeEvent.text) : undefined}
         onChangeText={text => { if (number) draft(text); change(text); }}
-        onFocus={updateFocus} onBlur={() => { draft(undefined); updateFocus?.(); }} />
+        onFocus={editor.onFocus} onBlur={() => { draft(undefined); editor.onBlur(); }} />
       {number && <View className="flex-row gap-2">
         <Action light={light} label={t('admin:decrease', { name: label })} disabled={disabled || lower === undefined} press={() => adjust(lower)} />
         <Action light={light} label={t('admin:increase', { name: label })} disabled={disabled || higher === undefined} press={() => adjust(higher)} />
