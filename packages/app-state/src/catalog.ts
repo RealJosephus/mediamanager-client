@@ -368,6 +368,18 @@ function shuffled(values: readonly CatalogCard[]) {
   return entries;
 }
 
+type SearchFeed = 'recent' | 'suggestions';
+
+// Keep recommendations out of personal history even when an identical work
+// is available from a higher priority account. Merge only within the chosen feed.
+export function searchFeed(cards: CatalogCard[], historySlots: ReadonlySet<string>, preferred: SearchFeed = 'recent') {
+  const recent: CatalogCard[] = [], suggestions: CatalogCard[] = [];
+  for (const card of cards) (historySlots.has(card.slot.slotId) ? recent : suggestions).push(card);
+  const both = !!recent.length && !!suggestions.length;
+  const selected: SearchFeed = both ? preferred : recent.length ? 'recent' : 'suggestions';
+  return { selected, both, cards: selected === 'recent' ? recent : suggestions };
+}
+
 export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true,
   visitFolder?: (route: LibraryRoute) => void, showFilters = false) {
   if (route.type === 'search' && options.text && !options.group && !options.excludeGroups) {
@@ -379,6 +391,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const key = JSON.stringify([route, options, home.key]);
   const refreshToken = JSON.stringify([revision, home.revision]);
   const active = useMemo(() => new Map<string, Cursor>(), [key]);
+  const [chosenFeed, chooseFeed] = useState<{ key: string; feed: SearchFeed }>();
+  const preferred = chosenFeed?.key === key ? chosenFeed.feed : undefined;
   const [state, setState] = useState({ key, pages: active });
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
@@ -461,13 +475,13 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const result = useMemo(() => {
     const known = new Map<string, CatalogCard>(), pending: Target[] = [], failed: Target[] = [], more: Target[] = [], previous: Target[] = [];
     const recent: { target: Target; revision: string }[] = [];
-    let hasHistory = false;
+    const historySlots = new Set<string>();
     for (const target of targets) {
       const page = pages.get(target.id);
       // Determine ownership before merging duplicate cards. A suggestion on
       // another account must never authorize clearing this one's history.
       if (route.type === 'search' && !options.text && !target.identifier && target.model.search?.empty === 'recent' && page?.entries.length) {
-        hasHistory = true;
+        historySlots.add(target.slot.slotId);
         if (page.historyRevision && page.revision === target.model.revision && !target.presentationState && !page.loading && !page.failed) {
           recent.push({ target, revision: page.historyRevision });
         }
@@ -483,7 +497,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         known.set(cardKey(entry), entry);
       }
     }
-    const cards = [...known.values()];
+    const all = [...known.values()];
+    const feed = route.type === 'search' && !options.text && !options.identifiers ? searchFeed(all, historySlots, preferred) : undefined;
+    const cards = feed?.cards ?? all;
     const combined = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
     const entries = targets.length > 1 && route.type !== 'search' ? orderCatalogCards(combined, options.sort, options.descending) : combined;
     const loadingMore = pending.some(target => pages.get(target.id)?.direction === 'more');
@@ -492,8 +508,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       const page = pages.get(target.id);
       return !page?.entries.length && !page?.direction && !page?.failed;
     });
-    return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial, recent, hasHistory };
-  }, [pages, sources]);
+    return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial,
+      recent: feed?.selected === 'recent' ? recent : [], both: feed?.both, feed: feed?.selected };
+  }, [pages, sources, preferred]);
   const [review, setReview] = useState<{ slotId: string; revision: string; label: string }>();
   const [clearing, setClearing] = useState(false);
   const clearingNow = useRef(false);
@@ -508,6 +525,12 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   }, [review, selected, clearing]);
   const history = {
     choices, review: selected ? review : undefined, clearing,
+    select(feed: SearchFeed) {
+      if (result.both && !clearingNow.current) {
+        setReview(undefined);
+        chooseFeed({ key, feed });
+      }
+    },
     ask(choice?: typeof review) { if (!clearingNow.current) setReview(choice); },
     async clear() {
       if (!selected || clearingNow.current || current.current !== active || !live.current) return;

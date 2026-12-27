@@ -123,7 +123,11 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         <Action label={t('catalog:all')} checked={!currentGroup} press={() => choose(undefined)} />
         {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={currentGroup === key} press={() => choose(key)} />)}
       </ScrollView>}
-      {!!recent.choices.length && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={actionListContent}>
+      {(pages.both || !!recent.choices.length) && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={actionListContent}>
+        {pages.both && <>
+          <Action label={t('catalog:recentSearch')} checked={pages.feed === 'recent'} disabled={recent.clearing} press={() => recent.select('recent')} />
+          <Action label={t('catalog:suggestions')} checked={pages.feed === 'suggestions'} disabled={recent.clearing} press={() => recent.select('suggestions')} />
+        </>}
         {recent.choices.map(choice => <Action key={choice.slotId} disabled={recent.clearing}
           label={t('catalog:clearHistory') + (accounts.length > 1 ? ' · ' + choice.label : '')} press={() => recent.ask(choice)} />)}
       </ScrollView>}

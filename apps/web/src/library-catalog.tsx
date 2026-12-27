@@ -365,7 +365,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const)
     : route.title || first?.name || t('home:library');
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
-  const { hasHistory, history: recent } = pages;
+  const recent = pages.history;
   useEffect(() => {
     if (search && foreground) input.current?.focus();
     return () => clearTimeout(timer.current);
@@ -518,8 +518,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         })}</MediaFileList>
       </section>}
       {downloadsFailed && <RetryNotice message={t('library:downloadError')} pending={stored.retrying} retry={stored.retry} />}
-      {!term && pages.entries.length > 0 && <div className="library-nav">
-        <h2>{t(hasHistory ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>
+      {pages.feed && pages.entries.length > 0 && <div className="library-nav">
+        {pages.both ? <CatalogTabs label={t('library:search')} selected={pages.feed}>
+          <button aria-pressed={pages.feed === 'recent'} disabled={recent.clearing}
+            onClick={() => recent.select('recent')}>{t('catalog:recentSearch')}</button>
+          <button aria-pressed={pages.feed === 'suggestions'} disabled={recent.clearing}
+            onClick={() => recent.select('suggestions')}>{t('catalog:suggestions')}</button>
+        </CatalogTabs> : <h2>{t(pages.feed === 'recent' ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>}
         {recent.choices.map(choice => <button key={choice.slotId} className="secondary" disabled={recent.clearing}
           onClick={() => recent.ask(choice)}>{t('catalog:clearHistory')}{libraryAccounts.length > 1 && <> · <bdi>{choice.label}</bdi></>}</button>)}
       </div>}

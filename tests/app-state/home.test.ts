@@ -8,7 +8,7 @@ import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-sta
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchLayout, searchTypeSelection, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -166,6 +166,21 @@ test('catalog artwork follows the tab while missing images retain the item ident
   assert.equal(cardIcon.person, 'user');
   assert.equal(cardIcon.folder, 'folder');
   assert.equal(cardIcon.series, 'tv');
+});
+
+test('a recommended title cannot replace or acquire a different account’s recent search', () => {
+  const item = (id: string) => ({ slot: account(id).slot, card: { ...card(id), kind: 'movie' as const, providerIds: { tmdb: '81' } } });
+  const cards = ['recommendations', 'family', 'personal'].map(item);
+  const history = new Set(['personal', 'family']);
+  const first = searchFeed(cards, history);
+  assert.equal(first.both, true);
+  assert.equal(first.selected, 'recent');
+  const [merged] = mergeCatalogCards(first.cards, cards.map(entry => entry.slot.slotId));
+  assert.deepEqual(merged?.merged?.playableSources.map(row => row.slotId), ['family', 'personal']);
+  assert.deepEqual(searchFeed(cards, history, 'suggestions').cards, [cards[0]]);
+  const after = searchFeed(cards.slice(0, 1), history, 'recent');
+  assert.deepEqual(after, { selected: 'suggestions', both: false, cards: [cards[0]] });
+  assert.equal(searchFeed(cards.slice(1), history, 'suggestions').selected, 'recent');
 });
 
 test('search shares library shapes without forcing a mixed page into a list', () => {
