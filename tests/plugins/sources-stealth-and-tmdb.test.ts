@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, createScopedStorage, validatePluginManifest, type SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validatePluginManifest, type SourcePreparedStream, type SourceRealtimeConnection } from '../../packages/plugin-sdk/src/index.ts';
 import { beginDeviceSignIn as beginEmbySignIn, connectEmby, connectSource as openEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfTypes, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
@@ -32,7 +32,7 @@ test('restoring an Emby dashboard verifies the current administrator before admi
   assert.ok(feeds);
   for (const [topic, name, options] of [['sessions', 'Sessions', '0,1500,0,true'], ['tasks', 'ScheduledTasksInfo', '0,1000'],
     ['activity', 'ActivityLogEntry', '0,1500'], ['extensions', 'ActivityLogEntry', '0,1500']] as const) {
-    const feed = feeds[topic]!;
+    const feed: NonNullable<SourceRealtimeConnection['adminFeeds']>[string] = feeds[topic]!;
     assert.deepEqual(JSON.parse(feed.start), { MessageType: name + 'Start', Data: options });
     assert.deepEqual(JSON.parse(feed.stop), { MessageType: name + 'Stop' });
     assert.equal(feed.event, name);
@@ -41,7 +41,7 @@ test('restoring an Emby dashboard verifies the current administrator before admi
     const restored = await restoreEmby(context);
     assert.equal(restored.accountKind, 'user');
     assert.equal(restored.realtime?.adminFeeds, undefined);
-    assert.equal(restored.loadAdminState, undefined);
+    assert.equal('loadAdminState' in restored, false);
   }
 });
 

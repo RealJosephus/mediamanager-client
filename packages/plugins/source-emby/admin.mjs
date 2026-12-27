@@ -28,6 +28,7 @@ export const embyAdminFeeds = {
   extensions: { ...adminFeed('ActivityLogEntry', '0,1500'),
     additionalEvents: ['PackageInstallationCompleted', 'PackageUninstalled'] },
 };
+
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
 /** @typedef {import('./generic-edit.mjs').WireObject} WireObject */
 
