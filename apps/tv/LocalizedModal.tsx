@@ -1,9 +1,20 @@
 import { useInterfaceDirection } from '@mediamanager/i18n/react';
-import { useEffect, useRef, type ComponentProps, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { Modal as NativeModal, Platform, View, type PressableInstance } from 'react-native';
 
 export type FocusButton = PressableInstance & { requestTVFocus?(): void };
 type Props = ComponentProps<typeof NativeModal> & { returnFocus?: RefObject<FocusButton | null> };
+
+// tvOS Fabric dismisses the native controller before delivering Menu. When
+// Back pops only one layer or is blocked by a write, present the surviving
+// screen again. Callers keep the draft and navigation state above this host.
+export function LayeredModal({ onRequestClose, ...props }: Props) {
+  const [presentation, setPresentation] = useState(0);
+  return <Modal key={presentation} {...props} onRequestClose={event => {
+    onRequestClose?.(event);
+    if (Platform.OS === 'ios') setPresentation(value => value + 1);
+  }} />;
+}
 
 // Native modals mount outside the application root and do not inherit its layout direction.
 export function Modal({ children, returnFocus, onDismiss, ...props }: Props) {

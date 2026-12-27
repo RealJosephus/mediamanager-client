@@ -1,22 +1,37 @@
 import { catalogCount } from '@mediamanager/app-state/catalog';
-import { listMemberCaption, useMediaList, type ListProps } from '@mediamanager/app-state/playlists';
+import { listMemberCaption, useMediaList, usePlaylistEditor, type ListProps, type PlaylistEditorProps } from '@mediamanager/app-state/playlists';
 import { useMessages } from '@mediamanager/i18n/react';
 import { mediaHeading } from '@mediamanager/app-state/video';
 import { FlashList } from '@shopify/flash-list';
-import { useRef } from 'react';
+import type { ReactNode } from 'react';
 import { TVPlaylistSettings } from './TVPlaylistSettings';
 import { TVPlaybackDevices } from './TVPlaybackDevices';
 import { Text } from './LocalizedText';
 import { Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { LayeredModal } from './LocalizedModal';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { Action, ConfirmationActions, NavigationAction, PageFooter } from './Action';
 import { styles, TVCardArtwork } from './TVCard';
 
+function ListDialog({ back, children }: { back(): void; children: ReactNode }) {
+  return <LayeredModal onRequestClose={back} transparent>
+    <View className="flex-1 items-center justify-center bg-black/70">
+      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
+        style={[styles.modal, { width: '90%', height: '90%' }]}>
+        {children}
+      </TVFocusGuideView>
+    </View>
+  </LayeredModal>;
+}
+
+function PlaylistEditor(props: PlaylistEditorProps) {
+  const state = usePlaylistEditor(props);
+  return <ListDialog back={state.back}><TVPlaylistSettings state={state} /></ListDialog>;
+}
+
 export function TVPlaylists(props: ListProps) {
   const { route, account, problem } = props, t = useMessages();
   const state = useMediaList(props);
-  const editorBack = useRef<() => void>(null);
   const { list, directory, removing, disabled, saved, error, loading } = state;
   const mixing = state.mixNotice === 'library:loading';
   const footer = <View className="gap-3 p-3">
@@ -29,10 +44,8 @@ export function TVPlaylists(props: ListProps) {
   const selected = error ? -1 : directory && state.focus != null ? Math.min(state.focus, directory.entries.length - 1)
     : list?.entries.findIndex(row => row.index === state.focus) ?? -1;
   if (state.feed && state.photo) return <TVPhotoLightbox feed={state.feed} first={state.photo} close={state.closePhoto} />;
-  return <Modal onRequestClose={state.editor ? () => editorBack.current?.() : state.back} transparent>
-    <View className="flex-1 items-center justify-center bg-black/70">
-      <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
-        style={[styles.modal, { width: '90%', height: '90%' }]}>
+  if (state.editor) return <PlaylistEditor {...state.editor} />;
+  return <ListDialog back={state.back}>
         {state.casting ? <View className="gap-4 flex-1">
           <View className="flex-row gap-4 items-center">
             <NavigationAction preferred press={state.back} />
@@ -42,7 +55,7 @@ export function TVPlaylists(props: ListProps) {
             <TVPlaybackDevices hub={props.devices} movie={state.casting} tracks={{}} resume={0}
               server={[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')} />
           </ScrollView>
-        </View> : state.editor ? <TVPlaylistSettings {...state.editor} back={editorBack} /> : state.deletion ? <View className="gap-6 flex-1">
+        </View> : state.deletion ? <View className="gap-6 flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{state.deleteLabel}</Text>
           <ScrollView contentContainerStyle={{ gap: 16 }}>
             <Text className="text-ink text-2xl">{state.deletion.title}</Text>
@@ -149,7 +162,5 @@ export function TVPlaylists(props: ListProps) {
                 {footer}
               </ScrollView>}
         </>}
-      </TVFocusGuideView>
-    </View>
-  </Modal>;
+  </ListDialog>;
 }

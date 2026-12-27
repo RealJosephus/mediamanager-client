@@ -1,7 +1,7 @@
-import { usePlaylistEditor, type PlaylistEditorProps } from '@mediamanager/app-state/playlists';
+import type { usePlaylistEditor } from '@mediamanager/app-state/playlists';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
-import { useImperativeHandle, type ComponentType, type Ref } from 'react';
+import type { ComponentType } from 'react';
 import { TextInput, TVTextScrollView, View, type ScrollViewProps } from 'react-native';
 import { Action, ConfirmationActions, NavigationAction, useFocusTarget } from './Action';
 import { ChoiceResults } from './ChoiceResults';
@@ -9,11 +9,10 @@ import { Text } from './LocalizedText';
 
 const Review = TVTextScrollView as unknown as ComponentType<Pick<ScrollViewProps, 'children' | 'style' | 'accessibilityLabel'>>;
 
-export function TVPlaylistSettings({ back, ...props }: PlaylistEditorProps & { back: Ref<() => void> }) {
-  const state = usePlaylistEditor(props), t = useMessages();
+export function TVPlaylistSettings({ state }: { state: ReturnType<typeof usePlaylistEditor> }) {
+  const t = useMessages();
   const { settings, confirmation, busy, disabled, failed } = state;
   const [saveTarget, attachSave] = useFocusTarget();
-  useImperativeHandle(back, () => state.back);
   if (confirmation) return <View className="flex-1 gap-4 justify-center">
     <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{confirmation.title}</Text>
     {!!confirmation.changes.length && <Review accessibilityLabel={confirmation.title} style={{ maxHeight: '65%' }}>

@@ -4,7 +4,7 @@ import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { useEffect, useRef } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, Image, Pressable, ScrollView, StyleSheet, TVFocusGuideView, useTVEventHandler, useWindowDimensions, View } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { LayeredModal } from './LocalizedModal';
 import { Action, NavigationAction } from './Action';
 
 export function TVPhotoLightbox({ feed, first, close }: {
@@ -34,7 +34,7 @@ export function TVPhotoLightbox({ feed, first, close }: {
     if (event.eventType === 'left' || event.eventType === 'right') viewer.step(inlineStep(event.eventType === 'right', layout));
     else if (!chrome) viewer.toggleChrome();
   });
-  return <Modal onRequestClose={() => details ? viewer.toggleDetails() : exit()}>
+  return <LayeredModal onRequestClose={() => details ? viewer.toggleDetails() : exit()}>
     <View className="flex-1 bg-black">
       {photo && !broken && <Image key={slide?.key} source={{ uri: photo.imageUrl }} resizeMode="contain" fadeDuration={0}
         accessibilityLabel={photo.title} style={StyleSheet.absoluteFill}
@@ -80,5 +80,5 @@ export function TVPhotoLightbox({ feed, first, close }: {
         </View>}
       </View>
     </View>
-  </Modal>;
+  </LayeredModal>;
 }
