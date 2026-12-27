@@ -31,6 +31,20 @@ before(async () => {
   await writeFile(sup, presentationGraphics({ x: 300, y: 96 }));
   execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', sup, '-map', '0:s:0', '-c:s', 'dvdsub',
     '-palette', dvdPalette, '-f', 'matroska', resolve(outDir, 'graphics.mks')]);
+  execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', sup, '-map', '0:s:0', '-c:s', 'dvbsub',
+    '-f', 'matroska', resolve(outDir, 'broadcast.mks')]);
+  for (const [name, position, path] of [
+    ['drawing', '132,36', 'm 0 0 l 56 0 56 18 0 18'],
+    ['frame', '110,20', 'm 0 0 l 100 0 100 50 0 50 m 10 8 l 10 42 90 42 90 8'],
+  ]) {
+    await writeFile(resolve(outDir, name + '.ass'), [
+      '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+      'Style: Box,Caption Fixture,30,&H3000BBFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1',
+      '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+      'Dialogue: 0,0:00:01.00,0:00:08.00,Box,,0,0,0,,{\\an7\\pos(' + position + ')\\p1}' + path, '',
+    ].join('\n'));
+  }
   await writeFile(resolve(outDir, 'dialogue.ass'), [
     '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
@@ -144,6 +158,77 @@ for (const [dialogue, graphic] of [['ass', 'pgs'], ['srt', 'vobsub']]) {
     const deadline = Date.now() + 2000;
     while (page.workers().length && Date.now() < deadline) await delay(25);
     assert.equal(page.workers().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
+
+// Compare the actual final RGBA colours at device-pixel coordinates. An opaque
+// rectangle, a translucent ASS drawing and an empty centre all stress different
+// parts of mask extraction. Never read a worker canvas for the assertion.
+for (const second of ['twin', 'vobsub', 'dvb', 'drawing', 'frame']) {
+  test('PGS and ' + second + ' retain the exact visible pixels after placement', { timeout: 45000 }, async t => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 180 }, deviceScaleFactor: 1 });
+    t.after(() => page.close());
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/pairing.html');
+    await page.evaluate(async kind => {
+      await window.pairing.open();
+      await window.pairing.seek(2);
+      await window.pairing.enable('pgs');
+      await window.pairing.enable(kind);
+    }, second);
+    await page.waitForFunction(() => document.querySelectorAll('canvas[data-fixture]').length === 2);
+    async function read(name, hidden) {
+      const png = await page.locator('main').screenshot({
+        style: 'video{opacity:0!important}' + (hidden ? '[data-fixture="' + hidden + '"]{visibility:hidden!important}' : ''),
+      });
+      await writeFile(resolve(evidence, 'collision-' + second + '-' + name + '.png'), png);
+      const { width, height, data } = PNG.sync.read(png);
+      assert.deepEqual([width, height], [320, 180]);
+      const ink = new Map();
+      for (let i = 0; i < width * height; i++) {
+        const color = data.readUInt32BE(i * 4);
+        if (color >>> 8) ink.set(i, color);
+      }
+      assert.ok(ink.size > 200, name + ' must contain a complete visible subtitle');
+      return ink;
+    }
+    const primary = await read('primary', second), secondary = await read('secondary', 'pgs');
+    const intersection = [...primary.keys()].filter(i => secondary.has(i)).length;
+    if (second === 'frame') assert.equal(intersection, 0);
+    else assert.ok(intersection > 100, 'The fixture must visibly collide before solving');
+    const offsets = await page.evaluate(kind => {
+      window.pairing.compose('pgs', kind);
+      return ['pgs', kind].map(label => {
+        const layer = document.querySelector('[data-fixture="' + label + '"]');
+        const [x, y = 0] = layer.style.translate.split(' ').map(value => parseFloat(value));
+        return [x, y];
+      });
+    }, second);
+    assert.equal(await page.locator('[data-subtitle-collision]').count(), 0);
+    if (second === 'frame') assert.deepEqual(offsets, [[0, 0], [0, 0]]);
+    const composite = await read('both');
+    const expected = new Map();
+    for (const [slot, snapshot] of [primary, secondary].entries()) {
+      const [dx, dy] = offsets[slot];
+      assert.ok(Number.isInteger(dx) && Number.isInteger(dy));
+      for (const [point, rgba] of snapshot) {
+        const x = point % 320 + dx, y = Math.floor(point / 320) + dy;
+        assert.ok(x >= 0 && x < 320 && y >= 0 && y < 180, 'Clipped subtitle');
+        const pixel = y * 320 + x;
+        assert.ok(!expected.has(pixel), 'Overlapping visible subtitle pixels');
+        expected.set(pixel, rgba);
+      }
+    }
+    assert.equal(composite.size, expected.size);
+    for (const [pixel, rgba] of expected) assert.equal(composite.get(pixel), rgba, 'Changed colour at ' + pixel);
+    t.diagnostic(JSON.stringify({ second, intersection, offsets, pixels: composite.size }));
+    await page.evaluate(async kind => {
+      window.pairing.compose();
+      await window.pairing.disable(kind);
+      await window.pairing.disable('pgs');
+    }, second);
     assert.deepEqual(errors, []);
   });
 }

@@ -185,6 +185,7 @@ function restore(plane: Plane) {
     el.removeAttribute('data-subtitle-slot');
     el.removeAttribute('aria-label');
     el.removeAttribute('lang');
+    if (el.localName === 'canvas') el.removeAttribute('role');
     if (el.parentElement?.classList.contains('bitmap-subtitles')) el.parentElement.setAttribute('aria-hidden', 'true');
   }
   plane.x = plane.y = 0;
@@ -242,7 +243,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
           observer?.observe(ink.element);
           ink.element.setAttribute('data-subtitle-slot', String(i));
           ink.element.setAttribute('aria-label', plane.source.label);
-          if (ink.element instanceof HTMLCanvasElement) ink.element.setAttribute('role', 'img');
+          if (ink.element.localName === 'canvas') ink.element.setAttribute('role', 'img');
           if (ink.element.parentElement?.classList.contains('bitmap-subtitles')) ink.element.parentElement.removeAttribute('aria-hidden');
           if (plane.source.language) ink.element.lang = plane.source.language;
         }
@@ -256,8 +257,14 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
       const sx = ratio * region.width / ink.width, sy = ratio * region.height / ink.height;
       const dx = ratio * (region.left - box.left - plane.x / cssX), dy = ratio * (region.top - box.top - plane.y / cssY);
       const src = ink.rects, dst = new Int32Array(solver.memory.buffer, solver.rects(i), 65536 * 4);
+      if (src.length > dst.length || src.length % 4) {
+        // Never solve a truncated mask. An out-of-range count makes the
+        // shared core retain both planes and report an unresolved collision.
+        solver.track(i, dst.length / 4 + 1, ink.cueId, ink.flags | lock, margin, 0);
+        continue;
+      }
       let count = 0;
-      for (let j = 0; j + 3 < src.length && count < dst.length; j += 4) {
+      for (let j = 0; j < src.length; j += 4) {
         dst[count++] = Math.floor(dx + src[j]! * sx + 0.0001);
         dst[count++] = Math.floor(dy + src[j + 1]! * sy + 0.0001);
         dst[count++] = Math.ceil(dx + src[j + 2]! * sx - 0.0001);

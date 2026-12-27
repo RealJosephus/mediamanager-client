@@ -240,6 +240,10 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
   assert.equal(await page.locator('.mm-player-error-card').count(), 0);
   await outputTone(page, 480);
+  // Keep the first presentation timestamp while the font and two independent
+  // renderers are starting. Slower runners must still observe the first cue.
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
   assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4,5,6,7' && entry.size < (entry.end + 1 - entry.start) * 0.6));
   assert.ok(reads.some(entry => entry.sparse && entry.start === unknownStart && entry.size > 0));
   await openPanel(page, 'tracks');
@@ -273,6 +277,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Dialogue');
   await page.locator('canvas.JASSUB').waitFor({ state: 'detached' });
   await closePanel(page);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   const caption = text => page.locator('.ASS-dialogue').filter({ hasText: text }).first().waitFor({ timeout: 5000 });
   await caption('Opening line');
   const seek = page.getByRole('slider', { name: 'Seek', exact: true });

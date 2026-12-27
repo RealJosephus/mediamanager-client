@@ -9,6 +9,8 @@
   video::cue { font-size: 16px; }
   .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
   .bitmap-subtitles canvas { position: absolute; }
+  [data-dual-subtitles] .bitmap-subtitles { overflow: visible; }
+  .subtitle-safe-area { position: absolute; inset: 0; pointer-events: none; }
 </style>
 <main><video muted playsinline></video></main>
 <script type="module">
@@ -17,10 +19,13 @@
   import { attachVideoTextTracks } from '../../../packages/libmedia-custom/src/native-playback.ts';
   import { subRipToWebVtt } from '../../../packages/libmedia-custom/src/subrip.ts';
   import { createCueDelay } from '../../../apps/web/src/video-cues.ts';
+  import { createSubtitleScene } from '../../../apps/web/src/subtitle-scene.ts';
 
   const container = document.querySelector('main');
   const video = container.querySelector('video');
   const layers = new Map();
+  const scene = createSubtitleScene(container, () => video.currentTime);
+  video.addEventListener('seeking', scene.reset);
   const bytes = async (name, signal) => {
     const response = await fetch(name, { signal });
     if (!response.ok) throw Error(name);
@@ -59,20 +64,32 @@
       if (layers.has(kind)) throw Error('Layer already enabled');
       const owner = new AbortController();
       const signal = owner.signal;
+      const source = { label: kind, delay: () => 0, ink: () => ink };
+      let ink;
+      function onInk(value) {
+        if (value) value.element.dataset.fixture = kind;
+        ink = value;
+        scene.invalidate();
+      }
       let output;
-      if (kind === 'ass') {
+      if (kind === 'ass' || kind === 'drawing' || kind === 'frame') {
+        const name = kind === 'ass' ? 'dialogue.ass' : kind + '.ass';
         output = await createAssOverlay({
-          video, signal, subtitles: new TextDecoder().decode(await bytes('dialogue.ass', signal)),
+          video, signal, onInk, subtitles: new TextDecoder().decode(await bytes(name, signal)),
           loadFontAttachments: async lifetime => [await bytes('caption.ttc', lifetime)],
         });
       } else if (kind === 'srt') {
         output = await text();
       } else {
-        const name = kind === 'pgs' ? 'graphics.sup' : 'graphics.mks';
+        const name = kind === 'vobsub' ? 'graphics.mks' : kind === 'dvb' ? 'broadcast.mks' : 'graphics.sup';
         const file = new File([await bytes(name, signal)], name);
-        output = await createBitmapOverlay({ container, video, frame, signal, file, onError: fail });
+        output = await createBitmapOverlay({ container, video, frame, signal, file, onInk, onError: fail });
       }
-      layers.set(kind, { owner, output });
+      layers.set(kind, { owner, output, source });
+    },
+    compose(first, second, mode = 'auto') {
+      scene.configure(first ? [layers.get(first).source, layers.get(second).source] : undefined,
+        { mode, lock: 'none', primaryMargin: 0, secondaryMargin: 0 });
     },
     async disable(kind) {
       const { owner, output } = layers.get(kind);

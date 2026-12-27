@@ -177,8 +177,9 @@ export class BitmapTimeline {
       }
       if (page < 0 || id === page || id === ancillary) {
         if (this.current && this.current.time !== source.time) this.finish();
-        const display = this.current ??= { time: source.time, duration: source.duration, segments: [] as Uint8Array[],
-          epoch: false, clear: false };
+        const display: NonNullable<typeof this.current> = this.current ??= {
+          time: source.time, duration: source.duration, segments: [], epoch: false, clear: false,
+        };
         if (type === 0x10 && (page < 0 || id === page)) {
           if (size < 2 || (size - 2) % 6) throw Error('Invalid DVB page composition');
           const timeout = data[at + 6]! * 1000, state = data[at + 7]! >> 2 & 3;
