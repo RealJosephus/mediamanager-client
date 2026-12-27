@@ -1094,7 +1094,7 @@ test('Jellyfin catalog reviews track all existing versions and reject missing in
   }, address);
   const load = () => admin.loadAdminState('package:' + id);
   const review = await load();
-  assert.match(String(review.values.installed), /1\.0\.0\.0 · Superseded\nReader 2\.0\.0\.0 · Active/);
+  assert.equal(review.values.installed, 'Reader · 1.0.0.0 · Superseded\nReader · 2.0.0.0 · Active');
   const apply = () => admin.performAdminAction('install:0', {}, review.baselineSnapshot);
   old.Status = 'Deleted';
   await assert.rejects(apply(), /configuration-changed/);

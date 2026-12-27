@@ -88,7 +88,7 @@ export async function verifyJellyfinPackages(t, { account, admin, root, gateway 
     const page = (await view('packages')).pages.find(row => row.label.startsWith(name)).value;
     await submit(await view(page), name + ' 1.0.0.0', 'install');
     const upgrade = await view(page);
-    assert.match(upgrade.values.installed, /PackageFixture 1\.0\.0\.0/);
+    assert.match(upgrade.values.installed, /^PackageFixture · 1\.0\.0\.0 · (?:Restart required|Active|Disabled)$/);
     await submit(upgrade, name + ' 2.0.0.0', 'install');
     assert.deepEqual((await installed()).map(row => row.Version).sort(), ['1.0.0.0', '2.0.0.0']);
     await submit(await view('installed'), name + ' 1.0.0.0', 'plugin:Uninstall');
