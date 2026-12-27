@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendCards, appendEntries, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
+import { canPlayVideo, currentVideoSources } from '../../packages/app-state/src/video.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-state/src/catalog-filters.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
@@ -358,6 +359,41 @@ test('multi-account catalog and release rows select a real priority owner withou
   assert.deepEqual(result.map(row => row.entries.map(entry => entry.slot.slotId)), [['b'], ['b', 'a']]);
   assert.equal(result[0]!.entries[0]!.merged?.targetItemId, 'local');
   assert.equal(result[1]!.entries[1]!.merged, undefined);
+});
+
+test('a restricted video account supplies artwork but never determines the edition or playback progress', () => {
+  const a = account('a').slot, b = account('b').slot;
+  for (const kind of ['movie', 'series'] as const) {
+    const first = { slot: { ...a, playbackAllowed: false }, card: { ...card('original', 'long'), kind,
+      playable: false, providerIds: { tmdb: '45' }, posterUrl: 'https://a.test/p.jpg', titleLanguage: 'fr' } };
+    const second = { slot: b, card: { ...card('local', 'short'), kind, playable: kind === 'movie',
+      position: 99, providerIds: { tmdb: '45' } } };
+    const entries = mergeCatalogCards([first, second], ['a', 'b']);
+    assert.equal(entries.length, 1);
+    const selected = entries[0]!;
+    assert.equal(selected.slot.slotId, 'b');
+    assert.equal(selected.card.title, 'original');
+    assert.equal(selected.card.titleLanguage, 'fr');
+    assert.equal(selected.card.posterUrl, first.card.posterUrl);
+    assert.equal(selected.card.id, 'local');
+    assert.equal(selected.card.versionId, 'short');
+    assert.equal(selected.card.position, 99);
+    assert.deepEqual(selected.merged?.playableSources.map(row => row.slotId), ['b']);
+    assert.equal(canPlayVideo([first.slot, b], 'a'), false);
+    assert.equal(canPlayVideo([first.slot, b], 'b'), true);
+    assert.equal(canPlayVideo([b], 'a'), false);
+    assert.deepEqual(currentVideoSources(selected.merged!, [first.slot, b]).map(row => row.slotId), ['b']);
+    assert.deepEqual(currentVideoSources(selected.merged!, [a, b]).map(row => row.slotId), ['a', 'b']);
+    const both = mergeCatalogCards([first, { slot: { ...b, playbackAllowed: false },
+      card: { ...second.card, playable: false } }], ['a', 'b']);
+    assert.equal(both.length, 1);
+    assert.equal(both[0]?.merged?.playable, false);
+    assert.equal(both[0]?.merged?.metadataOnlyFallback, false);
+    assert.deepEqual(both[0]?.merged?.playableSources, []);
+    assert.equal(both[0]?.card.playable, false);
+    assert.equal(both[0]?.card.id, 'original');
+    assert.equal(mergeCatalogCards([{ ...first, card: { ...first.card, missing: true } }, second], ['a', 'b']).length, 2);
+  }
 });
 
 test('MusicBrainz cards honor source priority without merging entities, queues, ambiguous releases or activity', () => {

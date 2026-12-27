@@ -24,6 +24,8 @@ export interface ConnectionSlot {
   deviceId: string;
   capabilities: readonly SourceDomainCapability[];
   playable: boolean;
+  /** Current session grant, independent of the saved media account identity. */
+  playbackAllowed?: boolean;
   /** The provider authenticated a management-only credential. */
   isApiKeyAdmin: boolean;
   enabled: boolean;
@@ -100,6 +102,8 @@ export interface CatalogCandidate {
   /** Artist cards can be grouped, but never carry media progress. */
   domain: MediaDomain | 'artist';
   playable: boolean;
+  /** A catalog that still belongs to a media account with playback disabled. */
+  restricted?: true;
   title: string;
   episodeOrder?: SourceEpisodeOrder;
   titleLanguage?: string;
@@ -342,7 +346,11 @@ export function resolveDetailTarget(
     const explicit = selectedSlotId ? playable.find(source => source.slotId === selectedSlotId) : undefined;
     return { target: explicit ?? playable[0]!, playableAlternatives: playable, metadataOnlyFallback: false };
   }
-  return { target: resolveCardPresentation(group, priorityOrder), playableAlternatives: [], metadataOnlyFallback: true };
+  // Discovery details use the catalog provider's own identifiers. A media
+  // account that cannot play still has its ordinary read-only item details.
+  const discovery = group.sources.filter(source => !source.restricted);
+  const target = resolveCardPresentation(discovery.length ? { ...group, sources: discovery } : group, priorityOrder);
+  return { target, playableAlternatives: [], metadataOnlyFallback: !target.restricted };
 }
 
 function parseTimestamp(iso?: string, fallbackYear?: number): number {

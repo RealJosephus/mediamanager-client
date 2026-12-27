@@ -89,16 +89,66 @@ test('playback grants can change independently of the media profile and administ
   assert.equal(await f.check(), true);
   const [slot] = (await f.hub.connectionOverview()).slots;
   assert.equal(slot?.playable, true);
+  assert.equal(slot?.playbackAllowed, false);
+  assert.equal((await f.store.listConnectionSlots())[0]?.playbackAllowed, undefined);
   assert.equal(slot?.capabilities.includes('playback'), false);
   assert.ok(slot?.capabilities.includes('declarativeAdmin'));
   assert.ok(slot.capabilities.includes('profileLock'));
   await assert.rejects(f.hub.prepare('film', 0, [], true, { slotId: f.slotId }), /forbidden/);
   f.playback(true);
   assert.equal(await f.check(), true);
+  assert.equal((await f.hub.connectionOverview()).slots[0]?.playbackAllowed, undefined);
   assert.ok((await f.store.listConnectionSlots())[0]?.capabilities.includes('playback'));
   const stream = await f.hub.prepare('film', 0, [], true, { slotId: f.slotId });
   assert.equal(stream.accessSignal?.aborted, false);
   assert.ok(!f.events.some(step => step.startsWith('logout:')));
+});
+
+test('discovery lookups skip restricted servers while merged browsing still shows their catalog', async t => {
+  const calls: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1.0.0', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect({ label }) {
+      const name = String(label), playable = name !== 'discovery';
+      return { serverId: name, serverName: name, playable, userId: playable ? 'user' : undefined,
+        accountKind: playable ? 'user' : 'anonymous', playbackAllowed: name === 'open',
+        async signOut() {},
+        async browseMovies() {
+          calls.push(name);
+          return { entries: [{ id: name + '-id', title: name, overview: '', position: 0, duration: 123,
+            providerIds: { tmdb: '42' } }], next: null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => hub.close());
+  const connect = (label: string) => hub.connectSlot({ pluginId: 'cinema', deviceId: 'device', values: { label } });
+  const restricted = await connect('restricted');
+  const one = (await hub.browseMerged('movie')).entries[0]!;
+  assert.equal(one.targetSlotId, restricted.slotId);
+  assert.equal(one.playable, false);
+  assert.equal(one.metadataOnlyFallback, false);
+  const discovery = await connect('discovery');
+  const fallback = (await hub.browseMerged('movie')).entries[0]!;
+  assert.equal(fallback.targetSlotId, discovery.slotId);
+  assert.equal(fallback.metadataOnlyFallback, true);
+  calls.length = 0;
+  assert.deepEqual((await hub.resolveMergedEntry(fallback)).playableSources, []);
+  assert.deepEqual(calls, []);
+  const open = await connect('open');
+  const match = await hub.resolveMergedEntry(fallback);
+  assert.deepEqual(calls, ['open']);
+  assert.equal(match.targetSlotId, open.slotId);
+  assert.equal(match.targetItemId, 'open-id');
+  assert.deepEqual(match.playableSources.map(row => row.slotId), [open.slotId]);
+  const merged = (await hub.browseMerged('movie')).entries[0]!;
+  assert.equal(merged.title, 'restricted');
+  assert.equal(merged.targetSlotId, open.slotId);
+  assert.deepEqual(merged.playableSources.map(row => row.slotId), [open.slotId]);
+  calls.length = 0;
+  const found = await hub.resolvePlayableSources({ domain: 'movie', title: 'restricted', providerIds: { tmdb: '42' } });
+  assert.deepEqual(found.map(row => row.slotId), [open.slotId]);
+  assert.deepEqual(calls, ['open']);
 });
 
 test('access is withdrawn before a slow restore can deliver a new session', async t => {

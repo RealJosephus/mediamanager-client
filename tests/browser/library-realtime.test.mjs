@@ -24,7 +24,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     let taskProgress = 12.5, activity = 'First device connected', match = 'Archived request';
     const library = { Name: 'Films', ItemId: '4'.repeat(32), Locations: ['/films'], RefreshStatus: 'Queued' };
     let folderReads = 0;
-    let serverName = 'Household', configurationReads = 0, administrator = true;
+    let serverName = 'Household', configurationReads = 0, administrator = true, playback = true, negotiations = 0;
     const activityReads = [];
     const installed = (hex, id, Name) => ({
       Id: hex.repeat(32), Name, Version: '1.0.0', CanUninstall: true, Status: 'Active',
@@ -45,11 +45,11 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         request.resume();
         deviceId = /DeviceId="([^"]+)"/.exec(authorization)?.[1];
         signIns++;
-        return json(200, { User: { Id: userId, Name: 'Viewer', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'realtime-fixture' });
+        return json(200, { User: { Id: userId, Name: 'Viewer', Policy: { IsAdministrator: true, EnableMediaPlayback: true } }, AccessToken: token, ServerId: 'realtime-fixture' });
       }
       if (!authorization.includes('Token="' + token + '"')) return json(401, {});
       if (pathname === '/media/Users/Me') return json(200, {
-        Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: administrator },
+        Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: administrator, EnableMediaPlayback: playback },
       });
       if (['/media/Sessions/Capabilities/Full', '/media/emby/Sessions/Capabilities/Full'].includes(pathname) && request.method === 'POST') {
         const parts = [];
@@ -57,6 +57,10 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         registrations.push(JSON.parse(Buffer.concat(parts)));
         return response.writeHead(204).end();
       }
+      if (pathname.endsWith('/PlaybackInfo')) negotiations++;
+      if (pathname === '/media/Users/' + userId + '/Items/' + movieId)
+        return json(200, { Id: movieId, Type: 'Movie', Name: title, RunTimeTicks: 1_200_000_000,
+          UserData: { IsFavorite: false, Played: false }, MediaSources: [{ Id: movieId, Name: 'Feature', Container: 'mp4' }] });
       if (pathname.startsWith('/media/Users/' + userId + '/Items/')) {
         details.push(pathname.split('/').at(-1));
         return json(404, {});
@@ -348,6 +352,27 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     await receiver.close();
     await second.bringToFront();
     await until(() => sockets.clients.size === 1, 'Closing a receiver must leave the other reader connected');
+    if (mode === 'shared' || mode === 'lan-fallback') {
+      await second.getByText(title, { exact: true }).click();
+      const sheet = second.locator('.detail-sheet');
+      const playMovie = sheet.getByRole('button', { name: 'Start playback', exact: true });
+      await playMovie.waitFor();
+      const change = value => {
+        playback = value;
+        [...sockets.clients][0].send(JSON.stringify({ MessageType: 'UserUpdated', Data: { Policy: { EnableMediaPlayback: !value } } }));
+      };
+      change(false);
+      await sheet.getByText('This account does not have access.', { exact: true }).waitFor();
+      assert.equal(await playMovie.count(), 0);
+      assert.equal(await sheet.getByRole('button', { name: 'Play on another device' }).count(), 0);
+      assert.ok(await sheet.getByRole('button', { name: 'Favorite', exact: true }).isEnabled());
+      change(true);
+      await playMovie.waitFor();
+      await sheet.getByRole('button', { name: 'Play on another device' }).waitFor();
+      assert.equal(negotiations, 0);
+      assert.equal(signIns, 1);
+      await sheet.locator('.detail-back').click();
+    }
     await librarySettings(second).click();
     await signOut(second);
     await until(() => logouts === 1 && sockets.clients.size === 0, 'Signing out must close the socket');

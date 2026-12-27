@@ -1,7 +1,7 @@
 import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceSeasonEntry, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
-import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible } from '@mediamanager/host-core';
+import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible, type ConnectionSlot } from '@mediamanager/host-core';
 import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import { mediaFailureCode } from './playback-recovery.ts';
@@ -403,13 +403,13 @@ export type DiscoveryVideo = SourceCatalogDetail & { slotId?: string; discovery:
 
 export function discoveryVideo(entry: MergedCatalogEntry): DiscoveryVideo {
   return { id: entry.targetItemId, duration: 0, position: 0, ...entry.discoveryDetail,
-    discovery: entry.domain, slotId: entry.playable ? undefined : entry.targetSlotId,
+    discovery: entry.domain, slotId: entry.metadataOnlyFallback ? entry.targetSlotId : undefined,
     title: entry.title, titleLanguage: entry.titleLanguage, year: entry.year, posterUrl: entry.posterUrl,
     overview: entry.overview, overviewLanguage: entry.overviewLanguage };
 }
 
 export function discoveryWork(entry: MergedCatalogEntry, card: SourceMediaCard): MergedCatalogEntry | undefined {
-  const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable);
+  const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable && !row.restricted);
   if (!provider || (card.kind !== 'movie' && card.kind !== 'series')) return;
   const [group] = mergeCatalogEntries([videoCandidate(card, card.kind, provider)]).groups;
   return group && videoGroup(group, [provider.slotId], () => provider);
@@ -441,6 +441,18 @@ function orderLabel(order: LibrarySeries['episodeOrder']) {
   const key = keys[order.kind];
   return key && message(key);
 }
+export function canPlayVideo(accessible: readonly ConnectionSlot[], slotId?: string) {
+  return !slotId || accessible.some(slot => slot.slotId === slotId && slot.playbackAllowed !== false);
+}
+
+// An open detail outlives policy changes. Re-evaluate the exact sources that
+// matched the item without treating a discovery account as a media server.
+export function currentVideoSources(entry: MergedCatalogEntry, accessible: readonly ConnectionSlot[]): MergedSourceRef[] {
+  return accessible.flatMap(slot => slot.playbackAllowed === false ? [] : entry.allSources
+    .filter(row => row.slotId === slot.slotId && (row.playable || row.restricted))
+    .map(({ restricted: _, ...row }) => ({ ...row, serverName: slot.serverName, username: slot.username, playable: true })));
+}
+
 // One account may have several items with the same external ID, each with its own versions.
 export function playbackSourceChoices(sources: readonly MergedSourceRef[], item: LibraryMovie | LibrarySeries, locale?: string) {
   const itemId = 'type' in item && item.type === 'episode' ? item.seriesId ?? item.id : item.id;

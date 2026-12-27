@@ -47,7 +47,7 @@ import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import type { DownloadItem } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import { detailSeasons, flatSeries, editionFor, episodeSeasons, watchHistoryTarget, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
+import { canPlayVideo, currentVideoSources, detailSeasons, flatSeries, editionFor, episodeSeasons, watchHistoryTarget, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
 import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
@@ -793,7 +793,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
   function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, signal?: AbortSignal) {
     if (!metadataOnlyItem && trigger) rememberCard(trigger);
-    if (entry.allSources.some(source => !source.playable)) {
+    if (entry.allSources.some(source => !source.playable && !source.restricted)) {
       void run(async active => {
         const updatedEntry = await active.call('resolveMergedEntry', entry);
         signal?.throwIfAborted();
@@ -1009,6 +1009,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const nextEpisodeTag = nextEpisodeItem ? formatEpisodeTag(nextEpisodeItem, nextEpisodeItem.seasonNumber !== movie?.seasonNumber) : '';
   const nextEpisodeTitle = nextEpisodeTag ? t('library:nextEpisode') + ' · ' + nextEpisodeTag : t('library:nextEpisode');
   const detailSlot = slots.find(slot => slot.slotId === (movie?.slotId ?? series?.slotId));
+  const mayPlayDetail = canPlayVideo(accessible, movie?.slotId);
   const openSyncPlay = movie?.slotId && !movie.missing && groupSlots.some(slot => slot.slotId === movie.slotId)
     ? () => void run(async () => { await release.current?.(); return movie.slotId!; }, group ? sync.resume : sync.open) : undefined;
   function detailActions(item: LibraryMovie | LibrarySeries) {
@@ -1040,12 +1041,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       aria-haspopup={action.key === 'add' || action.key === 'collect' ? 'dialog' : undefined} />);
   }
   function playbackSource(item: LibraryMovie | LibrarySeries) {
-    if (!activeMergedEntry || activeMergedEntry.playableSources.length < 2) {
+    const sources = activeMergedEntry && currentVideoSources(activeMergedEntry, accessible);
+    if (!activeMergedEntry || !sources?.length || sources.length === 1 && sources[0]?.slotId === item.slotId) {
       return detailSlot && (mediaSlots.length > 1 || detailSlot.reportedServerName) &&
         <span className="edition-label">{mediaSlots.length > 1 && <><bdi dir="ltr">{home.sourceName(detailSlot, 'badge')}</bdi>{' · '}</>}
           <bdi title={home.sourceName(detailSlot)}>{home.sourceName(detailSlot, 'compact')}</bdi></span>;
     }
-    const menu = playbackSourceChoices(activeMergedEntry.playableSources, item, locales.formatLocale);
+    const menu = playbackSourceChoices(sources, item, locales.formatLocale);
     return <fieldset className="audio-options library-version" data-playable-source="" disabled={busy}>
       <legend>{t('library:playableSource')}</legend>
       <ChoiceMenu<string> label={t('library:playableSource')} hideLabel triggerIcon="layers" value={menu.selected} disabled={busy}
@@ -1060,7 +1062,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           if (!movie) { openSeries(target.itemId, target.slotId); return; }
           if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
             void run(async active => {
-              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder, activeMergedEntry.playableSources);
+              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder, sources);
               await release.current?.();
               return next;
             }, result => {
@@ -1808,6 +1810,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           >{nextButton}</EpisodeSplitNextNav> : nextButton}
         </div>
         <EditionPlayer key={editionKey} source={source.current} movie={movie} selection={tracks} settings={display} versionRecovery={versionMenu(true)}
+          playbackAllowed={mayPlayDetail}
           seriesLogo={movie.type === 'episode' ? series?.logoUrl : undefined}
           receiverServer={!group && movie.slotId && detailSlot?.capabilities.includes('devicePlayback') ? home.sourceName(detailSlot) : undefined}
           onNext={playlist ? nextVideo && (() => playPlaylistVideo(nextVideo))
@@ -1849,11 +1852,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                 </div>,
                 options: <div className="detail-options">
                   {playbackSource(movie)}
-                  {movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
+                  {mayPlayDetail && movie.versions.length > 1 && <fieldset className="audio-options library-version" disabled={busy}>
                     <legend>{t('library:version')}</legend>
                     {versionMenu(false)}
                   </fieldset>}
-                  {!playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
+                  {mayPlayDetail && !playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
                 </div>,
               }}>
               {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>

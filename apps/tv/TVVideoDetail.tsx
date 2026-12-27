@@ -40,6 +40,7 @@ type Common = {
 };
 type MovieProps = VideoActions & {
   trackPreferences: TrackPreferences;
+  playbackAllowed?: boolean;
   canCast?: boolean;
   movie: LibraryMovie; historyTarget?: string; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean;
   play(position: number, options: Preselection): void; changeVersion(id: string): void;
@@ -259,7 +260,8 @@ function Related({ hub, item, open, enabled, select }: {
 
 function Sources({ item, props }: { item: Item; props: Common }) {
   const t = useMessages(), { alternatives, busy, name } = props;
-  if (!alternatives || alternatives.length < 2) return name ? <Text className="text-secondary text-lg">{name}</Text> : null;
+  if (!alternatives?.length || alternatives.length === 1 && alternatives[0]?.slotId === item.slotId)
+    return name ? <Text className="text-secondary text-lg">{name}</Text> : null;
   const menu = playbackSourceChoices(alternatives, item, props.formatLocale);
   return <TVChoices label={t('library:playableSource')} selected={menu.selected ? [menu.selected] : []} disabled={busy}
     choices={menu.choices.map(option => ({ ...option, label: props.sourceName(option.source, 'badge') + ' · ' + option.label }))} choose={id => {
@@ -283,6 +285,8 @@ function Controls({ props, inline, values, choose }: {
   const [technical, explain] = useState(false);
   const play = (position: number) => props.play(position, values);
   const [casting, cast] = useState(false);
+  const mayPlay = !movie.missing && props.playbackAllowed !== false;
+  useEffect(() => { if (!mayPlay || !props.canCast) cast(false); }, [mayPlay, props.canCast]);
   const castButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const primary = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
   const entered = useRef(false);
@@ -308,14 +312,13 @@ function Controls({ props, inline, values, choose }: {
   </View>;
   return <View className="gap-5">
     <View className="flex-row items-center flex-wrap gap-4">
-      {!movie.missing && <>
+      {mayPlay && <>
         <Action ref={primary} primary icon="play" preferred={!props.work} disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
           press={() => play(resumeAt(movie, props.context))} />
         {movie.position > 0 && <Action iconOnly icon="restart" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
         {props.next && <Action iconOnly icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
         {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? syncItemAction(props.movie).label
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
-        <DetailActions item={movie} actions={props} busy={busy} />
         {props.canCast && <Action ref={castButton} iconOnly icon="tv" label={t('library:cast')} disabled={busy} press={() => cast(true)} />}
         {props.canCast && casting && <Panel title={t('library:cast')} close={() => {
           cast(false);
@@ -325,18 +328,20 @@ function Controls({ props, inline, values, choose }: {
             resume={resumeAt(movie, props.context)} />
         </Panel>}
       </>}
+      {!movie.missing && !mayPlay && <Text className="text-secondary text-xl">{t('library:forbidden')}</Text>}
+      {!movie.missing && <DetailActions item={movie} actions={props} busy={busy} />}
       {movie.spoilerHidden && <Action label={t('library:showSpoiler')} disabled={busy} press={props.showSpoiler} />}
       {movie.missing && <Text className="text-secondary text-xl">{t('library:missing')}</Text>}
     </View>
     <View className="flex-row items-center flex-wrap gap-4">
       <Sources item={movie} props={props} />
-      {movie.versions.length > 1 ? <TVChoices label={t('library:version')} selected={[movie.versionId]} disabled={busy}
+      {mayPlay && movie.versions.length > 1 ? <TVChoices label={t('library:version')} selected={[movie.versionId]} disabled={busy}
         choices={movie.versions.map(row => ({ value: row.id, label: row.positionKnown === false
           ? t('library:versionUnknown', { name: row.name }) : row.position > 0
             ? t('library:versionResume', { name: row.name, position: formatPlaybackTime(row.position) }) : row.name }))}
         choose={id => { if (id !== movie.versionId) props.changeVersion(id); }} />
         : version && version.name !== movie.title && <Text className="text-ink text-lg">{version.name}</Text>}
-      {!movie.missing && groups.map(({ kind, rows, choices }) => {
+      {mayPlay && groups.map(({ kind, rows, choices }) => {
         if (kind === 'audio' && rows.length === 1) return <Text className="text-ink text-lg" key={kind}>
           {displayTrack(rows[0]!)}
         </Text>;
@@ -353,7 +358,7 @@ function Controls({ props, inline, values, choose }: {
     {movie.position > 0 && movie.duration > movie.position && <Text className="text-secondary text-xl">
       {t('library:remaining', { time: formatPlaybackTime(movie.duration - movie.position) })}</Text>}
     <Synopsis text={movie.overview} />
-    {!movie.spoilerHidden && !movie.missing && !!movie.chapters.length && <View className="gap-2">
+    {mayPlay && !movie.spoilerHidden && !!movie.chapters.length && <View className="gap-2">
       <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:showChapters')}</Text>
       <ScrollView horizontal contentContainerStyle={styles.row}>
         {movie.chapters.map((chapter, i) => <Action rail tabularNums key={i} label={chapterOption(chapter, i, t)}

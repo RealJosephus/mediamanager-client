@@ -18,9 +18,12 @@ export function catalogOrder(order: SourceCatalogEntry['episodeOrder']): SourceC
   }
 }
 
-export function videoCandidate(entry: SourceCatalogEntry | SourceMediaCard, domain: VideoDomain, slot: Pick<ConnectionSlot, 'slotId' | 'playable'>): CatalogCandidate {
+export function videoCandidate(entry: SourceCatalogEntry | SourceMediaCard, domain: VideoDomain,
+  slot: Pick<ConnectionSlot, 'slotId' | 'playable' | 'playbackAllowed'>): CatalogCandidate {
+  const restricted = slot.playable && slot.playbackAllowed === false;
   return {
-    slotId: slot.slotId, itemId: entry.id, domain, playable: slot.playable,
+    slotId: slot.slotId, itemId: entry.id, domain, playable: slot.playable && !restricted,
+    ...restricted && { restricted: true },
     ...slot.playable && 'kind' in entry && entry.kind === domain && { mediaCard: entry },
     title: entry.title, episodeOrder: domain === 'series' ? catalogOrder(entry.episodeOrder) : undefined, titleLanguage: entry.titleLanguage,
     overviewLanguage: entry.overviewLanguage, year: entry.year, premiereDate: entry.premiereDate,
@@ -47,6 +50,7 @@ export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly stri
       ...source.episodeOrder && { episodeOrder: source.episodeOrder },
       itemId: source.itemId,
       playable: source.playable,
+      ...source.restricted && { restricted: true },
     };
   };
   return {
@@ -67,7 +71,7 @@ export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly stri
     targetSlotId: detail.target.slotId,
     targetItemId: detail.target.itemId,
     ...detail.target.mediaCard && { mediaCard: detail.target.mediaCard },
-    playable: !detail.metadataOnlyFallback,
+    playable: detail.target.playable,
     metadataOnlyFallback: detail.metadataOnlyFallback,
     playableSources: detail.playableAlternatives.map(toRef),
     allSources: group.sources.map(toRef),
@@ -121,7 +125,7 @@ export function mergeCatalogCards(entries: CatalogCard[], order: readonly string
       if (!slot.capabilities.includes('music') || card.kind === 'track' && !card.playable) continue;
       candidates.push({ domain: card.kind, slotId: slot.slotId, itemId: card.id, title: card.title,
         playable: true, providerIds: card.providerIds });
-    } else if (card.kind === 'series' || card.kind === 'movie' && card.playable) {
+    } else if (card.kind === 'series' || card.kind === 'movie' && (card.playable || slot.playbackAllowed === false)) {
       candidates.push(videoCandidate(card, card.kind, slot));
     } else continue;
     slots.set(slot.slotId, slot);
@@ -152,7 +156,10 @@ export function mergeCatalogCards(entries: CatalogCard[], order: readonly string
       const communityRating = owner.card.communityRating ?? copies.find(card => card.communityRating !== undefined)?.communityRating;
       const dateAdded = copies.reduce<string | undefined>((latest, item) => item.dateAdded &&
         (!latest || Date.parse(item.dateAdded) > Date.parse(latest)) ? item.dateAdded : latest, undefined);
-      winner = { ...owner, card: { ...owner.card, premiereDate, dateAdded, communityRating }, merged };
+      const presentation = merged.cardSlotId === merged.targetSlotId ? {} : {
+        title: merged.title, titleLanguage: merged.titleLanguage, posterUrl: merged.posterUrl ?? owner.card.posterUrl,
+      };
+      winner = { ...owner, card: { ...owner.card, ...presentation, premiereDate, dateAdded, communityRating }, merged };
     }
     keys.forEach((key, index) => replacements.set(byItem.get(key)!, index === 0 ? winner : null));
   }

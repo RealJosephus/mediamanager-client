@@ -158,6 +158,7 @@ export interface MergedSourceRef {
   episodeOrder?: SourceSeriesDetail['episodeOrder'];
   itemId: string;
   playable: boolean;
+  restricted?: true;
 }
 
 export interface MergedCatalogEntry {
@@ -503,6 +504,12 @@ export function createLibraryHub(
     collatorLocale = collator && collator !== 'follow-ui' ? collator : locale;
   }
 
+  function grantSlot(slot: ConnectionSlot, grant: Pick<ConnectionSlot, 'username' | 'capabilities' | 'playbackAllowed'>) {
+    const { playbackAllowed: _, ...account } = slot;
+    return { ...account, username: grant.username, capabilities: grant.capabilities,
+      ...grant.playbackAllowed === false && { playbackAllowed: false } };
+  }
+
   function restoredSlot(slot: ConnectionSlot, plugin: SourcePlugin, session: SourceSession) {
     if (session.serverId !== slot.serverId || session.userId !== slot.userId) return;
     const admin = session.accountKind === 'admin-api-key' || session.isApiKeyAdmin === true;
@@ -511,8 +518,9 @@ export function createLibraryHub(
     if (slot.capabilities.includes('profileLock') && !capabilities.includes('profileLock')) return;
     const username = session.reviewAccess && typeof session.username === 'string' && session.username.trim()
       ? session.username : slot.username;
-    return username === slot.username && capabilities.length === slot.capabilities.length
-      && capabilities.every(capability => slot.capabilities.includes(capability)) ? slot : { ...slot, username, capabilities };
+    const playbackAllowed = session.playbackAllowed === false ? false : undefined;
+    return username === slot.username && slot.playbackAllowed === playbackAllowed && capabilities.length === slot.capabilities.length
+      && capabilities.every(capability => slot.capabilities.includes(capability)) ? slot : grantSlot(slot, { username, capabilities, playbackAllowed });
   }
 
   async function restorePersistedState() {
@@ -1299,7 +1307,7 @@ export function createLibraryHub(
       if (!current()) return false;
       if (next && slot && (!mediaStore || await mediaStore.confirmConnection(slot, true).catch(() => false))) {
         if (!current()) return false;
-        runtimes.set(slotId, { slot: { ...runtime.slot, username: slot.username, capabilities: slot.capabilities }, session: next });
+        runtimes.set(slotId, { slot: grantSlot(runtime.slot, slot), session: next });
         next = undefined;
       } else if (current()) {
         removeRuntime(slotId, true);
@@ -1483,6 +1491,7 @@ export function createLibraryHub(
         deviceId: input.deviceId,
         capabilities: sessionCapabilities(plugin, session),
         playable: session.playable,
+        ...session.playbackAllowed === false && { playbackAllowed: false },
         accountKind: session.accountKind,
         isApiKeyAdmin: session.isApiKeyAdmin,
       });
@@ -1510,7 +1519,7 @@ export function createLibraryHub(
         await renewal.promote();
         accessFailures.delete(target.slotId);
         reauthenticating.delete(slotId);
-        const refreshed = { ...target, capabilities: slot.capabilities, address: slot.address,
+        const refreshed = { ...grantSlot(target, slot), address: slot.address,
           ...savedConnectionName(target, session) };
         revokeAdmin(target.slotId);
         revokePersonalAccess(target.slotId);
@@ -1607,7 +1616,7 @@ export function createLibraryHub(
     const playableRuntimes = priorityOrder
       .filter(id => !retry || retry.has(id) || known.some(row => row.slotId === id))
       .map(id => runtimes.get(id))
-      .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot) && !isDirectoryOnly(rt.slot)));
+      .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot) && rt.session.playbackAllowed !== false && !isDirectoryOnly(rt.slot)));
     const ids = normalizeProviderIds(entry.providerIds);
     if (!playableRuntimes.length || !Object.keys(ids).length) return { matches: [], unavailable, ids };
     const access = catalogAccess(playableRuntimes);
@@ -2737,8 +2746,7 @@ export function createLibraryHub(
         locked.delete(slotId);
         const session = candidate ?? runtime.session;
         candidate = undefined;
-        runtimes.set(slotId, session === runtime.session ? runtime : { session, slot: { ...runtime.slot,
-          username: slot.username, capabilities: slot.capabilities } });
+        runtimes.set(slotId, session === runtime.session ? runtime : { session, slot: grantSlot(runtime.slot, slot) });
         syncPriority(order);
         activeSlotId ??= slotId;
         flushWatchQueue();
@@ -3273,7 +3281,7 @@ export function createLibraryHub(
     },
 
     async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
-      if (!entry.allSources.some(source => !source.playable)) return entry;
+      if (!entry.allSources.some(source => !source.playable && !source.restricted)) return entry;
       const runtime = runtimes.get(entry.targetSlotId);
       if (!runtime || runtime.slot.playable !== entry.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
       const access = catalogAccess([runtime]);
@@ -3301,7 +3309,8 @@ export function createLibraryHub(
       const primary = matches[0];
       if (!primary) return entry;
       return { ...entry, playable: true, metadataOnlyFallback: false, targetSlotId: primary.slotId, targetItemId: primary.itemId,
-        playableSources: matches, allSources: [...entry.allSources.filter(item => !item.playable), ...matches] };
+        playableSources: matches, allSources: [...entry.allSources.filter(item => !item.playable &&
+          !matches.some(source => source.slotId === item.slotId && source.itemId === item.itemId)), ...matches] };
     },
 
     async resolvePlayableSources(entry: DiscoveryLookup): Promise<MergedSourceRef[]> {

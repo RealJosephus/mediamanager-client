@@ -12,7 +12,7 @@ import type { SourceReceiverCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
-import { discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
+import { canPlayVideo, currentVideoSources, discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   editionFor, episodeHeading, mediaHeading, refreshEditedVideo, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
@@ -503,9 +503,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!options.related && !options.explicitSource && !entry.merged?.unavailableSources?.length) focus.current = entry.key;
     void run(async () => {
       let target = entry;
-      if (!options.explicitSource && entry.merged?.allSources.some(source => !source.playable)) {
+      if (!options.explicitSource && entry.merged?.allSources.some(source => !source.playable && !source.restricted)) {
         const merged = await hub.resolveMergedEntry(entry.merged);
-        if (!merged.playable) return { discovery: merged };
+        if (merged.metadataOnlyFallback) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
       if (target.kind !== 'series') return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId), alternatives: target.merged };
@@ -557,7 +557,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }
   function begin(main: LibraryMovie, position: number, tracks: Preselection = {}, mode: 'all' | 'main' | 'skip' = 'all',
     next?: Sequence, playlist = next?.playlist) {
-    if (!hub || operation.current) return;
+    if (!hub || operation.current || !canPlayVideo(originSlots, main.slotId)) return;
     if (groupPlaying) { sync.resume(); return; }
     setIssue(undefined);
     void run(async () => {
@@ -893,7 +893,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function switchSource(target: MergedSourceRef) {
     if (!hub || operation.current) return;
     if (movie && movie.type === 'episode' && series?.alternatives) {
-      const sources = series.alternatives.playableSources;
+      const sources = currentVideoSources(series.alternatives, originSlots);
       void run(() => resolveEpisodeSource(hub, movie, target, series.detail.episodeOrder, sources), result => {
         setSeries({ ...series, detail: result.detail, seasonId: result.seasonId, episodes: result.episodes });
         setMovie(result.movie); selectEpisode(result.movie?.id);
@@ -1195,13 +1195,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const item = movie ?? series!.detail;
     const slot = slots.find(row => row.slotId === item.slotId);
     const shared = { ...navigation, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
-      alternatives: choices?.playableSources };
+      alternatives: choices && currentVideoSources(choices, originSlots) };
     const next = series && movie ? series.episodes.findIndex(row => row.id === movie.id) : -1;
     const add = item.slotId && lists.available(item.slotId) ? () => lists.add(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
     const collect = item.slotId && lists.canCollect(item.slotId) ? () => lists.collect(item.slotId!, [item.id], mediaHeading(item).text) : undefined;
     const edit = item.slotId ? editMetadata(item.slotId, item.metadataPage, mediaHeading(item).text, item.metadataPageLabel) : undefined;
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
+        playbackAllowed={canPlayVideo(originSlots, movie.slotId)}
         canCast={!group && !!slot?.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId)}
         add={add} collect={collect} edit={edit}
         historyTarget={watchHistoryTarget(movie, originSlots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}

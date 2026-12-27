@@ -349,7 +349,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     else { ++generation.current; navigation.back(); }
   }
   function canPlayVideo(card: SourceMediaCard) {
-    return videoPlayback && list?.kind === 'playlist' && account.slot.playable && videoMember(card);
+    return videoPlayback && list?.kind === 'playlist' && account.slot.playable && account.slot.playbackAllowed !== false && videoMember(card);
   }
   function canCast(card: SourceMediaCard) {
     const source = account.slot;

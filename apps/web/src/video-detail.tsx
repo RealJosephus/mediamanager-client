@@ -1027,10 +1027,11 @@ function ChapterRail({ movie, disabled, jump }: { movie: LibraryMovie; disabled:
 }
 
 type Sequence = { playing: LibraryMovie; steps: VideoStep[]; index: number; serial: number };
-export function EditionPlayer({ movie, settings, source, release, disabled, playback, autoplay, selection, stopped, active,
+export function EditionPlayer({ movie, settings, source, release, disabled, playback, playbackAllowed = true, autoplay, selection, stopped, active,
   versionRecovery, children, onNext, nextLabel, renderEpisodes, receiverServer, seriesLogo, onSyncPlay }: {
   children(action: ReactNode, source: Source): ReactNode;
   movie: LibraryMovie; source: Source; settings?: SourceDisplaySettings; selection: Preselection;
+  playbackAllowed?: boolean;
   versionRecovery?: ReactNode;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>; disabled: boolean; playback?: LibraryPlaybackBackend;
   autoplay: boolean; stopped(completed: boolean): void; active(playing: boolean): void;
@@ -1070,7 +1071,15 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     return () => { ++request.current; if (release.current === stop) release.current = null; active(false); };
   }, [release, active, setScreenActive]);
 
+  useLayoutEffect(() => {
+    if (playbackAllowed) return;
+    ++request.current;
+    once.current = true;
+    setBusy(false); play(undefined); setProblem(undefined); active(false); setScreenActive?.(false);
+  }, [playbackAllowed, active, setScreenActive]);
+
   async function begin(at: number, mode: 'all' | 'main' | 'skip' = 'all', next?: { steps: VideoStep[]; index: number }) {
+    if (!playbackAllowed) return;
     preparePlaybackAudio();
     // Overlap engine startup with playback negotiation only once playback is requested.
     if (!playback && !movie.protectedContent && browserDecoderAvailable() && editionFor(movie)?.container?.toLowerCase() === 'mkv')
@@ -1098,13 +1107,14 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     } finally { if (serial === request.current) setBusy(false); }
   }
   useEffect(() => {
-    if (!autoplay || once.current || !cinema.loaded || movie.missing) return;
+    if (!playbackAllowed || !autoplay || once.current || !cinema.loaded || movie.missing) return;
     let live = true;
     queueMicrotask(() => { if (live) { once.current = true; void begin(position); } });
     return () => { live = false; };
-  }, [autoplay, cinema.loaded, position, movie.missing]);
+  }, [playbackAllowed, autoplay, cinema.loaded, position, movie.missing]);
 
   if (movie.missing) return children(<p>{t('library:missing')}</p>, source);
+  if (!playbackAllowed) return children(<p role="status">{t('library:forbidden')}</p>, source);
   if (sequence) {
     const { playing, steps, index, serial } = sequence;
     const main = steps[index]?.role === 'main';
