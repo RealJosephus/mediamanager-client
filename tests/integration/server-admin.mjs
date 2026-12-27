@@ -1135,37 +1135,61 @@ export async function verifyAccountOperations(session, address, connect, kind, v
         await clearAsAdministrator(action);
         continue;
       }
-      const browser = kind === 'mediamanager' ? await connectEmby({ address, username: renamed, password: replacement }, {
-        locale: 'en-US', appVersion: '1', deviceId: randomUUID(),
-        storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'search-history'),
-      }) : personal;
-      try {
-        assert.equal(browser.userId, id);
-        const { revision, search } = await browser.presentation({ television: false });
-        assert.equal(search.empty, 'recent');
-        const [movie] = (await browser.browseMovies('', 0)).entries;
-        const query = text => browser.searchCatalog(revision, { text, offset: 0, limit: 20 });
-        const mark = async () => {
-          assert.ok((await query(movie.title)).entries.some(row => row.id === movie.id));
-          await browser.recordSearch(revision, [movie.id]);
-          const history = await query('');
-          assert.ok(history.entries.some(row => row.id === movie.id));
-          assert.ok(history.historyRevision);
-          return history.historyRevision;
-        };
-        const grant = await mark();
-        await browser.clearSearchHistory(revision, grant);
-        await assert.rejects(browser.clearSearchHistory(revision, grant), /configuration-changed/);
-        assert.deepEqual((await query('')).entries, []);
-        await mark();
-        await change(await profile(), action, {});
-        assert.deepEqual((await query('')).entries, []);
-        await mark();
-        await clearAsAdministrator(action);
-        assert.deepEqual((await query('')).entries, []);
-      } finally {
-        if (browser !== personal) await browser.signOut();
+      if (kind === 'mediamanager') {
+        // MediaManager advertises Emby 4.9.5. Its compatibility API can carry
+        // imported history, but that client version has no recent search UI.
+        const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'search-history');
+        const browser = await connectEmby({ address, username: renamed, password: replacement }, {
+          locale: 'en-US', appVersion: '1', deviceId: randomUUID(), storage,
+        });
+        try {
+          assert.equal(browser.userId, id);
+          const { revision, search } = await browser.presentation({ television: false });
+          assert.equal(search.empty, 'none');
+          await assert.rejects(browser.clearSearchHistory(revision, 'unavailable'), /forbidden/);
+          const [movie] = (await browser.browseMovies('', 0)).entries;
+          const { login } = JSON.parse(await storage.get('session'));
+          const headers = { Authorization: 'Emby Client="Emby Web", Token="' + login.AccessToken + '"', 'Content-Type': 'application/json' };
+          const base = address + '/emby/Users/' + encodeURIComponent(id);
+          async function readHistory() {
+            const response = await fetch(base + '/Items?Recursive=true&IncludeItemTypes=Movie&WasSearched=true&SortBy=DateLastSearched',
+              { headers, redirect: 'error' });
+            assert.equal(response.status, 200);
+            return (await response.json()).Items.map(item => item.Id);
+          }
+          for (const clear of [async () => change(await profile(), action, {}), () => clearAsAdministrator(action)]) {
+            const response = await fetch(base + '/SearchedItems', { headers, redirect: 'error', method: 'POST',
+              body: JSON.stringify({ Ids: [movie.id] }) });
+            assert.equal(response.status, 204);
+            assert.deepEqual(await readHistory(), [movie.id]);
+            await clear();
+            assert.deepEqual(await readHistory(), []);
+          }
+        } finally { await browser.signOut(); }
+        continue;
       }
+      const { revision, search } = await personal.presentation({ television: false });
+      assert.equal(search.empty, 'recent');
+      const [movie] = (await personal.browseMovies('', 0)).entries;
+      const query = text => personal.searchCatalog(revision, { text, offset: 0, limit: 20 });
+      const mark = async () => {
+        assert.ok((await query(movie.title)).entries.some(row => row.id === movie.id));
+        await personal.recordSearch(revision, [movie.id]);
+        const history = await query('');
+        assert.ok(history.entries.some(row => row.id === movie.id));
+        assert.ok(history.historyRevision);
+        return history.historyRevision;
+      };
+      const grant = await mark();
+      await personal.clearSearchHistory(revision, grant);
+      await assert.rejects(personal.clearSearchHistory(revision, grant), /configuration-changed/);
+      assert.deepEqual((await query('')).entries, []);
+      await mark();
+      await change(await profile(), action, {});
+      assert.deepEqual((await query('')).entries, []);
+      await mark();
+      await clearAsAdministrator(action);
+      assert.deepEqual((await query('')).entries, []);
     }
     const cleared = await profile();
     assert.deepEqual(pictureFields(cleared).map(field => field.id), ['uploadProfileImage']);
