@@ -61,9 +61,11 @@ static void set(const char *name, const char *value)
     mpvOK(mpv_command(player, (const char *[]){ "set", name, value, NULL }), name);
 }
 
+enum Captions { ClearFrame, TextCaption, UpperVector, LowerGraphic, BothCaptions };
+
 // Inspect the pixels returned by the real AVFoundation renderer after presentation.
 // The first two segments have opposite chroma and neither contains white pixels.
-static bool inspect(CVPixelBufferRef image, const char *step, bool green, bool subtitle)
+static bool inspect(CVPixelBufferRef image, const char *step, bool green, enum Captions captions)
 {
     if (!image) return false;
     const OSType format = CVPixelBufferGetPixelFormatType(image);
@@ -91,7 +93,7 @@ static bool inspect(CVPixelBufferRef image, const char *step, bool green, bool s
         color = green ? u < 96 && v < 96 : u > 160 && v > 160;
     }
     uint8_t luma[108][192];
-    unsigned white = 0;
+    unsigned white = 0, upper = 0;
     for (int y = 0; y < 108; y++, row += stride) {
         for (int x = 0; x < 192; x++) {
             if (bgra) {
@@ -100,12 +102,20 @@ static bool inspect(CVPixelBufferRef image, const char *step, bool green, bool s
             } else {
                 luma[y][x] = row[ten ? 2 * x + 1 : x];
             }
-            if (luma[y][x] > 210) white++;
+            if (luma[y][x] > 210) {
+                white++;
+                if (y < 54) upper++;
+            }
         }
     }
     CGSize size = CVImageBufferGetDisplaySize(image);
     CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
-    if (!color || (subtitle ? white < 8 : white != 0)) return false;
+    if (!color || (captions == ClearFrame ? white != 0 : white < 8)) return false;
+    if (captions == UpperVector || captions == LowerGraphic || captions == BothCaptions) {
+        unsigned lower = white - upper;
+        if (captions == LowerGraphic ? upper != 0 : upper < 100) return false;
+        if (captions == UpperVector ? lower != 0 : lower < 100) return false;
+    }
     if (size.height <= 0 || fabs(size.width / size.height - 256.0 / 108.0) > 0.02) {
         fprintf(stderr, "Lost anamorphic pixel aspect ratio: %.2fx%.2f\n", size.width, size.height);
         exit(1);
@@ -122,20 +132,20 @@ static bool inspect(CVPixelBufferRef image, const char *step, bool green, bool s
     FILE *file = fopen(path.fileSystemRepresentation, "wb");
     if (!file || fprintf(file, "P5\n192 108\n255\n") < 0 ||
         fwrite(luma, sizeof(luma), 1, file) != 1 || fclose(file)) exit(1);
-    printf("%s %s decoder=%s pixelFormat=%08x display=%.0fx%.0f white=%u clock=%.3f\n",
+    printf("%s %s decoder=%s pixelFormat=%08x display=%.0fx%.0f white=%u upper=%u lower=%u clock=%.3f\n",
            profile, step, property("hwdec-current").UTF8String, format, size.width, size.height,
-           white, CMTimeGetSeconds(CMTimebaseGetTime(clockBase)));
+           white, upper, white - upper, CMTimeGetSeconds(CMTimebaseGetTime(clockBase)));
     return true;
 }
 
-static void expectFrame(const char *step, double target, bool subtitle)
+static void expectFrame(const char *step, double target, enum Captions captions)
 {
     waitFor(step, ^bool {
         if (![property("current-vo") isEqualToString:@"avsamplebuffer"] ||
             CMTimebaseGetRate(clockBase) != 0 ||
             fabs(CMTimeGetSeconds(CMTimebaseGetTime(clockBase)) - target) >= 0.13) return false;
         CVPixelBufferRef image = [layer.sampleBufferRenderer copyDisplayedPixelBuffer];
-        bool matches = inspect(image, step, target < 6, subtitle);
+        bool matches = inspect(image, step, target < 6, captions);
         if (image) CVPixelBufferRelease(image);
         return matches;
     });
@@ -163,7 +173,8 @@ int main(int argc, char **argv)
         const char *options[][2] = {
             {"config", "no"}, {"vo", "null"}, {"ao", "null"}, {"hwdec", argv[3]},
             {"pause", "yes"}, {"keep-open", "yes"}, {"aid", "1"}, {"sid", "1"},
-            {"sub-font-size", "96"}, {"osd-level", "0"},
+            {"sub-font-size", "96"}, {"osd-level", "0"}, {"secondary-sid", "no"},
+            {"secondary-sub-ass-override", "no"},
         };
         for (size_t i = 0; i < sizeof(options) / sizeof(*options); i++)
             mpvOK(mpv_set_option_string(player, options[i][0], options[i][1]), options[i][0]);
@@ -180,21 +191,43 @@ int main(int argc, char **argv)
         snprintf(pointer, sizeof(pointer), "%lld", (long long)(intptr_t)(__bridge void *)layer);
         set("vo-avsamplebuffer-layer", pointer);
         set("vo", "avsamplebuffer");
-        expectFrame("initial", 0, false);
+        expectFrame("initial", 0, ClearFrame);
         mpvOK(mpv_command(player, (const char *[]){ "seek", "2.5", "absolute+exact", NULL }), "seek");
-        expectFrame("captions", 2.5, true);
+        expectFrame("captions", 2.5, TextCaption);
         CVPixelBufferRef retained = [layer.sampleBufferRenderer copyDisplayedPixelBuffer];
         set("sub-visibility", "no");
-        expectFrame("hidden", 2.5, false);
+        expectFrame("hidden", 2.5, ClearFrame);
         set("sub-visibility", "yes");
-        expectFrame("restored", 2.5, true);
+        expectFrame("restored", 2.5, TextCaption);
+        // Exercise the system sample layer directly, without depending on
+        // the application exposing a secondary track selector. Test both
+        // orders so a stripped ASS drawing or a relocated PGS bitmap fails.
+        bool vectorSecond = !strcmp(profile, "ffv1-bgra") || !strcmp(profile, "h264");
+        set("sid", vectorSecond ? "3" : "2");
+        set("secondary-sid", vectorSecond ? "2" : "3");
+        mpvOK(mpv_command(player, (const char *[]){ "seek", "0.125", "absolute+exact", NULL }), "seek dual");
+        expectFrame("ass-pgs", 0.125, BothCaptions);
+        if (property("sid").intValue != (vectorSecond ? 3 : 2) ||
+            property("secondary-sid").intValue != (vectorSecond ? 2 : 3)) return 1;
+        CVPixelBufferRef pair = [layer.sampleBufferRenderer copyDisplayedPixelBuffer];
+        set("secondary-sub-visibility", "no");
+        expectFrame("primary-only", 0.125, vectorSecond ? LowerGraphic : UpperVector);
+        set("sub-visibility", "no");
+        expectFrame("both-hidden", 0.125, ClearFrame);
+        set("secondary-sub-visibility", "yes");
+        expectFrame("secondary-only", 0.125, vectorSecond ? UpperVector : LowerGraphic);
+        set("sub-visibility", "yes");
+        expectFrame("pair-restored", 0.125, BothCaptions);
+        set("secondary-sid", "no");
+        set("sid", "1");
         mpvOK(mpv_command(player, (const char *[]){ "seek", "8", "absolute+exact", NULL }), "seek");
-        expectFrame("seek", 8, false);
-        if (!inspect(retained, "retained", true, true)) {
+        expectFrame("seek", 8, ClearFrame);
+        if (!inspect(retained, "retained", true, TextCaption) || !inspect(pair, "retained-pair", true, BothCaptions)) {
             fprintf(stderr, "An outstanding captioned sample was overwritten\n");
             return 1;
         }
         CVPixelBufferRelease(retained);
+        CVPixelBufferRelease(pair);
         set("speed", "1.5");
         set("pause", "no");
         waitFor("playback", ^bool {

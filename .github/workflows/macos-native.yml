@@ -27,6 +27,8 @@ on:
       - 'tests/native/macos-plane-upload.c'
       - 'tests/native/macos-desktop.swift'
       - 'tests/native/macos-sample-output.*'
+      - 'tests/native/dual-subtitles.mjs'
+      - 'tests/subtitles/bitmap-fixture.mjs'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-macos.sh'
       - 'tools/patch-mpv-moltenvk.sh'

@@ -54,6 +54,9 @@ ffmpeg -v error -y -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'col
   "$out/assets/tv-colors.mkv" \
   -map '[spatial]' -map 2:a -map 4:s -threads 1 -c:v libx264 -preset ultrafast -profile:v baseline -bf 0 -g 30 \
   -c:a aac -c:s ass -disposition:s:0 default -max_interleave_delta 0 -map_metadata -1 -fflags +bitexact "$out/assets/spatial-captions.mkv"
+node tests/native/dual-subtitles.mjs "$out"
+ffmpeg -v error -y -i "$out/assets/spatial-captions.mkv" -i "$out/upper.ass" -t 7 -i "$out/lower.sup" \
+  -map 0:v -map 1:s -map 2:s -c copy "$out/assets/dual-captions.mkv"
 ffprobe -v error -show_entries packet=stream_index,pts_time -of csv=p=0 "$out/assets/spatial-captions.mkv" |
   awk -F, '$1 == 0 { video = $2 }
     $1 == 2 { cues++; if ($2 < video - 0.1 || $2 > video + 0.1) {
@@ -136,6 +139,9 @@ cp .test-input/quest/x86_64/LICENSE "$out/assets/OpenXR-LICENSE"
 "${cc[@]}" -fPIC -shared -O2 -I"$out" tests/native/android-buffer-input.c tests/native/android-app/eye-layers.c \
   -L"$out/lib/x86_64" -lmediamanager_quest -lvulkan -landroid -llog -Wl,--no-undefined,-z,max-page-size=16384 \
   -o "$out/lib/x86_64/libzipdepth_fixture.so"
+"${cc[@]}" -fPIC -shared -O2 -I"$prefix/include" tests/native/android-app/dual-subtitles.c \
+  -L"$out/lib/x86_64" -lmpv -lavcodec -Wl,--no-undefined,-z,max-page-size=16384 \
+  -o "$out/lib/x86_64/libdual_subtitles_fixture.so"
 javac --release 8 -classpath "$api" -d "$out/classes" \
   apps/tauri/android/java/dev/mediamanager/playback/*.java apps/tauri/quest/*.java \
   tests/native/quest-projection.java tests/native/android-app/*.java
@@ -202,6 +208,11 @@ for gpu in false true; do
   timeout 45 bash -c 'until adb logcat -d -s MMSpatialSubs:I | grep -F "Subtitle canvas cleared after release"; do sleep 1; done' || status=1
   adb logcat -d -s MMSpatialSubs:I AndroidRuntime:E
   adb exec-out run-as dev.mediamanager.surfacetest cat files/spatial-mpv.log > "$out/spatial-mpv-gpu-$gpu.log" || status=1
+  adb shell am force-stop dev.mediamanager.surfacetest
+  adb logcat -c
+  adb shell am start -W -n dev.mediamanager.surfacetest/dev.mediamanager.playback.DualSubtitleActivity --ez gpu "$gpu"
+  timeout 45 bash -c 'until adb logcat -d -s MMDualSubs:I | grep -F "Passed independent ASS and PGS visibility"; do sleep 1; done' || status=1
+  adb logcat -d -s MMDualSubs:I AndroidRuntime:E | tee "$out/../quest/dual-subtitles-gpu-$gpu.log"
   adb shell am force-stop dev.mediamanager.surfacetest
 done
 adb logcat -c

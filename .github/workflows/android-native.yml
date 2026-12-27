@@ -17,6 +17,8 @@ on:
       - 'tests/native/stereo-fixtures.py'
       - 'tests/native/hdr-fixtures.py'
       - 'tests/native/track-fixture.py'
+      - 'tests/native/dual-subtitles.mjs'
+      - 'tests/subtitles/bitmap-fixture.mjs'
       - '.github/actions/android-player/action.yml'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/codec-dependencies.json'

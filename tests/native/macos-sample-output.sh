@@ -12,6 +12,7 @@ otool -L "$out/check-samples"
 shasum -a 256 "$prefix/lib/libmpv.dylib" apps/tauri/ios/{vo_avsamplebuffer.m,ImageSample.h} \
   apps/tauri/playback/apple/SamplePixels.h tools/patches/mpv-apple-sample-output.patch > "$out/inputs.sha256"
 
+node tests/native/dual-subtitles.mjs "$out"
 cd "$out"
 printf '1\n00:00:02,000 --> 00:00:04,000\nSAMPLE\n\n' > captions.srt
 for profile in ffv1-8 ffv1-10 ffv1-bgra h264; do
@@ -32,7 +33,8 @@ for profile in ffv1-8 ffv1-10 ffv1-bgra h264; do
   "$prefix/bin/ffmpeg" -nostdin -loglevel error -y \
     -f lavfi -i "$first" -f lavfi -i "$second" \
     -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=12' -i captions.srt \
-    -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,setsar=4/3[v]' -map '[v]' -map 2:a -map 3:s \
+    -i upper.ass -t 7 -i lower.sup \
+    -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,setsar=4/3[v]' -map '[v]' -map 2:a -map 3:s -map 4:s -map 5:s \
     -c:v "$encoder" -g 8 -pix_fmt "$pixels" -colorspace "$matrix" -color_trc bt709 -color_primaries bt709 \
     -threads 1 -c:a pcm_s16le -c:s copy "$profile.mkv"
   shasum -a 256 "$profile.mkv" >> inputs.sha256
