@@ -3386,12 +3386,18 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     assert.equal(page.workers().filter(bitmapWorker).length, 2);
     if (route === 'direct' && await page.evaluate(() => !!window.documentPictureInPicture?.requestWindow)) {
       await closePanel(page);
-      await page.evaluate(() => { window.inlineSurface = document.querySelector('.surface'); });
+      assert.deepEqual(await page.evaluate(() => {
+        window.inlineSurface = document.querySelector('.surface');
+        const video = window.inlineSurface.querySelector('video');
+        window.inlineVideo = video;
+        return [video.videoWidth, video.videoHeight, video.disablePictureInPicture];
+      }), [320, 180, false]);
       await page.locator('.stage').hover();
       await page.locator('.stage button.picture-in-picture').click();
       await page.waitForFunction(() => {
         const child = window.documentPictureInPicture.window;
-        if (!child || child.document.querySelector('.surface') !== window.inlineSurface) return false;
+        if (!child || child.document.querySelector('.surface') !== window.inlineSurface ||
+            child.document.querySelector('.surface video') !== window.inlineVideo) return false;
         const images = [...child.document.querySelectorAll('.bitmap-subtitles canvas[data-subtitle-slot]')];
         if (images.length !== 2 || images.some(image => image.hidden)) return false;
         const [a, b] = images.map(image => image.getBoundingClientRect()).sort((a, b) => a.top - b.top);
@@ -3399,6 +3405,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       });
       await page.evaluate(() => window.documentPictureInPicture.window.close());
       await page.waitForFunction(() => window.inlineSurface === document.querySelector('.stage > .surface')
+        && window.inlineVideo === document.querySelector('.stage > .surface video')
         && document.querySelectorAll('.bitmap-subtitles canvas[data-subtitle-slot]').length === 2);
       assert.equal(page.workers().filter(bitmapWorker).length, 2);
       await openPanel(page, 'tracks');

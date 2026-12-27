@@ -339,7 +339,9 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
           // A platform-only codec or key system may still play in the system HLS element.
         }
       }
-      const systemVideo = !native.groupTransport && native.hasAudio && /^video\//i.test(native.contentType);
+      // A silent video still has its own presentation surface. Companion
+      // audio is handled by the separate hybrid player, never this branch.
+      const systemVideo = !native.groupTransport && /^video\//i.test(native.contentType);
       let closed = false;
       let releaseText: (() => void) | undefined;
       const events = new AbortController();
