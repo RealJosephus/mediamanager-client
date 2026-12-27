@@ -423,29 +423,31 @@ export function createLibraryHub(
     const credentialKey = input.reuseDiscoveryKey && !target.playable && prior?.accountKind === 'anonymous'
       ? prior.discoveryCredentialKey : undefined;
     let promoted = false, readingLock = false;
+    let committing: Promise<void> | undefined;
     // A login may return another user or even another server at the same URL. Keep all its writes isolated until verified.
     const storage = {
       async get(key: string) {
+        if (committing) await committing;
         if (promoted || readingLock || (credentialKey === key && !pending.has(key))) return existing.get(key);
         return pending.get(key) ?? null;
       },
-      async listKeys() { return promoted || readingLock ? existing.listKeys() : [...pending.keys()]; },
+      async listKeys() {
+        if (committing) await committing;
+        return promoted || readingLock ? existing.listKeys() : [...pending.keys()];
+      },
       async set(key: string, value: string) {
+        if (committing) await committing;
         if (promoted) return existing.set(key, value);
         if (!key || key.includes('::')) throw new Error('request');
         pending.set(key, value);
       },
       async delete(key: string) {
+        if (committing) await committing;
         if (promoted) return existing.delete(key);
         pending.delete(key);
       },
     };
-    reauthenticating.set(id, { target, revision, async savedLock(session) {
-      // Only after matching the account. Pending login writes must not mask a saved lock.
-      readingLock = true;
-      try { return await session.profileLockEnabled!(); }
-      finally { readingLock = false; }
-    }, async promote({ address, username, capabilities }) {
+    const commit = async ({ address, username, capabilities }: ConnectionSlot) => {
       if (mediaStore) {
         if (!await mediaStore.confirmConnection(target, { address, username, capabilities, credentials: Object.fromEntries(pending) }))
           throw new Error('unavailable');
@@ -456,6 +458,18 @@ export function createLibraryHub(
       }
       pending.clear();
       promoted = true;
+    };
+    reauthenticating.set(id, { target, revision, async savedLock(session) {
+      // Only after matching the account. Pending login writes must not mask a saved lock.
+      readingLock = true;
+      try { return await session.profileLockEnabled!(); }
+      finally { readingLock = false; }
+    }, async promote(next) {
+      // A provider can rotate a token after the credential snapshot is taken.
+      // Route those operations to the new revision or reject them with the failed commit.
+      committing = Promise.resolve().then(() => commit(next));
+      try { await committing; }
+      finally { committing = undefined; }
     } });
     return { ...context, storage };
   }

@@ -1486,6 +1486,63 @@ test('same-address renewal revokes old plugin heaps and refreshes the other wind
   await first.close();
 });
 
+test('plugin calls during a credential commit follow its winning login revision or fail together', async t => {
+  for (const conflict of [false, true]) {
+    const sql = await libraryDatabase(t);
+    const mediaStore = new ClientMediaStore(sql), other = new ClientMediaStore(sql);
+    const scopes: import('../../packages/plugin-sdk/src/index.ts').ScopedStorage[] = [];
+    const plugin: SourcePlugin = {
+      manifest: { id: 'renewal', name: 'Movies', slot: 'source', version: '1', sourceCapabilities: ['catalog', 'playback'] },
+      async connect(values, context) {
+        scopes.push(context.storage);
+        await context.storage.set('session', String(values.credential));
+        return { serverId: 'movies', userId: 'viewer', serverName: 'Home', playable: true, async signOut() {} };
+      },
+    };
+    const hub = createLibraryHub([plugin], '1', { mediaStore });
+    const input = { pluginId: plugin.manifest.id, deviceId: 'desk', values: { credential: 'original' } };
+    const original = await hub.connectSlot(input);
+    const saved = other.scopedPluginStorage(input.pluginId, original.slotId);
+    await saved.set('bookmark', 'page 7');
+    await saved.set('temporary', 'remove');
+    const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const confirm = mediaStore.confirmConnection.bind(mediaStore);
+    const delay = t.mock.method(mediaStore, 'confirmConnection', async (...args: Parameters<typeof confirm>) => {
+      if (typeof args[1] === 'object') { started.resolve(); await finish.promise; }
+      return confirm(...args);
+    });
+    const login = hub.connectSlot({ ...input, values: { credential: 'fresh' }, reauthenticateSlotId: original.slotId });
+    await Promise.race([started.promise, login.then(() => assert.fail('Renewal skipped the credential commit'))]);
+    delay.mock.restore();
+    const next = scopes[1]!;
+    const calls = Promise.allSettled([next.get('bookmark'), next.listKeys(), next.set('session', 'rotated'), next.delete('temporary')]);
+    assert.equal(await saved.get('session'), 'original');
+    assert.equal(await saved.get('temporary'), 'remove');
+    if (conflict) assert.equal(await other.confirmConnection(original, { ...original, credentials: { session: 'other' } }), true);
+    finish.resolve();
+    if (conflict) {
+      await assert.rejects(login, /unavailable/);
+      for (const result of await calls) {
+        assert.equal(result.status, 'rejected');
+        assert.match(String(result.reason), /unavailable/);
+      }
+      assert.equal(await saved.get('session'), 'other');
+      assert.equal(await saved.get('temporary'), 'remove');
+    } else {
+      assert.equal((await login).loginRevision, 1);
+      const [bookmark, keys, write, remove] = await calls;
+      assert.deepEqual(bookmark, { status: 'fulfilled', value: 'page 7' });
+      assert.equal(keys.status, 'fulfilled');
+      assert.ok(keys.value.includes('bookmark'));
+      assert.equal(write.status, 'fulfilled');
+      assert.equal(remove.status, 'fulfilled');
+      assert.equal(await saved.get('session'), 'rotated');
+      assert.equal(await saved.get('temporary'), null);
+    }
+    await hub.close();
+  }
+});
+
 test('renewal preserves scoped data and checks the account before admitting any new credential writes', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   let restored = false;
