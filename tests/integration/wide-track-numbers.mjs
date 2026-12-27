@@ -34,17 +34,23 @@ function makeMovie() {
   const line = 'Same subtitle, same offset';
   const subtitle = element(0xa0, element(0xa1, ebmlVintSize(4097), Uint8Array.of(0, 0, 0), Buffer.from(line)), integer(0x9b, 1000));
   const cluster = element(0x1f43b675, before, remaining, subtitle);
+  // The next uncued Cluster contains no audio to remove. Every short Void
+  // expands from three to six bytes in the sparse transport.
+  const tail = padding => element(0x1f43b675, integer(0xe7, 40),
+    ...Array.from({ length: 8 }, (_, index) => concat(element(0xec, Uint8Array.of(padding)),
+      element(0xa3, ebmlVintSize(1), Uint8Array.of(0, index * 30, 0x80), picture))));
   const cues = start => {
     const position = (n, relative) => element(0xb7, integer(0xf7, n), element(0xf1, Uint8Array.of(start >> 8, start)), integer(0xf0, relative));
     return element(0x1c53bb6b, element(0xbb, integer(0xb3, 0),
       position(1, before.length), position(4097, before.length + remaining.length)));
   };
   const index = cues(info.length + tracks.length + cues(0).length);
-  return { bytes: Buffer.from(concat(ebml, element(0x18538067, info, tracks, index, cluster))), audio, line, picture };
+  return { bytes: Buffer.from(concat(ebml, element(0x18538067, info, tracks, index, cluster, tail(73)))),
+    restoredTail: Buffer.from(tail(0)), audio, line, picture };
 }
 
 export async function verifyWideTracks(t, { load, listen, proxy }) {
-  const { bytes, audio, line, picture } = makeMovie();
+  const { bytes, restoredTail, audio, line, picture } = makeMovie();
   const origin = await listen(t, createServer((req, res) => {
     const range = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? '');
     if (!range) return res.writeHead(400).end();
@@ -94,7 +100,14 @@ export async function verifyWideTracks(t, { load, listen, proxy }) {
         assert.ok(n > 0);
         offset += n;
       }
-      assert.deepEqual(selected, ['1,' + id + ',4097']);
+      assert.deepEqual(selected, ['1,' + id + ',4097', '1,' + id + ',4097']);
+      assert.deepEqual(recovered.subarray(-restoredTail.length), restoredTail);
+      assert.notDeepEqual(recovered.subarray(-restoredTail.length), bytes.subarray(-restoredTail.length));
+      const frames = file => ffmpeg(['-i', 'pipe:0', '-map', '0:v:0', '-fps_mode', 'passthrough',
+        '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo'], file);
+      const expectedFrames = frames(bytes);
+      assert.equal(expectedFrames.length, 9 * 128 * 72 * 3);
+      assert.deepEqual(frames(recovered), expectedFrames);
       assert.equal(windows.stats().strippedTracks, 1);
       assert.ok(windows.stats().strippedBytes > 90000);
       assert.deepEqual(decode(recovered, i), audio[i]);

@@ -319,6 +319,16 @@ function invalidGroupChild(id: number) {
   return id === 0xa2 || id === 0xaf || segmentElements.has(id) || clusterChildren.has(id);
 }
 
+const maxSparseGaps = 16384;
+
+// Each six-byte sparse map entry replaces at least a two-byte source
+// element. Short Voids can make a valid encoded window larger than its
+// source, even when the Cluster header uses the same width.
+export function maxEncodedClusterBytes(payloadSize: number, sparse: boolean) {
+  const gaps = sparse ? Math.min(maxSparseGaps, Math.floor(payloadSize / 2)) : 0;
+  return 12 + payloadSize + gaps * 4;
+}
+
 /** Check the entire response before a decoder can observe a partial block or a different track. */
 export function validateClusterPayload(payload: Uint8Array, size: number, cues: ReadonlyMap<number, IndexedBlock> | undefined,
   keep: ReadonlySet<number>, videoTimes?: ReadonlyMap<number, ReadonlySet<number>>, clocks?: ReadonlyMap<number, TrackClock>) {
@@ -348,7 +358,7 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       // Only direct children are gap records. A nested Void belongs to the retained block.
       const length = readUint(payload, element);
       if (element.size !== 4 || element.start !== element.offset + 2 || !length || length < 2
-        || length > size - position || gaps.length >= 16384) throw Error('Invalid sparse Cluster gap');
+        || length > size - position || gaps.length >= maxSparseGaps) throw Error('Invalid sparse Cluster gap');
       gaps.push({ start: element.offset, end: element.end, length });
       position += length;
       continue;

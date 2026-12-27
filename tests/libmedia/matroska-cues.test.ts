@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import {
-  createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
+  createCuesThumbnailScheduler, lookupCueByteRange, matroskaCuePacket, maxEncodedClusterBytes, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
 } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { compactWindow, concat, ebmlElement, ebmlUint, ebmlVintSize, indexedMovie } from './ebml.ts';
 
@@ -174,6 +174,25 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
     } else assert.equal(stream.stats().strippedBytes, 0);
     await io.stop();
   }
+});
+
+test('sparse transport growth is bounded by the number and minimum size of omitted elements', () => {
+  const timestamp = Uint8Array.of(0xe7, 0x81, 0);
+  const frame = Uint8Array.of(0xa3, 0x85, 0x81, 0, 0, 0x80, 66);
+  const gap = Uint8Array.of(0xec, 0x84, 0, 0, 0, 2);
+  const pair = concat(gap, frame);
+  const count = 16384;
+  const sourceSize = timestamp.length + (2 + frame.length) * count;
+  const compactLimit = maxEncodedClusterBytes(sourceSize, false);
+  const encoded = new Uint8Array(timestamp.length + pair.length * count);
+  encoded.set(timestamp);
+  for (let offset = timestamp.length; offset < encoded.length; offset += pair.length) encoded.set(pair, offset);
+  assert.equal(compactLimit, 12 + sourceSize);
+  assert.equal(maxEncodedClusterBytes(sourceSize, true), encoded.length + 12);
+  assert.equal(maxEncodedClusterBytes(15, true), 12 + 15 + 7 * 4);
+  assert.equal(validateClusterPayload(encoded, sourceSize, new Map(), new Set([1])).length, count);
+  assert.throws(() => validateClusterPayload(concat(encoded, pair), sourceSize + 2 + frame.length, new Map(), new Set([1])),
+    /Invalid sparse Cluster gap/);
 });
 
 test('compact validation matches every indexed video time by track, including negative deltas and late timestamps', () => {
