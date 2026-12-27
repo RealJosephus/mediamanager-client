@@ -238,6 +238,7 @@ export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
   options: { nativeTransport?: boolean; qualityNetwork?: () => Promise<QualityNetwork | undefined>; mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
+    pauseDownloads?: (slotId: string) => Promise<void>;
     fetchSource?: (address: string, pluginId: string) => SourceFetch; createId?: () => string } = {},
 ) {
   const { mediaStore, createId = newLibraryId } = options;
@@ -611,11 +612,15 @@ export function createLibraryHub(
       .filter((slot): slot is ConnectionSlot => Boolean(slot));
   }
 
+  async function pauseTransfers(runtime: SlotRuntime) {
+    if (runtime.slot.capabilities.includes('offlineDownload')) await options.pauseDownloads?.(runtime.slot.slotId);
+  }
+
   function suspendProfile(runtime: SlotRuntime) {
     const id = runtime.slot.slotId;
     runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
     // Capture the active reports synchronously, then revoke access before any network wait.
-    const stopping = stopPlayback(id);
+    const stopping = Promise.allSettled([stopPlayback(id), pauseTransfers(runtime)]).then(() => {});
     removeRuntime(id, true);
     protectedSlots.add(id);
     locked.set(id, runtime);
@@ -1218,7 +1223,7 @@ export function createLibraryHub(
     revokePersonalAccess(id, keepReview);
     // Let late allocations return their tuner or session with the old credentials
     // before promoting a new login or tearing down the provider.
-    const drained = Promise.all([stopPlayback(id), drainNegotiations(id)]).then(() => {});
+    const drained = Promise.allSettled([stopPlayback(id), drainNegotiations(id), pauseTransfers(runtime)]).then(() => {});
     retiring.set(runtime, drained);
     return drained;
   }

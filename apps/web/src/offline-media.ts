@@ -229,6 +229,24 @@ export class OfflineDownloads {
     return new File(parts, title + (extension ? '.' + extension : ''), { type: record.contentType });
   }
 
+  async pauseAccount(slotId: string) {
+    // Include jobs that have not installed their first checkpoint yet.
+    this.abort(slotId);
+    await this.withSlot(slotId, async () => {
+      const active = await this.db.query(
+        `SELECT json_extract(manifest, '$.owner') AS owner FROM offline_download
+          WHERE slot_id = ? AND json_type(manifest, '$.owner') = 'text'`, [slotId]);
+      if (!active.length) return;
+      // Interrupt only the current attempts in other tabs. A delayed message
+      // must not cancel an authorized resume that acquired a new owner.
+      for (const { owner } of active) this.interrupt(slotId, String(owner));
+      await this.db.run(
+        `UPDATE offline_download SET manifest = json_set(manifest, '$.owner', NULL)
+          WHERE slot_id = ? AND json_type(manifest, '$.owner') = 'text'`, [slotId]);
+      this.channel.postMessage({ type: 'change', slotId });
+    });
+  }
+
   async pause(key: DownloadKey) {
     await this.withSlot(key.slotId, async () => {
       const record = await this.read(key);

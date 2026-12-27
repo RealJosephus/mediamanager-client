@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
+import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
 import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
 import { openDownloadBody, writeDownloadBody } from '../../apps/web/src/offline-transfer.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
@@ -334,6 +335,96 @@ test('a full response replaces every old byte after an unvalidated or changed pa
     await assert.rejects(downloads.remove(item, partialEntry.removalRevision), /download-changed/);
     await downloads.remove(item, entry!.removalRevision);
   }
+});
+
+test('revoking account access pauses its writers in all tabs without discarding completed editions', { timeout: 12000 }, async t => {
+  const { store, worker } = await fixture(t);
+  const writer = worker(), controls = worker();
+  for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('session', id);
+  let revoked = false;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Downloads', version: '1.0.0', slot: 'source',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw Error('unexpected login'); },
+    async restore({ storage }) {
+      const userId = await storage.get('session');
+      assert.ok(userId);
+      return { userId, serverId: 'same-server', serverName: 'Server', accountKind: 'user', playable: true,
+        async openDownload() { return full('loaded'); },
+        async reviewAccess() {
+          if (revoked && userId === 'alice') throw Error('unauthorized');
+          return { reload: false };
+        },
+        async signOut() { assert.fail('Revocation must not log another client out'); } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store, pauseDownloads: id => controls.pauseAccount(id) });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const finished = { ...item, versionId: 'finished' }, other = { ...item, slotId: 'bob' };
+  await writer.start(finished, async () => full('local'), finished);
+  let cancelled = false;
+  const active = writer.start(item, async () => new Response(new ReadableStream({
+    start(output) { output.enqueue(new TextEncoder().encode('ab')); },
+    cancel() { cancelled = true; },
+  }), { headers: { ETag: '"first"', 'Content-Length': '8' } }), item);
+  const started = Promise.withResolvers<AbortSignal>(), finish = Promise.withResolvers<void>();
+  const independent = writer.start(other, async ({ signal }) => {
+    started.resolve(signal);
+    await finish.promise;
+    return full('other');
+  }, other);
+  try {
+    const signal = await started.promise;
+    await waitForBytes(controls, 2);
+    assert.equal(await hub.refreshAccess('alice'), false);
+    assert.equal(cancelled, false);
+    revoked = true;
+    assert.equal(await hub.refreshAccess('alice'), true);
+    await active;
+    assert.equal(cancelled, true);
+    assert.equal(signal.aborted, false);
+    const entry = (await writer.list('alice')).find(row => row.item.versionId === item.versionId);
+    assert.equal(entry?.state, 'paused');
+    assert.equal(entry?.bytes, 2);
+    assert.equal(await (await controls.open(finished)).file.text(), 'local');
+    await assert.rejects(hub.openDownload('alice', item.itemId, item.versionId, { signal }), /unauthorized/);
+  } finally { finish.resolve(); }
+  await independent;
+  assert.equal(await (await controls.open(other)).file.text(), 'other');
+  revoked = false;
+  await hub.restorePersistedState();
+  await controls.start(item, async ({ resume }) => {
+    assert.deepEqual(resume, { offset: 2, validator: '"first"' });
+    return ranged('cdefgh', 2, 7, 8);
+  });
+  assert.equal(await (await writer.open(item)).file.text(), 'abcdefgh');
+});
+
+test('native transfer withdrawal waits only for the affected account to claim its tasks', { timeout: 5000 }, async t => {
+  const alice = Promise.withResolvers<void>(), bob = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const manager = await nativeDownloads(async <T>(command: NativeTransferCommand): Promise<T> => {
+    if (command.operation === 'available') return true as T;
+    if (command.operation === 'start') {
+      await (command.key.slotId === 'alice' ? alice : bob).promise;
+      calls.push('claim/' + command.key.slotId);
+    }
+    if (command.operation === 'pauseAccount') calls.push('pause/' + command.slotId);
+    return undefined as T;
+  });
+  assert.ok(manager);
+  t.after(() => manager.close());
+  const source = { url: 'https://media.test/download', headers: {} };
+  const a = manager.start(item, source), b = manager.start({ ...item, slotId: 'bob' }, source);
+  const paused = manager.pauseAccount('alice');
+  await Promise.resolve();
+  assert.deepEqual([...calls], []);
+  alice.resolve();
+  try {
+    await Promise.all([a, paused]);
+    assert.deepEqual([...calls], ['claim/alice', 'pause/alice']);
+  } finally { bob.resolve(); await b; }
 });
 
 test('cancelling an active transfer in another tab removes its checkpoint and a stale writer cannot recreate it', async t => {

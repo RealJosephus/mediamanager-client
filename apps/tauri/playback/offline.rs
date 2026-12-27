@@ -45,6 +45,9 @@ pub enum Request {
     Pause {
         key: DownloadKey,
     },
+    PauseAccount {
+        slot_id: String,
+    },
     Remove {
         key: DownloadKey,
         expected: String,
@@ -131,6 +134,10 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
                     .state::<Transfers>()
                     .launch(webview.clone(), task, source)?;
             }
+        }
+        Request::PauseAccount { slot_id } => {
+            webview.state::<Transfers>().disconnect(&slot_id);
+            Database::with_store(webview, move |store| store.pause_downloads(&slot_id)).await?;
         }
         Request::Open { key } => {
             return Database::with_store(webview, move |store| {

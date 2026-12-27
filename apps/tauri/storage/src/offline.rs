@@ -542,6 +542,19 @@ impl MediaStore {
         })
     }
 
+    pub fn pause_downloads(&self, slot: &str) -> Result<()> {
+        // An authorization change can race a response already handed to a
+        // blocking database task. Revoke checkpoint ownership in SQLite too.
+        self.0
+            .execute(
+                "UPDATE offline_download SET manifest=json_set(manifest,'$.owner',NULL)
+                 WHERE slot_id=?1 AND json_type(manifest,'$.owner')='text'",
+                [slot],
+            )
+            .map_err(database)?;
+        Ok(())
+    }
+
     pub fn interrupt_download(
         &self,
         key: &DownloadKey,
@@ -735,6 +748,37 @@ mod tests {
             .unwrap();
         assert!(db.fail_download(&fourth, "space").is_err());
         assert_eq!(db.list_downloads("a").unwrap(), json!([]));
+    }
+
+    #[test]
+    fn account_pause_keeps_resumable_bytes_and_rejects_late_native_writes() {
+        let (dir, db, key) = fixture();
+        let mut other = key.clone();
+        other.slot_id = "b".into();
+        let mut complete = key.clone();
+        complete.version_id = "other".into();
+        let saved = start(&db, &complete);
+        db.begin_response(&saved, false, Some(4), None).unwrap();
+        db.append_download(&saved, b"file").unwrap();
+        db.store_download(&saved).unwrap();
+        db.prepare_download(&saved).unwrap();
+        let task = start(&db, &key);
+        let second = start(&db, &other);
+        let tag = Some("\"tag\"".to_owned());
+        db.begin_response(&task, false, Some(8), tag.clone())
+            .unwrap();
+        db.append_download(&task, b"abcd").unwrap();
+        let again = MediaStore::open(&dir.path().join("library.sqlite3")).unwrap();
+        again.pause_downloads("a").unwrap();
+        assert!(db.append_download(&task, b"late").is_err());
+        assert!(db.fail_download(&task, "request").is_err());
+        let resumed = db.claim_download(key, None).unwrap().unwrap();
+        assert_eq!(resumed.bytes, 4);
+        assert_eq!(resumed.validator, tag);
+        assert!(again.open_download(&complete).is_ok());
+        db.begin_response(&second, false, None, None).unwrap();
+        db.append_download(&second, b"live").unwrap();
+        assert_eq!(again.list_downloads("b").unwrap()[0]["state"], "downloading");
     }
 
     #[test]
