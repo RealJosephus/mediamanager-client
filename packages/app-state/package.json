@@ -53,6 +53,7 @@
     "./rewind-subtitles": "./src/rewind-subtitles.ts",
     "./track-delay": "./src/track-delay.ts",
     "./subtitle-layout": "./src/subtitle-layout.ts",
+    "./subtitle-rows": "./src/subtitle-rows.ts",
     "./native-previews": "./src/native-previews.ts",
     "./timeline": "./src/timeline.ts"
   },

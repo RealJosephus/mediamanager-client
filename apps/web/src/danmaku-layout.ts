@@ -1,5 +1,6 @@
 import type { CommentLayout, commentMaskMode } from '@mediamanager/app-state/danmaku';
 import type { DanmakuComment } from '@mediamanager/plugin-sdk';
+import { assignCommentRows } from '@mediamanager/app-state/subtitle-rows';
 
 // Keep ordinary dialogue near the rail and give bursts most of the height.
 // The 95th percentile keeps one exceptional moment from flattening the rest.
@@ -107,15 +108,15 @@ export function visibleDanmaku(layout: ReturnType<typeof layoutDanmaku>, time: n
   return active;
 }
 
-export type CommentFrame = { time: number; motion: number; epoch: number };
-export type CommentClock = { time: number; rate: number; paused: boolean; maskMode?: ReturnType<typeof commentMaskMode> };
+export type CommentFrame = { time: number; motion: number; epoch: number; subtitleRows?: number };
+export type CommentClock = { time: number; rate: number; paused: boolean; maskMode?: ReturnType<typeof commentMaskMode>; subtitleRows?: number };
 
 // Decoder timestamps schedule arrivals. Interpolate in media seconds at display
 // cadence so a rate change also affects the comments already crossing the screen.
 export function commentClock() {
   let lastTime = NaN, lastTick = NaN, lastAdvance = -Infinity, lastOffset = NaN;
   let motion = 0, epoch = 0, running = false;
-  return ({ time, paused, rate }: CommentClock, offset: number, now: number): CommentFrame => {
+  return ({ time, paused, rate, subtitleRows }: CommentClock, offset: number, now: number): CommentFrame => {
     const dt = (now - lastTick) / 1000;
     const jump = time - lastTime;
     if (offset !== lastOffset || dt > .5 || dt < 0 || paused && !running && jump !== 0 || jump < -.05 || jump > dt * rate + .18) {
@@ -132,7 +133,7 @@ export function commentClock() {
     lastOffset = offset;
     lastTick = now;
     running = !paused;
-    return { time: time - offset, motion: motion - offset, epoch };
+    return { time: time - offset, motion: motion - offset, epoch, ...(subtitleRows && { subtitleRows }) };
   };
 }
 
@@ -143,9 +144,30 @@ export function commentTimeline(comments: readonly DanmakuComment[], width: numb
   const sorted = sortedCues(comments);
   let lanes = createLanes(width, height, measure, layout), epoch = -1;
   let index = 0, active: PlacedComment[] = [];
+  const assigned = new Map<number, number>();
+  const shifted = new WeakMap<PlacedComment, PlacedComment>();
+  // Keep the original scheduler intact. Relocate a whole scrolling lane so
+  // tails, speed changes, prediction and the native compositor stay in sync.
+  function protect(cues: PlacedComment[], blocked: number, predict = false) {
+    if (!blocked) { assigned.clear(); return cues; }
+    const positions = predict ? new Map(assigned) : assigned;
+    const origins = new Set(cues.map(cue => cue.y / lanes.lineHeight));
+    assignCommentRows(origins, positions, blocked, height, 0, lanes.lineHeight, lanes.lineHeight, lanes.rows.length);
+    const visible: PlacedComment[] = [];
+    for (const cue of cues) {
+      const y = positions.get(cue.y / lanes.lineHeight);
+      if (y === undefined) continue;
+      if (y === cue.y) { visible.push(cue); continue; }
+      let copy = shifted.get(cue);
+      if (copy?.y !== y) { copy = { ...cue, y }; shifted.set(cue, copy); }
+      visible.push(copy);
+    }
+    return visible;
+  }
   function advance({ time, motion, epoch: nextEpoch }: CommentFrame) {
     if (epoch !== nextEpoch) {
       epoch = nextEpoch;
+      assigned.clear();
       lanes = createLanes(width, height, measure, layout);
       active = [];
       const oldest = time - lanes.maxAge;
@@ -168,11 +190,12 @@ export function commentTimeline(comments: readonly DanmakuComment[], width: numb
     lineHeight: lanes.lineHeight, speed: lanes.speed,
     visible(frame: CommentFrame) {
       advance(frame);
-      return active.map(cue => position(cue, width, lanes.speed, frame.motion));
+      return protect(active, frame.subtitleRows ?? 0).map(cue => position(cue, width, lanes.speed, frame.motion));
     },
     // Predict on a copy so looking ahead never consumes a lane on the current frame.
     window(frame: CommentFrame, ahead: number) {
       advance(frame);
+      protect(active, frame.subtitleRows ?? 0);
       const rows = lanes.rows.map(lane => ({ ...lane })), cues = active.slice();
       for (let i = index; i < sorted.length; i++) {
         const comment = sorted[i]!;
@@ -180,7 +203,7 @@ export function commentTimeline(comments: readonly DanmakuComment[], width: numb
         const cue = lanes.place(comment, comment.timeSeconds, rows);
         if (cue) cues.push(cue);
       }
-      return cues;
+      return protect(cues, frame.subtitleRows ?? 0, true);
     },
   };
 }

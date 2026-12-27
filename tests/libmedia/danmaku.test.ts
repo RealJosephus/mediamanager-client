@@ -89,6 +89,28 @@ test('changing rate keeps active lanes and native media timestamps, pause and st
   assert.equal(layout.visible(tick(.1, 640, 1, true, .1))[0]!.x, 600);
 });
 
+test('a paused subtitle change moves a whole comment lane without changing timing or native prediction', () => {
+  const layout = commentTimeline([
+    { timeSeconds: 0, text: 'first' }, { timeSeconds: 1, text: 'tail' },
+    { timeSeconds: 1, text: 'bottom', mode: 'bottom' },
+  ], 600, 240, () => 40);
+  const sample = commentClock();
+  const tick = (subtitleRows: number) => sample({ time: 2, paused: true, rate: 1, subtitleRows }, 0, 1000);
+  const original = layout.visible(tick(0));
+  assert.deepEqual(original.map(row => row.cue.y), [0, 0, 216]);
+  const blocked = tick(7 | 7 << 27);
+  const moved = layout.visible(blocked);
+  assert.equal(moved.length, 3);
+  assert.deepEqual(moved.map(row => row.x), original.map(row => row.x));
+  assert.equal(moved[0]!.cue.y, moved[1]!.cue.y);
+  assert.ok(moved.every(row => row.cue.y >= 24 && row.cue.y + layout.lineHeight <= 216));
+  assert.ok(Math.abs(moved[2]!.cue.y - moved[0]!.cue.y) >= layout.lineHeight);
+  assert.deepEqual(layout.window(blocked, 6), moved.map(row => row.cue));
+  assert.equal(layout.visible(blocked)[0]!.cue, moved[0]!.cue);
+  assert.deepEqual(layout.visible(tick((1 << 30) - 1)), []);
+  assert.deepEqual(layout.visible(tick(0)), original);
+});
+
 test('playback rate stacks with personal scroll speed without a jump or a duplicate rate factor', () => {
   const sample = commentClock();
   const layout = commentTimeline([{ text: 'A', timeSeconds: 1 }, { text: 'B', timeSeconds: 2 }],

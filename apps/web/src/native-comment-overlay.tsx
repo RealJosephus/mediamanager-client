@@ -24,6 +24,7 @@ export function NativeCommentOverlay({ target, plan, comments, appearance, offse
     const brush = preview.getContext('2d');
     let previousAppearance: CommentLayout | undefined, previousMode: CommentClock['maskMode'];
     let previousCues: PlacedComment[] = [], lastMotion = NaN, lastScale = 0;
+    let previousRows: number | undefined;
     let bounds: { rect: DOMRect; screen: DOMRect } | undefined;
     const observer = new ResizeObserver(() => { bounds = undefined; });
     async function refresh() {
@@ -44,7 +45,8 @@ export function NativeCommentOverlay({ target, plan, comments, appearance, offse
         }
         // The native scene contains only glyphs that participate in masking.
         // Clear it once when controls appear, keeping the model and lanes alive.
-        if (mode !== previousMode || (mode !== 'off' && (changed || start !== lastWindow || frame.epoch !== lastEpoch))) {
+        if (mode !== previousMode || (mode !== 'off' && (changed || start !== lastWindow ||
+          frame.epoch !== lastEpoch || frame.subtitleRows !== previousRows))) {
           const scene: NativeCommentScene = { type: 'scene', width: Math.round(screen.width), height: Math.round(screen.height), font, opacity: appearance.opacity, cues: [] };
           const left = Math.round(rect.left - screen.left), top = Math.round(rect.top - screen.top);
           for (const cue of mode === 'off' ? [] : layout.window(frame, 6)) {
@@ -63,6 +65,7 @@ export function NativeCommentOverlay({ target, plan, comments, appearance, offse
           await target.update(scene);
           if (closed) return;
           previousMode = mode;
+          previousRows = frame.subtitleRows;
           lastWindow = start;
           lastEpoch = frame.epoch;
         }

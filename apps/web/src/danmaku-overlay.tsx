@@ -20,6 +20,7 @@ export function DanmakuOverlay({ comments, readClock, layout, offset, onError, m
     let frame = 0, closed = false, pendingFrames = 0, previousTime = NaN;
     const sample = commentClock();
     let previousMotion = NaN, previousMode: CommentClock['maskMode'];
+    let previousRows: number | undefined;
     let previousLayout: CommentLayout | undefined;
     let previousComments: readonly DanmakuComment[] | undefined;
     function canvas() {
@@ -51,10 +52,12 @@ export function DanmakuOverlay({ comments, readClock, layout, offset, onError, m
       // On Safari a worker acknowledgement can arrive just after the next refresh.
       // Allow one queued frame while drawing, then skip stale samples until it catches up.
       // Showing or hiding controls must repaint even on a stationary frame.
-      if (pendingFrames < 2 && (frame.time !== previousTime || frame.motion !== previousMotion || previousMode !== clock.maskMode)) {
+      if (pendingFrames < 2 && (frame.time !== previousTime || frame.motion !== previousMotion ||
+        previousMode !== clock.maskMode || previousRows !== frame.subtitleRows)) {
         if (worker) pendingFrames++;
         send({ type: 'time', ...frame, mediaTime: clock.time, maskMode: clock.maskMode });
         previousMode = clock.maskMode;
+        previousRows = frame.subtitleRows;
         previousTime = frame.time;
         previousMotion = frame.motion;
       }

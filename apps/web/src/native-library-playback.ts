@@ -36,6 +36,7 @@ export interface NativePlaybackStatus extends TransportState {
   buffering?: boolean;
   trackRevision?: number;
   subtitleCollision?: boolean;
+  subtitleRows?: number;
   headsetSubtitles?: { primary: number; secondary: number; primaryDelay: number; secondaryDelay: number; layout?: SubtitleLayout };
   levels?: PlaybackLevels;
   musicFrom?: number | null;

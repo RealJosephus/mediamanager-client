@@ -1,3 +1,4 @@
+import { subtitleRows } from './subtitle-rows';
 import { useClosePlayerPanel, usePlayerAction } from './player-panels';
 import { automaticCommentMatch, commentMaskMode, commentWrites, danmakuError as errorKey } from '@mediamanager/app-state/danmaku';
 import { usePlaybackPluginRevision } from './playback-plugin-events';
@@ -22,7 +23,7 @@ import type { LevelController } from '@mediamanager/app-state/playback-levels';
 import type { MaskFrameSource } from './video-mask-plan';
 import { CommentFeedback, DanmakuDelay, DanmakuFile, DanmakuFilters, initialDanmakuSettings, type DanmakuSettings } from './danmaku-filters';
 
-type ClockSample = { time: number; paused: boolean; ended: boolean; buffering?: boolean };
+type ClockSample = { time: number; paused: boolean; ended: boolean; buffering?: boolean; subtitleRows?: number };
 interface PlaybackComments {
   stage: RefObject<HTMLElement | null>;
   maskSource?: MaskFrameSource;
@@ -119,7 +120,9 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     // Native hosts publish samples every 200–250 ms. Never extrapolate past one polling interval.
     const elapsed = sample && advancing && !paused ? Math.min(performance.now() - received, 250) / 1000 : 0;
     const controlsVisible = !!stage.current && !stage.current.matches('.inactive, [data-controls-locked]');
-    return { time: state.time + elapsed * rate, paused, rate, maskMode: commentMaskMode(settings, controlsVisible) };
+    const rows = state.subtitleRows ?? (stage.current && subtitleRows.get(stage.current));
+    return { time: state.time + elapsed * rate, paused, rate, maskMode: commentMaskMode(settings, controlsVisible),
+      subtitleRows: rows || 0 };
   }
 
   async function activate(worker: ReturnType<typeof openPluginWorker>, next: RegisteredPluginStatus) {

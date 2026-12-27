@@ -2,6 +2,7 @@ import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 import { subtitleFrameClock, type SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
 import type { CaptionSlot, TimedCaption } from './file-player';
 import { layoutWasmBase64 } from '../../../packages/subtitle-layout/layout-wasm.ts';
+import { occupiedRows, subtitleRows } from './subtitle-rows';
 
 interface Solver {
   memory: WebAssembly.Memory;
@@ -198,6 +199,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
   let solver: Solver | undefined, layout: SubtitleLayout;
   const raf = subtitleFrameClock(container);
   let planes: Plane[] = [], scheduled = false, dirty = true, conflict = false;
+  let stage: Element | null = null;
   const safe = container.ownerDocument.createElement('div');
   safe.className = 'subtitle-safe-area';
   safe.setAttribute('aria-hidden', 'true');
@@ -230,6 +232,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     solver.begin(width, height, Math.max(0, left), Math.max(0, top), Math.min(width, right), Math.min(height, bottom),
       now, modes[layout.mode], 0);
     const cssX = (container.clientWidth || box.width) / box.width, cssY = (container.clientHeight || box.height) / box.height;
+    const masks: (Int32Array | undefined)[] = [];
     for (const [i, plane] of planes.entries()) {
       const other = inks[1 - i], lock = layout.lock === (i ? 'secondary' : 'primary') ? 2 : 0;
       let ink = inks[i];
@@ -270,16 +273,29 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
         dst[count++] = Math.ceil(dx + src[j + 2]! * sx - 0.0001);
         dst[count++] = Math.ceil(dy + src[j + 3]! * sy - 0.0001);
       }
+      if (ink.ended === undefined) masks[i] = dst.subarray(0, count);
       solver.track(i, count / 4, ink.cueId, ink.flags | lock | (ink.ended === undefined ? 0 : 16), margin, Math.ceil((ink.reserveHeight ?? 0) * sy));
     }
     conflict = solver.solve() !== 0;
     container.toggleAttribute('data-subtitle-collision', conflict);
+    const currentStage = container.closest('.stage');
+    if (stage && stage !== currentStage) subtitleRows.delete(stage);
+    stage = currentStage;
+    let rows = 0;
     for (const [i, plane] of planes.entries()) {
       if (!plane.ink) continue;
-      plane.x = solver.offset(i, 0) / ratio * cssX;
-      plane.y = solver.offset(i, 1) / ratio * cssY;
+      const x = solver.offset(i, 0), y = solver.offset(i, 1);
+      const mask = masks[i];
+      if (stage && mask) {
+        for (let j = 0; j < mask.length; j += 4) {
+          if (mask[j]! + x < width && mask[j + 2]! + x > 0) rows |= occupiedRows(mask[j + 1]! + y, mask[j + 3]! + y, height);
+        }
+      }
+      plane.x = x / ratio * cssX;
+      plane.y = y / ratio * cssY;
       plane.ink.element.style.translate = plane.x + 'px ' + plane.y + 'px';
     }
+    if (stage) subtitleRows.set(stage, rows);
   }
   function tick() {
     draw(false);
@@ -288,6 +304,8 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
   function reset() { solver?.reset(); opening = true; dirty = true; invalidate(); }
   function clear() {
     raf.cancel();
+    if (stage) subtitleRows.delete(stage);
+    stage = null;
     observer?.disconnect();
     for (const plane of planes) { restore(plane); plane.text?.destroy(); }
     planes = [];
