@@ -114,7 +114,9 @@ impl<S> NativePlayer<S> {
         }
         // Per-entry options take effect before mpv submits even the first
         // samples to its gapless output, and are reset when this entry ends.
-        let mut options = String::from("vid=no,aid=auto,sid=no,start=0,audio-delay=0,sub-delay=0");
+        let mut options = String::from(
+            "vid=no,aid=auto,sid=no,secondary-sid=no,start=0,audio-delay=0,sub-delay=0,secondary-sub-delay=0",
+        );
         let next_agent = super::media_user_agent(source_plugin_id);
         if let Some(agent) = next_agent {
             options.push_str(&format!(",user-agent={agent}"));

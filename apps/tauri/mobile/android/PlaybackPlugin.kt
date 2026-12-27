@@ -53,6 +53,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         var audio = -1
         var subtitle = -1
         var subtitleSource: String? = null
+        var secondarySubtitleSource: String? = null
+        var headsetSubtitles: SubtitleState? = null
         var audioDelay = 0.0
         var subtitleDelay = 0.0
         var levels: Bundle? = null
@@ -361,6 +363,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 val uri = Uri.parse(document)
                 surface.openDocument(uri, restored.getInt("audioTrack", -1), restored.getInt("flatSubtitleTrack", -1),
                     restored.getDouble("audioDelay"), restored.getDouble("subtitleDelay"), restored.getBundle("playbackLevels"))
+                surface.restoreDocumentSubtitles(restored.getBundle("subtitleState"))
                 surface.seek(restored.getDouble("time"))
                 surface.setPaused(restored.getBoolean("paused"))
                 documentRevision++
@@ -382,6 +385,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                             putBoolean("paused", paused)
                             putInt("audioTrack", surface.preferredAudioTrack())
                             putInt("flatSubtitleTrack", surface.preferredSubtitleTrack())
+                            putBundle("subtitleState", surface.subtitleState())
                             putBundle("playbackLevels", surface.playbackLevels())
                             putDouble("audioDelay", surface.preferredAudioDelayMs())
                             putDouble("subtitleDelay", surface.preferredSubtitleDelayMs())
@@ -486,6 +490,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val uri = data.data ?: return
         surface.openDocument(uri, data.getIntExtra("audioTrack", -1), data.getIntExtra("flatSubtitleTrack", -1),
             data.getDoubleExtra("audioDelay", 0.0), data.getDoubleExtra("subtitleDelay", 0.0), data.getBundleExtra("playbackLevels"))
+        surface.restoreDocumentSubtitles(data.getBundleExtra("subtitleState"))
         documentRevision++
         resetProbe()
         readLayout(uri.toString())
@@ -692,6 +697,13 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (movie != null) {
                 put("libraryMovieActive", true)
                 put("headsetViewFailed", movie.viewFailed)
+                movie.headsetSubtitles?.let { pair ->
+                    put("headsetSubtitles", JSONObject().apply {
+                        put("primary", pair.primary); put("secondary", pair.secondary)
+                        put("primaryDelay", pair.primaryDelay); put("secondaryDelay", pair.secondaryDelay)
+                        put("layout", pair.layout)
+                    })
+                }
             }
             if (movie?.failed == true) put("networkPlaybackError", movie.failure)
             else if (movie?.expired() == true) put("networkPlaybackError", "expired")
@@ -722,7 +734,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 stereoMode?.let { mode -> put("stereoMode", mode) }
                 projectionMode?.let { mode -> put("projectionMode", mode) }
                 displayAspect?.let { ratio -> put("displayAspect", ratio) }
-                put("hasSubtitles", subtitleTrack > 0)
+                put("hasSubtitles", subtitleTrack > 0 || (it.subtitleState()?.getInt("secondary") ?: 0) > 0)
                 put("spatialDepthAvailable", mediaStatsProbed && depthSource && depthDevice.isDone && depthDevice.get())
             }
             headsetNotice?.let { message -> put("notice", message) }
@@ -866,7 +878,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val convergenceDegrees = args.optDouble("convergenceDegrees", 0.0)
         val subtitleDistance = if (args.isNull("subtitleDistanceMetres")) 0.0 else args.getDouble("subtitleDistanceMetres")
         val selectedSubtitle = if (subtitleDistance == 0.0) 0 else info.optInt("subtitleTrack", 0)
-        require(subtitleDistance == 0.0 || (subtitleDistance in 0.5..6.0 && selectedSubtitle > 0)) {
+        val pair = surface.subtitleState()
+        val selectedSecondary = if (subtitleDistance == 0.0) 0 else pair?.getInt("secondary") ?: 0
+        require(subtitleDistance == 0.0 || (subtitleDistance in 0.5..6.0 && (selectedSubtitle > 0 || selectedSecondary > 0))) {
             "Choose a subtitle track and a distance between 0.5 and 6 metres"
         }
         require(widthMetres in 0.6..6.0 && distanceMetres in 0.5..6.0 && arcDegrees in 20.0..160.0
@@ -899,6 +913,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             .putExtra("cubePadding", padding.toInt())
             .putExtra("convergenceDegrees", convergenceDegrees.toFloat())
             .putExtra("subtitleTrack", selectedSubtitle).putExtra("subtitleDistanceMetres", subtitleDistance.toFloat())
+            .putExtra("secondarySubtitleTrack", selectedSecondary).putExtra("subtitleState", pair)
             .putExtra("surroundings", args.optBoolean("surroundings", false))
         if (uri != null) request.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (depth != null) {
@@ -972,13 +987,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val until = args.getLong("expiresAtMs")
         val url = args.getString("url")
         val subtitle = if (args.isNull("subtitleSource")) null else args.getString("subtitleSource")
+        val secondary = if (args.isNull("secondarySubtitleSource")) null else args.getString("secondarySubtitleSource")
         val result = JSObject().apply { put("renewed", false) }
         if (movie == null || lease == null || movie.failed || movie.expired() || !ownsMovie(args) ||
             movie.expiresAt != previous || (movie.subtitleSource == null) != (subtitle == null) ||
-            !lease.renew(previous, until, url, subtitle)) return@withVideo result
+            (movie.secondarySubtitleSource == null) != (secondary == null) ||
+            !lease.renew(previous, until, url, subtitle, secondary)) return@withVideo result
         // The flat return path must never reopen the address that was just replaced.
         movie.url = url
         movie.subtitleSource = subtitle
+        movie.secondarySubtitleSource = secondary
         movie.expiresAt = until
         expiry?.let(main::removeCallbacks)
         scheduleExpiry(movie, surface)
@@ -987,6 +1005,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     private fun launchNetworkView(surface: PlaybackSurface, movie: LibraryMovie, request: Intent) {
         movie.viewFailed = false
+        movie.headsetSubtitles = null
         val source = Bundle().apply {
             putString("url", movie.url)
             putString("sourcePluginId", movie.sourcePluginId)
@@ -994,6 +1013,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             putString("mediaReferrer", movie.referrer)
             if (request.getIntExtra("subtitleTrack", 0) > 0) {
                 movie.subtitleSource?.let { putString("subtitleSource", it) }
+            }
+            if (request.getIntExtra("secondarySubtitleTrack", 0) > 0) {
+                movie.secondarySubtitleSource?.let { putString("secondarySubtitleSource", it) }
             }
             putDouble("audioDelay", movie.audioDelay)
             putDouble("subtitleDelay", movie.subtitleDelay)
@@ -1044,6 +1066,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 resetProbe()
                 try {
                     movie.subtitleSource = null // The library reattaches the selected external track to the new revision.
+                    movie.secondarySubtitleSource = null
+                    movie.headsetSubtitles = lease.subtitles()
                     requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
                         movie.referrer, movie.sourcePluginId, movie.recovery, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay, movie.levels)
                     readLayout(movie.layoutKey)
@@ -1136,11 +1160,27 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val args = invoke.getArgs()
         JSObject().apply { put("value", surface.loadLibraryAudio(args.getLong("revision"), args.getString("url"))) }
     }
+    private fun syncSubtitles(surface: PlaybackSurface) {
+        val state = surface.subtitleState() ?: return
+        subtitleTrack = state.getInt("primary")
+        network?.let { movie ->
+            movie.subtitleSource = surface.subtitleSource(subtitleTrack)
+            movie.secondarySubtitleSource = surface.subtitleSource(state.getInt("secondary"))
+            movie.subtitleDelay = state.getDouble("primaryDelay")
+            movie.headsetSubtitles = null
+        }
+    }
+
+    @Command fun subtitleControl(invoke: Invoke) = withVideo(invoke) { surface ->
+        val args = invoke.getArgs()
+        val id = surface.subtitleControl(args.getLong("revision"), args.getString("request"))
+        syncSubtitles(surface)
+        JSObject().apply { put("id", id) }
+    }
     @Command fun loadRemoteSubtitle(invoke: Invoke) = withVideo(invoke) { surface ->
         val args = invoke.getArgs()
         val id = surface.loadRemoteSubtitle(args.getLong("revision"), args.getString("source"), args.getString("title"), args.getString("language"))
-        network?.subtitleSource = args.getString("source")
-        subtitleTrack = id
+        syncSubtitles(surface)
         JSObject().apply { put("id", id) }
     }
     @Command fun selectRendition(invoke: Invoke) = withVideo(invoke) { surface ->
@@ -1155,10 +1195,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val id = args.getInt("id")
         require(revision > 0 && id >= 0) { "Invalid playback track selection" }
         surface.selectTrack(revision, subtitle, id)
-        if (subtitle) {
-            subtitleTrack = id
-            network?.subtitleSource = null
-        }
+        if (subtitle) syncSubtitles(surface)
         null
     }
     @Command fun updateForegroundMask(invoke: Invoke) = withVideo(invoke) { surface ->

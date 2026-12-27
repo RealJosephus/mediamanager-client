@@ -1,10 +1,12 @@
 import { maximumPlaybackRate, playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
 import { nativePreviews } from '@mediamanager/app-state/native-previews';
+import { defaultSubtitleLayout, type SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
+import { controlSubtitles } from './native-subtitles';
 import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
@@ -33,6 +35,8 @@ export interface NativePlaybackStatus extends TransportState {
   networkPlaybackError?: string; headsetViewFailed?: boolean;
   buffering?: boolean;
   trackRevision?: number;
+  subtitleCollision?: boolean;
+  headsetSubtitles?: { primary: number; secondary: number; primaryDelay: number; secondaryDelay: number; layout?: SubtitleLayout };
   levels?: PlaybackLevels;
   musicFrom?: number | null;
   videoMaskProviders?: string[];
@@ -151,12 +155,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey, expiresAtMs: movie.expiresAtMs,
       allowsDepth: allowsDepthFromSource(headsetTitle, movie.headsetMovie.spatialVideo?.packing),
     } : undefined;
-    const delays = { audio: 0, subtitle: 0 };
+    const delays = { audio: 0, subtitle: 0, secondary: 0 };
     let clockChanged: (() => void) | undefined;
     let expiresAtMs = movie.expiresAtMs;
     let external = movie.externalSubtitles ?? [];
     const externalByNativeId = new Map<number, number>();
-    let externalSelection: number | undefined;
 
     async function readStatus() {
       const previous = status;
@@ -181,7 +184,10 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         maskSource = movie.protectedContent ? undefined : nativeMaskSource(status.trackRevision, status.videoMaskProviders);
       }
       if (status.trackRevision && status.trackRevision !== tracks.revision) {
+        const oldTracks = tracks;
+        const oldExternal = new Map(externalByNativeId);
         tracks = await invoke<PlaybackTracks>('playback_tracks');
+        if (!tracks.revision || tracks.revision !== status.trackRevision) { tracks = oldTracks; return; }
         rendition = tracks.manifest && nativeRenditions(tracks.manifest, tracks.revision, signal, async (revision, id) => {
           await command(async () => {
             await invoke('select_rendition', { revision, id });
@@ -194,11 +200,42 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
           if (selected('audio') !== id) await setTrack('audio', id);
         }
         externalByNativeId.clear();
-        const subtitle = external.find(item => item.index === externalSelection);
-        if (subtitle) await addSubtitle(subtitle).catch(() => onTrackError?.('subtitle'));
-        for (const kind of ['audio', 'subtitle'] as const) {
-          if (delays[kind]) await invoke('playback_track_delay', { revision: tracks.revision, kind, milliseconds: delays[kind] });
+        if (oldTracks.revision && (oldTracks.tracks.some(item => item.kind === 'subtitle') || external.length)) {
+          // A replacement surface owns fresh mpv ids. Resolve embedded streams by
+          // source index, and fetch both external streams from the renewed grant.
+          const revision = tracks.revision;
+          const returned = status.headsetSubtitles;
+          if (returned) {
+            delays.subtitle = returned.primaryDelay;
+            delays.secondary = returned.secondaryDelay;
+          }
+          if (selected('subtitle') > 0) await invoke('select_playback_track', { revision, kind: 'subtitle', id: 0 });
+          if (selected('secondary') > 0) await controlSubtitles(revision, { action: 'select', id: 0 });
+          for (const slot of [0, 1] as const) {
+            const requested = slot ? returned?.secondary : returned?.primary;
+            // Headset ids -2 and -3 refer to the granted sidecars by their
+            // original slots. They are never external stream ordinals.
+            const old = oldTracks.tracks.find(track => track.kind === 'subtitle' && (requested === undefined
+              ? slot ? track.selectedSecondary : track.selected
+              : requested === -2 ? track.selected : requested === -3 ? track.selectedSecondary : track.id === requested));
+            if (!old) continue;
+            const index = oldExternal.get(old.id);
+            const ordinal = external.findIndex(track => track.index === index);
+            const embedded = tracks.tracks.find(track => track.kind === 'subtitle' && !externalByNativeId.has(track.id) &&
+              (old.sourceIndex === undefined ? track.id === old.id : track.sourceIndex === old.sourceIndex));
+            const id = index === undefined ? embedded?.id : ordinal < 0 ? undefined : -2 - ordinal;
+            if (id === undefined) onTrackError?.('subtitle');
+            else await selectCaption(slot, id).catch(() => onTrackError?.('subtitle'));
+          }
+          if (delays.subtitle !== (tracks.subtitleDelayMs ?? 0))
+            await invoke('playback_track_delay', { revision, kind: 'subtitle', milliseconds: delays.subtitle });
+          if (delays.secondary !== (tracks.secondarySubtitleDelayMs ?? 0))
+            await controlSubtitles(revision, { action: 'delay', milliseconds: delays.secondary });
+          const layout = returned?.layout ?? oldTracks.subtitleLayout;
+          if (layout) await controlSubtitles(revision, { action: 'layout', layout });
+          await readTracks(revision);
         }
+        if (delays.audio) await invoke('playback_track_delay', { revision: tracks.revision, kind: 'audio', milliseconds: delays.audio });
       }
       if (rendition && !status.paused && !status.ended && status.trackRevision && performance.now() - lastSample >= 1000) {
         lastSample = performance.now();
@@ -232,19 +269,53 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       } while (performance.now() < deadline);
       throw new Error('media-open');
     }
-    function selected(kind: TrackKind) {
-      return tracks.tracks.find(track => track.kind === kind && track.selected)?.id ?? -1;
+    function selected(kind: TrackKind | 'secondary') {
+      return tracks.tracks.find(track => kind === 'secondary' ? track.selectedSecondary : track.kind === kind && track.selected)?.id ?? -1;
+    }
+    async function readTracks(revision: number) {
+      const current = await invoke<PlaybackTracks>('playback_tracks');
+      if (current.revision !== revision) throw new Error('The selected media has changed');
+      tracks = current;
     }
     async function setTrack(kind: TrackKind, id: number) {
-      await invoke('select_playback_track', { revision: tracks.revision, kind, id });
-      tracks = await invoke<PlaybackTracks>('playback_tracks');
+      const revision = tracks.revision;
+      await invoke('select_playback_track', { revision, kind, id });
+      await readTracks(revision);
     }
-    async function addSubtitle(subtitle: (typeof external)[number]) {
-      const id = await invoke<number>('load_remote_subtitle', { subtitle: {
-        revision: tracks.revision, source: subtitleSource(subtitle), title: subtitle.title ?? '', language: subtitle.language ?? '',
-      } });
-      externalByNativeId.set(id, subtitle.index);
-      tracks = await invoke<PlaybackTracks>('playback_tracks');
+    function selectedCaption(slot: 0 | 1) {
+      const id = selected(slot ? 'secondary' : 'subtitle');
+      const index = externalByNativeId.get(id);
+      const ordinal = index === undefined ? -1 : external.findIndex(track => track.index === index);
+      return ordinal < 0 ? id : -2 - ordinal;
+    }
+    async function selectCaption(slot: 0 | 1, id: number) {
+      const revision = tracks.revision;
+      if (id < -1) {
+        const track = external[-2 - id];
+        if (!track) throw new Error('Invalid subtitle track');
+        const request = { source: subtitleSource(track), title: track.title ?? '', language: track.language ?? '' };
+        const nativeId = slot ? await controlSubtitles(revision, { action: 'load', ...request })
+          : await invoke<number>('load_remote_subtitle', { subtitle: { revision, ...request } });
+        if (!nativeId) throw new Error('Subtitle track unavailable');
+        externalByNativeId.set(nativeId, track.index);
+      } else if (slot) await controlSubtitles(revision, { action: 'select', id: id === -1 ? 0 : id });
+      else await invoke('select_playback_track', { revision, kind: 'subtitle', id: id === -1 ? 0 : id });
+      await readTracks(revision);
+      if (selectedCaption(slot) !== id) throw new Error('Subtitle selection changed');
+    }
+    function readDelays() {
+      delays.subtitle = tracks.subtitleDelayMs ?? 0;
+      delays.secondary = tracks.secondarySubtitleDelayMs ?? 0;
+    }
+    function captionSlot(slot: 0 | 1) {
+      return {
+        selected: () => selectedCaption(slot),
+        select: (id: number) => command(async () => { await selectCaption(slot, id); readDelays(); }),
+        delay: (milliseconds: number) => slot ? command(async () => {
+          await controlSubtitles(tracks.revision, { action: 'delay', milliseconds });
+          delays.secondary = milliseconds;
+        }) : delayTrack('subtitle', milliseconds),
+      };
     }
     function command(operation: () => Promise<void>) {
       return session.command(async () => {
@@ -334,11 +405,13 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
               next.protectedContent || next.sourcePluginId !== movie.sourcePluginId || next.mediaReferrer !== movie.mediaReferrer ||
               next.audioIndices.length !== movie.audioIndices.length ||
               next.audioIndices.some((index, i) => index !== movie.audioIndices[i])) return false;
-          const caption = next.externalSubtitles.find(track => track.index === externalSelection);
-          if (externalSelection !== undefined && !caption) return false;
+          const captions = (['subtitle', 'secondary'] as const).map(slot => externalByNativeId.get(selected(slot)));
+          const [caption, secondary] = captions.map(index => next.externalSubtitles.find(track => track.index === index));
+          if ((captions[0] !== undefined && !caption) || (captions[1] !== undefined && !secondary)) return false;
           const result = await invoke<{ renewed: boolean }>('renew_headset_stream', {
             sessionId: grant.sessionId, previous, expiresAtMs: next.expiresAtMs, url: next.url,
             subtitleSource: caption && subtitleSource(caption),
+            secondarySubtitleSource: secondary && subtitleSource(secondary),
           });
           if (!result.renewed || closed || signal.aborted) return false;
           expiresAtMs = next.expiresAtMs;
@@ -416,22 +489,22 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
           tracks: [...embedded.map((track, ordinal) => ({ id: track.id, index: track.sourceIndex, label: mediaTrackLabel(track, ordinal + 1) })),
             ...external.map((track, ordinal) => ({ id: -2 - ordinal, index: track.index, external: true,
               label: mediaTrackLabel(track, embedded.length + ordinal + 1) }))],
-          selected() {
-            const id = selected('subtitle');
-            const index = externalByNativeId.get(id);
-            const ordinal = index === undefined ? -1 : external.findIndex(track => track.index === index);
-            return ordinal < 0 ? id : -2 - ordinal;
-          },
-          select: (id: number) => command(async () => {
-            if (id >= -1) { await setTrack('subtitle', id === -1 ? 0 : id); externalSelection = undefined; }
-            else {
-              const track = external[-2 - id];
-              if (!track) throw new Error('Invalid subtitle track');
-              await addSubtitle(track);
-              externalSelection = track.index;
-            }
+          ...captionSlot(0),
+          secondary: captionSlot(1),
+          delayMs: (slot: 0 | 1) => slot ? delays.secondary : delays.subtitle,
+          layout: () => tracks.subtitleLayout ?? defaultSubtitleLayout,
+          collision: () => status.subtitleCollision ?? !!tracks.subtitleCollision,
+          setLayout: (layout: SubtitleLayout) => command(async () => {
+            const revision = tracks.revision;
+            await controlSubtitles(revision, { action: 'layout', layout });
+            await readTracks(revision);
           }),
-          delay: (milliseconds: number) => delayTrack('subtitle', milliseconds),
+          swap: () => command(async () => {
+            const revision = tracks.revision;
+            await controlSubtitles(revision, { action: 'swap' });
+            await readTracks(revision);
+            readDelays();
+          }),
         };
       },
       play: () => command(() => invoke('set_paused', { paused: false })),

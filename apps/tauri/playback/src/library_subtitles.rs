@@ -14,6 +14,17 @@ impl<S> NativePlayer<S> {
         title: &str,
         language: &str,
     ) -> Result<u32, String> {
+        self.load_subtitle_for(revision, source, title, language, false)
+    }
+
+    pub fn load_subtitle_for(
+        &self,
+        revision: u64,
+        source: &str,
+        title: &str,
+        language: &str,
+        secondary: bool,
+    ) -> Result<u32, String> {
         self.drain_events();
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
@@ -23,32 +34,33 @@ impl<S> NativePlayer<S> {
             .and_then(|path| Url::parse(&path).ok());
         let item = SubtitleSource::parse(source, movie.as_ref())?;
         let url = item.url.as_str();
-        if let Some(pair) = item.vob_sub {
-            if movie.is_none()
-                || self.property(c"foreground-mask-protected").as_deref() == Some("yes")
-            {
-                return Err("VobSub requires the negotiated video".into());
-            }
-            let ids = || {
-                let count = self
-                    .property(c"track-list/count")
-                    .and_then(|value| value.parse::<u32>().ok())
-                    .unwrap_or_default();
-                let mut ids = Vec::new();
-                for n in 0..count {
-                    let field =
-                        |key| self.property(&CString::new(format!("track-list/{n}/{key}")).ok()?);
-                    if field("type").as_deref() == Some("sub")
-                        && field("external-filename").as_deref() == Some(url)
-                        && let Some(id) = field("id").and_then(|id| id.parse::<u32>().ok())
-                    {
-                        ids.push(id);
-                    }
+        if item.vob_sub.is_some()
+            && (movie.is_none()
+                || self.property(c"foreground-mask-protected").as_deref() == Some("yes"))
+        {
+            return Err("VobSub requires the negotiated video".into());
+        }
+        let ids = || {
+            let count = self
+                .property(c"track-list/count")
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or_default();
+            let mut ids = Vec::new();
+            for n in 0..count {
+                let field =
+                    |key| self.property(&CString::new(format!("track-list/{n}/{key}")).ok()?);
+                if field("type").as_deref() == Some("sub")
+                    && field("external-filename").as_deref() == Some(url)
+                    && let Some(id) = field("id").and_then(|id| id.parse::<u32>().ok())
+                {
+                    ids.push(id);
                 }
-                ids
-            };
-            let mut tracks = ids();
-            if tracks.is_empty() {
+            }
+            ids
+        };
+        let mut tracks = ids();
+        if tracks.is_empty() {
+            if let Some(pair) = &item.vob_sub {
                 // mpv guesses the SUB by replacing the IDX suffix, preserving
                 // the wrong signature. The length prefix quotes the entire URL,
                 // including commas and option-like query strings.
@@ -58,18 +70,26 @@ impl<S> NativePlayer<S> {
                 let added = self.command(&["sub-add", url, "auto"]);
                 self.command(&["set", key, ""])?;
                 added?;
-                tracks = ids();
+            } else {
+                // 'cached' takes over sid before the caller can choose a
+                // slot. Register the source without disturbing either one.
+                self.command(&["sub-add", url, "auto", title, language])?;
             }
-            let id = tracks
-                .get(usize::from(pair.track))
-                .copied()
-                .ok_or("VobSub track unavailable")?;
-            self.select_track(revision, TrackKind::Subtitle, id)?;
-            return Ok(id);
+            tracks = ids();
         }
-        self.change_subtitle(&["sub-add", url, "cached", title, language])?;
-        self.property(c"current-tracks/sub/id")
-            .and_then(|id| id.parse().ok())
-            .ok_or_else(|| "The requested subtitle could not be selected".into())
+        let id = tracks
+            .get(item.vob_sub.map_or(0, |pair| usize::from(pair.track)))
+            .copied()
+            .ok_or("Subtitle track unavailable")?;
+        self.select_track(
+            revision,
+            if secondary {
+                TrackKind::Secondary
+            } else {
+                TrackKind::Subtitle
+            },
+            id,
+        )?;
+        Ok(id)
     }
 }

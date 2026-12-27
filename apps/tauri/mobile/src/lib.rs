@@ -154,6 +154,7 @@ async fn renew_headset_stream(
     expires_at_ms: u64,
     url: String,
     subtitle_source: Option<String>,
+    secondary_subtitle_source: Option<String>,
 ) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
@@ -162,14 +163,17 @@ async fn renew_headset_stream(
         return Err("Invalid headset renewal".into());
     }
     let url = network::media_url(&url)?;
-    if let Some(source) = &subtitle_source {
+    for source in [&subtitle_source, &secondary_subtitle_source]
+        .into_iter()
+        .flatten()
+    {
         network::SubtitleSource::parse(source, Some(&url))?;
     }
     call(
         webview,
         "renewHeadsetStream",
         json!({ "sessionId": session_id, "previous": previous, "expiresAtMs": expires_at_ms,
-            "url": url.as_str(), "subtitleSource": subtitle_source }),
+            "url": url.as_str(), "subtitleSource": subtitle_source, "secondarySubtitleSource": secondary_subtitle_source }),
     )
     .await
 }
@@ -400,6 +404,21 @@ async fn load_library_audio(
 }
 
 #[tauri::command]
+async fn subtitle_control(webview: Webview, revision: u64, request: String) -> Result<u32, String> {
+    if webview.label() != "player" {
+        return Err("Subtitles require the player window".into());
+    }
+    let reply = call(
+        webview,
+        "subtitleControl",
+        json!({ "revision": revision, "request": request }),
+    )
+    .await?;
+    serde_json::from_value(reply.get("id").cloned().unwrap_or_default())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 async fn load_remote_subtitle(webview: Webview, subtitle: RemoteSubtitle) -> Result<u32, String> {
     if webview.label() != "player" {
         return Err("Subtitles require the player window".into());
@@ -607,6 +626,7 @@ pub fn run() {
             playback_level,
             playback_track_delay,
             load_remote_subtitle,
+            subtitle_control,
             select_library_video,
             queue_music,
             load_library_audio,

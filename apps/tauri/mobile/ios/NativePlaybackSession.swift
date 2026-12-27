@@ -267,6 +267,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return String(cString: ids)
     }
 
+    func subtitleControl(revision: UInt64, request: String) throws -> Int {
+        guard let player else { throw NativePlaybackError("Open a movie first") }
+        let id = mm_ios_player_subtitle_control(player, revision, request)
+        guard id >= 0 else { throw NativePlaybackError("Subtitle control unavailable") }
+        return Int(id)
+    }
+
     func loadRemoteSubtitle(revision: UInt64, source: String, title: String, language: String) throws -> UInt32 {
         guard let player else { throw NativePlaybackError("Open a movie first") }
         let id = mm_ios_player_add_remote_subtitle(player, revision, source, title, language)

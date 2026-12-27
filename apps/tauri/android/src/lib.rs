@@ -561,6 +561,24 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_setCertifi
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_controlSubtitles(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    request: JString,
+) -> jint {
+    let result = env
+        .get_string(&request)
+        .map_err(|error| error.to_string())
+        .and_then(|request| {
+            let request: String = request.into();
+            with_player(id, |p| p.subtitle_control(revision as u64, &request))
+        });
+    checked(&mut env, result.map(|track| track as jint))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_addRemoteSubtitle(
     mut env: JNIEnv,
     _: JClass,
@@ -701,6 +719,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         let state = p.status();
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
+            "subtitleCollision": state.subtitle_collision,
             "levels": state.levels,
             "displayAspect": state.display_aspect,
             "musicFrom": state.music_from,

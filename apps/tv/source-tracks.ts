@@ -5,8 +5,10 @@ import { mapSourceTracks } from '../../packages/host-core/src/decoder-tracks.ts'
 
 function selection(list: PlaybackTracks, kind: TrackKind, byIndex: ReadonlyMap<number, number>) {
   const current = list.tracks.find(track => track.kind === kind && track.selected);
+  const second = kind === 'subtitle' && list.tracks.find(track => track.kind === kind && track.selectedSecondary);
   const selected = current ? [...byIndex].find(([, id]) => id === current.id)?.[0] : kind === 'subtitle' ? -1 : undefined;
-  return { selected, id: (index: number) => index === -1 && kind === 'subtitle' ? 0 : byIndex.get(index) };
+  const secondary = second ? [...byIndex].find(([, id]) => id === second.id)?.[0] : kind === 'subtitle' ? -1 : undefined;
+  return { selected, secondary, id: (index: number) => index === -1 && kind === 'subtitle' ? 0 : byIndex.get(index) };
 }
 
 /** Rebind a local file by its embedded stream index. An mpv ID can point to

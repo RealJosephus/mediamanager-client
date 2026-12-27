@@ -15,6 +15,7 @@ struct mm_movie_layout {
     float width_metres, distance_metres, arc_degrees, convergence_degrees;
     float projection_yaw, projection_pitch, projection_roll;
     float lens_degrees;
+    bool subtitle_bar;
 };
 
 struct mm_movie_layers {

@@ -3,9 +3,8 @@ import { canSeekMedia, PlayerOsd, TransportButtons, type TransportButton, type T
 import { osdScrims, skipSeconds, skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { applySoundCommand, maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import type { TrackDelays } from '@mediamanager/app-state/track-delay';
 import type { LibraryMovie } from '@mediamanager/app-state/library';
-import type { StreamClock, StreamPlayback } from './stream-playback';
+import type { StreamClock, StreamPlayback, TrackDelays } from './stream-playback';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { useSegmentSkip, skipSegmentLabel } from '@mediamanager/app-state/timeline';
@@ -28,7 +27,7 @@ import { Animated, AppState, findNodeHandle, Image, Platform, Pressable, type Pr
 import { Action, NavigationAction, TVControlsActive, focusBounds, useFocusTarget } from "./Action";
 import { TVTimeline } from "./TVTimeline";
 import { nativeCompanionAudio, nativeLibraryAudio, type LibraryAudioBinding } from '../tauri/playback/library-audio';
-import { PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
+import { controlSubtitles, PlaybackMenus, type SleepMenu, type LibraryAudioControls, type TrackControls } from "./PlaybackMenus";
 import { ForegroundMask } from './ForegroundMask';
 import type { TVMaskTarget } from './MaskedCommentWindow';
 import type { MaskPlan } from '@mediamanager/host-core/video-mask';
@@ -68,6 +67,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState extends TransportState, StreamClock {
+  subtitleCollision?: boolean;
   receiverTracks?: ReceiverTracks;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
@@ -295,13 +295,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const trackRevision = useRef(0);
   const interruptions = useRef(0);
   const manualTracks = useRef<Partial<Record<TrackKind, number>>>({});
+  const delays = useRef<TrackDelays>({ audio: 0, subtitle: 0, ...network?.delays }).current;
   const rememberTrack = useCallback((list: PlaybackTracks, kind: TrackKind) => {
     if (list.revision !== trackRevision.current) return;
     const choice = network ? sourceTracks(list, network.stream, externalIds.current)[kind] : deviceTrack(list, kind);
     if (pictureTracks.current?.revision === list.revision) pictureTracks.current[kind] = choice.selected;
     if (choice.selected === undefined) delete manualTracks.current[kind];
     else manualTracks.current[kind] = choice.selected;
-  }, [network]);
+    if (kind === 'subtitle') {
+      delays.secondaryIndex = choice.secondary;
+      delays.subtitle = list.subtitleDelayMs ?? 0;
+      delays.secondary = list.secondarySubtitleDelayMs ?? 0;
+      delays.layout = list.subtitleLayout;
+    }
+  }, [network, delays]);
   const split = useMemo(() => {
     if (!network?.stream.separateVideo) return;
     const life = new AbortController();
@@ -316,7 +323,6 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const renditions = split?.controls ?? adaptiveRenditions;
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
   const receiverTracks = useRef<ReceiverTracks | undefined>(undefined);
-  const delays = useRef<TrackDelays>({ audio: network?.delays?.audio ?? 0, subtitle: network?.delays?.subtitle ?? 0 }).current;
   const levelState = useRef<{ revision: number; controller: LevelController; scope?: NetworkPlayback['audioLevels'] } | undefined>(undefined);
   const audioLevels = network?.audioLevels;
   const levels = levelState.current?.revision === state?.trackRevision && levelState.current?.scope === audioLevels &&
@@ -369,16 +375,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const groupPlayer = useMemo(() => group && observeGroupPlayer(group), [group]);
   useEffect(() => () => groupPlayer?.close(), [groupPlayer]);
 
-  const loadExternal = useCallback(async (revision: number, subtitle: SourceExternalSubtitle) => {
+  const loadExternal = useCallback(async (revision: number, subtitle: SourceExternalSubtitle, secondary = false) => {
     const handle = surface.current;
     if (!handle) throw new Error(t('player:stateUnavailable'));
     const attached = externalIds.current;
     const known = attached.get(subtitle.index);
     if (known !== undefined) {
-      await handle.selectPlaybackTrack(revision, true, known);
+      if (secondary) await controlSubtitles(handle, revision, { action: 'select', id: known });
+      else await handle.selectPlaybackTrack(revision, true, known);
       return known;
     }
-    const id = await handle.loadRemoteSubtitle(revision, subtitleSource(subtitle), subtitle.title ?? '', subtitle.language ?? '');
+    const source = subtitleSource(subtitle), title = subtitle.title ?? '', language = subtitle.language ?? '';
+    const id = secondary ? await controlSubtitles(handle, revision, { action: 'load', source, title, language })
+      : await handle.loadRemoteSubtitle(revision, source, title, language);
+    if (id <= 0) throw new Error(t('library:trackError'));
     attached.set(subtitle.index, id);
     return id;
   }, [t]);
@@ -396,7 +406,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       const sidecar = (index: number) => network.stream.externalSubtitles.find(entry => entry.index === index);
       return {
         selected: subtitle.selected,
-        selectable: index => subtitle.id(index) !== undefined || !!sidecar(index),
+        selectable: index => index !== subtitle.secondary && (subtitle.id(index) !== undefined || !!sidecar(index)),
         async select(index) {
           if (handle !== surface.current) return;
           const external = sidecar(index);
@@ -426,7 +436,28 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const initial = network && !network.audioOnly ? initialVideoTracks(network.stream,
       { audio: network.restoreAudio, subtitle: network.restoreSubtitle }) : undefined;
     const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle
-      || initial?.audio !== undefined || initial?.subtitle !== undefined;
+      || initial?.audio !== undefined || initial?.subtitle !== undefined || delays.secondaryIndex !== undefined;
+    async function restoreSecondary(handle: PlaybackHandle, revision: number, current: () => boolean) {
+      const index = delays.secondaryIndex;
+      if (index === undefined || !current()) return;
+      try {
+        const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+        if (!current() || list.revision !== revision) return;
+        const mapped = network ? sourceTracks(list, network.stream, externalIds.current).subtitle : deviceTrack(list, 'subtitle');
+        if (mapped.secondary !== index) {
+          if (index !== -1 && index === mapped.selected) throw Error('A subtitle track may only occupy one slot');
+          const external = network?.stream.externalSubtitles.find(track => track.index === index);
+          const id = mapped.id(index);
+          if (external) await loadExternal(revision, external, true);
+          else if (id !== undefined) await controlSubtitles(handle, revision, { action: 'select', id });
+          else throw Error('Missing subtitle stream');
+        }
+        if (current()) await controlSubtitles(handle, revision, { action: 'delay', milliseconds: delays.secondary ?? 0 });
+        if (current() && delays.layout) await controlSubtitles(handle, revision, { action: 'layout', layout: delays.layout });
+      } catch {
+        if (current()) setCommandError(t('library:trackError'));
+      }
+    }
     const sourceOptions = { referrer: network?.stream.mediaReferrer ?? '', sourcePluginId: network?.stream.sourcePluginId ?? '',
       localRecovery: network?.localRecovery ?? '' };
     let reading = false, refreshPending = false;
@@ -522,6 +553,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             if (!current()) return;
             if (delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
             if (current() && delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
+            await restoreSecondary(handle, value.trackRevision, current);
             if (!current()) return;
             trackRevision.current = value.trackRevision;
           }
@@ -582,6 +614,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                     if (!current()) return;
                   }
                 }
+                if (!network.audioOnly) await restoreSecondary(handle, value.trackRevision, current);
                 if (current() && delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
                 if (current() && delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
                 if (current() && first && !turn && restoring && !network.paused && !group) {
@@ -851,6 +884,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           const kind = request.type === 'subtitle-track' ? 'subtitle' : 'audio';
           manualTracks.current[kind] = request.index;
           if (pictureTracks.current?.revision === revision) pictureTracks.current[kind] = request.index;
+          if (kind === 'subtitle') rememberTrack(JSON.parse(await handle.playbackTracks()), kind);
         }
       }
       else if (request.type !== 'stop' && request.type !== 'next' && request.type !== 'previous' &&
@@ -1013,7 +1047,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         levels={levels}
         temporary={temporary !== undefined} manualSubtitle={rewind?.cancel} onSelection={rememberTrack}
         expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
-        quality={quality} delays={delays}
+        quality={quality} delays={delays} collision={state?.subtitleCollision}
         timeline={timeline} onChapters={setLocalChapters}
         bookChapters={network?.chapters} hideChapters={network?.hideChapters}
         libraryAudio={audioControls} external={network?.stream.externalSubtitles}

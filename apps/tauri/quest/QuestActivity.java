@@ -125,7 +125,11 @@ public class QuestActivity extends Activity {
                                 request.getIntExtra("depthStandard", 0), request.getIntExtra("depthRange", 0));
                         }
                         tracks = new QuestTracks(request.getIntExtra("audioTrack", -1), request.getIntExtra("subtitleTrack", 0),
-                            stream != null && stream.containsKey("subtitleSource") ? this::attachSidecar : null);
+                            request.getIntExtra("secondarySubtitleTrack", 0), request.getBundleExtra("subtitleState"), userDelayMs("subtitleDelay"),
+                            stream != null && stream.containsKey("subtitleSource") ?
+                                (p, r, secondary) -> attachSidecar(p, r, "subtitleSource", secondary) : null,
+                            stream != null && stream.containsKey("secondarySubtitleSource") ?
+                                (p, r, secondary) -> attachSidecar(p, r, "secondarySubtitleSource", secondary) : null);
                         String result = closing ? null : runMovie(output[0], output[1], request.getFloatExtra("pixelAspect", 1f),
                             projection, packing,
                             request.getBooleanExtra("swapEyes", false), request.getFloatExtra("widthMetres", 2.4f),
@@ -147,19 +151,21 @@ public class QuestActivity extends Activity {
         }
         if (remote != null && stream != null) {
             int outcome = failure == null ? QuestStreamLease.RETURNED : failureOutcome;
-            try { remote.finish(position, duration, paused, ended, outcome); }
+            try { remote.finishMovie(position, duration, paused, ended, outcome, tracks == null ? null : tracks.save()); }
             catch (RemoteException ignored) { /* The owning process has already ended. */ }
         }
     }
 
     private Intent playbackResult() {
         Intent request = getIntent();
+        Bundle current = tracks == null ? null : tracks.save();
         return new Intent().setData(request.getData()).putExtra("position", position).putExtra("paused", paused || ended)
             .putExtra("audioTrack", request.getIntExtra("audioTrack", -1))
             .putExtra("playbackLevels", request.getBundleExtra("playbackLevels"))
             .putExtra("audioDelay", request.getDoubleExtra("audioDelay", 0))
-            .putExtra("subtitleDelay", request.getDoubleExtra("subtitleDelay", 0))
-            .putExtra("flatSubtitleTrack", request.getIntExtra("flatSubtitleTrack", -1));
+            .putExtra("subtitleState", current == null ? request.getBundleExtra("subtitleState") : current)
+            .putExtra("subtitleDelay", current == null ? request.getDoubleExtra("subtitleDelay", 0) : current.getDouble("primaryDelay"))
+            .putExtra("flatSubtitleTrack", current == null ? request.getIntExtra("flatSubtitleTrack", -1) : current.getInt("primary"));
     }
 
     private double userDelayMs(String key) {
@@ -186,7 +192,7 @@ public class QuestActivity extends Activity {
             if (web != null) webSeek = target;
             else pendingSeek = true;
         }
-        return result;
+        return result | (tracks != null && tracks.bar() ? 128 : 0);
     }
 
     final boolean startVideo(Surface surface, Surface subtitles, int subtitleWidth, int subtitleHeight) {
@@ -254,7 +260,7 @@ public class QuestActivity extends Activity {
         if (levels == null) levels = Bundle.EMPTY;
         PlaybackSurface.loadSource(player, source, position, paused, tracks.audio(),
             subtitle, depthModel != 0 ? request.getIntExtra("depthPeriodUs", 0) : 0,
-            userDelayMs("audioDelay"), userDelayMs("subtitleDelay"), false,
+            userDelayMs("audioDelay"), tracks.state().primaryDelay, false,
             stream == null ? "" : stream.getString("mediaReferrer", ""),
             stream == null ? "" : stream.getString("sourcePluginId", ""),
             stream == null ? "" : stream.getString("localRecovery", ""),
@@ -388,11 +394,14 @@ public class QuestActivity extends Activity {
                     if (Double.isFinite(length) && length > 0) duration = length;
                     paused = state.optBoolean("paused", paused);
                     seekable = duration > 0 && Double.isFinite(duration) && state.optBoolean("seekable");
-                    if (stream != null && !restoredTracks && !buffering) {
+                    if (!restoredTracks && !buffering) {
                         tracks.restore(player, state.getLong("trackRevision"));
                         restoredTracks = true;
                     }
-                    if (controls != null && !buffering) controls.tracks(player, state.getLong("trackRevision"));
+                    if (controls != null && !buffering) {
+                        controls.tracks(player, state.getLong("trackRevision"));
+                        controls.collision(state.optBoolean("subtitleCollision"));
+                    }
                 }
                 ended = state.optBoolean("ended");
                 if (ended && depthRenderer != 0 && depthEndTime == 0) {
@@ -419,8 +428,8 @@ public class QuestActivity extends Activity {
         return closing || ended || failure != null;
     }
 
-    private int attachSidecar(long decoder, long revision) {
-        int id = PlaybackSurface.addRemoteSubtitle(decoder, revision, stream.getString("subtitleSource"), "", "");
+    private int attachSidecar(long decoder, long revision, String key, boolean secondary) {
+        int id = SubtitleState.attach(decoder, revision, stream.getString(key), secondary);
         // External tracks attach after the first frame. Re-render that frame with
         // the selected cue even if the viewer stays paused in headset view.
         if (paused && seekable) PlaybackSurface.seekTo(decoder, position);

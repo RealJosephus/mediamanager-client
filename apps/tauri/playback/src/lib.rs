@@ -14,10 +14,12 @@ mod music_queue;
 mod playback_filters;
 mod renditions;
 mod shaders;
+mod subtitle_pair;
 mod timeline;
 pub use levels::PlaybackLevels;
 pub use playback_filters::FilterKind;
 pub use renditions::Manifest;
+pub use subtitle_pair::SubtitleLayout;
 
 #[derive(Clone, Copy)]
 struct PausedPicture {
@@ -30,6 +32,7 @@ struct PausedPicture {
 pub struct NativePlayer<S> {
     core: NonNull<mpv::mpv_handle>,
     track_revision: Cell<u64>,
+    presentation_delay: Cell<f64>,
     previews: RefCell<timeline::Previews>,
     paused_audio_seek: Cell<Option<f64>>,
     paused_picture: Cell<Option<PausedPicture>>,
@@ -63,6 +66,7 @@ pub struct PlaybackStatus {
     pub display_aspect: Option<f64>,
     pub levels: PlaybackLevels,
     pub track_revision: u64,
+    pub subtitle_collision: bool,
     pub music_from: Option<u64>,
     pub video_mask_providers: Vec<String>,
     pub video_shader_available: bool,
@@ -84,6 +88,7 @@ pub struct PlaybackStatus {
 pub enum TrackKind {
     Audio,
     Subtitle,
+    Secondary,
 }
 
 /// Options that have to take effect on the first frame of a new playlist entry.
@@ -175,6 +180,8 @@ pub struct PlaybackTrack {
     pub title: Option<String>,
     pub language: Option<String>,
     pub selected: bool,
+    #[serde(rename = "selectedSecondary")]
+    pub selected_secondary: bool,
     pub forced: bool,
     #[serde(rename = "sourceIndex", skip_serializing_if = "Option::is_none")]
     pub source_index: Option<u32>,
@@ -188,6 +195,15 @@ pub struct PlaybackTracks {
     pub audio_delay_ms: Option<i32>,
     #[serde(rename = "subtitleDelayMs", skip_serializing_if = "Option::is_none")]
     pub subtitle_delay_ms: Option<i32>,
+    #[serde(
+        rename = "secondarySubtitleDelayMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub secondary_subtitle_delay_ms: Option<i32>,
+    #[serde(rename = "subtitleLayout")]
+    pub subtitle_layout: SubtitleLayout,
+    #[serde(rename = "subtitleCollision")]
+    pub subtitle_collision: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest: Option<Manifest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -350,6 +366,7 @@ impl<S> NativePlayer<S> {
         let player = Self {
             core,
             track_revision: Cell::new(0),
+            presentation_delay: Cell::new(0.0),
             previews: RefCell::default(),
             paused_audio_seek: Cell::new(None),
             paused_picture: Cell::new(None),
@@ -389,6 +406,7 @@ impl<S> NativePlayer<S> {
             (c"config", "no"),
             (c"keep-open", "yes"),
             (c"sub-color", "#E5E5EA"),
+            (c"secondary-sub-ass-override", "no"),
             (c"load-scripts", "no"),
             (c"osc", "no"),
             (c"input-default-bindings", "no"),
@@ -453,8 +471,9 @@ impl<S> NativePlayer<S> {
             source,
             "replace",
             "-1",
-            "aid=auto,sid=auto,audio-delay=0,sub-delay=0,speed=1,volume=100,mute=no",
+            "aid=auto,sid=auto,secondary-sid=no,audio-delay=0,sub-delay=0,secondary-sub-delay=0,speed=1,volume=100,mute=no",
         ])?;
+        self.presentation_delay.set(0.0);
         self.set_track_revision(0);
         // mpv keeps pause across stop and playlist replacement. Open the new
         // title before resuming so the previous title cannot play again.
@@ -524,7 +543,7 @@ impl<S> NativePlayer<S> {
         let audio_delay = track_delay_seconds(entry.audio_delay_ms)? + delay;
         let subtitle_delay = track_delay_seconds(entry.subtitle_delay_ms)? + delay;
         let mut options = format!(
-            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},{}",
+            "start={seconds:.6},audio-delay={audio_delay},sub-delay={subtitle_delay},secondary-sub-delay={delay},secondary-sid=no,{}",
             entry.levels.options()?
         );
         if let Some(video) = entry
@@ -602,6 +621,7 @@ impl<S> NativePlayer<S> {
         self.set_paused(paused)?;
         self.drain_events();
         self.command(&["loadfile", source, "replace", "-1", &options])?;
+        self.presentation_delay.set(delay);
         self.set_track_revision(0);
         Ok(())
     }
@@ -880,6 +900,9 @@ impl<S> NativePlayer<S> {
             let subtitle = self
                 .property(c"current-tracks/sub/id")
                 .and_then(|v| v.parse::<u32>().ok());
+            let secondary = self
+                .property(c"current-tracks/sub2/id")
+                .and_then(|v| v.parse::<u32>().ok());
             for index in 0..count {
                 let field = |key: &str| {
                     self.property(&CString::new(format!("track-list/{index}/{key}")).ok()?)
@@ -896,6 +919,7 @@ impl<S> NativePlayer<S> {
                         title: field("title"),
                         language: field("lang"),
                         selected: selected_id == Some(id),
+                        selected_secondary: kind == TrackKind::Subtitle && secondary == Some(id),
                         forced: field("forced").as_deref() == Some("yes"),
                         source_index: (field("external").as_deref() != Some("yes"))
                             .then(|| field("ff-index").and_then(|value| value.parse().ok()))
@@ -923,8 +947,8 @@ impl<S> NativePlayer<S> {
         let mut tracks = self.track_entries();
         let manifest = self.manifest(&mut tracks);
         let delay_ms = |name| {
-            let seconds = self.property(name)?.parse::<f64>().ok()?;
-            (seconds.is_finite() && seconds.abs() <= 100.0)
+            let seconds = self.property(name)?.parse::<f64>().ok()? - self.presentation_delay.get();
+            (seconds.is_finite() && seconds.abs() <= 100.000_001)
                 .then(|| (seconds * 1000.0).round() as i32)
         };
         PlaybackTracks {
@@ -932,6 +956,9 @@ impl<S> NativePlayer<S> {
             tracks,
             audio_delay_ms: delay_ms(c"audio-delay"),
             subtitle_delay_ms: delay_ms(c"sub-delay"),
+            secondary_subtitle_delay_ms: delay_ms(c"secondary-sub-delay"),
+            subtitle_layout: self.subtitle_layout(),
+            subtitle_collision: self.property(c"sub-layout-collision").as_deref() == Some("yes"),
             manifest,
             chapters,
         }
@@ -942,28 +969,17 @@ impl<S> NativePlayer<S> {
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
-        let off = kind == TrackKind::Subtitle && id == 0;
-        let tracks = self.track_entries();
-        let selected = if off {
-            !tracks.iter().any(|t| t.kind == kind && t.selected)
-        } else {
-            tracks
-                .iter()
-                .find(|track| track.kind == kind && track.id == id)
-                .ok_or("The requested track is unavailable")?
-                .selected
-        };
-        let property = match kind {
-            TrackKind::Audio => "aid",
-            TrackKind::Subtitle => "sid",
-        };
-        let value = if off { "no".to_owned() } else { id.to_string() };
-        let args = ["set", property, &value];
-        if kind == TrackKind::Subtitle && !selected {
-            self.change_subtitle(&args)
-        } else {
-            self.command(&args)
+        if kind != TrackKind::Audio {
+            return self.select_subtitle(revision, kind == TrackKind::Secondary, id);
         }
+        if !self
+            .track_entries()
+            .iter()
+            .any(|track| track.kind == kind && track.id == id)
+        {
+            return Err("The requested track is unavailable".into());
+        }
+        self.command(&["set", "aid", &id.to_string()])
     }
 
     fn picture_time(&self, name: &CStr) -> Option<f64> {
@@ -993,7 +1009,8 @@ impl<S> NativePlayer<S> {
         }
     }
 
-    fn change_subtitle(&self, args: &[&str]) -> Result<(), String> {
+    fn change_subtitle(&self, apply: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let revision = self.track_revision.get();
         let anchor = self.paused_anchor();
         let verify_after_restart = if anchor.is_some()
             && self.property(c"current-tracks/video/id").is_some()
@@ -1003,7 +1020,10 @@ impl<S> NativePlayer<S> {
         } else {
             None
         };
-        self.command(args)?;
+        let result = apply();
+        if self.track_revision.get() != revision {
+            return Err("The selected media has changed".into());
+        }
         if let Some(target) = anchor {
             // Keep the selection even if the source stops accepting seeks.
             let restored = self.command(&["seek", &target.to_string(), "absolute+exact"]);
@@ -1013,7 +1033,7 @@ impl<S> NativePlayer<S> {
                     verify_after_restart,
                 }));
         }
-        Ok(())
+        result
     }
 
     fn verify_paused_picture(&self) {
@@ -1053,10 +1073,13 @@ impl<S> NativePlayer<S> {
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
-        let seconds = track_delay_seconds(milliseconds)?;
+        // Depth conversion queues one frame. Preserve its presentation offset
+        // when adjusting either subtitle or the audio clock while playing.
+        let seconds = track_delay_seconds(milliseconds)? + self.presentation_delay.get();
         let property = match kind {
             TrackKind::Audio => "audio-delay",
             TrackKind::Subtitle => "sub-delay",
+            TrackKind::Secondary => "secondary-sub-delay",
         };
         self.command(&["set", property, &seconds.to_string()])
     }
@@ -1292,6 +1315,7 @@ impl<S> NativePlayer<S> {
             playback_filters: self.refresh_playback_filters(),
             video_shader_available,
             track_revision: self.track_revision.get(),
+            subtitle_collision: self.property(c"sub-layout-collision").as_deref() == Some("yes"),
             music_from: self.music_from.get(),
             video_mask_providers: self.foreground_mask_providers(),
             buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")

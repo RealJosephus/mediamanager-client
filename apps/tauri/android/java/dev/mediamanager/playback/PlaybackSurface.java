@@ -99,6 +99,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         muted = levels != null && levels.getBoolean("muted");
     }
     private int audioTrack = -1, subtitleTrack = -1;
+    private SubtitleState subtitles;
+    private long subtitleRevision;
+    private final java.util.Map<Integer, String> attachedSubtitles = new java.util.HashMap<>();
     private boolean paused, closed, surfaceReady, directVideo;
     private boolean pictureReady, subtitlesReady;
 
@@ -171,6 +174,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         queuedMusic = null;
         resumedMusicFrom = 0;
         if (descriptor != null || directVideo || colorCheck != null || audioTrack != -1 || subtitleTrack != -1) releasePlayer();
+        clearSubtitles();
         audioTrack = audio;
         subtitleTrack = subtitle;
         audioDelayMs = audioMs;
@@ -221,6 +225,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         setVisibility(VISIBLE);
         cancelOpening();
         releasePlayer();
+        clearSubtitles();
         resumedMusicFrom = 0;
         protectedSource = false;
         mediaReferrer = "";
@@ -321,6 +326,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void releaseDecoder() {
         main.removeCallbacks(sampleTvOutput);
+        attachedSubtitles.clear();
+        subtitleRevision = 0;
         queuedMusic = null;
         if (audioRoute != null) { audioRoute.close(); audioRoute = null; }
         // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
@@ -366,10 +373,51 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public int preferredSubtitleTrack() { requireOpen(); return subtitleTrack; }
     double preferredAudioDelayMs() { requireOpen(); return audioDelayMs; }
     double preferredSubtitleDelayMs() { requireOpen(); return subtitleDelayMs; }
+    Bundle subtitleState() { requireOpen(); return subtitles == null ? null : subtitles.save(); }
+    String subtitleSource(int id) { requireOpen(); return attachedSubtitles.get(id); }
+    void restoreDocumentSubtitles(Bundle state) {
+        requireOpen();
+        if (document == null) throw new IllegalStateException("Select a document");
+        subtitles = SubtitleState.from(state);
+        subtitleRevision = 0;
+    }
+
+    private void clearSubtitles() {
+        subtitles = null;
+        subtitleRevision = 0;
+        attachedSubtitles.clear();
+        fitPicture();
+    }
+
+    private void syncSubtitles(long revision) {
+        subtitles = SubtitleState.read(player, revision);
+        subtitleRevision = revision;
+        subtitleTrack = attachedSubtitles.containsKey(subtitles.primary) ? 0 : subtitles.primary;
+        subtitleDelayMs = subtitles.primaryDelay;
+        fitPicture();
+    }
+
+    // MediaCodec owns the direct video surface. Keep its aspect ratio and
+    // leave the independent translucent subtitle surface at full resolution.
+    private void fitPicture() {
+        if (subtitleLayer == null) return;
+        float scale = directVideo && subtitles != null && subtitles.bar() ? 0.75f : 1f;
+        picture.setPivotX(picture.getWidth() * 0.5f);
+        picture.setPivotY(0);
+        picture.setScaleX(scale);
+        picture.setScaleY(scale);
+    }
+
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        fitPicture();
+    }
+
     private void setDirectVideoOutput(boolean direct) {
         if (directVideo == direct) return;
         if (player != 0) videoOutput(player, direct);
         directVideo = direct;
+        fitPicture();
     }
 
     /** A manual selection stays active for this title, including across seeks and surface recreation. */
@@ -519,6 +567,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (width > 0 && height > 0) {
             picture.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
             picture.layout(left, top, left + width, top + height);
+            fitPicture();
         }
     }
 
@@ -533,6 +582,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
     private void rememberPlayback(JSONObject state) throws JSONException {
         long revision = state.optLong("trackRevision");
+        if (revision > 0 && revision != subtitleRevision && subtitles != null && document != null) {
+            // Network sources renew their grants in the library controller.
+            // Only a reopened local document can reuse the same decoder ids.
+            chooseTrack(player, revision, true, subtitles.primary);
+            SubtitleState.command(player, revision, "select", "id", subtitles.secondary);
+            subtitles.restoreSettings(player, revision);
+            syncSubtitles(revision);
+        }
         // Prefetch does not switch the current item. Only mpv's entry identity
         // confirms a gapless handover, including two occurrences of one URL.
         if (revision > 0 && queuedMusic != null && state.optLong("musicFrom") == queuedMusic.from) {
@@ -542,6 +599,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             queuedMusic = null;
             mediaReferrer = localRecovery = "";
             audioTrack = subtitleTrack = -1;
+            clearSubtitles();
             audioDelayMs = subtitleDelayMs = resumeTime = 0;
         }
         // A surface can disappear between the native transition and the
@@ -603,8 +661,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public void selectTrack(long revision, boolean subtitle, int id) {
         requireOpen();
         chooseTrack(player, revision, subtitle, id);
-        if (subtitle) subtitleTrack = id;
+        if (subtitle) syncSubtitles(revision);
         else audioTrack = id;
+    }
+
+    public int subtitleControl(long revision, String request) {
+        requireOpen();
+        int id = controlSubtitles(player, revision, request);
+        if (id > 0) {
+            try { attachedSubtitles.put(id, new JSONObject(request).getString("source")); }
+            catch (JSONException error) { throw new IllegalArgumentException(error); }
+        }
+        syncSubtitles(revision);
+        return id;
     }
 
     public void updateForegroundMask(long revision, String update) {
@@ -648,7 +717,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public void setTrackDelay(long revision, boolean subtitle, double milliseconds) {
         requireOpen();
         delayTrack(player, revision, subtitle, milliseconds);
-        if (subtitle) subtitleDelayMs = milliseconds;
+        if (subtitle) syncSubtitles(revision);
         else audioDelayMs = milliseconds;
     }
 
@@ -680,7 +749,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public int loadRemoteSubtitle(long revision, String source, String name, String language) {
         requireOpen();
         int id = addRemoteSubtitle(player, revision, source, name, language);
-        subtitleTrack = -1;
+        attachedSubtitles.put(id, source);
+        syncSubtitles(revision);
         return id;
     }
 
@@ -730,6 +800,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         cancelOpening();
         releasePlayer();
         title = null;
+        clearSubtitles();
         documentError = null;
         document = null;
         outputNotice = null;
@@ -780,6 +851,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
     static native void setCertificateAuthorities(long player, String path);
     static native int addRemoteSubtitle(long player, long revision, String source, String title, String language);
+    static native int controlSubtitles(long player, long revision, String request);
     static native void resize(long player, int width, int height);
     static native void headsetSurface(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);

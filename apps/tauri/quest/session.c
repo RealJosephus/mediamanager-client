@@ -337,7 +337,7 @@ static bool session_state(struct movie *m, XrSessionState state, bool *exit)
 // Keep these input bits in sync with QuestControls.
 enum panel_event { BACK = 32,
                    SUPPORTS_ROOM = 128, ROOM = 256, SUPPORTS_DEPTH = 512, DEPTH = 1024, SPATIAL = 2048 };
-enum panel_result { DISPLAY = 1, SUBMENU = 2, CENTER = 4, BACKGROUND = 8, CONVERT = 16 };
+enum panel_result { DISPLAY = 1, SUBMENU = 2, CENTER = 4, BACKGROUND = 8, CONVERT = 16, SUBTITLE_BAR = 128 };
 
 static bool draw_panel(struct movie *m, XrTime time, bool wake, bool back, bool *display)
 {
@@ -373,6 +373,11 @@ static bool draw_panel(struct movie *m, XrTime time, bool wake, bool back, bool 
     if (!check_jni(m, "Drawing playback controls")) return false;
     *display = (result & DISPLAY) != 0;
     m->panel_menu = (result & SUBMENU) != 0;
+    bool bar = (result & SUBTITLE_BAR) != 0;
+    if (m->layout.subtitle_bar != bar) {
+        m->layout.subtitle_bar = bar;
+        if (!update_movie_layers(m, m->screen.space)) return false;
+    }
     if (result & CENTER) m->panel_command = MM_MOVIE_CENTER;
     if (result & BACKGROUND) m->panel_command = MM_MOVIE_BACKGROUND;
     if (result & CONVERT) m->panel_command = MM_MOVIE_DEPTH;

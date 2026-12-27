@@ -460,7 +460,7 @@ export function NativePlayerApp() {
         onFull: () => void full(!immersive), onStop: () => void stopOrReturn(),
       }}
       tracks={state.trackRevision ? <NativeTrackMenus key={state.trackRevision} revision={state.trackRevision}
-        media={media} onRead={setTrackList} /> : null}
+        media={media} collision={state.subtitleCollision} onRead={setTrackList} /> : null}
       comments={!audioOnly && state.trackRevision ? <DanmakuPanel key={'comments-' + state.trackRevision} stage={stage} host={nativeHost}
         maskSource={maskSource}
         fingerprint={{ title: state.title.replace(/\.[^.]+$/, ''), fileName: state.title, durationSeconds: state.duration }}

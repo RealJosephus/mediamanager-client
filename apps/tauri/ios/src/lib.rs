@@ -458,6 +458,31 @@ pub unsafe extern "C" fn mm_ios_player_track_delay(
 }
 
 /// # Safety
+/// The caller owns a live handle and a null-terminated UTF-8 request for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_subtitle_control(
+    player: *mut IosPlayer,
+    revision: u64,
+    request: *const c_char,
+) -> i32 {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return -1;
+    };
+    if request.is_null() {
+        return -1;
+    }
+    let Ok(request) = (unsafe { CStr::from_ptr(request) }.to_str()) else {
+        return -1;
+    };
+    player
+        .0
+        .subtitle_control(revision, request)
+        .ok()
+        .and_then(|id| i32::try_from(id).ok())
+        .unwrap_or(-1)
+}
+
+/// # Safety
 /// The caller owns a live handle and passes three null-terminated UTF-8 strings.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_add_remote_subtitle(
@@ -506,6 +531,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         let state = player.0.status();
         json!({
             "trackRevision": state.track_revision,
+            "subtitleCollision": state.subtitle_collision,
             "levels": state.levels,
             "displayAspect": state.display_aspect,
             "musicFrom": state.music_from,

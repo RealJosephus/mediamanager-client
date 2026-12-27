@@ -360,6 +360,12 @@ final class PlaybackPlugin: Plugin {
             return ["value": try player.loadLibraryAudio(revision: args.revision, url: args.url)]
         }
     }
+    @objc func subtitleControl(_ invoke: Invoke) {
+        withPlayback(invoke) { player in
+            let args = try invoke.parseArgs(PlaybackRequestArgs.self)
+            return ["id": try player.subtitleControl(revision: args.revision, request: args.request)]
+        }
+    }
     @objc func loadRemoteSubtitle(_ invoke: Invoke) {
         withPlayback(invoke) { player in
             let args = try invoke.parseArgs(RemoteSubtitleArgs.self)

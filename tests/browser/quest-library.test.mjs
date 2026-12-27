@@ -10,13 +10,15 @@ const scenarios = {
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
   immersiveRenewal: 'the active headset renews both addresses without leaving its tracked screen or starting a new session',
+  pairedTracks: 'Quest renews two independent subtitle grants, applies an immersive swap and reports only the returned primary index',
   lateTimers: 'an immersive clock sample renews a suspended panel before its timers can run',
   lateReturn: 'when a renewal races leaving the headset the replacement starts at the final decoder clock',
   phone: 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back',
 };
 for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
   const renewal = scenario === 'renewal', phone = scenario === 'phone';
-  const lateTimers = scenario === 'lateTimers';
+  const pair = scenario === 'pairedTracks';
+  const lateTimers = scenario === 'lateTimers' || pair;
   const renewInHeadset = lateTimers || scenario === 'immersiveRenewal' || scenario === 'lateReturn';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
   if (renewal || renewInHeadset) {
@@ -63,7 +65,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   } : {}) });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(phone => {
+  await page.addInitScript(({ phone, pair }) => {
     const user = 'a'.repeat(32), movie = 'b'.repeat(32), session = 'd'.repeat(32);
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
@@ -71,7 +73,10 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     const fixture = window.fixture = { grants: [], renewals: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
     const slots = new Map(), kv = new Map(), linked = new Set();
-    let activeSlot, revision = 0, externalId = 0;
+    let activeSlot, revision = 0, externalId = 0, secondaryId = 0, loadedRevision = 0;
+    fixture.controls = [];
+    const defaultLayout = { mode: 'auto', primaryMargin: 0, secondaryMargin: 0, lock: 'none' };
+    let layout = defaultLayout, firstMs = 0, secondMs = 0;
     window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
       if (method === 'library_storage') {
         const r = args.request, key = JSON.stringify([r.pluginId, r.slotId, r.key]);
@@ -124,7 +129,9 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
             IsEncrypted: fixture.mode === 'secure',
             MediaStreams: [{ Type: 'Video', Codec: 'hevc', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 3 },
               { Type: 'Subtitle', Codec: 'srt', Index: 7, IsExternal: true, DeliveryMethod: 'External',
-                DeliveryUrl: 'captions.srt?ApiKey=' + token, Title: 'Gallery captions' }] }] });
+                DeliveryUrl: 'captions.srt?ApiKey=' + token, Title: 'Gallery captions' },
+              ...(pair ? [{ Type: 'Subtitle', Codec: 'ass', Index: 19, IsExternal: true, DeliveryMethod: 'External',
+                DeliveryUrl: 'captions.ass?ApiKey=' + token, Title: 'Gallery notes' }] : [])] }] });
         }
         if (path.startsWith('Sessions/Playing')) { fixture.reports.push({ path, ...JSON.parse(r.body) }); return reply(null, 204); }
         return reply({}, 404);
@@ -146,12 +153,36 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         fixture.renewals.push(args);
         return { renewed: !fixture.returning };
       } else if (method === 'playback_tracks') {
-        return { revision: fixture.state.trackRevision, tracks: [{ id: 1, kind: 'audio', sourceIndex: 3, selected: true },
-          ...(externalId ? [{ id: externalId, kind: 'subtitle', selected: true }] : [])] };
+        if (loadedRevision !== fixture.state.trackRevision) {
+          loadedRevision = fixture.state.trackRevision;
+          externalId = 0; secondaryId = 0; firstMs = 0; secondMs = 0; layout = defaultLayout;
+        }
+        return { revision: loadedRevision, subtitleDelayMs: firstMs, secondarySubtitleDelayMs: secondMs,
+          ...(pair ? { subtitleLayout: layout } : {}), tracks: [{ id: 1, kind: 'audio', sourceIndex: 3, selected: true },
+            ...(externalId ? [{ id: externalId, kind: 'subtitle', selected: true, selectedSecondary: false }] : []),
+            ...(secondaryId ? [{ id: secondaryId, kind: 'subtitle', selected: false, selectedSecondary: true }] : [])] };
       } else if (method === 'load_remote_subtitle') {
+        if (args.subtitle.revision !== loadedRevision) throw Error('Stale subtitle binding');
         fixture.captions.push(args.subtitle);
         fixture.state.hasSubtitles = true;
         return externalId = 100 + args.subtitle.revision;
+      } else if (method === 'subtitle_control' && pair) {
+        const request = JSON.parse(args.request);
+        if (args.revision !== loadedRevision) throw Error('Stale subtitle command');
+        fixture.controls.push({ ...request, revision: loadedRevision });
+        if (request.action === 'load') return secondaryId = 200 + loadedRevision;
+        if (request.action === 'layout') layout = request.layout;
+        else if (request.action === 'delay') secondMs = request.milliseconds;
+        else if (request.action === 'swap') {
+          [externalId, secondaryId] = [secondaryId, externalId];
+          [firstMs, secondMs] = [secondMs, firstMs];
+        } else if (request.action === 'select' && !request.id) secondaryId = 0;
+        else throw Error('Unexpected subtitle command');
+        return 0;
+      } else if (method === 'playback_track_delay' && pair) {
+        if (args.revision !== loadedRevision || args.kind !== 'subtitle') throw Error('Stale subtitle delay');
+        fixture.controls.push({ action: 'primaryDelay', revision: loadedRevision, milliseconds: args.milliseconds });
+        firstMs = args.milliseconds;
       } else if (method === 'save_headset_layout' || method === 'enter_immersive') {
         if (!fixture.state.immersiveAvailable || args.documentRevision !== fixture.state.documentRevision ||
             args.sessionId !== fixture.grants.at(-1).headsetMovie.sessionId) throw Error('Stale entry');
@@ -173,7 +204,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       else if (method === 'playback_statistics') return { output: 'gpu-next' };
       else throw Error('Unexpected playback command ' + method);
     } };
-  }, phone);
+  }, { phone, pair });
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin + (phone ? '/?native&mobile' : '/?native'));
   await page.waitForFunction(() => window.fixture.orphanStops === 1);
@@ -240,6 +271,15 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   await openPanel(page, 'tracks');
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Gallery captions' }).click();
+  if (pair) {
+    await page.waitForFunction(() => window.fixture.captions.length === 1);
+    await page.getByRole('button', { name: /^Secondary subtitles/ }).click();
+    await page.getByRole('option', { name: 'Gallery notes' }).click();
+    await page.getByRole('button', { name: 'Swap subtitles', exact: true }).waitFor();
+    await page.getByRole('button', { name: /^Subtitle layout/ }).click();
+    await page.getByRole('option', { name: 'Top and bottom' }).click();
+    await page.waitForFunction(() => window.fixture.controls.some(item => item.layout?.mode === 'split'));
+  }
   await closePanel(page);
   if (renewal) {
     await page.waitForFunction(() => window.fixture.captions.length === 1);
@@ -308,12 +348,23 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       assert.doesNotMatch(JSON.stringify(current.entries[0]), /ApiKey|library-fixture-key|https?:/);
       assert.equal(new URL(current.renewals[0].url).searchParams.get('lease'), 'second');
       assert.equal(new URL(JSON.parse(current.renewals[0].subtitleSource).url).searchParams.get('lease'), 'second');
-      await page.evaluate(() => {
+      if (pair) {
+        const second = current.controls.filter(item => item.action === 'load');
+        assert.deepEqual(second.map(item => item.revision), [1]);
+        const newSource = new URL(JSON.parse(current.renewals[0].secondarySubtitleSource).url);
+        assert.equal(newSource.searchParams.get('lease'), 'second');
+        assert.equal(newSource.pathname, new URL(JSON.parse(second[0].source).url).pathname);
+        assert.notEqual(newSource.pathname, new URL(JSON.parse(current.renewals[0].subtitleSource).url).pathname);
+      }
+      await page.evaluate(pair => {
+        if (pair) window.fixture.state.headsetSubtitles = { primary: -3, secondary: -2, primaryDelay: 110, secondaryDelay: -540,
+          layout: { mode: 'bar', lock: 'secondary', primaryMargin: 7, secondaryMargin: -3 } };
         Object.assign(window.fixture.state, { immersiveActive: false, immersiveAvailable: true, trackRevision: 2,
           documentRevision: 2, paused: true, time: 32.75 });
         dispatchEvent(new Event('quest-playback-clock'));
-      });
+      }, pair);
       await page.waitForFunction(() => window.fixture.captions.length === 2);
+      if (pair) await page.waitForFunction(() => window.fixture.controls.some(item => item.revision === 2 && item.layout?.mode === 'bar'));
     }
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await play.waitFor();
@@ -321,11 +372,20 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     assert.equal(result.profiles.length, 1);
     assert.equal(result.entries.length, 1);
     assert.equal(result.renewals.length, 1);
-    assert.equal(result.captions[1].source, result.renewals[0].subtitleSource);
+    if (pair) {
+      const restored = result.controls.filter(command => command.revision === 2);
+      assert.equal(result.captions[1].source, result.renewals[0].secondarySubtitleSource);
+      assert.equal(restored.find(command => command.action === 'load').source, result.renewals[0].subtitleSource);
+      assert.equal(restored.find(command => command.action === 'primaryDelay').milliseconds, 110);
+      assert.equal(restored.find(command => command.action === 'delay').milliseconds, -540);
+      assert.deepEqual(restored.find(command => command.action === 'layout').layout,
+        { mode: 'bar', lock: 'secondary', primaryMargin: 7, secondaryMargin: -3 });
+      assert.ok(result.reports.every(entry => !Object.hasOwn(entry, 'SecondarySubtitleStreamIndex')));
+    } else assert.equal(result.captions[1].source, result.renewals[0].subtitleSource);
     assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
       ['Sessions/Playing', 'Sessions/Playing/Stopped']);
     assert.equal(result.reports.at(-1).PositionTicks, 327_500_000);
-    assert.equal(result.reports.at(-1).SubtitleStreamIndex, 7);
+    assert.equal(result.reports.at(-1).SubtitleStreamIndex, pair ? 19 : 7);
     assert.equal(result.reports.at(-1).IsPaused, true);
     assert.deepEqual(errors, []);
     return;

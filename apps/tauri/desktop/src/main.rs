@@ -146,6 +146,7 @@ struct Status {
     apple_silicon: bool,
     shader_adapter: Option<String>,
     track_revision: u64,
+    subtitle_collision: bool,
     levels: mediamanager_native_playback::PlaybackLevels,
     music_from: Option<u64>,
     buffering: bool,
@@ -202,6 +203,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
                 apple_silicon: cfg!(all(target_os = "macos", target_arch = "aarch64")),
                 shader_adapter: state.player.shader_adapter(),
                 track_revision: status.track_revision,
+                subtitle_collision: status.subtitle_collision,
                 levels: status.levels,
                 music_from: status.music_from,
                 buffering: status.buffering,
@@ -443,6 +445,14 @@ fn load_library_audio(window: WebviewWindow, revision: u64, url: String) -> Resu
         }
         state.player.load_library_audio(revision, &url)
     })
+}
+
+#[tauri::command]
+fn subtitle_control(window: WebviewWindow, revision: u64, request: String) -> Result<u32, String> {
+    if window.label() != "player" {
+        return Err("Subtitles require the player window".into());
+    }
+    with_player(|state| state.player.subtitle_control(revision, &request))
 }
 
 #[tauri::command]
@@ -709,6 +719,7 @@ fn main() {
             playback_level,
             playback_track_delay,
             load_remote_subtitle,
+            subtitle_control,
             select_library_video,
             queue_music,
             load_library_audio,

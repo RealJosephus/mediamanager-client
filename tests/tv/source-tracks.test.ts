@@ -28,6 +28,26 @@ test('a recreated TV decoder finds local tracks by stream index and never guesse
   assert.equal(deviceTrack(first, 'subtitle').id(-1), 0);
 });
 
+test('TV keeps the two subtitle stream indices separate across a directly rendered surface restart and a sidecar swap', () => {
+  const first = { revision: 70, tracks: [track('audio', 1, true, 2),
+    track('subtitle', 1, true, 3), track('subtitle', 2, false, 6),
+    { ...track('subtitle', 8, false), selectedSecondary: true }] };
+  const pair = sourceTracks(first, edition, new Map([[5, 8]])).subtitle;
+  assert.equal(pair.selected, 3);
+  assert.equal(pair.secondary, 5);
+  const next = { revision: 71, tracks: [
+    { ...track('subtitle', 7, false, 3), selectedSecondary: true },
+    track('subtitle', 8, false, 6), track('subtitle', 9, true)] };
+  const restored = sourceTracks(next, edition, new Map([[5, 9]])).subtitle;
+  assert.equal(restored.id(pair.selected!), 7);
+  assert.equal(restored.id(pair.secondary!), 9);
+  assert.equal(restored.selected, 5);
+  assert.equal(restored.secondary, 3);
+  assert.equal(deviceTrack(next, 'subtitle').secondary, 3);
+  assert.equal(sourceTracks(first, edition, new Map()).subtitle.secondary, undefined);
+  assert.equal(sourceTracks({ ...first, tracks: first.tracks.slice(0, 3) }, edition, new Map()).subtitle.secondary, -1);
+});
+
 test('only consistent ordinals can fill missing decoder indices, including sparse and reordered editions', () => {
   const resolve = (rows: [number, number?][], indices?: number[]) => [...mapSourceTracks(
     rows.map(([id, index]) => ({ id, index })), indices, track => track.index)];

@@ -30,13 +30,15 @@ final class QuestControls implements AutoCloseable {
     static final int DISPLAY = 1, SUBMENU = 2, CENTER = 4, BACKGROUND = 8, CONVERT = 16, TOGGLE = 32, EXIT = 64;
     private static final int TIMELINE = 1, PLAY = 2, EARLIER = 3, BACK_TEN = 4, NEXT_TEN = 5, LATER = 6,
         CHAPTERS = 7, AUDIO = 8, SUBTITLES = 9, PASSTHROUGH = 10, DEPTH_TOGGLE = 11, RECENTER = 12, RETURN = 13,
-        PREVIOUS = 14, NEXT = 15, DISMISS = 16, OPTION = 20;
+        PREVIOUS = 14, NEXT = 15, DISMISS = 16, SECONDARY = 17, LAYOUT = 18, CAPTIONS_MENU = 19, OPTION = 20;
     private static final int INK = 0xffe5e5ea;
     private static final int PAGE_SIZE = 6;
     private static final float START = 146, END = WIDTH - START;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final ArrayList<Button> buttons = new ArrayList<>();
     private final ArrayList<Choice> chapters = new ArrayList<>(), audio = new ArrayList<>(), subtitles = new ArrayList<>();
+    private final ArrayList<Choice> second = new ArrayList<>(), settings = new ArrayList<>();
+    private boolean collision;
     private final boolean shared;
     private final QuestTracks selection;
     private ImageReader captions;
@@ -129,9 +131,22 @@ final class QuestControls implements AutoCloseable {
         revision = 0;
         audio.clear();
         subtitles.clear();
+        second.clear();
+        settings.clear();
+        collision = false;
         chapters.clear();
         capture = menu = page = 0;
         rebuild = true;
+    }
+
+    void collision(boolean value) {
+        if (value && !collision) interaction = SystemClock.uptimeMillis();
+        if (value != collision) dirty = true;
+        collision = value;
+    }
+
+    private String externalTitle(int id) {
+        return word("externalSubtitles", "External subtitles") + " " + (QuestTracks.SIDECAR - id + 1);
     }
 
     void tracks(long player, long current) {
@@ -139,7 +154,7 @@ final class QuestControls implements AutoCloseable {
         try {
             JSONObject data = new JSONObject(PlaybackSurface.trackList(player));
             if (data.getLong("revision") != current) return;
-            audio.clear(); subtitles.clear(); chapters.clear();
+            audio.clear(); subtitles.clear(); second.clear(); chapters.clear();
             JSONArray rows = data.getJSONArray("tracks");
             for (int i = 0; i < rows.length(); ++i) {
                 JSONObject row = rows.getJSONObject(i);
@@ -152,14 +167,21 @@ final class QuestControls implements AutoCloseable {
                     String localized = Locale.forLanguageTag(language).getDisplayLanguage(uiLocale);
                     name += " · " + (localized.isEmpty() ? language : localized);
                 }
-                if (caption && selection.isSidecar(id)) name = word("externalSubtitles", "External subtitles");
+                if (caption && selection.stableId(id) < 0) name = externalTitle(selection.stableId(id));
                 (caption ? subtitles : audio).add(new Choice(name, id, row.getBoolean("selected")));
+                if (caption) second.add(new Choice(name, id, row.optBoolean("selectedSecondary")));
             }
-            if (selection.availableSidecar())
-                subtitles.add(new Choice(word("externalSubtitles", "External subtitles"), QuestTracks.SIDECAR, false));
-            boolean enabled = false;
-            for (Choice item : subtitles) enabled |= item.selected;
-            if (!subtitles.isEmpty()) subtitles.add(0, new Choice(word("off", "Off"), 0, !enabled));
+            for (int n = 0; n < 2; n++) if (selection.availableSidecar(n)) {
+                int id = QuestTracks.SIDECAR - n;
+                Choice option = new Choice(externalTitle(id), id, false);
+                subtitles.add(option);
+                second.add(option);
+            }
+            if (!subtitles.isEmpty()) {
+                subtitles.add(0, new Choice(word("off", "Off"), 0, selection.state().primary == 0));
+                second.add(0, new Choice(word("off", "Off"), 0, selection.state().secondary == 0));
+            }
+            readSettings();
             rows = data.optJSONArray("chapters");
             for (int i = 0; rows != null && i < rows.length(); ++i) {
                 JSONObject item = rows.getJSONObject(i);
@@ -173,7 +195,65 @@ final class QuestControls implements AutoCloseable {
         }
     }
 
-    private ArrayList<Choice> choices() { return menu == CHAPTERS ? chapters : menu == AUDIO ? audio : subtitles; }
+    private static final String[] MODES = { "auto", "original", "split", "bar" };
+    private static final String[] LOCKS = { "none", "primary", "secondary" };
+
+    private void readSettings() {
+        settings.clear();
+        SubtitleState state = selection.state();
+        if (state.layout == null) return;
+        String[] modes = { word("layoutAuto", "Automatic"), word("layoutOriginal", "Original"),
+            word("layoutSplit", "Split"), word("layoutBar", "Subtitle bar") };
+        for (int i = 0; i < MODES.length; i++)
+            settings.add(new Choice(modes[i], i, MODES[i].equals(state.layout.optString("mode"))));
+        settings.add(new Choice(word("swapSubtitles", "Swap subtitles"), 4, false));
+        settings.add(new Choice(word("reset", "Reset"), 5, false));
+        String[] locks = { word("lockNone", "None"), word("lockPrimary", "Primary"), word("lockSecondary", "Secondary") };
+        for (int i = 0; i < LOCKS.length; i++)
+            settings.add(new Choice(word("subtitleLock", "Lock") + " · " + locks[i], i + 6,
+                LOCKS[i].equals(state.layout.optString("lock"))));
+        // Pages use three buttons for each value: decrease, reset, increase.
+        settings.add(new Choice(word("swapSubtitles", "Swap subtitles"), 4, false));
+        settings.add(new Choice(word("subtitles", "Subtitles"), 9, false));
+        settings.add(new Choice(word("secondarySubtitleTrack", "Secondary subtitles"), 10, false));
+        adjustment(11, word("subtitleDelay", "Subtitle delay"), (int)state.primaryDelay, " ms", 50);
+        adjustment(14, word("secondarySubtitleDelay", "Secondary delay"), (int)state.secondaryDelay, " ms", 50);
+        adjustment(17, word("primaryMargin", "Primary position"), state.layout.optInt("primaryMargin"), "%", 1);
+        adjustment(20, word("secondaryMargin", "Secondary position"), state.layout.optInt("secondaryMargin"), "%", 1);
+    }
+
+    private void adjustment(int value, String name, int current, String unit, int step) {
+        settings.add(new Choice("−" + step + unit + "  " + name, value, false));
+        settings.add(new Choice(current + unit + " · " + word("reset", "Reset"), value + 1, false));
+        settings.add(new Choice("+" + step + unit + "  " + name, value + 2, false));
+    }
+
+    private void setting(long player, int action) {
+        SubtitleState state = selection.state();
+        if (action < 4) selection.layout(player, revision, "mode", MODES[action]);
+        else if (action == 4) selection.swap(player, revision);
+        else if (action == 5) {
+            selection.delay(player, revision, false, 0);
+            selection.delay(player, revision, true, 0);
+        } else if (action < 9) selection.layout(player, revision, "lock", LOCKS[action - 6]);
+        else if (action < 11) { menu = action == 9 ? SUBTITLES : SECONDARY; page = 0; }
+        else if (action < 17) {
+            int direction = (action - 11) % 3 - 1;
+            boolean secondary = action >= 14;
+            double delay = secondary ? state.secondaryDelay : state.primaryDelay;
+            selection.delay(player, revision, secondary, direction == 0 ? 0 : delay + direction * 50);
+        } else {
+            String key = action >= 20 ? "secondaryMargin" : "primaryMargin";
+            int direction = (action - 17) % 3 - 1;
+            int offset = direction == 0 ? 0 : state.layout.optInt(key) + direction;
+            selection.layout(player, revision, key, Math.max(-90, Math.min(90, offset)));
+        }
+    }
+
+    private ArrayList<Choice> choices() {
+        return menu == CHAPTERS ? chapters : menu == AUDIO ? audio : menu == SECONDARY ? second :
+            menu == LAYOUT ? settings : subtitles;
+    }
     private int selected(double position) {
         ArrayList<Choice> choices = choices();
         for (int i = choices.size() - 1; i >= 0; --i) {
@@ -192,6 +272,13 @@ final class QuestControls implements AutoCloseable {
     private void arrange(int flags, boolean paused, boolean seekable, double position) {
         buttons.clear();
         if (menu != 0) {
+            if (menu == CAPTIONS_MENU) {
+                row(DISMISS, 0, 4, 0, word("back", "Back"), false);
+                row(SUBTITLES, 0, 2, 1, word("subtitles", "Subtitles"), selection.state().primary != 0);
+                row(SECONDARY, 1, 2, 1, word("secondarySubtitleTrack", "Secondary subtitles"), selection.state().secondary != 0);
+                row(LAYOUT, 0, 1, 2, word("subtitleLayout", "Subtitle layout"), false);
+                return;
+            }
             ArrayList<Choice> choices = choices();
             int active = selected(position), pages = Math.max(1, (choices.size() + PAGE_SIZE - 1) / PAGE_SIZE);
             page = Math.min(page, pages - 1);
@@ -201,7 +288,7 @@ final class QuestControls implements AutoCloseable {
             for (int n = 0; n < PAGE_SIZE; ++n) {
                 int i = PAGE_SIZE * page + n;
                 if (i >= choices.size()) break;
-                row(OPTION + i, n % 3, 3, n / 3 + 1, choices.get(i).text, i == active);
+                row(OPTION + i, n % 3, 3, n / 3 + 1, choices.get(i).text, menu == LAYOUT ? choices.get(i).selected : i == active);
             }
             return;
         }
@@ -213,7 +300,7 @@ final class QuestControls implements AutoCloseable {
             row(LATER, 4, 5, 1, word("later", "+30 s"), false);
         }
         row(PLAY, 2, 5, 1, paused ? word("play", "Play") : word("pause", "Pause"), true);
-        int[] commands = { CHAPTERS, AUDIO, SUBTITLES, PASSTHROUGH, DEPTH_TOGGLE, RECENTER, RETURN };
+        int[] commands = { CHAPTERS, AUDIO, subtitles.size() > 2 ? CAPTIONS_MENU : SUBTITLES, PASSTHROUGH, DEPTH_TOGGLE, RECENTER, RETURN };
         boolean[] available = { seekable && !chapters.isEmpty(), audio.size() > 1, !subtitles.isEmpty() && (flags & SPATIAL) != 0,
             (flags & SUPPORTS_ROOM) != 0, (flags & SUPPORTS_DEPTH) != 0, true, true };
         String[] names = { word("chapters", "Chapters"), word("audio", "Audio"), word("subtitles", "Subtitles"),
@@ -235,13 +322,17 @@ final class QuestControls implements AutoCloseable {
             case RECENTER: return CENTER;
             case PASSTHROUGH: return BACKGROUND;
             case DEPTH_TOGGLE: return CONVERT;
-            case AUDIO: case SUBTITLES: case CHAPTERS:
+            case CAPTIONS_MENU: case LAYOUT:
+                menu = id; page = 0; return 0;
+            case AUDIO: case SUBTITLES: case SECONDARY: case CHAPTERS:
                 menu = id;
                 page = Math.max(0, selected(position)) / PAGE_SIZE;
                 return 0;
             case PREVIOUS: page = Math.max(0, page - 1); return 0;
             case NEXT: ++page; return 0;
-            case DISMISS: menu = 0; return 0;
+            case DISMISS:
+                menu = subtitles.size() > 2 && (menu == SUBTITLES || menu == SECONDARY || menu == LAYOUT) ? CAPTIONS_MENU : 0;
+                page = 0; return 0;
             case EARLIER: seconds = position - 30; break;
             case BACK_TEN: seconds = position - 10; break;
             case NEXT_TEN: seconds = position + 10; break;
@@ -251,11 +342,13 @@ final class QuestControls implements AutoCloseable {
                 if (id < OPTION || id - OPTION >= choices().size()) return 0;
                 Choice choice = choices().get(id - OPTION);
                 if (menu != CHAPTERS) {
-                    selection.choose(player, revision, menu == SUBTITLES, (int)choice.value);
+                    boolean settingsChange = menu == LAYOUT;
+                    if (settingsChange) setting(player, (int)choice.value);
+                    else selection.choose(player, revision, menu != AUDIO, menu == SECONDARY, (int)choice.value);
                     long previous = revision;
                     revision = 0;
                     tracks(player, previous);
-                    menu = 0;
+                    if (!settingsChange) menu = 0;
                     return 0;
                 }
                 seconds = choice.value;
@@ -313,8 +406,11 @@ final class QuestControls implements AutoCloseable {
         } else {
             int pages = Math.max(1, (choices().size() + PAGE_SIZE - 1) / PAGE_SIZE);
             String title = menu == CHAPTERS ? word("chapters", "Chapters") :
-                menu == AUDIO ? word("audio", "Audio") : word("subtitles", "Subtitles");
-            label(canvas, title + "   " + (page + 1) + " / " + pages, rtl ? WIDTH - 716 : 716, 46, 260, INK);
+                menu == AUDIO ? word("audio", "Audio") : menu == SECONDARY ? word("secondarySubtitleTrack", "Secondary subtitles") :
+                menu == LAYOUT ? word("subtitleLayout", "Subtitle layout") : word("subtitles", "Subtitles");
+            if (menu != CAPTIONS_MENU)
+                label(canvas, title + "   " + (page + 1) + " / " + pages, rtl ? WIDTH - 716 : 716, 46, 260, INK);
+            else if (collision) label(canvas, word("subtitleCollision", "Subtitles overlap"), 700, 46, 760, INK);
         }
         for (Button button : buttons) {
             if (button.id == TIMELINE) continue;
@@ -351,10 +447,11 @@ final class QuestControls implements AutoCloseable {
             }
             label(canvas, button.text, cx, cy, button.rect.width() - 24, ink);
         }
-        if (now < errorUntil) {
+        if (now < errorUntil || collision && menu == 0) {
             color(0xff3a1212);
             canvas.drawRoundRect(278, 12, 874, 76, 14, 14, paint);
-            label(canvas, word("failure", "Playback control unavailable. Try again."), 576, 44, 570, INK);
+            label(canvas, now < errorUntil ? word("failure", "Playback control unavailable. Try again.") :
+                word("subtitleCollision", "Subtitles overlap"), 576, 44, 570, INK);
         }
         if (hit) {
             color(Color.BLACK); canvas.drawCircle(x, y, 9, paint);

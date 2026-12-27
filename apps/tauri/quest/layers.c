@@ -113,15 +113,23 @@ bool mm_movie_layers(struct mm_movie_layers *out, XrSpace space, XrSwapchain cha
             pose.orientation.y = sinf(yaw * 0.5f);
             pose.orientation.w = cosf(yaw * 0.5f);
         }
+        // The caption plane spans 1.2 x 0.675 at unit distance. Keep both
+        // eyes aligned and leave its bottom quarter clear even for tall movies.
+        float span = layout->width_metres;
+        if (layout->subtitle_bar && projection <= MM_CYLINDER) {
+            span *= 0.75f;
+            pose.position.y = fmaxf(0.125f * layout->width_metres / aspect,
+                0.5f * span / aspect - 0.16875f * layout->distance_metres);
+        }
         if (projection == MM_FLAT) {
             pose.position.x = -layout->distance_metres * sinf(yaw);
             pose.position.z = -layout->distance_metres * cosf(yaw);
             out->eyes[i].quad = (XrCompositionLayerQuad){.type = XR_TYPE_COMPOSITION_LAYER_QUAD, .next = next,
                 .space = space, .eyeVisibility = eye, .subImage = image, .pose = pose,
-                .size = {layout->width_metres, layout->width_metres / aspect}};
+                .size = {span, span / aspect}};
         } else if (projection == MM_CYLINDER) {
             float angle = layout->arc_degrees * pi / 180.0f;
-            float radius = layout->width_metres / angle;
+            float radius = span / angle;
             pose.position.x = (radius - layout->distance_metres) * sinf(yaw);
             pose.position.z = (radius - layout->distance_metres) * cosf(yaw);
             out->eyes[i].cylinder = (XrCompositionLayerCylinderKHR){.type = XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR,

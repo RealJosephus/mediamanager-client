@@ -13,7 +13,7 @@ import java.util.UUID;
 /** One flat-to-OpenXR handoff, claimed through a private bound service. */
 final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final int RETURNED = 0, VIEW_FAILED = 1, STREAM_FAILED = 2;
-    // The release parcel carries only an integer. Never relay decoder messages,
+    // The release parcel carries a status and numeric controls. Never relay decoder messages,
     // HTTP reason phrases, signed URLs or headers to the library process.
     static int streamFailure(Throwable error) {
         String message = error.getMessage();
@@ -36,6 +36,8 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     private boolean revoked, released;
     private long expiresAtMs, renewedUntil;
     private final boolean withSidecar;
+    private final boolean withSecondary;
+    private SubtitleState subtitles;
     private Bundle renewal;
     private Listener listener;
     private Clock clock;
@@ -63,24 +65,32 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     QuestStreamLease(Bundle source, long expiresAtMs, Clock clock, Listener listener) {
         this.source = source;
         this.withSidecar = source.containsKey("subtitleSource");
+        this.withSecondary = source.containsKey("secondarySubtitleSource");
         this.expiresAtMs = expiresAtMs;
         this.clock = clock;
         this.listener = listener;
     }
 
     synchronized Clock clock() { return clock; }
+    synchronized SubtitleState subtitles() { return subtitles; }
     synchronized boolean claimed() { return decoder != null; }
     private boolean valid() { return !released && !revoked && System.currentTimeMillis() < expiresAtMs; }
 
     // Keep the original deadline until the bound decoder actually collects the
     // replacement. An unclaimed, expired or superseded grant cannot be revived.
     synchronized boolean renew(long previous, long until, String url, String subtitle) {
+        return renew(previous, until, url, subtitle, null);
+    }
+
+    synchronized boolean renew(long previous, long until, String url, String subtitle, String secondary) {
         if (!valid() || decoder == null || listener instanceof Viewport || renewal != null ||
                 previous != expiresAtMs || until <= previous || url == null || url.isEmpty() ||
-                (withSidecar && (subtitle == null || subtitle.isEmpty()))) return false;
+                (withSidecar && (subtitle == null || subtitle.isEmpty())) ||
+                (withSecondary && (secondary == null || secondary.isEmpty()))) return false;
         renewal = new Bundle();
         renewal.putString("url", url);
         if (withSidecar) renewal.putString("subtitleSource", subtitle);
+        if (withSecondary) renewal.putString("secondarySubtitleSource", secondary);
         renewedUntil = until;
         return true;
     }
@@ -156,7 +166,11 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
             boolean paused = data.readInt() != 0, ended = data.readInt() != 0;
             clock = new Clock(Double.isFinite(time) && time >= 0 ? time : clock.time,
                 Double.isFinite(duration) && duration > 0 ? duration : clock.duration, paused, ended);
-            if (code == RELEASE) finish(data.readInt());
+            if (code == RELEASE) {
+                int outcome = data.readInt();
+                if (outcome == RETURNED && valid() && data.dataAvail() > 0) subtitles = SubtitleState.from(data.readBundle());
+                finish(outcome);
+            }
             else if (valid()) listener.sampled(this);
             if (valid() && renewal != null && !ended) {
                 reply.writeInt(2);
@@ -222,7 +236,15 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
             report(RELEASE, time, duration, paused, ended, outcome);
         }
 
+        void finishMovie(double time, double duration, boolean paused, boolean ended, int outcome, Bundle subtitles) throws RemoteException {
+            report(RELEASE, time, duration, paused, ended, outcome, subtitles);
+        }
+
         private boolean report(int code, double time, double duration, boolean paused, boolean ended, int outcome) throws RemoteException {
+            return report(code, time, duration, paused, ended, outcome, null);
+        }
+
+        private boolean report(int code, double time, double duration, boolean paused, boolean ended, int outcome, Bundle subtitles) throws RemoteException {
             Parcel data = Parcel.obtain(), reply = Parcel.obtain();
             try {
                 data.writeStrongBinder(this);
@@ -231,6 +253,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
                 data.writeInt(paused ? 1 : 0);
                 data.writeInt(ended ? 1 : 0);
                 if (code == RELEASE) data.writeInt(outcome);
+                if (code == RELEASE && subtitles != null) data.writeBundle(subtitles);
                 if (!owner.transact(code, data, reply, 0)) return false;
                 int state = reply.readInt();
                 if (state == 2) {

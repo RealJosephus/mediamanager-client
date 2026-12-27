@@ -201,6 +201,9 @@ class TVPlaybackModule : Module() {
             AsyncFunction("trackDelay") { view: TVPlaybackView, revision: Long, subtitle: Boolean, milliseconds: Double ->
                 view.playback.setTrackDelay(revision, subtitle, milliseconds)
             }
+            AsyncFunction("subtitleControl") { view: TVPlaybackView, revision: Long, request: String ->
+                view.playback.subtitleControl(revision, request)
+            }
             AsyncFunction("loadRemoteSubtitle") { view: TVPlaybackView, revision: Long, source: String, title: String, language: String ->
                 view.playback.loadRemoteSubtitle(revision, source, title, language)
             }
