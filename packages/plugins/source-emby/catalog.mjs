@@ -16,7 +16,7 @@ import { playbackTicks, reportablePosition, transferSampler, buildQualities, mat
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { isManagementIdentity, restoreUserAccess, accessReview, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
+import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
@@ -562,6 +562,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   function prepareMusic(itemId, profiles, options = { positionMs: 0 }, queued = false) {
     return serialized(async () => {
       if (!token) throw new Error('unauthorized');
+      requirePlayback(login.User);
       if (!isSafePathSegment(itemId)) throw new Error('response');
       if (!profiles.length) throw new Error('unsupported');
       if (!Number.isFinite(options.positionMs)) throw Error('request');
@@ -665,6 +666,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       prepareLiveChannel(channelId, supported, useDecoder) {
         return serialized(async () => {
           if (!token) throw new Error('unauthorized');
+          requirePlayback(login.User);
           await finish();
           const { stream, sourceId, liveStreamId, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
           playback = { id: stream.id, itemId: channelId, sourceId, playMethod: stream.playMethod,
@@ -800,7 +802,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
-        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replace(/-/g, ''))) throw new Error('forbidden');
+        requirePlayback(login.User);
         if (!isSafePathSegment(itemId)) throw new Error('response');
         if (options?.mediaSourceId !== undefined && !isSafePathSegment(options.mediaSourceId)) throw new Error('response');
         const videoTranscoding = policy?.EnableVideoPlaybackTranscoding !== false;

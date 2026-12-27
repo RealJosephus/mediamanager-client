@@ -78,6 +78,11 @@ export function authorizationHeader(deviceId, version, deviceName = clientName, 
     '", DeviceId="' + encodeURIComponent(deviceId) + '", Version="' + encodeURIComponent(version) + '"';
 }
 
+/** @param {{ Id: string, Policy?: { EnableMediaPlayback?: boolean } }} user */
+export function requirePlayback(user) {
+  if (user.Policy?.EnableMediaPlayback === false || /^0+$/.test(user.Id.replace(/-/g, ''))) throw new Error('forbidden');
+}
+
 /** @param {string} id */
 export function isManagementIdentity(id) {
   return /^(?:0{32}|0{8}-(?:0{4}-){3}0{12})$/.test(id);

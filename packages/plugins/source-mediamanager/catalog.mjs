@@ -22,7 +22,7 @@ import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
-import { isManagementIdentity, restoreUserAccess, accessReview } from '../media-browser-auth.mjs';
+import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 
@@ -241,7 +241,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean, EnableContentDownloading?: boolean } }, ServerId?: string }} CatalogLogin */
 
 /**
  * @param {string} deviceId
@@ -458,6 +458,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   function prepareMusic(itemId, profiles, options = { positionMs: 0 }, queued = false) {
     return serialized(async () => {
       if (!token) throw new Error('unauthorized');
+      requirePlayback(login.User);
       if (!guid.test(itemId)) throw new Error('response');
       if (!profiles.length) throw new Error('unsupported');
       if (!Number.isFinite(options.positionMs)) throw Error('request');
@@ -533,7 +534,8 @@ export async function connectCatalog({ address, username, password, deviceId, ve
 
   /** @param {string} itemId @param {string} versionId */
   async function downloadSource(itemId, versionId) {
-    if (!token || !guid.test(itemId) || !guid.test(versionId)) throw new Error('forbidden');
+    if (!token || policy?.EnableContentDownloading === false || isManagementIdentity(login.User.Id)
+      || !guid.test(itemId) || !guid.test(versionId)) throw new Error('forbidden');
     const url = new URL('Items/' + encodeURIComponent(versionId) + '/Download', root);
     return { url: url.href, headers: { authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' } };
   }
@@ -552,6 +554,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
             EnableMediaPlayback: policy?.EnableMediaPlayback,
+            EnableContentDownloading: policy?.EnableContentDownloading,
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnablePlaybackRemuxing: policy?.EnablePlaybackRemuxing,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
@@ -568,6 +571,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       prepareLiveChannel(channelId, supported, useDecoder) {
         return serialized(async () => {
           if (!token) throw new Error('unauthorized');
+          requirePlayback(login.User);
           await finish();
           const { stream, sourceId, liveStreamId, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
           playback = { id: stream.id, itemId: channelId, sourceId, playMethod: stream.playMethod,
@@ -725,7 +729,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
      */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
-        if (policy?.EnableMediaPlayback === false || /^0+$/.test(login.User.Id.replace(/-/g, ''))) throw new Error('forbidden');
+        requirePlayback(login.User);
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
         const { stage, videoTranscoding, requestedBitrate, requestedSubtitle, allowDirectPlay, allowDirectStream, recovery } =
           progressiveVideoPlan(options, policy, canPlayHls);

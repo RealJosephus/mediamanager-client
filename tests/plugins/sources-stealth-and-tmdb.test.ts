@@ -83,12 +83,25 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
       response = () => Response.json({ ...current, ...mismatch });
       await assert.rejects(restore(context), /identity-mismatch/);
     }
+    response = () => Response.json({ ...current, Policy: { ...current.Policy,
+      EnableMediaPlayback: false, EnableContentDownloading: false } });
+    const restricted: SourceSession = await restore(context);
+    const item = 'a'.repeat(32);
+    assert.ok(restricted.scheduleRecording, 'A playback restriction does not revoke DVR administration');
+    await assert.rejects(restricted.prepare!(item, 0, [], true), /forbidden/);
+    await assert.rejects(restricted.prepareTrack!(item, []), /forbidden/);
+    await assert.rejects(restricted.prepareNextTrack!(item, []), /forbidden/);
+    await assert.rejects(restricted.prepareLiveChannel!(item, [], true), /forbidden/);
+    if (source === 'MediaManager') {
+      await assert.rejects(restricted.downloadSource!(item, item), /forbidden/);
+      await assert.rejects(restricted.openDownload!(item, item, { signal }), /forbidden/);
+    }
     response = () => Response.json({ ...current, Policy: { IsAdministrator: true, IsDisabled: true } });
     await assert.rejects(restore(context), /unauthorized/);
     response = () => new Response(null, { status: 401 });
     await assert.rejects(restore(context), /unauthorized/);
     await assert.rejects(restore({ ...context, address: address + '/unrelated' }), /forbidden/);
-    assert.equal(requests, 10);
+    assert.equal(requests, 11, 'The denied sources never issue playback or download requests');
   });
 }
 

@@ -22,7 +22,7 @@ import { playbackTicks, reportablePosition, transferSampler, buildQualities, mat
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { isManagementIdentity, restoreUserAccess, accessReview, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
+import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
 const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
 const splashscreen = { exposesLocation: (/** @type {unknown} */ version) => atLeast(version, '10.11') };
@@ -438,6 +438,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   function prepareMusic(itemId, profiles, options = { positionMs: 0 }, queued = false) {
     return serialized(async () => {
       if (!token) throw new Error('unauthorized');
+      requirePlayback(login.User);
       if (!guid.test(itemId)) throw new Error('response');
       if (!profiles.length) throw new Error('unsupported');
       if (!Number.isFinite(options.positionMs)) throw Error('request');
@@ -545,6 +546,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       prepareLiveChannel(channelId, supported, useDecoder) {
         return serialized(async () => {
           if (!token) throw new Error('unauthorized');
+          requirePlayback(login.User);
           await finish();
           const { stream, sourceId, liveStreamId, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
           playback = { id: stream.id, itemId: channelId, sourceId, playMethod: stream.playMethod,
@@ -668,7 +670,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     /** @param {string} itemId @param {number} position @param {string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */
     async prepare(itemId, position, supported, useDecoder = false, options = {}) {
       return serialized(async () => {
-        if (policy?.EnableMediaPlayback === false || /^0+$/.test(userId.replace(/-/g, ''))) throw new Error('forbidden');
+        requirePlayback(login.User);
         const canPlayHls = supported.includes(hlsMime) || useDecoder;
         const { stage, videoTranscoding, requestedBitrate, requestedSubtitle, allowDirectPlay, allowDirectStream, recovery } =
           progressiveVideoPlan(options, policy, canPlayHls);
