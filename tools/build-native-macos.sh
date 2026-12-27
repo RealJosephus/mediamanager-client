@@ -4,6 +4,7 @@ if [[ -n ${MM_RELEASE_EVIDENCE:-} ]]; then source "$(dirname "$0")/release/trace
 
 work=$(cd "$1" && pwd)
 patches=$(cd "$(dirname "$0")/patches" && pwd)
+tauri=$(cd "$patches/../../apps/tauri" && pwd)
 prefix="$work/install"
 mkdir -p "$prefix" "$work/build-ffmpeg"
 export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -20,6 +21,8 @@ apply_patch() {
 }
 
 bash "$(dirname "$patches")/patch-mpv-moltenvk.sh" "$work"
+apply_patch "$work/mpv" "$patches/mpv-apple-sample-output.patch"
+cp "$tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$tauri/playback/apple/SamplePixels.h" "$work/mpv/video/out/"
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-dash-seek.patch"
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-http-preview.patch"
 apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
@@ -45,15 +48,23 @@ meson install -C "$work/build-placebo"
   export PKG_CONFIG_PATH="$xml/lib/pkgconfig:$PKG_CONFIG_PATH"
   "$work/ffmpeg/configure" --prefix="$prefix" --disable-static --enable-shared --enable-gpl --enable-version3 \
     --enable-libass --enable-libdav1d --enable-libplacebo --enable-librubberband --enable-libx264 --enable-securetransport \
-    --enable-libxml2 --extra-cflags="-I$xml/include" --disable-doc --disable-debug --disable-ffplay
+    --enable-libxml2 --enable-videotoolbox --extra-cflags="-I$xml/include" --disable-doc --disable-debug --disable-ffplay
+  for codec in H264 HEVC; do grep -Fx "#define CONFIG_${codec}_VIDEOTOOLBOX_HWACCEL 1" config_components.h; done
   grep -Fx '#define CONFIG_HTTPS_PROTOCOL 1' config_components.h
   grep -Fx '#define CONFIG_DASH_DEMUXER 1' config_components.h
   make -j"$jobs"
   make install
 )
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release --wrap-mode nodownload \
-  -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dcocoa=enabled -Dswift-build=enabled -Dmoltenvk=enabled -Dvulkan=enabled -Drubberband=enabled
+  -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dcocoa=enabled -Dswift-build=enabled -Dmoltenvk=enabled -Dvulkan=enabled \
+  -Davfoundation=enabled -Dvideotoolbox-pl=enabled -Drubberband=enabled
+for feature in VULKAN MOLTENVK AVFOUNDATION VIDEOTOOLBOX_PL; do
+  grep -Fx "#define HAVE_$feature 1" "$work/build-mpv/config.h"
+done
+grep -Fq 'video/out/vo_avsamplebuffer.m' "$work/build-mpv/compile_commands.json"
 meson compile -C "$work/build-mpv" -j "$jobs"
 meson install -C "$work/build-mpv"
+otool -L "$prefix/lib/libmpv.dylib" | grep -F 'AVFoundation.framework'
+shasum -a 256 "$work/mpv/video/out/"{vo_avsamplebuffer.m,ImageSample.h,SamplePixels.h} "$prefix/lib/libmpv.dylib"
 pkg-config --modversion mpv libplacebo libavcodec libass dovi dav1d rubberband
 "$prefix/bin/ffmpeg" -buildconf

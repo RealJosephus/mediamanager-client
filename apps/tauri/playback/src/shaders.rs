@@ -53,8 +53,7 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn video_shader_available(&self) -> bool {
-        self.shader_frame_ready.get()
-            && self.property(c"current-vo").as_deref() == Some("gpu-next")
+        self.gpu_video()
             && matches!(
                 self.property(c"video-params/gamma").as_deref(),
                 Some(

@@ -1,4 +1,5 @@
 #import <AVFoundation/AVFoundation.h>
+#include <TargetConditionals.h>
 #include <math.h>
 #include <libavutil/hwcontext.h>
 #include "common/common.h"
@@ -7,6 +8,9 @@
 #include "video/mp_image.h"
 #include "vo.h"
 #include "ImageSample.h"
+#if TARGET_OS_OSX
+#include "SamplePixels.h"
+#endif
 
 struct priv {
     int64_t layer_id;
@@ -15,7 +19,22 @@ struct priv {
     struct mp_hwdec_ctx hwctx;
     CMSampleBufferRef pending;
     bool anchored, paused;
+#if TARGET_OS_OSX
+    struct sample_pixels pixels;
+#endif
 };
+
+static double playback_rate(struct priv *p)
+{
+    if (p->paused) return 0;
+#if TARGET_OS_OSX
+    m_config_cache_update(p->pixels.options);
+    const struct MPOpts *options = p->pixels.options->opts;
+    return options->playback_speed;
+#else
+    return 1;
+#endif
+}
 
 static int preinit(struct vo *vo)
 {
@@ -29,6 +48,9 @@ static int preinit(struct vo *vo)
     p->layer = [layer retain];
     p->clock = (CMTimebaseRef)CFRetain(timebase);
     p->paused = CMTimebaseGetRate(p->clock) == 0;
+#if TARGET_OS_OSX
+    p->pixels.options = m_config_cache_alloc(vo, vo->global, &mp_opt_root);
+#endif
     p->hwctx.driver_name = "avsamplebuffer";
     p->hwctx.hw_imgfmt = IMGFMT_VIDEOTOOLBOX;
     vo->hwdec_devs = hwdec_devices_create();
@@ -47,11 +69,16 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
     struct priv *p = vo->priv;
     struct mp_image *image = frame->current;
     discard_pending(p);
-    if (!image || frame->repeat || image->imgfmt != IMGFMT_VIDEOTOOLBOX || image->pts == MP_NOPTS_VALUE)
+    if (!image || (frame->repeat && !frame->redraw) || image->pts == MP_NOPTS_VALUE)
         return VO_TRUE;
     const CMTime pts = CMTimeMakeWithSeconds(image->pts, 1000000);
     const CMTime duration = image->pkt_duration > 0 ? CMTimeMakeWithSeconds(image->pkt_duration, 1000000) : kCMTimeInvalid;
+#if TARGET_OS_OSX
+    p->pending = desktop_sample(vo, &p->pixels, p->hwctx.av_device_ref, image, pts, duration);
+#else
+    if (image->imgfmt != IMGFMT_VIDEOTOOLBOX) return VO_TRUE;
     p->pending = MMImageSample((CVImageBufferRef)image->planes[3], pts, duration);
+#endif
     return p->pending != NULL;
 }
 
@@ -66,9 +93,10 @@ static void flip_page(struct vo *vo)
         }
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(p->pending);
         double error = CMTimeGetSeconds(CMTimeSubtract(pts, CMTimebaseGetTime(p->clock)));
-        if (!p->anchored || p->paused || fabs(error) > 0.05) {
+        double rate = playback_rate(p);
+        if (!p->anchored || p->paused || fabs(error) > 0.05 || CMTimebaseGetRate(p->clock) != rate) {
             CMTimebaseSetTime(p->clock, pts);
-            CMTimebaseSetRate(p->clock, p->paused ? 0 : 1);
+            CMTimebaseSetRate(p->clock, rate);
             p->anchored = true;
         }
         // mpv calls flip_page at the movie's presentation deadline, including paused seeks.
@@ -85,7 +113,16 @@ static void flip_page(struct vo *vo)
     discard_pending(p);
 }
 
-static int query_format(struct vo *vo, int format) { return format == IMGFMT_VIDEOTOOLBOX; }
+static int query_format(struct vo *vo, int format)
+{
+#if TARGET_OS_OSX
+    // mpv's format negotiation converts planar software frames to the
+    // CoreVideo layout before delivery, preserving ten-bit YUV.
+    if (format == IMGFMT_NV12 || format == IMGFMT_P010 || format == IMGFMT_BGRA)
+        return 1;
+#endif
+    return format == IMGFMT_VIDEOTOOLBOX;
+}
 static int reconfig(struct vo *vo, struct mp_image_params *params) { return 0; }
 
 static int control(struct vo *vo, uint32_t request, void *data)
@@ -100,7 +137,7 @@ static int control(struct vo *vo, uint32_t request, void *data)
     case VOCTRL_PAUSE:
     case VOCTRL_RESUME:
         p->paused = request == VOCTRL_PAUSE;
-        CMTimebaseSetRate(p->clock, p->paused ? 0 : 1);
+        CMTimebaseSetRate(p->clock, playback_rate(p));
         return VO_TRUE;
     default:
         return VO_NOTIMPL;
@@ -114,6 +151,9 @@ static void uninit(struct vo *vo)
     [p->layer flushAndRemoveImage];
     hwdec_devices_remove(vo->hwdec_devs, &p->hwctx);
     hwdec_devices_destroy(vo->hwdec_devs);
+#if TARGET_OS_OSX
+    av_buffer_unref(&p->pixels.frames);
+#endif
     av_buffer_unref(&p->hwctx.av_device_ref);
     CFRelease(p->clock);
     [p->layer release];

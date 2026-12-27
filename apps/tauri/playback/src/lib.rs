@@ -54,7 +54,12 @@ pub struct NativePlayer<S> {
 
 #[derive(Debug)]
 pub struct PlaybackStatus {
-    #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
+    #[cfg(any(
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos"
+    ))]
     pub display_aspect: Option<f64>,
     pub levels: PlaybackLevels,
     pub track_revision: u64,
@@ -738,7 +743,7 @@ impl<S> NativePlayer<S> {
     ///
     /// # Safety
     /// The caller owns the AVSampleBufferDisplayLayer and its timebase until the output is removed.
-    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
     pub unsafe fn set_apple_sample_output(
         &self,
         layer: Option<NonNull<std::ffi::c_void>>,
@@ -751,10 +756,16 @@ impl<S> NativePlayer<S> {
                 "vo-avsamplebuffer-layer",
                 &(layer.as_ptr() as usize as i64).to_string(),
             ])?;
-            self.command(&["set", "vo", "avsamplebuffer"])
+            if let Err(error) = self.command(&["set", "vo", "avsamplebuffer"]) {
+                let _ = self.command(&["set", "vo-avsamplebuffer-layer", "0"]);
+                return Err(error);
+            }
         } else {
-            self.command(&["set", "vo", "gpu-next"])
+            self.command(&["set", "vo", "gpu-next"])?;
+            // The caller can release the layer once the sample output is gone.
+            self.command(&["set", "vo-avsamplebuffer-layer", "0"])?;
         }
+        Ok(())
     }
 
     /// Configure an idle player to pack two HEVC views into a full-width stereo frame.
@@ -1243,7 +1254,12 @@ impl<S> NativePlayer<S> {
                 .unwrap_or(actual)
         });
         PlaybackStatus {
-            #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
+            #[cfg(any(
+                target_os = "android",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "tvos"
+            ))]
             display_aspect: self
                 .property(c"video-params/aspect")
                 .and_then(|value| value.parse::<f64>().ok())

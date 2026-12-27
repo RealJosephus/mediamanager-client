@@ -115,7 +115,7 @@ impl Filters {
 
 impl<S> NativePlayer<S> {
     // vo changes before current-vo while mpv is rebuilding the output.
-    fn gpu_video(&self) -> bool {
+    pub(super) fn gpu_video(&self) -> bool {
         self.shader_frame_ready.get()
             && self.property(c"current-vo").as_deref() == Some("gpu-next")
             && !matches!(
