@@ -2,7 +2,7 @@
 // separate from the playback, local files and management test accounts.
 export function homeFixture() {
   const account = '84'.repeat(16), server = 'gallery-account', token = 'tv-layout-token';
-  const user = { Id: account, Name: 'reader', Configuration: {}, Policy: { IsAdministrator: false, EnableLiveTvAccess: false } };
+  const user = { Id: account, Name: 'reader', ServerId: server, Configuration: {}, Policy: { IsAdministrator: false, EnableLiveTvAccess: false } };
   const path = 'Users/' + account;
   const movies = { Id: '8', Name: 'Weekends', Type: 'CollectionFolder', CollectionType: 'movies' };
   const rows = [

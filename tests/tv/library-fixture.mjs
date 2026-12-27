@@ -20,6 +20,10 @@ const log = join(output, 'requests.jsonl');
 await writeFile(log, '');
 const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.repeat(32);
 const token = 'tv-fixture-token', title = 'Network television';
+const viewer = {
+  Id: userId, Name: 'viewer', ServerId: 'native-tv-library', Configuration: { HidePlayedInLatest: true },
+  Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
+};
 const collection = { Id: 'ce'.repeat(16), Type: 'BoxSet', Name: 'Coastlines', IsFolder: true };
 const programme = { Id: 'af'.repeat(16), Type: 'Playlist', Name: 'Matinee', IsFolder: true, Etag: 'programme-4' };
 const managed = { Id: 'ae'.repeat(16), Type: 'Playlist', Name: 'Double bill', IsFolder: true };
@@ -174,8 +178,7 @@ const server = createServer(async (req, res) => {
   if (path === 'Users/AuthenticateByName' && req.method === 'POST') {
     if (body?.Username !== 'viewer' || body.Pw !== 'tv-fixture-password') return json(401, {});
     record();
-    return json(200, { User: { Id: userId, Name: 'viewer', Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true } },
-      AccessToken: token, ServerId: 'native-tv-library' });
+    return json(200, { User: viewer, AccessToken: token, ServerId: viewer.ServerId });
   }
   const song = /^Audio\/([0-9a-f]{32})\/stream$/.exec(path)?.[1];
   const replay = path === `Videos/${recording.Id}/stream`;
@@ -329,10 +332,10 @@ const server = createServer(async (req, res) => {
       position: screen.PlayState?.PositionTicks, repeat: screen.PlayState?.RepeatMode });
     return res.writeHead(204).end();
   }
-  if (path === 'Users/' + userId) return json(200, {
-    Id: userId, Configuration: { HidePlayedInLatest: true },
-    Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
-  });
+  if ((path === 'Users/Me' || path === 'Users/' + userId) && req.method === 'GET') {
+    record();
+    return json(200, viewer);
+  }
   if (path === 'Items/' + movieId + '/MetadataEditor') {
     const tag = lockMetadata ? '"locked"' : '"unlocked"';
     const match = req.headers['if-match'];

@@ -43,6 +43,10 @@ function session(item, id) {
 }
 
 assert.equal(requests.filter(request => request.path === 'Users/AuthenticateByName').length, 1, 'The same account must survive restart');
+const accessChecks = requests.filter(r => r.path === 'Users/Me');
+assert.ok(accessChecks.length && accessChecks.every(r => r.method === 'GET' && !r.status),
+  'Restore the current user and verify the saved account on the server');
+assert.ok(requests.indexOf(accessChecks[0]) < requests.indexOf(selections[0]), 'Review access before editing server settings');
 if (!sqlite) assert.deepEqual(requests.filter(r => r.path.startsWith('Users/ForgotPassword')).map(r => r.path),
   ['Users/ForgotPassword', 'Users/ForgotPassword/Pin', 'Users/ForgotPassword']);
 const [denied, ...decisions] = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
