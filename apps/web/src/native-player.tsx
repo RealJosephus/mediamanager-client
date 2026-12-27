@@ -205,7 +205,12 @@ export function NativePlayerApp() {
   }, []);
   const audioOnly = !!state.title && !state.displayAspect && !download && localAudio({ name: state.title, type: '' });
   const keepControlsVisible = state.keepControlsVisible || audioOnly;
-  const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !error && !state.notice && !state.buffering && !keepControlsVisible ? state.title : null);
+  // The host can report a playing startup file before the workspace catalog
+  // resolves. Bind pointer input and start the idle clock on the same commit
+  // that installs the transport, including when returning from another stage.
+  const stageVisible = workspacesReady && libraryOpen !== undefined && !reading && (!!download || !libraryOpen && !workspace);
+  const { stage, inactive, wake, hide } = useIdleControls(stageVisible && !state.paused && !state.ended &&
+    !error && !state.notice && !state.buffering && !keepControlsVisible ? state.title : null);
   // A restored surface can report playable tracks before the workspace catalog
   // resolves. Acknowledge only the transport committed in this document.
   const mountedControls = useRef<number | undefined>(undefined);
@@ -441,7 +446,7 @@ export function NativePlayerApp() {
       else setWorkspace(undefined);
     }} /></BackScope>}
   {reading && <LocalReader host={nativeHost} file={reading} back={() => setReading(undefined)} />}
-  {!reading && (download || !libraryOpen && !workspace) && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
+  {stageVisible && <main className={'native-stage' + (inactive ? ' inactive' : '')} style={safeArea} ref={stage}
     data-empty={!state.title || undefined} data-immersive={immersive || undefined}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} audioOnly={audioOnly} leading={download ? undefined : returnButton}

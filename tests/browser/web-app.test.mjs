@@ -1169,6 +1169,57 @@ test('native direct playback switches only confirmed manifest tracks and retains
   assert.equal(await page.getByRole('button', { name: /Audio track Main program/ }).count(), 0);
 });
 
+test('a playing native startup file can wake and pause after delayed workspace discovery', async t => {
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 960, height: 540 } });
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const movie = { title: 'Color change.mkv', time: 1, duration: 60, trackRevision: 7,
+      displayAspect: 16 / 9, paused: false, ended: false };
+    const catalog = new Promise(resolve => { window.releaseCatalog = () => resolve({ namedProfiles: true }); });
+    window.samples = 0;
+    window.pauses = [];
+    window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
+      if (method === 'web_engine' && args?.request?.operation === 'capabilities') {
+        window.discovering = true;
+        return catalog;
+      }
+      if (method === 'library_storage') return ['get', 'readPreference', 'activeSlot'].includes(args.request.operation) ? null : [];
+      if (method === 'playback_tracks') return { revision: 7, tracks: [], chapters: [] };
+      if (method === 'playback_status') { window.samples++; return { ...movie }; }
+      if (method === 'set_paused') { window.pauses.push(args.paused); movie.paused = args.paused; return; }
+      throw Error('Unexpected native command ' + method);
+    } };
+  });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
+  await page.waitForFunction(() => window.discovering && window.samples >= 3);
+  // Keep the splash visible beyond a full idle period while the decoder runs.
+  await page.clock.fastForward(6000);
+  await page.locator('.native-stage[aria-busy=true]').waitFor();
+  await page.evaluate(() => window.releaseCatalog());
+  const stage = page.locator('.native-stage:has(.transport-play)');
+  await stage.waitFor();
+  assert.equal(await stage.evaluate(node => node.classList.contains('inactive')), false);
+  await page.clock.fastForward(6000);
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.native-stage.inactive .controls');
+    return panel && getComputedStyle(panel).opacity === '0';
+  });
+  await page.mouse.move(80, 504);
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.native-stage:not(.inactive) .controls');
+    return panel && getComputedStyle(panel).opacity === '1';
+  });
+  assert.deepEqual(await page.evaluate(() => window.pauses), []);
+  await stage.getByRole('button', { name: 'Pause', exact: true }).click();
+  await stage.getByRole('button', { name: 'Play', exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pauses), [true]);
+});
+
 test('a restored player acknowledges only the mounted transport of the current document', async t => {
   const server = await createPlayerServer();
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
