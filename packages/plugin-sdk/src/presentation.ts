@@ -52,6 +52,8 @@ export interface SourceCardPage {
   total?: number;
   start?: number;
   alphabet?: 'filter' | 'jump';
+  /** Ordered, distinct jump or filter labels for the entire filtered selection. */
+  prefixes?: readonly string[];
 }
 
 export interface SourceLibraryView {
@@ -258,6 +260,8 @@ export interface SourceLibraryRequest extends SourceLibraryScope {
   } & Partial<Record<SourceLibraryFacet, readonly string[]>>;
   search?: string;
   letter?: string;
+  /** Request a source-specific index when the selection exceeds this many entries. */
+  prefixThreshold?: number;
 }
 export interface SourcePresentationPatch {
   settings?: Partial<SourceDisplaySettings>;

@@ -280,20 +280,23 @@ export function appendCards(existing: readonly SourceMediaCard[], incoming: Sour
 export async function refreshVisiblePages<T>(
   read: (offset: number, remaining: number) => Promise<{
     entries: readonly T[]; next: number | null; total?: number; start?: number; alphabet?: SourceCardPage['alphabet'];
+    prefixes?: SourceCardPage['prefixes'];
   }>,
   key: (entry: T) => string, pages: number, cancelled: () => boolean, offset = 0, until?: number,
 ) {
   const entries = new Map<string, T>();
   let start = offset;
+  let prefixes: SourceCardPage['prefixes'];
   for (let pageCount = 1; ; pageCount++) {
     const page = await read(offset, pages - pageCount + 1);
     if (pageCount === 1) start = page.start ?? offset;
     const before = entries.size;
     for (const entry of page.entries) entries.set(key(entry), entry);
     checkNextPage(page.next, page.start ?? offset);
+    prefixes ??= page.prefixes;
     if (cancelled() || page.next === null || pageCount >= pages || until !== undefined && page.next >= until) {
       return { entries: [...entries.values()], next: page.next, total: page.total, start, alphabet: page.alphabet,
-        pageCount, manualMore: page.next !== null && before === entries.size };
+        ...(prefixes ? { prefixes } : {}), pageCount, manualMore: page.next !== null && before === entries.size };
     }
     offset = page.next;
   }

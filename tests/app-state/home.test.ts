@@ -551,23 +551,26 @@ test('refreshes are bounded by opened pages, including filtered pages and a prov
     offsets.push(offset);
     if (offset > 90) throw Error('Read beyond the open window');
     return { entries: offset === 80 ? [] : [card('duplicate')], next: offset + 10, start: offset,
-      total: 9999, alphabet: 'jump' as const };
+      total: 9999, alphabet: 'jump' as const, ...(offset === 70 ? { prefixes: ['A', 'D', 'É'] } : {}) };
   };
   const page = await refreshVisiblePages(read, cardVersionKey, 3, () => false, 70);
   assert.deepEqual(offsets, [70, 80, 90]);
   assert.equal(page.entries.length, 1);
   const cursor = acceptPage(undefined, page, 70, false);
+  assert.deepEqual(cursor.prefixes, ['A', 'D', 'É']);
   assert.equal(cursor.previous, 70);
   assert.equal(cursor.pageCount, 3);
   assert.equal(cursor.next, 100);
   assert.equal(cursor.manualMore, true);
   const continued = acceptPage(cursor, { entries: [card('new')], next: 110, alphabet: 'jump' }, 100, false);
+  assert.deepEqual(continued.prefixes, cursor.prefixes);
   assert.equal(continued.manualMore, false);
   assert.equal(continued.pageCount, 4);
   offsets.length = 0;
   const preceding = await refreshVisiblePages(read, cardVersionKey, 20, () => false, 50, cursor.previous);
   assert.deepEqual(offsets, [50, 60]);
   const expanded = acceptPage(cursor, preceding, 50, true);
+  assert.deepEqual(expanded.prefixes, cursor.prefixes);
   assert.equal(expanded.previous, 50);
   assert.equal(expanded.next, 100);
   assert.equal(expanded.pageCount, 5);

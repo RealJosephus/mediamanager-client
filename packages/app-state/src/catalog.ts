@@ -38,6 +38,7 @@ export function searchTypeSelection(groups: readonly SourceSearchGroup[], prefer
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
 
 export const catalogAlphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+const prefixThreshold = 30;
 export const catalogSizes = ['large', 'medium', 'small'] as const;
 export const catalogShapes = ['poster', 'landscape', 'square', 'banner', 'list'] as const;
 const mediaSorts = ['title', 'date-added', 'release', 'year', 'rating', 'recent', 'duration', 'random'] as const;
@@ -335,6 +336,7 @@ export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage & Pi
   return { entries, start, next: next === null ? null : Math.max(next, offset), total: page.total,
     pageCount: (cursor?.pageCount ?? 0) + (page.pageCount ?? 1),
     manualMore: previous ? cursor?.manualMore : page.manualMore || next !== null && existing.length === entries.length,
+    prefixes: page.prefixes ?? cursor?.prefixes,
     alphabet: page.alphabet, previous: page.alphabet === 'jump' && start > 0 ? start : undefined, stalled,
     failed: stalled >= 2 ? 'stalled' : undefined };
 }
@@ -418,6 +420,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       return client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
         limit: previous ? old!.previous! - start : options.limit,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
+        ...(!previous && targets.length === 1 && options.sort === 'title' && start === offset && (!old?.pageCount || revalidate)
+          ? { prefixThreshold } : {}),
         filters, letter: !old?.pageCount || old.alphabet === 'filter' ? options.letter : undefined });
     };
     const read = revalidate || previous
@@ -484,22 +488,24 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const first = targets[0];
   const parents = folderAncestors(route, first?.view);
   // Keep the focused index mounted until the same library tab returns a new result.
-  const [lastIndex, rememberIndex] = useState<{ id: string; tab?: SourceLibraryTab; mode: NonNullable<SourceCardPage['alphabet']> }>();
+  const [lastIndex, rememberIndex] = useState<{ id: string; tab?: SourceLibraryTab; mode: NonNullable<SourceCardPage['alphabet']>;
+    prefixes?: SourceCardPage['prefixes'] }>();
   const indexSource = route.type !== 'search' && targets.length === 1 && options.sort === 'title' ? first?.id : undefined;
-  const mode = (only?.total ?? 0) > 30 || options.letter ? only?.alphabet : undefined;
+  const mode = (only?.total ?? 0) > prefixThreshold || options.letter ? only?.alphabet : undefined;
   const waiting = !!result.pending.length || !!only?.failed;
-  const retained = waiting && lastIndex?.id === indexSource && lastIndex?.tab === options.tab ? lastIndex?.mode : undefined;
-  const alphabet = indexSource && !mixed ? retained ?? mode : undefined;
+  const retained = waiting && lastIndex?.id === indexSource && lastIndex?.tab === options.tab ? lastIndex : undefined;
+  const prefixes = retained?.prefixes ?? only?.prefixes ?? catalogAlphabet;
+  const alphabet = indexSource && !mixed && prefixes.length ? retained?.mode ?? mode : undefined;
   useLayoutEffect(() => {
-    if (!waiting) rememberIndex(indexSource && mode ? { id: indexSource, tab: options.tab, mode } : undefined);
-  }, [waiting, indexSource, options.tab, mode]);
+    if (!waiting) rememberIndex(indexSource && mode ? { id: indexSource, tab: options.tab, mode, prefixes: only?.prefixes } : undefined);
+  }, [waiting, indexSource, options.tab, mode, only?.prefixes]);
   useEffect(() => {
     if (!foreground || !visitFolder || !only || mixed || !first?.view) return;
     const target = singleFolderDestination(route, { ...first, view: first.view }, only, options);
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
-  return { ...result, key, targets, facets, mixed, single: only, alphabet, total, parents, entries: mixed ? random.entries : result.entries,
+  return { ...result, key, targets, facets, mixed, single: only, alphabet, prefixes, total, parents, entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),

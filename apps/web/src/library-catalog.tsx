@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogAlphabet as alphabet, catalogCount, catalogShapes, catalogSizes,
+import { catalogCount, catalogShapes, catalogSizes,
   defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
@@ -332,6 +332,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const results = search ? searchLayout(pages.entries, activeGroup) : undefined;
   const shape = results?.shape ?? layout, resultShapes = results?.mixed ?? [];
   const indexVisible = !actions.merged && !!pages.alphabet;
+  const alphabet = pages.prefixes;
   // Only the desktop gutter has room for a rail outside the cards and toolbar.
   const indexRail = indexVisible && !sheet && dimensions.width >= breakpoints.expanded &&
     dimensions.height > alphabet.length * 24 + 120 && popup !== 'alphabet';

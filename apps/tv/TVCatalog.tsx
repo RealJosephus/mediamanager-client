@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogAlphabet as alphabet, catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes,
+import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes,
   routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type CatalogCard, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
@@ -183,7 +183,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           </View>} />
       </View>
       {indexVisible && <ScrollView style={{ maxWidth: 76 }} contentContainerStyle={{ gap: 10, padding: 8 }}>
-        {alphabet.map(value => <Action key={value} checked={value === letter} label={value}
+        {pages.prefixes.map(value => <Action key={value} checked={value === letter} label={value}
           onFocus={() => {
             clearTimeout(timer.current);
             if (value !== letter) timer.current = setTimeout(() => jump(value, pages), 600);

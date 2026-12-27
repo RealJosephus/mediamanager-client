@@ -4267,7 +4267,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
   let version = 1;
   const person = { Id: '8'.repeat(32), Name: 'Avery Day', Type: 'Person' };
   const studio = { Id: 'b'.repeat(32), Name: 'North Studios', Type: 'Studio' };
-  const mutations = [], searches = [], titlePages = [];
+  const mutations = [], searches = [], titlePages = [], indexes = [];
   const groups = [{ Id: 'c'.repeat(32), Name: 'Drama East' }, { Id: 'd'.repeat(32), Name: 'Drama West' }];
   let holdViews, configuration = splitLibraries ? { GroupedFolders: [] } : {}, accountVersion = 1;
   let favorite = false, played = false;
@@ -4543,6 +4543,10 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
           SeriesName: 'Northbound', ParentIndexNumber: 2, IndexNumber: 22 }].filter(item => !include || include === item.Type);
       return json({ Items: items, TotalRecordCount: items.length });
     }
+    if (emby && path === '/Items/Prefixes' && url.searchParams.get('ParentId') === viewId) {
+      indexes.push(url.searchParams);
+      return json([{ Name: 'A' }, { Name: 'D' }]);
+    }
     if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === viewId) {
       // Saving the order also refreshes the 12-card home rail.
       if (url.searchParams.get('Limit') === '48') titlePages.push(url.searchParams);
@@ -4584,7 +4588,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     await button('A–Z').click();
     await page.locator('.alphabet-grid').getByRole('button', { name: letter, exact: true }).click();
   }
-  return { page, button, mutations, searches, titlePages, browseByLetter, film, user, episode,
+  return { page, button, mutations, searches, titlePages, indexes, browseByLetter, film, user, episode,
     changeConfiguration(value) { configuration = value; accountVersion++; }, delayViews() {
     holdViews = Promise.withResolvers();
     return holdViews;
@@ -5602,10 +5606,17 @@ test('a letter filter survives other filter changes and reversing title order', 
 });
 
 test('alphabet jumps and previous pages can be retried without losing the current position', async t => {
-  const { page, button, browseByLetter } = await openSearchCatalog(t, { emby: true });
+  const { page, button, browseByLetter, indexes, user } = await openSearchCatalog(t, { emby: true });
   await browseByLetter('D');
   const catalog = page.locator('.catalog-view'), grid = catalog.locator('.catalog-grid');
   await grid.getByText('Drama 11', { exact: true }).waitFor();
+  assert.ok(indexes.length > 0);
+  for (const query of indexes) {
+    assert.equal(query.get('UserId'), user);
+    assert.equal(query.get('IncludeItemTypes'), 'Series');
+    for (const field of ['SortBy', 'Limit', 'StartIndex', 'NameStartsWithOrGreater', 'Fields', 'EnableImageTypes', 'ImageTypeLimit'])
+      assert.equal(query.has(field), false);
+  }
   const previous = button('Previous page');
   await previous.waitFor();
   const top = node => node.getBoundingClientRect().top;
@@ -5637,6 +5648,7 @@ test('alphabet jumps and previous pages can be retried without losing the curren
   await destination.press('Home');
   await grid.locator('.card-link:focus').getByText('Archive 0', { exact: true }).waitFor();
   const jump = name => page.locator('.catalog-alphabet').getByRole('button', { name, exact: true });
+  assert.deepEqual(await page.locator('.catalog-alphabet button').allTextContents(), ['A', 'D']);
   await jump('D').click();
   assert.ok(await destination.evaluate(atTop));
   assert.equal(await grid.locator('.card-link').count(), 59);

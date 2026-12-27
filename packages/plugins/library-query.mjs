@@ -63,6 +63,32 @@ export async function fetchLibraryFilters({ variant, modern, userId, views, scop
     types: libraryTypes(view, scope.tab, variant), music: view.kind === 'music' || view.kind === 'audiobooks', get });
 }
 
+/** @param {unknown} value */
+const initial = value => typeof value === 'string' && /^[^\p{C}\p{Z}]$/u.test(value);
+
+/** @param {string} path @param {URLSearchParams} params @param {(path: string) => Promise<unknown>} get */
+async function libraryPrefixes(path, params, get) {
+  const index = new URLSearchParams(params.toString());
+  for (const key of ['StartIndex', 'Limit', 'SortBy', 'Fields', 'EnableImageTypes', 'ImageTypeLimit',
+    'NameStartsWithOrGreater', 'ArtistStartsWithOrGreater', 'AlbumArtistStartsWithOrGreater']) index.delete(key);
+  const artist = path === 'Artists' || path === 'Artists/AlbumArtists';
+  if (artist) {
+    index.set('ArtistType', path === 'Artists/AlbumArtists' ? 'AlbumArtist' : 'Artist,AlbumArtist');
+    index.delete('IncludeItemTypes');
+  } else {
+    const type = new Map([['Genres', 'Genre'], ['MusicGenres', 'MusicGenre'], ['Persons', 'Person'],
+      ['Tags', 'Tag'], ['Studios', 'Studio']]).get(path);
+    if (type) index.set('IncludeItemTypes', type);
+  }
+  const rows = await get((artist ? 'Artists' : 'Items') + '/Prefixes?' + index);
+  if (!Array.isArray(rows)) throw new Error('response');
+  return [...new Set(rows.map(row => {
+    const name = record(row).Name;
+    if (!initial(name)) throw new Error('response');
+    return String(name);
+  }))];
+}
+
 /**
  * @param {{variant: boolean; modern: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
  *   query: Query; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
@@ -74,7 +100,9 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
   const sort = query.sort ?? view.defaultSort;
   if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 0 ||
-      !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !/^[#A-Z]$/.test(letter))) throw new Error('request');
+      !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !(variant ? initial(letter) : /^[#A-Z]$/.test(letter))) ||
+      query.prefixThreshold !== undefined && (!Number.isSafeInteger(query.prefixThreshold) || query.prefixThreshold < 0))
+    throw new Error('request');
   const params = new URLSearchParams({
     UserId: userId, ParentId: checkedId(query.parentId ?? view.id), StartIndex: String(offset),
     Fields: 'Overview,ProviderIds,ParentId,CanDownload,ProductionYear,PremiereDate,EndDate,DateCreated', EnableTotalRecordCount: 'true', EnableUserData: 'true',
@@ -96,6 +124,7 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
     if (tab === 'genres' && (view.kind === 'music' || spoken)) path = 'MusicGenres';
     if (tab === 'authors' && !spoken) params.set('PersonTypes', 'Author');
     if (tab === 'artists' || tab === 'album-artists' || spoken) types = 'Audio,MusicAlbum';
+    if (variant && path === 'Artists') params.set('ArtistType', 'Artist,AlbumArtist');
     params.set('Fields', 'ItemCounts');
   } else if (tab === 'folders') types = view.kind === 'photos' ? 'Photo,PhotoAlbum,Folder' : '';
   else if (tab === 'upcoming') { path = 'Shows/Upcoming'; types = ''; }
@@ -154,7 +183,9 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
           !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;
       return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
     });
-  return { ...page, start, alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
+  const prefixes = variant && alphabetical && query.prefixThreshold !== undefined && (page.total ?? 0) > query.prefixThreshold
+    ? await libraryPrefixes(path, params, get) : undefined;
+  return { ...page, start, ...(prefixes ? { prefixes } : {}), alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: tab === 'suggestions' || sort === 'random' ? null : page.next };
 }
 

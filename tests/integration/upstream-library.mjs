@@ -430,6 +430,23 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
       verifyLibraryFilters(scenario, account, mkvTitle));
+    if (kind === 'emby') await child.test('jump through an indexed movie list from a single-card window', async () => {
+      const { revision, library } = await account.presentation({ television: true });
+      const view = library.views.find(item => item.name === 'Movies');
+      assert.ok(view?.tabs.includes('movies'));
+      const query = { viewId: view.id, tab: 'movies', sort: 'title', offset: 0, limit: 1 };
+      for (const descending of [false, true]) {
+        const page = await account.libraryPage(revision, { ...query, descending, prefixThreshold: 0 });
+        assert.equal(page.entries.length, 1);
+        assert.equal(page.alphabet, 'jump');
+        const letter = page.prefixes?.find(name => name.toUpperCase() === 'M');
+        assert.ok(letter, JSON.stringify(page.prefixes));
+        const selected = await account.libraryPage(revision, { ...query, descending, letter });
+        assert.equal(selected.entries[0].title, mkvTitle);
+        assert.equal(selected.total, page.total);
+        assert.equal(selected.prefixes, undefined);
+      }
+    });
     await child.test('save and reopen the account home layout on desktop and TV', () =>
       kind === 'emby' && !version.startsWith('4.9.') ? verifyServerLayout(account, mkvTitle)
         : verifyFixedLayout(account, kind === 'emby' ? 7 : 10));
