@@ -88,7 +88,8 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     if (plugin.CanUninstall === false || plugin.IsCorePlugin) assert.equal(section.fields.length, 1);
   }
   await assert.rejects(owner.loadAdminState('repositories'), /forbidden/);
-  await t.test('one administrator socket refreshes Emby dashboard views after another login', async () => {
+  let started;
+  await t.test('one administrator socket refreshes Emby views after another login and a library scan', async () => {
     const topics = ['sessions', 'tasks', 'activity', 'extensions'];
     const before = await form('sessions');
     assert.equal(before.live.topic, 'sessions');
@@ -105,6 +106,25 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
       sockets.replace([{ ...slot, adminTopics: topics }]);
       await wait('dashboard connection', () => sockets.isConnected('owner'));
       await connect('separate-device', guest, '');
+      // The task feed is change-driven on recent Emby releases. A new
+      // session changes the activity log but does not execute a task.
+      const scan = async () => (await (await admin('ScheduledTasks')).json()).find(task => task.Key === 'RefreshLibrary');
+      const idle = await eventually('idle library scan', async () => {
+        const task = await scan();
+        return task?.State === 'Idle' && task;
+      });
+      const task = await form('task:' + idle.Id);
+      const start = byId(task, 'startTask:' + idle.Id);
+      assert.ok(start);
+      started = 'ScheduledTasks/Running/' + idle.Id;
+      const prior = notices.length;
+      assert.equal((await owner.performAdminAction(start.id, {}, task.baselineSnapshot)).outcome, 'completed');
+      await eventually('completed library scan', async () => {
+        const next = await scan();
+        return next.State === 'Idle' && next.LastExecutionResult?.Status === 'Completed'
+          && next.LastExecutionResult.EndTimeUtc !== idle.LastExecutionResult?.EndTimeUtc;
+      });
+      await wait('scan update', () => notices.slice(prior).some(n => n.topic === 'tasks'));
       await wait('dashboard topics', () => topics.every(topic => notices.some(n => n.topic === topic)));
       const after = await form('sessions');
       assert.ok(after.schema.sections.length > before.schema.sections.length);
@@ -306,5 +326,6 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   assert.ok(writes.every(([, path]) => ['Users/AuthenticateByName', 'UI/Command', 'Encoding/CodecParameters', 'System/Configuration/encoding',
     'Encoding/ImageExtractionToneMapParameters', 'Encoding/ImageExtractionToneMapParameters/Command',
     'Encoding/ImageExtractionToneMapParameters/SubOptions',
-    'Environment/DirectoryContents', 'Environment/ValidatePath'].includes(path)));
+    'Environment/DirectoryContents', 'Environment/ValidatePath', started].includes(path)));
+  assert.deepEqual(writes.filter(([, path]) => path === started), [['owner', started]]);
 }
