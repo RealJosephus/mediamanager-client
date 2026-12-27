@@ -3,19 +3,24 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const title = 'Winter crossings';
-const names = ['Harbour', 'Open water', 'Landfall'];
+const episodeNames = [['Harbour', 'Open water', 'Landfall'], ['The lighthouse']];
 
 export async function makeSeriesFixture(directory, movie) {
   const root = join(directory, title);
-  const season = join(root, 'Season 01');
-  await mkdir(season, { recursive: true });
+  await mkdir(root, { recursive: true });
   await writeFile(join(root, 'tvshow.nfo'), '<tvshow><title>' + title + '</title><year>2025</year><lockdata>true</lockdata></tvshow>');
-  for (const [index, name] of names.entries()) {
-    const number = index + 1;
-    const episode = join(season, title + ' S01E0' + number);
-    await copyFile(movie, episode + '.mp4');
-    await writeFile(episode + '.nfo', '<episodedetails><title>' + name + '</title><season>1</season><episode>' + number +
-      '</episode><aired>2025-01-0' + number + '</aired><lockdata>true</lockdata></episodedetails>');
+  for (const [index, names] of episodeNames.entries()) {
+    const season = index + 1;
+    const folder = join(root, 'Season 0' + season);
+    await mkdir(folder, { recursive: true });
+    for (const [position, name] of names.entries()) {
+      const number = position + 1;
+      const episode = join(folder, title + ' S0' + season + 'E0' + number);
+      await copyFile(movie, episode + '.mp4');
+      await writeFile(episode + '.nfo', '<episodedetails><title>' + name + '</title><season>' + season +
+        '</season><episode>' + number + '</episode><aired>2025-0' + season + '-0' + number +
+        '</aired><lockdata>true</lockdata></episodedetails>');
+    }
   }
 }
 
@@ -45,16 +50,21 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
   const load = async () => {
     const { seasons } = await catalog.seriesSeasons(show.id);
     const season = seasons.find(item => item.number === 1);
-    if (!season) return;
+    const sibling = seasons.find(item => item.number === 2);
+    if (!season || !sibling) return;
     const episodes = await catalog.seasonEpisodes(show.id, season.id);
-    if (episodes.length === names.length) return { season, episodes };
+    const more = await catalog.seasonEpisodes(show.id, sibling.id);
+    if (episodes.length === episodeNames[0].length && more.length === episodeNames[1].length)
+      return { season, episodes, sibling, more };
   };
   const full = eventually ? await eventually('all TV episodes', load) : await load();
   assert.ok(full);
-  const { season, episodes } = full;
+  const { season, episodes, sibling, more } = full;
+  const entire = [...episodes, ...more];
   assert.deepEqual(episodes.map(row => row.episodeNumber), [1, 2, 3]);
   assert.ok(episodes.every(row => row.seriesId === show.id && row.seasonId === season.id && row.seasonNumber === 1 && row.playable));
-  assert.equal(new Set(episodes.map(row => row.id)).size, names.length);
+  assert.ok(more.every(row => row.seriesId === show.id && row.seasonId === sibling.id && row.seasonNumber === 2 && row.playable));
+  assert.equal(new Set(entire.map(row => row.id)).size, episodeNames.flat().length);
   const [first, second] = episodes;
   if (projection) {
     for (const [scenario, parameters] of Object.entries({
@@ -65,12 +75,13 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
       const result = await projection(parameters);
       const selected = result.Items.map(item => item.Id);
       t.diagnostic(JSON.stringify({ scenario, types: [...new Set(result.Items.map(item => item.Type))],
-        count: result.TotalRecordCount, episodes: selected.map(id => episodes.findIndex(row => row.id === id) + 1).filter(Boolean) }));
+        count: result.TotalRecordCount, episodes: selected.map(id => entire.findIndex(row => row.id === id) + 1).filter(Boolean) }));
       if (scenario === 'typedSeries' && legacyProjection) {
         assert.ok(selected.includes(show.id));
-        assert.deepEqual(selected.filter(id => episodes.some(row => row.id === id)), episodes.map(row => row.id));
+        assert.deepEqual(selected.filter(id => entire.some(row => row.id === id)), entire.map(row => row.id));
       } else {
-        const children = scenario === 'seriesChildren' ? [season.id] : episodes.map(row => row.id);
+        const children = scenario === 'seriesChildren' ? [season.id, sibling.id] :
+          (scenario === 'season' || scenario === 'seasonChildren' ? episodes : entire).map(row => row.id);
         assert.deepEqual(selected, scenario === 'next' ? [second.id] : children);
         assert.equal(result.TotalRecordCount, children.length);
       }
@@ -96,12 +107,23 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
   } finally { await setPlayed(first.id, false); }
   assert.equal(!!(await catalog.details(first.id)).played, false);
   assert.equal(season.canSetPlayed, true);
-  const states = async () => (await catalog.seasonEpisodes(show.id, season.id)).map(row => [row.id, !!row.played]);
+  assert.equal(sibling.canSetPlayed, true);
+  async function checkSeasons(firstPlayed, secondPlayed) {
+    const updated = await catalog.seriesSeasons(show.id);
+    for (const [target, children, played] of [[season, episodes, firstPlayed], [sibling, more, secondPlayed]]) {
+      const current = await catalog.seasonEpisodes(show.id, target.id);
+      assert.deepEqual(current.map(row => [row.id, !!row.played]), children.map(row => [row.id, played]));
+      assert.equal(updated.seasons.find(row => row.id === target.id)?.played, played);
+    }
+  }
+  await checkSeasons(false, false);
   try {
     await setPlayed(season.id, true);
-    assert.deepEqual(await states(), episodes.map(row => [row.id, true]));
-    const updated = await catalog.seriesSeasons(show.id);
-    assert.equal(updated.seasons.find(row => row.id === season.id)?.played, true);
+    await checkSeasons(true, false);
+    await setPlayed(sibling.id, true);
+    await checkSeasons(true, true);
+    await setPlayed(season.id, false);
+    await checkSeasons(false, true);
   } finally { await setPlayed(show.id, false); }
-  assert.deepEqual(await states(), episodes.map(row => [row.id, false]));
+  await checkSeasons(false, false);
 }
