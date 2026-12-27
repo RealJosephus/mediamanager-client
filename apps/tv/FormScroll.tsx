@@ -17,9 +17,9 @@ export function FormScroll({ children }: { children: ReactNode }) {
 
   const update = useCallback(() => {
     const current = ++generation.current;
-    const field = TextInput.State.currentlyFocusedInput();
     frame.current?.measureInWindow((_, y, __, height) => {
-      if (!frame.current || current !== generation.current) return;
+      if (!frame.current || current !== generation.current || height <= 0) return;
+      const field = TextInput.State.currentlyFocusedInput();
       const inset = inputOverlap(Dimensions.get('screen').height, y, height, !!field, Keyboard.metrics());
       setOverlap(inset);
       if (!field) return;
@@ -39,13 +39,17 @@ export function FormScroll({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     const show = Keyboard.addListener('keyboardDidShow', update);
-    const hide = Keyboard.addListener('keyboardDidHide', () => { ++generation.current; setOverlap(0); });
+    // Next can hide the old editor's keyboard after the new input has focus.
+    // A floating keyboard may then reappear without another inset event.
+    // Re-measure the current editor on both transitions and release space on blur.
+    const hide = Keyboard.addListener('keyboardDidHide', update);
     return () => { ++generation.current; show.remove(); hide.remove(); };
   }, [update]);
 
   const fields = <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" onLayout={Platform.OS === 'android' ? update : undefined}
     style={overlap ? { marginBottom: overlap } : undefined} contentContainerStyle={actionListContent}>{children}</ScrollView>;
-  return Platform.OS === 'android' ? <View ref={frame} collapsable={false} style={{ flex: 1 }} onLayout={update}>
+  return Platform.OS === 'android' ? <View ref={frame} collapsable={false} style={{ flex: 1 }} onLayout={update}
+    onFocus={update} onBlur={update}>
     <EditorContext.Provider value={update}>{fields}</EditorContext.Provider>
   </View> : fields;
 }
