@@ -69,6 +69,8 @@ const initial = value => typeof value === 'string' && /^[^\p{C}\p{Z}]$/u.test(va
 /** @param {string} path @param {URLSearchParams} params @param {(path: string) => Promise<unknown>} get */
 async function libraryPrefixes(path, params, get) {
   const index = new URLSearchParams(params.toString());
+  // The next prefix is the exclusive end of a group even when the cards run backwards.
+  index.set('SortOrder', 'Ascending');
   for (const key of ['StartIndex', 'Limit', 'SortBy', 'Fields', 'EnableImageTypes', 'ImageTypeLimit',
     'NameStartsWithOrGreater', 'ArtistStartsWithOrGreater', 'AlbumArtistStartsWithOrGreater']) index.delete(key);
   const artist = path === 'Artists' || path === 'Artists/AlbumArtists';
@@ -157,19 +159,32 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
   }
   const alphabetical = sort === 'title' && !['suggestions', 'upcoming'].includes(tab);
   let start = offset;
+  /** @type {string[] | undefined} */
+  let ordered;
   if (letter && alphabetical) {
     if (variant) {
       // A prefix jump changes the window in the full list. The count requests never load a second page of media.
       const count = async (prefix = '') => {
         const sizeQuery = new URLSearchParams(params.toString());
+        sizeQuery.set('SortOrder', 'Ascending');
         sizeQuery.set('StartIndex', '0'); sizeQuery.set('Limit', '0');
         if (prefix) sizeQuery.set('NameStartsWithOrGreater', prefix);
         const total = record(await get(path + '?' + sizeQuery)).TotalRecordCount;
         if (!Number.isSafeInteger(total) || total < 0) throw new Error('response');
         return Number(total);
       };
-      const total = await count(), rest = letter === '#' || !total ? total : await count(letter);
-      start = Math.max(0, Math.min(total - 1, descending ? rest : total - rest));
+      const total = await count();
+      if (descending && total > 1) {
+        // The inclusive count for the selected letter would skip every title
+        // in that group. Use the source's next label, including non-Latin ones.
+        ordered = await libraryPrefixes(path, params, get);
+        const position = ordered.indexOf(letter);
+        const after = position < 0 ? letter : ordered[position + 1];
+        start = after === '#' ? total - 1 : after ? await count(after) : 0;
+      } else {
+        start = letter === '#' || total <= 1 ? 0 : total - await count(letter);
+      }
+      start = Math.max(0, Math.min(total - 1, start));
       params.set('StartIndex', String(start));
     } else if (letter === '#') params.set('NameLessThan', 'A');
     else params.set('NameStartsWith', letter);
@@ -184,7 +199,7 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
       return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
     });
   const prefixes = variant && alphabetical && query.prefixThreshold !== undefined && (page.total ?? 0) > query.prefixThreshold
-    ? await libraryPrefixes(path, params, get) : undefined;
+    ? ordered ?? await libraryPrefixes(path, params, get) : undefined;
   return { ...page, start, ...(prefixes ? { prefixes } : {}), alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: tab === 'suggestions' || sort === 'random' ? null : page.next };
 }

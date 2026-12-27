@@ -305,6 +305,48 @@ test('only the Emby source asks for the standalone Next Up feed on each library 
   }
 });
 
+test('Emby jumps to the first card of a whole prefix group in either order without reading other pages', async () => {
+  const names = ['Archive', 'Dawn', 'Dusk', '雪山', '雪景'];
+  const { session, calls } = await fixture(emby, {
+    pager(path, query) {
+      if (path === 'Items/Prefixes') {
+        assert.equal(query.get('SortOrder'), 'Ascending');
+        assert.equal(query.has('Limit'), false);
+        return Response.json([{ Name: 'A' }, { Name: 'D' }, { Name: '雪' }]);
+      }
+      assert.equal(path, 'Users/' + user + '/Items');
+      const lower = query.get('NameStartsWithOrGreater') ?? '';
+      const rows = names.filter(name => name >= lower);
+      const limit = Number(query.get('Limit')), start = Number(query.get('StartIndex'));
+      if (limit === 0) assert.equal(query.get('SortOrder'), 'Ascending');
+      else {
+        assert.equal(lower, '');
+        assert.equal(limit, 1);
+      }
+      if (query.get('SortOrder') === 'Descending') rows.reverse();
+      return Response.json({ Items: rows.slice(start, start + limit).map(Name => ({
+        Name, Type: 'Movie', Id: String(names.indexOf(Name) + 1).repeat(32),
+      })), TotalRecordCount: rows.length });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  for (const [letter, descending, start, title] of [
+    ['D', false, 1, 'Dawn'], ['D', true, 2, 'Dusk'], ['雪', true, 0, '雪景'], ['A', true, 4, 'Archive'],
+  ] as const) {
+    const before = calls.length;
+    const page = await session.libraryPage!(revision, {
+      viewId: a, tab: 'movies', sort: 'title', offset: 0, limit: 1, letter, descending, prefixThreshold: 0,
+    });
+    assert.equal(page.start, start);
+    assert.equal(page.entries[0]!.title, title);
+    assert.equal(page.total, names.length);
+    assert.deepEqual(page.prefixes, ['A', 'D', '雪']);
+    const sent = calls.slice(before);
+    assert.equal(sent.filter(item => item.path === 'Items/Prefixes').length, 1);
+    assert.equal(sent.filter(item => item.query.get('Limit') === '1').length, 1);
+  }
+});
+
 test('a series shelf queries whole shows and shares each library ordering with the grid', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, {
