@@ -118,12 +118,12 @@ for (const scenario of ['album', 'quality', 'playlist', 'playlist-casting', 'pla
               grants++;
               return json({ UserId: user, CanEdit: false });
             }
-            if (path === '/Playlists/' + playlist.Id + '/Items') {
+            if (path === '/emby/Playlists/' + playlist.Id + '/Items') {
               const offset = Number(params.get('StartIndex'));
               pages.push(offset);
               const tracks = Array.from({ length: 42 }, (_, index) => {
                 const Id = index % 5 === 4 ? intro : main;
-                return { Id, MediaSourceId: Id, PlaylistItemId: Id, Type: 'Audio', Name: 'Encore ' + (index + 1),
+                return { Id, MediaSourceId: Id, PlaylistItemId: 'p' + String(index).padStart(32, '0'), Type: 'Audio', Name: 'Encore ' + (index + 1),
                   RunTimeTicks: Id === intro ? 7_000_000 : 200_000_000 };
               });
               return json({ Items: tracks.slice(offset, offset + 40), StartIndex: offset, TotalRecordCount: tracks.length });

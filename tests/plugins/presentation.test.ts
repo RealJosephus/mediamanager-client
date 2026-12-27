@@ -45,7 +45,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
           if (initial.deleteItem && path.startsWith('Items/')) return initial.deleteItem(path, method, new Headers(init?.headers));
           if (path.endsWith('/HomeSections/Move')) initial.moveSection?.(body);
           if (path === 'Playlists') return Response.json({ Id: set });
-          if (path.startsWith('Playlists/')) {
+          if (path.startsWith('Playlists/') || path.startsWith('emby/Playlists/')) {
             const result = initial.playlistWrite?.(path, body, new Headers(init?.headers));
             if (result) return result;
           }
@@ -1442,6 +1442,45 @@ for (const version of ['10.10.2', '10.10.7']) test('Jellyfin ' + version + ' reo
   assert.equal(writes, 1);
 });
 
+test('a reviewed MediaManager addition requires the same strong tag and never retries a refused append', async () => {
+  let tag = 'W/"weak"', writes = 0;
+  const { session } = await fixture(mediaManager, {
+    pager(path) {
+      if (path === 'Users/' + user + '/Items/' + set) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist' });
+      if (path.endsWith('/Users/' + user)) return Response.json({ UserId: user, CanEdit: true });
+      if (path.endsWith('/AddToPlaylistInfo')) return Response.json({ ContainsDuplicates: false, ItemCount: 1 },
+        { headers: { ETag: tag } });
+      assert.equal(path, 'emby/Playlists/' + set + '/Items');
+      return Response.json({ Items: [], TotalRecordCount: 0 });
+    },
+    playlistWrite(path, body, headers) {
+      assert.equal(path, 'emby/Playlists/' + set + '/Items');
+      assert.equal(headers.get('if-match'), tag);
+      assert.deepEqual(body, { Ids: a, userId: user, SkipDuplicates: true });
+      writes++;
+      return new Response(null, { status: 412 });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  const review = async () => {
+    const result = await session.reviewPlaylistAddition!(revision, { id: set, title: 'Encore', itemIds: [a] });
+    assert.ok(result && !result.containsDuplicates);
+    return result.review;
+  };
+  const submit = (review: string) => session.editPlaylist!(revision, { type: 'add', id: set,
+    itemIds: [a], decision: { review, duplicates: 'skip' } });
+  await assert.rejects(review(), /response/);
+  tag = '"one"';
+  const stale = await review();
+  tag = '"two"';
+  await assert.rejects(submit(stale), /configuration-changed/);
+  assert.equal(writes, 0);
+  const current = await review();
+  await assert.rejects(submit(current), /configuration-changed/);
+  await assert.rejects(submit(current), /configuration-changed/);
+  assert.equal(writes, 1);
+});
+
 test('a playlist duplicate decision is scoped to the selection, edit grant and current membership', async () => {
   const contents = [a], writes: Row[] = [];
   let allowed = true, edition = 'first';
@@ -1699,13 +1738,17 @@ test('Emby requires a matching editable playlist when item details omit the writ
 
 for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(name + ' authorizes playlist writes and addresses repeated tracks using provider membership semantics', async () => {
-    const precise = connect === emby;
+    const native = connect === mediaManager, variant = connect === emby, precise = native || variant;
+    const members = (native ? 'emby/' : '') + 'Playlists/' + set + '/Items';
+    const handle = (index: number) => native ? 'p' + String(index).padStart(32, '0') : String(index);
     let writable = true, stale = false, missing = false, entryGeneration = 0;
     let order = precise ? [0] : [0, 1, 2], after: number[] | undefined;
     const writes: string[] = [];
-    const { session, calls } = await fixture(connect, { playlistWrite(path) {
+    const { session, calls } = await fixture(connect, { playlistWrite(path, body, headers) {
       writes.push(path);
-      if (precise) after = path.endsWith('/Delete') ? [0, 1] : path.includes('/Move/') ? [0, 2, 1] : [0, 1, 2];
+      if (precise) after = body.Ids ? [0, 1, 2] : path.includes('/Move/') ? [0, 2, 1] : [0, 1];
+      assert.equal(headers.get('if-match'), native && body.Ids ? '"append-1"' : null);
+      if (native && body.Ids) return Response.json({ ItemAddedCount: 2 });
     }, pager(path, params) {
       const accountItems = 'Users/' + user + '/Items', list = 'Playlists/' + set;
       const row = { Id: set, Name: 'Encore', Type: 'Playlist', Etag: 'edition-11', CanEditItems: precise && writable };
@@ -1713,10 +1756,14 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
       if (path === accountItems && params.has('IncludeItemTypes')) return Response.json({ Items: [row] });
       if (path === list + '/Users/' + user) return Response.json({ UserId: user, CanEdit: writable });
       if (path === list) return missing ? new Response(null, { status: 404 }) : Response.json({ ItemIds: [a, b, a] });
-      assert.equal(path, precise ? accountItems : list + '/Items');
-      if (precise) { assert.equal(params.get('ParentId'), set); assert.equal(params.get('SortBy'), 'ListItemOrder'); }
+      if (native && path === 'emby/' + list + '/AddToPlaylistInfo') {
+        return Response.json({ ContainsDuplicates: true, ItemCount: 2 }, { headers: { ETag: '"append-1"' } });
+      }
+      assert.equal(path, variant ? accountItems : members);
+      if (variant) { assert.equal(params.get('ParentId'), set); assert.equal(params.get('SortBy'), 'ListItemOrder'); }
       const entries = [a, b, stale ? b : a].map((item, index) => ({ Type: 'Audio', Name: 'Live', Id: item,
-        PlaylistItemId: item, ListItemEntryId: precise ? String(10 + entryGeneration + index) : undefined }));
+        PlaylistItemId: native && !missing ? handle(10 + entryGeneration + index) : item,
+        ListItemEntryId: variant ? handle(10 + entryGeneration + index) : undefined }));
       const items = order.map(index => entries[index]);
       if (after) {
         if (after[1] === 2) entryGeneration += 100;
@@ -1729,16 +1776,22 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.equal((await session.playlistDirectory!(revision, 0)).entries[0]?.id, set);
     assert.deepEqual(await session.editPlaylist!(revision, { type: 'create', name: ' Encore ', itemIds: [a] }), { id: set });
     const created = calls.at(-1)!;
-    assert.equal(precise ? created.query.get('Name') : created.body.Name, 'Encore');
-    assert.equal(precise ? created.query.get('Ids') : created.body.Ids[0], a);
-    await session.editPlaylist!(revision, { type: 'add', id: set, itemIds: [b, a] });
+    assert.equal(variant ? created.query.get('Name') : created.body.Name, 'Encore');
+    assert.equal(variant ? created.query.get('Ids') : created.body.Ids[0], a);
+    const add = { type: 'add' as const, id: set, itemIds: [b, a] };
+    if (native) {
+      await assert.rejects(session.editPlaylist!(revision, add), /configuration-changed/);
+      const summary = await session.reviewPlaylistAddition!(revision, { ...add, title: 'Encore' });
+      assert.ok(summary?.containsDuplicates);
+      await session.editPlaylist!(revision, { ...add, decision: { review: summary.review, duplicates: 'keep' } });
+    } else await session.editPlaylist!(revision, add);
     const lastWrite = () => calls.findLast(call => call.method !== 'GET')!;
     const added = lastWrite();
     assert.equal(precise ? added.body.Ids : added.query.get('Ids'), b + ',' + a);
     if (precise) assert.equal(added.body.SkipDuplicates, false);
     const list = await session.mediaList!(revision, set, 0);
     assert.deepEqual(list.entries.map(row => row.card.id), [a, b, a]);
-    assert.equal(!!list.canMix, !precise);
+    assert.equal(!!list.canMix, !variant);
     assert.deepEqual(list.entries.map(row => row.canMove), [true, true, precise]);
     assert.equal(list.entries[2]?.firstCopyOnly, !precise);
     assert.equal(list.entries[2]?.removal, precise ? 'single' : 'all-copies');
@@ -1750,9 +1803,9 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
     assert.ok(playing.entries.every(row => !row.canRemove && !row.canMove));
     assert.deepEqual(calls.slice(beforePlayback).map(call => [call.method, call.path]), [
       ['GET', 'Users/' + user + '/Items/' + set],
-      ['GET', precise ? 'Users/' + user + '/Items' : 'Playlists/' + set + '/Items'],
+      ['GET', variant ? 'Users/' + user + '/Items' : members],
     ]);
-    const chosen = { id: set, index: 2, entryId: precise ? '12' : a, itemId: a };
+    const chosen = { id: set, index: 2, entryId: precise ? handle(12) : a, itemId: a };
     const remove = { ...chosen, type: 'remove' as const, confirmAllCopies: false };
     const move = { ...chosen, type: 'move' as const, to: 1 };
     if (!precise) {
@@ -1760,19 +1813,24 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
       await assert.rejects(session.editPlaylist!(revision, move), /forbidden/);
     }
     await session.editPlaylist!(revision, { ...move, index: precise ? 2 : 0 });
-    assert.equal(lastWrite().path, 'Playlists/' + set + '/Items/' + chosen.entryId + '/Move/1');
-    const moved = precise ? { ...remove, index: 1, entryId: '112' } : remove;
+    assert.equal(lastWrite().path, members + '/' + chosen.entryId + '/Move/1');
+    const moved = precise ? { ...remove, index: 1, entryId: handle(112) } : remove;
     if (precise) await assert.rejects(session.editPlaylist!(revision, { ...remove, index: 1 }), /configuration-changed/);
     await session.editPlaylist!(revision, { ...moved, confirmAllCopies: !precise });
     assert.equal(lastWrite().query.get('EntryIds'), moved.entryId);
-    assert.equal(lastWrite().method, precise ? 'POST' : 'DELETE');
-    assert.equal(lastWrite().path, 'Playlists/' + set + '/Items' + (precise ? '/Delete' : ''));
+    assert.equal(lastWrite().method, variant ? 'POST' : 'DELETE');
+    assert.equal(lastWrite().path, members + (variant ? '/Delete' : ''));
     assert.equal(writes.length, 3);
     if (precise) assert.deepEqual(order, [0, 1]);
     const count = calls.filter(call => call.method !== 'GET').length;
     stale = true;
     await assert.rejects(session.editPlaylist!(revision, { ...remove, confirmAllCopies: true }), /configuration-changed/);
     stale = false; missing = true;
+    if (native) {
+      const unsafe = await session.mediaList!(revision, set, 0);
+      assert.ok(unsafe.entries.every(member => !member.canMove && !member.canRemove));
+      assert.ok(calls.every(call => call.path !== 'Playlists/' + set));
+    }
     if (!precise) {
       const unknown = await session.mediaList!(revision, set, 0);
       assert.equal(unknown.entries[0]?.canMove, false);

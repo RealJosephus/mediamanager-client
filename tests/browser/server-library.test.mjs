@@ -2925,9 +2925,9 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
         return json(200, { Items: [playlist], TotalRecordCount: 1 });
       if (url.pathname === '/media/Users/' + user + '/Items/' + playlist.Id) return json(200, playlist);
       if (url.pathname === '/media/Playlists/' + playlist.Id + '/Users/' + user) return json(200, { UserId: user, CanEdit: false });
-      if (url.pathname === '/media/Playlists/' + playlist.Id + '/Items') {
-        const Items = (playlistChanged ? screeningOrder.toReversed() : screeningOrder).map(Id => ({
-          Id, PlaylistItemId: Id, SeriesId: seriesId, SeriesName: 'Starlight', Type: 'Episode', RunTimeTicks: 100000000,
+      if (url.pathname === '/media/emby/Playlists/' + playlist.Id + '/Items') {
+        const Items = (playlistChanged ? screeningOrder.toReversed() : screeningOrder).map((Id, index) => ({
+          Id, PlaylistItemId: 'p' + String(index).padStart(32, '0'), SeriesId: seriesId, SeriesName: 'Starlight', Type: 'Episode', RunTimeTicks: 100000000,
           Name: Id === ep2Id ? 'Drift' : Id === ep1Id ? 'Launch' : 'Orbit',
         }));
         return json(200, { Items, TotalRecordCount: Items.length });
@@ -8211,7 +8211,7 @@ test('nested folders distinguish direct counts and keep the path clear of Back o
   assert.equal(await path.count(), 0);
 });
 
-test('persistent playlists preserve duplicate rows, recheck permissions and confirm removal of all copies', { timeout: 90000 }, async t => {
+test('persistent playlists preserve duplicate rows, recheck permissions and remove just the chosen copy', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), library = '2'.repeat(32), id = '3'.repeat(32);
   const feature = { Id: '4'.repeat(32), Name: 'A feature', Type: 'Movie' };
@@ -8223,6 +8223,8 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const favorites = [feature, other];
   const items = [], writes = [];
   const additions = [];
+  const occurrence = index => 'p' + String(writes.length * 100 + index).padStart(32, '0');
+  const additionTag = adding => '"add-' + writes.length + '-' + adding + '"';
   const guest = '8'.repeat(32), former = '9'.repeat(32), settingsWrites = [];
   let shares = [{ UserId: former, CanEdit: false }], published = false, settingsVersion = 0, conflict = true;
   let editable = true, created = false, paged = false, denyDirectory = false;
@@ -8293,8 +8295,8 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       ++settingsVersion;
       return res.writeHead(204).end();
     }
-    if (path === '/Playlists/' + id + '/Items' && req.method === 'GET') return json(200, {
-      Items: items.map(row => ({ ...row, PlaylistItemId: row.Id })), TotalRecordCount: items.length,
+    if (path === '/emby/Playlists/' + id + '/Items' && req.method === 'GET') return json(200, {
+      Items: items.map((row, i) => ({ ...row, PlaylistItemId: occurrence(i) })), TotalRecordCount: items.length,
     });
     if (req.method === 'POST' && path === '/Playlists') {
       const parts = [];
@@ -8307,6 +8309,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
     if (!editable) return json(403, {});
     if (path === '/emby/Playlists/' + id + '/AddToPlaylistInfo' && req.method === 'GET') {
       if (url.searchParams.get('userId') !== user) return json(403, {});
+      res.setHeader('ETag', additionTag(url.searchParams.get('Ids')));
       return json(200, { ItemCount: 1, ContainsDuplicates: items.some(row => row.Id === url.searchParams.get('Ids')) });
     }
     if (path === '/emby/Playlists/' + id + '/Items' && req.method === 'POST') {
@@ -8315,13 +8318,15 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
       const body = JSON.parse(Buffer.concat(parts));
       additions.push(body);
       const adding = body.Ids;
+      if (req.headers['if-match'] !== additionTag(adding)) return json(412, {});
       if (body.SkipDuplicates && items.some(row => row.Id === adding)) return json(200, { ItemAddedCount: 0 });
       writes.push('add-' + adding); items.push(adding === short.Id ? short : feature);
       return json(200, { ItemAddedCount: 1 });
-    } else if (path === '/Playlists/' + id + '/Items' && req.method === 'DELETE') {
-      const itemId = url.searchParams.get('EntryIds');
-      writes.push('remove-' + itemId); items.splice(0, items.length, ...items.filter(row => row.Id !== itemId));
-    } else if (path === '/Playlists/' + id + '/Items/' + short.Id + '/Move/0' && req.method === 'POST') {
+    } else if (path === '/emby/Playlists/' + id + '/Items' && req.method === 'DELETE') {
+      const index = items.findIndex((_, i) => occurrence(i) === url.searchParams.get('EntryIds'));
+      if (index < 0) return json(409, {});
+      writes.push('remove-' + index); items.splice(index, 1);
+    } else if (path === '/emby/Playlists/' + id + '/Items/' + occurrence(1) + '/Move/0' && req.method === 'POST') {
       writes.push('move'); items.unshift(items.splice(1, 1)[0]);
     } else return json(404, {});
     return res.writeHead(204).end();
@@ -8450,8 +8455,8 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   const panel = page.getByRole('dialog', { name: 'Weekend', exact: true });
   assert.equal(await panel.locator('.library-page-head').evaluate(node => getComputedStyle(node).position), 'sticky');
   const row = i => panel.locator('[data-member]').nth(i);
-  await row(2).getByText('Only the first copy can be moved.').waitFor();
-  assert.equal(await row(2).getByRole('button', { name: 'Move item up' }).count(), 0);
+  await row(2).getByRole('button', { name: 'Move item up' }).waitFor();
+  assert.equal(await row(2).getByText('Only the first copy can be moved.').count(), 0);
   await row(1).getByRole('button', { name: 'Move item up' }).waitFor();
   const desktop = page.viewportSize();
   const settings = page.getByRole('dialog', { name: 'Playlist settings', exact: true });
@@ -8546,14 +8551,18 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   await more(2).click();
   const duplicate = page.getByRole('dialog', { name: feature.Name, exact: true });
   await duplicate.getByRole('button', { name: 'Play from here' }).waitFor();
-  assert.equal(await duplicate.getByRole('button', { name: /Move item/ }).count(), 0);
+  await duplicate.getByRole('button', { name: 'Move item up' }).waitFor();
   await duplicate.getByRole('button', { name: 'Remove from playlist' }).click();
   const confirm = page.getByRole('alertdialog');
-  await confirm.getByText(/every copy/).waitFor();
+  await confirm.getByText('Remove this item from the playlist?').waitFor();
   await confirm.getByRole('button', { name: 'Cancel' }).click();
   assert.ok(await more(2).evaluate(node => node.matches(':focus')));
   await page.setViewportSize(desktop);
   assert.equal(writes.length, 4);
+  await row(2).getByRole('button', { name: 'Remove from playlist' }).click();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await panel.getByText('Showing 2 items', { exact: true }).waitFor();
+  assert.deepEqual(items.map(row => row.Id), [short.Id, feature.Id]);
   await row(1).getByRole('button', { name: 'Remove from playlist' }).click();
   await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
   await panel.getByText('Showing 1 item', { exact: true }).waitFor();
@@ -8569,7 +8578,7 @@ test('persistent playlists preserve duplicate rows, recheck permissions and conf
   assert.equal(await panel.getByRole('button', { name: 'Playlist settings' }).count(), 0);
   assert.ok(await row(0).locator('.member').evaluate(node => node.matches(':focus')));
   assert.deepEqual(writes, [{ Name: 'Weekend', Ids: [feature.Id], UserId: user, IsPublic: false },
-    'add-' + short.Id, 'add-' + feature.Id, 'move', 'remove-' + feature.Id]);
+    'add-' + short.Id, 'add-' + feature.Id, 'move', 'remove-2', 'remove-1']);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Your playlists' }).waitFor();
   await button('Weekend').waitFor();

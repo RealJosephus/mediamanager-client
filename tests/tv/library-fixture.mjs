@@ -367,7 +367,7 @@ const server = createServer(async (req, res) => {
   if (path === 'Users/' + userId + '/Items/' + managed.Id) return json(200, managed);
   if (path === 'Users' && query.get('IsDisabled') === 'false') return json(200, [guest]);
   if (path === managedPath + '/Users/' + userId) return json(200, { UserId: userId, CanEdit: true });
-  if (path === managedPath + '/Items') return list([]);
+  if (path === 'emby/' + managedPath + '/Items') { record({ sharing }); return list([]); }
   const permissions = [{ UserId: guest.Id, CanEdit: true }];
   if (path === managedPath + '/Users') return json(200, sharing ? permissions : []);
   if (path === managedPath) {
@@ -385,9 +385,9 @@ const server = createServer(async (req, res) => {
   }
   if (path === 'Users/' + userId + '/Items/' + programme.Id) return json(200, programme);
   if (path === 'Playlists/' + programme.Id + '/Users/' + userId) return json(200, { UserId: userId, CanEdit: false });
-  if (path === 'Playlists/' + programme.Id + '/Items') {
+  if (path === 'emby/Playlists/' + programme.Id + '/Items') {
     record({ offset: Number(query.get('StartIndex')) });
-    return list(shorts.map(short => ({ ...short, PlaylistItemId: short.Id })));
+    return list(shorts.map((short, i) => ({ ...short, PlaylistItemId: 'p' + String(i).padStart(32, '0') })));
   }
   for (const short of shorts) {
     if (path === 'Users/' + userId + '/Items/' + short.Id) { record({ item: short.Name }); return json(200, short); }

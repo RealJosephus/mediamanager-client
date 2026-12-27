@@ -66,15 +66,18 @@ function entryId(value) {
 /**
  * The item endpoint exposes only visible children. Read editable membership separately so hidden children
  * and duplicates outside the visible page cannot silently change the target of an edit.
- * @param {{ userId: string; variant: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
+ * @param {{ userId: string; variant: boolean; native: boolean; root: string | URL; request(path: string, init?: RequestInit): Promise<Response>;
  *   readAccount(signal?: AbortSignal): Promise<{ policy: Row }>; collectionWrites?: CollectionWrites;
  *   check(revision: string): { map(row: Row): Member['card'] | undefined; policy: Row; sources: Row[]; playlistEntryIds: boolean;
  *     playlistMove?: PlaylistMoves; playlistSettingsMode?: SettingsMode; playlistAdditionReview?: boolean } }} api
  * @returns {Contract}
  */
-export function playlistMethods({ userId, variant, root, request, check, readAccount, collectionWrites }) {
+export function playlistMethods({ userId, variant, native, root, request, check, readAccount, collectionWrites }) {
   const accountItems = 'Users/' + encodeURIComponent(id(userId)) + '/Items';
   const user = encodeURIComponent(userId);
+  // The server exposes revision-bound occurrences under its Emby prefix.
+  // The regular Jellyfin route addresses media IDs and removes all copies.
+  const occurrencePrefix = native ? 'emby/' : '';
   let writing = false;
   const instance = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let serial = 0;
@@ -165,7 +168,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       params.set('Fields', 'Overview,ProviderIds,ParentId');
     }
     const [page, membership, editable, removal] = await Promise.all([
-      get((collection || variant ? accountItems : base + '/Items') + '?' + params, signal),
+      get((collection || variant ? accountItems : occurrencePrefix + base + '/Items') + '?' + params, signal),
       playlistGrant && !playlistEntryIds ? restricted(base, signal) : undefined,
       collection ? !playback && (!variant || item.CanEditItems !== false) && collectionGrant(revision, signal) : playlistGrant,
       // Repeated order checks must only observe the membership being edited.
@@ -199,7 +202,8 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       const first = members?.indexOf(child) ?? -1;
       const duplicates = first >= 0 && first !== members?.lastIndexOf(child);
       const complete = first >= 0 && !!members;
-      const precise = playlistEntryIds && !!occurrence && (variant || key(occurrence) !== child) && rows.filter((/** @type {Row} */ candidate) =>
+      const precise = playlistEntryIds && !!occurrence && (!native || /^p[0-9a-f]{32}$/.test(occurrence)) &&
+        (variant || key(occurrence) !== child) && rows.filter((/** @type {Row} */ candidate) =>
         entryId(variant ? candidate.ListItemEntryId ?? candidate.PlaylistItemId : candidate.PlaylistItemId) === occurrence).length === 1;
       const canRemove = editable && !!occurrence && (playlistEntryIds ? precise : key(occurrence) === child);
       const firstCopyOnly = !playlistEntryIds && duplicates && first !== index;
@@ -477,16 +481,18 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
     if (item.Name.trim() !== target.title) throw new Error('configuration-changed');
     if (!Array.isArray(target.itemIds) || !target.itemIds.length) throw new Error('response');
     const ids = target.itemIds.map(id);
-    const path = (variant ? '' : 'emby/') + base;
+    const path = occurrencePrefix + base;
     const query = new URLSearchParams({ Ids: ids.join(','), userId });
-    const info = await get(path + '/AddToPlaylistInfo?' + query, signal);
+    const response = await send(path + '/AddToPlaylistInfo?' + query, {}, signal);
+    const tag = native ? strongETag(response) : undefined;
+    const info = record(await response.json());
     const itemCount = totalCount(info.ItemCount);
     if (!itemCount || typeof info.ContainsDuplicates !== 'boolean') throw new Error('response');
     const { list, rows } = await readMediaList(revision, target.id, 0, signal, 'playback');
     if (list.kind !== 'playlist' || list.title !== target.title || list.total === undefined) throw new Error('configuration-changed');
-    const signature = JSON.stringify([itemCount, info.ContainsDuplicates, list.membershipRevision, list.total,
+    const signature = JSON.stringify([tag, itemCount, info.ContainsDuplicates, list.membershipRevision, list.total,
       rows.map(row => [row.Id, row.ListItemEntryId ?? row.PlaylistItemId])]);
-    return { path, signature, start: list.total, itemCount, containsDuplicates: info.ContainsDuplicates };
+    return { path, tag, signature, start: list.total, itemCount, containsDuplicates: info.ContainsDuplicates };
   }
 
   /** @type {NonNullable<Contract['reviewPlaylistAddition']>} */
@@ -538,6 +544,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
           const skip = duplicates === 'skip';
           check(revision);
           const response = await send(current.path + '/Items', { method: 'POST',
+            headers: current.tag ? { 'If-Match': current.tag } : undefined,
             body: JSON.stringify({ Ids: ids.join(','), userId, SkipDuplicates: skip }) }, signal);
           const count = totalCount(record(await response.json()).ItemAddedCount);
           if (count === undefined || count > current.itemCount || (!skip || !current.containsDuplicates) && count !== current.itemCount)
@@ -551,6 +558,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         const { base, editable, collection } = await access(change.id, signal);
         check(revision);
         if (!editable || collection) throw new Error('forbidden');
+        if (native) throw new Error('configuration-changed');
         const before = variant ? (await readMediaList(revision, change.id, 0, signal, 'playback')).list : undefined;
         if (before && before.total === undefined) throw new Error('configuration-changed');
         await send(base + '/Items' + (variant ? '' : '?' + params), { method: 'POST',
@@ -566,7 +574,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
       const member = list.entries.find(row => row.index === index);
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
       if (!member?.entryId || member.entryId !== change.entryId || member.card.id !== change.itemId) throw new Error('configuration-changed');
-      const path = 'Playlists/' + encodeURIComponent(list.id) + '/Items';
+      const path = occurrencePrefix + 'Playlists/' + encodeURIComponent(list.id) + '/Items';
       check(revision);
       if (change.type === 'move') {
         if (!member.canMove || !Number.isSafeInteger(change.to) || change.to < 0 || change.to === index ||
@@ -587,7 +595,7 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
             }
           }
         } else {
-          const confirmed = variant ? await reviewMove(revision, list, member, change.to, signal) : undefined;
+          const confirmed = variant || native ? await reviewMove(revision, list, member, change.to, signal) : undefined;
           check(revision);
           await send(path + '/' + encodeURIComponent(member.entryId) + '/Move/' + change.to, { method: 'POST' }, signal);
           if (confirmed) await confirmOrder(revision, change.id, change.to, confirmed, signal);
@@ -596,11 +604,15 @@ export function playlistMethods({ userId, variant, root, request, check, readAcc
         if (!member.canRemove || (member.removal !== 'single' && !change.confirmAllCopies)) throw new Error('configuration-changed');
         await send(path + (variant ? '/Delete' : '') + '?' + new URLSearchParams({ EntryIds: member.entryId }),
           { method: variant ? 'POST' : 'DELETE' }, signal);
-        if (variant) await confirmOrder(revision, change.id, index, page =>
+        if (variant || native) await confirmOrder(revision, change.id, index, page =>
           (list.total === undefined || page.total === list.total - 1) && !page.entries.some(row => row.entryId === member.entryId), signal);
       } else throw new Error('unsupported');
       check(revision);
       return { id: list.id };
+    } catch (error) {
+      const status = /** @type {{status?: number}} */ (error)?.status;
+      if (status === 412 || status === 409) throw new Error('configuration-changed');
+      throw error;
     } finally { writing = false; }
   };
   /** @param {string} revision @param {readonly string[]} ids @param {AbortSignal} [signal] */

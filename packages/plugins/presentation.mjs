@@ -130,7 +130,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
     const modernFilters = native || !variant && atLeast(version, '10.12');
     const rules = playlistRules?.(version);
-    const playlistEntryIds = rules?.entryIds ?? variant, playlistMove = rules?.move;
+    const playlistEntryIds = rules?.entryIds ?? (native || variant), playlistMove = rules?.move;
     /** @type {import('./playlist-settings.mjs').SettingsMode | undefined} */
     const playlistSettingsMode = native ? 'conditional' : rules?.settings;
     const playlistAdditionReview = native || variant && atLeast(version, '4.8.0.30');
@@ -456,6 +456,6 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed,
+  return { ...playlistMethods({ root, userId, request, variant, native, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed,
     ...sectionEditor ? { homeCandidates } : {}, ...variant ? { hideFromResume } : {} };
 }

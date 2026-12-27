@@ -1578,7 +1578,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal(invalid.outcome, 'blocked');
     assert.equal(invalid.messageCode, 'backup.invalid_archive');
     assert.doesNotMatch(JSON.stringify(invalid), /broken\.zip/);
-    await t.test('a viewer reorders a playlist, confirms duplicate removal and manages sharing', async child => {
+    await t.test('a viewer exchanges duplicate occurrences, removes just one and manages sharing', async child => {
       const owner = catalog.presentation, memberName = 'Matinee guest';
       const viewer = await createViewer(memberName, 'eng');
       child.after(() => viewer.signOut());

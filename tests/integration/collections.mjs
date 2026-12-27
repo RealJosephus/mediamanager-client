@@ -112,7 +112,7 @@ export async function verifyPlaylist(t, source, kind, first, second, { version, 
   if (distinct) {
     assert.equal(last.removal, 'single');
     assert.equal(last.entryId === first, !version.startsWith('10.9.'));
-  } else if (kind === 'emby') {
+  } else if (kind === 'emby' || kind === 'mediamanager') {
     assert.equal(last.removal, 'single');
     assert.notEqual(last.entryId, moved[1].entryId);
   } else {
@@ -120,9 +120,19 @@ export async function verifyPlaylist(t, source, kind, first, second, { version, 
     await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
     remove.confirmAllCopies = true;
   }
+  if (kind === 'mediamanager') {
+    // Both positions still contain exactly the same film after exchanging
+    // the two copies. A handle from the previous order must not remove one.
+    assert.ok(last.canMove);
+    await source.editPlaylist(revision, { ...move, index: last.index, itemId: first, entryId: last.entryId, to: 1 });
+    const swapped = await rows(revision, [second, first, first]);
+    assert.notEqual(swapped[2].entryId, last.entryId);
+    await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
+    remove.entryId = swapped[2].entryId;
+  }
   await source.editPlaylist(revision, remove);
   const refreshed = await source.presentation({ television: true });
-  await rows(refreshed.revision, kind === 'emby' ? [second, first] : [second]);
+  await rows(refreshed.revision, kind === 'jellyfin' ? [second] : [second, first]);
   await assert.rejects(source.editPlaylist(revision, remove), /configuration-changed/);
   return { id, revision: refreshed.revision };
 }
