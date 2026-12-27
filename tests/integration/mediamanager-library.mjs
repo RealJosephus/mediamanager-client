@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
@@ -909,7 +910,19 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         mediamanager: { id: 'dashboard-fixture', name: 'Dashboard fixture', entry: 'index.js' },
       };
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
-      await writeFile(join(source, 'index.js'), `export async function activate(context) {
+      await writeFile(join(source, 'index.js'), `
+      import { rename, writeFile } from 'node:fs/promises';
+      import { join } from 'node:path';
+      export async function activate(context) {
+        await context.register('libraryObserver', {
+          async onLibraryChanged(event, { read, signal }) {
+            if (event.kind !== 'reset') return;
+            const page = await read({ types: ['Movie'], limit: 1 });
+            const temporary = join(context.dataPath, 'sample.tmp');
+            await writeFile(temporary, JSON.stringify(page.items), { signal });
+            await rename(temporary, join(context.dataPath, 'sample.json'));
+          }
+        });
         await context.register('itemResolver', {
           id: 'publications', types: ['Book'], collections: ['books'],
           resolveFile({ candidate }) {
@@ -963,6 +976,19 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       } finally { delete runtime.plugins.installRelease; }
       await act(detail, 'install:0');
       assert.equal(runtime.plugins.get('dashboard-fixture').enabled, true);
+      const sample = join(runtime.plugins.directory, 'data', 'dashboard-fixture', 'sample.json');
+      const deadline = AbortSignal.timeout(15_000);
+      let contents;
+      while (!contents) {
+        contents = await readFile(sample, 'utf8').catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (!contents) await delay(50, undefined, { signal: deadline });
+      }
+      const items = JSON.parse(contents);
+      assert.equal(items.length, 1);
+      assert.equal(items[0].type, 'Movie');
+      assert.equal(Object.hasOwn(items[0], 'path'), false);
       const page = (await view('plugins')).pages.find(entry => entry.label === 'Dashboard fixture');
       const editor = (await view(page.value)).pages.find(entry => entry.label === 'Fixture editor');
       assert.ok(editor.requiresHtml);
@@ -978,8 +1004,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         if (verb === 'Enable') assert.equal(active, 'No active extensions');
         else {
           assert.match(active, /Configuration page/);
-          if (resolvesItems) assert.match(active, /Library item recognition/);
-          else assert.equal(active, 'Configuration page');
+          if (resolvesItems) {
+            assert.match(active, /Library item recognition/);
+            assert.match(active, /Library changes/);
+          } else assert.equal(active, 'Configuration page');
           assert.ok(control.confirmMessage.includes(active));
         }
         const features = name => {

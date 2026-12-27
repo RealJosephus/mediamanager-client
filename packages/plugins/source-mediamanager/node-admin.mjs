@@ -16,7 +16,7 @@ const extensionLabels = new Map([
   ['similar', 'Related items'], ['search', 'Library search'], ['metadata', 'Metadata provider'],
   ['recordingNfo', 'Recording metadata'], ['itemResolver', 'Library item recognition'],
   ['intro', 'Playback introductions'], ['mediaSegment', 'Media segments'], ['playbackObserver', 'Playback activity'],
-  ['route', 'Server routes'],
+  ['libraryObserver', 'Library changes'], ['route', 'Server routes'],
   ['storage', 'Storage adapter'], ['subtitle', 'Subtitle provider'], ['lyric', 'Lyrics provider'],
   ['task', 'Scheduled task'], ['listings', 'Program guide'], ['tuner', 'TV tuner'], ['channel', 'Media channel'],
 ]);

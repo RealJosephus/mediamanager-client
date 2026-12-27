@@ -28,7 +28,8 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     const activityReads = [];
     const installed = (hex, id, Name) => ({
       Id: hex.repeat(32), Name, Version: '1.0.0', CanUninstall: true, Status: 'Active',
-      NodePackage: { id, version: '1.0.0', digest: hex.repeat(64), enabled: true, extensions: ['metadata'] },
+      NodePackage: { id, version: '1.0.0', digest: hex.repeat(64), enabled: true,
+        extensions: id === 'reader' ? ['metadata', 'libraryObserver'] : ['metadata'] },
     });
     const packages = [installed('4', 'archives', 'Archives'), installed('5', 'reader', 'Reader')];
     let packageReads = 0;
@@ -277,6 +278,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       await button('Disable').click();
       const confirmation = monitor.getByRole('alertdialog').filter({ hasText: 'Reader 1.0.0' });
       await confirmation.waitFor();
+      assert.match(await confirmation.innerText(), /Library changes/);
       await until(() => !following(), 'Confirmation did not suspend the package subscription');
       packages.shift();
       const before = packageReads;

@@ -3,6 +3,7 @@ import storage from './storage-labels.mjs';
 // MediaManager-only settings and feedback. Keep data and command identifiers outside the lookup.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Library changes": ["Library changes", "媒体库变更", "媒體庫變更", "媒體庫變更", "ライブラリの変更", "라이브러리 변경 사항", "Änderungen an der Mediathek", "Modifications de la médiathèque", "Cambios en la biblioteca", "تغييرات المكتبة", "שינויים בספרייה"],
   "Playback activity": ["Playback activity", "播放活动", "播放活動", "播放活動", "再生アクティビティ", "재생 활동", "Wiedergabeaktivität", "Activité de lecture", "Actividad de reproducción", "نشاط التشغيل", "פעילות ניגון"],
   "Status after installation": ["Status after installation", "安装后状态", "安裝後狀態", "安裝後狀態", "インストール後の状態", "설치 후 상태", "Status nach der Installation", "État après l’installation", "Estado tras la instalación", "الحالة بعد التثبيت", "מצב לאחר ההתקנה"],
   "Reinstalling will reuse the saved data and settings.": ["Reinstalling will reuse the saved data and settings.", "重新安装将沿用已保存的数据和设置。", "重新安裝將沿用已儲存的資料和設定。", "重新安裝會沿用已儲存的資料和設定。", "再インストールすると、保存済みのデータと設定が引き継がれます。", "다시 설치하면 저장된 데이터와 설정을 그대로 사용합니다.", "Bei der Neuinstallation bleiben gespeicherte Daten und Einstellungen erhalten.", "La réinstallation réutilisera les données et les paramètres enregistrés.", "La reinstalación conservará los datos y la configuración guardados.", "ستُعيد عملية التثبيت استخدام البيانات والإعدادات المحفوظة.", "בהתקנה מחדש ייעשה שימוש בנתונים ובהגדרות שנשמרו."],
