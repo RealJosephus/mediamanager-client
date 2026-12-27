@@ -170,13 +170,17 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     if (stage.hasAttribute('data-controls-locked') || embedded?.busy() ||
       (!embedded && [...document.querySelectorAll('dialog[open], [aria-modal="true"], [role="listbox"], [data-player-drawer="open"]')]
         .some(layer => !layer.contains(stage)))) return;
+    const key = event.key.toLowerCase();
     if (target instanceof Element && target !== document.body && target !== document.documentElement) {
-      if (!stage.contains(target) || target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
+      if (!stage.contains(target)) return;
+      // WebKit can leave the timeline focused after clicking the fullscreen button.
+      // Its range handles seek keys itself but has no editing action for P.
+      const pictureFromTimeline = key === 'p' && target.matches('.timeline-scrubber:not([data-dragging]) > input[type="range"]');
+      if (!pictureFromTimeline && target.closest('input, textarea, select, [contenteditable], [role="textbox"], [role="slider"], summary, a')) return;
       if (target.closest('button, [role="button"], [role="switch"]') && (event.key === ' ' ||
           target.closest('.choice-trigger') && ['ArrowDown', 'ArrowUp'].includes(event.key) ||
           !controls.contains(target) && !target.closest('.player-tools'))) return;
     }
-    const key = event.key.toLowerCase();
     const source = mediaId ?? video;
     const { duration, time, paused, ended } = state;
     const consume = () => { event.preventDefault(); if (embedded) event.stopImmediatePropagation(); wake(); };

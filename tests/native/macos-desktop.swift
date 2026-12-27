@@ -72,8 +72,9 @@ func click(_ frame: CGRect, x: CGFloat, offset: CGFloat = 36) {
     send(.leftMouseDown, at)
     send(.leftMouseUp, at)
 }
-func waitColor(_ id: CGWindowID, magenta: Bool = false) throws -> [Int] {
-    try wait(magenta ? "magenta frame" : "green frame") {
+func waitColor(_ id: CGWindowID, magenta: Bool = false, after action: String? = nil) throws -> [Int] {
+    let color = magenta ? "magenta frame" : "green frame"
+    return try wait(action.map { color + " after " + $0 } ?? color) {
         let rgb = try sample(id)
         let matches = magenta ? min(rgb[0], rgb[2]) > 160 && rgb[1] < 65 : rgb[1] > 170 && max(rgb[0], rgb[2]) < 65
         return matches ? rgb : nil
@@ -169,6 +170,18 @@ let restored: Window = try wait("exit fullscreen to \(resized.frame)") {
 print("Restored WKWebView after Escape at \(restored.frame)")
 _ = try waitColor(restored.id, magenta: true)
 if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSupported() {
+    let _: Bool = try wait("keyboard focus after the fullscreen Space transition") {
+        guard application.isActive else { _ = application.activate(options: []); return nil }
+        return current()?.id == restored.id ? true : nil
+    }
+    // Verify that the player receives keys again before testing the AVKit handoff.
+    press(18) // 1 seeks to green.
+    _ = try waitColor(restored.id, after: "the first keyboard seek out of fullscreen")
+    press(26) // 7 seeks to magenta.
+    _ = try waitColor(restored.id, magenta: true, after: "the second keyboard seek out of fullscreen")
+    guard let paused = current(), paused.title.contains("(Paused)") else {
+        throw TestFailure("The fullscreen transition or keyboard seek resumed the movie")
+    }
     let before = pictureWindows()
     press(35) // P opens the system controller using the current paused frame.
     let picture: CGWindowID = try wait("magenta frame in a separate Picture in Picture window") {
@@ -180,7 +193,7 @@ if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSup
     _ = application.activate(options: [])
     let _: Bool = try wait("return keyboard control to WKWebView") { application.isActive ? true : nil }
     press(18) // 1 seeks the same player to 10% of the movie.
-    _ = try waitColor(picture)
+    _ = try waitColor(picture, after: "seeking in Picture in Picture")
     guard let w = current(), w.title.contains("(Paused)") else { throw TestFailure("Picture in Picture resumed a paused movie") }
     press(35)
     let _: Bool = try wait("dismiss the system picture") { pictureWindows().contains(picture) ? nil : true }

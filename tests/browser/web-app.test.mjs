@@ -2603,6 +2603,18 @@ test('offers system Picture in Picture only when the current native movie suppor
   assert.deepEqual(await page.evaluate(() => window.pipActions), [
     { revision: 1, exit: false, live: false }, { revision: 1, exit: true, live: false },
   ]);
+  const timeline = page.locator('.native-stage .timeline-scrubber input');
+  await timeline.focus();
+  await page.keyboard.press('Alt+p');
+  assert.equal(await page.evaluate(() => window.pipActions.length), 2);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Picture in picture', pressed: true }).waitFor();
+  assert.equal(await timeline.evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Picture in picture', pressed: false }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pipActions.slice(2)), [
+    { revision: 1, exit: false, live: false }, { revision: 1, exit: true, live: false },
+  ]);
   await page.evaluate(() => { window.brokenOutput = true; });
   await alert.filter({ hasText: 'Could not initialize video output.' }).waitFor();
   await page.evaluate(() => { window.pipAvailable = false; window.brokenOutput = false; });
