@@ -3,6 +3,8 @@
   "adminForbidden": "Esta conexión no tiene permisos de administrador.",
   "adminUnauthorized": "El servidor ya no acepta esta conexión.",
   "adminConflict": "La configuración del servidor ha cambiado. Revisa los ajustes actualizados antes de volver a guardar.",
+  "adminSecretConflict": "Han cambiado los ajustes del servidor. Revísalos y vuelve a introducir tus credenciales.",
+  "adminUnverified": "No se ha podido confirmar el guardado. Comprueba los ajustes actuales y vuelve a introducir las credenciales necesarias antes de intentarlo de nuevo.",
   "adminRefresh": "No se pudieron actualizar los ajustes del servidor. Se conservan tus cambios.",
   "pathRule": "Introduce un prefijo de ruta absoluta único para cada regla.",
   "lyricsPermission": "Antes de guardar los permisos, elige si esta cuenta puede gestionar letras.",

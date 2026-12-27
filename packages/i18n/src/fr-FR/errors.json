@@ -3,6 +3,8 @@
   "adminForbidden": "Cette connexion n’a pas les droits d’administration.",
   "adminUnauthorized": "Le serveur n’accepte plus cette connexion.",
   "adminConflict": "La configuration du serveur a changé. Vérifiez les paramètres actualisés avant de réenregistrer.",
+  "adminSecretConflict": "Les paramètres du serveur ont changé. Vérifiez-les et saisissez à nouveau vos identifiants.",
+  "adminUnverified": "Impossible de confirmer l’enregistrement. Vérifiez les paramètres actuels et saisissez à nouveau les identifiants nécessaires avant de réessayer.",
   "adminRefresh": "Impossible d’actualiser les paramètres du serveur. Vos modifications sont conservées.",
   "pathRule": "Saisissez un préfixe de chemin absolu unique pour chaque règle.",
   "lyricsPermission": "Avant d’enregistrer les autorisations, indiquez si ce compte peut gérer les paroles.",

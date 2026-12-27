@@ -808,6 +808,8 @@ async function editAdminSchema(t, engine) {
   let conflictReads = 0;
   const liveWrites = [];
   let network = { CertificatePassword: 'server-private', InternalHttpPort: 8096 };
+  let outboundVersion = 0;
+  const outboundWrites = [];
   const certificate = '/media/owner & cinema.pfx';
   const playlist = '/media/Live & news.m3u';
   let playlistPresent = true, playlistChecks = 0;
@@ -955,6 +957,20 @@ async function editAdminSchema(t, engine) {
         if (!body && encoding.Concurrent === 7 && ++conflictReads === 2) return json(400, {});
         if (!body) res.setHeader('ETag', tag);
         return json(200, encoding);
+      }
+      case '/System/Configuration/OutboundProxy': {
+        const tag = () => '"gateway-' + outboundVersion + '"';
+        if (body) {
+          assert.equal(req.headers['if-match'], tag());
+          outboundWrites.push(body);
+          ++outboundVersion;
+          res.setHeader('ETag', tag());
+          // A second administrator changes only the password before readback.
+          if (outboundWrites.length === 1) ++outboundVersion;
+          return res.writeHead(204).end();
+        }
+        res.setHeader('ETag', tag());
+        return json(200, { Mode: 'manual', Url: 'https://proxy.example', Bypass: [], HasCredentials: true });
       }
       case '/System/Configuration/network': {
         const tag = '"' + (network.CertificatePath ? 'c' : 'd').repeat(64) + '"';
@@ -1222,6 +1238,27 @@ async function editAdminSchema(t, engine) {
   await button('Apply changes').click();
   await page.getByText('Changes saved.', { exact: true }).waitFor();
   assert.equal(network.CertificatePath, '');
+
+  await button('Server outbound proxy').click();
+  const outbound = page.locator('.admin-fields');
+  const proxyName = outbound.getByLabel('Username', { exact: true });
+  const proxyPassword = outbound.getByLabel('Password', { exact: true });
+  await proxyName.fill('operator');
+  await proxyPassword.fill('private-first');
+  await button('Apply changes').click();
+  await page.getByRole('alert').filter({ hasText: 'The save could not be verified' }).waitFor();
+  assert.equal(await page.getByText('Changes saved.', { exact: true }).count(), 0);
+  assert.equal(await proxyName.inputValue(), '');
+  assert.equal(await proxyPassword.inputValue(), '');
+  assert.equal(outboundWrites.length, 1);
+  await proxyName.fill('operator');
+  await proxyPassword.fill('private-second');
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  assert.deepEqual(outboundWrites.map(item => item.Credentials.Password), ['private-first', 'private-second']);
+  assert.equal(await proxyPassword.inputValue(), '');
+  assert.doesNotMatch(await outbound.innerHTML(), /operator|private-first|private-second/);
+  await button('Back to Network').click();
 
   await button('Back to server administration').click();
   await button('Live TV settings').click();

@@ -306,11 +306,21 @@ export async function verifyNetworkSettings(owner, read, restore, kind, folder, 
       assert.equal(manual.values.address, 'http://127.0.0.1:8128');
       assert.ok(manual.editableFields.includes('forget'));
       assert.ok(!JSON.stringify(manual).includes(password) && !JSON.stringify(manual).includes('admin-fixture'));
-      const updated = await owner.saveAdminState({ exceptions: '10.0.0.0/8' }, manual.baselineSnapshot);
+      const replacement = randomUUID();
+      const rotated = await owner.saveAdminState({ username: 'admin-fixture', password: replacement }, manual.baselineSnapshot);
+      assert.deepEqual(rotated.values, manual.values);
+      assert.ok(rotated.editableFields.includes('forget'));
+      assert.ok(!JSON.stringify(rotated).includes(replacement));
+      const updated = await owner.saveAdminState({ exceptions: '10.0.0.0/8' }, rotated.baselineSnapshot);
       assert.ok(updated.editableFields.includes('forget'));
       assert.equal(updated.values.exceptions, '10.0.0.0/8');
-      const direct = await owner.saveAdminState({ mode: 'direct' }, updated.baselineSnapshot);
+      const moved = await owner.saveAdminState({ address: 'http://127.0.0.1:8129/' }, updated.baselineSnapshot);
+      assert.equal(moved.values.address, 'http://127.0.0.1:8129');
+      assert.ok(!moved.editableFields.includes('forget'));
+      const direct = await owner.saveAdminState({ mode: 'direct' }, moved.baselineSnapshot);
       assert.equal(direct.values.mode, 'direct');
+      assert.equal(direct.values.address, '');
+      assert.equal(direct.values.exceptions, '');
       assert.ok(!direct.editableFields.includes('forget'));
     } finally {
       const restored = await owner.saveAdminState({ mode: 'system' }, (await network()).baselineSnapshot);

@@ -1,13 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { SourceAdminState } from '../../packages/plugin-sdk/src/index.ts';
-import { checkedActionDraftKeys, pathDraftKey, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
+import { checkedActionDraftKeys, pathDraftKey, refreshDraft, resetSubmittedSecrets } from '../../packages/app-state/src/admin-draft.ts';
 
 function baseline(values: Record<string, unknown>, editableFields = Object.keys(values)): SourceAdminState {
   return { schema: { version: 1, sections: [{ id: 'group', title: 'Settings',
     fields: Object.keys(values).map(id => ({ id, label: id, kind: 'text' })) }] },
     values, editableFields, baselineSnapshot: {} };
 }
+
+test('a disputed save drops submitted secrets before refresh and preserves independent drafts', () => {
+  const before = baseline({ name: 'one', note: '', key: '', token: '' });
+  const state: SourceAdminState = { ...before, schema: { version: 1, sections: [
+    { id: 'target', title: 'Target', fields: [{ id: 'name', label: 'Name', kind: 'text' },
+      { id: 'key', label: 'Key', kind: 'secret' }, { id: 'note', label: 'Note', kind: 'text' }] },
+    { id: 'other', title: 'Other', fields: [{ id: 'token', label: 'Token', kind: 'secret' }] },
+  ] } };
+  const draft = { name: 'one', note: 'pending', key: 'secret', token: 'unrelated' };
+  const safe = resetSubmittedSecrets(state, draft, { key: 'secret', note: 'pending' });
+  assert.deepEqual(safe, { ...draft, key: '' });
+  assert.equal(draft.key, 'secret');
+  assert.equal(resetSubmittedSecrets(state, draft, { note: 'pending' }), draft);
+  const latest = { ...state, values: { ...state.values, name: 'two' } };
+  assert.deepEqual(refreshDraft(state, safe, latest).values, { ...safe, name: 'two' });
+});
 
 test('record drafts follow label translations but never switch column identities or permissions', () => {
   const state = (id: string, label: string, disabled: boolean): SourceAdminState => ({

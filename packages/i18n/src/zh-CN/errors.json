@@ -3,6 +3,8 @@
   "adminForbidden": "此连接没有管理员权限。",
   "adminUnauthorized": "服务器不再接受此连接。",
   "adminConflict": "服务器配置已变更。请检查刷新后的设置再保存。",
+  "adminSecretConflict": "服务器设置已更改。请核对后重新输入凭据。",
+  "adminUnverified": "无法确认是否已保存。请检查当前设置，如有需要，请重新输入凭据后再试。",
   "adminRefresh": "无法刷新服务器设置。你的编辑内容仍在。",
   "pathRule": "请为每条规则填写唯一的绝对路径前缀。",
   "lyricsPermission": "保存权限前，请选择是否允许此账号管理歌词。",

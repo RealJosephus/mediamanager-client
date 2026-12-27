@@ -1,5 +1,6 @@
 // @ts-check
 import { configurationEditor } from './configuration-admin.mjs';
+import { strongETag, writeConfiguration } from '../media-browser-configuration.mjs';
 
 /** @typedef {import('../media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceAdminState} State */
@@ -12,7 +13,8 @@ const editable = ['mode', 'address', 'exceptions', 'username', 'password', 'forg
 
 /** @param {unknown} value */
 function address(value) {
-  if (typeof value !== 'string' || !/^https?:\/\/[^/?#\\@\s]+\/?$/i.test(value) || /:\/?$/.test(value))
+  if (typeof value !== 'string' || value.length > 8192 || /[\u0000-\u001f\u007f]/.test(value)
+    || !/^https?:\/\/[^/?#\\@\s]+\/?$/i.test(value) || /:\/?$/.test(value))
     throw Error('invalid-setting');
   let url;
   try { url = new URL(value); } catch { throw Error('invalid-setting'); }
@@ -48,15 +50,16 @@ export function outboundProxyEditor(request) {
         description: HasCredentials ? tr('Leave both fields empty to keep the current sign-in for this address.') : tr('Optional sign-in') },
       { id: 'password', kind: 'secret', label: tr('Password'), ...manual },
     ];
-    if (HasCredentials) fields.push({ id: 'forget', kind: 'switch', label: tr('Remove saved proxy credentials') });
+    if (HasCredentials) fields.push({ id: 'forget', kind: 'switch', label: tr('Remove saved proxy credentials'), ...manual });
     return { schema: { version: 1, sections: [{ id: 'outbound', title: tr(label), fields }] },
       editableFields: fields.map(field => field.id), values: {
         mode: Mode, address: endpoint, exceptions: Bypass.join(', '), username: '', password: '',
         ...(HasCredentials && { forget: false }),
       }, baselineSnapshot: { page, revisionTag, mode: Mode, address: endpoint, exceptions: Bypass, assigned: HasCredentials } };
   }
-  /** @param {State['baselineSnapshot']} form @param {State['values']} changes @param {Translate} tr */
-  async function save(form, changes, tr) {
+  /** @param {State['baselineSnapshot']} form @param {State['values']} changes @param {Translate} tr
+   * @param {() => () => void} consume */
+  async function save(form, changes, tr, consume) {
     if (form.page !== page || Object.keys(changes).some(key => !editable.includes(key)) ||
         ('forget' in changes && (!form.assigned || typeof changes.forget !== 'boolean'))) throw Error('forbidden');
     const mode = 'mode' in changes ? changes.mode : form.mode;
@@ -66,17 +69,41 @@ export function outboundProxyEditor(request) {
     const exceptions = changes.exceptions;
     if (exceptions !== undefined && typeof exceptions !== 'string' ||
       changes.address !== undefined && typeof changes.address !== 'string') throw Error('invalid-setting');
-    const bypass = typeof exceptions === 'string' ? exceptions.split(/[,\r\n]/).map(s => s.trim()).filter(Boolean) : form.exceptions;
+    const bypass = !manual ? [] : typeof exceptions === 'string' ? exceptions.split(/[,\r\n]/).map(s => s.trim()).filter(Boolean) : form.exceptions;
+    if (!Array.isArray(bypass) || bypass.length > 256 || bypass.some(value => typeof value !== 'string' ||
+      value.length > 512 || /[\s\\?#@%\u0000-\u001f\u007f]/.test(value))) throw Error('invalid-setting');
     const { username = '', password = '', forget } = changes;
     if (typeof username !== 'string' || typeof password !== 'string' ||
-        ((username || password) && (!manual || forget || !username || /[:\r\n]/.test(username) || /[\r\n]/.test(password))))
+        ((username || password) && (!manual || forget || !username.trim() || username.includes(':') ||
+          username.length > 1024 || password.length > 4096 || /[\u0000-\u001f\u007f]/.test(username + password))))
       throw Error('invalid-setting');
     const credentials = username ? { Username: username, Password: password }
       : forget || !manual || endpoint !== form.address ? null : undefined;
     const current = await review(path);
     if (current.revisionTag !== form.revisionTag) throw Error('configuration-changed');
-    await current.commit({ Mode: mode, Url: endpoint, Bypass: manual ? bypass : [], Credentials: credentials });
-    return load(tr);
+    const body = writeConfiguration(path, { Mode: mode, Url: endpoint, Bypass: bypass, Credentials: credentials });
+    const reopen = consume();
+    let response;
+    try { response = await current.write(path, { method: 'POST', body }); }
+    catch (error) {
+      if (error instanceof Error && ['configuration-changed', 'forbidden', 'unauthorized'].includes(error.message)) throw error;
+      if (/** @type {{status?: number}} */ (error)?.status === 400) {
+        reopen();
+        throw Error('invalid-setting');
+      }
+      throw Error('configuration-unverified');
+    }
+    // Two password-only edits have identical public settings. Only the
+    // generation returned by this write identifies the expected readback.
+    try {
+      const committed = strongETag(response);
+      if (response.status !== 204 || committed === current.revisionTag) throw Error('response');
+      const result = await load(tr), actual = result.baselineSnapshot;
+      if (actual.revisionTag !== committed || actual.mode !== mode || actual.address !== endpoint ||
+        actual.assigned !== (credentials === undefined ? form.assigned : !!credentials) ||
+        JSON.stringify(actual.exceptions) !== JSON.stringify(bypass)) throw Error('response');
+      return result;
+    } catch { throw Error('configuration-unverified'); }
   }
   return { page, label, load, save };
 }

@@ -1,4 +1,4 @@
-import { different, pathDraftKey, refreshDraft } from './admin-draft.ts';
+import { different, pathDraftKey, refreshDraft, resetSubmittedSecrets } from './admin-draft.ts';
 import { i18n } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
@@ -160,7 +160,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
           different(previous.values[id], values[id]) ? values[id] : next.values[id]]));
         next = await host.previewAdminView(slotId, next.revision, selected);
       }
-      if (token === lifetime.current) refresh(previous, values, next, true);
+      if (token !== lifetime.current) return;
+      refresh(previous, values, next, true);
+      return true;
     } catch {
       if (token !== lifetime.current) return;
       setError('refresh-failed');
@@ -224,7 +226,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     }
   }
 
-  async function run(perform: (snapshot: AdminView) => Promise<void>, submitted = draft) {
+  async function run(perform: (snapshot: AdminView) => Promise<void>, submitted = draft, written = {}) {
     if (!view || operation.current || conflict) return false;
     const token = lifetime.current;
     operation.current = true;
@@ -237,8 +239,13 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       const code = error instanceof Error ? error.message : 'request';
       // Only announce a conflict with the matching snapshot and rebased draft.
       // A failed refresh has no current server values to compare against.
-      if (code === 'configuration-changed') await reconcile(view, submitted);
-      else setError(code);
+      if (code === 'configuration-changed' || code === 'configuration-unverified') {
+        const safe = resetSubmittedSecrets(view, submitted, written);
+        const refreshed = await reconcile(view, safe);
+        if (token !== lifetime.current) return false;
+        if (code === 'configuration-unverified') setError(code);
+        else if (refreshed && safe !== submitted) setError('configuration-secrets-changed');
+      } else setError(code);
       return false;
     } finally {
       if (token === lifetime.current) { operation.current = false; setBusy(false); }
@@ -256,7 +263,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       if (token !== lifetime.current) return;
       refresh(snapshot, draft, next, false, changed);
       setResult({ outcome: 'completed', message: '' });
-    });
+    }, draft, changed);
   }
 
   function cancelAction() {
@@ -481,6 +488,8 @@ export function adminErrorKey(code: string) {
     case 'forbidden': return 'errors:adminForbidden';
     case 'unauthorized': return 'errors:adminUnauthorized';
     case 'configuration-changed': return 'errors:adminConflict';
+    case 'configuration-secrets-changed': return 'errors:adminSecretConflict';
+    case 'configuration-unverified': return 'errors:adminUnverified';
     case 'refresh-failed': return 'errors:adminRefresh';
     case 'invalid-path-rule': return 'errors:pathRule';
     case 'lyric-permission-required': return 'errors:lyricsPermission';

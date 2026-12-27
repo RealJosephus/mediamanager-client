@@ -3,6 +3,8 @@
   "adminForbidden": "此連線沒有管理員許可權。",
   "adminUnauthorized": "伺服器不再接受此連線。",
   "adminConflict": "伺服器配置已變更。請檢查重新整理後的設定再儲存。",
+  "adminSecretConflict": "伺服器設定已變更。請確認後重新輸入認證資訊。",
+  "adminUnverified": "無法確認是否已儲存。請檢查目前設定，必要時請重新輸入認證資訊再試一次。",
   "adminRefresh": "無法重新整理伺服器設定。你的編輯內容仍在。",
   "pathRule": "請為每條規則填寫唯一的絕對路徑字首。",
   "lyricsPermission": "儲存許可權前，請選擇是否允許此帳號管理歌詞。",

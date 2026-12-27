@@ -383,7 +383,8 @@ function taskStatus(id, record, values, tr) {
  *   validateDirectory?: ReturnType<typeof directoryValidator>, paths?: ReturnType<typeof serverPaths>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
  *   networkEditor?: { page: string, label: string, load(tr: Translate): Promise<AdminState>,
- *     save(form: AdminState['baselineSnapshot'], changes: AdminState['values'], tr: Translate): Promise<AdminState> },
+ *     save(form: AdminState['baselineSnapshot'], changes: AdminState['values'], tr: Translate,
+ *       consume: () => () => void): Promise<AdminState> },
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, categoryCountsOnly?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
  *   encodingPages?: (settings: Readonly<Record<string, unknown>>, tr: Translate) => AdminState['pages'],
@@ -1010,8 +1011,18 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
       if (baseline.page !== 'overview') {
         const form = resolveForm(baseline);
-        if (options.networkEditor?.page === baseline.page) {
-          return publish(await options.networkEditor.save(form, changes, tr));
+        const editor = options.networkEditor;
+        if (editor?.page === baseline.page) {
+          const grant = { ...baseline };
+          const next = await editor.save(form, changes, tr, () => {
+            resolveForm(grant);
+            const reviewed = forms.get(editor.page);
+            forms.delete(editor.page);
+            // Only a definitive validation rejection can reopen this grant.
+            return () => { if (reviewed && !forms.has(editor.page)) forms.set(editor.page, reviewed); };
+          });
+          if (forms.has(editor.page)) throw Error('configuration-changed');
+          return publish(next);
         }
         return publish(await savePage(baseline.page, form, changes, form.presentation === 'form' ? 'form' : undefined));
       }

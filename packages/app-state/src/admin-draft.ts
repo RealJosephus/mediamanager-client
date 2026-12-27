@@ -44,6 +44,14 @@ export function different(left: unknown, right: unknown) {
   return JSON.stringify(left) !== JSON.stringify(right);
 }
 
+// A refreshed form can identify another destination even when the fields
+// have the same IDs. Never carry submitted credentials to that destination.
+export function resetSubmittedSecrets(view: Baseline, draft: Values, submitted: Values) {
+  const reset = view.schema.sections.flatMap(section => section.fields.filter(field =>
+    field.kind === 'secret' && Object.hasOwn(submitted, field.id)).map(field => [field.id, view.values[field.id]]));
+  return reset.length ? { ...draft, ...Object.fromEntries(reset) } : draft;
+}
+
 // An action's display index can be reassigned to a different record after a refresh.
 // Only retain the traversal for the same owner. Grants stay with the original revision.
 export function pathDraftKey(view: Pick<Baseline, 'actionDraftKeys'>, id: string) {
