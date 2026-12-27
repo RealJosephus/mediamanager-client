@@ -89,6 +89,7 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
     assert_eq!(request(player, protected, 1, 0.0, "cache"), "empty");
     assert_eq!(request(player, protected, 2, 72.25, "cache"), "empty");
 
+    let saved_route = mediamanager_outbound::current();
     for name in [
         "movie",
         "cancel",
@@ -104,10 +105,25 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
         "appeared",
         "ambiguous",
         "subtitles",
+        "proxied",
     ] {
+        let endpoint = if name == "proxied" {
+            // An unresolvable target plus a conflicting environment exclusion
+            // proves both the live player and its independent AVIO probe use
+            // the new host policy without recreating the player.
+            let proxy = mediamanager_outbound::Policy::new(mediamanager_outbound::Settings {
+                mode: mediamanager_outbound::Mode::Manual,
+                url: url.replacen("http://", "http://timeline:fixture%40host@", 1),
+                bypass: String::new(),
+            })?;
+            mediamanager_outbound::activate(proxy);
+            "http://preview.invalid:8400"
+        } else {
+            &url
+        };
         let file = format!("{name}.mkv");
         player.open_at_with_options(
-            &format!("{url}/{file}"),
+            &format!("{endpoint}/{file}"),
             0.0,
             true,
             None,
@@ -317,15 +333,15 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             assert_eq!(request(player, revision, 3, 70.0, "cache"), "probe");
         } else {
             let value = request(player, revision, 2, 72.25, "probe");
-            if matches!(name, "movie" | "plain") {
+            if matches!(name, "movie" | "plain" | "proxied") {
                 assert!(
                     value.starts_with("data:image/png;base64,"),
                     "Distant remote picture: {value}"
                 );
-                let image = if name == "movie" {
-                    "remote.txt"
-                } else {
-                    "plain.txt"
+                let image = match name {
+                    "movie" => "remote.txt",
+                    "proxied" => "proxied.txt",
+                    _ => "plain.txt",
                 };
                 std::fs::write(root.join(image), value)?;
             } else {
@@ -354,5 +370,21 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
     }
     player.stop()?;
     wait(|| player.status().idle, "The preview movie did not close");
+    mediamanager_outbound::activate(saved_route);
+    if let Some(log) = std::env::var_os("MEDIAMANAGER_MPV_LOG") {
+        let contents = std::fs::read(log)?;
+        let text = String::from_utf8_lossy(&contents);
+        let relay = url::Url::parse(mediamanager_outbound::bridge()?)?;
+        assert!(
+            !text.contains(relay.password().unwrap()),
+            "The native player logged the proxy token"
+        );
+        assert!(
+            !text
+                .to_ascii_lowercase()
+                .contains("proxy-authorization: basic "),
+            "The native player logged a proxy credential"
+        );
+    }
     Ok(())
 }

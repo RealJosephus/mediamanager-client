@@ -13,6 +13,18 @@ from pathlib import Path
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
+        proxy = self.headers.get_all("Proxy-Authorization", [])
+        if self.path == "http://preview.invalid:8400/proxied.mkv":
+            expected = "Basic " + base64.b64encode(b"timeline:fixture@host").decode("ascii")
+            if proxy != [expected] or self.headers.get("Host") != "preview.invalid:8400":
+                failures.append("Incorrect upstream proxy authentication or host")
+                self.send_error(403)
+                return
+            self.path = "/proxied.mkv"
+        elif proxy or self.path == "/proxied.mkv":
+            failures.append("Leaked proxy credentials or skipped proxy")
+            self.send_error(403)
+            return
         if self.path in captions:
             caption_requests.append(self.path)
             data = captions[self.path]
@@ -112,7 +124,7 @@ def check_pixel(name, channel):
 
 probe_paths = ["/movie.mkv", "/cancel.mkv", "/slow.mkv", "/changed.mkv", "/limited.mkv",
                "/etag.mkv", "/missing.mkv", "/duplicates.mkv", "/modified.mkv", "/compact.mkv",
-               "/plain.mkv", "/appeared.mkv"]
+               "/plain.mkv", "/appeared.mkv", "/proxied.mkv"]
 primary_paths = probe_paths + ["/ambiguous.mkv", "/subtitles.mkv"]
 probes, primary, failures = [], [], []
 with tempfile.TemporaryDirectory() as work:
@@ -135,7 +147,10 @@ with tempfile.TemporaryDirectory() as work:
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}"
-            code = subprocess.call(sys.argv[1:], env={**os.environ, "NATIVE_TIMELINE_URL": url, "NATIVE_TIMELINE_DIR": work})
+            env = {**os.environ, "NATIVE_TIMELINE_URL": url, "NATIVE_TIMELINE_DIR": work}
+            for key in ("no_proxy", "NO_PROXY"):
+                env[key] = ",".join(filter(None, (os.environ.get(key), "preview.invalid")))
+            code = subprocess.call(sys.argv[1:], env=env)
         finally:
             server.shutdown()
             thread.join()
@@ -149,3 +164,4 @@ with tempfile.TemporaryDirectory() as work:
     check_pixel("local.txt", 2)
     check_pixel("remote.txt", 2)
     check_pixel("plain.txt", 2)
+    check_pixel("proxied.txt", 2)
