@@ -80,6 +80,7 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
         ("vo", "gpu-next"),
         ("gpu-sw", "yes"),
         ("audio", "no"),
+        ("osd-level", "0"),
         ("sub-auto", "no"),
         ("pause", "yes"),
         ("sid", "1"),
@@ -157,5 +158,198 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     }
     assert_eq!(player.get("pause").as_deref(), Some("yes"));
     println!("SRT and WebVTT followed unequal cue boundaries in both seek directions");
+    collisions(surface, &player, &dir);
     Ok(())
+}
+
+type Frame = Vec<[u8; 3]>;
+
+fn frame(surface: &Surface) -> Frame {
+    surface
+        .connection
+        .get_image(ImageFormat::Z_PIXMAP, surface.id, 0, 0, 320, 180, u32::MAX)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .data
+        .chunks_exact(4)
+        .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect()
+}
+
+fn ink(pixel: &[u8; 3]) -> bool {
+    pixel[0].max(pixel[2]) > 120 && pixel[1] < 110
+}
+
+fn white(pixel: &[u8; 3]) -> bool {
+    pixel.iter().all(|v| *v > 190)
+}
+
+fn top(image: &Frame, test: fn(&[u8; 3]) -> bool) -> Option<i32> {
+    image.iter().position(test).map(|p| (p / 320) as i32)
+}
+
+fn isolated(surface: &Surface, player: &Player, key: &str, id: &str) -> Frame {
+    player.run(&["set", "secondary-sid", "no"]);
+    player.run(&["set", "sid", "no"]);
+    until("missing clear before single-plane capture", || {
+        let pixels = frame(surface);
+        surface.matches(160, 90, [0, 255, 0]) && !pixels.iter().any(|p| ink(p) || white(p))
+    });
+    player.run(&["set", key, id]);
+    player.run(&["seek", "2", "absolute+exact"]);
+    let mut pixels = Frame::new();
+    until("single subtitle did not cover the center", || {
+        pixels = frame(surface);
+        let sample = &pixels[90 * 320 + 160];
+        if key == "sid" {
+            ink(sample) && !pixels.iter().any(white)
+        } else {
+            white(sample) && !pixels.iter().any(ink)
+        }
+    });
+    pixels
+}
+
+// Reconstruct the expected dual image from the two isolated frames. Compare
+// all BGR channels including antialiased edges, accounting for GPU dithering.
+// These controls have a flat green background and no other OSD objects.
+fn inverse_translation(a: &Frame, b: &Frame, actual: &Frame) -> Option<[i32; 2]> {
+    let shifts = [
+        top(actual, ink)? - top(a, ink)?,
+        top(actual, white)? - top(b, white)?,
+    ];
+    let background = [0, 255, 0];
+    let covered = |p: [u8; 3]| p[0].max(p[2]) > 10 || p[1] < 245;
+    for (i, observed) in actual.iter().enumerate() {
+        let mut expected = background;
+        for (src, dy) in [a, b].into_iter().zip(shifts) {
+            let from = (i as i32 - 320 * dy) as usize;
+            if let Some(pixel) = src.get(from).copied().filter(|p| covered(*p)) {
+                if covered(expected) {
+                    return None;
+                }
+                expected = pixel;
+            }
+        }
+        if observed
+            .iter()
+            .zip(expected)
+            .any(|(x, y)| x.abs_diff(y) > 10)
+        {
+            return None;
+        }
+    }
+    Some(shifts)
+}
+
+fn collisions(surface: &Surface, player: &Player, dir: &Path) {
+    player.run(&["set", "secondary-sub-ass-override", "no"]);
+    player.run(&["set", "secondary-sid", "no"]);
+    player.run(&["set", "sid", "no"]);
+    let movie = dir.join("collision.mkv");
+    player.run(&[
+        "loadfile",
+        movie.to_str().unwrap(),
+        "replace",
+        "-1",
+        "start=2",
+    ]);
+    until("missing dual-plane fixture", || {
+        player.get("path").as_deref() == movie.to_str()
+            && player.get("track-list/count").as_deref() == Some("8")
+            && surface.matches(160, 90, [0, 255, 0])
+    });
+    let collision = |value| player.get("sub-layout-collision").as_deref() == Some(value);
+    for (name, primary, secondary) in [
+        ("ASS + ASS", "1", "2"),
+        ("ASS + PGS", "1", "3"),
+        ("PGS + PGS", "4", "3"),
+        ("PGS + VobSub", "4", "5"),
+    ] {
+        let a = isolated(surface, player, "sid", primary);
+        let b = isolated(surface, player, "secondary-sid", secondary);
+        let overlap = a.iter().zip(&b).filter(|(p, q)| ink(p) && white(q)).count();
+        assert!(
+            overlap > 250,
+            "{name} did not overlap at the authored position"
+        );
+        player.run(&["set", "sub-layout", "original"]);
+        player.run(&["set", "sid", primary]);
+        player.run(&["seek", "2", "absolute+exact"]);
+        until(&format!("{name} did not report original overlap"), || {
+            collision("yes")
+        });
+        player.run(&["set", "sub-layout", "auto"]);
+        let mut moved = None;
+        until(&format!("{name} lost pixels or still overlaps"), || {
+            moved = inverse_translation(&a, &b, &frame(surface));
+            collision("no") && moved.is_some_and(|[first, second]| first == 0 && second < 0)
+        });
+        println!("{name} original overlap={overlap}, restored BGR translations={moved:?}");
+        player.run(&["set", "sub-layout-secondary-lock", "yes"]);
+        until(&format!("{name} ignored a locked secondary"), || {
+            inverse_translation(&a, &b, &frame(surface))
+                .is_some_and(|[first, second]| first > 0 && second == 0)
+        });
+        player.run(&["set", "sub-layout-secondary-lock", "no"]);
+        until("unlock did not restore both redraw regions", || {
+            inverse_translation(&a, &b, &frame(surface)) == moved
+        });
+        if name == "PGS + PGS" {
+            player.run(&["set", "sub-layout", "split"]);
+            until("split mode did not use both ends of the viewport", || {
+                inverse_translation(&a, &b, &frame(surface))
+                    .is_some_and(|[first, second]| first > 50 && second < -50)
+            });
+            player.run(&["set", "sub-layout", "bar"]);
+            until(
+                "bar did not preserve a separate video and subtitle area",
+                || {
+                    let pixels = frame(surface);
+                    surface.matches(160, 60, [0, 255, 0])
+                        && surface.matches(10, 60, [0; 3])
+                        && surface.matches(10, 165, [0; 3])
+                        && top(&pixels, ink).is_some_and(|y| y >= 155)
+                        && top(&pixels, white).is_some_and(|y| (135..155).contains(&y))
+                },
+            );
+            player.run(&["set", "sub-layout", "auto"]);
+            player.run(&["seek", "7", "absolute+exact"]);
+            until("PGS display clear left stale pixels", || {
+                !frame(surface).iter().any(|p| ink(p) || white(p))
+                    && surface.matches(10, 165, [0, 255, 0])
+            });
+            for at in ["10", "2"] {
+                player.run(&["seek", at, "absolute+exact"]);
+                until("PGS relocation changed after seek", || {
+                    inverse_translation(&a, &b, &frame(surface)) == moved
+                });
+            }
+        }
+    }
+    player.run(&["set", "secondary-sid", "6"]);
+    player.run(&["seek", "2", "absolute+exact"]);
+    until(
+        "transparent interior was treated as a filled graphic",
+        || {
+            let image = frame(surface);
+            collision("no")
+                && white(&image[320 + 160])
+                && white(&image[178 * 320 + 160])
+                && ink(&image[90 * 320 + 160])
+        },
+    );
+    player.run(&["set", "secondary-sid", "7"]);
+    player.run(&["seek", "2", "absolute+exact"]);
+    until(
+        "an opaque full-screen drawing was reported as separable",
+        || collision("yes"),
+    );
+    player.run(&["set", "secondary-sid", "no"]);
+    until(
+        "detaching the second decoder retained its collision",
+        || collision("no") && ink(&frame(surface)[90 * 320 + 160]),
+    );
+    assert_eq!(player.get("pause").as_deref(), Some("yes"));
 }

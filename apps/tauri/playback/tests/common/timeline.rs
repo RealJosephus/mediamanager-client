@@ -1,4 +1,6 @@
-use mediamanager_native_playback::{NativePlayer, PlaybackOptions, SiteRequest, TrackKind};
+use mediamanager_native_playback::{
+    NativePlayer, PlaybackOptions, SiteRequest, SubtitleLayout, TrackKind,
+};
 use std::error::Error;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -160,8 +162,74 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
                 player.load_subtitle(revision, &pair(1, &data), "", "")?
             );
             assert!(selected(second, "fr"));
+            let secondary = |id| {
+                player.tracks().tracks.into_iter().any(|entry| {
+                    entry.kind == TrackKind::Subtitle
+                        && entry.id == id
+                        && entry.selected_secondary
+                        && !entry.selected
+                })
+            };
+            assert_eq!(
+                first,
+                player.load_subtitle_for(revision, &pair(0, &data), "", "", true)?
+            );
+            assert!(selected(second, "fr") && secondary(first));
+            assert!(
+                player
+                    .load_subtitle_for(revision, &pair(32, &data), "", "", true)
+                    .is_err()
+            );
+            assert!(selected(second, "fr") && secondary(first));
             let text = serde_json::json!({ "url": format!("{url}/last.srt?grant=text") });
+            let added =
+                player.load_subtitle_for(revision, &text.to_string(), "Text", "de", true)?;
+            assert!(selected(second, "fr") && secondary(added));
+            let defaults = player.tracks().subtitle_layout;
+            let layout = SubtitleLayout {
+                mode: "split".into(),
+                primary_margin: -5,
+                secondary_margin: 8,
+                lock: "primary".into(),
+            };
+            player.set_subtitle_layout(revision, layout.clone())?;
+            player.set_track_delay(revision, TrackKind::Subtitle, 275.0)?;
+            player.set_track_delay(revision, TrackKind::Secondary, -450.0)?;
+            assert!(player.swap_subtitles(0).is_err());
+            assert!(
+                player
+                    .set_subtitle_layout(
+                        revision,
+                        SubtitleLayout {
+                            secondary_margin: 91,
+                            ..layout.clone()
+                        }
+                    )
+                    .is_err()
+            );
+            assert_eq!(player.tracks().subtitle_layout, layout);
+            player.swap_subtitles(revision)?;
+            assert!(selected(added, "de") && secondary(second));
+            let swapped = player.tracks();
+            assert_eq!(swapped.subtitle_delay_ms, Some(-450));
+            assert_eq!(swapped.secondary_subtitle_delay_ms, Some(275));
+            assert_eq!(swapped.subtitle_layout.mode, "split");
+            assert_eq!(swapped.subtitle_layout.primary_margin, 8);
+            assert_eq!(swapped.subtitle_layout.secondary_margin, -5);
+            assert_eq!(swapped.subtitle_layout.lock, "secondary");
+            player.select_track(revision, TrackKind::Secondary, added)?;
+            assert!(selected(second, "fr") && secondary(added));
+            let restored = player.tracks();
+            assert_eq!(restored.subtitle_layout, layout);
+            assert_eq!(restored.subtitle_delay_ms, Some(275));
+            assert_eq!(restored.secondary_subtitle_delay_ms, Some(-450));
+            player.set_subtitle_layout(revision, defaults)?;
+            player.set_track_delay(revision, TrackKind::Subtitle, 0.0)?;
+            player.set_track_delay(revision, TrackKind::Secondary, 0.0)?;
+            player.select_track(revision, TrackKind::Secondary, 0)?;
+            assert!(selected(second, "fr") && !secondary(added));
             let last = player.load_subtitle(revision, &text.to_string(), "Text", "de")?;
+            assert_eq!(added, last);
             assert!(selected(last, "de"));
             player.select_track(revision, TrackKind::Subtitle, 0)?;
             let attached: Vec<u32> = serde_json::from_str(
