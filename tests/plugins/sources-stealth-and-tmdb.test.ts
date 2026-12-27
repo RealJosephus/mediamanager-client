@@ -15,6 +15,36 @@ async function readJson(req: IncomingMessage) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : undefined;
 }
 
+test('restoring an Emby dashboard verifies the current administrator before admitting subscriptions', async () => {
+  const address = 'https://library.example/media', user = 'f'.repeat(32);
+  const login = { User: { Id: user, Policy: { IsAdministrator: true } }, ServerId: 'upstream', AccessToken: 'credential' };
+  const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'dashboard');
+  await storage.set('session', JSON.stringify({ address, login }));
+  let current = { ...login.User, ServerId: login.ServerId };
+  const context = { storage, address, deviceId: 'desktop', appVersion: '1', locale: 'en-US',
+    async fetch(input: Parameters<typeof fetch>[0]) {
+      assert.equal(String(input), address + '/emby/Users/' + user);
+      return Response.json(current);
+    } };
+  const session = await restoreEmby(context);
+  assert.equal(session.accountKind, 'user');
+  const feeds = session.realtime?.adminFeeds;
+  assert.ok(feeds);
+  for (const [topic, name, options] of [['sessions', 'Sessions', '0,1500,0,true'], ['tasks', 'ScheduledTasksInfo', '0,1000'],
+    ['activity', 'ActivityLogEntry', '0,1500'], ['extensions', 'ActivityLogEntry', '0,1500']] as const) {
+    const feed = feeds[topic]!;
+    assert.deepEqual(JSON.parse(feed.start), { MessageType: name + 'Start', Data: options });
+    assert.deepEqual(JSON.parse(feed.stop), { MessageType: name + 'Stop' });
+    assert.equal(feed.event, name);
+  }
+  for (current of [{ ...current, ServerId: 'unrelated' }, { ...current, Policy: { IsAdministrator: false } }]) {
+    const restored = await restoreEmby(context);
+    assert.equal(restored.accountKind, 'user');
+    assert.equal(restored.realtime?.adminFeeds, undefined);
+    assert.equal(restored.loadAdminState, undefined);
+  }
+});
+
 test('only the consenting slot mints a direct MKV ticket and renewal ends with that selection', async () => {
   const address = 'https://library.example/media', base = 'https://edge.example/route/';
   const id = 'a'.repeat(32), user = 'b'.repeat(32), playSession = 'c'.repeat(32);

@@ -16,7 +16,7 @@ import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
-import { accountHistory, currentAdmin, embyAdmin } from './admin.mjs';
+import { accountHistory, currentAdmin, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
 import { sectionEditor } from './home-sections.mjs';
@@ -374,8 +374,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (!token) throw new Error('unauthorized');
     return request(path, options);
   }
-  const admin = serverId && policy?.IsAdministrator === true &&
-    (!restored || await currentAdmin(authorized, userId, serverId).catch(() => false))
+  const administrator = !!serverId && policy?.IsAdministrator === true &&
+    (!restored || await currentAdmin(authorized, userId, serverId).catch(() => false));
+  const admin = administrator
     ? embyAdmin(authorized, userId, serverId, locale, root, deviceId)
     : serverId && !isManagementIdentity(userId) && deletionGrant(policy)
       ? itemOperations(authorized, root, userId, false, { linked: true }) : undefined;
@@ -770,7 +771,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       }
     },
     prepareTrack, prepareNextTrack,
-    realtime,
+    realtime: administrator ? { ...realtime, adminFeeds: embyAdminFeeds } : realtime,
     profileLock,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, serverId, userId, deviceId, { orderField: 'Shuffle', relativeSeek, numericItemIds: true }),

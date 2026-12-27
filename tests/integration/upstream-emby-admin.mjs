@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createRealtimeSockets } from '../../packages/app-state/src/realtime-sockets.ts';
 import { createMemoryBackend, createScopedStorage, isUiFieldVisible, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource, restoreSource } from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyEncoding } from './server-admin.mjs';
@@ -41,12 +43,15 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   }
   const ordinary = await connect('reader', guest, '');
   for (const session of [ordinary.opened, ordinary.restored]) {
+    assert.equal(session.realtime.adminFeeds, undefined);
     assert.equal(session.loadAdminState, undefined);
     assert.equal(session.saveAdminState, undefined);
     assert.equal(session.performAdminAction, undefined);
     assert.equal(session.browseAdminDirectory, undefined);
   }
-  const { restored: owner } = await connect('owner', username, password);
+  const { opened, restored: owner } = await connect('owner', username, password);
+  assert.ok(opened.realtime.adminFeeds);
+  assert.deepEqual(owner.realtime.adminFeeds, opened.realtime.adminFeeds);
   const index = await owner.loadAdminState();
   assert.ok(validateUiSchema(index.schema).valid);
   assert.ok(index.pages.some(page => page.value === 'encoding'));
@@ -72,6 +77,8 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
   assert.deepEqual(plugins.pages.map(page => page.value), ['installed', 'packages']);
   const inventory = await (await admin('Plugins')).json();
   const installed = await form('installed');
+  assert.equal(plugins.live.topic, 'extensions');
+  assert.equal(installed.live.topic, 'extensions');
   assert.equal(fields(installed).some(field => /^plugin:(Enable|Disable):/.test(field.id)), false);
   for (const plugin of inventory) {
     const section = installed.schema.sections.find(item =>
@@ -81,6 +88,34 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     if (plugin.CanUninstall === false || plugin.IsCorePlugin) assert.equal(section.fields.length, 1);
   }
   await assert.rejects(owner.loadAdminState('repositories'), /forbidden/);
+  await t.test('one administrator socket refreshes Emby dashboard views after another login', async () => {
+    const topics = ['sessions', 'tasks', 'activity', 'extensions'];
+    const before = await form('sessions');
+    assert.equal(before.live.topic, 'sessions');
+    for (const topic of ['activity', 'tasks']) assert.equal((await form(topic)).live.topic, topic);
+    const notices = [];
+    const sockets = createRealtimeSockets(notice => notices.push(notice));
+    const slot = { ...owner.realtime, slotId: 'owner' };
+    const wait = async (label, check) => {
+      const deadline = Date.now() + 18000;
+      while (!check() && Date.now() < deadline) await delay(50);
+      assert.ok(check(), label + ' received ' + notices.map(n => n.topic ?? n.type).join(', '));
+    };
+    try {
+      sockets.replace([{ ...slot, adminTopics: topics }]);
+      await wait('dashboard connection', () => sockets.isConnected('owner'));
+      await connect('separate-device', guest, '');
+      await wait('dashboard topics', () => topics.every(topic => notices.some(n => n.topic === topic)));
+      const after = await form('sessions');
+      assert.ok(after.schema.sections.length > before.schema.sections.length);
+      assert.equal(notices.filter(n => n.type === 'connected').length, 1);
+      for (const notice of notices.filter(n => n.type === 'admin-update')) {
+        assert.deepEqual(notice, { type: 'admin-update', slotId: 'owner', topic: notice.topic });
+      }
+      sockets.replace([slot]);
+      assert.ok(sockets.isConnected('owner'));
+    } finally { await sockets.close(); }
+  });
   if (!legacyVideo) {
     const page = pluginPages.find(p => p.Name === 'SubtitleProcessing');
     assert.ok(page, 'Expected the built-in subtitle editor on this release');

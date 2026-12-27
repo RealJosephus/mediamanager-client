@@ -66,20 +66,20 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * }} AdminExtension
  */
 
-/** @param {string} event @param {number} interval */
-function feed(event, interval) {
-  return { event, start: JSON.stringify({ MessageType: event + 'Start', Data: '0,' + interval }),
+/** @param {string} event @param {string} [options] */
+export function adminFeed(event, options = '0,3000') {
+  return { event, start: JSON.stringify({ MessageType: event + 'Start', Data: options }),
     stop: JSON.stringify({ MessageType: event + 'Stop' }) };
 }
 
 // Keep native websocket vocabulary in the adapters. Each event prompts a
 // fresh authorized read so snapshots and edit grants stay private to the source.
 export const adminFeeds = {
-  sessions: feed('Sessions', 3000),
-  tasks: feed('ScheduledTasksInfo', 3000),
-  activity: feed('ActivityLogEntry', 3000),
+  sessions: adminFeed('Sessions'),
+  tasks: adminFeed('ScheduledTasksInfo'),
+  activity: adminFeed('ActivityLogEntry'),
   // Updates publish activity without an installation completion event.
-  extensions: { ...feed('ActivityLogEntry', 3000), additionalEvents: ['PackageInstallationCompleted', 'PackageUninstalled'] },
+  extensions: { ...adminFeed('ActivityLogEntry'), additionalEvents: ['PackageInstallationCompleted', 'PackageUninstalled'] },
 };
 
 /** @param {string} page */

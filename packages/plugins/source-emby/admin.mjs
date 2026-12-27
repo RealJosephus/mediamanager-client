@@ -6,7 +6,7 @@ import { isUiFieldEnabled, isUiFieldVisible } from '../../plugin-sdk/src/ui-valu
 import { adminPathKind } from '../../plugin-sdk/src/admin-paths.ts';
 import { localize } from '../localize.mjs';
 import { atLeast } from '../presentation.mjs';
-import { adminOperations, settingsPages } from '../media-browser-admin.mjs';
+import { adminFeed, adminOperations, settingsPages } from '../media-browser-admin.mjs';
 import { directoryValidator } from '../media-browser-libraries.mjs';
 import { serverPaths } from '../media-browser-paths.mjs';
 import sharedLabels from '../media-browser-labels.mjs';
@@ -18,6 +18,16 @@ import { channelAdministration, channelDirectory } from '../media-browser-channe
 import { inlineNetwork } from './network-admin.mjs';
 import { serverPackages } from './packages.mjs';
 import { applyEdits, display, needsPremiere, record, rows, translateEditor } from './generic-edit.mjs';
+
+// The dashboard subscribes to Sessions. SessionEvents targets one remote
+// player. Omit the dashboard's final IsPlaying filter for the full list.
+export const embyAdminFeeds = {
+  sessions: adminFeed('Sessions', '0,1500,0,true'),
+  tasks: adminFeed('ScheduledTasksInfo', '0,1000'),
+  activity: adminFeed('ActivityLogEntry', '0,1500'),
+  extensions: { ...adminFeed('ActivityLogEntry', '0,1500'),
+    additionalEvents: ['PackageInstallationCompleted', 'PackageUninstalled'] },
+};
 /** @typedef {import('./generic-edit.mjs').EditForm} EditForm */
 /** @typedef {import('./generic-edit.mjs').WireObject} WireObject */
 
