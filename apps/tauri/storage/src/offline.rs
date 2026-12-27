@@ -778,7 +778,10 @@ mod tests {
         assert!(again.open_download(&complete).is_ok());
         db.begin_response(&second, false, None, None).unwrap();
         db.append_download(&second, b"live").unwrap();
-        assert_eq!(again.list_downloads("b").unwrap()[0]["state"], "downloading");
+        assert_eq!(
+            again.list_downloads("b").unwrap()[0]["state"],
+            "downloading"
+        );
     }
 
     #[test]

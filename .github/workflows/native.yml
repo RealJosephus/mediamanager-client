@@ -250,6 +250,10 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           TRACE_DESKTOP_SHUTDOWN: '1'
         run: |
+          test -x apps/tauri/target/debug/mediamanager-desktop || {
+            echo "::error::Shutdown diagnostics require the desktop build from the preceding steps"
+            exit 1
+          }
           command -v gdb || bash tools/ci/install-ubuntu.sh gdb
           export LD_LIBRARY_PATH="$PWD/.test-input/native/install/lib"
           xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' dbus-run-session -- bash -ec '

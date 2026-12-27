@@ -9,9 +9,9 @@ mod filters;
 mod find;
 mod fullscreen;
 mod headers;
+mod inline;
 #[cfg(target_os = "linux")]
 mod input;
-mod inline;
 pub(super) use inline::{PageSource, Placement, site_request};
 mod menu;
 mod shortcuts;
