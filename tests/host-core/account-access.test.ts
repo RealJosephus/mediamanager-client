@@ -115,14 +115,46 @@ test('a late review cannot republish grants across a profile lock, even after un
   assert.equal(stream.accessSignal?.aborted, true);
   assert.equal(signal.aborted, true);
   assert.equal(await f.check(), false);
+  f.elevate(false);
   assert.equal(await hub.unlockProfile(slotId, '1234'), 'accepted');
   finish.resolve();
   assert.equal(await pending, false);
   assert.equal(hub.realtimeSlots()[0]?.adminFeeds, undefined);
   f.onCheck();
+  f.elevate(true);
   assert.equal(await f.check(), true);
   await hub.lockProfiles();
   assert.deepEqual((await hub.connectionOverview()).locked, [slotId]);
+});
+
+test('a PIN unlock can only publish current grants after verifying the restored account', async t => {
+  const f = await fixture(t);
+  const { hub, slotId } = f;
+  assert.equal(await hub.setProfileLock(slotId, '1234'), 'accepted');
+  await hub.lockProfiles();
+  f.elevate(true);
+  f.rename('Current account');
+  assert.equal(await hub.unlockProfile(slotId, 'bad'), 'rejected');
+  assert.deepEqual(hub.realtimeSlots(), []);
+  assert.equal((await f.store.listConnectionSlots())[0]?.username, 'Viewer');
+  assert.equal(await hub.unlockProfile(slotId, '1234'), 'accepted');
+  assert.ok(hub.realtimeSlots()[0]?.adminFeeds);
+  assert.equal((await f.store.listConnectionSlots())[0]?.username, 'Current account');
+  await hub.lockProfiles();
+  f.elevate(false);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  f.onRestore(async () => { entered.resolve(); await finish.promise; });
+  const unlock = hub.unlockProfile(slotId, '1234');
+  await entered.promise;
+  await hub.lockProfiles();
+  finish.resolve();
+  await assert.rejects(unlock, /unavailable/);
+  assert.deepEqual(hub.realtimeSlots(), []);
+  f.onRestore();
+  assert.equal(await hub.unlockProfile(slotId, '1234'), 'accepted');
+  assert.equal(hub.realtimeSlots()[0]?.adminFeeds, undefined);
+  assert.ok(!(await f.store.listConnectionSlots())[0]?.capabilities.includes('declarativeAdmin'));
+  assert.equal(f.events.some(step => step.startsWith('logout:')), false);
 });
 
 test('logout wins against a delayed grant restore without recreating the SQLite account', async t => {

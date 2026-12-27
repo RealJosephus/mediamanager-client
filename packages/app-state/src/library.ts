@@ -2674,18 +2674,48 @@ export function createLibraryHub(
     async unlockProfile(slotId: string, pin: string) {
       const runtime = locked.get(slotId);
       if (!runtime) throw new Error('forbidden');
+      if (starting.has(slotId)) throw new Error('unavailable');
       const revision = lockRevision;
-      const status = await runtime.session.verifyProfilePin!(pin);
-      const order = mediaStore ? await mediaStore.listConnectionSlots('enabled') : savedSlots();
-      if (revision !== lockRevision || locked.get(slotId) !== runtime || closed || disconnecting.has(slotId)
-        || !order.some(slot => sameConnection(slot, runtime.slot) && visibleSlot(slot))) throw new Error('unavailable');
-      if (status !== 'accepted') return status;
-      locked.delete(slotId);
-      runtimes.set(slotId, runtime);
-      syncPriority(order);
-      activeSlotId ??= slotId;
-      flushWatchQueue();
-      return status;
+      const { pluginId, address, deviceId } = runtime.slot;
+      const plugin = pluginMap.get(pluginId);
+      let candidate: SourceSession | undefined, signal: AbortSignal | undefined;
+      const current = () => revision === lockRevision && locked.get(slotId) === runtime && !closed
+        && !signal?.aborted && !disconnecting.has(slotId) && !disabling.has(pluginId) && visibleSlot(runtime.slot);
+      try {
+        let slot = runtime.slot;
+        if (runtime.session.reviewAccess && plugin?.restore) {
+          // A locked profile has no socket. Verify its PIN on the current
+          // session, keeping both the session and new grants private until accepted.
+          const context = contextFor(pluginId, slotId, deviceId, address, true);
+          signal = context.signal;
+          candidate = await plugin.restore(context);
+          if (!current()) throw new Error('unavailable');
+          const refreshed = restoredSlot(runtime.slot, plugin, candidate);
+          if (!refreshed || candidate.accountKind !== 'user' || candidate.address !== address) throw new Error('identity-mismatch');
+          slot = refreshed;
+        }
+        const status = await (candidate ?? runtime.session).verifyProfilePin!(pin);
+        const order = mediaStore ? await mediaStore.listConnectionSlots('enabled') : savedSlots();
+        if (!current() || !order.some(saved => sameConnection(saved, slot) && visibleSlot(saved))) throw new Error('unavailable');
+        if (status !== 'accepted') return status;
+        if (candidate && mediaStore && !await mediaStore.confirmConnection(slot, slot !== runtime.slot)) throw new Error('unavailable');
+        if (!current()) throw new Error('unavailable');
+        locked.delete(slotId);
+        const session = candidate ?? runtime.session;
+        candidate = undefined;
+        runtimes.set(slotId, session === runtime.session ? runtime : { session, slot: { ...runtime.slot,
+          username: slot.username, capabilities: slot.capabilities } });
+        syncPriority(order);
+        activeSlotId ??= slotId;
+        flushWatchQueue();
+        if (session !== runtime.session) {
+          try { await runtime.session.dispose?.(); } catch { /* The new session already owns the account. */ }
+        }
+        return status;
+      } finally {
+        if (signal && starting.get(slotId)?.controller.signal === signal) starting.delete(slotId);
+        if (candidate && candidate !== runtime.session) await candidate.dispose?.();
+      }
     },
 
     async lockProfiles(except?: string) {

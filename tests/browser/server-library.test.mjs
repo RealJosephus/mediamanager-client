@@ -7070,6 +7070,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   const player = await listen(t, await createPlayerServer());
   const user = '1'.repeat(32), other = '2'.repeat(32), library = '3'.repeat(32);
   let logins = 0, views = 0, familyOffline = false, familyViews = 0;
+  let administrator = true;
   const collectionWrites = [];
   const familyBox = { Id: '10', Name: 'Family viewing', Type: 'BoxSet', CanEditItems: true };
   const submissions = [];
@@ -7086,11 +7087,13 @@ test('protects a signed-in profile on return and recovers it with a password', {
     if (path === '/System/Ping') return res.end('Emby Server');
     if (path === '/Users/AuthenticateByName') {
       if (JSON.parse(body).Pw !== 'server-password') return res.writeHead(401).end();
-      const account = JSON.parse(body).Username === 'Bob' ? { Id: other, Name: 'Bob' } : { Id: user, Name: 'Ava' };
+      const account = JSON.parse(body).Username === 'Bob' ? { Id: other, Name: 'Bob' }
+        : { Id: user, Name: 'Ava', Policy: { IsAdministrator: administrator } };
       return json({ User: account, ServerId: 'film-server', AccessToken: 'login-' + ++logins });
     }
     if (path === '/System/Info/Public') return json({ Version: '4.8.1.0', Id: 'film-server' });
-    if (path === '/Users/' + user) return json({ Id: user, HasConfiguredPassword: true, Configuration: { ProfilePin: '016819' } });
+    if (path === '/Users/' + user) return json({ Id: user, ServerId: 'film-server', Name: 'Ava',
+      Policy: { IsAdministrator: administrator }, HasConfiguredPassword: true, Configuration: { ProfilePin: '016819' } });
     if (path === '/Users/' + other) return json({ Id: other, HasConfiguredPassword: true, Configuration: {},
       Policy: { EnableCollectionManagement: true } });
     if (path === '/Users/' + other + '/Items' && new URL(req.url, 'http://localhost').searchParams.get('IncludeItemTypes') === 'BoxSet') {
@@ -7157,6 +7160,7 @@ test('protects a signed-in profile on return and recovers it with a password', {
   await button('Private cinema').waitFor();
   const count = views;
   await librarySettings(page, 1).click();
+  await button('Manage server').waitFor();
   await button(enable).click();
   await confirm(enable, '016819');
   await button(disable).waitFor();
@@ -7167,11 +7171,16 @@ test('protects a signed-in profile on return and recovers it with a password', {
   assert.equal(await button('Reconnect').count(), 0);
   assert.equal(views, count);
   assert.equal(await button('Private cinema').count(), 0);
+  administrator = false;
   await button(unlock).click();
   await confirm(unlock, '16819');
   await panel(unlock).getByRole('alert').filter({ hasText: /PIN did not match/ }).waitFor();
   await confirm(unlock, '016819');
   await button('Private cinema').waitFor();
+  await librarySettings(page, 1).click();
+  await button(disable).waitFor();
+  assert.equal(await button('Manage server').count(), 0);
+  await page.keyboard.press('Escape');
   assert.equal(logins, 1);
   assert.doesNotMatch(JSON.stringify(submissions), /016819/);
   await page.reload();
