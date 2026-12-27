@@ -256,7 +256,7 @@ jobs:
             openbox >.test-output/openbox-trace.log 2>&1 &
             xcompmgr -n >.test-output/xcompmgr-trace.log 2>&1 &
             result=0
-            for attempt in {1..18}; do
+            for attempt in {1..36}; do
               echo "Shutdown pass $attempt"
               options=()
               if ((attempt % 3 == 0)); then options+=(--close-in-workspace); fi
@@ -269,6 +269,7 @@ jobs:
         if: failure()
         with:
           name: native-desktop-screen
+          include-hidden-files: true
           path: |
             .test-output/native-player.log
             .test-output/x11-player.log

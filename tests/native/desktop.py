@@ -140,6 +140,8 @@ class Page(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path in self.server.display_events:
+            if self.path == "/rejected-fullscreen":
+                print("WebKit fullscreen denial:", self.headers.get("X-Display-Detail", "")[:384], flush=True)
             self.server.display_events[self.path].set()
             self.send_response(204)
             self.send_header("Cache-Control", "no-store")
@@ -237,23 +239,38 @@ class Page(BaseHTTPRequestHandler):
                 full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px;background:#1428f0;color:white';
                 full.onmouseenter = () => { full.style.background = '#1446f0'; };
                 full.onmouseleave = () => { full.style.background = '#1428f0'; };
-                const signal = name => fetch('/' + name + '-fullscreen', {cache: 'no-store'});
-                full.onmousedown = e => { if (e.isTrusted && e.button === 0) signal('pressed'); };
+                const state = () => ({
+                    visible: document.visibilityState, focus: document.hasFocus(),
+                    enabled: document.fullscreenEnabled ?? document.webkitFullscreenEnabled,
+                    active: navigator.userActivation?.isActive, connected: picture.isConnected,
+                    viewport: [innerWidth, innerHeight]
+                });
+                let press, click;
+                const signal = (name, reason) => fetch('/' + name + '-fullscreen', {
+                    cache: 'no-store',
+                    headers: name === 'rejected' ? {
+                        'X-Display-Detail': JSON.stringify({reason, press, click, now: state()}).replace(/[^ -~]/g, '?')
+                    } : {}
+                });
+                full.onmousedown = e => {
+                    if (e.isTrusted && e.button === 0) { press = state(); signal('pressed'); }
+                };
                 full.onmouseup = e => { if (e.isTrusted && e.button === 0) signal('released'); };
                 document.addEventListener('onfullscreenchange' in document ? 'fullscreenchange' : 'webkitfullscreenchange', () => {
                     signal((document.fullscreenElement || document.webkitFullscreenElement) ? 'entered' : 'left');
                 });
                 document.addEventListener('onfullscreenerror' in document ? 'fullscreenerror' : 'webkitfullscreenerror',
-                    () => signal('rejected'));
+                    () => signal('rejected', 'fullscreenerror'));
                 full.onclick = async e => {
                     if (!e.isTrusted) return;
+                    click = state();
                     signal('clicked');
                     try {
                         if (document.fullscreenElement || document.webkitFullscreenElement)
                             await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
                         else await (picture.requestFullscreen || picture.webkitRequestFullscreen).call(picture);
-                    } catch {
-                        signal('rejected');
+                    } catch (error) {
+                        signal('rejected', error.name + ': ' + error.message);
                     }
                 };
                 picture.appendChild(full);
