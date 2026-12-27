@@ -174,7 +174,13 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
         return 1;
     }
     if (!same_settings(l, v, cues)) *l = (struct mm_layout){0};
-    int horizontal = v->mode == MM_AUTO && ((cues[0].flags | cues[1].flags) & MM_VERTICAL);
+    int history = ((cues[0].flags & MM_HISTORY) ? 1 : 0) |
+                  ((cues[1].flags & MM_HISTORY) ? 2 : 0);
+    int both = cues[0].flags & cues[1].flags, either = cues[0].flags | cues[1].flags;
+    int prime = history && history != 3 && !l->valid && v->mode == MM_AUTO &&
+                (both & MM_DIALOGUE) && !(either & (MM_ANCHOR | MM_VERTICAL)) &&
+                cues[0].count > 0 && cues[1].count > 0;
+    int horizontal = v->mode == MM_AUTO && (either & MM_VERTICAL);
     struct axis axis = horizontal ? (struct axis){v->width, v->height, v->left, v->right, 1}
                                   : (struct axis){v->height, v->width, v->top, v->bottom, 0};
     int gap = v->gap > 0 ? min_i(v->gap, axis.length) : max_i(1, (axis.length * 13 + 500) / 1000);
@@ -182,6 +188,7 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
     int visible = 0, collision = 0, move[2] = {0};
     for (int k = 0; k < 2; k++) {
         const struct mm_cue *c = &cues[k];
+        if ((c->flags & MM_HISTORY) && !prime) continue;
         struct mm_rect b = extent(c, axis);
         if (b.y1 <= b.y0) continue;
         visible |= 1 << k;
@@ -248,18 +255,21 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
         }
         if (!found) collision = 1;
     }
-    if (!visible && (l->visible || !l->valid)) l->empty_since = v->pts_ms;
+    // Store any offsets chosen together at the earlier timestamp. An
+    // unresolved overlap in the past is not a collision on the current frame.
+    if (prime) collision = 0;
+    if (!(visible & ~history) && (l->visible || !l->valid)) l->empty_since = v->pts_ms;
     for (int k = 0; k < 2; k++) {
         if (visible & (1 << k)) {
             if (horizontal) l->delta[k].x = move[k];
             else l->delta[k].y = move[k];
-            l->flags[k] = cues[k].flags;
+            l->flags[k] = cues[k].flags & ~MM_HISTORY;
         } else {
             l->flags[k] = (l->flags[k] & ~MM_LOCK) | (cues[k].flags & MM_LOCK);
         }
         l->margin[k] = cues[k].margin;
     }
-    l->visible = visible;
+    l->visible = visible & ~history;
     l->valid = 1;
     l->screen = *v;
     return collision;

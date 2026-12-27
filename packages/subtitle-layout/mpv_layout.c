@@ -43,7 +43,7 @@ static int event_flags(const ASS_Track *track, const ASS_Event *ev)
     if (strstr(text, "\\fn@")) flags |= MM_VERTICAL;
     static const char *const tags[] = {
         "\\pos", "\\move", "\\org", "\\p", "\\clip", "\\iclip",
-        "\\t(", "\\fr", "\\k", "\\K", "\\a1", "\\a3", "\\a5", "\\a6",
+        "\\t(", "\\fr", "\\k", "\\K", "\\fad", "\\a1", "\\a3", "\\a5", "\\a6",
         "\\a7", "\\a9", "\\a10", "\\a11",
     };
     for (size_t i = 0; i < MP_ARRAY_SIZE(tags); i++)
@@ -51,6 +51,23 @@ static int event_flags(const ASS_Track *track, const ASS_Event *ev)
     for (const char *p = text; (p = strstr(p, "\\an")); p += 3)
         if (p[3] != '2') flags |= MM_ANCHOR;
     return flags ? flags | MM_ANCHOR : MM_DIALOGUE;
+}
+
+// Find an actual event boundary. Never guess a lower third from the other
+// language or replay an animation, an active transparent frame or a new cue.
+int64_t mm_ass_previous(struct ass_track *track, int64_t ts, double speed)
+{
+    int64_t last = INT64_MIN;
+    for (int i = 0; i < track->n_events; i++) {
+        const ASS_Event *ev = &track->events[i];
+        if (ev->Start > ts || ev->Duration <= 0) continue;
+        if (ev->Start > INT64_MAX - ev->Duration || ev->Start + ev->Duration > ts)
+            return ts;
+        last = MPMAX(last, ev->Start + ev->Duration);
+    }
+    if (last == INT64_MIN || ((double)ts - last + 1) * speed > MM_GAP_MS)
+        return ts;
+    return last - 1;
 }
 
 static int line_count(const char *text)
@@ -66,7 +83,7 @@ void mm_ass_describe(struct mm_ass_window *w, struct ass_track *track,
 {
     if (track != w->track || track->n_events != w->count || ts < w->from || ts >= w->until) {
         *w = (struct mm_ass_window){.track = track, .count = track->n_events,
-                                    .from = ts, .until = INT64_MAX};
+                                    .from = ts, .until = INT64_MAX, .since = INT64_MIN};
         struct boundary *changes = NULL;
         int n = 0;
         uint32_t identity = 0;
@@ -76,7 +93,10 @@ void mm_ass_describe(struct mm_ass_window *w, struct ass_track *track,
             if (event->Duration <= 0) continue;
             int64_t end = start > INT64_MAX - event->Duration ?
                           INT64_MAX : start + event->Duration;
-            if (end <= ts) continue;
+            if (end <= ts) {
+                w->since = MPMAX(w->since, end);
+                continue;
+            }
             if (start > ts + MM_AHEAD_MS) {
                 w->until = MPMIN(w->until, start - MM_AHEAD_MS);
                 continue;
@@ -84,6 +104,7 @@ void mm_ass_describe(struct mm_ass_window *w, struct ass_track *track,
             int flags = event_flags(track, event);
             int lines = line_count(event->Text);
             if (start <= ts) {
+                w->since = MPMAX(w->since, start);
                 identity = identity * 16777619u ^ (uint32_t)start ^ (uint32_t)event->ReadOrder;
                 w->flags |= flags;
                 w->until = MPMIN(w->until, end);
@@ -113,6 +134,7 @@ void mm_ass_describe(struct mm_ass_window *w, struct ass_track *track,
     images->mm_flags = w->flags;
     images->mm_lines = w->lines;
     images->mm_peak = w->peak;
+    if (w->since != INT64_MIN) images->mm_age_ms = (double)ts - w->since;
 }
 
 // Read only previously decoded, queued palette images. Querying the decoder at
@@ -291,7 +313,7 @@ static bool cue_changed(const struct mm_cue *a, const struct mm_cue *b)
 }
 
 void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list,
-                             double pts, int draw_flags)
+                             double pts, int draw_flags, struct sub_bitmaps *previous[2])
 {
     struct mp_osd_render_opts *opts = osd->opts;
     list->subtitle_bar = opts->sub_layout == MM_BAR;
@@ -331,18 +353,29 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
         struct mask *m = &state->masks[k];
         struct sub_bitmaps *img = images[k];
         struct mm_cue *c = &cues[k];
+        // The surviving group must have been on screen with this exact
+        // coverage when the missing one ended. Time here is already scaled
+        // back to the common video clock by each subtitle decoder.
+        bool prime = !img && previous[k] && images[1 - k] &&
+                     previous[k]->mm_history_ms <= images[1 - k]->mm_age_ms &&
+                     previous[k]->mm_history_ms <= MM_GAP_MS;
+        if (prime) img = previous[k];
         if (img) {
-            if (!m->valid || resized || m->id != img->change_id) {
+            if (prime || !m->valid || resized || m->id != img->change_id) {
                 sample_mask(state, k, img, width, height);
                 dirty = true;
             }
-            overflow |= m->overflow;
+            overflow |= m->overflow && !prime;
             c->rects = m->rects;
-            c->count = m->count;
+            c->count = m->overflow ? 0 : m->count;
             c->id = img->mm_cue;
             c->flags = img->mm_flags;
             c->reserve = img->mm_reserve;
             if (!c->flags) c->flags = m->top < height / 2 ? MM_ANCHOR : MM_DIALOGUE;
+            if (prime) {
+                c->flags |= MM_HISTORY;
+                m->valid = false;
+            }
             if (img->mm_lines > 0 && img->mm_peak > img->mm_lines && m->count) {
                 int64_t projected = (int64_t)(m->bottom - m->top) * img->mm_peak;
                 c->reserve = MPMIN(height, (projected + img->mm_lines - 1) / img->mm_lines);

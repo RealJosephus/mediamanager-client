@@ -5,7 +5,13 @@
 // All coordinates and translations are display pixels. Rectangles are half-open.
 // Inputs contain only covered pixels, already transformed to the viewport.
 enum mm_mode { MM_AUTO, MM_ORIGINAL, MM_SPLIT, MM_BAR };
-enum mm_cue_flags { MM_ANCHOR = 1, MM_LOCK = 2, MM_VERTICAL = 4, MM_DIALOGUE = 8 };
+enum mm_cue_flags {
+    MM_ANCHOR = 1, MM_LOCK = 2, MM_VERTICAL = 4, MM_DIALOGUE = 8,
+    // At a fresh seek only, the caller can supply a just-ended ordinary cue
+    // which actually overlapped the remaining cue on the same media clock.
+    // Its coverage seeds placement but is never part of visible output.
+    MM_HISTORY = 16,
+};
 enum { MM_MAX_DIM = 16384, MM_MAX_RECTS = 65536, MM_GAP_MS = 350, MM_AHEAD_MS = 3000 };
 
 struct mm_rect { int x0, y0, x1, y1; };

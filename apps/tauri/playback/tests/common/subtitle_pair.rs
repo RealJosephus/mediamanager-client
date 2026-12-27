@@ -159,6 +159,52 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_eq!(player.get("pause").as_deref(), Some("yes"));
     println!("SRT and WebVTT followed unequal cue boundaries in both seek directions");
     collisions(surface, &player, &dir);
+    gap_seek(surface, &player, &dir)?;
+    Ok(())
+}
+
+fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dyn Error>> {
+    let first = dir.join("gap-a.srt");
+    let second = dir.join("gap-b.srt");
+    std::fs::write(&first, "1\n00:00:00,000 --> 00:00:02,200\nCONVERSATION\n\n")?;
+    std::fs::write(
+        &second,
+        "1\n00:00:00,600 --> 00:00:02,350\nCONVERSATION\n\n2\n00:00:02,400 --> 00:00:04,600\nCONVERSATION\n\n",
+    )?;
+    let a = player.attach(&first);
+    let b = player.attach(&second);
+    player.run(&["set", "sub-fix-timing", "no"]);
+    player.run(&["set", "sid", &a]);
+    player.run(&["set", "secondary-sid", &b]);
+    let shape = || {
+        let pixels = frame(surface);
+        (
+            top(&pixels, white),
+            pixels.iter().filter(|p| white(p)).count(),
+        )
+    };
+    player.run(&["seek", "3", "absolute+exact"]);
+    until("missing single line after the gap", || {
+        let (y, count) = shape();
+        y.is_some_and(|y| y > 110) && count > 20
+    });
+    let alone = shape();
+    player.run(&["seek", "2", "absolute+exact"]);
+    until("the two plain lines were not stacked", || {
+        let (y, count) = shape();
+        y.is_some() && y < alone.0 && count > alone.1 * 3 / 2
+    });
+    let stacked = shape();
+    for (time, y) in [("2.25", stacked.0), ("2.5", alone.0), ("2.25", stacked.0)] {
+        player.run(&["seek", time, "absolute+exact"]);
+        until(&format!("incorrect caption reservation at {time}"), || {
+            let (top, count) = shape();
+            top == y && count.abs_diff(alone.1) <= 5
+        });
+    }
+    // At 2.25 the same line had actually overlapped the ended caption.
+    // At 2.5 a later line occupies those pixels but never met that caption.
+    println!("Verified gap seeks with isolated frame {alone:?} and stacked frame {stacked:?}");
     Ok(())
 }
 

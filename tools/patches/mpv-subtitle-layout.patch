@@ -94,7 +94,7 @@ index 294922a..0ac3714 100644
          reset_subtitles(mpctx, mpctx->tracks[n]);
      term_osd_clear_subs(mpctx);
 diff --git a/sub/dec_sub.c b/sub/dec_sub.c
-index 33b3878..b73c138 100644
+index 33b3878..c6bc653 100644
 --- a/sub/dec_sub.c
 +++ b/sub/dec_sub.c
 @@ -420,7 +420,7 @@ void sub_redecode_cached_packets(struct dec_sub *sub)
@@ -102,20 +102,22 @@ index 33b3878..b73c138 100644
  // Unref sub_bitmaps.rc to free the result. May return NULL.
  struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
 -                                    int format, double pts)
-+                                    int format, double pts, bool pair)
++                                    int format, double pts, bool pair, bool prime)
  {
      mp_mutex_lock(&sub->lock);
  
-@@ -431,6 +431,7 @@ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
+@@ -431,6 +431,9 @@ struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
  
      struct sub_bitmaps *res = NULL;
  
 +    sub->sd->layout_pair = pair;
++    sub->sd->layout_speed = prime && sub->play_dir > 0 && sub->sub_speed > 0
++        ? sub->sub_speed : 0;
      if (!(sub->end != MP_NOPTS_VALUE && pts >= sub->end) &&
          sub->sd->driver->get_bitmaps)
          res = sub->sd->driver->get_bitmaps(sub->sd, dim, format, pts);
 diff --git a/sub/dec_sub.h b/sub/dec_sub.h
-index 63832cb..d9da232 100644
+index 63832cb..7ab8535 100644
 --- a/sub/dec_sub.h
 +++ b/sub/dec_sub.h
 @@ -62,7 +62,7 @@ void sub_redecode_cached_packets(struct dec_sub *sub);
@@ -123,7 +125,7 @@ index 63832cb..d9da232 100644
                        bool *packets_read, bool *sub_updated);
  struct sub_bitmaps *sub_get_bitmaps(struct dec_sub *sub, struct mp_osd_res dim,
 -                                    int format, double pts);
-+                                    int format, double pts, bool pair);
++                                    int format, double pts, bool pair, bool prime);
  char *sub_get_text(struct dec_sub *sub, double pts, enum sd_text_type type);
  char *sub_ass_get_extradata(struct dec_sub *sub);
  struct sd_times sub_get_times(struct dec_sub *sub, double pts);
@@ -184,7 +186,7 @@ index 9c22fdf..1e6a2a3 100644
                    p->rgba_overlay->stride[0], s_ptr, s_stride, dw, dh);
  
 diff --git a/sub/osd.c b/sub/osd.c
-index 0a073bd..bcf5780 100644
+index 0a073bd..92dc87c 100644
 --- a/sub/osd.c
 +++ b/sub/osd.c
 @@ -37,6 +37,7 @@
@@ -207,7 +209,7 @@ index 0a073bd..bcf5780 100644
  static struct sub_bitmaps *render_object(struct osd_state *osd,
                                           struct osd_object *obj,
                                           struct mp_osd_res osdres, double video_pts,
-+                                         bool pair,
++                                         bool pair, bool prime,
                                           const bool sub_formats[SUBBITMAP_COUNT])
  {
      int format = SUBBITMAP_LIBASS;
@@ -216,57 +218,71 @@ index 0a073bd..bcf5780 100644
      if (obj->type == OSDTYPE_SUB) {
          if (obj->sub && sub_is_primary_visible(obj->sub))
 -            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
-+            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, pair);
++            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, pair, prime);
      } else if (obj->type == OSDTYPE_SUB2) {
          if (obj->sub && sub_is_secondary_visible(obj->sub))
 -            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts);
-+            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, pair);
++            res = sub_get_bitmaps(obj->sub, obj->vo_res, format, video_pts, pair, prime);
      } else if (obj->type == OSDTYPE_EXTERNAL2 ||
                 obj->type == OSDTYPE_DISC_MENU) {
          if (obj->image_overlay && obj->image_overlay->format) {
-@@ -382,6 +385,12 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+@@ -382,6 +385,15 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
      if (draw_flags & OSD_DRAW_SUB_FILTER)
          draw_flags |= OSD_DRAW_SUB_ONLY;
  
 +    bool subtitles = !(draw_flags & OSD_DRAW_OSD_ONLY) &&
 +        (!osd->render_subs_in_filter || (draw_flags & OSD_DRAW_SUB_FILTER));
 +    bool pair = subtitles && mm_layout_pair_locked(osd);
++    bool prime = pair && !osd->subtitle_layout && video_pts != MP_NOPTS_VALUE &&
++                 osd->opts->sub_layout == MM_AUTO && !(draw_flags & OSD_DRAW_CAPTURE);
++    struct sub_bitmaps *previous[2] = {0};
 +    if (subtitles && !pair && !(draw_flags & OSD_DRAW_CAPTURE))
 +        mm_layout_clear_locked(osd);
 +
      for (int n = 0; n < MAX_OSD_PARTS; n++) {
          struct osd_object *obj = osd->objs[n];
  
-@@ -398,7 +407,7 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+@@ -398,10 +410,17 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
          stats_time_start(osd->stats, stat_type_render);
  
          struct sub_bitmaps *imgs =
 -            render_object(osd, obj, res, video_pts, formats);
-+            render_object(osd, obj, res, video_pts, pair, formats);
++            render_object(osd, obj, res, video_pts, pair, prime, formats);
  
          stats_time_end(osd->stats, stat_type_render);
  
-@@ -418,6 +427,9 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
++        // An expired bitmap is only a geometry witness from the same
++        // decoder timeline. Never publish it, even on a failed solve.
++        if (imgs && obj->is_sub && imgs->mm_history_ms > 0) {
++            previous[obj->type - OSDTYPE_SUB] = talloc_steal(list, imgs);
++            imgs = NULL;
++        }
++
+         if (imgs && imgs->num_parts > 0) {
+             if (formats[imgs->format]) {
+                 talloc_steal(list, imgs);
+@@ -418,6 +437,9 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
          talloc_free(imgs);
      }
  
-+    if (pair)
-+        mm_layout_render_locked(osd, list, video_pts, draw_flags);
++    if (pair && video_pts != MP_NOPTS_VALUE)
++        mm_layout_render_locked(osd, list, video_pts, draw_flags, previous);
 +
      double elapsed = MP_TIME_NS_TO_MS(mp_time_ns() - start_time);
      bool slow = elapsed > 5;
      mp_msg(osd->log, slow ? MSGL_DEBUG : MSGL_TRACE, "Spent %.3f ms in %s%s\n",
 diff --git a/sub/osd.h b/sub/osd.h
-index b62836e..4e475be 100644
+index b62836e..5fe3121 100644
 --- a/sub/osd.h
 +++ b/sub/osd.h
-@@ -93,10 +93,14 @@ struct sub_bitmaps {
+@@ -93,10 +93,15 @@ struct sub_bitmaps {
  
      int change_id;  // Incremented on each change (0 is never used)
  
 +    // Metadata belongs to this decoder snapshot, not the packed image.
 +    int mm_cue, mm_flags, mm_lines, mm_peak, mm_reserve;
 +    bool mm_translated;
++    double mm_history_ms, mm_age_ms;
      bool video_color_space; // True if the bitmap is in video color space
  };
  
@@ -275,7 +291,7 @@ index b62836e..4e475be 100644
      // Combined change_id - of any of the existing items change (even if they
      // e.g. go away and are removed from items[]), this is incremented.
      int64_t change_id;
-@@ -199,6 +203,9 @@ struct dec_sub;
+@@ -199,6 +204,9 @@ struct dec_sub;
  
  struct osd_state *osd_create(struct mpv_global *global);
  void osd_changed(struct osd_state *osd);
@@ -285,7 +301,7 @@ index b62836e..4e475be 100644
  void osd_free(struct osd_state *osd);
  
  bool osd_query_and_reset_want_redraw(struct osd_state *osd);
-@@ -225,6 +232,7 @@ enum mp_osd_draw_flags {
+@@ -225,6 +233,7 @@ enum mp_osd_draw_flags {
      OSD_DRAW_SUB_FILTER = (1 << 0),
      OSD_DRAW_SUB_ONLY   = (1 << 1),
      OSD_DRAW_OSD_ONLY   = (1 << 2),
@@ -306,19 +322,20 @@ index 57bd565..5fcc2e3 100644
  
  // defined in osd_libass.c
 diff --git a/sub/sd.h b/sub/sd.h
-index d7cea26..e8baf46 100644
+index d7cea26..1bcf6f3 100644
 --- a/sub/sd.h
 +++ b/sub/sd.h
-@@ -33,6 +33,7 @@ struct sd {
+@@ -33,6 +33,8 @@ struct sd {
  
      // Set to false as soon as the decoder discards old subtitle events.
      // (only needed if sd_functions.accept_packets_in_advance == false)
 +    bool layout_pair;
++    double layout_speed; // positive only for a fresh forward-seek snapshot
      bool preload_ok;
  };
  
 diff --git a/sub/sd_ass.c b/sub/sd_ass.c
-index c329b61..048892b 100644
+index c329b61..149ea3e 100644
 --- a/sub/sd_ass.c
 +++ b/sub/sd_ass.c
 @@ -40,6 +40,7 @@
@@ -350,7 +367,16 @@ index c329b61..048892b 100644
          set_line_spacing = opts->sub_line_spacing;
          set_hinting = opts->sub_hinting;
      }
-@@ -772,7 +780,10 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+@@ -748,6 +756,8 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+     ASS_Renderer *renderer = ctx->ass_renderer;
+     struct sub_bitmaps *res = &(struct sub_bitmaps){0};
+ 
++    struct mp_sub_packer *snapshot = NULL;
++
+     // Always update the osd_res
+     struct mp_osd_res old_osd = ctx->osd;
+     ctx->osd = dim;
+@@ -772,7 +782,10 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
          if (isnormal(par))
              scale *= par;
      }
@@ -362,17 +388,49 @@ index c329b61..048892b 100644
          configure_ass(sd, &dim, converted, track);
          ctx->ass_configured = true;
      }
-@@ -792,6 +803,8 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
+@@ -792,10 +805,32 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res dim,
      int changed;
      ASS_Image *imgs = ass_render_frame(renderer, track, ts, &changed);
      mp_sub_packer_pack_ass(ctx->packer, &imgs, 1, changed, !converted, format, res);
-+    if (sd->layout_pair && res->num_parts)
++    if (sd->layout_pair && res->num_parts) {
 +        mm_ass_describe(&ctx->layout_window, track, ts, res);
++        if (!no_ass)
++            res->mm_age_ms *= sd->layout_speed;
++        else
++            res->mm_age_ms = 0;
++    } else if (!no_ass && sd->layout_speed > 0) {
++        long long previous = mm_ass_previous(track, ts, sd->layout_speed);
++        if (previous < ts) {
++            // Use one temporary atlas on a fresh seek only. Restore libass
++            // to this frame; the live packer's changed flags stay intact.
++            snapshot = mp_sub_packer_alloc(NULL);
++            ASS_Image *past = ass_render_frame(renderer, track, previous, &changed);
++            mp_sub_packer_pack_ass(snapshot, &past, 1, true, !converted, format, res);
++            ass_render_frame(renderer, track, ts, &changed);
++            if (res->num_parts) {
++                mm_ass_describe(&ctx->layout_window, track, previous, res);
++                res->mm_history_ms = ((double)ts - previous) * sd->layout_speed;
++            }
++        }
++    }
  
  done:
      // mangle_colors() modifies the color field, so copy the thing _before_.
+     res = sub_bitmaps_copy(&ctx->copy_cache, res);
++    talloc_free(snapshot);
+ 
+     if (!converted && res)
+         mangle_colors(sd, res);
+@@ -1007,6 +1042,7 @@ static void fill_plaintext(struct sd *sd, double pts)
+ static void reset(struct sd *sd)
+ {
+     struct sd_ass_priv *ctx = sd->priv;
++    ctx->layout_window = (struct mm_ass_window){0};
+     if (sd->opts->sub_clear_on_seek || ctx->clear_once) {
+         ass_flush_events(ctx->ass_track);
+         ctx->num_seen_packets = 0;
 diff --git a/sub/sd_lavc.c b/sub/sd_lavc.c
-index ce9416e..74567ec 100644
+index ce9416e..a233748 100644
 --- a/sub/sd_lavc.c
 +++ b/sub/sd_lavc.c
 @@ -34,6 +34,7 @@
@@ -407,7 +465,42 @@ index ce9416e..74567ec 100644
          read_sub_bitmaps(sd, sub);
      }
  }
-@@ -568,7 +572,34 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res d,
+@@ -490,6 +494,21 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res d,
+     priv->current_pts = pts;
+ 
+     struct sub *current = get_current(priv, pts);
++    double history_ms = 0;
++    if (sd->layout_speed > 0 && (!current || !current->count) && pts != MP_NOPTS_VALUE) {
++        for (int n = 0; n < MAX_QUEUE; n++) {
++            struct sub *past = &priv->subs[n];
++            if (!past->valid || !past->count || past->endpts == MP_NOPTS_VALUE ||
++                past->endpts > pts || past->pts >= past->endpts)
++                continue;
++            double gap = ((pts - past->endpts) * 1000 + 1) * sd->layout_speed;
++            if (gap > MM_GAP_MS)
++                break;
++            current = past;
++            history_ms = gap;
++            break;
++        }
++    }
+ 
+     if (!current)
+         return NULL;
+@@ -503,7 +522,11 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res d,
+     res->num_parts = current->count;
+     if (priv->displayed_id != current->id)
+         res->change_id++;
+-    priv->displayed_id = current->id;
++    if (!history_ms)
++        priv->displayed_id = current->id;
++    res->mm_history_ms = history_ms;
++    if (current->pts != MP_NOPTS_VALUE)
++        res->mm_age_ms = (pts - current->pts) * 1000 * sd->layout_speed;
+     res->packed = current->data;
+     res->packed_w = current->bound_w;
+     res->packed_h = current->bound_h;
+@@ -568,7 +591,34 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res d,
          }
      }
  
@@ -442,6 +535,16 @@ index ce9416e..74567ec 100644
  
      if (shared_opts->sub_scale[sd->order] != 1.0 && shared_opts->ass_style_override[sd->order]) {
          for (int n = 0; n < res->num_parts; n++) {
+@@ -585,6 +635,9 @@ static struct sub_bitmaps *get_bitmaps(struct sd *sd, struct mp_osd_res d,
+         }
+     }
+ 
++    if (history_ms)
++        return sub_bitmaps_copy(NULL, res);
++
+     if (priv->prevret_num != res->num_parts)
+         res->change_id++;
+ 
 diff --git a/video/out/vo_gpu_next.c b/video/out/vo_gpu_next.c
 index b6d6930..5da5f43 100644
 --- a/video/out/vo_gpu_next.c
