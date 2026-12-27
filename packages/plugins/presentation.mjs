@@ -66,6 +66,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let generation = 0;
   let historyRead = 0;
+  let historyWrite = Promise.resolve();
   /** @type {string | undefined} */
   let historyRevision;
   /** @type {Awaited<ReturnType<typeof load>> | undefined} */
@@ -229,6 +230,21 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return page;
   };
 
+  // A selection may still be saving when the user returns to Search. Order
+  // writes per account and let readers observe their outcome even if the
+  // response was lost. Never retry a write on the user's behalf.
+  /** @param {string} revision @param {() => Promise<unknown>} send @param {AbortSignal} [signal] */
+  function changeHistory(revision, send, signal) {
+    historyRevision = undefined;
+    const result = historyWrite.then(async () => {
+      check(revision, signal);
+      await send();
+      check(revision, signal);
+    });
+    historyWrite = result.catch(() => {});
+    return result;
+  }
+
   /** @type {Contract['searchCatalog']} */
   const searchCatalog = async (revision, query) => {
     const state = check(revision), search = state.model.search;
@@ -236,14 +252,23 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const recent = search.empty === 'recent' && !query.text.trim() && !query.group && !query.offset;
     const read = recent ? ++historyRead : undefined;
     if (recent) historyRevision = undefined;
-    const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes, get, map: state.map });
-    check(revision);
-    if (read === historyRead && page.entries.length && state.policy.IsDisabled !== true) {
-      historyRevision = revision + '/' + read;
-      return { ...page, historyRevision };
+    for (;;) {
+      const observed = historyWrite;
+      if (recent) {
+        await observed;
+        check(revision);
+        if (observed !== historyWrite) continue;
+      }
+      const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes, get, map: state.map });
+      check(revision);
+      if (recent && observed !== historyWrite) continue;
+      if (read === historyRead && page.entries.length && state.policy.IsDisabled !== true) {
+        historyRevision = revision + '/' + read;
+        return { ...page, historyRevision };
+      }
+      if (search.empty === 'recent' && query.text.trim()) for (const entry of page.entries) state.searchableItems.add(entry.id);
+      return page;
     }
-    if (search.empty === 'recent' && query.text.trim()) for (const entry of page.entries) state.searchableItems.add(entry.id);
-    return page;
   };
 
   /** @type {Contract['recordSearch']} */
@@ -251,10 +276,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const state = check(revision);
     if (state.model.search?.empty !== 'recent' || !ids.length || state.policy.IsDisabled === true ||
         ids.some(id => !state.searchableItems.has(id))) throw new Error('forbidden');
-    ++historyRead;
-    historyRevision = undefined;
-    await post(accountPath + '/SearchedItems', { Ids: ids });
-    check(revision);
+    await changeHistory(revision, () => post(accountPath + '/SearchedItems', { Ids: ids }));
   };
 
   // SearchedItems always marks the supplied IDs. Clearing is a separate
@@ -268,9 +290,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     check(revision, signal);
     if (policy.IsDisabled === true) throw new Error('forbidden');
     if (historyRevision !== expected) throw new Error('configuration-changed');
-    historyRevision = undefined;
-    await request(accountPath + '/RecentlySearched/Delete', { method: 'POST', signal: bounded(signal) });
-    check(revision, signal);
+    await changeHistory(revision, () => request(accountPath + '/RecentlySearched/Delete', {
+      method: 'POST', signal: bounded(signal),
+    }), signal);
   };
 
   /** @type {Contract['homeEditor']} */

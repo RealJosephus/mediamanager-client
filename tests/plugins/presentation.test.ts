@@ -17,6 +17,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   languages?: Row[]; storage?: ReturnType<typeof createScopedStorage>;
   configurationWrite?(headers: Headers): Response | void;
+  historyWrite?(path: string): Promise<Response>;
   refreshWrite?(headers: Headers): Response;
   moveSection?(body: Row): void;
   collectionWrite?(): Promise<Response>;
@@ -41,6 +42,8 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
+          if (initial.historyWrite && (path.endsWith('/SearchedItems') || path.endsWith('/RecentlySearched/Delete')))
+            return initial.historyWrite(path);
           if (initial.refreshWrite && path.endsWith('/Refresh')) return initial.refreshWrite(new Headers(init?.headers));
           if (initial.deleteItem && path.startsWith('Items/')) return initial.deleteItem(path, method, new Headers(init?.headers));
           if (path.endsWith('/HomeSections/Move')) initial.moveSection?.(body);
@@ -1035,6 +1038,51 @@ test('search suggestions and recent selections are scoped to a confirmed revisio
   const before = server.calls.length;
   await assert.rejects(server.session.searchCatalog!(b.revision, { text: 'https://private.invalid/?key=secret', offset: 0, limit: 48 }), /request/);
   assert.equal(server.calls.length, before);
+});
+
+test('reopening Search observes pending changes without replaying a lost clear or blocking typed queries', async () => {
+  const clearing = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<Response>(), reading = Promise.withResolvers<void>();
+  const rows = { Items: [showCard], TotalRecordCount: 1 };
+  let saved = false, reads = 0;
+  const { session, calls } = await fixture(emby, { version: '4.10.0.5', sections: [],
+    async historyWrite(path) {
+      if (path.endsWith('/SearchedItems')) {
+        saved = true;
+        return new Response(null, { status: 204 });
+      }
+      clearing.resolve();
+      await finish.promise;
+      saved = false;
+      throw new TypeError('Connection closed after commit');
+    },
+    pager(_path, query) {
+      if (!query.has('WasSearched')) return Response.json(rows);
+      if (++reads === 1) { reading.resolve(); return pending.promise; }
+      return Response.json(saved ? rows : { Items: [], TotalRecordCount: 0 });
+    } });
+  const { revision } = await session.presentation!({ television: false });
+  const search = (text = '') => session.searchCatalog!(revision, { text, offset: 0, limit: 20 });
+  await search('beginning');
+  const opening = search();
+  await reading.promise;
+  await session.recordSearch!(revision, [episode]);
+  pending.resolve(Response.json({ Items: [], TotalRecordCount: 0 }));
+  const page = await opening;
+  assert.equal(page.entries[0]?.id, episode);
+  assert.ok(page.historyRevision);
+  const lost = assert.rejects(session.clearSearchHistory!(revision, page.historyRevision), /request/);
+  await clearing.promise;
+  const reopened = search();
+  assert.equal((await search('beginning')).entries[0]?.id, episode);
+  assert.equal(reads, 2);
+  finish.resolve();
+  await lost;
+  const empty = await reopened;
+  assert.deepEqual(empty.entries, []);
+  assert.equal(empty.historyRevision, undefined);
+  assert.equal(reads, 3);
+  assert.equal(calls.filter(row => row.path.endsWith('/RecentlySearched/Delete')).length, 1);
 });
 
 test('only the latest nonempty history page on the same personal session authorizes a clear', async () => {

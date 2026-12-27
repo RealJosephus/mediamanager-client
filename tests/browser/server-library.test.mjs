@@ -4309,7 +4309,10 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
         let body = '';
         for await (const chunk of req) body += chunk;
         dynamic.writes.push({ path, body });
-        if (path.endsWith('/RecentlySearched/Delete')) dynamic.recent.length = 0;
+        if (path.endsWith('/RecentlySearched/Delete')) {
+          dynamic.recent.length = 0;
+          if (dynamic.lostReceipt) return res.writeHead(502).end();
+        }
         return res.writeHead(204).end();
       }
       if (path === '/usersettings/' + user) return json({});
@@ -5267,8 +5270,10 @@ function audioPreference(dialog) {
   };
 }
 
-test('recent searches require account confirmation and clear the entire server history without marking items again', async t => {
-  const dynamic = { rows: [{ Id: 'views', SectionType: 'userviews', Name: 'My Media' }], reads: 0, writes: [],
+for (const lostReceipt of [false, true]) test(lostReceipt
+  ? 'a gateway failure after clearing recent searches refreshes the account without replaying the write'
+  : 'recent searches require account confirmation and clear the entire server history without marking items again', async t => {
+  const dynamic = { rows: [{ Id: 'views', SectionType: 'userviews', Name: 'My Media' }], reads: 0, writes: [], lostReceipt,
     recent: Array.from({ length: 24 }, (_, i) => ({ Id: String(i + 100), Name: 'Recent film ' + i, Type: 'Movie' })) };
   const { page, user } = await openSearchCatalog(t, { emby: true, dynamic });
   await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
@@ -5287,6 +5292,7 @@ test('recent searches require account confirmation and clear the entire server h
   assert.equal((await refreshed).status(), 200);
   await clear.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => !document.querySelector('.catalog-view .card-link'));
+  if (lostReceipt) await catalog.getByRole('alert').waitFor();
   assert.ok(dynamic.reads > reads);
   assert.deepEqual(dynamic.writes, [{ path: '/Users/' + user + '/RecentlySearched/Delete', body: '' }]);
   assert.equal(dynamic.recent.length, 0);
