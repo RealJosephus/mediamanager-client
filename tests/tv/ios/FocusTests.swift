@@ -300,6 +300,13 @@ final class FocusTests: XCTestCase {
     @MainActor
     func testMusicPlaysBothDiscsAndPausesTheSecondTrack() {
         continueAfterFailure = false
+        let remote = XCUIRemote.shared
+        func preview(_ time: String, chapter: String = "") {
+            let seek = app.descendants(matching: .any).matching(NSPredicate(
+                format: "hasFocus == YES AND label == 'Seek' AND value CONTAINS %@", time)).firstMatch
+            XCTAssertTrue(seek.waitForExistence(timeout: 5), app.debugDescription)
+            if !chapter.isEmpty { XCTAssertTrue((seek.value as? String)?.contains(chapter) == true, app.debugDescription) }
+        }
         openLibrary()
         selectButton("Music")
         // tvOS exposes the selectable shelf tabs as Other, and the rows as buttons.
@@ -323,6 +330,7 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Minimize player")
         XCTAssertTrue(focused("Coda").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["Seek"].firstMatch.exists)
         selectButton("Lyrics")
         selectButton("Quiet room")
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
@@ -334,7 +342,16 @@ final class FocusTests: XCTestCase {
         selectButton(#"Queue \(2\)"#)
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Play", activate: false)
-        XCUIRemote.shared.press(.up)
+        remote.press(.up)
+        preview("0:25")
+        remote.press(.right)
+        preview("0:30")
+        remote.press(.menu)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["0:25 / 2:00"].exists, app.debugDescription)
+        remote.press(.up)
+        preview("0:25")
+        remote.press(.up)
         XCTAssertTrue(focused("Back").waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Back")
         selectButton("Studio Quartet")
@@ -347,6 +364,20 @@ final class FocusTests: XCTestCase {
         selectButton("Tidal Reading · 0:27 / 2:00")
         selectButton("Pause")
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Skip intro")
+        XCTAssertTrue(app.staticTexts["0:54 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        for commit in [false, true] {
+            remote.press(.up)
+            preview("0:54", chapter: "Arrival")
+            for _ in 0..<(commit ? 2 : 4) { remote.press(.right) }
+            preview(commit ? "1:04" : "1:14", chapter: commit ? "Arrival" : "Return")
+            XCTAssertTrue(app.staticTexts["0:54 / 2:00"].exists, app.debugDescription)
+            remote.press(commit ? .select : .menu)
+            XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+            let time = commit ? "1:04 / 2:00" : "0:54 / 2:00"
+            XCTAssertTrue(app.staticTexts[time].waitForExistence(timeout: 5), app.debugDescription)
+        }
         selectButton("Chapters")
         selectButton("1:10 · Return", type: .any)
         XCTAssertTrue(app.staticTexts["1:10 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)

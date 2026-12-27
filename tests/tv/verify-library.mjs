@@ -168,6 +168,7 @@ assert.ok(requests.indexOf(prelude.at(-1)) < requests.indexOf(coda[0]), 'Close t
 assert.ok(coda.some(r => r.path === progress && r.paused && r.position > 0), 'Report the remote pause on the second track');
 assert.ok(coda.some(r => r.path === progress && r.paused && r.position === 250_000_000),
   'Report the paused lyric seek at its exact timeline position');
+assert.ok(!coda.some(r => r.paused && r.position === 300_000_000), 'A cancelled song preview does not move the playback clock');
 assert.equal(coda.at(-1).position, 250_000_000, 'Closing the library preserves the selected lyric');
 assert.equal(coda.at(-1).paused, true);
 
@@ -175,6 +176,9 @@ const spoken = session('Tidal Reading');
 assert.equal(requests.find(r => r.item === 'Tidal Reading' && r.path.endsWith('/PlaybackInfo'))?.cue, 170_000_000);
 assert.ok(requests.some(r => r.item === 'Tidal Reading' && r.path === 'MediaSegments/' + 'b'.repeat(32)));
 assert.ok(spoken.some(r => r.path === progress && r.paused && r.position === 540_000_000), 'Skip the introduction while paused');
+assert.ok(!spoken.some(r => r.paused && r.position === 740_000_000), 'Crossing a chapter boundary in a preview does not report a seek');
+assert.deepEqual([...new Set(spoken.filter(r => r.path === progress && r.paused && r.position >= 540_000_000).map(r => r.position))],
+  [540_000_000, 640_000_000, 700_000_000], 'Report the intro skip, committed timeline seek and chapter jump in order');
 assert.ok(spoken.some(r => r.path === progress && r.paused && r.position === 700_000_000), 'Seek to the chosen book chapter');
 assert.equal(spoken.at(-1).position, 700_000_000);
 assert.equal(spoken.at(-1).paused, true);

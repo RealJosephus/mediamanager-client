@@ -17,6 +17,9 @@ const styles = StyleSheet.create({
   fill: { backgroundColor: '#ffffff', height: '100%', borderRadius: 4 },
   handle: { width: 16, height: 16, position: 'absolute', marginStart: -8, borderRadius: 8, backgroundColor: '#ffffff' },
   bubble: { position: 'absolute', bottom: 70, alignItems: 'center', gap: 6 },
+  audioRail: { transform: [{ translateY: 13 }] },
+  audioBubble: { bottom: 15 },
+  audioTime: { paddingVertical: 0 },
   image: { width: 160, height: 90, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000000', borderRadius: 8, overflow: 'hidden' },
   time: { color: '#e5e5ea', fontSize: 20, fontVariant: ['tabular-nums'], backgroundColor: '#0a0a0aed', borderRadius: 12, paddingVertical: 6, paddingHorizontal: 12 },
 });
@@ -57,6 +60,7 @@ function Thumbnail({ tile, sheets }: { tile: TimelineFrame; sheets: ReturnType<t
 
 interface Props {
   time: number; duration: number; seekable: boolean; peek?: number;
+  audioOnly?: boolean;
   chapters?: readonly SourceChapter[]; preview?: SourceTimelinePreview;
   nativePreview?: NativePreviewSource;
   back: number; forward: number; down?: number;
@@ -66,7 +70,7 @@ interface Props {
   returnFocus(): void;
 }
 
-export function TVTimeline({ time, duration, seekable, peek, chapters, preview, nativePreview, back, forward, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
+export function TVTimeline({ time, duration, seekable, audioOnly, peek, chapters, preview, nativePreview, back, forward, down, onAnchor, onFocusChange, seek, returnFocus }: Props) {
   const t = useMessages(), layout = useInterfaceDirection();
   const [foreground, setForeground] = useState(() => !AppState.currentState || AppState.currentState === 'active');
   useEffect(() => {
@@ -164,16 +168,16 @@ export function TVTimeline({ time, duration, seekable, peek, chapters, preview, 
         setDraft(current);
         onFocusChange(true);
       }} onBlur={blur} onPress={() => close(true)} style={[styles.band, focused && styles.focus]}>
-      <View style={[styles.rail, !focused && styles.idle]}>
+      <View style={[styles.rail, !focused && styles.idle, focused && audioOnly && styles.audioRail]}>
         <View style={[styles.fill, { width: progress }]} />
         {focused && <View style={[styles.handle, { start: progress }]} />}
       </View>
     </Pressable>
     {active && target !== undefined && width > 0 && <View pointerEvents="none" importantForAccessibility="no-hide-descendants"
-      accessibilityElementsHidden style={[styles.bubble, { start: offset, width: size }]}>
+      accessibilityElementsHidden style={[styles.bubble, audioOnly && styles.audioBubble, { start: offset, width: size }]}>
       {tile && <Thumbnail key={tile.url} tile={tile} sheets={sheets} />}
       {local && <Image key={target} source={{ uri: local }} style={styles.image} resizeMode="contain" accessible={false} />}
-      <Text style={styles.time} numberOfLines={1}>{[title, formatPlaybackTime(target)].filter(Boolean).join(' · ')}</Text>
+      <Text style={[styles.time, audioOnly && styles.audioTime]} numberOfLines={1} ellipsizeMode="head">{[title, formatPlaybackTime(target)].filter(Boolean).join(' · ')}</Text>
     </View>}
   </TVFocusGuideView>;
 }

@@ -1,6 +1,6 @@
 import { rewindSubtitles, useRewindTrack } from '@mediamanager/app-state/rewind-subtitles';
 import { canSeekMedia, PlayerOsd, TransportButtons, type TransportButton, type TransportState } from '@mediamanager/app-state/player-controls';
-import { osdScrims, skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
+import { osdScrims, skipSeconds, skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { applySoundCommand, maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { TrackDelays } from '@mediamanager/app-state/track-delay';
@@ -503,7 +503,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
                 if (first && restoring && !network.paused && !group) {
                   await handle.setPaused(false);
                   observed = { ...value, paused: false };
-                  if (active) setState(observed);
+                  if (active) setState({ ...observed, musicStreamId });
                 }
                 if (!active) return;
                 trackRevision.current = value.trackRevision;
@@ -639,7 +639,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
       });
   }, [t, wake]);
 
-  const canSeek = !!state && !network?.stream.isLive && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
+  // Gapless playback adopts the next stream on the same surface. Do not send
+  // a seek using the previous song's clock while the new decoder is opening.
+  const canSeek = !!state && !network?.stream.isLive && (!network?.audioOnly || state.musicStreamId === network.stream.id)
+    && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
   const openPreview = useCallback((revision: number) => nativePreviews({
     revision, read: async (id, request) => surface.current?.timelinePreview(id, request) ?? 'empty',
   }), []);
@@ -788,27 +791,36 @@ function PlayerSurface({ item, movie, seriesLogo, close, nextInPlaylist, insets,
     skip(delta: number) { if (!audio) peek(delta); seekBy(delta); },
     toggle: () => setPaused(null),
   };
-  const timeline = canSeek && !audio ? timelineAnchor : undefined;
+  const timeline = canSeek && !compactAudio ? timelineAnchor : undefined;
   const renderButton = (button: TransportButton) => {
     const props = { iconOnly: true, overlay: true, label: button.label, press: button.press, nextFocusUp: timeline };
     if (button.kind === 'skip') return <Action {...props} icon={{ skip: button.seconds }} focusable={!leavingTimeline}
       onFocus={audio ? undefined : () => peek(button.seconds)} onBlur={() => setPreviewTime(undefined)} />;
     if (button.kind !== 'toggle') return <Action {...props} icon={button.icon} />;
-    if (audio) return <Action {...props} icon={button.icon} ref={playButton} />;
+    if (audio) return <Action {...props} icon={button.icon} ref={attachPlay} />;
     return <Action {...props} icon={button.icon} ref={attachPlay}
       preferred={preferTransport} onFocus={() => { playFocused.current = true; setPreferTransport(false); keepOsd(); }}
       onBlur={() => { playFocused.current = false; }} />;
   };
   if (network?.audioOnly) return <View className={compactAudio ? 'flex-row items-center gap-2' : audioContent ? 'flex-1 gap-2' : 'gap-2'}>
     {Surface && <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} style={styles.audioSurface} />}
-    {filterControls}
-    {!compactAudio && <PlaybackMenus audioOnly chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
-      seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd} quality={quality} />}
     {audioContent?.(rawTime, canSeek ? seconds => seekTo(Math.max(0, Math.min(duration, seconds))) : undefined)}
     {skipButtons && <View className="flex-row items-center gap-2">{skipButtons}</View>}
+    {!compactAudio && <View style={styles.timeline}>
+      {canSeek && <TVTimeline key={network.stream.id} audioOnly time={state?.ended ? duration : rawTime} duration={duration} seekable
+        chapters={network.chapters?.length ? network.chapters : localChapters} back={skipSeconds} forward={skipSeconds}
+        onAnchor={setTimelineAnchor} down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}
+      <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>
+    </View>}
     <View className="flex-row items-center gap-3">
       <TransportButtons {...transport}>{renderButton}</TransportButtons>
-      {!compactAudio && <Text style={styles.tabularTime} className="text-osd text-lg px-2 py-1">{formatPlaybackTime(displayTime)} / {formatPlaybackTime(duration || NaN)}</Text>}
+      {!compactAudio && <View style={styles.flexible} />}
+      <TVControlsActive.Provider value={!leavingTimeline}>
+        {!compactAudio && <PlaybackMenus audioOnly chapterTime={canSeek ? rawTime : undefined} bookChapters={network.chapters}
+          onChapters={setLocalChapters} timeline={timeline} sleep={sleep} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
+          seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd} quality={quality} />}
+        {filterControls}
+      </TVControlsActive.Provider>
     </View>
     {error && <Text accessibilityRole="alert" className="text-osd">{error}</Text>}
   </View>;
