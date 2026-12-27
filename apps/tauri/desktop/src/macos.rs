@@ -1,11 +1,12 @@
-use super::PLAYBACK;
 use super::web_engine::Placement;
-use mediamanager_native_playback::NativePlayer;
+use super::{PLAYBACK, Playback, with_player};
+use mediamanager_native_playback::{NativePlayer, PlaybackStatus};
 use std::ffi::{CStr, c_char, c_void};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use tauri::{WebviewWindow, WindowEvent};
+use tokio::sync::oneshot;
 
 unsafe extern "C" {
     fn mm_metal_create(parent: *mut c_void) -> *mut c_void;
@@ -13,6 +14,17 @@ unsafe extern "C" {
     fn mm_metal_prepare_fullscreen(view: *mut c_void);
     fn mm_metal_place(view: *mut c_void, rects: *const i32);
     fn mm_metal_destroy(view: *mut c_void);
+    fn mm_pip_supported(view: *mut c_void) -> bool;
+    fn mm_pip_prepare(
+        view: *mut c_void,
+        position: f64,
+        duration: f64,
+        paused: bool,
+        seekable: bool,
+        event: extern "C" fn(*mut c_void, u32, f64),
+    ) -> *mut c_void;
+    fn mm_pip_update(view: *mut c_void, duration: f64, paused: bool, seekable: bool);
+    fn mm_pip_close(view: *mut c_void);
     fn mm_pick_file(audio_only: bool) -> *mut c_char;
     fn free(pointer: *mut c_void);
 }
@@ -63,8 +75,200 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
+        // NativePlayer has joined the rendering thread before dropping its surface.
+        unsafe { mm_pip_close(self.0.as_ptr()) }
         unsafe { mm_metal_destroy(self.0.as_ptr()) }
     }
+}
+
+pub(super) struct Picture {
+    layer: NonNull<c_void>,
+    revision: u64,
+    pending: Option<oneshot::Sender<Result<(), String>>>,
+}
+
+fn duration(status: &PlaybackStatus) -> f64 {
+    status
+        .duration
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or_default()
+}
+
+fn can_start(state: &Playback, status: &PlaybackStatus) -> bool {
+    !state.protected_content
+        && state.picture.is_none()
+        && state.title.is_some()
+        && status.track_revision != 0
+        && !status.idle
+        && !status.ended
+        && !status.buffering
+        && status.video_output.as_deref() == Some("gpu-next")
+        && status.width.is_some_and(|v| v > 0)
+        && status.height.is_some_and(|v| v > 0)
+        && unsafe { mm_pip_supported(state.player.surface().0.as_ptr()) }
+}
+
+pub(super) fn close_picture(state: &mut Playback) -> Result<(), String> {
+    if let Some(picture) = state.picture.as_mut() {
+        if let Some(callback) = picture.pending.take() {
+            let _ = callback.send(Err("Picture in Picture did not start".into()));
+        }
+        // The output may hold a raw pointer until mpv switches back. Keep the
+        // owner on failure so a subsequent stop or player drop can release it.
+        unsafe {
+            state.player.set_apple_sample_output(None)?;
+            mm_pip_close(state.player.surface().0.as_ptr());
+        }
+        state.picture = None;
+    }
+    Ok(())
+}
+
+pub(super) fn update_picture(
+    state: &mut Playback,
+    status: &PlaybackStatus,
+) -> Result<bool, String> {
+    if let Some(picture) = &state.picture {
+        if picture.revision != status.track_revision
+            || status.ended
+            || status.idle
+            || state.protected_content
+        {
+            close_picture(state)?;
+        } else {
+            let length = duration(status);
+            unsafe {
+                mm_pip_update(
+                    state.player.surface().0.as_ptr(),
+                    length,
+                    status.paused,
+                    status.seekable && length > 0.0,
+                );
+            }
+            return Ok(picture.pending.is_none());
+        }
+        return Ok(false);
+    }
+    Ok(can_start(state, status))
+}
+
+// AVKit commands are delivered on the AppKit thread after delegate callbacks
+// return. Never apply a time or play state to a different edition.
+extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
+    // Keep in sync with MMEvent in picture_in_picture.m.
+    const STARTED: u32 = 1;
+    const ENDED: u32 = 2;
+    const FAILED: u32 = 3;
+    const PLAY: u32 = 4;
+    const PAUSE: u32 = 5;
+    const SKIP: u32 = 6;
+    let _ = with_player(|state| {
+        let Some(picture) = state.picture.as_mut().filter(|p| p.layer.as_ptr() == layer) else {
+            return Ok(());
+        };
+        let status = state.player.status();
+        if status.track_revision != picture.revision
+            || status.idle
+            || status.ended
+            || matches!(event, ENDED | FAILED)
+        {
+            return close_picture(state);
+        }
+        match event {
+            STARTED => {
+                if let Some(callback) = picture.pending.take() {
+                    if callback.send(Ok(())).is_err() {
+                        return close_picture(state);
+                    }
+                }
+            }
+            PLAY | PAUSE => state.player.set_paused(event == PAUSE)?,
+            SKIP if value.is_finite() && status.seekable && duration(&status) > 0.0 => {
+                if let Some(now) = status.position.filter(|v| v.is_finite()) {
+                    state.player.seek_on_track(
+                        picture.revision,
+                        (now + value).clamp(0.0, duration(&status)),
+                    )?;
+                }
+            }
+            _ => {}
+        }
+        let updated = state.player.status();
+        update_picture(state, &updated)?;
+        Ok(())
+    });
+}
+
+fn prepare_picture(
+    state: &mut Playback,
+    revision: u64,
+) -> Result<oneshot::Receiver<Result<(), String>>, String> {
+    let status = state.player.status();
+    if status.track_revision != revision || !can_start(state, &status) {
+        return Err("Picture in Picture is unavailable for this movie".into());
+    }
+    let length = duration(&status);
+    let position = status
+        .position
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or_default();
+    let view = state.player.surface().0.as_ptr();
+    let layer = NonNull::new(unsafe {
+        mm_pip_prepare(
+            view,
+            position,
+            length,
+            status.paused,
+            status.seekable && length > 0.0,
+            picture_event,
+        )
+    })
+    .ok_or("Cannot create Picture in Picture")?;
+    let (respond, wait) = oneshot::channel();
+    state.picture = Some(Picture {
+        layer,
+        revision,
+        pending: Some(respond),
+    });
+    // AppKit retains the layer and its timebase until close_picture or Surface::drop.
+    if let Err(error) = unsafe { state.player.set_apple_sample_output(Some(layer)) } {
+        close_picture(state)?;
+        return Err(error);
+    }
+    Ok(wait)
+}
+
+#[tauri::command]
+pub(super) async fn picture_in_picture(
+    window: WebviewWindow,
+    revision: u64,
+    exit: bool,
+) -> Result<(), String> {
+    if window.label() != "player" {
+        return Err("Picture in Picture requires the player window".into());
+    }
+    let (send, receive) = oneshot::channel();
+    window
+        .run_on_main_thread(move || {
+            let _ = send.send(with_player(|state| {
+                if exit {
+                    if state
+                        .picture
+                        .as_ref()
+                        .is_some_and(|p| p.revision == revision && p.pending.is_none())
+                    {
+                        close_picture(state)?;
+                    }
+                    return Ok(None);
+                }
+                prepare_picture(state, revision).map(Some)
+            }));
+        })
+        .map_err(|e| e.to_string())?;
+    if let Some(started) = receive.await.map_err(|_| "The player is unavailable")?? {
+        started.await.map_err(|_| "The player was closed")??;
+    }
+    Ok(())
 }
 
 pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::error::Error>> {

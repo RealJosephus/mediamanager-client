@@ -440,7 +440,10 @@ export function NativePlayerApp() {
       playback={{
         hide: keepControlsVisible ? wake : hide, levels, state, mediaId: state.trackRevision || state.documentRevision || state.title,
         nativePreview: !audioOnly && state.trackRevision ? { revision: state.trackRevision, open: openNativePreview } : undefined,
-        onPip: !audioOnly && state.pictureInPictureAvailable ? () => void command('picture_in_picture') : undefined,
+        pipActive: state.pictureInPictureActive,
+        onPip: !audioOnly && state.pictureInPictureAvailable ? () => void command('picture_in_picture', {
+          revision: state.trackRevision, exit: !!state.pictureInPictureActive,
+        }) : undefined,
         immersive, onToggle: () => void toggle(), onSeek: seconds => void command('seek', { seconds }),
         onFull: () => void full(!immersive), onStop: () => void stopOrReturn(),
       }}

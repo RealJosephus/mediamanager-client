@@ -42,6 +42,7 @@ export interface NativePlaybackStatus extends TransportState {
   appleSilicon?: boolean;
   shaderAdapter?: string;
   pictureInPictureAvailable?: boolean;
+  pictureInPictureActive?: boolean;
   keepControlsVisible?: boolean;
   safeAreaPixels?: { top: number; right: number; bottom: number; left: number };
 }
@@ -369,7 +370,14 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       },
       get chapters() { return tracks.chapters; },
       get renditions() { return split ?? rendition?.controls; },
-      get pictureInPicture() { return status.pictureInPictureAvailable ? async () => { await command(() => invoke('picture_in_picture')); return true; } : undefined; },
+      get pictureInPicture() {
+        const revision = status.trackRevision;
+        const exit = !!status.pictureInPictureActive;
+        return status.pictureInPictureAvailable ? async () => {
+          await command(() => invoke('picture_in_picture', { revision, exit }));
+          return true;
+        } : undefined;
+      },
       get levels() { return levels; },
       get nativeDisplay() { return status; },
       get nativePreview() {

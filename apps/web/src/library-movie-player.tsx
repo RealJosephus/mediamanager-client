@@ -1097,6 +1097,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       timelinePreview: matchingVersion ? movie.timelinePreview : undefined, immersive,
       onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),
       onSeek: seek,
+      pipActive: player.nativeDisplay?.pictureInPictureActive,
       onPip: !group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
         if (active === attempt.current) setError('library:outputError');
       }) : undefined,

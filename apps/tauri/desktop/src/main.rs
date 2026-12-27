@@ -35,6 +35,8 @@ use tauri::{Manager, WebviewWindow};
 struct Playback {
     protected_content: bool,
     player: NativePlayer<Surface>,
+    #[cfg(target_os = "macos")]
+    picture: Option<platform::Picture>,
     title: Option<String>,
     local_file: Option<PathBuf>,
     window_title: String,
@@ -70,6 +72,8 @@ fn open(path: &Path) -> Result<(), String> {
     }
     let mpv_path = mpv_path_string(&path)?;
     with_player(|state| {
+        #[cfg(target_os = "macos")]
+        platform::close_picture(state)?;
         state.local_file = None;
         state.title = None;
         state.player.open(&mpv_path)?;
@@ -101,6 +105,8 @@ fn open_network(
         .map(|source| web_engine::site_request(source, &url))
         .transpose()?;
     with_player(|state| {
+        #[cfg(target_os = "macos")]
+        platform::close_picture(state)?;
         state.player.open_at_with_options(
             url.as_str(),
             media.seconds,
@@ -129,6 +135,10 @@ struct Status {
     title: Option<String>,
     #[cfg(target_os = "macos")]
     window_fullscreen: Option<bool>,
+    #[cfg(target_os = "macos")]
+    picture_in_picture_available: bool,
+    #[cfg(target_os = "macos")]
+    picture_in_picture_active: bool,
     can_read_local_companion: bool,
     video_mask_providers: Vec<String>,
     playback_filters: Vec<mediamanager_native_playback::FilterKind>,
@@ -153,10 +163,14 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
     let window_fullscreen = window.is_fullscreen().ok();
     let (status_out, next_title) = with_player(|state| {
         if let Some(error) = state.player.take_error() {
+            #[cfg(target_os = "macos")]
+            let _ = platform::close_picture(state);
             state.title = None;
             return Err(error);
         }
         let status = state.player.status();
+        #[cfg(target_os = "macos")]
+        let picture_in_picture_available = platform::update_picture(state, &status)?;
         let name = state.title.clone();
         let title = match &name {
             Some(file) if status.paused => format!("{file} (Paused) | MediaManager"),
@@ -169,6 +183,10 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
                 title: name,
                 #[cfg(target_os = "macos")]
                 window_fullscreen,
+                #[cfg(target_os = "macos")]
+                picture_in_picture_available,
+                #[cfg(target_os = "macos")]
+                picture_in_picture_active: state.picture.is_some() && picture_in_picture_available,
                 can_read_local_companion: state.local_file.is_some(),
                 video_mask_providers: if state.protected_content {
                     vec![]
@@ -463,6 +481,8 @@ fn seek(seconds: f64) -> Result<(), String> {
 #[tauri::command]
 fn stop() -> Result<(), String> {
     with_player(|state| {
+        #[cfg(target_os = "macos")]
+        platform::close_picture(state)?;
         state.player.surface().present(None);
         state.player.stop()?;
         state.title = None;
@@ -543,6 +563,8 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
         *state = Some(Playback {
             protected_content: false,
             player,
+            #[cfg(target_os = "macos")]
+            picture: None,
             title: None,
             local_file: None,
             window_title: String::new(),
@@ -565,6 +587,8 @@ fn open_downloaded(
     })?;
     let path = mpv_path_string(&path)?;
     with_player(|state| {
+        #[cfg(target_os = "macos")]
+        platform::close_picture(state)?;
         state.player.open_at(&path, item.position, true)?;
         state.protected_content = false;
         state.title = Some(item.title);
@@ -667,6 +691,8 @@ fn main() {
             quality_network::quality_network,
             library_extractor,
             playback_status,
+            #[cfg(target_os = "macos")]
+            platform::picture_in_picture,
             playback_statistics,
             playback_tracks,
             playback_filter,

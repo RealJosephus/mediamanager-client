@@ -93,6 +93,7 @@ export interface TransportProps extends TimelineProps {
   onStop(): void;
   onNext?(): void;
   nextLabel?: string;
+  pipActive?: boolean;
   onPip?(): void;
 }
 
@@ -111,7 +112,7 @@ export interface CorePlayerProps extends TransportProps {
   };
 }
 
-function useTransportKeys({ embedded, state, settings, levels, mediaId, video, chapters, liveLabel, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, wake }: CorePlayerProps) {
+function useTransportKeys({ embedded, state, settings, levels, mediaId, video, chapters, liveLabel, onToggle, onSeek, onSkipBack: skipBack, onStop, onFull, onPip, wake }: CorePlayerProps) {
   const toolbar = useRef<HTMLDivElement>(null);
   const pending = useRef<{ source: TransportProps['mediaId'] | TransportProps['video']; at: number; target: number; expires: number } | null>(null);
   const space = useRef<{ timer: number; release?: () => void } | undefined>(undefined);
@@ -180,6 +181,11 @@ function useTransportKeys({ embedded, state, settings, levels, mediaId, video, c
     const { duration, time, paused, ended } = state;
     const consume = () => { event.preventDefault(); if (embedded) event.stopImmediatePropagation(); wake(); };
     switch (key) {
+      case 'p':
+        if (!onPip) return;
+        consume();
+        if (!event.repeat) onPip();
+        return;
       case 'c':
       case 'd':
       case 'i':
@@ -478,7 +484,8 @@ export function CorePlayer(props: CorePlayerProps) {
       lock={navigator.maxTouchPoints > 0 && <button className="transport-lock" aria-label={t('player:lockControls')}
         title={t('player:lockControls')} onClick={lock}><Icon name="lock" size={20} /></button>}
       pip={props.onPip && <button className="picture-in-picture" title={t('player:pictureInPicture')}
-        aria-label={t('player:pictureInPicture')} onClick={props.onPip}><Icon name="pip" size={24} /></button>}
+        aria-label={t('player:pictureInPicture')} aria-keyshortcuts="P" aria-pressed={props.pipActive}
+        onClick={props.onPip}><Icon name="pip" size={24} /></button>}
       theater={props.theater}
       fullscreen={<button disabled={props.fullscreenPending} title={fullLabel} aria-keyshortcuts="F" aria-label={fullLabel}
         onClick={onFull}><Icon name={immersive ? 'shrink' : 'expand'} size={24} /></button>}>

@@ -174,6 +174,7 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
       hide: player.nativeDisplay?.keepControlsVisible ? wake : hide, settings: item.playbackSettings, state,
       levels: player.levels, video: player.video, cuePreview: player.cuePreview, nativePreview: player.nativePreview,
       hidePreviews: item.spoilerHidden, immersive,
+      pipActive: player.nativeDisplay?.pictureInPictureActive,
       onPip: player.pictureInPicture ? () => void control(() => player.pictureInPicture?.()) : undefined,
       onToggle: () => void control(() => state.paused ? player.play() : player.pause()),
       onSeek: seconds => void control(() => player.seek(seconds)), onFull: full, onStop: back,

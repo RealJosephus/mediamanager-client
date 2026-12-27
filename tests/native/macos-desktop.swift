@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import CoreGraphics
 
 struct TestFailure: Error, CustomStringConvertible {
@@ -79,6 +80,29 @@ func waitColor(_ id: CGWindowID, magenta: Bool = false) throws -> [Int] {
     }
 }
 
+func pictureWindows() -> Set<CGWindowID> {
+    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    return Set(rows.compactMap { row -> CGWindowID? in
+        guard let id = row[kCGWindowNumber as String] as? CGWindowID,
+              let pid = row[kCGWindowOwnerPID as String] as? Int32,
+              let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+              rect.width >= 120, rect.height >= 65 else { return nil }
+        let owner = row[kCGWindowOwnerName as String] as? String ?? ""
+        let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+        let name = (owner + bundle).lowercased().filter { $0.isLetter }
+        guard pid == player.processIdentifier || name.contains("pipagent") || name.contains("pictureinpicture")
+            || name.contains("avkit") else { return nil }
+        return id
+    })
+}
+
+func press(_ key: CGKeyCode) {
+    for down in [true, false] {
+        CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down)?.post(tap: .cghidEventTap)
+    }
+}
+
 let opened: Window = try wait("React title") {
     guard let w = current(), w.title == movie.lastPathComponent + " | MediaManager" else { return nil }
     return w
@@ -144,6 +168,27 @@ let restored: Window = try wait("exit fullscreen to \(resized.frame)") {
 }
 print("Restored WKWebView after Escape at \(restored.frame)")
 _ = try waitColor(restored.id, magenta: true)
+if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSupported() {
+    let before = pictureWindows()
+    press(35) // P opens the system controller using the current paused frame.
+    let picture: CGWindowID = try wait("magenta frame in a separate Picture in Picture window") {
+        for id in pictureWindows().subtracting(before) {
+            if let rgb = try? sample(id), min(rgb[0], rgb[2]) > 160, rgb[1] < 65 { return id }
+        }
+        return nil
+    }
+    _ = application.activate(options: [])
+    let _: Bool = try wait("return keyboard control to WKWebView") { application.isActive ? true : nil }
+    press(18) // 1 seeks the same player to 10% of the movie.
+    _ = try waitColor(picture)
+    guard let w = current(), w.title.contains("(Paused)") else { throw TestFailure("Picture in Picture resumed a paused movie") }
+    press(35)
+    let _: Bool = try wait("dismiss the system picture") { pictureWindows().contains(picture) ? nil : true }
+    _ = try waitColor(restored.id)
+    print("System Picture in Picture showed both frames and restored the paused Metal surface")
+} else {
+    print("AVKit reports no Picture in Picture capability on this Mac")
+}
 var lastStopClick = Date.distantPast
 // 84pt caption group, one 6pt toolbar gap and half the 44pt Back button.
 let backCenter: CGFloat = 112
