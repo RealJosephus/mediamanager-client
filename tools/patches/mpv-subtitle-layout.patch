@@ -127,6 +127,62 @@ index 63832cb..d9da232 100644
  char *sub_get_text(struct dec_sub *sub, double pts, enum sd_text_type type);
  char *sub_ass_get_extradata(struct dec_sub *sub);
  struct sd_times sub_get_times(struct dec_sub *sub, double pts);
+diff --git a/sub/draw_bmp.c b/sub/draw_bmp.c
+index 9c22fdf..1e6a2a3 100644
+--- a/sub/draw_bmp.c
++++ b/sub/draw_bmp.c
+@@ -407,7 +407,11 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+         int sy = 0;
+         int sw = s->w;
+         int sh = s->h;
+-        if (x0 != sx0 || y0 != sy0 || x1 != sx1 || y1 != sy1) {
++        // A translated PGS canvas may cross the screen edge even if every
++        // visible pixel fits. Keep the original resampling grid for normal
++        // viewport-sized graphics. Cropping the input shifts the glyphs.
++        bool translate = sb->mm_translated && s->dw <= p->w && s->dh <= p->h;
++        if (!translate && (x0 != sx0 || y0 != sy0 || x1 != sx1 || y1 != sy1)) {
+             double fx = s->dw / (double)s->w;
+             double fy = s->dh / (double)s->h;
+             sx = MPCLAMP((x0 - sx0) / fx, 0, s->w);
+@@ -422,7 +426,9 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+         ptrdiff_t s_stride = s->stride;
+         void *s_ptr = (char *)s->bitmap + s_stride * sy + sx * 4;
+ 
+-        if (dw != sw || dh != sh) {
++        int scaled_w = translate ? s->dw : dw;
++        int scaled_h = translate ? s->dh : dh;
++        if (scaled_w != sw || scaled_h != sh) {
+             struct mp_image *scaled = part->imgs[i];
+ 
+             if (!scaled) {
+@@ -433,7 +439,7 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+                 src_img.stride[0] = s_stride;
+                 src_img.params.repr.alpha = PL_ALPHA_PREMULTIPLIED;
+ 
+-                scaled = mp_image_alloc(IMGFMT_BGRA, dw, dh);
++                scaled = mp_image_alloc(IMGFMT_BGRA, scaled_w, scaled_h);
+                 if (!scaled)
+                     return false;
+                 part->imgs[i] = talloc_steal(p, scaled);
+@@ -443,13 +449,16 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+                     return false;
+             }
+ 
+-            mp_assert(scaled->w == dw);
+-            mp_assert(scaled->h == dh);
++            mp_assert(scaled->w == scaled_w);
++            mp_assert(scaled->h == scaled_h);
+ 
+             s_stride = scaled->stride[0];
+             s_ptr = scaled->planes[0];
+         }
+ 
++        if (translate)
++            s_ptr = (char *)s_ptr + (ptrdiff_t)(y0 - sy0) * s_stride + (x0 - sx0) * 4;
++
+         draw_rgba(mp_image_pixel_ptr(p->rgba_overlay, 0, x0, y0),
+                   p->rgba_overlay->stride[0], s_ptr, s_stride, dw, dh);
+ 
 diff --git a/sub/osd.c b/sub/osd.c
 index 0a073bd..bcf5780 100644
 --- a/sub/osd.c
@@ -201,15 +257,16 @@ index 0a073bd..bcf5780 100644
      bool slow = elapsed > 5;
      mp_msg(osd->log, slow ? MSGL_DEBUG : MSGL_TRACE, "Spent %.3f ms in %s%s\n",
 diff --git a/sub/osd.h b/sub/osd.h
-index b62836e..8798a88 100644
+index b62836e..4e475be 100644
 --- a/sub/osd.h
 +++ b/sub/osd.h
-@@ -93,10 +93,13 @@ struct sub_bitmaps {
+@@ -93,10 +93,14 @@ struct sub_bitmaps {
  
      int change_id;  // Incremented on each change (0 is never used)
  
 +    // Metadata belongs to this decoder snapshot, not the packed image.
 +    int mm_cue, mm_flags, mm_lines, mm_peak, mm_reserve;
++    bool mm_translated;
      bool video_color_space; // True if the bitmap is in video color space
  };
  
@@ -218,7 +275,7 @@ index b62836e..8798a88 100644
      // Combined change_id - of any of the existing items change (even if they
      // e.g. go away and are removed from items[]), this is incremented.
      int64_t change_id;
-@@ -199,6 +202,9 @@ struct dec_sub;
+@@ -199,6 +203,9 @@ struct dec_sub;
  
  struct osd_state *osd_create(struct mpv_global *global);
  void osd_changed(struct osd_state *osd);
@@ -228,7 +285,7 @@ index b62836e..8798a88 100644
  void osd_free(struct osd_state *osd);
  
  bool osd_query_and_reset_want_redraw(struct osd_state *osd);
-@@ -225,6 +231,7 @@ enum mp_osd_draw_flags {
+@@ -225,6 +232,7 @@ enum mp_osd_draw_flags {
      OSD_DRAW_SUB_FILTER = (1 << 0),
      OSD_DRAW_SUB_ONLY   = (1 << 1),
      OSD_DRAW_OSD_ONLY   = (1 << 2),

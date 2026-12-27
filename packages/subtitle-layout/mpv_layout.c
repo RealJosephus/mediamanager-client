@@ -216,6 +216,7 @@ static void sample_mask(struct mm_osd_layout *state, int k, struct sub_bitmaps *
 static void translate(struct sub_bitmaps *img, struct mm_position delta, int w, int h)
 {
     if (!delta.x && !delta.y) return;
+    img->mm_translated = true;
     int count = 0;
     for (int i = 0; i < img->num_parts; i++) {
         struct sub_bitmap b = img->parts[i];
