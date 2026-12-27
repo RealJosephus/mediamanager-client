@@ -81,13 +81,16 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
                         int p = y * plane.getRowStride() + x * plane.getPixelStride();
                         int alpha = rgba.get(p + 3) & 255;
                         if (alpha == 0) { transparent++; continue; }
-                        pixels[y * WIDTH + x] = rgba.getInt(p);
+                        pixels[y * WIDTH + x] = ((rgba.get(p) & 255) << 24) | ((rgba.get(p + 1) & 255) << 16)
+                            | ((rgba.get(p + 2) & 255) << 8) | alpha;
                         if (alpha < 200 || (rgba.get(p) & 255) < 190 || (rgba.get(p + 1) & 255) < 190 ||
                             (rgba.get(p + 2) & 255) < 190) continue;
                         if (y < HEIGHT / 2) upper++; else lower++;
                     }
                 }
-                if (transparent < WIDTH * HEIGHT * 4 / 5 || (mask == 0 && transparent != WIDTH * HEIGHT)) continue;
+                if (mask == 7) {
+                    if (transparent != WIDTH * HEIGHT * 3 / 4) continue;
+                } else if (transparent < WIDTH * HEIGHT * 4 / 5 || (mask == 0 && transparent != WIDTH * HEIGHT)) continue;
                 if (mask < 4) {
                     if ((mask & 1) == 0 ? upper != 0 : upper < 500) continue;
                     if ((mask & 2) == 0 ? lower != 0 : lower < 500) continue;
@@ -117,7 +120,7 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
             boolean covered = false;
             for (int i = y * WIDTH; i < (y + 1) * WIDTH; i++) {
                 if (graphic[i] != 0) first = Math.min(first, y);
-                if (pixels[i] != 0) covered = true;
+                if ((pixels[i] & 0xffffff00) != 0) covered = true;
             }
             if (covered && !previous) {
                 if (count == 2) return false;
@@ -129,17 +132,19 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
         if (count != 2 || (mask == 5 && starts[1] != first) ||
             (mask == 6 && (starts[0] > HEIGHT / 8 || starts[1] < HEIGHT * 3 / 4)) ||
             (mask == 7 && starts[0] < HEIGHT * 3 / 4)) return false;
-        int visible = 0, expected = 0;
+        int[] expected = new int[pixels.length];
+        if (mask == 7) Arrays.fill(expected, WIDTH * HEIGHT * 3 / 4, expected.length, 255);
+        int visible = 0;
         for (int i = 0; i < pixels.length; i++) {
-            if (pixels[i] != 0) visible++;
             if (graphic[i] == 0) continue;
             for (int y : starts) {
                 int index = i + (y - first) * WIDTH;
-                if (index < 0 || index >= pixels.length || pixels[index] != graphic[i]) return false;
-                expected++;
+                if (index < 0 || index >= pixels.length) return false;
+                expected[index] = mask == 7 ? graphic[i] | 255 : graphic[i];
+                visible++;
             }
         }
-        if (visible != expected || visible == 0) return false;
+        if (visible == 0 || !Arrays.equals(expected, pixels)) return false;
         Log.i(TAG, "Verified RGBA mask=" + mask + " translations=" + (starts[0] - first)
             + "," + (starts[1] - first) + " visible=" + visible);
         return true;

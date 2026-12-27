@@ -14,7 +14,7 @@ struct mm_subtitle_overlay {
     struct mp_draw_sub_cache *cache;
     int width, height;
     int64_t published;
-    bool visible;
+    bool visible, bar;
 };
 
 struct mm_subtitle_overlay *mm_subtitle_overlay_create(struct vo *vo, int64_t java_surface)
@@ -31,7 +31,7 @@ struct mm_subtitle_overlay *mm_subtitle_overlay_create(struct vo *vo, int64_t ja
     return overlay;
 }
 
-static bool publish(struct mm_subtitle_overlay *overlay, struct mp_image *image, struct mp_rect dirty)
+static bool publish(struct mm_subtitle_overlay *overlay, struct mp_image *image, struct mp_rect dirty, bool bar)
 {
     ARect area = {dirty.x0, dirty.y0, dirty.x1, dirty.y1};
     ANativeWindow_Buffer buffer;
@@ -52,8 +52,13 @@ static bool publish(struct mm_subtitle_overlay *overlay, struct mp_image *image,
             for (int y = top; y < bottom; y++) {
                 size_t dst_offset = ((size_t)y * dst_stride + (size_t)left) * 4;
                 uint8_t *dst = (uint8_t *)buffer.bits + dst_offset;
+                // The independent OpenXR plane is shared by both eyes.
+                // Premultiplied glyph RGB already represents ink over black.
+                bool opaque = bar && y >= (int)((int64_t)buffer.height * 3 / 4);
                 if (!image) {
                     memset(dst, 0, span_bytes);
+                    if (opaque)
+                        for (size_t n = 3; n < span_bytes; n += 4) dst[n] = 255;
                     continue;
                 }
                 const uint8_t *src = image->planes[0] + (ptrdiff_t)y * image->stride[0] + (size_t)left * 4;
@@ -61,7 +66,7 @@ static bool publish(struct mm_subtitle_overlay *overlay, struct mp_image *image,
                     dst[0] = src[2];
                     dst[1] = src[1];
                     dst[2] = src[0];
-                    dst[3] = src[3];
+                    dst[3] = opaque ? 255 : src[3];
                 }
             }
         }
@@ -102,10 +107,12 @@ void mm_subtitle_overlay_draw(struct mm_subtitle_overlay *overlay, struct vo *vo
     if (!spatial)
         vo_get_src_dst_rects(vo, &src, &dst, &res);
     struct sub_bitmap_list *list = osd_render(vo->osd, res, pts, OSD_DRAW_SUB_ONLY, mp_draw_sub_formats);
-    if (list->change_id != overlay->published) {
+    bool bar = spatial && list->subtitle_bar;
+    if (list->change_id != overlay->published || bar != overlay->bar) {
         if (!list->num_items) {
-            if (!overlay->visible || publish(overlay, NULL, full)) {
-                overlay->visible = false;
+            if ((!overlay->visible && !bar) || publish(overlay, NULL, full, bar)) {
+                overlay->visible = bar;
+                overlay->bar = bar;
                 overlay->published = list->change_id;
             }
         } else {
@@ -114,8 +121,9 @@ void mm_subtitle_overlay_draw(struct mm_subtitle_overlay *overlay, struct vo *vo
             struct mp_image *image = mp_draw_sub_overlay(overlay->cache, list, &active, 1, &active_count,
                                                          &modified, 1, &modified_count);
             if (image && image->w == w && image->h == h &&
-                publish(overlay, image, overlay->visible && modified_count ? modified : full)) {
-                overlay->visible = active_count > 0;
+                publish(overlay, image, overlay->visible && overlay->bar == bar && modified_count ? modified : full, bar)) {
+                overlay->visible = bar || active_count > 0;
+                overlay->bar = bar;
                 overlay->published = list->change_id;
             }
         }
@@ -128,7 +136,7 @@ void mm_subtitle_overlay_destroy(struct mm_subtitle_overlay *overlay)
     if (!overlay)
         return;
     if (overlay->visible)
-        publish(overlay, NULL, (struct mp_rect){0, 0, overlay->width, overlay->height});
+        publish(overlay, NULL, (struct mp_rect){0, 0, overlay->width, overlay->height}, false);
     ANativeWindow_release(overlay->window);
     talloc_free(overlay);
 }
