@@ -309,6 +309,8 @@ test('Emby jumps to the first card of a whole prefix group in either order witho
   const names = ['Archive', 'Dawn', 'Dusk', '雪山', '雪景'];
   const { session, calls } = await fixture(emby, {
     pager(path, query) {
+      assert.equal(query.get('IncludeItemTypes'), 'Movie');
+      assert.equal(query.get('ParentId'), a);
       if (path === 'Items/Prefixes') {
         assert.equal(query.get('SortOrder'), 'Ascending');
         assert.equal(query.has('Limit'), false);
@@ -329,13 +331,18 @@ test('Emby jumps to the first card of a whole prefix group in either order witho
       })), TotalRecordCount: rows.length });
     },
   });
-  const { revision } = await session.presentation!({ television: false });
+  const { revision, library } = await session.presentation!({ television: false });
+  const view = library.views.find(item => item.id === a)!;
+  assert.equal(view.defaultLandingTab, 'videos');
+  await assert.rejects(session.libraryPage!(revision, {
+    viewId: a, tab: 'movies', sort: 'title', offset: 0, limit: 1, letter: 'D',
+  }), /forbidden/);
   for (const [letter, descending, start, title] of [
     ['D', false, 1, 'Dawn'], ['D', true, 2, 'Dusk'], ['雪', true, 0, '雪景'], ['A', true, 4, 'Archive'],
   ] as const) {
     const before = calls.length;
     const page = await session.libraryPage!(revision, {
-      viewId: a, tab: 'movies', sort: 'title', offset: 0, limit: 1, letter, descending, prefixThreshold: 0,
+      viewId: a, tab: view.defaultLandingTab, sort: 'title', offset: 0, limit: 1, letter, descending, prefixThreshold: 0,
     });
     assert.equal(page.start, start);
     assert.equal(page.entries[0]!.title, title);

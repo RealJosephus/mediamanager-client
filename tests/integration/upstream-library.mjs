@@ -433,8 +433,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     if (kind === 'emby') await child.test('jump through an indexed movie list from a single-card window', async () => {
       const { revision, library } = await account.presentation({ television: true });
       const view = library.views.find(item => item.name === 'Movies');
-      assert.ok(view?.tabs.includes('movies'));
-      const query = { viewId: view.id, tab: 'movies', sort: 'title', offset: 0, limit: 1 };
+      assert.ok(view?.tabs.includes('videos'));
+      const query = { viewId: view.id, tab: 'videos', sort: 'title', offset: 0, limit: 1 };
       for (const descending of [false, true]) {
         const page = await account.libraryPage(revision, { ...query, descending, prefixThreshold: 0 });
         assert.equal(page.entries.length, 1);
