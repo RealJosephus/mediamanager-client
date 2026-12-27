@@ -725,6 +725,7 @@ export function headsetNotice(code?: string): string {
 
 export function adminActionMessage(result: { message: string; messageCode?: string }): string {
   const code = result.messageCode;
+  if (code === 'operation.cancelled') return translateServerContractTerm('taskState', 'Cancelled', result.message);
   if (code === 'task.start') return message('admin:taskStart');
   if (code === 'task.stop') return message('admin:taskStop');
   if (typeof code === 'string' && code.startsWith('backup.')) {

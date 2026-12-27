@@ -91,13 +91,44 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const queries = useMemo(() => ({ root: {}, entries: new WeakMap<object, typeof draft>() }),
     [host, slotId, entry?.account, entry?.value]);
   const frame = trail.at(-1) ?? queries.root;
-  const read = (query?: typeof draft) => host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle },
-    entry?.account ? 'account' : undefined, query);
+  const read = (query?: typeof draft) => guard(host.loadAdminView(slotId, currentPage, presentation, { formatLocale, hourCycle },
+    entry?.account ? 'account' : undefined, query));
   const load = () => read(queries.entries.get(frame));
   const [conflict, setConflict] = useState<{ locked: string[]; unavailable?: boolean }>();
   const [reload, retry] = useState(0);
   const lifetime = useRef(0);
   const directories = useRef(new Map<string, { revision: string; trail: readonly string[] }>());
+
+  // A different window can remove this account or replace an administrator's
+  // credentials between any two reads, including a preview in a nested form.
+  function retireSession(reason: unknown) {
+    if (!(reason instanceof Error) || reason.message !== 'admin-session-changed') return false;
+    ++lifetime.current;
+    operation.current = false;
+    directories.current.clear();
+    queries.entries.delete(queries.root);
+    for (const page of trail) queries.entries.delete(page);
+    setView(undefined);
+    setResult(undefined);
+    setDraft({});
+    setConflict(undefined);
+    setCancellation(undefined);
+    setSelection(undefined);
+    setReviewing(false);
+    setPending(false);
+    setRefreshing(false);
+    setBusy(false);
+    setError(reason.message);
+    return true;
+  }
+
+  function guard<T>(work: Promise<T>) {
+    const token = lifetime.current;
+    return work.catch(reason => {
+      if (token === lifetime.current) retireSession(reason);
+      throw reason;
+    });
+  }
 
   function apply(next: AdminView) {
     directories.current.clear();
@@ -158,7 +189,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
           different(previous.values[id], values[id]) && different(next.values[id], values[id]))) {
         const selected = Object.fromEntries(next.previewFields.map(id => [id, previous.previewFields?.includes(id) &&
           different(previous.values[id], values[id]) ? values[id] : next.values[id]]));
-        next = await host.previewAdminView(slotId, next.revision, selected);
+        next = await guard(host.previewAdminView(slotId, next.revision, selected));
       }
       if (token !== lifetime.current) return;
       refresh(previous, values, next, true);
@@ -237,6 +268,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     catch (error) {
       if (token !== lifetime.current) return false;
       const code = error instanceof Error ? error.message : 'request';
+      if (retireSession(error)) return false;
       // Only announce a conflict with the matching snapshot and rebased draft.
       // A failed refresh has no current server values to compare against.
       if (code === 'configuration-changed' || code === 'configuration-unverified') {
@@ -461,8 +493,8 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       reviewing: setReviewing,
       canEdit: (id: string) => !view?.asymmetricProtectedFields?.includes(id) && !!(view?.editableFields?.includes(id) || actionInputs || section === inputs),
       act: view?.canPerformActions ? (id: string, attachment?: string) => act(section, id, attachment) : undefined,
-      readImage: view ? (id: string) => host.readAdminImage(slotId, view.revision, id) : undefined,
-      browse: view?.canBrowseDirectories ? (id: string, parent?: string) => host.browseAdminDirectory(slotId, view.revision, id, parent) : undefined,
+      readImage: view ? (id: string) => guard(host.readAdminImage(slotId, view.revision, id)) : undefined,
+      browse: view?.canBrowseDirectories ? (id: string, parent?: string) => guard(host.browseAdminDirectory(slotId, view.revision, id, parent)) : undefined,
       directoryChosen: (id: string, trail: readonly string[]) => {
         if (view) directories.current.set(pathDraftKey(view, id), { revision: view.revision, trail });
       },
@@ -472,7 +504,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
       },
     };
   }
-  return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend,
+  return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend, guard,
     liveTopic, invalidateLive, setForeground, refreshing, applyQuery,
     query: inputs && activeSection === inputs ? query : undefined,
     fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : view?.revision + ':' + activeSection?.id,
@@ -485,6 +517,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
 
 export function adminErrorKey(code: string) {
   switch (code) {
+    case 'admin-session-changed':
     case 'forbidden': return 'errors:adminForbidden';
     case 'unauthorized': return 'errors:adminUnauthorized';
     case 'configuration-changed': return 'errors:adminConflict';

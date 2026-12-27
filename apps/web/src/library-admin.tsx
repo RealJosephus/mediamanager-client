@@ -124,7 +124,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
         {schema && section && (document
           ? <AdminDocument key={admin.view!.revision} editor={document} value={admin.view!.values[document.valueField]}
             save={admin.saveDocument} disabled={disabled || admin.dirty}
-            resource={(reference, kind) => source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind)} />
+            resource={(reference, kind) => admin.guard(source.call('readAdminResource', slot.slotId, admin.view!.revision, reference, kind))} />
           : <div className="admin-fields">
             <h2>{schemaText(schema, section.titleKey, section.title, locale)}</h2>
             <PluginFields key={admin.fieldKey} schema={schema}

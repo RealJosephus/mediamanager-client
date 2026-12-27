@@ -22,7 +22,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -1140,26 +1140,66 @@ export function createLibraryHub(
     active?.abort();
   }
 
-  // A source can own a single private editor. Serialize page reads with its
-  // writes so a late load cannot replace a newer editor inside the plugin.
-  // Never queue a second confirmed mutation against an old revision.
-  async function adminOperation<T>(slotId: string, session: SourceSession, mode: 'load' | 'write',
-    perform: (check: () => void) => Promise<T>): Promise<T> {
-    const pending = adminPending.get(session);
-    if (pending && mode === 'write') throw new Error('configuration-changed');
+  // An API key, a personal profile and an item-only editor have different
+  // grants. Never let a narrower grant authorize an already open form.
+  function adminGrant(slotId: string, session: SourceSession, account: boolean) {
+    const runtime = runtimes.get(slotId)!;
+    const slot = runtime.slot;
+    const permission = account ? 'declarativeAccount'
+      : slot.capabilities.includes('declarativeAdmin') && session.loadAdminState
+        ? 'declarativeAdmin' : 'declarativeItemAdmin';
     const access = adminAccess.get(slotId) ?? Symbol();
     adminAccess.set(slotId, access);
     function check() {
-      if (adminAccess.get(slotId) !== access || requireAdmin(slotId) !== session) throw new Error('forbidden');
+      if (adminAccess.get(slotId) !== access || runtimes.get(slotId) !== runtime || requireAdmin(slotId) !== session
+        || !sameConnection(runtime.slot, slot) || !runtime.slot.capabilities.includes(permission)) throw new Error('forbidden');
     }
+    async function verify() {
+      check();
+      const saved = (await accountSnapshot()).get(slotId);
+      check();
+      if (!saved || !sameConnection(slot, saved) || !saved.capabilities.includes(permission)) {
+        revokeAdmin(slotId);
+        throw new Error('admin-session-changed');
+      }
+    }
+    return { check, verify };
+  }
+
+  // Auxiliary reads may overlap a form load. Bind the input and the reply
+  // to the same revision, even if a different window has replaced the login.
+  async function adminRead<T>(slotId: string, revision: string, session: SourceSession, read: () => Promise<T>) {
+    const grant = adminGrant(slotId, session, adminSnapshot(slotId, revision).account);
+    if (mediaStore) await grant.verify();
+    grant.check();
+    adminSnapshot(slotId, revision);
+    const result = await read();
+    if (mediaStore) await grant.verify();
+    grant.check();
+    adminSnapshot(slotId, revision);
+    return result;
+  }
+
+  // A source can own a single private editor. Serialize page reads with its
+  // writes so a late load cannot replace a newer editor inside the plugin.
+  // Never queue a second confirmed mutation against an old revision.
+  async function adminOperation<T>(slotId: string, session: SourceSession, account: boolean, mode: 'load' | 'write',
+    perform: (check: () => void) => Promise<T>): Promise<T> {
+    const pending = adminPending.get(session);
+    if (pending && mode === 'write') throw new Error('configuration-changed');
+    const grant = adminGrant(slotId, session, account);
     let release!: () => void;
     const done = new Promise<void>(resolve => { release = resolve; });
     adminPending.set(session, done);
     try {
       if (pending) await pending;
-      check();
-      try { return await perform(check); }
-      finally { check(); }
+      if (mediaStore) await grant.verify();
+      grant.check();
+      try { return await perform(grant.check); }
+      finally {
+        if (mediaStore) await grant.verify();
+        grant.check();
+      }
     } finally {
       if (adminPending.get(session) === done) adminPending.delete(session);
       release();
@@ -2484,7 +2524,7 @@ export function createLibraryHub(
         : scope !== undefined || !root && (!page || !capabilities.includes('declarativeItemAdmin') || !session.loadItemAdminState)) {
         throw new Error('forbidden');
       }
-      return adminOperation(slotId, session, 'load', async check => {
+      return adminOperation(slotId, session, account, 'load', async check => {
         adminSnapshots.delete(slotId);
         const state = account ? await session.loadAccountState!(page, locale, formats)
           : root ? await session.loadAdminState!(page, presentation, locale, formats, copyAdminData(query))
@@ -2505,7 +2545,8 @@ export function createLibraryHub(
         || snapshot.state.asymmetricProtectedFields?.includes(fieldId)
         || !(snapshot.state.editableFields?.includes(fieldId) || (session.performAdminAction && section?.fields.some(f => f.kind === 'danger-action'))))
         throw new Error('forbidden');
-      const entries = await snapshot.directories.list(field, parent, () => browse(snapshot.state.baselineSnapshot, fieldId, parent));
+      const entries = await snapshot.directories.list(field, parent, () =>
+        adminRead(slotId, revision, session, () => browse(snapshot.state.baselineSnapshot, fieldId, parent)));
       if (requireAdmin(slotId) !== session) throw new Error('forbidden');
       adminSnapshot(slotId, revision);
       return entries;
@@ -2515,10 +2556,7 @@ export function createLibraryHub(
       const session = requireAdmin(slotId);
       const { state: snapshot } = adminSnapshot(slotId, revision);
       if (!session.readAdminResource || !snapshot.document || reference.length > 4096 || (kind !== 'script' && kind !== 'style')) throw new Error('forbidden');
-      const resource = await session.readAdminResource(snapshot.baselineSnapshot, reference, kind);
-      if (requireAdmin(slotId) !== session) throw new Error('forbidden');
-      adminSnapshot(slotId, revision);
-      return resource;
+      return adminRead(slotId, revision, session, () => session.readAdminResource!(snapshot.baselineSnapshot, reference, kind));
     },
 
     async readAdminImage(slotId: string, revision: string, fieldId: string) {
@@ -2528,9 +2566,7 @@ export function createLibraryHub(
       const field = snapshot.schema.sections.flatMap(section => section.fields).find(field => field.id === fieldId);
       if (!read || field?.kind !== 'image-preview' || !isUiFieldVisible(field, snapshot.values)
         || !isUiFieldEnabled(field, snapshot.values)) throw new Error('forbidden');
-      const image = await read.call(session, snapshot.baselineSnapshot, fieldId);
-      if (requireAdmin(slotId) !== session) throw new Error('forbidden');
-      adminSnapshot(slotId, revision);
+      const image = await adminRead(slotId, revision, session, () => read.call(session, snapshot.baselineSnapshot, fieldId));
       if (!validImagePreview(image)) throw new Error('invalid-setting');
       return image;
     },
@@ -2540,7 +2576,7 @@ export function createLibraryHub(
       const { state, preview, presentation } = adminSnapshot(slotId, revision);
       if (!session.previewAdminState || !preview) throw new Error('forbidden');
       const selected = previewSelection(state, selection);
-      return adminOperation(slotId, session, 'write', async check => {
+      return adminOperation(slotId, session, false, 'write', async check => {
         const next = await session.previewAdminState!({ ...selected }, state.baselineSnapshot);
         check();
         return publishAdminView(slotId, next, session, presentation, false, false, { ...preview, selected });
@@ -2564,7 +2600,7 @@ export function createLibraryHub(
         if (adminPathKind(field) && !field.options?.length && value && value !== snapshot.values[key]
           && !directories.allows(field, value)) throw new Error('forbidden');
       }
-      return adminOperation(slotId, session, 'write', async check => {
+      return adminOperation(slotId, session, account, 'write', async check => {
         const state = await save.call(session, changes, snapshot.baselineSnapshot);
         check();
         return publishAdminView(slotId, state, session, presentation, account);
@@ -2597,18 +2633,20 @@ export function createLibraryHub(
         if (adminPathKind(field) && !field.options?.length && value && value !== snapshot.values[field.id]
           && !directories.allows(field, value)) throw new Error('forbidden');
       }
+      if (adminPending.has(session)) throw new Error('configuration-changed');
       const controller = action.cancellable ? new AbortController() : undefined;
-      return adminOperation(slotId, session, 'write', async () => {
-        current.running = { actionId, controller };
-        try {
+      current.running = { actionId, controller };
+      try {
+        return await adminOperation<SourceAdminActionResult>(slotId, session, current.account, 'write', async () => {
+          if (controller?.signal.aborted) return { outcome: 'blocked', messageCode: 'operation.cancelled', message: 'Cancelled' };
           const result = await perform(actionId, values, snapshot.baselineSnapshot,
             controller && { id: createId(), signal: controller.signal });
           if (result.outcome === 'completed' && result.itemRemoved && !current.account && adminSnapshots.get(slotId) === current) {
             adminSnapshots.delete(slotId);
           }
           return result;
-        } finally { delete current.running; }
-      });
+        });
+      } finally { delete current.running; }
     },
 
     async cancelAdminAction(slotId: string, revision: string, actionId: string) {
