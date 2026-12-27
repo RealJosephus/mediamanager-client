@@ -18,6 +18,8 @@ on:
       - 'tests/integration/cluster-coverage.mjs'
       - 'packages/app-state/src/playback-receiver.ts'
       - 'packages/app-state/src/library-id.ts'
+      - 'packages/app-state/src/library.ts'
+      - 'packages/app-state/package.json'
       - 'packages/app-state/src/realtime-sockets.ts'
       - 'packages/plugins/device-queue.mjs'
       - 'packages/plugins/device-playback.mjs'
@@ -157,11 +159,16 @@ jobs:
           path: ${{ runner.temp }}/emby-image.json
           if-no-files-found: error
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-        if: matrix.version == 'latest'
-      - name: Install browser driver for the bundled Emby Web reference
+      - name: Install the account hub and its workspace dependencies
+        run: |
+          filters=(--filter @mediamanager/app-state...)
+          if [[ "${{ matrix.version }}" == latest ]]; then
+            filters+=(--filter mediamanager-client)
+          fi
+          pnpm "${filters[@]}" install --frozen-lockfile
+      - name: Enable the bundled Emby Web reference
         if: matrix.version == 'latest'
         run: |
-          pnpm --filter mediamanager-client install --frozen-lockfile
           google-chrome --version
           echo 'SOURCE_EMBY_WEB=1' >> "$GITHUB_ENV"
           echo 'SOURCE_EMBY_RESTART=1' >> "$GITHUB_ENV"
