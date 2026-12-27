@@ -293,6 +293,31 @@ export async function verifyNetworkSettings(owner, read, restore, kind, folder, 
   const original = await read();
   const view = await owner.loadAdminState('network');
   assert.ok(validateUiSchema(view.schema).valid);
+  assert.equal(!!view.pages?.some(link => link.value === 'outbound-proxy'), kind === 'mediamanager');
+  if (kind === 'mediamanager') {
+    const network = () => owner.loadAdminState('outbound-proxy');
+    const initial = await network(), password = randomUUID();
+    assert.equal(initial.values.mode, 'system');
+    assert.ok(validateUiSchema(initial.schema).valid);
+    try {
+      const manual = await owner.saveAdminState({ mode: 'manual', address: 'http://127.0.0.1:8128',
+        exceptions: 'localhost, .example.org, 192.168.0.0/16', username: 'admin-fixture', password }, initial.baselineSnapshot);
+      assert.equal(manual.values.mode, 'manual');
+      assert.equal(manual.values.address, 'http://127.0.0.1:8128');
+      assert.ok(manual.editableFields.includes('forget'));
+      assert.ok(!JSON.stringify(manual).includes(password) && !JSON.stringify(manual).includes('admin-fixture'));
+      const updated = await owner.saveAdminState({ exceptions: '10.0.0.0/8' }, manual.baselineSnapshot);
+      assert.ok(updated.editableFields.includes('forget'));
+      assert.equal(updated.values.exceptions, '10.0.0.0/8');
+      const direct = await owner.saveAdminState({ mode: 'direct' }, updated.baselineSnapshot);
+      assert.equal(direct.values.mode, 'direct');
+      assert.ok(!direct.editableFields.includes('forget'));
+    } finally {
+      const restored = await owner.saveAdminState({ mode: 'system' }, (await network()).baselineSnapshot);
+      assert.equal(restored.values.mode, 'system');
+    }
+    assert.deepEqual(await read(), original);
+  }
   const fields = view.schema.sections.flatMap(section => section.fields);
   assert.equal(fields.find(field => field.id === 'InternalHttpPort').kind, 'number');
   assert.equal(view.values.InternalHttpPort, kind === 'emby' ? original.HttpServerPortNumber : original.InternalHttpPort);
