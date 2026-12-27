@@ -16,6 +16,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture } from './library-audio-fixture.mjs';
 import { makeHeadsetMovies, observeHeadset } from './headset-movies.mjs';
 import { provisionFirstAccount } from './first-run.mjs';
+import { verifyJellyfinPackages } from './jellyfin-packages.mjs';
 import { makeMusicFixture, verifyMusicQuality } from './music-quality.mjs';
 import { makePhotoFixture, verifyPhotoEditing, verifyPhotos } from './photos.mjs';
 import { makeSeriesFixture, observeNextUp, seriesOptions, verifySeries } from './series.mjs';
@@ -585,6 +586,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       } finally {
         await admin('Repositories', 'POST', original);
       }
+      if (process.env.SOURCE_PACKAGE_GATEWAY) await child.test('install and remove distinct versions from a private test repository',
+        scenario => verifyJellyfinPackages(scenario, { account, admin, root, gateway: process.env.SOURCE_PACKAGE_GATEWAY }));
     }
     const list = await account.loadAdminState('users');
     const selected = list.pages.find(item => item.label === guest);

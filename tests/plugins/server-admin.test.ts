@@ -606,6 +606,8 @@ test('plugin actions bind to the installed version, its latest status and the un
   const admin = adminOperations(async (path, init) => {
     if (path === 'Plugins') return Response.json(rows);
     writes.push(init?.method + ' ' + path);
+    if (path.endsWith('/Disable')) rows.find(row => row.Version === '2.0.0.0')!.Status = 'Restart';
+    if (init?.method === 'DELETE') rows.find(row => row.Version === '1.0.0.0')!.Status = 'Deleted';
     return new Response(null, { status: 204 });
   }, address);
   const menu = await admin.loadAdminState('plugins');
@@ -638,6 +640,34 @@ test('plugin actions bind to the installed version, its latest status and the un
   assert.deepEqual(writes, ['POST Plugins/' + id + '/2.0.0.0/Disable', 'DELETE Plugins/' + id + '/1.0.0.0']);
   rows.push({ ...rows[0]! });
   await assert.rejects(admin.loadAdminState('installed'), /response/);
+});
+
+test('Jellyfin plugin changes must be visible on the exact version or awaiting restart', async () => {
+  for (const [command, initial, changed, accepted] of [
+    ['Disable', 'Active', 'Active', false],
+    ['Enable', 'Disabled', 'Restart', true],
+    ['Enable', 'Disabled', 'Active', true],
+    ['Disable', 'Active', 'Disabled', true],
+    ['Disable', 'Active', undefined, false],
+    ['Uninstall', 'Active', 'Active', false],
+    ['Uninstall', 'Disabled', undefined, true],
+    ['Uninstall', 'Active', 'Restart', true],
+  ] as const) {
+    let submitted = false;
+    const admin = adminOperations(async path => {
+      if (path === 'Plugins') {
+        const row = { Id: id, Name: 'Reader', Version: '2.0.0.0', CanUninstall: true, Status: submitted ? changed : initial };
+        return Response.json([...(row.Status ? [row] : []), { ...row, Version: '1.0.0.0', Status: 'Restart' }]);
+      }
+      submitted = true;
+      return new Response(null, { status: 204 });
+    }, address);
+    const view = await admin.loadAdminState('installed');
+    const result = admin.performAdminAction('plugin:' + command + ':0', {}, view.baselineSnapshot);
+    if (accepted) assert.equal((await result).outcome, 'completed');
+    else await assert.rejects(result, /configuration-changed/);
+    assert.equal(submitted, true);
+  }
 });
 
 test('scheduled updates are scoped to a reviewed catalog, can be revoked while offline and verify the resulting policy', async () => {
@@ -1017,6 +1047,8 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   const calls: string[] = [];
   const request = async (path: string) => {
     if (path === 'Packages') return Response.json([pkg]);
+    if (path === 'Plugins') return Response.json(calls.length
+      ? [{ Id: id, Name: pkg.name, Version: release.version, CanUninstall: true, Status: 'Restart' }] : []);
     calls.push(path);
     return new Response(null, { status: 204 });
   };
@@ -1043,6 +1075,37 @@ test('a selected plugin release cannot change its checksum or silently cross rep
   })]);
   release.checksum = '';
   assert.ok(!(await pinned.loadAdminState(page)).schema.sections.some(section => section.fields.some(field => field.id === 'install:1')));
+});
+
+test('Jellyfin catalog reviews track all existing versions and reject missing installation results', async () => {
+  const release = { version: '2.1.0.0', checksum: 'a'.repeat(32), sourceUrl: 'https://downloads.example/test.zip',
+    repositoryUrl: 'https://repository.example/index.json', repositoryName: 'Stable' };
+  const current = { Id: id, Name: 'Reader', Version: '2.0.0.0', CanUninstall: true, Status: 'Active' };
+  const old = { ...current, Version: '1.0.0.0', Status: 'Superseded' };
+  const rows = [current, old];
+  let writes = 0;
+  const admin = adminOperations(async (path, init) => {
+    if (path === 'Packages') return Response.json([{ guid: id, name: current.Name, owner: 'Example', versions: [release] }]);
+    if (path === 'Plugins') return Response.json(rows);
+    assert.equal(init?.method, 'POST');
+    writes++;
+    if (writes === 2) rows.push({ ...current, Status: 'Restart', Version: release.version });
+    return new Response(null, { status: 204 });
+  }, address);
+  const load = () => admin.loadAdminState('package:' + id);
+  const review = await load();
+  assert.match(String(review.values.installed), /1\.0\.0\.0 · Superseded\nReader 2\.0\.0\.0 · Active/);
+  const apply = () => admin.performAdminAction('install:0', {}, review.baselineSnapshot);
+  old.Status = 'Deleted';
+  await assert.rejects(apply(), /configuration-changed/);
+  assert.equal(writes, 0);
+  old.Status = 'Superseded';
+  rows.reverse();
+  await assert.rejects(apply(), /configuration-changed/);
+  assert.equal(writes, 1);
+  const next = await load();
+  assert.equal((await admin.performAdminAction('install:0', {}, next.baselineSnapshot)).outcome, 'completed');
+  assert.equal(writes, 2);
 });
 
 test('a replaced package review cannot authorize a delayed install and a lost receipt cannot be replayed', async () => {

@@ -111,6 +111,18 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     return rows;
   }
 
+  // Jellyfin keeps superseded versions alongside the one loaded in the current process.
+  // Compare only that plugin's versions, in a stable order, without depending on list indices.
+  /** @param {string} guid */
+  async function versions(guid) {
+    const seen = new Set();
+    return (await plugins()).filter(row => key(row.Id) === key(guid)).map(row => {
+      if (!numericVersion.test(row.Version) || !text(row.Status) || seen.has(row.Version)) throw new Error('response');
+      seen.add(row.Version);
+      return { Id: key(row.Id), Name: row.Name, Version: row.Version, Status: row.Status, CanUninstall: row.CanUninstall === true };
+    }).sort((a, b) => a.Version < b.Version ? -1 : a.Version > b.Version ? 1 : 0);
+  }
+
   /** @param {Installed} plugin */
   const actions = plugin => {
     const verbs = operations(plugin);
@@ -201,17 +213,19 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     if (!pkg) throw new Error('configuration-changed');
     const source = guard ?? channels;
     const previous = source && (await source.installations()).find(row => key(row.Id) === key(pkg.guid));
+    const installedVersions = source ? undefined : await versions(pkg.guid);
+    const current = previous ? [previous] : installedVersions ?? [];
     /** @type {Record<string, unknown>} */
     const values = { description: text(pkg.description) || text(pkg.overview) || pkg.name };
     /** @type {Section[]} */
     const sections = [{ id: 'overview', title: pkg.name, fields: [
       { id: 'description', kind: 'status-card', label: text(pkg.owner) || tr('Description') },
-      ...(previous ? [{ id: 'installed', kind: /** @type {const} */ ('status-card'), label: tr('Installed version') }] : []),
+      ...(current.length ? [{ id: 'installed', kind: /** @type {const} */ ('status-card'), label: tr('Installed version') }] : []),
     ] }];
-    if (previous) {
-      const status = statuses.get(previous.Status);
-      values.installed = [previous.Name, previous.Version, status ? tr(status) : previous.Status !== 'Installed' && previous.Status].filter(Boolean).join(' · ');
-    }
+    if (current.length) values.installed = current.map(row => {
+      const status = statuses.get(row.Status);
+      return [row.Name, row.Version, status ? tr(status) : row.Status !== 'Installed' && row.Status].filter(Boolean).join(' · ');
+    }).join('\n');
     for (const [i, release] of pkg.versions.entries()) {
       if (!release || !text(release.version)) throw new Error('response');
       const id = 'release:' + i;
@@ -226,12 +240,12 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         { id, kind: 'status-card', label: channels ? tr('Plugin catalog') :
           release.repositoryName === release.repositoryUrl ? location : text(release.repositoryName) || tr('Repository') },
         ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version }),
-          previous ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
+          current.length ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
             : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })),
           ...(guard && { cancellable: true }) }] : []),
       ] });
     }
-    return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg, previous } };
+    return { schema: { version: 1, sections }, values, baselineSnapshot: { page, pkg, previous, installedVersions } };
   }
 
   /** @param {import('./media-browser-admin.mjs').ConfigurationReview} [review] @returns {Promise<Repository[]>} */
@@ -343,6 +357,12 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     } else {
       consume();
       await request(path, { method });
+      const saved = (await versions(row.Id)).find(entry => entry.Version === row.Version);
+      if (!saved && verb === 'Uninstall') return;
+      const target = verb === 'Uninstall' ? 'Deleted' : verb === 'Enable' ? 'Active' : 'Disabled';
+      if (!saved || saved.Name !== row.Name || saved.Status !== target && saved.Status !== 'Restart') {
+        throw new Error('configuration-changed');
+      }
     }
   }
 
@@ -380,8 +400,13 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     try {
       const path = 'Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query;
       if (guard) return await guard.install(path, pkg.guid, release.version, consume, /** @type {Installed | undefined} */ (baseline.previous), operation);
+      const current = await versions(pkg.guid);
+      if (operation?.signal.aborted) return false;
+      if (JSON.stringify(current) !== JSON.stringify(baseline.installedVersions)) throw new Error('configuration-changed');
       consume();
       await request(path, { method: 'POST', timeoutMs: 15 * 60_000 });
+      const saved = (await versions(pkg.guid)).find(row => row.Version === release.version);
+      if (!saved || !['Active', 'Disabled', 'Restart', 'Superseded', 'Superceded'].includes(saved.Status)) throw new Error('configuration-changed');
       return true;
     } catch (error) {
       if (pinRepository && /** @type {{status?: number}} */ (error)?.status === 409) throw new Error('configuration-changed');

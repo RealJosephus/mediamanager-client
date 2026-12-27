@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
+      - 'tests/integration/jellyfin-packages.mjs'
+      - 'tests/integration/PackageFixture.cs'
       - 'tests/integration/headset-movies.mjs'
       - 'tests/native/headset_8k.py'
       - 'apps/tauri/playback/library-profiles.ts'
@@ -202,6 +204,9 @@ jobs:
             -v "$RUNNER_TEMP/music:/music:ro" -v "$RUNNER_TEMP/photos:/photos:ro" -v "$RUNNER_TEMP/series:/series:ro" \
             "${caption_mount[@]}" "$IMAGE"
           echo "SOURCE_ADDRESS=http://$(docker port upstream 8096/tcp)" >> "$GITHUB_ENV"
+          if [[ "${{ matrix.kind }}" == jellyfin ]]; then
+            echo "SOURCE_PACKAGE_GATEWAY=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.Gateway}}' upstream)" >> "$GITHUB_ENV"
+          fi
           echo "SOURCE_MUSIC=$RUNNER_TEMP/music" >> "$GITHUB_ENV"
           echo "SOURCE_BOOKS=$RUNNER_TEMP/books" >> "$GITHUB_ENV"
           echo "SOURCE_PHOTOS=$RUNNER_TEMP/photos" >> "$GITHUB_ENV"
