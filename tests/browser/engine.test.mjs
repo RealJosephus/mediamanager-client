@@ -189,6 +189,41 @@ for (const failure of ['blocked queue', 'blocked flush', 'decoder error']) {
   });
 }
 
+test('10-bit WebGL interpolates a sharp luma step without sampling padded Y or UV columns', { timeout: 60000 }, async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => { window.CHEAP_DISABLE_THREAD = true; window.CHEAP_HEAP_INITIAL = 512; });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/');
+  const bytes = await readFile(join(process.env.COLOR_FIXTURE_DIR, 'padded10.mkv'));
+  await page.evaluate(async base64 => {
+    const container = document.querySelector('#player');
+    container.style.width = '564px';
+    container.style.height = '324px';
+    window.player = new AVPlayer({ container, wasmBaseUrl: location.origin, enableWebCodecs: false, enableWebGPU: false,
+      enableWorker: false, checkUseMSE: () => false });
+    await player.load(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'padded10.mkv'));
+    await player.play({ video: true, audio: false, subtitle: false });
+  }, bytes.toString('base64'));
+  await page.waitForFunction(() => Number(player.getStats().videoFrameRenderCount) >= 2);
+  assert.equal(await page.evaluate(() => player.getPlaybackPaths().videoRenderer), 'WebGL');
+  await page.evaluate(() => player.pause());
+  const { data, width, height } = PNG.sync.read(await page.locator('#player').screenshot());
+  await page.evaluate(() => player.destroy());
+  assert.deepEqual([width, height], [564, 324]);
+  const rgb = x => [...data.subarray((width * (height / 2) + x) * 4, (width * (height / 2) + x) * 4 + 3)];
+  const step = Array.from({ length: 16 }, (_, i) => rgb(width / 2 - 8 + i)[0]);
+  const edge = Array.from({ length: 8 }, (_, i) => rgb(width - 1 - i));
+  t.diagnostic(JSON.stringify({ step, edge }));
+  assert.ok(step[0] < 15 && step.at(-1) > 235);
+  assert.ok(new Set(step.filter(value => value > 15 && value < 235)).size >= 3, 'Expected bilinear interpolation');
+  assert.ok(edge.every(pixel => Math.min(...pixel) > 235 && Math.max(...pixel) - Math.min(...pixel) < 10),
+    'The final pixel must stay neutral white');
+  assert.deepEqual(errors, []);
+});
+
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
   test(`${name} links the runtime heap and consumes a VP8 video`, { timeout: 90000 }, async t => {
     const browser = await engine.launch(name === 'firefox' ? {

@@ -120,11 +120,17 @@ jobs:
           bash tools/ci/install-ubuntu.sh --playwright chromium
           sudo apt-get install -y ffmpeg
           mkdir .test-input/audio
-          for codec in truehd mlp dca alac; do
+          for codec in truehd mlp dca alac mp2; do
             extension=mka
             if [ "$codec" = alac ]; then extension=m4a; fi
             ffmpeg -loglevel error -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=2' \
               -ac 2 -c:a "$codec" -strict -2 -flags:a +bitexact -fflags +bitexact ".test-input/audio/$codec.$extension"
+          done
+          ffmpeg -loglevel error -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=2' \
+            -ac 2 -c:a libopus -frame_duration 20 -flags:a +bitexact -fflags +bitexact .test-input/audio/opus.mka
+          for extension in mp4 ts; do
+            ffmpeg -loglevel error -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=2' \
+              -ac 2 -c:a truehd -strict -2 -flags:a +bitexact -fflags +bitexact -muxdelay 0 ".test-input/audio/truehd.$extension"
           done
           ffmpeg -loglevel error -i .test-input/audio/alac.m4a -map 0:a:0 -c:a copy -fflags +bitexact .test-input/audio/alac.mka
           ffmpeg -loglevel error -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=8' \

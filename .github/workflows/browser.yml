@@ -130,6 +130,10 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=8 -t 2 -pix_fmt yuv420p10le \
             -c:v libx264 -profile:v high10 -preset ultrafast -threads 1 -g 8 -bf 0 -an \
             -flags:v +bitexact -fflags +bitexact .test-input/high10.mkv
+          ffmpeg -loglevel error -f lavfi \
+            -i "color=black:s=94x54:r=8:d=4,format=yuv420p10le,geq=lum='if(lt(X,47),64,940)':cb=512:cr=512" \
+            -c:v libx264 -profile:v high10 -crf 4 -threads 1 -g 8 -bf 0 -an -colorspace bt709 \
+            -color_range tv -color_trc bt709 -color_primaries bt709 .test-input/padded10.mkv
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=128x72:rate=8 -t 1 -pix_fmt yuv420p10le \
             -c:v libx265 -preset ultrafast -x265-params 'pools=1:frame-threads=1:log-level=error:bframes=0' \
             -an -tag:v hvc1 -flags:v +bitexact -fflags +bitexact -map_metadata -1 \

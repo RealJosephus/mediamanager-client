@@ -142,9 +142,10 @@ test('switches stereo to 5.1 and back through one six-channel Web Audio graph', 
 
 for (const [codec, family, extension] of [
   ['truehd', 'truehd', 'mka'], ['mlp', 'truehd', 'mka'], ['dca', 'dca', 'mka'], ['alac', 'alac', 'm4a'],
-  ['alac', 'alac', 'mka'],
+  ['alac', 'alac', 'mka'], ['mp2', 'mp3', 'mka'], ['truehd', 'truehd', 'mp4'], ['truehd', 'truehd', 'ts'],
+  ['opus', 'WebCodecs', 'mka'],
 ]) {
-  test(`freshly linked ${codec} decoder sends a 480 Hz tone from ${extension} to the Web Audio output`, { timeout: 60000 }, async t => {
+  test(`${family} decodes ${codec} in ${extension} and sends a 480 Hz tone to the Web Audio output`, { timeout: 60000 }, async t => {
     const page = await browser.newPage();
     t.after(() => page.close());
     const wasm = [], errors = [];
@@ -158,12 +159,18 @@ for (const [codec, family, extension] of [
     await page.goto(`http://127.0.0.1:${server.address().port}/`);
     const name = `${codec}.${extension}`;
     const file = await readFile(join(process.env.AUDIO_FIXTURE_DIR, name));
-    const result = await page.evaluate(async ({ base64, name }) => {
+    const result = await page.evaluate(async ({ base64, name, webCodecs }) => {
       const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
-        checkUseMSE: () => false, enableWebCodecs: false, enableAudioWorklet: true, enableWorker: false });
+        checkUseMSE: () => false, enableWebCodecs: webCodecs, enableAudioWorklet: true, enableWorker: false,
+        getWasm: webCodecs ? type => ({
+          resampler: location.origin + '/resample/resample-simd.wasm',
+          stretchpitcher: location.origin + '/stretchpitch/stretchpitch-simd.wasm',
+        })[type] : undefined });
       let analyser, timer, interval;
       try {
         await player.load(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], name));
+        const track = player.getStreams().find(stream => stream.mediaType === 'Audio').codecparProxy;
+        const source = { codecId: track.codecId, sampleRate: track.sampleRate, channels: track.chLayout.nbChannels };
         const ended = new Promise((resolve, reject) => {
           player.on(AVPlayer.Events.ENDED, resolve);
           player.on(AVPlayer.Events.ERROR, () => reject(new Error('Audio playback failed')));
@@ -185,8 +192,9 @@ for (const [codec, family, extension] of [
             if (spectrum[peak] > -45) peaks.push(peak * output.context.sampleRate / analyser.fftSize);
           }, 20);
         })()]);
-        const { audioFrameDecodeCount, audioFrameRenderCount } = player.getStats();
-        return { decoded: Number(audioFrameDecodeCount), rendered: Number(audioFrameRenderCount), peaks };
+        const { audioFrameDecodeCount, audioFrameRenderCount, audioDecoderPath } = player.getStats();
+        return { decoded: Number(audioFrameDecodeCount), rendered: Number(audioFrameRenderCount), peaks,
+          source, codecAfterPlayback: track.codecId, audioDecoderPath };
       } finally {
         clearTimeout(timer);
         clearInterval(interval);
@@ -194,12 +202,17 @@ for (const [codec, family, extension] of [
         await player.destroy();
         if (AVPlayer.Instances.includes(player)) throw new Error('Audio player remained registered');
       }
-    }, { base64: file.toString('base64'), name });
-    const expectedFrames = { truehd: 2400, mlp: 2400, dca: 188, alac: 24 }[codec];
+    }, { base64: file.toString('base64'), name, webCodecs: family === 'WebCodecs' });
+    const expectedFrames = { truehd: 2400, mlp: 2400, dca: 188, alac: 24, mp2: 84, opus: 101 }[codec];
+    const expectedCodecId = { truehd: 86060, mlp: 86045, dca: 86020, alac: 86032, mp2: 86016, opus: 86076 }[codec];
+    assert.deepEqual(result.source, { codecId: expectedCodecId, sampleRate: 48000, channels: 2 });
+    assert.equal(result.codecAfterPlayback, expectedCodecId);
+    assert.equal(result.audioDecoderPath, family === 'WebCodecs' ? 1 : 2);
     assert.equal(result.decoded, expectedFrames);
     assert.equal(result.rendered, expectedFrames);
     assert.ok(result.peaks.filter(hz => Math.abs(hz - 480) <= 15).length >= 5, JSON.stringify(result));
-    assert.ok(wasm.some(([path, status]) => path === `/decode/${family}-simd.wasm` && status === 200));
+    if (family === 'WebCodecs') assert.ok(wasm.every(([path]) => !path.startsWith('/decode/')));
+    else assert.ok(wasm.some(([path, status]) => path === `/decode/${family}-simd.wasm` && status === 200));
     assert.ok(wasm.every(([, status]) => status === 200));
     assert.deepEqual(errors, []);
     t.diagnostic(JSON.stringify({ codec, container: extension, decoded: result.decoded, rendered: result.rendered,
