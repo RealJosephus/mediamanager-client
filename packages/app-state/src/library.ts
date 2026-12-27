@@ -151,6 +151,7 @@ export interface LibraryWatchStates {
 
 export interface MergedSourceRef {
   slotId: string;
+  catalogScope?: string;
   pluginId: string;
   serverName: string;
   username?: string;
@@ -1727,6 +1728,7 @@ export function createLibraryHub(
       const rt = runtimes.get(source.slotId);
       return {
         slotId: source.slotId,
+        ...rt?.session.catalogScope !== undefined && { catalogScope: rt.session.catalogScope },
         pluginId: rt?.slot.pluginId ?? '',
         serverName: rt?.slot.serverName ?? source.slotId,
         username: rt?.slot.username,
@@ -3349,7 +3351,8 @@ export function createLibraryHub(
         hasPartialFailure: warnings.length > 0,
         hasMorePages: nextOffset !== null || start > 0,
       });
-      const entries = merged.groups.map(group => videoGroup(group, priorityOrder, id => runtimes.get(id)?.slot));
+      const entries = merged.groups.map(group => videoGroup(group, priorityOrder, id => runtimes.get(id)?.slot,
+        id => runtimes.get(id)?.session.catalogScope));
 
       // Ranked feeds and relevance search keep the provider's page order.
       const sorted = discoveryOrder && (discoveryOrder !== 'release' || search.trim()) ? entries : sortByLatestRelease(entries, {
@@ -3375,11 +3378,30 @@ export function createLibraryHub(
 
     async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
       if (!entry.allSources.some(source => !source.playable && !source.restricted)) return entry;
-      const runtime = runtimes.get(entry.targetSlotId);
-      if (!runtime || runtime.slot.playable !== entry.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
-      const access = catalogAccess([runtime]);
+      // Cards can outlive a policy refresh. Keep a read-only edition for its
+      // artwork, but never reuse its playback grant or a different catalog.
+      const accounts = new Map<string, SlotRuntime>();
+      const allSources = entry.allSources.map(({ restricted, ...source }): MergedSourceRef => {
+        const account = runtimes.get(source.slotId);
+        if (!account || !account.slot.enabled || account.slot.isApiKeyAdmin || account.slot.pluginId !== source.pluginId ||
+          account.slot.playable !== (source.playable || !!restricted) || source.catalogScope !== account.session.catalogScope)
+          throw new Error('unavailable');
+        accounts.set(source.slotId, account);
+        const denied = account.slot.playable && account.session.playbackAllowed === false;
+        return { ...source, serverName: account.slot.serverName, username: account.slot.username,
+          playable: account.slot.playable && !denied, ...denied && { restricted: true } };
+      });
+      const ordered = priorityOrder.flatMap(id => allSources.filter(row => row.slotId === id));
+      const playableSources = ordered.filter(row => row.playable);
+      const target = playableSources[0] ?? ordered.find(row => !row.restricted);
+      if (!target) throw new Error('unavailable');
+      const runtime = accounts.get(target.slotId)!;
+      const access = catalogAccess([...accounts.values()]);
       await access.verify();
       access.check();
+      entry = { ...entry, allSources, playableSources, playable: target.playable, metadataOnlyFallback: !target.playable,
+        targetSlotId: target.slotId, targetItemId: target.itemId,
+        ...(target.slotId !== entry.targetSlotId || target.itemId !== entry.targetItemId) && { mediaCard: undefined } };
       const read = runtime.slot.playable || entry.unavailableSources?.length && entry.discoveryDetail
         ? undefined : runtime.session.catalogDetails;
       if (read) {
@@ -3402,6 +3424,7 @@ export function createLibraryHub(
       const primary = matches[0];
       if (!primary) return entry;
       return { ...entry, playable: true, metadataOnlyFallback: false, targetSlotId: primary.slotId, targetItemId: primary.itemId,
+        ...(primary.slotId !== entry.targetSlotId || primary.itemId !== entry.targetItemId) && { mediaCard: undefined },
         playableSources: matches, allSources: [...entry.allSources.filter(item => !item.playable &&
           !matches.some(source => source.slotId === item.slotId && source.itemId === item.itemId)), ...matches] };
     },

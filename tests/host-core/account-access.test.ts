@@ -5,7 +5,7 @@ import type { SourcePlugin, SourceSession } from '../../packages/plugin-sdk/src/
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { libraryDatabase } from '../sqlite/library-database.ts';
 
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, extra: SourcePlugin[] = []) {
   const store = new ClientMediaStore(await libraryDatabase(t));
   const events: string[] = [];
   let username = 'Viewer', manager = false, protectedProfile = false, generation = 0;
@@ -49,7 +49,7 @@ async function fixture(t: test.TestContext) {
     async connect() { return session(); },
     async restore() { const fresh = session(); await restore?.(); return fresh; },
   };
-  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  const hub = createLibraryHub([plugin, ...extra], '1', { mediaStore: store });
   t.after(() => hub.close());
   const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
   return { hub, slotId, store, events, check: () => hub.refreshAccess(slotId),
@@ -120,6 +120,53 @@ test('renaming the signed-in user retains playback, while new grants replace the
   assert.equal(overview.slots[0]?.username, 'Current name');
   assert.equal(overview.slots[0]?.capabilities.includes('declarativeAdmin'), false);
   assert.equal(events.some(step => step.startsWith('logout:')), false);
+});
+
+test('a discovery detail reselects an authorized edition and rejects a superseded catalog', async t => {
+  for (const alternate of [false, true]) {
+    let detailReads = 0;
+    const plugin = (playable: boolean): SourcePlugin => {
+      const id = playable ? 'alternate' : 'discovery';
+      const work = { id, title: 'The lagoon', overview: 'Coast', position: 0, duration: 0, providerIds: { tmdb: '42' } };
+      return {
+        manifest: { id, name: id, version: '1.0.0', slot: 'source',
+          sourceCapabilities: playable ? ['catalog', 'playback'] : ['catalog', 'metadata'] },
+        async connect() {
+          return { serverId: id, serverName: id, playable,
+            async browseMovies() { return { entries: [work], next: null }; },
+            async catalogDetails() { detailReads++; return work; },
+            async signOut() {} };
+        },
+      };
+    };
+    const sources = alternate ? [plugin(false), plugin(true)] : [plugin(false)];
+    const f = await fixture(t, sources);
+    for (const source of sources) await f.hub.connectSlot({ pluginId: source.manifest.id, deviceId: 'test', values: {} });
+    const card = (await f.hub.browseMerged('movie')).entries[0]!;
+    assert.equal(card.targetItemId, 'film');
+    f.playback(false);
+    assert.equal(await f.check(), true);
+    const limited = await f.hub.resolveMergedEntry(card);
+    assert.equal(limited.targetItemId, alternate ? 'alternate' : 'discovery');
+    assert.equal(limited.metadataOnlyFallback, !alternate);
+    assert.equal(limited.playable, alternate);
+    assert.deepEqual(limited.playableSources.map(row => row.itemId), alternate ? ['alternate'] : []);
+    assert.equal(limited.allSources.find(row => row.slotId === f.slotId)?.restricted, true);
+    assert.equal(limited.discoveryDetail?.overview, alternate ? undefined : 'Coast');
+    f.playback(true);
+    assert.equal(await f.check(), true);
+    const restored = await f.hub.resolveMergedEntry(limited);
+    assert.equal(restored.targetItemId, 'film');
+    assert.equal(restored.playableSources[0]?.slotId, f.slotId);
+    assert.equal(restored.allSources.filter(row => row.slotId === f.slotId).length, 1);
+    assert.equal(detailReads, alternate ? 0 : 1);
+    f.visibility('limited');
+    assert.equal(await f.check(), true);
+    await assert.rejects(f.hub.resolveMergedEntry(card), /unavailable/);
+    await assert.rejects(f.hub.resolveMergedEntry(restored), /unavailable/);
+    const fresh = (await f.hub.browseMerged('movie')).entries[0]!;
+    assert.equal((await f.hub.resolveMergedEntry(fresh)).targetItemId, 'film');
+  }
 });
 
 test('playback grants can change independently of the media profile and administration', async t => {

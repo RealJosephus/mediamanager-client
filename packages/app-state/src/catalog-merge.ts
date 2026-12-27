@@ -33,7 +33,8 @@ export function videoCandidate(entry: SourceCatalogEntry | SourceMediaCard, doma
 }
 
 export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly string[],
-  slotFor: (slotId: string) => Pick<ConnectionSlot, 'pluginId' | 'serverName' | 'username'> | undefined): MergedCatalogEntry {
+  slotFor: (slotId: string) => Pick<ConnectionSlot, 'pluginId' | 'serverName' | 'username'> | undefined,
+  scopeFor?: (slotId: string) => string | undefined): MergedCatalogEntry {
   const domain = group.domain;
   if (domain !== 'movie' && domain !== 'series') throw new Error('unsupported');
   const card = resolveCardPresentation(group, priorityOrder);
@@ -41,8 +42,10 @@ export function videoGroup(group: MergedMediaGroup, priorityOrder: readonly stri
   const cardSlot = slotFor(card.slotId);
   const toRef = (source: CatalogCandidate): MergedSourceRef => {
     const slot = slotFor(source.slotId);
+    const catalogScope = scopeFor?.(source.slotId);
     return {
       slotId: source.slotId,
+      ...catalogScope !== undefined && { catalogScope },
       pluginId: slot?.pluginId ?? '',
       serverName: slot?.serverName ?? source.slotId,
       username: slot?.username,
