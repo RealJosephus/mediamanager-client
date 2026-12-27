@@ -167,7 +167,10 @@ test('administrator display formats follow device preferences while server times
     if (path === 'System/Info/Storage') return Response.json({ Libraries: [
       { Name: 'Fixed', Folders: [{ Path: '/Network', StorageType: 'Network' }, { Path: '/vendor', StorageType: 'Daily' }] },
     ], CacheFolder: { Path: '/cache', FreeSpace: 1536, UsedSpace: 512, StorageType: 'Ram' } });
-    if (path === 'Library/VirtualFolders') return Response.json([{ Name: 'Films', Locations: [], RefreshProgress: 22.5 }]);
+    if (path === 'Library/VirtualFolders') return Response.json([
+      { Name: 'Films', Locations: [], RefreshStatus: 'Active', RefreshProgress: 22.5 },
+      { Name: 'Music', Locations: [], RefreshStatus: 'Queued' },
+    ]);
     if (path === 'Auth/Keys') return Response.json({ Items: keys });
     throw Error('unexpected path');
   }, 'https://server.example/');
@@ -181,6 +184,10 @@ test('administrator display formats follow device preferences while server times
     assert.equal(system.values['storage:2'], '/vendor\nDaily');
     const lib = await source.loadAdminState('library:Films', undefined, 'zh-CN', formats);
     assert.ok(String(lib.values.scanStatus).includes((0.225).toLocaleString('de-DE', { style: 'percent', minimumFractionDigits: 1 })));
+    const libraries = await source.loadAdminState('libraries', undefined, 'zh-CN', formats);
+    assert.equal(libraries.values['scanStatus:0'], lib.values.scanStatus);
+    assert.match(String(lib.values.scanStatus), /^运行中 /u);
+    assert.equal(libraries.values['scanStatus:1'], '排队中');
     let view = await source.loadAdminState('keys', undefined, 'zh-CN', formats);
     const rendered = new Date(timestamp).toLocaleString('de-DE', { hourCycle });
     assert.equal(view.values['keyInfo:0'], rendered);

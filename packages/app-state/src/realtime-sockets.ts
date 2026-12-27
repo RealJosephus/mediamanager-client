@@ -31,11 +31,12 @@ function subscriptions(slot: RealtimeSlot) {
   for (const key of slot.adminTopics) {
     if (typeof key !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(key) || !Object.hasOwn(feeds, key)) continue;
     const feed = feeds[key];
-    if (!feed || typeof feed.start !== 'string' || typeof feed.stop !== 'string' ||
-        typeof feed.event !== 'string' || !feed.event || feed.event.length > 128 ||
+    if (!feed || typeof feed.event !== 'string' || !feed.event || feed.event.length > 128 ||
         feed.additionalEvents !== undefined && (!Array.isArray(feed.additionalEvents) || feed.additionalEvents.length > 15 ||
-          feed.additionalEvents.some(event => typeof event !== 'string' || !event || event.length > 128)) ||
-        !feed.start || !feed.stop || feed.start.length > 4096 || feed.stop.length > 4096) continue;
+          feed.additionalEvents.some(event => typeof event !== 'string' || !event || event.length > 128))) continue;
+    if ((feed.start !== undefined || feed.stop !== undefined) &&
+        (typeof feed.start !== 'string' || typeof feed.stop !== 'string' || !feed.start || !feed.stop ||
+          feed.start.length > 4096 || feed.stop.length > 4096)) continue;
     admitted.set(key, feed);
     if (admitted.size === 16) break;
   }
@@ -43,8 +44,10 @@ function subscriptions(slot: RealtimeSlot) {
 }
 
 function subscriptionFrames(topics: ReadonlyMap<string, Feed>) {
-  const frames = new Map<string, Feed>();
-  for (const feed of topics.values()) frames.set(JSON.stringify([feed.start, feed.stop]), feed);
+  const frames = new Map<string, { start: string; stop: string }>();
+  for (const { start, stop } of topics.values()) {
+    if (start && stop) frames.set(JSON.stringify([start, stop]), { start, stop });
+  }
   return frames;
 }
 

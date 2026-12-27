@@ -25,6 +25,7 @@ export const embyAdminFeeds = {
   sessions: adminFeed('Sessions', '0,1500,0,true'),
   tasks: adminFeed('ScheduledTasksInfo', '0,1000'),
   activity: adminFeed('ActivityLogEntry', '0,1500'),
+  libraries: { event: 'RefreshProgress' },
   extensions: { ...adminFeed('ActivityLogEntry', '0,1500'),
     additionalEvents: ['PackageInstallationCompleted', 'PackageUninstalled'] },
 };

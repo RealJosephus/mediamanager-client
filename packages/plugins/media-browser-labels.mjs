@@ -439,6 +439,7 @@ export default {
   "Superseded": ["Superseded", "已被其他版本取代", "已由其他版本取代", "已由其他版本取代", "別のバージョンに置き換え済み", "다른 버전으로 대체됨", "Ersetzt", "Remplacé", "Sustituido", "استُبدل بإصدار آخر", "הוחלף בגרסה אחרת"],
   "Pending deletion": ["Pending deletion", "待删除", "等待刪除", "等待刪除", "削除待ち", "삭제 대기 중", "Löschen ausstehend", "Suppression en attente", "Pendiente de eliminación", "بانتظار الحذف", "ממתין למחיקה"],
   "Idle": ["Idle", "空闲", "閒置", "閒置", "待機中", "대기 중", "Inaktiv", "Au repos", "Inactivo", "خامل", "לא פעיל"],
+  "Queued": ["Queued", "排队中", "排隊中", "排隊中", "待機列に追加済み", "대기열에 있음", "In der Warteschlange", "En attente", "En cola", "في قائمة الانتظار", "בתור"],
   "Running": ["Running", "运行中", "執行中", "執行中", "実行中", "실행 중", "Wird ausgeführt", "En cours", "En ejecución", "قيد التنفيذ", "פועל"],
   "Completed": ["Completed", "已完成", "已完成", "已完成", "完了", "완료", "Abgeschlossen", "Terminé", "Completado", "مكتمل", "הושלם"],
   "Failed": ["Failed", "失败", "失敗", "失敗", "失敗", "실패", "Fehlgeschlagen", "Échec", "Error", "فشل", "נכשל"],

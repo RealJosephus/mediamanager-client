@@ -1468,6 +1468,9 @@ test('library changes use the tag of the normal virtual folder list including sc
   const index = await session.loadAdminState('libraries');
   const detail = await session.loadAdminState(index.pages![0]!.value);
   assert.equal(detail.values.scanStatus, 'Idle');
+  assert.equal(index.values['scanStatus:0'], 'Idle');
+  assert.deepEqual(index.live, { topic: 'libraries', refreshSeconds: 15 });
+  assert.deepEqual(detail.live, index.live);
   assert.doesNotMatch(JSON.stringify([index, detail]), /hidden/);
   await assert.rejects(session.saveAdminState({ 'options.EnableRealtimeMonitor': true }, detail.baselineSnapshot), /configuration-changed/);
   await assert.rejects(session.performAdminAction('renameLibrary:0', { 'rename:0': 'Films 2' }, index.baselineSnapshot), /configuration-changed/);

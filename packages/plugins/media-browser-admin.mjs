@@ -78,13 +78,15 @@ export const adminFeeds = {
   sessions: adminFeed('Sessions'),
   tasks: adminFeed('ScheduledTasksInfo'),
   activity: adminFeed('ActivityLogEntry'),
+  libraries: { event: 'RefreshProgress' },
   // Updates publish activity without an installation completion event.
   extensions: { ...adminFeed('ActivityLogEntry'), additionalEvents: ['PackageInstallationCompleted', 'PackageUninstalled'] },
 };
 
 /** @param {string} page */
 function livePage(page) {
-  const topic = page.startsWith('task:') ? 'tasks' : page === 'plugins' || page === 'installed' ? 'extensions' : page;
+  const topic = page.startsWith('task:') ? 'tasks' : page === 'plugins' || page === 'installed' ? 'extensions'
+    : /^library:[^:]+$/.test(page) ? 'libraries' : page;
   if (!Object.hasOwn(adminFeeds, topic)) return;
   return { topic, refreshSeconds: topic === 'activity' || topic === 'extensions' ? 30 : 15 };
 }

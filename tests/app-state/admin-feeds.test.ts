@@ -129,10 +129,11 @@ test('distinct administration topics share one subscription while routing unsoli
   const url = 'ws://127.0.0.1:' + server.address().port;
   const adminFeeds = { ...feeds,
     inventory: { ...feeds.log, additionalEvents: ['created', 'removed'] },
+    progress: { event: 'scanning' },
     invalid: { ...feeds.devices, additionalEvents: Array<string>(16).fill('created') },
     empty: { ...feeds.devices, additionalEvents: [''] },
   };
-  const first = { ...slot(url, 'log', 'empty', 'invalid'), adminFeeds };
+  const first = { ...slot(url, 'log', 'empty', 'invalid', 'progress'), adminFeeds };
   const second = { ...slot(url, 'inventory'), adminFeeds };
   server.on('connection', (ws: WebSocket) => ws.addEventListener('message', ({ data }) => frames.push(String(data))));
   const connected = once(server, 'connection');
@@ -142,20 +143,22 @@ test('distinct administration topics share one subscription while routing unsoli
   const send = (type: string) => peer.send(JSON.stringify({ type, private: 'do not relay' }));
   send('record');
   send('created');
+  send('scanning');
   const notices = () => updates.filter(update => update.type === 'admin-update');
-  await until(() => notices().length >= 3);
+  await until(() => notices().length >= 4);
   sockets.replace([second]);
+  send('scanning');
   send('record');
   send('removed');
-  await until(() => notices().length >= 5);
+  await until(() => notices().length >= 6);
   sockets.replace([first]);
   send('created');
   send('record');
-  await until(() => notices().length >= 6);
+  await until(() => notices().length >= 7);
   sockets.replace([slot(url)]);
   await until(() => frames.includes('unwatch'));
   assert.deepEqual(frames, ['watch', 'unwatch']);
-  assert.deepEqual(notices(), ['log', 'inventory', 'inventory', 'inventory', 'inventory', 'log'].map(topic =>
+  assert.deepEqual(notices(), ['log', 'inventory', 'inventory', 'progress', 'inventory', 'inventory', 'log'].map(topic =>
     ({ slotId: 'owner', type: 'admin-update', topic })));
 });
 

@@ -31,9 +31,11 @@ test('restoring an Emby dashboard verifies the current administrator before admi
   assert.equal(session.accountKind, 'user');
   const feeds = session.realtime?.adminFeeds;
   assert.ok(feeds);
+  assert.deepEqual(feeds.libraries, { event: 'RefreshProgress' });
   for (const [topic, name, options] of [['sessions', 'Sessions', '0,1500,0,true'], ['tasks', 'ScheduledTasksInfo', '0,1000'],
     ['activity', 'ActivityLogEntry', '0,1500'], ['extensions', 'ActivityLogEntry', '0,1500']] as const) {
     const feed: NonNullable<SourceRealtimeConnection['adminFeeds']>[string] = feeds[topic]!;
+    assert.ok(feed.start && feed.stop);
     assert.deepEqual(JSON.parse(feed.start), { MessageType: name + 'Start', Data: options });
     assert.deepEqual(JSON.parse(feed.stop), { MessageType: name + 'Stop' });
     assert.equal(feed.event, name);

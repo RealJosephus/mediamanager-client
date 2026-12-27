@@ -22,6 +22,8 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
     const upgrades = [], reads = [], heartbeats = [], registrations = [], details = [];
     let taskProgress = 12.5, activity = 'First device connected', match = 'Archived request';
+    const library = { Name: 'Films', ItemId: '4'.repeat(32), Locations: ['/films'], RefreshStatus: 'Queued' };
+    let folderReads = 0;
     let serverName = 'Household', configurationReads = 0, administrator = true;
     const activityReads = [];
     const installed = (hex, id, Name) => ({
@@ -66,6 +68,10 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       if (pathname === '/media/Plugins') {
         packageReads++;
         return json(200, packages);
+      }
+      if (pathname === '/media/Library/VirtualFolders') {
+        response.setHeader('ETag', '"scan-' + ++folderReads + '"');
+        return json(200, [library]);
       }
       if (pathname === '/media/Storage/Status') return json(200, { instances: [], delivery: {
         revision: 'initial', mounts: [], streamProxy: { selected: 'disabled', profiles: [] },
@@ -231,6 +237,29 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       const button = name => monitor.getByRole('button', { name, exact: true });
       const following = () => heartbeats.filter(type => type === 'ActivityLogEntryStart').length
         > heartbeats.filter(type => type === 'ActivityLogEntryStop').length;
+      await menu.locator('button').first().click();
+      await button('Media libraries').click();
+      await monitor.getByText('Queued', { exact: true }).waitFor();
+      await until(() => heartbeats.includes('ScheduledTasksInfoStop'), 'The library view kept the task subscription');
+      Object.assign(library, { RefreshStatus: 'Active', RefreshProgress: 47.5 });
+      const progress = () => upgrades[1].send(JSON.stringify({ MessageType: 'RefreshProgress',
+        Data: { ItemId: library.ItemId, Progress: 99, Name: 'Private folder' } }));
+      progress();
+      await monitor.getByText('Active 47.5%', { exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(await monitor.getByText('Private folder').count(), 0);
+      await button('Scan all libraries').click();
+      const confirmScan = monitor.getByRole('alertdialog').filter({ hasText: 'Scan all media libraries' });
+      await confirmScan.waitFor();
+      const beforeScan = folderReads;
+      library.RefreshStatus = 'Idle';
+      delete library.RefreshProgress;
+      progress();
+      await sleep(350);
+      assert.equal(folderReads, beforeScan);
+      await confirmScan.getByRole('button', { name: 'Cancel' }).click();
+      await monitor.getByText('Idle', { exact: true }).waitFor({ timeout: 8000 });
+      assert.equal(folderReads, beforeScan + 1);
+      assert.equal(heartbeats.some(type => type.startsWith('RefreshProgress')), false);
       await menu.locator('button').first().click();
       await button('Server plugins').click();
       await button('Manage installed versions').click();

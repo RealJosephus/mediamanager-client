@@ -146,6 +146,15 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
     return { state, refresh, checked, target };
   }
 
+  /** @param {Folder} folder */
+  function scanStatus(folder) {
+    const status = folder.RefreshStatus;
+    const progress = typeof folder.RefreshProgress === 'number' && Number.isFinite(folder.RefreshProgress)
+      ? ' ' + tr.number(folder.RefreshProgress / 100, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '';
+    return (status && ['Idle', 'Active', 'Queued', 'Running', 'Completed', 'Failed', 'Cancelled', 'Stopping'].includes(status)
+      ? tr(status) : status || tr('Unknown')) + progress;
+  }
+
   /** @param {Folder[]} rows @returns {State} */
   function index(rows) {
     /** @type {Record<string, unknown>} */
@@ -154,6 +163,12 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
     const sections = [
       { id: 'scan', title: tr('Library scans'), fields: [
         action('scanLibraries', tr('Scan all libraries'), tr('Scan all media libraries on this server?')),
+        ...rows.flatMap((folder, i) => {
+          if (!folder.RefreshStatus && typeof folder.RefreshProgress !== 'number') return [];
+          const id = 'scanStatus:' + i;
+          values[id] = scanStatus(folder);
+          return [{ id, label: folder.Name, kind: /** @type {const} */ ('status-card') }];
+        }),
       ] },
       { id: 'createLibrary', title: tr('Add a library'), fields: [
         { id: 'libraryName', kind: 'text', label: tr('Library name'), required: true },
@@ -196,11 +211,8 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
         editableFields: fields.map(field => field.id), baselineSnapshot: { page, record, target, extras: choices.detail } };
     }
     const locations = paths(folder);
-    const progress = typeof folder.RefreshProgress === 'number' ? ' ' + tr.number(folder.RefreshProgress / 100,
-      { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '';
     /** @type {Record<string, unknown>} */
-    const values = { scanStatus: (folder.RefreshStatus && ['Idle', 'Running', 'Completed', 'Failed', 'Cancelled', 'Stopping'].includes(folder.RefreshStatus)
-      ? tr(folder.RefreshStatus) : folder.RefreshStatus || tr('Unknown')) + progress, libraryPath: '', scanAfterAdd: true };
+    const values = { scanStatus: scanStatus(folder), libraryPath: '', scanAfterAdd: true };
     /** @type {Section[]} */
     const sections = [{ id: 'status', title: folder.Name, fields: [
       { id: 'scanStatus', kind: 'status-card', label: tr('Scan status') },
