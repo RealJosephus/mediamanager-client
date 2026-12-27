@@ -218,6 +218,7 @@ const server = createServer(async (req, res) => {
   }
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
   if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,
+    ServerId: login.ServerId, Policy: { ...login.User.Policy, IsAdministrator: false },
     HasConfiguredPassword: true, Configuration: { ProfilePin: '0168' } });
   if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [{ id: 8, title: 'Metadata result' }] });
   if (url.pathname === '/metadata/movie/8') return json({ id: 8, title: 'Metadata result', overview: 'Unabridged discovery synopsis',

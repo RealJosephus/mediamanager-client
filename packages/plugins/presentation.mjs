@@ -61,6 +61,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const homePath = accountPath + '/HomeSections';
   const displayPath = 'DisplayPreferences/usersettings?' + new URLSearchParams({ UserId: userId, Client: 'emby' });
   const dictionaryPath = 'usersettings/' + encodeURIComponent(userId);
+  // A grant change or PIN unlock can replace a session in the same slot.
+  // Never reuse an earlier editor's revision on the replacement session.
+  const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let generation = 0;
   /** @type {Awaited<ReturnType<typeof load>> | undefined} */
   let active;
@@ -150,7 +153,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       playlists: policy.IsDisabled !== true,
       collectionEditing: managesCollections(policy) ? { onlineMetadata: !variant } : undefined,
       search: searchable(views, live, variant, variant && atLeast(version, '4.10.0.5')),
-      revision: String(epoch), administrator: policy.IsAdministrator === true,
+      revision: sessionId + ':' + epoch, administrator: policy.IsAdministrator === true,
       home: { format: server ? 'dynamic' : 'fixed', sections: plan.sections, allDisabled: plan.allDisabled },
       library: { views, inlineSpecials: config.DisplaySpecialsWithinSeasons === true,
         spoilerPolicy: settings.hideSpoilers ? 'hide-unplayed-media-and-overview' : 'none',
@@ -176,7 +179,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @param {string} revision @param {AbortSignal} [signal] */
   function check(revision, signal) {
     if (signal?.aborted) throw new Error('forbidden');
-    if (!active || active.model.revision !== revision || revision !== String(generation)) throw new Error('configuration-changed');
+    if (!active || active.model.revision !== revision || revision !== sessionId + ':' + generation) throw new Error('configuration-changed');
     return active;
   }
   /** @type {Contract['presentation']} */

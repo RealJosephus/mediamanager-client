@@ -959,10 +959,13 @@ test('a PIN lock revokes a collection edit during preflight even if the same acc
   assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
   await assert.rejects(hub.deleteMediaList(slotId, revision, review), /configuration-changed/);
   const change = { type: 'create' as const, itemIds: [movie.Id], name: 'Old' };
-  const edit = hub.editCollection(slotId, revision, change);
+  const unlocked = await hub.presentation(slotId, { television: false });
+  assert.notEqual(unlocked.revision, revision);
+  await assert.rejects(hub.editCollection(slotId, revision, change), /configuration-changed/);
+  const edit = hub.editCollection(slotId, unlocked.revision, change);
   await Promise.race([entered.promise, edit]);
   assert.ok(preflight && !preflight.aborted);
-  await assert.rejects(hub.editPlaylist(slotId, revision, change), /configuration-changed/);
+  await assert.rejects(hub.editPlaylist(slotId, unlocked.revision, change), /configuration-changed/);
   await hub.lockProfiles();
   assert.ok(preflight.aborted);
   assert.equal(await hub.unlockProfile(slotId, '3957'), 'accepted');
@@ -970,6 +973,8 @@ test('a PIN lock revokes a collection edit during preflight even if the same acc
   await assert.rejects(edit, /forbidden|aborted|configuration-changed/);
   assert.deepEqual(writes, []);
   const next = await hub.presentation(slotId, { television: true });
+  assert.notEqual(next.revision, unlocked.revision);
+  await assert.rejects(hub.editCollection(slotId, unlocked.revision, change), /configuration-changed/);
   assert.deepEqual(await hub.editCollection(slotId, next.revision, { ...change, name: 'Fresh' }), { id: '811' });
   assert.deepEqual(writes, ['Fresh']);
   await mediaStore.deleteConnectionSlot(slotId);
