@@ -77,6 +77,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         const stream = recording ? await recovery.prepare(from, id => hub.prepare(item.id, position, supported, true, {
           slotId, mediaSourceId, qualityId: quality?.id, preferredTier: from?.preferredTier, recoveryId: id,
           audioStreamIndex: restoreAudio, subtitleStreamIndex: restoreSubtitle,
+          preferSeparateSubtitles: (restore.delays?.secondaryIndex ?? -1) >= 0 || undefined,
           supportsExternalAudio: true, directVideoProfiles: nativeDirectVideoProfiles,
         }), stale) : await hub.prepareLiveChannel(slotId, item.id, supported, true);
         if (stale()) { await hub.update(stream.id, 'stop', position, true); return; }

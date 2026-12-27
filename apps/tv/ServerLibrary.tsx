@@ -689,6 +689,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       : recovery.prepare(previous?.stream, recoveryId => hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
         mediaSourceId: resume.mediaSourceId ?? (target.versionIdIsPlaceholder ? undefined : target.versionId),
         slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, subtitleStreamIndex: resume.subtitleStreamIndex,
+        preferSeparateSubtitles: (resume.delays?.secondaryIndex ?? -1) >= 0 || undefined,
         qualityId: resume.quality?.id, preferredTier: previous?.stream.preferredTier, recoveryId,
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }), cancelled)).finally(release);

@@ -652,6 +652,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           decoder, {
             mediaSourceId: options.previous?.mediaSourceId ?? (!movie.versionIdIsPlaceholder ? movie.versionId :
               resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined),
+            preferSeparateSubtitles: (restore?.tracks.secondary ?? -1) >= 0 || undefined,
             recoveryId, preferredTier: options.previous?.preferredTier, subtitleStreamIndex: restore?.tracks.subtitle ?? selection?.subtitle,
             qualityId: options.quality?.id, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: decoder && !movie.protectedContent && (playback.nativeSurface === true ||
@@ -734,7 +735,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         subtitleFonts: () => source.call('subtitleFonts', stream.id),
         groupTransport: group && groupTransport(group),
         hidePreviews: live || movie.spoilerHidden },
-        signal, playbackFailed, () => { if (!signal.aborted) setError('library:trackError'); });
+        signal, playbackFailed, message => {
+          if (!signal.aborted) setError(message === localText('player:subtitleOutputLimited') ? 'player:subtitleOutputLimited' : 'library:trackError');
+        });
       const player = await active.opening;
       active.opening = undefined;
       // stop() owns the pending open promise and its decoder cleanup.

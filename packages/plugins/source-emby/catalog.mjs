@@ -9,10 +9,11 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
+import { negotiateSubtitles, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
-import { playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
+import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
@@ -43,18 +44,6 @@ const transcodingProfiles = [{
   Type: 'Video', Context: 'Streaming', Protocol: 'hls', Container: 'mp4',
   VideoCodec: 'h264', AudioCodec: 'aac', SegmentLength: 3, MinSegments: 1,
 }];
-const externalSubtitleProfiles = [
-  { Format: 'vtt', Method: 'External' },
-  { Format: 'srt', Method: 'External' },
-  { Format: 'subrip', Method: 'External' },
-  { Format: 'ass', Method: 'External' },
-  { Format: 'ssa', Method: 'External' },
-  { Format: 'pgssub', Method: 'External' },
-  { Format: 'sup', Method: 'External' },
-  { Format: 'dvdsub', Method: 'External', Container: 'mks' },
-];
-const embeddedSubtitleProfiles = ['subrip', 'srt', 'ass', 'ssa', 'pgssub', 'dvdsub']
-  .map(Format => ({ Format, Method: 'Embed', Container: 'mkv,matroska' }));
 /**
  * @param {Record<string, unknown> | undefined} source
  * @param {Record<string, unknown> | undefined} [item]
@@ -90,18 +79,6 @@ const videoTranscodeReasons = new Set([
   'VideoRotationNotSupported', 'ContainerBitrateExceedsLimit', 'UnknownVideoStreamInfo', 'DirectPlayError',
 ]);
 
-/** @typedef {'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks'} ExternalSubtitleFormat */
-/** @param {string} pathname @param {string | undefined} codec @returns {ExternalSubtitleFormat | undefined} */
-function subtitleFormat(pathname, codec) {
-  const extMatch = /\.([a-z0-9]+)$/i.exec(pathname);
-  const raw = (extMatch?.[1] ?? codec ?? '').toLowerCase();
-  if (raw === 'vtt' || raw === 'webvtt') return 'vtt';
-  if (raw === 'srt' || raw === 'subrip') return 'srt';
-  if (raw === 'ass') return 'ass';
-  if (raw === 'ssa') return 'ssa';
-  if (raw === 'sup' || raw === 'pgssub' || raw === 'pgs') return 'sup';
-  if (raw === 'mks' || raw === 'dvdsub' || raw === 'vobsub') return 'mks';
-}
 
 /** @param {string} value */
 function isSafePathSegment(value) {
@@ -365,7 +342,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return info;
   }
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -434,7 +411,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
         CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output, 'Shuffle'),
-        AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.tracks?.subtitle,
+        AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.burned ?? session.tracks?.subtitle,
       }),
     });
   }
@@ -838,79 +815,71 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const maxBitrate = requestedBitrate ?? 2147483647;
         const allowDirectPlay = stage === undefined && options.qualityId !== 'auto' && (requestedBitrate === undefined
           || options.qualityId === undefined && !!options.preferredTier);
-        const result = await playbackInfo(itemId, {
-          MediaSourceId: options?.mediaSourceId, StartTimeTicks: startTicks, AudioStreamIndex: requestedAudio,
-          SubtitleStreamIndex: requestedSubtitle,
-          AllowVideoStreamCopy: stage === 'video' || stage === 'full' ? false : undefined,
-          AllowAudioStreamCopy: stage === 'full' ? false : undefined,
-          MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
-          EnableDirectStream: !stage && (canPlayHls || allowDirectPlay && DirectPlayProfiles.length > 0), EnableTranscoding: canPlayHls,
-        }, {
-          MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
-          CodecProfiles: options.videoLimits && [{ Type: 'Video', Codec: options.videoLimits.videoCodecs.join(','),
-            Conditions: Object.entries({ Width: options.videoLimits.maxWidth, Height: options.videoLimits.maxHeight,
-              VideoFramerate: options.videoLimits.maxFrameRate, VideoBitDepth: options.videoLimits.maxBitDepth })
-              .map(([Property, limit]) => ({ Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false })),
-          }],
-          TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
-          SubtitleProfiles: useDecoder ? [...embeddedSubtitleProfiles, ...externalSubtitleProfiles] : externalSubtitleProfiles,
-        });
-        if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
-        if (result.ErrorCode || !Array.isArray(result.MediaSources) || typeof result.PlaySessionId !== 'string' || !result.PlaySessionId.trim()) {
-          throw new Error('unsupported');
-        }
-        // Keep explicit editions pinned. Otherwise prefer a compatible server
-        // stream to opening an encoder for the first listed edition.
-        const candidates = [];
-        for (const source of result.MediaSources) {
-          if (!isSafePathSegment(source?.Id) || source.RequiresOpening || source.IsPlaceHolder ||
-            (options.mediaSourceId !== undefined && sourceKey(source.Id) !== sourceKey(options.mediaSourceId))) continue;
-          const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
-          const streamUrl = typeof source.StreamUrl === 'string' ? source.StreamUrl.trim() : '';
-          const directUrl = source.SupportsDirectStream === true && typeof source.DirectStreamUrl === 'string'
-            ? source.DirectStreamUrl.trim() : '';
-          const supplied = streamUrl || directUrl;
-          const playlist = !!supplied && (/\.m3u8(?:[?#]|$)/i.test(supplied) ||
-            (!!streamUrl && String(source.TranscodingSubProtocol).toLowerCase() === 'hls'));
-          const compatible = playlist ? canPlayHls : profile.canDirectPlayLocally;
-          const transcode = source.SupportsTranscoding && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl.trim();
-          const original = allowDirectPlay && (source.SupportsDirectStream === true || source.SupportsDirectPlay === true);
-          const useStream = compatible && (streamUrl ? allowDirectPlay || !transcode && playlist : original);
-          if (!useStream && !transcode) continue;
-          candidates.push({ source, profile, streamUrl, supplied, playlist, useStream });
-        }
-        const selected = candidates.find(c => c.useStream && (c.supplied || c.source.SupportsDirectStream === true))
-          ?? candidates.find(c => c.useStream) ?? candidates[0];
-        if (!selected) throw new Error('unsupported');
-        const { source, profile, streamUrl, supplied, playlist, useStream } = selected;
-        const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } = profile;
-        /** @param {boolean} decoderHandlesEmbedded */
-        function collectExternalSubtitles(decoderHandlesEmbedded) {
-          /** @type {{ index: number, url: string, format: ExternalSubtitleFormat, title?: string, language?: string, isDefault: boolean, isForced: boolean }[]} */
-          const external = [];
-          const seen = new Set();
-          for (const stream of streams) {
-            if (stream.Type !== 'Subtitle' || (stream.DeliveryMethod !== 'External' && !stream.IsExternal)) continue;
-            if (decoderHandlesEmbedded && !stream.IsExternal) continue;
-            const index = stream.Index;
-            if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || seen.has(index)) continue;
-            if (typeof stream.DeliveryUrl !== 'string' || !stream.DeliveryUrl.trim()) continue;
-            let resolved;
-            try { resolved = authenticatePlayback(resolveEmbyUrl(stream.DeliveryUrl, root), root, 'api_key', token); } catch { continue; }
-            const format = subtitleFormat(resolved.pathname, stream.Codec);
-            if (!format) continue;
-            seen.add(index);
-            const title = typeof stream.Title === 'string' && stream.Title.trim() ? stream.Title.trim()
-              : typeof stream.DisplayTitle === 'string' && stream.DisplayTitle.trim() ? stream.DisplayTitle.trim() : undefined;
-            const language = typeof stream.Language === 'string' && stream.Language.trim() ? stream.Language.trim() : undefined;
-            external.push({
-              index, url: resolved.href, format, title, language,
-              isDefault: stream.IsDefault === true,
-              isForced: stream.IsForced === true,
-            });
+        /** @param {string} path */
+        const resolveMedia = path => authenticatePlayback(resolveEmbyUrl(path, root), root, 'api_key', token);
+        const plan = await negotiateSubtitles(options.mediaSourceId, requestedSubtitle, options.preferSeparateSubtitles, async (pinned, separate) => {
+          const result = await playbackInfo(itemId, {
+            MediaSourceId: pinned, StartTimeTicks: startTicks, AudioStreamIndex: requestedAudio,
+            SubtitleStreamIndex: separate ? -1 : requestedSubtitle,
+            AlwaysBurnInSubtitleWhenTranscoding: separate ? false : undefined,
+            AllowVideoStreamCopy: stage === 'video' || stage === 'full' ? false : undefined,
+            AllowAudioStreamCopy: stage === 'full' ? false : undefined,
+            MaxStreamingBitrate: maxBitrate, EnableDirectPlay: allowDirectPlay,
+            EnableDirectStream: !stage && (canPlayHls || allowDirectPlay && DirectPlayProfiles.length > 0), EnableTranscoding: canPlayHls,
+          }, {
+            MaxStreamingBitrate: maxBitrate, DirectPlayProfiles,
+            CodecProfiles: options.videoLimits && [{ Type: 'Video', Codec: options.videoLimits.videoCodecs.join(','),
+              Conditions: Object.entries({ Width: options.videoLimits.maxWidth, Height: options.videoLimits.maxHeight,
+                VideoFramerate: options.videoLimits.maxFrameRate, VideoBitDepth: options.videoLimits.maxBitDepth })
+                .map(([Property, limit]) => ({ Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false })),
+            }],
+            TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
+            SubtitleProfiles: subtitleProfiles(useDecoder && !separate),
+          });
+          if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
+          if (result.ErrorCode || !Array.isArray(result.MediaSources) || typeof result.PlaySessionId !== 'string' || !result.PlaySessionId.trim()) {
+            throw new Error('unsupported');
           }
-          return external.sort((a, b) => a.index - b.index);
-        }
+          // Keep explicit editions pinned. Otherwise prefer a compatible server
+          // stream to opening an encoder for the first listed edition.
+          const candidates = [];
+          for (const source of result.MediaSources) {
+            if (!isSafePathSegment(source?.Id) || source.RequiresOpening || source.IsPlaceHolder ||
+              (pinned !== undefined && sourceKey(source.Id) !== sourceKey(pinned))) continue;
+            const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
+            const streamUrl = typeof source.StreamUrl === 'string' ? source.StreamUrl.trim() : '';
+            const directUrl = source.SupportsDirectStream === true && typeof source.DirectStreamUrl === 'string'
+              ? source.DirectStreamUrl.trim() : '';
+            const supplied = streamUrl || directUrl;
+            const playlist = !!supplied && (/\.m3u8(?:[?#]|$)/i.test(supplied) ||
+              (!!streamUrl && String(source.TranscodingSubProtocol).toLowerCase() === 'hls'));
+            const compatible = playlist ? canPlayHls : profile.canDirectPlayLocally;
+            const transcode = source.SupportsTranscoding && typeof source.TranscodingUrl === 'string' && source.TranscodingUrl.trim();
+            const original = allowDirectPlay && (source.SupportsDirectStream === true || source.SupportsDirectPlay === true);
+            const useStream = compatible && (streamUrl ? allowDirectPlay || !transcode && playlist : original);
+            if (!useStream && !transcode) continue;
+            candidates.push({ source, profile, streamUrl, supplied, playlist, useStream });
+          }
+          const selected = candidates.find(c => c.useStream && (c.supplied || c.source.SupportsDirectStream === true))
+            ?? candidates.find(c => c.useStream) ?? candidates[0];
+          if (!selected) throw new Error('unsupported');
+          const { source, profile, streamUrl, supplied, playlist, useStream } = selected;
+          const { streams, containers, matchedFormat, matchedDecoder } = profile;
+          const stream = !useStream ? undefined : supplied
+            ? authenticatePlayback(playbackAddress(supplied, root, resolveEmbyUrl), root, 'api_key', token)
+            : source.SupportsDirectStream === true ? staticVideoUrl(itemId, source, videoContainer(containers, matchedFormat?.container ?? matchedDecoder?.Container, source.Path))
+              : directStreamUrl('Videos', itemId, source.Id, result.PlaySessionId);
+          const original = !!stream && !playlist && (!supplied || isOriginalStream(stream, root, itemId, source.Id));
+          const transcode = useStream ? undefined : transcodedVideo(source, resolveMedia,
+            options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
+          const subtitles = subtitleDelivery(streams, resolveMedia, { item: itemId, edition: String(source.Id),
+            selected: separate ? -1 : requestedSubtitle ?? source.DefaultSubtitleStreamIndex ?? undefined,
+            original, decoder: Boolean(matchedDecoder && !matchedFormat), supplied: stream ?? transcode?.url });
+          return { result, source, profile, streamUrl, playlist, stream, original, transcode, subtitles };
+        });
+        const { result, source, profile, streamUrl, playlist, stream, original, transcode, subtitles, primary } = plan;
+        const { subtitleIndices, externalSubtitles, burned } = subtitles;
+        const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } = profile;
         const metadata = videoMetadata(source);
         /** @param {'DirectPlay' | 'DirectStream' | 'Transcode'} method @param {URL} url */
         function recovery(method, url) {
@@ -934,7 +903,6 @@ export async function connectEmby({ address, username, password, deviceId, versi
           return { alternatives };
         }
         const audioIndices = embeddedIndices(streams, 'Audio');
-        const embeddedSubtitleIndices = embeddedIndices(streams, 'Subtitle');
         /** @param {number[]} indices */
         function rewindSubtitles(indices) {
           const index = source.FullSubtitleStreamIndex;
@@ -953,22 +921,16 @@ export async function connectEmby({ address, username, password, deviceId, versi
           .map(libraryAudioTrack).concat(externalTracks).sort((a, b) => a.index - b.index);
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
         const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : audioIndices[0];
-        if (useStream) {
+        if (stream) {
           const directStream = source.SupportsDirectStream === true;
-          const url = supplied
-            ? authenticatePlayback(playbackAddress(supplied, root, resolveEmbyUrl), root, 'api_key', token)
-            : directStream ? staticVideoUrl(itemId, source, videoContainer(containers, matchedFormat?.container ?? matchedDecoder?.Container, source.Path))
-              : directStreamUrl('Videos', itemId, source.Id, result.PlaySessionId);
-          const externalSubtitles = collectExternalSubtitles(Boolean(!playlist && !streamUrl && matchedDecoder && !matchedFormat));
-          const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
+          const url = stream;
           const qualities = buildQualities(sourceBitrate, true, Boolean((source.SupportsTranscoding || streamUrl && playlist) && canPlayHls && videoTranscoding),
             allowDirectPlay ? undefined : requestedBitrate, videoStream);
           // Emby calls a network read of the original file DirectStream.
           // Keep local track selection and authorized MKV windows for the
           // same file, whether Emby or the plugin assembled the endpoint.
-          const originalFile = source.SupportsDirectPlay === true && !streamUrl && !playlist &&
-            (!supplied || isOriginalStream(url, root, itemId, source.Id));
-          playback = { id: result.PlaySessionId, itemId, sourceId: source.Id,
+          const originalFile = source.SupportsDirectPlay === true && !streamUrl && original;
+          playback = { id: result.PlaySessionId, itemId, burned, sourceId: source.Id,
             playMethod: streamUrl ? 'Transcode' : directStream ? 'DirectStream' : 'DirectPlay',
             activeEncoding: !!streamUrl || playlist, started: false, position, paused: false, tracks: { audio: audioIndex } };
           return {
@@ -983,22 +945,14 @@ export async function connectEmby({ address, username, password, deviceId, versi
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)
               : matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,
-            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, requestedSubtitle), rewindSubtitles: rewindSubtitles(subtitleIndices),
+            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: originalFile ? /** @type {const} */ ('DirectPlay') : playback.playMethod, isHls: playlist,
             qualities, selectedQualityId: allowDirectPlay ? 'original' : options.qualityId ?? (requestedBitrate ? 'bitrate:' + requestedBitrate : 'auto'),
           };
         }
-        if (options.qualityId === 'original' || !source.SupportsTranscoding || typeof source.TranscodingUrl !== 'string' || !source.TranscodingUrl.trim()) {
-          throw new Error('unsupported');
-        }
-        const url = authenticatePlayback(resolveEmbyUrl(source.TranscodingUrl, root), root, 'api_key', token);
-        const isHls = /\.m3u8$/i.test(url.pathname) || String(source.TranscodingSubProtocol ?? '').toLowerCase() === 'hls';
-        const contentType = isHls && supported.includes(hlsMime) ? hlsMime : undefined;
-        const isDash = /\.mpd$/i.test(url.pathname) || String(source.TranscodingSubProtocol ?? '').toLowerCase() === 'dash';
-        const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (typeof source.TranscodingContainer === 'string' && source.TranscodingContainer.trim()
-          ? source.TranscodingContainer.trim().toLowerCase() : undefined);
-        if (!contentType && (!useDecoder || !extension)) throw new Error('unsupported');
+        if (!transcode) throw new Error('unsupported');
+        const { url, contentType, extension, isHls } = transcode;
         const queryReasons = (url.searchParams.get('TranscodeReasons') ?? '').split(',').map(r => r.trim()).filter(Boolean);
         /** @type {string[]} */
         const reasons = queryReasons.length ? queryReasons : (Array.isArray(source.TranscodeReasons) ? source.TranscodeReasons.map(String) : []);
@@ -1009,15 +963,13 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, videoStream);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        const externalSubtitles = collectExternalSubtitles(false);
-        const subtitleIndices = [...new Set([...embeddedSubtitleIndices, ...externalSubtitles.map(e => e.index)])].sort((a, b) => a - b);
-        playback = { id: result.PlaySessionId, itemId, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
+        playback = { id: result.PlaySessionId, itemId, burned, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           recovery: recovery(playback.playMethod, url),
           contentType, extension,
-          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, requestedSubtitle), rewindSubtitles: rewindSubtitles(subtitleIndices),
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,

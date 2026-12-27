@@ -534,6 +534,9 @@ export interface SourcePrepareOptions {
   recoveryId?: string;
   /** Source track index. -1 explicitly disables subtitles. */
   subtitleStreamIndex?: number;
+  /** Prefer an unburned picture with independently selectable subtitles.
+   * Secondary track identity and delays stay on the playback device. */
+  preferSeparateSubtitles?: boolean;
   preferredTier?: SourceQualityTier;
   /** Opaque provider option, independent of the edition and any measured bitrate. */
   qualityId?: string;

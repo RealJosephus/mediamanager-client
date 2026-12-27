@@ -1,0 +1,161 @@
+// @ts-check
+
+import { key } from './presentation-cards.mjs';
+import { embeddedIndices, label } from './video-metadata.mjs';
+
+const external = [
+  { Format: 'vtt', Method: 'External' },
+  { Format: 'srt', Method: 'External' },
+  { Format: 'subrip', Method: 'External' },
+  { Format: 'ass', Method: 'External' },
+  { Format: 'ssa', Method: 'External' },
+  { Format: 'pgssub', Method: 'External' },
+  { Format: 'sup', Method: 'External' },
+  { Format: 'dvdsub', Method: 'External', Container: 'mks' },
+];
+const embedded = ['subrip', 'srt', 'ass', 'ssa', 'pgssub', 'dvdsub']
+  .map(Format => ({ Format, Method: 'Embed', Container: 'mkv,matroska' }));
+
+/** @param {boolean} decodeEmbedded */
+export function subtitleProfiles(decodeEmbedded) {
+  return decodeEmbedded ? [...embedded, ...external] : external;
+}
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceExternalSubtitle} ExternalSubtitle */
+/** @param {string} pathname @param {string | undefined} codec @returns {ExternalSubtitle['format'] | undefined} */
+function subtitleFormat(pathname, codec) {
+  const raw = (/\.([a-z0-9]+)$/i.exec(pathname)?.[1] ?? codec ?? '').toLowerCase();
+  if (raw === 'vtt' || raw === 'webvtt') return 'vtt';
+  if (raw === 'srt' || raw === 'subrip') return 'srt';
+  if (raw === 'ass' || raw === 'ssa') return raw;
+  if (raw === 'sup' || raw === 'pgssub' || raw === 'pgs') return 'sup';
+  if (raw === 'mks' || raw === 'dvdsub' || raw === 'vobsub') return 'mks';
+}
+
+/** Check the identifiers when the server uses its standard subtitle route.
+ * Opaque signed routes must still pass the provider's origin and base-path check.
+ * @param {URL} url @param {string} item @param {string} edition @param {number} index */
+function sameTrack(url, item, edition, index) {
+  if (url.username || url.password || url.hash) return false;
+  const route = /\/videos\/([^/]+)\/([^/]+)\/subtitles\/([^/]+)\//i.exec(url.pathname);
+  if (route && (key(decodeURIComponent(route[1] ?? '')) !== key(item) || key(decodeURIComponent(route[2] ?? '')) !== key(edition)
+      || route[3] !== String(index))) return false;
+  for (const [field, value] of url.searchParams) {
+    if (/^mediasourceid$/i.test(field) && key(value) !== key(edition)) return false;
+    if (/^subtitlestreamindex$/i.test(field) && value !== String(index)) return false;
+  }
+  return true;
+}
+
+/** @typedef {{ Type?: string, Index?: number, IsExternal?: boolean, DeliveryMethod?: string, DeliveryUrl?: string,
+ *   Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean }} Stream */
+/** @typedef {{ method: 'Embed' | 'Encode', index: number, codec?: string }} OutputSubtitle */
+
+/** For a locally assembled progressive remux, a positive index defaults to Encode
+ * on both servers. Select Embed explicitly, or keep external rendering out of the picture.
+ * @param {URL} url @param {OutputSubtitle | undefined} output @param {number | undefined} requested */
+export function setRemuxSubtitle(url, output, requested) {
+  if (output) {
+    url.searchParams.set('SubtitleStreamIndex', String(output.index));
+    url.searchParams.set('SubtitleMethod', output.method);
+    if (output.codec) url.searchParams.set('SubtitleCodec', output.codec);
+  } else if (requested !== undefined) {
+    url.searchParams.set('SubtitleStreamIndex', '-1');
+  }
+}
+
+/** Signed playback URLs remain byte-for-byte unchanged. Their actual parameters
+ * override per-stream methods, which describe alternatives for the source file.
+ * @param {URL} url @param {number | undefined} selected @param {Stream[]} streams
+ * @returns {OutputSubtitle | undefined} */
+function suppliedSubtitle(url, selected, streams) {
+  let index = selected, method, force = false;
+  for (const [field, value] of url.searchParams) {
+    if (/^subtitlestreamindex$/i.test(field)) index = /^-1$|^\d+$/.test(value) ? Number(value) : undefined;
+    if (/^subtitlemethod$/i.test(field)) method = value.toLowerCase();
+    if (/^alwaysburninsubtitlewhentranscoding$/i.test(field)) force = /^(true|1)$/i.test(value);
+  }
+  if (index === undefined || !Number.isSafeInteger(index) || index < 0) return;
+  const stream = streams.find(entry => entry.Type === 'Subtitle' && entry.Index === index);
+  if (!force && method === 'embed' && stream) return { index, method: 'Embed' };
+  if (force || (method ?? stream?.DeliveryMethod?.toLowerCase()) === 'encode') return { index, method: 'Encode' };
+}
+
+/** @param {Stream[]} streams @param {(path: string) => URL} resolve
+ * @param {{ item: string, edition: string, selected?: number, original: boolean, decoder: boolean,
+ *   remux?: string, supplied?: URL }} video */
+export function subtitleDelivery(streams, resolve, video) {
+  const { item, edition, selected, original, decoder, remux, supplied } = video;
+  const embeddedTracks = original && decoder ? embeddedIndices(streams, 'Subtitle') : [];
+  const indices = new Set(embeddedTracks);
+  const candidates = new Set();
+  const urls = new Set();
+  /** @type {ExternalSubtitle[]} */
+  const externalSubtitles = [];
+  for (const stream of streams) {
+    const index = stream.Index;
+    if (stream.Type !== 'Subtitle' || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) continue;
+    candidates.add(index);
+    if (indices.has(index) || (stream.DeliveryMethod !== 'External' && (stream.DeliveryMethod || !stream.IsExternal))) continue;
+    const target = label(stream.DeliveryUrl);
+    if (!target) continue;
+    let url;
+    try {
+      url = resolve(target);
+      if (!sameTrack(url, item, edition, index) || urls.has(url.href)) continue;
+    } catch { continue; }
+    const format = subtitleFormat(url.pathname, stream.Codec);
+    if (!format) continue;
+    urls.add(url.href);
+    indices.add(index);
+    externalSubtitles.push({ index, url: url.href, format, title: label(stream.Title) ?? label(stream.DisplayTitle),
+      language: label(stream.Language), isDefault: stream.IsDefault === true, isForced: stream.IsForced === true });
+  }
+  /** @type {OutputSubtitle | undefined} */
+  let output;
+  if (!original && supplied) {
+    output = suppliedSubtitle(supplied, selected, streams);
+  } else if (remux && selected !== undefined && selected >= 0 && !indices.has(selected)) {
+    const stream = streams.find(entry => entry.Type === 'Subtitle' && entry.Index === selected);
+    const codec = stream?.Codec?.toLowerCase();
+    if (stream?.DeliveryMethod === 'Embed' && decoder && /^(mkv|matroska)$/i.test(remux) && embedded.some(entry => entry.Format === codec)) {
+      output = { index: selected, method: 'Embed', codec };
+    } else if (stream?.DeliveryMethod === 'Encode') {
+      output = { index: selected, method: 'Encode' };
+    }
+  }
+  if (output?.method === 'Embed' && decoder) indices.add(output.index);
+  const burned = output?.method === 'Encode' ? output.index : undefined;
+  // A burnt subtitle cannot be turned off, moved or paired by the client.
+  return { output, burned, available: candidates.size,
+    subtitleIndices: burned === undefined ? [...indices].sort((a, b) => a - b) : [],
+    externalSubtitles: burned === undefined ? externalSubtitles.sort((a, b) => a.index - b.index) : [] };
+}
+
+/** Negotiate a second, edition-pinned plan only when the first loses a possible
+ * pair. The server sees a single -1 to disable burning. The original primary
+ * stays selected locally and is reported normally when playback starts.
+ * @template {{ source: { Id?: string, DefaultSubtitleStreamIndex?: number | null }, subtitles: ReturnType<typeof subtitleDelivery> }} T
+ * @param {string | undefined} edition @param {number | undefined} requested @param {boolean | undefined} prefer
+ * @param {(edition: string | undefined, separate: boolean) => Promise<T>} offer */
+export async function negotiateSubtitles(edition, requested, prefer, offer) {
+  const first = await offer(edition, false);
+  const { subtitleIndices, burned, available } = first.subtitles;
+  const primary = requested ?? burned ?? first.source.DefaultSubtitleStreamIndex ?? undefined;
+  const missing = primary !== undefined && primary >= 0 && !subtitleIndices.includes(primary);
+  if (first.source.Id && (available > 1 || prefer) && (burned !== undefined || missing || subtitleIndices.length < 2 ||
+      prefer && subtitleIndices.length < available)) {
+    try {
+      const next = await offer(first.source.Id, true);
+      const indices = next.subtitles.subtitleIndices;
+      if (key(next.source.Id) === key(first.source.Id) && indices.length >= 2 &&
+          (primary === undefined || primary < 0 || indices.includes(primary)) &&
+          subtitleIndices.every(index => indices.includes(index))) return { ...next, primary };
+    } catch (reason) {
+      // A server can reject this alternate profile. Never mask revoked access,
+      // cancellation or playback limits with a stale authorization.
+      if (!(reason instanceof Error) || reason.message !== 'unsupported') throw reason;
+    }
+  }
+  return { ...first, primary };
+}

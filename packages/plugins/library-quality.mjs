@@ -49,6 +49,25 @@ export function matchVideoProfile(source, requestedAudio, supported, formats, pl
   return { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally };
 }
 
+/** Validate a server-generated stream before an alternate subtitle plan can supersede playback.
+ * @param {{ SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string }} source
+ * @param {(path: string) => URL} resolve
+ * @param {boolean} originalOnly @param {boolean} useDecoder @param {string | undefined} hlsMime */
+export function transcodedVideo(source, resolve, originalOnly, useDecoder, hlsMime) {
+  if (originalOnly || !source.SupportsTranscoding || typeof source.TranscodingUrl !== 'string' || !source.TranscodingUrl.trim()) {
+    throw new Error('unsupported');
+  }
+  const url = resolve(source.TranscodingUrl);
+  const protocol = String(source.TranscodingSubProtocol ?? '').toLowerCase();
+  const isHls = /\.m3u8$/i.test(url.pathname) || protocol === 'hls';
+  const contentType = isHls ? hlsMime : undefined;
+  const isDash = /\.mpd$/i.test(url.pathname) || protocol === 'dash';
+  const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (typeof source.TranscodingContainer === 'string' && source.TranscodingContainer.trim()
+    ? source.TranscodingContainer.trim().toLowerCase() : undefined);
+  if (!contentType && (!useDecoder || !extension)) throw new Error('unsupported');
+  return { url, isHls, contentType, extension };
+}
+
 /** Multi-format probes often start with mov for an MP4 file. Restrict
  * generated endpoints to containers accepted by the selected device profile.
  * @param {string[]} containers @param {string | undefined} profile @param {unknown} path

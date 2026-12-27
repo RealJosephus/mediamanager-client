@@ -17,7 +17,7 @@ function segmentLength(body: Record<string, unknown>) {
   return profile.TranscodingProfiles[0]?.SegmentLength;
 }
 
-async function fixture(sources: object[], listed: object[] = sources) {
+async function fixture(sources: object[], listed: object[] = sources, alternate?: object) {
   const calls: { url: URL; method: string; body: Record<string, unknown> }[] = [];
   const client = await connectJellyfin({
     address, username: 'viewer', password: '', deviceId: 'player', version: '1.0.0',
@@ -33,12 +33,106 @@ async function fixture(sources: object[], listed: object[] = sources) {
         Id: movie, Name: 'Film', Type: 'Movie', MediaSources: listed, UserData: { PlaybackPositionTicks: 150000000 },
       });
       if (url.pathname.endsWith('/Items/' + edition)) return Response.json({ Id: edition, Name: 'Alternate' });
-      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: session, MediaSources: sources });
+      if (url.pathname.endsWith('/PlaybackInfo')) {
+        if (alternate && body.AlwaysBurnInSubtitleWhenTranscoding === false) return Response.json(alternate);
+        return Response.json({ PlaySessionId: session, MediaSources: sources });
+      }
       return new Response(null, { status: 204 });
     },
   });
   return { client, calls };
 }
+
+const dialogue = { Type: 'Subtitle', Codec: 'ass', Index: 5, Title: 'Dialogue' };
+const signs = { Type: 'Subtitle', Codec: 'pgssub', Index: 12, Title: 'Signs' };
+const tracks = [dialogue, signs].map(track => ({ ...track, DeliveryMethod: 'External',
+  DeliveryUrl: '/Videos/' + movie + '/' + edition + '/Subtitles/' + track.Index + '/0/Stream.' +
+    (track.Codec === 'ass' ? 'ass' : 'pgssub') + '?sig=One%2btwo%20three' }));
+
+test('Jellyfin reuses original streams and sends no local subtitle preferences on the wire', async () => {
+  const { client, calls } = await fixture([{ ...file, Id: edition, MediaStreams: [...file.MediaStreams, ...tracks] }]);
+  const stream = await client.prepare(movie, 0, [], true, { preferSeparateSubtitles: true, subtitleStreamIndex: 12 });
+  assert.equal(stream.playMethod, 'DirectPlay');
+  assert.deepEqual(stream.subtitleIndices, [5, 12]);
+  assert.deepEqual(stream.externalSubtitles, []);
+  assert.equal(stream.subtitleIndex, 12);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.body.SubtitleStreamIndex, 12);
+  assert.doesNotMatch(JSON.stringify(calls[0]?.body), /secondary|preferSeparate/i);
+});
+
+test('Jellyfin only exposes the selected Embed in a remux, and never burns a separately loaded track', async () => {
+  const source = { ...remux, Id: edition, DefaultSubtitleStreamIndex: 12, MediaStreams: [
+    ...file.MediaStreams, { ...dialogue, DeliveryMethod: 'Embed' }, { ...signs, DeliveryMethod: 'Embed' },
+  ] };
+  const { client } = await fixture([source]);
+  const embedded = await client.prepare(movie, 0, [], true);
+  const query = new URL(embedded.url).searchParams;
+  assert.equal(query.get('SubtitleStreamIndex'), '12');
+  assert.equal(query.get('SubtitleMethod'), 'Embed');
+  assert.equal(query.get('SubtitleCodec'), 'pgssub');
+  assert.deepEqual(embedded.subtitleIndices, [12]);
+  assert.deepEqual(embedded.subtitleTracks, [{ index: 12, title: 'Signs' }]);
+  const external = await fixture([{ ...source, MediaStreams: [...file.MediaStreams, ...tracks] }]);
+  const separate = await external.client.prepare(movie, 0, [], true, { subtitleStreamIndex: 5 });
+  assert.equal(new URL(separate.url).searchParams.get('SubtitleStreamIndex'), '-1');
+  assert.deepEqual(separate.subtitleIndices, [5, 12]);
+  assert.equal(separate.subtitleIndex, 5);
+  assert.equal(external.calls.length, 1);
+});
+
+const burned = { ...remux, ...hls, Id: edition, SupportsDirectStream: false, DefaultSubtitleStreamIndex: 12,
+  TranscodingUrl: hls.TranscodingUrl + '&subtitleMethod=Encode&subtitleStreamIndex=12',
+  MediaStreams: [...file.MediaStreams, ...tracks] };
+const secondSession = 'e'.repeat(32);
+const unburned = { ...burned, DefaultSubtitleStreamIndex: -1, TranscodingUrl: hls.TranscodingUrl };
+
+test('Jellyfin retries an automatic burn with one pinned, unburned session and two authorized resources', async () => {
+  const { client, calls } = await fixture([burned], [], { PlaySessionId: secondSession, MediaSources: [file, unburned] });
+  const stream = await client.prepare(movie, 17.5, [], true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]?.body.MediaSourceId, undefined);
+  const second = calls[1]!.body;
+  assert.equal(second.MediaSourceId, edition);
+  assert.equal(second.StartTimeTicks, 175000000);
+  assert.equal(second.SubtitleStreamIndex, -1);
+  assert.equal(second.AlwaysBurnInSubtitleWhenTranscoding, false);
+  const profile = second.DeviceProfile as { SubtitleProfiles: { Method: string }[] };
+  assert.ok(profile.SubtitleProfiles.length && profile.SubtitleProfiles.every(track => track.Method === 'External'));
+  assert.equal(stream.id, secondSession);
+  assert.equal(stream.mediaSourceId, edition);
+  assert.equal(stream.url, address + hls.TranscodingUrl);
+  assert.deepEqual(stream.subtitleIndices, [5, 12]);
+  assert.equal(stream.subtitleIndex, 12);
+  assert.deepEqual(stream.externalSubtitles.map(track => track.format), ['ass', 'sup']);
+  assert.deepEqual(stream.externalSubtitles.map(track => track.url), tracks.map(track => address + track.DeliveryUrl));
+  await client.update(stream.id, 'start', 17.5, false, { subtitle: 5 });
+  assert.equal(calls[2]?.body.SubtitleStreamIndex, 5);
+  assert.equal(calls[2]?.body.PlaySessionId, secondSession);
+  assert.doesNotMatch(JSON.stringify(calls), /secondary|preferSeparate/i);
+});
+
+test('Jellyfin retains an unavoidable burn and never pairs a different version or a rejected delivery', async () => {
+  const deliveries = [
+    'https://other.invalid/signs.sup', '/Videos/' + movie + '/' + movie + '/Subtitles/12/0/Stream.sup',
+    '/Videos/' + movie + '/' + edition + '/Subtitles/5/0/Stream.sup', '/signs.sub', '/signs.idx',
+    'https://library.invalid/elsewhere/12.sup', '/signs.sup?MediaSourceId=' + movie,
+  ];
+  const invalid = deliveries.map(DeliveryUrl => ({ ...unburned, MediaStreams: [...file.MediaStreams, tracks[0], { ...tracks[1], DeliveryUrl }] }));
+  for (const alternate of [file, burned, ...invalid]) {
+    const { client, calls } = await fixture([burned], [], { PlaySessionId: secondSession, MediaSources: [alternate] });
+    const stream = await client.prepare(movie, 0, [], true, { preferSeparateSubtitles: true, subtitleStreamIndex: 12 });
+    assert.equal(calls.length, 2);
+    assert.equal(stream.id, session);
+    assert.deepEqual(stream.subtitleIndices, []);
+    assert.deepEqual(stream.externalSubtitles, []);
+    assert.equal(stream.url, address + burned.TranscodingUrl);
+    await client.update(stream.id, 'start', 0, false, { subtitle: -1 });
+    assert.equal(calls[2]?.body.SubtitleStreamIndex, 12);
+  }
+  const denied = await fixture([burned], [], { ErrorCode: 'NotAllowed' });
+  await assert.rejects(denied.client.prepare(movie, 0, [], true), /forbidden/);
+});
 
 test('Jellyfin distinguishes a catalogue fallback from a selected edition before PlaybackInfo', async () => {
   const alt = { ...file, Id: edition };

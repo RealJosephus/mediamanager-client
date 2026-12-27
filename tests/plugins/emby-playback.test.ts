@@ -120,6 +120,39 @@ test('Emby recognizes original container routes without changing signed bytes or
   assert.equal(calls[1]?.body.PlayMethod, 'DirectStream');
 });
 
+test('Emby ignores undelivered source indices and limits rewind captions to the chosen stream', async () => {
+  const media = { ...file, FullSubtitleStreamIndex: 5, MediaStreams: [...file.MediaStreams,
+    { Type: 'Subtitle', Codec: 'srt', Index: 5, DeliveryMethod: 'Embed' },
+    { Type: 'Subtitle', Codec: 'pgssub', Index: 8, DeliveryMethod: 'Embed', IsForced: true },
+    { Type: 'Subtitle', Codec: 'ass', Index: 11, IsExternal: true, IsForced: true,
+      DeliveryUrl: '/emby/Videos/123/src-1/Subtitles/11/0/Stream.ass' },
+  ] };
+  const original = await fixture([media]);
+  const raw = await original.client.prepare(movie, 0, [], true, { preferSeparateSubtitles: true });
+  assert.deepEqual(raw.subtitleIndices, [5, 8, 11]);
+  assert.deepEqual(raw.rewindSubtitles, { fullIndex: 5, forcedIndices: [8, 11] });
+  assert.equal(raw.externalSubtitles[0]?.url, root + 'Videos/123/src-1/Subtitles/11/0/Stream.ass?api_key=' + token);
+  assert.equal(original.calls.length, 1);
+  const DirectStreamUrl = '/Videos/123/stream.mkv?Static=false&SubtitleStreamIndex=8&SubtitleMethod=Embed&sig=a%2bb';
+  const remux = await fixture([{ ...media, DirectStreamUrl }]);
+  const result = await remux.client.prepare(movie, 0, [], true, { subtitleStreamIndex: 8 });
+  assert.equal(result.url, root + DirectStreamUrl.slice(1));
+  assert.deepEqual(result.subtitleIndices, [8, 11]);
+  assert.equal(result.rewindSubtitles, undefined);
+  assert.equal(result.subtitleIndex, 8);
+  assert.equal(remux.calls.length, 1);
+  const encoded = await fixture([{ ...media, StreamUrl: '/Videos/123/master.m3u8?SubtitleStreamIndex=8&SubtitleMethod=Encode&sig=a%2bb' }]);
+  const fixed = await encoded.client.prepare(movie, 0, [], true, { subtitleStreamIndex: 8, preferSeparateSubtitles: true });
+  assert.deepEqual(fixed.subtitleIndices, []);
+  assert.deepEqual(fixed.externalSubtitles, []);
+  assert.equal(encoded.calls.length, 2);
+  const retry = encoded.calls[1]!.url.searchParams;
+  assert.equal(retry.get('MediaSourceId'), file.Id);
+  assert.equal(retry.get('SubtitleStreamIndex'), '-1');
+  assert.equal(retry.get('AlwaysBurnInSubtitleWhenTranscoding'), 'false');
+  assert.doesNotMatch(retry.toString(), /secondary|preferSeparate/i);
+});
+
 test('Emby moves from original to copy, video encode and full encode, with no edition or seek drift', async () => {
   const { client, calls } = await fixture([{ ...file, ...signed, ...hls }]);
   const options = { mediaSourceId: file.Id, audioStreamIndex: 1, subtitleStreamIndex: -1 };

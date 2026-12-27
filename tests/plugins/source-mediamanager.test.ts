@@ -297,6 +297,69 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
   }
 });
 
+test('a single-embed MediaManager remux negotiates a pair before opening and reads both selected edition deliveries', async t => {
+  const item = '1'.repeat(32), edition = '2'.repeat(32), user = '3'.repeat(32), token = '4'.repeat(32);
+  const first = '5'.repeat(32), second = '6'.repeat(32);
+  const plans: Record<string, unknown>[] = [], reports: Record<string, unknown>[] = [];
+  const routes = new Map([
+    ['/Videos/' + item + '/' + edition + '/Subtitles/7/0/Stream.ass', '[Script Info]\nTitle: Seven'],
+    ['/Videos/' + item + '/' + edition + '/Subtitles/13/0/Stream.srt', '1\n00:00:00,000 --> 00:00:01,000\nThirteen'],
+  ]);
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const body = await readJson(req);
+    const resource = routes.get(url.pathname.slice('/base'.length));
+    if (resource && url.searchParams.get('ApiKey') === token) { res.end(resource); return; }
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) { res.writeHead(401).end(); return; }
+    if (url.pathname === '/base/Items/' + item + '/PlaybackInfo' && body) {
+      plans.push(body);
+      const separate = body.SubtitleStreamIndex === -1;
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+        PlaySessionId: separate ? second : first,
+        MediaSources: [{ Id: edition, Container: 'mkv', SupportsDirectPlay: false, SupportsDirectStream: true,
+          DefaultSubtitleStreamIndex: separate ? -1 : 7,
+          MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 2, Codec: 'aac' },
+            ...[...routes.keys()].map((path, i) => ({ Type: 'Subtitle', Codec: i ? 'subrip' : 'ass', Index: i ? 13 : 7,
+              DeliveryMethod: separate ? 'External' : 'Embed', DeliveryUrl: separate ? path : undefined })),
+          ] }],
+      }));
+      return;
+    }
+    if (url.pathname.startsWith('/base/Sessions/Playing') && body) reports.push(body);
+    res.writeHead(204).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise<void>(resolve => server.close(() => resolve())); });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const catalog = await connectCatalog({
+    address: 'http://127.0.0.1:' + address.port + '/base', username: 'viewer', password: '', deviceId: 'player', version: '1',
+    loginSnapshot: { AccessToken: token, User: { Id: user } },
+  });
+  try {
+    const stream = await catalog.prepare(item, 12, [], true, { audioStreamIndex: 2 });
+    assert.equal(plans.length, 2);
+    assert.equal(plans[0]?.MediaSourceId, undefined);
+    assert.equal(plans[1]?.MediaSourceId, edition);
+    assert.equal(plans[1]?.StartTimeTicks, 120000000);
+    assert.equal(plans[1]?.AudioStreamIndex, 2);
+    assert.equal(plans[1]?.SubtitleStreamIndex, -1);
+    const profile = plans[1]?.DeviceProfile as { SubtitleProfiles: { Method: string }[] };
+    assert.ok(profile.SubtitleProfiles.length && profile.SubtitleProfiles.every(track => track.Method === 'External'));
+    assert.equal(stream.id, second);
+    assert.equal(stream.subtitleIndex, 7);
+    assert.equal(stream.playMethod, 'DirectStream');
+    assert.equal(new URL(stream.url).searchParams.get('SubtitleStreamIndex'), '-1');
+    assert.deepEqual(stream.subtitleIndices, [7, 13]);
+    assert.deepEqual(stream.externalSubtitles.map(track => track.index), [7, 13]);
+    assert.deepEqual(await Promise.all(stream.externalSubtitles.map(async track => (await fetch(track.url)).text())), [...routes.values()]);
+    await catalog.update(stream.id, 'start', 12, false, { audio: 2, subtitle: 7 });
+    assert.equal(reports[0]?.PlaySessionId, second);
+    assert.equal(reports[0]?.SubtitleStreamIndex, 7);
+    assert.doesNotMatch(JSON.stringify([plans, reports]), /secondary|preferSeparate/i);
+  } finally { await catalog.signOut(); }
+});
+
 test('collects external subtitle deliveries under base paths and skips untrusted URLs or MKV duplicates', async t => {
   const userId = '7'.repeat(32);
   const token = '8'.repeat(32);

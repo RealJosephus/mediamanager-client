@@ -5,7 +5,7 @@ import { Icon } from './icon';
 import { IconButton } from './library-heading';
 
 export type PlaybackProblem = ReturnType<typeof directPlaybackFailure> | 'home:streamUnavailable' | 'diagnostics:immersiveFailed'
-  | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError' | 'library:liveTapToPlay';
+  | 'player:subtitleOutputLimited' | 'library:reportError' | 'library:tapToPlay' | 'library:trackError' | 'library:outputError' | 'library:liveTapToPlay';
 
 export function playbackErrorText(t: ReturnType<typeof useMessages>, code: PlaybackProblem) {
   return typeof code === 'string' ? t(code) : t('diagnostics:mediaHttp', code);
