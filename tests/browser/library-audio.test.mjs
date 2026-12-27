@@ -32,13 +32,19 @@ async function tone(page, hz) {
   }, hz, { timeout: 10000 });
 }
 
-for (const split of [false, true]) test(split
+for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
   ? 'preencoded video switches preserve the PCM node, paused clock and source playback session'
-  : 'library playback maps HTTP sidecar tracks to audible PCM, seeks and reports the server index', { timeout: 90000 }, async t => {
+  : mode + ' library playback maps HTTP sidecar tracks to audible PCM, seeks and reports the server index', { timeout: 90000 }, async t => {
+  const split = mode === 'split', container = split ? 'mp4' : mode;
   const dir = await mkdtemp(join(tmpdir(), 'mm-audio-browser-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const files = split ? { audio: join(dir, 'audio.flac'), high: join(dir, 'high.mp4'), low: join(dir, 'low.mp4') }
     : await makeLibraryAudioFixture(dir);
+  if (mode === 'mkv') {
+    const movie = join(dir, 'Recital.mkv');
+    execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', files.movie, '-map', '0', '-c', 'copy', movie]);
+    files.movie = movie;
+  }
   if (split) {
     const encode = ['-an', '-c:v', 'libx264', '-g', '12', '-bf', '0', '-pix_fmt', 'yuv420p', '-threads', '1', '-movflags', '+faststart'];
     execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error',
@@ -47,6 +53,8 @@ for (const split of [false, true]) test(split
       '-map', '0:v', ...encode, files.high, '-map', '1:v', ...encode, files.low, '-map', '2:a', '-c:a', 'flac', files.audio]);
   }
   const bytes = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, path]) => [name, await readFile(path)])));
+  const types = { movie: mode === 'mkv' ? 'video/x-matroska' : 'video/mp4', high: 'video/mp4', low: 'video/mp4',
+    audio: 'audio/flac', mka: 'audio/x-matroska', flac: 'audio/flac', dts: 'audio/dts' };
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'fixture-token', session = 'f'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: sidecarTitle, RunTimeTicks: 300000000 };
   const tracks = [
@@ -57,7 +65,7 @@ for (const split of [false, true]) test(split
     { Type: 'Audio', Index: 28, IsExternal: true, Codec: 'flac', Path: '/elsewhere/Recital.flac' },
   ];
   const requests = [], reports = [];
-  let preparations = 0;
+  let preparations = 0, movieProbes = 0;
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   const app = server.listeners('request')[0];
   server.off('request', app);
@@ -98,8 +106,8 @@ for (const split of [false, true]) test(split
     if (path === '/source/Users/' + user + '/Items/' + id) return json(200, movie);
     if (path === '/source/Items/' + id + '/PlaybackInfo') {
       preparations++;
-      return json(200, { PlaySessionId: session, MediaSources: [{ Id: id, Protocol: 'File', IsRemote: false, Container: 'mp4',
-        Path: '/private/Recital.mp4', SupportsDirectPlay: false, SupportsTranscoding: true,
+      return json(200, { PlaySessionId: session, MediaSources: [{ Id: id, Protocol: 'File', IsRemote: false, Container: container,
+        Path: '/private/Recital.' + container, SupportsDirectPlay: false, SupportsTranscoding: true,
         TranscodingUrl: '/Videos/' + id + '/master.m3u8?TranscodeReasons=AudioIsExternal', DefaultAudioStreamIndex: 11, MediaStreams: tracks }] });
     }
     if (path.startsWith('/source/Sessions/Playing')) {
@@ -112,6 +120,10 @@ for (const split of [false, true]) test(split
     const key = split && path.startsWith('/source/split/') ? path.split('/').pop() : match?.[2] ?? (path === '/source/Videos/' + id + '/stream' ? 'movie' : '');
     if (split) requests.push(key);
     if (!bytes[key]) return json(404, {});
+    if (key === 'movie' && mode === 'mkv') {
+      if (req.method === 'HEAD') movieProbes++;
+      res.setHeader('ETag', '"recital"');
+    }
     if (match) {
       requests.push([+match[1], key, req.headers.range]);
       if (path !== '/source/Videos/' + id + '/' + id + '/Audios/' + ({ mka: 9, flac: 4, dts: 3 })[key] + '/Stream.' + key)
@@ -121,8 +133,7 @@ for (const split of [false, true]) test(split
     const start = Number(range?.[1] ?? 0), end = Math.min(Number(range?.[2] || block.length - 1), block.length - 1);
     if (start > end) return res.writeHead(416).end();
     if (range) res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + block.length);
-    res.writeHead(range ? 206 : 200, { 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start,
-      'Content-Type': key === 'audio' ? 'audio/flac' : split || key === 'movie' ? 'video/mp4' : key === 'mka' ? 'audio/x-matroska' : 'audio/' + key });
+    res.writeHead(range ? 206 : 200, { 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start, 'Content-Type': types[key] });
     res.end(req.method === 'HEAD' ? undefined : block.subarray(start, end + 1));
   });
   server.listen(0, '127.0.0.1');
@@ -227,6 +238,7 @@ for (const split of [false, true]) test(split
   await openPanel(page, 'tracks');
   await menu.getByLabel('Audio delay (ms)').fill('-80');
   await select('Embedded', 330);
+  if (mode === 'mkv') assert.equal(movieProbes, 1, 'Embedded audio must reuse the video file already open beside the sidecar');
   await select('Commentary', 960);
   await closePanel(page);
   await returnToDetails();
