@@ -41,6 +41,7 @@
     "./playlists": "./src/playlists.ts",
     "./preferences": "./src/preferences.ts",
     "./quality-preferences": "./src/quality-preferences.ts",
+    "./outbound-proxy": "./src/outbound-proxy.ts",
     "./transfer-test": "./src/transfer-test.ts",
     "./renditions": "./src/renditions.ts",
     "./schema-fields": "./src/schema-fields.tsx",

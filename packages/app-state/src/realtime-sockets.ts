@@ -9,6 +9,15 @@ export type LibraryRealtimeNotice =
 
 type DeviceListener = (slotId: string, message: unknown) => void;
 
+export type RealtimeSocket = Pick<WebSocket, 'readyState' | 'send' | 'close' | 'addEventListener'>;
+type SocketFactory = (url: string) => RealtimeSocket;
+let nativeSocket: SocketFactory | undefined;
+
+/** Installed by the native host before opening its first shared library. */
+export function setRealtimeSocketFactory(factory?: SocketFactory) {
+  nativeSocket = factory;
+}
+
 type Feed = NonNullable<RealtimeSlot['adminFeeds']>[string];
 
 // Combine page interests across owners of the same authenticated socket.
@@ -52,12 +61,12 @@ function subscriptionFrames(topics: ReadonlyMap<string, Feed>) {
   return frames;
 }
 
-function openSocket(current: () => RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
+function openSocket(connect: SocketFactory, current: () => RealtimeSlot, signal: AbortSignal, notify: (notice: LibraryRealtimeNotice) => void,
   onChange: (sync?: () => void) => void, receive?: DeviceListener): Promise<number> {
   return new Promise(resolve => {
     const slot = current();
-    let socket: WebSocket;
-    try { socket = new WebSocket(slot.url); } catch { resolve(0); return; }
+    let socket: RealtimeSocket;
+    try { socket = connect(slot.url); } catch { resolve(0); return; }
     let openedAt: number | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const stop = () => socket.close();
@@ -155,7 +164,8 @@ interface SocketLocks {
   request(name: string, options: { signal: AbortSignal }, run: () => Promise<void>): Promise<unknown>;
 }
 
-export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks, receive?: DeviceListener) {
+export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) => void, locks?: SocketLocks,
+  receive?: DeviceListener, connect: SocketFactory = nativeSocket ?? (url => new WebSocket(url))) {
   const connected = new Set<string>();
   const active = new Map<string, { slot: RealtimeSlot; abort: AbortController; stopped: Promise<void>;
     sync?: () => void; scheduleReview?: () => void }>();
@@ -193,7 +203,7 @@ export function createRealtimeSockets(notify: (notice: LibraryRealtimeNotice) =>
       const run = async () => {
         let failures = 0;
         while (!signal.aborted) {
-          const uptime = await openSocket(() => active.get(slot.slotId)?.slot ?? slot, signal, notice => {
+          const uptime = await openSocket(connect, () => active.get(slot.slotId)?.slot ?? slot, signal, notice => {
             if (notice.type === 'connected') connected.add(slot.slotId);
             if (notice.type === 'disconnected') connected.delete(slot.slotId);
             notify(notice);
