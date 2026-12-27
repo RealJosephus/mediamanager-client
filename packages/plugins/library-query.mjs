@@ -138,7 +138,10 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
   if (!group && (spokenTitles || types.includes('AudioBook') || tab === 'folders' && (spoken || view.kind === 'books')))
     params.set('Fields', params.get('Fields') + ',Chapters');
   if (types) params.set('IncludeItemTypes', types);
-  if ((tab === 'series' || tab === 'movies') && tab === view.kind) videoLibraryQuery(params, tab, sort, !!descending, variant);
+  // Emby calls the main movie tab "videos". Its grid and its home shelf
+  // still need the same tie breaker and rating field on every page.
+  const mainTab = view.kind === 'movies' && tab === 'videos' ? 'movies' : tab;
+  if ((mainTab === 'series' || mainTab === 'movies') && mainTab === view.kind) videoLibraryQuery(params, mainTab, sort, !!descending, variant);
   else if (sort === 'release' && (tab === 'episodes' || types === 'Movie' && view.kind === 'movies')) {
     params.set('MaxPremiereDate', new Date().toISOString());
     params.set('IsMissing', 'false');

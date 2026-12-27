@@ -157,6 +157,15 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.equal(after.Name, edits.title);
   assert.equal(after.Overview.replaceAll('\r\n', '\n'), edits.overview);
   assert.equal(after.CommunityRating, edits.rating);
+  const movies = model.library.views.find(view => view.kind === 'movies' && view.name === 'Movies');
+  assert.ok(movies);
+  const ranked = await source.libraryPage(model.revision, {
+    viewId: movies.id, tab: movies.tabs.includes('movies') ? 'movies' : 'videos',
+    sort: 'rating', descending: true, offset: 0, limit: 48,
+  });
+  const edited = ranked.entries.find(row => row.id === id);
+  assert.equal(edited?.title, edits.title);
+  assert.equal(edited?.communityRating, edits.rating);
   assert.equal(after.CriticRating, edits.critics);
   assert.deepEqual(after.Taglines, [edits.tagline]);
   assert.equal(after.ForcedSortName, edits.sortTitle);

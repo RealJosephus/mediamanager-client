@@ -354,6 +354,39 @@ test('Emby jumps to the first card of a whole prefix group in either order witho
   }
 });
 
+test('movie grids keep their shelf sort, tie breaker and rating on subsequent pages', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const { session, calls } = await fixture(connect, {
+      views: [{ Id: a, Name: 'Films', CollectionType: 'movies', Subviews: ['movies'] }],
+      pager(path, query) {
+        assert.equal(path, 'Users/' + user + '/Items');
+        const rating = connect !== emby || query.get('Fields')?.split(',').includes('CommunityRating');
+        return Response.json({ Items: [{ Id: b, Type: 'Movie', Name: 'Upland', TopParentId: a,
+          ...(rating && { CommunityRating: 7.5 }) }], TotalRecordCount: 52 });
+      },
+    });
+    const model = await session.presentation!({ television: false });
+    const section = model.home.sections.find(row => row.releaseCategory === 'movies' && row.libraryId === a)!;
+    const tab = model.library.views[0]!.defaultLandingTab;
+    assert.equal(tab, connect === emby ? 'videos' : 'movies');
+    for (const [sort, descending, order] of [['rating', true, 'CommunityRating,SortName'],
+      ['release', false, 'PremiereDate,SortName'], ['date-added', true, 'DateCreated,SortName'], ['title', true, 'SortName']] as const) {
+      await session.fetchPage!(model.revision, section.id, 0, sort, descending);
+      const shelf = calls.at(-1)!.query;
+      const page = await session.libraryPage!(model.revision, { viewId: a, tab, sort, descending, offset: 48, limit: 4 });
+      const grid = calls.at(-1)!.query;
+      assert.equal(grid.get('StartIndex'), '48');
+      assert.equal(grid.get('Limit'), '4');
+      assert.equal(grid.get('SortBy'), order);
+      for (const field of ['IncludeItemTypes', 'ParentId', 'SortBy', 'SortOrder', 'IsMissing']) {
+        assert.equal(grid.get(field), shelf.get(field), field);
+      }
+      assert.equal(grid.get('Fields')?.split(',').includes('CommunityRating'), connect === emby && sort === 'rating');
+      if (sort === 'rating') assert.equal(page.entries[0]!.communityRating, 7.5);
+    }
+  }
+});
+
 test('a series shelf queries whole shows and shares each library ordering with the grid', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, {
