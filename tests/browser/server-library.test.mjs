@@ -720,7 +720,7 @@ test('a restored viewer changes their own password and clears track choices with
     if (path === '/System/Info/Public') return json(200, { ProductName: 'MediaManager', Id: id, ServerName: 'Personal' });
     if (path === '/Users/AuthenticateByName') return json(200, { User: owner, AccessToken: token, ServerId: id });
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
-    if (path === '/Users/' + user && req.method === 'GET') {
+    if ((path === '/Users/Me' || path === '/Users/' + user) && req.method === 'GET') {
       res.setHeader('ETag', '"profile"');
       return json(200, owner);
     }
@@ -6908,7 +6908,9 @@ test('a merged music card opens the selected release and rebinds its tracks when
     const owner = accounts.find(row => req.headers.authorization?.includes('Token="' + row.user + '"'));
     if (!owner) return res.writeHead(401).end();
     const { name, user, album, track } = owner;
-    if (pathname === '/Users/' + user) return json({ Id: user, Configuration: {}, Policy: { IsAdministrator: !!owner.administrator } });
+    if (pathname === '/Users/Me' || pathname === '/Users/' + user) return json({
+      Id: user, ServerId: 'record-store', Name: name, Configuration: {}, Policy: { IsAdministrator: !!owner.administrator },
+    });
     if (owner.administrator && pathname === '/Items/' + track + '/MetadataEditor') {
       res.setHeader('ETag', '"song-' + uploads.length + '"');
       return json({ ExternalIdInfos: [], Countries: [], Cultures: [], ParentalRatingOptions: [] });
@@ -7332,7 +7334,9 @@ test('restores a filtered home, browses the selected library and renews an expir
     if (offline) return json(503, {});
     if (expired || !req.headers.authorization?.includes('Token="login-' + login + '"')) return json(401, {});
     reads.push(url);
-    if (path === '/Users/' + user) return json(200, { Id: user, Policy: { IsAdministrator: true }, Configuration: { LatestItemsExcludes: [hidden] } });
+    if (path === '/Users/Me' || path === '/Users/' + user) return json(200, {
+      Id: user, ServerId: 'film-server', Name: 'Ava', Policy: { IsAdministrator: true }, Configuration: { LatestItemsExcludes: [hidden] },
+    });
     if (path === '/Items/' + library + '/MetadataEditor') {
       res.setHeader('ETag', '"home-folder"');
       return json(200, { Item: views[0] });

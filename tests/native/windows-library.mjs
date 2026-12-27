@@ -84,7 +84,10 @@ const api = createServer(async (req, res) => {
       return res.writeHead(206, { ...headers, 'Content-Length': movie.length - start,
         'Content-Range': `bytes ${start}-${movie.length - 1}/${movie.length}` }).end(movie.subarray(start));
     }
-    case 'Users/' + userId: return json(200, { Id: userId, Configuration: {}, Policy: { IsAdministrator: true } });
+    case 'Users/Me':
+    case 'Users/' + userId: return json(200, {
+      Id: userId, ServerId: 'native-fixture', Name: 'Native tester', Configuration: {}, Policy: { IsAdministrator: true },
+    });
     case 'UserViews': return json(200, { Items: [] });
     case 'DisplayPreferences/usersettings': return json(200, { CustomPrefs: Object.fromEntries(
       Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'resume'])) });
@@ -375,6 +378,7 @@ try {
     assert.deepEqual(await readFile(join(dataDirectory, 'offline-media', record.file)), movie);
   }
   finally { database.close(); }
+  const beforeReopen = requests.length;
   const reopened = await launch();
   await restoreNativeMusic(reopened, music);
   await reopened.locator('.card-link').filter({ hasText: title }).waitFor();
@@ -395,6 +399,7 @@ try {
   await reopened.getByRole('button', { name: 'Back', exact: true }).click();
   await librarySettings(reopened).click();
   await reopened.getByRole('button', { name: 'Manage server' }).click();
+  assert.ok(requests.slice(beforeReopen).some(row => row.path === 'Users/Me'));
   await reopened.getByRole('button', { name: 'Server plugins' }).click();
   await reopened.getByRole('button', { name: 'Native test plugin' }).click();
   await reopened.getByRole('button', { name: 'Native editor' }).click();
