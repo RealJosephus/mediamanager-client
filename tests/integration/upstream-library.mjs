@@ -259,6 +259,32 @@ test('upstream source plays real media and persists per-account sessions', { tim
     (await reader.browseMovies(name, 0)).entries.find(row => row.title === name)), root.origin);
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
     verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind, musicResponses }));
+  if (kind === 'emby') await t.test('index the visible media, artists, users and guide tags for the Web alphabet picker', async child => {
+    const movies = { Recursive: 'true', IncludeItemTypes: 'Movie' };
+    const results = new Map();
+    for (const [label, resource, filters] of [
+      ['movies', 'Items', movies],
+      ['page', 'Items', { ...movies, StartIndex: '1', Limit: '1' }],
+      ['descending', 'Items', { ...movies, SortOrder: 'Descending' }],
+      ['single', 'Items', { ...movies, Ids: indexed.Id }],
+      ['unmatched', 'Items', { ...movies, SearchTerm: 'no-such-title-829315' }],
+      ['music', 'Items', { Recursive: 'true', IncludeItemTypes: 'Audio' }],
+      ['artists', 'Artists', { Recursive: 'true', ArtistType: 'Artist,AlbumArtist' }],
+      ['users', 'Users', {}],
+      ['channels', 'LiveTv/ChannelTags', {}],
+    ]) {
+      const options = new URLSearchParams({ UserId: login.User.Id, ...filters });
+      const list = await (await admin(resource + '/Prefixes?' + options)).json();
+      assert.ok(Array.isArray(list), label);
+      assert.ok(list.every(row => typeof row.Name === 'string'), label);
+      const names = list.map(row => row.Name);
+      assert.equal(new Set(names).size, names.length, label);
+      results.set(label, names);
+      child.diagnostic(JSON.stringify({ version, label, keys: Object.keys(list[0] ?? {}), names }));
+    }
+    assert.ok(results.get('movies').length);
+    assert.ok(results.get('users').length);
+  });
   if (songFile && kind === 'emby') await t.test('the Emby Web song queue and source plugin select the same tracks', async child => {
     const user = 'Users/' + login.User.Id + '/';
     const { Items: views } = await (await admin(user + 'Views')).json();
