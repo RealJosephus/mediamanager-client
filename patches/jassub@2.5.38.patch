@@ -38,6 +38,66 @@ diff --git a/dist/wasm/jassub-worker.js b/dist/wasm/jassub-worker.js
 -    var getHeapMax = () => 3758096384;
 +    var getHeapMax = () => maxMemoryPages * 65536;
      function _emscripten_get_heap_max() { return getHeapMax(); }
+diff --git a/dist/worker/worker.js b/dist/worker/worker.js
+--- a/dist/worker/worker.js
++++ b/dist/worker/worker.js
+@@ -297,13 +297,55 @@
+         this._availableFonts = {};
+     }
++    watchInk(value) { this._watchInk = value; }
++    _reportInk(images, time) {
++        const { width, height } = this._gpurender.canvas;
++        const heap = self.HEAPU8RAW;
++        // libass supplies coverage masks before GPU composition. Keep outline,
++        // shadow and fill together, discarding fully transparent mask pixels.
++        let runs = [];
++        let rows;
++        const insert = (left, y, right) => {
++            if (!rows && runs.length < 65536 * 4) {
++                runs.push(left, y, right, y + 1);
++                return;
++            }
++            if (!rows) {
++                rows = new Int32Array(height * 2);
++                for (let i = 0; i < runs.length; i += 4) insert(runs[i], runs[i + 1], runs[i + 2]);
++                runs.length = 0;
++            }
++            rows[2*y] = rows[2*y + 1] ? Math.min(left, rows[2*y]) : left;
++            rows[2*y + 1] = Math.max(right, rows[2*y + 1]);
++        };
++        for (const { w, h, dst_x, dst_y, bitmap, color, stride } of images) {
++            if ((color & 255) === 255) continue;
++            const right = Math.min(w, width - dst_x);
++            for (let y = Math.max(0, -dst_y); y < Math.min(h, height - dst_y); y++) {
++                const addr = bitmap + y * stride;
++                for (let x = Math.max(0, -dst_x); x < right;) {
++                    if (!heap[addr + x]) { x++; continue; }
++                    const left = x++;
++                    while (x < right && heap[addr + x]) x++;
++                    insert(dst_x + left, dst_y + y, dst_x + x);
++                }
++            }
++        }
++        if (rows) for (let y = 0; y < height; y++) {
++            if (rows[2*y + 1]) runs.push(rows[2*y], y, rows[2*y + 1], y + 1);
++        }
++        const rects = Int32Array.from(runs);
++        self.postMessage({ type: 'mm-subtitle-ink', time, width, height, rects }, [rects.buffer]);
++    }
+     _lastDrawTime;
+     _draw(time, repaint = false) {
+         this._lastDrawTime = time;
+         try {
+             const view = this._wasm.rawRender(time, Number(repaint));
+             if (!view)
+                 return;
+-            this._gpurender.render(readImages(view), self.HEAPU8RAW);
++            const images = readImages(view);
++            this._gpurender.render(images, self.HEAPU8RAW);
++            if (this._watchInk) this._reportInk(images, time);
+         }
+         catch (e) {
+             throw renderError(e);
 diff --git a/dist/wasm/jassub-worker-modern.js b/dist/wasm/jassub-worker-modern.js
 --- a/dist/wasm/jassub-worker-modern.js
 +++ b/dist/wasm/jassub-worker-modern.js

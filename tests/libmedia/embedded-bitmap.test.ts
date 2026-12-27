@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BitmapTimeline, pgsDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
+import { bitmapInk } from '../../packages/libmedia-custom/src/subtitle-ink.ts';
+import { BitmapTimeline, dvbDisplay, pgsDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
 import { matroskaElementHeader, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 
 const pgs: BitmapUpdate = { generation: 1, format: 'pgs', packets: [], ended: false, invalid: false };
@@ -58,4 +59,39 @@ test('a DVD packet is rewrapped as a single Matroska track with unmodified codec
     assert.ok(bytes.includes(Buffer.from(privateData)));
     assert.ok(bytes.includes(Buffer.from(data)));
   }
+});
+
+test('retains DVB composition and ancillary pages, timeouts, clear events and 90 kHz acquisition time', () => {
+  const update: BitmapUpdate = { ...pgs, format: 'dvb', header: Uint8Array.of(0, 3, 0, 7) };
+  const page = [15, 16, 0, 3, 0, 8, 2, 4, 1, 0, 0, 80, 0, 50];
+  const ancillary = [15, 18, 0, 7, 0, 2, 1, 0];
+  const end = [15, 128, 0, 3, 0, 0];
+  const first = Uint8Array.of(32, 0, 15, 16, 0, 8, 0, 2, 0, 0, ...page, ...ancillary, ...end, 255);
+  const clear = Uint8Array.of(15, 16, 0, 3, 0, 2, 0, 0, ...end);
+  for (let split = 3; split < first.length; split++) {
+    const track = new BitmapTimeline(update);
+    const starts = track.push({ ...update, ended: true, packets: [packet(5000, first.slice(0, split)),
+      packet(5000, first.slice(split)), packet(6100, clear)] }, 5000);
+    assert.deepEqual(starts, Float64Array.of(5000, 6100));
+    const display = track.displays[0]!;
+    assert.equal(display.epoch, true);
+    assert.equal(display.duration, 2000);
+    assert.equal(display.clear, false);
+    assert.deepEqual(display.data, Uint8Array.of(...page, ...ancillary, ...end));
+    assert.equal(track.displays[1]!.clear, true);
+    const framed = dvbDisplay(track.displays[1]!, display.time);
+    assert.deepEqual(framed.slice(0, 2), Uint8Array.of(68, 86));
+    assert.equal(new DataView(framed.buffer).getUint32(2), 99000);
+    assert.equal(new DataView(framed.buffer).getUint32(6), clear.length);
+  }
+});
+
+test('coverage preserves holes and translucent strokes and bounds excessive fragmentation', () => {
+  const pixels = Uint8ClampedArray.from([0, 1, 255, 0, 4, 0, 0, 0, 0, 1].flatMap(a => [220, 220, 220, a]));
+  assert.deepEqual(bitmapInk(pixels, 5, 2), Int32Array.of(1, 0, 3, 1, 4, 0, 5, 1, 4, 1, 5, 2));
+  const large = new Uint8ClampedArray(512 * 512 * 4);
+  for (let i = 3; i < large.length; i += 8) large[i] = 255;
+  const rects = bitmapInk(large, 512, 512);
+  assert.equal(rects.length, 512 * 4);
+  assert.deepEqual(rects.slice(-4), Int32Array.of(0, 511, 511, 512));
 });

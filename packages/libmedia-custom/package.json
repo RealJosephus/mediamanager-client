@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./ass-overlay": "./src/ass-overlay.ts",
+    "./subtitle-ink": "./src/subtitle-ink.ts",
     "./bitmap-overlay": "./src/bitmap-overlay.ts",
     "./chapters": "./src/chapters.ts",
     "./media-range": "./src/media-range.ts",

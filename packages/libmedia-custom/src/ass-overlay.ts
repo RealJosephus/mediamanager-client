@@ -1,3 +1,4 @@
+import type { PublishInk } from './subtitle-ink.ts';
 import { maxSubtitleFontBytes, readSubtitleFontFaces, webFontBudget } from './subtitle-fonts.ts';
 
 export interface AssDialogueUpdate {
@@ -14,10 +15,52 @@ export type AssOverlayOptions = ({
   surface: { container: HTMLElement; frame(): { time: number; width: number; height: number } };
 }) & {
   subtitles: string;
+  onInk?: PublishInk;
   readDialogues?: (generation: number, count: number) => AssDialogueUpdate | null;
   loadFontAttachments?: (signal: AbortSignal) => Promise<readonly Uint8Array[]>;
   signal?: AbortSignal;
 };
+
+// Track authored drawing groups, not glyphs. Recolouring karaoke glyphs or
+// updating a transform cannot create a new positioning decision every frame.
+function dialogueIndex() {
+  type Event = { start: number; end: number; pinned: boolean; id: number; max: number };
+  const events: Event[] = [];
+  let serial = 0;
+  const seconds = (value: string) => value.split(':').reduce((n, item) => n * 60 + Number(item), 0);
+  return {
+    add(source: string, reset = false) {
+      if (reset) events.length = 0;
+      const from = events.length;
+      for (const match of source.matchAll(/^Dialogue\s*:[^,\n]*,([^,\n]+),([^,\n]+),(.*)$/gmi)) {
+        const start = seconds(match[1]!), end = seconds(match[2]!);
+        if (!Number.isFinite(start) || !(end > start)) continue;
+        events.push({ start, end, id: ++serial, max: end,
+          pinned: /\\(?:pos|move|org|i?clip)\s*\(|\\(?:an[4-9]|p[1-9]|[kK][fo]?\d)/.test(match[3]!) });
+      }
+      if (events.length === from) return;
+      events.sort((a, b) => a.start - b.start);
+      let max = -Infinity;
+      for (const event of events) event.max = max = Math.max(max, event.end);
+    },
+    current(time: number) {
+      let lo = 0, hi = events.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (events[mid]!.start <= time) lo = mid + 1;
+        else hi = mid;
+      }
+      let cueId = 0, flags = 8;
+      for (let i = lo - 1; i >= 0 && events[i]!.max > time; i--) {
+        const event = events[i]!;
+        if (event.end <= time) continue;
+        cueId = event.id;
+        if (event.pinned) flags = 1;
+      }
+      return { cueId, flags };
+    },
+  };
+}
 
 /** Call only when an ASS or SSA track is selected. An aborted selection releases its fonts and worker. */
 export async function createAssOverlay(options: AssOverlayOptions) {
@@ -86,6 +129,14 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   let renderer: InstanceType<typeof JASSUB>;
   try { renderer = new JASSUB({ ...params, canvas }); }
   catch (error) { canvas.remove(); throw error; }
+  const index = options.onInk && dialogueIndex();
+  index?.add(options.subtitles);
+  const port = (renderer as unknown as { _worker: Worker })._worker;
+  function coverage({ data }: MessageEvent) {
+    if (closed || signal.aborted || data?.type !== 'mm-subtitle-ink' || !index) return;
+    const { width, height, rects, time } = data;
+    options.onInk?.(rects.length ? { element: canvas, width, height, rects, ...index.current(time) } : undefined);
+  }
   let animation = 0, lastTime = NaN, lastWidth = 0, lastHeight = 0;
   let generation = -1, count = 0, drawing = Promise.resolve();
   async function render(force = false) {
@@ -96,13 +147,15 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     if (update) {
       if (update.header !== undefined) await renderer.renderer.setTrack(update.header + '\n' + update.dialogues);
       else await renderer.renderer.processData(update.dialogues);
+      index?.add(update.dialogues, update.header !== undefined);
       generation = update.generation; count = update.count;
       force = true;
     }
     if (video && !force) return;
     if (signal.aborted || closed) return;
     if (surface) {
-      const scale = Math.min(surface.container.clientWidth / frame.width, surface.container.clientHeight / frame.height);
+      const extent = surface.container.clientHeight * (surface.container.hasAttribute('data-subtitle-band') ? 0.75 : 1);
+      const scale = Math.min(surface.container.clientWidth / frame.width, extent / frame.height);
       const width = Math.round(frame.width * scale), height = Math.round(frame.height * scale);
       if (width !== lastWidth || height !== lastHeight) {
         canvas.style.width = width + 'px'; canvas.style.height = height + 'px';
@@ -127,6 +180,10 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   let closed: Promise<void> | undefined;
   function destroy() {
     signal.removeEventListener('abort', onAbort);
+    if (index) {
+      port.removeEventListener('message', coverage);
+      options.onInk?.();
+    }
     cancelAnimationFrame(animation);
     for (const face of registered) registry.delete(face);
     // Let in-flight worker messages settle before JASSUB releases its port.
@@ -137,6 +194,10 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     for (const face of registered) registry.add(face);
     signal.addEventListener('abort', onAbort, { once: true });
     await renderer.ready;
+    if (index) {
+      port.addEventListener('message', coverage);
+      await (renderer.renderer as unknown as { watchInk(enabled: boolean): Promise<void> }).watchInk(true);
+    }
     signal.throwIfAborted();
     if (video) {
       // Only bind video callbacks after the worker has successfully initialized.

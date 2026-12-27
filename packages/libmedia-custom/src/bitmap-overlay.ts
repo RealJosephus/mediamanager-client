@@ -1,3 +1,4 @@
+import type { PublishInk, SubtitleInk } from './subtitle-ink.ts';
 import type { BitmapRemote, BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
 import type { ReadBitmaps } from './embedded-bitmap.ts';
 
@@ -11,6 +12,7 @@ type Options = ({ file: File; vobSubData?: File; remote?: never; read?: never }
   signal: AbortSignal;
   onError(message: string): void;
   onComplete?(file: File): void;
+  onInk?: PublishInk;
 };
 
 function cueAt(starts: Float64Array, milliseconds: number) {
@@ -24,7 +26,7 @@ function cueAt(starts: Float64Array, milliseconds: number) {
 }
 
 /** Own one parser worker for the selected file. Transfer cropped pixels only when the cue changes. */
-export async function createBitmapOverlay({ file, vobSubData, remote, read, container, video, frame, signal, onError, onComplete }: Options) {
+export async function createBitmapOverlay({ file, vobSubData, remote, read, container, video, frame, signal, onError, onComplete, onInk }: Options) {
   signal.throwIfAborted();
   const layer = container.ownerDocument.createElement('div'), canvas = container.ownerDocument.createElement('canvas');
   layer.className = 'bitmap-subtitles';
@@ -34,6 +36,10 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
   const context = canvas.getContext('2d');
   if (!context) throw Error('The bitmap subtitle canvas is unavailable.');
   const worker = new Worker(new URL('./bitmap-subtitle-worker.ts', import.meta.url), { type: 'module' });
+  let ink: SubtitleInk | undefined, sent: SubtitleInk | undefined;
+  function publish(value?: SubtitleInk) {
+    if (sent !== value) { sent = value; onInk?.(value); }
+  }
   let starts: Float64Array | undefined;
   let renderedIndex = -1, cueEnd = 0, hasPixels = false, inFlight = false, delayMs = 0;
   let pendingIndex: Float64Array | undefined;
@@ -49,7 +55,8 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
     if (!starts || closed) return;
     const picture = video ? { time: video.currentTime, width: video.videoWidth, height: video.videoHeight } : frame();
     const time = (presented ?? picture.time) * 1000 - delayMs, index = cueAt(starts, time);
-    const scale = picture.width && picture.height ? Math.min(boxWidth / picture.width, boxHeight / picture.height) : 0;
+    const extent = boxHeight * (container.hasAttribute('data-subtitle-band') ? 0.75 : 1);
+    const scale = picture.width && picture.height ? Math.min(boxWidth / picture.width, extent / picture.height) : 0;
     const width = picture.width * scale, height = picture.height * scale;
     if (width !== lastWidth || height !== lastHeight) {
       layer.style.width = width + 'px'; layer.style.height = height + 'px';
@@ -57,6 +64,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
     }
     const hidden = !hasPixels || !scale || video?.seeking === true || index !== renderedIndex || time >= cueEnd;
     if (canvas.hidden !== hidden) canvas.hidden = hidden;
+    publish(hidden ? undefined : ink);
     if (index >= 0 && index !== renderedIndex && !inFlight && !indexing) {
       inFlight = true;
       pendingIndex = starts;
@@ -64,6 +72,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
     }
   }
   const sync = () => update();
+  const band = new MutationObserver(sync);
   const events = ['loadeddata', 'seeked', 'seeking', 'pause', 'resize'];
   function tick() {
     if (closed) return;
@@ -79,6 +88,8 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
             renderedIndex = -1;
             hasPixels = false;
             canvas.hidden = true;
+            ink = undefined;
+            publish();
           }
           indexing = true;
           const position = (video?.currentTime ?? frame().time) * 1000 - delayMs;
@@ -101,7 +112,8 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
     for (const event of events) video?.removeEventListener(event, sync);
     if (videoCallback !== undefined) video?.cancelVideoFrameCallback(videoCallback);
     cancelAnimationFrame(animation);
-    resize.disconnect(); worker.terminate(); layer.remove();
+    publish();
+    band.disconnect(); resize.disconnect(); worker.terminate(); layer.remove();
   }
   signal.addEventListener('abort', destroy, { once: true });
   try {
@@ -149,6 +161,10 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
           canvas.width = image.width; canvas.height = image.height;
           context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
         } catch (error) { fail(error instanceof Error ? error.message : String(error)); return; }
+        const dialogue = image.height <= image.screenHeight / 3 && image.y + image.height / 2 >= image.screenHeight / 2;
+        ink = { element: canvas, width: image.width, height: image.height, rects: image.rects,
+          cueId: (starts?.[renderedIndex] ?? renderedIndex) + 1, flags: dialogue ? 8 : 1,
+          reserveHeight: dialogue ? image.reserveHeight : 0 };
         canvas.style.left = 100 * image.x / image.screenWidth + '%';
         canvas.style.top = 100 * image.y / image.screenHeight + '%';
         canvas.style.width = 100 * image.width / image.screenWidth + '%';
@@ -160,6 +176,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
     };
     container.append(layer);
     resize.observe(container);
+    band.observe(container, { attributes: true, attributeFilter: ['data-subtitle-band'] });
     for (const event of events) video?.addEventListener(event, sync);
     update(); tick();
     return { destroy, delay(milliseconds: number) { delayMs = milliseconds; update(); } };

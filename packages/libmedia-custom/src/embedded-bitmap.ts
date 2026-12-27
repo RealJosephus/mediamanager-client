@@ -8,7 +8,7 @@ export interface BitmapPacket {
 
 export interface BitmapUpdate {
   generation: number;
-  format: 'pgs' | 'vobsub';
+  format: 'pgs' | 'vobsub' | 'dvb';
   header?: Uint8Array<ArrayBuffer>;
   packets: BitmapPacket[];
   ended: boolean;
@@ -84,6 +84,20 @@ export function pgsDisplay(display: BitmapPacket, origin: number) {
   return join(parts);
 }
 
+/** libbitsub accepts one DVB PES data field per DV record. Rebase 90 kHz
+ * timestamps at acquisition points so late seeks cannot overflow the field. */
+export function dvbDisplay(display: BitmapPacket, origin: number) {
+  const ticks = Math.round((display.time - origin) * 90);
+  if (ticks < 0 || ticks > 0xffffffff) throw Error('Invalid DVB display time');
+  const bytes = new Uint8Array(10 + display.data.length);
+  bytes.set([0x44, 0x56]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(2, ticks);
+  view.setUint32(6, display.data.length);
+  bytes.set(display.data, 10);
+  return bytes;
+}
+
 /** Decode only the selected track. PGS segments may be delivered together
  * or as separate packets. A seek can also land mid-epoch, before a complete
  * presentation is available. */
@@ -106,10 +120,11 @@ export class BitmapTimeline {
       if (!Number.isSafeInteger(packet.time) || !Number.isSafeInteger(packet.duration) || packet.duration < 0 ||
         !packet.data.length || packet.data.length > 4 * 1024 * 1024) throw Error('Invalid bitmap packet');
       if (this.format === 'vobsub') this.add({ ...packet, epoch: true, clear: false });
+      else if (this.format === 'dvb') this.dvb(packet);
       else this.segments(packet);
     }
     if (update.ended) {
-      if (this.pending) throw Error('Incomplete PGS segment');
+      if (this.pending) throw Error('Incomplete bitmap segment');
       this.finish();
     }
     return Float64Array.from(this.displays, cue => cue.time);
@@ -135,10 +150,47 @@ export class BitmapTimeline {
     const current = this.current;
     if (!current) return;
     const { segments, ...display } = current;
-    if (segments.at(-1)?.[0] !== 0x80) segments.push(Uint8Array.of(0x80, 0, 0));
+    if (this.format === 'pgs' && segments.at(-1)?.[0] !== 0x80) segments.push(Uint8Array.of(0x80, 0, 0));
     this.add({ ...display, data: join(segments) });
     this.current = undefined;
     this.partialBytes = 0;
+  }
+  private dvb(packet: BitmapPacket) {
+    // DVBSub in Matroska has composition and ancillary page ids in CodecPrivate.
+    // In a TS they may be absent, in which case retain the whole selected PES.
+    const page = this.header.length >= 4 ? this.header[0]! * 256 + this.header[1]! : -1;
+    const ancillary = this.header.length >= 4 ? this.header[2]! * 256 + this.header[3]! : -1;
+    const partial = this.pending;
+    const data = partial ? join([partial.data, packet.data]) : packet.data;
+    this.pending = undefined;
+    for (let at = data[0] === 0x20 ? 2 : 0; at < data.length;) {
+      if (data[at] === 0xff) break;
+      if (data[at] !== 0x0f) throw Error('Invalid DVB sync byte');
+      const source = at === 0 && partial ? partial : packet;
+      const type = data[at + 1], id = data[at + 2]! * 256 + data[at + 3]!;
+      const size = data[at + 4]! * 256 + data[at + 5]!, end = at + 6 + size;
+      if (!Number.isInteger(end) || end > data.length) {
+        this.pending = { ...source, data: data.slice(at) };
+        break;
+      }
+      if (page < 0 || id === page || id === ancillary) {
+        if (this.current && this.current.time !== source.time) this.finish();
+        const display = this.current ??= { time: source.time, duration: source.duration, segments: [] as Uint8Array[],
+          epoch: false, clear: false };
+        if (type === 0x10 && (page < 0 || id === page)) {
+          if (size < 2 || (size - 2) % 6) throw Error('Invalid DVB page composition');
+          const timeout = data[at + 6]! * 1000, state = data[at + 7]! >> 2 & 3;
+          display.epoch = state === 1 || state === 2;
+          display.clear = size === 2;
+          if (timeout) display.duration = Math.min(display.duration || Infinity, timeout);
+        }
+        this.partialBytes += size + 6;
+        if (this.partialBytes > 16 * 1024 * 1024 || display.segments.length >= 8192) throw Error('DVB display too large');
+        display.segments.push(data.subarray(at, end));
+        if (type === 0x80 && (page < 0 || id === page)) this.finish();
+      }
+      at = end;
+    }
   }
   private segments(packet: BitmapPacket) {
     const partial = this.pending;

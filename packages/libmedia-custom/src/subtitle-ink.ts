@@ -1,0 +1,40 @@
+/** Half-open pixel runs in the unshifted source element's coordinate space. */
+export interface SubtitleInk {
+  element: HTMLElement;
+  width: number;
+  height: number;
+  rects: Int32Array;
+  cueId: number;
+  flags: number;
+  reserveHeight?: number;
+}
+export type PublishInk = (ink?: SubtitleInk) => void;
+
+/** Stay exact for ordinary subtitles. A pathological checkerboard has millions
+ * of runs. Coarsen only that case to per-row bounds without dropping pixels. */
+export function bitmapInk(rgba: Uint8ClampedArray, width: number, height: number) {
+  const runs: number[] = [];
+  let coarse = false;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width;) {
+      if (!rgba[4 * (row + x) + 3]) { x++; continue; }
+      const left = x++;
+      if (coarse) {
+        x = width;
+        while (!rgba[4 * (row + x - 1) + 3]) x--;
+      } else {
+        while (x < width && rgba[4 * (row + x) + 3]) x++;
+      }
+      runs.push(left, y, x, y + 1);
+      if (coarse) break;
+      if (runs.length >= 65536 * 4) {
+        runs.length = 0;
+        coarse = true;
+        y = -1;
+        break;
+      }
+    }
+  }
+  return Int32Array.from(runs);
+}

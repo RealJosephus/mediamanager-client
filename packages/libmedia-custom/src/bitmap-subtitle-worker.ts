@@ -1,5 +1,6 @@
-import { initWasm, PgsParser, VobSubParserLowLevel } from 'libbitsub';
-import { BitmapTimeline, pgsDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
+import { bitmapInk } from './subtitle-ink.ts';
+import { initWasm, DvbParser, PgsParser, VobSubParserLowLevel } from 'libbitsub';
+import { BitmapTimeline, dvbDisplay, pgsDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { readRemoteSubtitle } from './remote-subtitle.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 
@@ -10,6 +11,7 @@ export type BitmapReply =
   | { type: 'ready'; starts: Float64Array; file?: File }
   | { type: 'error'; message: string }
   | { type: 'frame'; index: number; end: number; image?: {
+    rects: Int32Array<ArrayBuffer>; reserveHeight: number;
     pixels: Uint8ClampedArray<ArrayBuffer>; width: number; height: number;
     x: number; y: number; screenWidth: number; screenHeight: number;
   } };
@@ -37,6 +39,20 @@ function embeddedFrame(track: BitmapTimeline, index: number) {
   // display sets only, never raw video or previously rendered RGBA frames.
   let first = index;
   while (first && !displays[first]!.epoch) first--;
+  if (track.format === 'dvb') {
+    const dvb = new DvbParser(), origin = displays[first]!.time;
+    try {
+      for (let i = first; i <= index; i++) dvb.feed(dvbDisplay(displays[i]!, origin));
+      dvb.finishFeed();
+      if (!dvb.count) return { frame: undefined, end: 0 };
+      const last = dvb.count - 1, metadata = dvb.getCueMetadata(last);
+      // A clear page need not produce a renderable object.
+      if (metadata && metadata.startTime + origin < cue.time - 1) return { frame: undefined, end: 0 };
+      const frame = dvb.renderFrameDataAtIndex(last, { crop: 'bounds' });
+      if (!frame && dvb.getLastRenderIssue() && displays[first]!.epoch) throw Error('Invalid DVB composition');
+      return { frame, end: metadata && metadata.endTime > metadata.startTime ? Math.min(end, origin + metadata.endTime) : end };
+    } finally { dvb.dispose(); }
+  }
   const pgs = new PgsParser();
   try {
     for (let i = first; i <= index; i++) pgs.feed(pgsDisplay(displays[i]!, displays[first]!.time));
@@ -54,6 +70,33 @@ function fileFrame(index: number) {
   const issue = !frame && parser instanceof VobSubParserLowLevel && parser.getLastRenderIssue();
   if (issue) throw Error(issue);
   return { frame, end };
+}
+
+// Preflight only adjacent display sets. Never advance the consumer or make
+// the current frame depend on the success of a speculative decode.
+function reserveHeight(index: number, height: number, screenHeight: number) {
+  const start = (i: number) => timeline ? timeline.displays[i]?.time : i < parser.count ? parser.getCueMetadata(i)?.startTime : undefined;
+  const time = start(index);
+  if (time === undefined) return height;
+  let previous = time;
+  for (let i = index + 1; i <= index + 4; i++) {
+    const next = start(i);
+    if (next === undefined || next - time > 3000) break;
+    if (timeline?.displays[i - 1]?.clear && next - previous > 350) break;
+    previous = next;
+    try {
+      if (!timeline) {
+        const nextCue = parser.getCueMetadata(i);
+        if (nextCue?.bounds && nextCue.screenHeight === screenHeight && nextCue.bounds.height < screenHeight / 3)
+          height = Math.max(height, nextCue.bounds.height);
+        continue;
+      }
+      const { frame } = embeddedFrame(timeline, i);
+      if (frame?.bounds && frame.screenHeight === screenHeight && frame.imageData.height < screenHeight / 3)
+        height = Math.max(height, frame.imageData.height);
+    } catch { break; }
+  }
+  return height;
 }
 
 async function load(file: File, vobSubData?: File) {
@@ -140,9 +183,12 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
     }
     const { index } = data;
     const { frame, end } = timeline ? embeddedFrame(timeline, index) : fileFrame(index);
-    const image = frame?.bounds ? { pixels: frame.imageData.data, width: frame.imageData.width, height: frame.imageData.height,
+    const image = frame?.bounds ? {
+      rects: bitmapInk(frame.imageData.data, frame.imageData.width, frame.imageData.height),
+      reserveHeight: reserveHeight(index, frame.imageData.height, frame.screenHeight),
+      pixels: frame.imageData.data, width: frame.imageData.width, height: frame.imageData.height,
       x: frame.offsetX, y: frame.offsetY, screenWidth: frame.screenWidth, screenHeight: frame.screenHeight } : undefined;
-    self.postMessage({ type: 'frame', index, end, image } satisfies BitmapReply, { transfer: image ? [image.pixels.buffer] : [] });
+    self.postMessage({ type: 'frame', index, end, image } satisfies BitmapReply, { transfer: image ? [image.pixels.buffer, image.rects.buffer] : [] });
   } catch (reason) {
     self.postMessage({ type: 'error', message: reason instanceof Error ? reason.message : String(reason) } satisfies BitmapReply);
   }
