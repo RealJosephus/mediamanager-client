@@ -36,7 +36,15 @@ struct mm_layout {
 // Reused scratch space. One per player, kept off decoder and renderer stacks.
 struct mm_scratch {
     int starts[MM_MAX_DIM], next[MM_MAX_RECTS * 2];
-    int64_t blocked[4 * MM_MAX_DIM + 2];
+    union {
+        // Keep the original scratch size and alignment. The union of blocked
+        // displacements only needs a farthest endpoint at each start.
+        int64_t blocked[4 * MM_MAX_DIM + 2];
+        struct {
+            int until[4 * MM_MAX_DIM + 2];
+            int edges[2][MM_MAX_DIM + 1], runs[2][MM_MAX_DIM];
+        } columns;
+    };
 };
 
 // A zero-initialized layout starts a new timeline. The caller must also reset

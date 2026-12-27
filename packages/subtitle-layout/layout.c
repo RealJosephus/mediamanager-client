@@ -50,25 +50,25 @@ static int overlaps(struct mm_rect a, struct mm_rect b, int d)
 
 // Mark the open forbidden interval for the secondary translation relative to
 // the primary. Adjacent edges with exactly the requested gap remain legal.
-static void exclude(struct mm_scratch *s, int length, struct mm_rect a,
-                    struct mm_rect b, int gap)
+struct interval { int first, end; };
+
+static struct interval forbidden(int length, struct mm_rect a, struct mm_rect b, int gap)
 {
     int origin = length * 2;
     int first = max_i(0, origin + a.y0 - gap - b.y1 + 1);
     int end = min_i(origin * 2 + 1, origin + a.y1 + gap - b.y0);
-    if (end > first) {
-        s->blocked[first]++;
-        s->blocked[end]--;
-    }
+    return (struct interval){first, end};
 }
 
-// Bucket by the leading edge and compare only against spans from the other
-// track which still share a column. A hole in a bitmap never blocks a move.
-static int sweep(struct mm_scratch *s, const struct mm_cue cues[2], struct axis axis,
-                 int gap, int d, const struct mm_position delta[2])
+static void exclude(struct mm_scratch *s, struct interval block)
 {
-    int active[2] = {-1, -1}, hit = 0;
-    int shift[2] = {axis.horizontal ? delta[0].y : 0, axis.horizontal ? delta[1].y : 0};
+    int *end = &s->columns.until[block.first];
+    *end = max_i(*end, block.end);
+}
+
+static void bucket(struct mm_scratch *s, const struct mm_cue cues[2],
+                   struct axis axis, const int shift[2])
+{
     for (int x = 0; x < axis.breadth; x++) s->starts[x] = -1;
     for (int k = 0; k < 2; k++) {
         for (int i = 0; i < cues[k].count; i++) {
@@ -79,6 +79,93 @@ static int sweep(struct mm_scratch *s, const struct mm_cue cues[2], struct axis 
             s->starts[r.x0] = n;
         }
     }
+}
+
+// Wide, overlapping layers can produce billions of rectangle pairs even on
+// a small display. At a crowded column, union each track's actual occupied
+// intervals before comparing them. Requeue a leading edge as its own trailing
+// edge, keeping memory bounded regardless of atlas size or duplicate layers.
+static int dense_sweep(struct mm_scratch *s, const struct mm_cue cues[2],
+                       struct axis axis, int gap, int d, const int shift[2],
+                       int min_d, int max_d)
+{
+    int low[2] = {axis.length, axis.length}, high[2] = {0}, hit = 0;
+    bucket(s, cues, axis, shift);
+    for (int k = 0; k < 2; k++)
+        for (int y = 0; y <= axis.length; y++) s->columns.edges[k][y] = 0;
+    for (int x = 0; x < axis.breadth; x++) {
+        int added = 0;
+        for (int n = s->starts[x]; n >= 0;) {
+            int k = n & 1, next = s->next[n];
+            struct mm_rect r = read_rect(&cues[k], n / 2, axis, shift[k]);
+            int delta = r.x0 == x ? 1 : -1;
+            s->columns.edges[k][r.y0] += delta;
+            s->columns.edges[k][r.y1] -= delta;
+            if (delta > 0) {
+                low[k] = min_i(low[k], r.y0);
+                high[k] = max_i(high[k], r.y1);
+                added = 1;
+                if (r.x1 < axis.breadth) {
+                    s->next[n] = s->starts[r.x1];
+                    s->starts[r.x1] = n;
+                }
+            }
+            n = next;
+        }
+        // Removing coverage alone cannot introduce a new forbidden shift.
+        if (!added) continue;
+        int count[2] = {0};
+        for (int k = 0; k < 2; k++) {
+            int depth = 0;
+            for (int y = low[k]; y <= high[k]; y++) {
+                int before = depth;
+                depth += s->columns.edges[k][y];
+                if ((before > 0) != (depth > 0))
+                    s->columns.runs[k][count[k]++] = y;
+            }
+        }
+        int *a = s->columns.runs[0], *b = s->columns.runs[1];
+        if (!count[0] || !count[1]) continue;
+        // Check the requested position without any padding. A single
+        // transparent pixel can make an authored composition valid.
+        for (int i = 0, j = 0; !hit && i < count[0] && j < count[1];) {
+            if (a[i + 1] <= b[j] + d) i += 2;
+            else if (b[j + 1] + d <= a[i]) j += 2;
+            else hit = 1;
+        }
+        // A hole at most twice the padding cannot admit even one covered
+        // pixel. Merge it only for the subsequent displacement search.
+        for (int k = 0; k < 2 && gap; k++) {
+            int *r = s->columns.runs[k], n = 2;
+            for (int i = 2; i < count[k]; i += 2) {
+                if (r[i] - r[n - 1] > 2 * gap) {
+                    r[n] = r[i];
+                    n += 2;
+                }
+                r[n - 1] = r[i + 1];
+            }
+            count[k] = n;
+        }
+        int first = 0;
+        for (int i = 0; i < count[0]; i += 2) {
+            while (first < count[1] && b[first + 1] + max_d + gap <= a[i]) first += 2;
+            for (int j = first; j < count[1] && b[j] + min_d < a[i + 1] + gap; j += 2) {
+                struct mm_rect u = {0, a[i], 1, a[i + 1]}, v = {0, b[j], 1, b[j + 1]};
+                exclude(s, forbidden(axis.length, u, v, gap));
+            }
+        }
+    }
+    return hit;
+}
+
+// Bucket by the leading edge and compare only against spans from the other
+// track which still share a column. A hole in a bitmap never blocks a move.
+static int sweep(struct mm_scratch *s, const struct mm_cue cues[2], struct axis axis,
+                 int gap, int d, const struct mm_position delta[2], const struct limits bounds[2])
+{
+    int active[2] = {-1, -1}, hit = 0, budget = max_i(65536, 128 * axis.length);
+    int shift[2] = {axis.horizontal ? delta[0].y : 0, axis.horizontal ? delta[1].y : 0};
+    bucket(s, cues, axis, shift);
     for (int x = 0; x < axis.breadth; x++) {
         for (int n = s->starts[x]; n >= 0;) {
             int k = n & 1, other = 1 - k;
@@ -93,7 +180,11 @@ static int sweep(struct mm_scratch *s, const struct mm_cue cues[2], struct axis 
                 }
                 struct mm_rect a = k ? q : r, b = k ? r : q;
                 hit |= overlaps(a, b, d);
-                exclude(s, axis.length, a, b, gap);
+                exclude(s, forbidden(axis.length, a, b, gap));
+                if (!--budget)
+                    return dense_sweep(s, cues, axis, gap, d, shift,
+                                       bounds[1].lo - bounds[0].hi,
+                                       bounds[1].hi - bounds[0].lo);
                 p = &s->next[i];
             }
             int next = s->next[n];
@@ -105,20 +196,30 @@ static int sweep(struct mm_scratch *s, const struct mm_cue cues[2], struct axis 
     return hit;
 }
 
+// Private state bits, never part of the track() input. A fading control can
+// change the safe area without changing the coordinate system of either cue.
+enum { SEEN = 1 << 8, RELEASE_ON_BREAK = 1 << 9 };
+
+static int continuing(const struct mm_layout *l, const struct mm_cue *c,
+                      int k, int64_t now)
+{
+    return l->valid && (l->flags[k] & SEEN) && c->count && c->id == l->cue[k] &&
+           !(c->flags & MM_HISTORY) && ((l->visible & (1 << k)) ||
+                                        now - l->last_shown[k] < MM_GAP_MS);
+}
+
 static int same_settings(const struct mm_layout *l, const struct mm_screen *v,
                          const struct mm_cue cues[2])
 {
     const struct mm_screen *p = &l->screen;
     if (!l->valid || p->width != v->width || p->height != v->height ||
-        p->left != v->left || p->top != v->top || p->right != v->right ||
-        p->bottom != v->bottom || p->mode != v->mode || p->gap != v->gap ||
+        p->mode != v->mode || p->gap != v->gap ||
         v->pts_ms < p->pts_ms) return 0;
     int survivor = 0;
     for (int k = 0; k < 2; k++) {
         if (cues[k].margin != l->margin[k] || ((cues[k].flags ^ l->flags[k]) & MM_LOCK))
             return 0;
-        if ((l->visible & (1 << k)) && cues[k].count && cues[k].id == l->cue[k] &&
-            !(cues[k].flags & MM_HISTORY)) survivor = 1;
+        if (continuing(l, &cues[k], k, v->pts_ms)) survivor = 1;
     }
     // A renderer may skip every overlay pass until the next cue boundary.
     // A long sentence is not a timeline discontinuity. Explicit seeks reset
@@ -144,12 +245,15 @@ static int target_for(const struct mm_screen *v, struct axis axis, int k, int fl
 // For a fixed relative displacement the feasible primary positions form a
 // single interval. The weighted L1 minimum is at a clamped preferred position.
 // Try both ends of a tie so an active cue or authored sign stays stationary.
-static int choose(const struct mm_scratch *s, int length, struct limits v[2], int out[2])
+static int choose(const struct mm_scratch *s, int length, struct limits v[2], int out[2],
+                  struct interval reserve)
 {
-    int64_t conflicts = 0, best = INT64_MAX;
+    int end = 0;
+    int64_t best = INT64_MAX;
     for (int d = -2 * length; d <= 2 * length; d++) {
-        conflicts += s->blocked[2 * length + d];
-        if (conflicts) continue;
+        int index = 2 * length + d;
+        end = max_i(end, s->columns.until[index]);
+        if (index < end || (index >= reserve.first && index < reserve.end)) continue;
         int lo = max_i(v[0].lo, v[1].lo - d), hi = min_i(v[0].hi, v[1].hi - d);
         if (lo > hi) continue;
         for (int k = 0; k < 2; k++) {
@@ -189,9 +293,11 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
                 (both & MM_DIALOGUE) && !(either & (MM_ANCHOR | MM_VERTICAL)) &&
                 cues[0].count > 0 && cues[1].count > 0;
     int horizontal = v->mode == MM_AUTO && (either & MM_VERTICAL);
+    int expanded = l->valid && (v->left < l->screen.left || v->top < l->screen.top ||
+                                v->right > l->screen.right || v->bottom > l->screen.bottom);
     for (int k = 0; k < 2; k++) {
-        if ((l->visible & (1 << k)) && cues[k].count && cues[k].id == l->cue[k] &&
-            l->delta[k].x && !(cues[k].flags & MM_HISTORY)) horizontal = 1;
+        if (continuing(l, &cues[k], k, v->pts_ms) && l->delta[k].x) horizontal = 1;
+        if (expanded) l->flags[k] |= RELEASE_ON_BREAK;
     }
     struct axis axis = horizontal ? (struct axis){v->width, v->height, v->left, v->right, 1}
                                   : (struct axis){v->height, v->width, v->top, v->bottom, 0};
@@ -206,9 +312,12 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
         visible |= 1 << k;
         int raw = -clip(c->margin, -90, 90) * v->height;
         int margin = (raw + (raw < 0 ? -50 : 50)) / 100;
-        int same = l->valid && c->id == l->cue[k] && (l->visible & (1 << k));
-        int carry = same || (l->valid && (l->flags[k] & c->flags & MM_DIALOGUE) &&
-                             v->pts_ms - l->last_shown[k] <= MM_AHEAD_MS);
+        int same = continuing(l, c, k, v->pts_ms);
+        int release = l->flags[k] & RELEASE_ON_BREAK;
+        int automatic = v->mode == MM_AUTO && !(c->flags & MM_LOCK);
+        int hold = same && (automatic || release);
+        int carry = !same && automatic && !release && (l->flags[k] & c->flags & MM_DIALOGUE) &&
+                    v->pts_ms - l->last_shown[k] <= MM_AHEAD_MS;
         int last = horizontal ? l->delta[k].x : l->delta[k].y;
         if (horizontal) {
             int top = v->top - b.x0, bottom = v->bottom - b.x1;
@@ -217,7 +326,7 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
                 bottom = v->height - b.x1;
                 collision = 1;
             }
-            l->delta[k].y = clip(margin, top, bottom);
+            l->delta[k].y = clip(hold ? l->delta[k].y : margin, top, bottom);
             b.x0 += l->delta[k].y;
             b.x1 += l->delta[k].y;
             margin = 0;
@@ -233,12 +342,15 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
             collision = 1;
         }
         int target = target_for(v, axis, k, c->flags, b, margin, gap);
-        if (carry && v->mode == MM_AUTO && !(c->flags & MM_LOCK)) target = last;
-        target = clip(target, lo, hi);
+        target = clip(hold ? last : target, lo, hi);
         if ((c->flags & MM_LOCK) || v->mode == MM_ORIGINAL) lo = hi = target;
         int penalty = c->flags & MM_ANCHOR ? 256 : same ? 64 : k ? 1 : 4;
-        p[k] = (struct limits){b, lo, hi, target, k ? 2 : 3, penalty * axis.length};
+        // A new sentence takes its own authored position if it actually fits.
+        // Reuse a previous lane only as a preference when resolving an overlap.
+        int preferred = carry ? clip(last, lo, hi) : target;
+        p[k] = (struct limits){b, lo, hi, preferred, k ? 2 : 3, penalty * axis.length};
         move[k] = target;
+        if (!same) l->flags[k] &= ~RELEASE_ON_BREAK;
         l->cue[k] = c->id;
         int height = max_i(b.y1 - b.y0, clip(c->reserve, 0, axis.length));
         if (height >= l->peak[k] || v->pts_ms - l->peak_pts[k] >= MM_AHEAD_MS) {
@@ -246,11 +358,19 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
             l->peak_pts[k] = v->pts_ms;
         }
     }
+    // Keep a connected lane through a brief gap in the opposite track. Never
+    // propagate the displacement between unrelated one-sided sentences.
+    for (int k = 0; k < 2; k++) {
+        int other = 1 - k;
+        if (visible == (1 << k) && ((l->visible & (1 << other)) ||
+            ((l->flags[other] & SEEN) && v->pts_ms - l->last_shown[other] < MM_GAP_MS)))
+            move[k] = p[k].target;
+    }
     if (visible == 3 && overlaps(p[0].bounds, p[1].bounds, move[1] - move[0])) {
         int d = move[1] - move[0], found = 0;
         for (int pass = 0; pass < 2 && !found; pass++) {
-            for (int i = 0; i < 4 * axis.length + 2; i++) s->blocked[i] = 0;
-            if (!sweep(s, cues, axis, pass ? 0 : gap, d, l->delta)) {
+            for (int i = 0; i < 4 * axis.length + 2; i++) s->columns.until[i] = 0;
+            if (!sweep(s, cues, axis, pass ? 0 : gap, d, l->delta, p)) {
                 found = 1;
                 break;
             }
@@ -261,16 +381,12 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
                 a.y0 = max_i(0, a.y1 - l->peak[0]);
                 b.y0 = max_i(0, b.y1 - l->peak[1]);
                 if (a.y0 < top || b.y0 < p[1].bounds.y0) {
-                    exclude(s, axis.length, a, b, gap);
-                    found = choose(s, axis.length, p, move);
+                    found = choose(s, axis.length, p, move, forbidden(axis.length, a, b, gap));
                     if (found) break;
-                    // If the entire lookahead cannot fit, keep the current
-                    // cue readable and solve again at the next boundary.
-                    for (int i = 0; i < 4 * axis.length + 2; i++) s->blocked[i] = 0;
-                    sweep(s, cues, axis, gap, d, l->delta);
+                    // Retry without the reservation, reusing the exact mask.
                 }
             }
-            found = choose(s, axis.length, p, move);
+            found = choose(s, axis.length, p, move, (struct interval){0});
         }
         if (!found) collision = 1;
     }
@@ -282,9 +398,13 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
         if (visible & (1 << k)) {
             if (horizontal) l->delta[k].x = move[k];
             else l->delta[k].y = move[k];
-            l->flags[k] = cues[k].flags & ~MM_HISTORY;
+            l->flags[k] = (cues[k].flags & (MM_ANCHOR | MM_LOCK | MM_VERTICAL | MM_DIALOGUE)) |
+                          SEEN | (l->flags[k] & RELEASE_ON_BREAK);
             l->last_shown[k] = v->pts_ms;
         } else {
+            // The interval ends on the first *absent* sample. There may have
+            // been no redraw at all since the preceding sentence started.
+            if (l->visible & (1 << k)) l->last_shown[k] = v->pts_ms;
             l->flags[k] = (l->flags[k] & ~MM_LOCK) | (cues[k].flags & MM_LOCK);
         }
         l->margin[k] = cues[k].margin;

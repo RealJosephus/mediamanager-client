@@ -96,6 +96,59 @@ frame('two half screens can share an exact edge', [cue([[0, 540, 1920, 1080]]), 
   [0, 0, 0, 0, -540]);
 frame('dimension change discards previous placement', [empty, row], still,
   { ...next(10), viewport: [1600, 1200, 0, 0, 1600, 1200] });
+
+const controls = [1920, 1080, 0, 0, 1920, 900];
+const raised = [0, 0, -110, 0, -176];
+const stacked = [0, 0, 0, 0, -66];
+frame('transport controls reserve the lower edge', [row, row], raised, { viewport: controls });
+frame('a fade cannot move active lines during pause', [row, row], raised,
+  { ...next(0), viewport: [1920, 1080, 0, 0, 1920, 990] });
+frame('fully retracted controls', [row, row], raised, next(0));
+frame('next paint still uses the protected positions', [row, row], raised, next(200));
+frame('only the new primary can use the released margin', [second, row], [0, 0, 0, 0, -176], next(800));
+frame('the next secondary uses the normal separation', [second, second], stacked, next(1200));
+frame('reappearing controls push both lines to safety', [second, second], raised,
+  { ...next(1300), viewport: controls });
+frame('controls dismiss when the primary clears', [empty, second], [0, 0, 0, 0, -176], next(1450));
+frame('new speech is not pinned to old controls', [empty, row], still, next(1950));
+
+frame('initial dialogue pair', [row, row], stacked);
+frame('connected change while the primary clears', [empty, second], stacked, next(2000));
+frame('later sentence with no opposite line', [empty, row], still, next(2400));
+frame('overlap before a speaker change', [row, row], stacked);
+const sides = cue([[0, 958, 100, 1010], [1800, 958, 1920, 1010]], dialogue, 4);
+frame('new sentence surrounds the survivor with an empty center', [row, sides], still, next(900));
+const signs = [cue(line, anchor), cue(line, anchor)];
+frame('two authored signs overlap', signs, stacked);
+frame('one sign becomes transparent', [signs[0], empty], still, next(500));
+frame('same sign fades back in after its peer ends', [empty, signs[1]], stacked, next(640));
+const label = cue([[180, 10, 200, 40]], vertical);
+const raisedColumns = [0, -30, 10, -53, 10];
+frame('controls on two sides of a vertical caption', [label, label], raisedColumns,
+  { viewport: [200, 300, 0, 20, 170, 290] });
+frame('vertical caption keeps both coordinates', [label, label], raisedColumns,
+  { ...next(230), viewport: portrait });
+
+// Duplicate layers retain the exact coverage of a small mask but force the
+// crowded-column algorithm. Include aliases at a shared half-open edge and
+// a one-pixel transparent hole, even though the configured gap is larger.
+const dense = (rectangles, flags = dialogue, reserve = 0) =>
+  cue(Array.from({ length: 640 }, (_, index) => rectangles[index % rectangles.length]), flags, 1, reserve);
+frame('many overlapping layers', [dense(line), dense(line)], stacked);
+frame('dense horizontal displacement', [dense(column[0], vertical), dense(column[0], vertical)],
+  [0, 0, 0, -23, 0], { viewport: portrait });
+frame('one pixel transparent slit', [
+  dense([[400, 950, 1520, 969], [400, 970, 1520, 985]]),
+  dense([[400, 969, 1520, 970]]),
+], still);
+frame('opposite runs exchange positions at the same x', [
+  dense([[400, 958, 940, 990], [940, 900, 1520, 910]]),
+  dense([[400, 900, 940, 910], [940, 958, 1520, 990]]),
+], still);
+const half = dense([[0, 540, 1920, 1080]]);
+frame('dense masks can still use exact contact', [half, half], [0, 0, 0, 0, -540]);
+const tall = dense([[400, 1028, 1520, 1080]], dialogue, 1080);
+frame('unplaceable lookahead retains current pixels', [tall, tall], stacked);
 const run = spawnSync(process.argv[2], [], { input: nativeInputs.join('\n') + '\n', encoding: 'utf8' });
 assert.equal(run.status, 0, run.stderr || run.error?.message);
 assert.deepEqual(run.stdout.trim().split('\n').map(line => line.split(' ').map(Number)), wasmResults);
