@@ -184,8 +184,13 @@ const [prelude, coda, spoken, receivedSong, priorSong, repeatedSong, receivedBoo
 assert.equal(prelude.at(-1).position, 30_000_000, 'The first track must reach its native end');
 assert.ok(requests.indexOf(prelude.at(-1)) < requests.indexOf(coda[0]), 'Close the completed track before starting the next one');
 assert.ok(coda.some(r => r.path === progress && r.paused && r.position > 0), 'Report the remote pause on the second track');
-assert.ok(coda.some(r => r.path === progress && r.paused && r.position === 250_000_000),
-  'Report the paused lyric seek at its exact timeline position');
+const lyric = coda.find(r => r.path === progress && r.paused && r.position === 250_000_000);
+assert.ok(lyric, 'Report the paused lyric seek at its exact timeline position');
+const reopenedMusic = audioReads.filter(r => requests.indexOf(r) > requests.indexOf(lyric)
+  && requests.indexOf(r) < requests.indexOf(coda.at(-1)));
+assert.ok(reopenedMusic.some(r => r.range === 'bytes=0-'), 'Reopen the audio decoder after returning from the TV launcher');
+assert.ok(reopenedMusic.every(r => r.item === 'Coda' && r.session === coda[0].session),
+  'Resume the current gapless occurrence without reopening its predecessor');
 assert.ok(!coda.some(r => r.paused && r.position === 300_000_000), 'A cancelled song preview does not move the playback clock');
 assert.equal(coda.at(-1).position, 250_000_000, 'Closing the library preserves the selected lyric');
 assert.equal(coda.at(-1).paused, true);

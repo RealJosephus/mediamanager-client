@@ -365,6 +365,24 @@ def open_saved_library():
     wait_focus("Network television")
 
 
+def cycle_foreground():
+    # Keep the process and JS queue alive, but let Android destroy the
+    # SurfaceView. A launcher window can appear before onStop completes.
+    pid = adb("shell", "pidof", "-s", package).strip()
+    remote("HOME")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        activity = adb("shell", "dumpsys", "activity", "-a", "-p", package, "activities")
+        if re.search(rb"\b(?:mState|state)=STOPPED\b", activity):
+            break
+        time.sleep(0.25)
+    else:
+        raise AssertionError("Android did not stop the playback activity")
+    launch = adb("shell", "am", "start", "-W", "--activity-reorder-to-front", "-n", package + "/.MainActivity")
+    assert b"Status: ok" in launch, launch
+    assert adb("shell", "pidof", "-s", package).strip() == pid, "The TV app restarted"
+
+
 def test_network_library():
     address = sys.argv[2]
     reopen_library()
@@ -770,6 +788,10 @@ def test_music():
     select_button(r"Queue \(2\)")
     wait_text("0:25 / 2:00")
     select_button("Play", activate=False)
+    cycle_foreground()
+    wait_text("0:25 / 2:00")
+    wait_button("Seek.*0:25.*")
+    wait_focus("Play")
     remote("DPAD_UP")
     wait_focus("Seek.*0:25.*")
     remote("DPAD_RIGHT")

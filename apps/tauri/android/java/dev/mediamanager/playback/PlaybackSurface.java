@@ -55,6 +55,18 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private long player;
     private AndroidAudioRoute audioRoute;
     private String source;
+    private static final class QueuedMusic {
+        final long from;
+        final String url, pluginId;
+
+        QueuedMusic(long from, String url, String pluginId) {
+            this.from = from;
+            this.url = url;
+            this.pluginId = pluginId;
+        }
+    }
+    private QueuedMusic queuedMusic;
+    private long resumedMusicFrom;
     private String certificateAuthorities;
     private Uri document;
     private ParcelFileDescriptor descriptor;
@@ -156,6 +168,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         requireOpen();
         setVisibility(VISIBLE);
         cancelOpening();
+        queuedMusic = null;
+        resumedMusicFrom = 0;
         if (descriptor != null || directVideo || colorCheck != null || audioTrack != -1 || subtitleTrack != -1) releasePlayer();
         audioTrack = audio;
         subtitleTrack = subtitle;
@@ -207,6 +221,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         setVisibility(VISIBLE);
         cancelOpening();
         releasePlayer();
+        resumedMusicFrom = 0;
         protectedSource = false;
         mediaReferrer = "";
         sourcePluginId = "";
@@ -306,6 +321,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void releaseDecoder() {
         main.removeCallbacks(sampleTvOutput);
+        queuedMusic = null;
         if (audioRoute != null) { audioRoute.close(); audioRoute = null; }
         // mpv borrows this fd. Join its demuxer before the OS can reuse the number.
         if (player != 0) { release(player); player = 0; }
@@ -506,6 +522,28 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             releasePlayer();
         }
     }
+    private void rememberPlayback(JSONObject state) throws JSONException {
+        long revision = state.optLong("trackRevision");
+        // Prefetch does not switch the current item. Only mpv's entry identity
+        // confirms a gapless handover, including two occurrences of one URL.
+        if (revision > 0 && queuedMusic != null && state.optLong("musicFrom") == queuedMusic.from) {
+            source = queuedMusic.url;
+            sourcePluginId = queuedMusic.pluginId;
+            resumedMusicFrom = queuedMusic.from;
+            queuedMusic = null;
+            mediaReferrer = localRecovery = "";
+            audioTrack = subtitleTrack = -1;
+            audioDelayMs = subtitleDelayMs = resumeTime = 0;
+        }
+        // A surface can disappear between the native transition and the
+        // first poll by the queue owner. Preserve the predecessor on reopen.
+        if (revision > 0 && resumedMusicFrom != 0 && state.isNull("musicFrom"))
+            state.put("musicFrom", resumedMusicFrom);
+        if (revision > 0 && !state.optBoolean("buffering") && !state.isNull("time"))
+            resumeTime = state.getDouble("time");
+        else state.put("time", resumeTime);
+    }
+
     public JSONObject status() throws JSONException {
         requireOpen();
         if (documentError != null) throw new IllegalStateException(documentError);
@@ -514,9 +552,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             try {
                 audioRoute.apply(player);
                 state = new JSONObject(snapshot(player));
-                if (state.optLong("trackRevision") > 0 && !state.optBoolean("buffering") && !state.isNull("time"))
-                    resumeTime = state.getDouble("time");
-                else state.put("time", resumeTime);
+                rememberPlayback(state);
             }
             catch (IllegalStateException error) {
                 // Changing the video surface cannot resolve a refused HTTP request.
@@ -621,6 +657,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         requireOpen();
         if (protectedSource) throw new IllegalStateException("Protected media");
         musicQueue(player, revision, url, gainDb, pluginId);
+        queuedMusic = url.isEmpty() ? null : new QueuedMusic(revision, url, pluginId);
     }
 
     private static native String libraryAudio(long player, long revision, String url);
@@ -668,7 +705,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         surfaceReady = false;
         if (tvOutput != null) tvOutput.interrupt();
         cancelOpening();
-        try { resumeTime = resumePosition(player, resumeTime); }
+        try {
+            if (player != 0 && queuedMusic != null) {
+                // Take the clock and the playlist identity from the same poll.
+                // A failed snapshot leaves the last confirmed pair intact.
+                try { rememberPlayback(new JSONObject(snapshot(player))); }
+                catch (JSONException | IllegalStateException unavailable) { }
+            } else resumeTime = resumePosition(player, resumeTime);
+        }
         finally { releasePlayer(); }
     }
 
@@ -681,6 +725,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         document = null;
         outputNotice = null;
         source = null;
+        resumedMusicFrom = 0;
         certificateAuthorities = null;
         directVideo = false;
         audioTrack = subtitleTrack = -1;

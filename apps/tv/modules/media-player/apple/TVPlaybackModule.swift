@@ -23,6 +23,8 @@ final class TVPlaybackView: ExpoView {
     private var mediaReferrer = ""
     private var sourcePluginId = ""
     private var localRecovery = ""
+    private var queuedMusic: (from: UInt64, url: String, pluginId: String)?
+    private var resumedMusicFrom: UInt64?
     private var attempted = false
     private var failure: String?
     private var backgrounded = false
@@ -66,6 +68,7 @@ final class TVPlaybackView: ExpoView {
 
     private func handleWillResignActive() {
         updateIdleTimer(playing: false)
+        resumePaused = true
         if let player {
             _ = mm_ios_player_set_paused(player, true)
         }
@@ -75,17 +78,12 @@ final class TVPlaybackView: ExpoView {
         backgrounded = true
         updateIdleTimer(playing: false)
         guard let current = player else { return }
-        if let state = try? snapshot(current, statistics: false) {
-            if let time = state["time"] as? Double, time.isFinite, time > 0 {
-                resumePosition = time
-            }
-            let paused = state["paused"] as? Bool ?? true
-            let ended = state["ended"] as? Bool ?? false
-            resumePaused = paused || ended
-        }
+        // The last snapshot may both report a gapless transition and advance
+        // the clock. A decoder error can also release the handle here.
+        _ = try? snapshot(current, statistics: false)
+        resumePaused = true
         // Destroy the Metal player while backgrounded so no GPU work is submitted from the background on tvOS.
-        mm_ios_player_destroy(current)
-        player = nil
+        destroyDecoder()
         attempted = false
     }
 
@@ -150,10 +148,17 @@ final class TVPlaybackView: ExpoView {
         if let failure { throw playbackError(failure) }
     }
 
+    private func destroyDecoder() {
+        queuedMusic = nil
+        guard let current = player else { return }
+        player = nil
+        mm_ios_player_destroy(current)
+    }
+
     private func releasePlayer() {
         updateIdleTimer(playing: false)
-        if let player { mm_ios_player_destroy(player) }
-        player = nil
+        destroyDecoder()
+        resumedMusicFrom = nil
         failure = nil
         attempted = false
     }
@@ -203,16 +208,32 @@ final class TVPlaybackView: ExpoView {
     private func snapshot(_ player: OpaquePointer, statistics: Bool) throws -> [String: Any] {
         guard let data = mm_ios_player_snapshot(player, statistics) else { throw playbackError("Cannot read playback state") }
         defer { mm_ios_player_free_string(data) }
-        guard let state = try JSONSerialization.jsonObject(with: Data(bytes: data, count: strlen(data))) as? [String: Any]
+        guard var state = try JSONSerialization.jsonObject(with: Data(bytes: data, count: strlen(data))) as? [String: Any]
             else { throw playbackError("Invalid playback state") }
         if let message = state["error"] as? String {
             failure = message
-            if let current = self.player {
-                mm_ios_player_destroy(current)
-                self.player = nil
-            }
+            destroyDecoder()
             updateIdleTimer(playing: false)
             throw playbackError(message)
+        }
+        if !statistics, let revision = state["trackRevision"] as? NSNumber, revision.uint64Value > 0 {
+            // Prefetch alone must never replace a source. mpv identifies the
+            // predecessor only after it has started the queued entry.
+            if let queued = queuedMusic, (state["musicFrom"] as? NSNumber)?.uint64Value == queued.from {
+                source = queued.url
+                sourcePluginId = queued.pluginId
+                mediaReferrer = ""
+                localRecovery = ""
+                resumePosition = 0
+                resumedMusicFrom = queued.from
+                queuedMusic = nil
+            }
+            // Keep the handover visible if the app went into the background
+            // before the queue owner could observe the new decoder.
+            if let resumedMusicFrom, !(state["musicFrom"] is NSNumber) { state["musicFrom"] = resumedMusicFrom }
+            if state["buffering"] as? Bool != true, let time = state["time"] as? Double, time.isFinite, time >= 0 {
+                resumePosition = time
+            }
         }
         return state
     }
@@ -257,6 +278,7 @@ final class TVPlaybackView: ExpoView {
     }
 
     func setPaused(_ value: Bool?) throws {
+        if value == true && backgrounded { resumePaused = true; return }
         if player == nil && failure != nil && source != nil {
             failure = nil
             attempted = false
@@ -336,6 +358,7 @@ final class TVPlaybackView: ExpoView {
     func queueMusic(revision: Int, url: String, gainDb: Double, sourcePluginId: String) throws {
         guard !protectedSource, let player, let revision = UInt64(exactly: revision),
               mm_ios_player_music_queue(player, revision, url, gainDb, sourcePluginId) else { throw playbackError("Music queue unavailable") }
+        queuedMusic = url.isEmpty ? nil : (revision, url, sourcePluginId)
     }
 
     func loadLibraryAudio(revision: Int, url: String) throws -> String {
