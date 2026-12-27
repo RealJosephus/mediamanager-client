@@ -704,7 +704,7 @@ for (const engine of [chromium, firefox, webkit]) {
     t => editAdminSchema(t, engine));
 }
 
-test('a restored viewer changes their own password and clears track choices without opening server administration', async t => {
+test('a restored viewer changes their own password and clears account history without opening server administration', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = '3'.repeat(32), id = '7'.repeat(32), token = 'viewer-session', writes = [];
   const owner = { Id: user, ServerId: id, Name: 'Alex', HasConfiguredPassword: true, HasPassword: true,
@@ -724,7 +724,8 @@ test('a restored viewer changes their own password and clears track choices with
       res.setHeader('ETag', '"profile"');
       return json(200, owner);
     }
-    if (req.method === 'POST' && path.startsWith('/Users/' + user + '/TrackSelections/')) {
+    if (req.method === 'POST' && (path.startsWith('/Users/' + user + '/TrackSelections/')
+      || path === '/Users/' + user + '/RecentlySearched/Delete')) {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       writes.push([path, req.headers['if-match'], Buffer.concat(chunks).length]);
@@ -780,10 +781,10 @@ test('a restored viewer changes their own password and clears track choices with
   assert.deepEqual(writes, [{ CurrentPw: 'login-password', NewPw: 'replacement-password' }]);
   assert.deepEqual(await passwords.evaluateAll(rows => rows.map(row => row.value)), ['', '', '']);
   await menu.getByRole('button', { name: 'Account history' }).click();
-  assert.equal(await fields.getByRole('button', { name: 'Clear recent searches' }).count(), 0);
-  for (const [label, type, message] of [
-    ['Clear audio track choices', 'audio', 'Saved audio choices cleared.'],
-    ['Clear subtitle choices', 'subtitles', 'Saved subtitle choices cleared.'],
+  for (const [label, path, message] of [
+    ['Clear recent searches', 'RecentlySearched', 'Recent searches cleared.'],
+    ['Clear audio track choices', 'TrackSelections/audio', 'Saved audio choices cleared.'],
+    ['Clear subtitle choices', 'TrackSelections/subtitles', 'Saved subtitle choices cleared.'],
   ]) {
     const before = writes.length;
     const clear = fields.getByRole('button', { name: label });
@@ -794,7 +795,7 @@ test('a restored viewer changes their own password and clears track choices with
     await clear.click();
     await dialog.getByRole('button', { name: label }).click();
     await page.getByText(message, { exact: true }).waitFor();
-    assert.deepEqual(writes.slice(before), [['/Users/' + user + '/TrackSelections/' + type + '/Delete', '"profile"', 0]]);
+    assert.deepEqual(writes.slice(before), [['/Users/' + user + '/' + path + '/Delete', '"profile"', 0]]);
   }
   await button('Back to library').click();
   await button('My account').waitFor();
