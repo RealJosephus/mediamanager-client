@@ -326,7 +326,8 @@ bool osd_subtitle_collision(struct osd_state *osd)
 {
     if (!osd) return false;
     mp_mutex_lock(&osd->lock);
-    bool status = osd->subtitle_layout && osd->subtitle_layout->collision;
+    bool status = osd->subtitle_layout && osd->subtitle_layout->collision &&
+                  mm_layout_pair_locked(osd);
     mp_mutex_unlock(&osd->lock);
     return status;
 }
@@ -444,6 +445,11 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
         if (!capture) {
             stats_time_end(osd->stats, "layout-placement");
             stats_event(osd->stats, "layout-solves");
+            MP_DBG(osd, "Subtitle layout at %.6f: %dx%d mode=%d masks=%d/%d "
+                   "visible=%d offsets=%d,%d/%d,%d collision=%d\n",
+                   pts, width, height, view.mode, cues[0].count, cues[1].count,
+                   layout->visible, layout->delta[0].x, layout->delta[0].y,
+                   layout->delta[1].x, layout->delta[1].y, state->collision);
         }
     } else {
         layout->screen.pts_ms = time;

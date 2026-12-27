@@ -46,10 +46,15 @@ static void waitFor(const char *action, bool (^done)(void))
             }
         }
         if (layer.sampleBufferRenderer.error || CACurrentMediaTime() > until) {
-            NSLog(@"%s failed. vo=%@ decoder=%@ time=%@ clock=%.3f rate=%.3f error=%@", action,
+            NSLog(@"%s %s failed. vo=%@ decoder=%@ time=%@ clock=%.3f rate=%.3f error=%@", profile, action,
                   property("current-vo"), property("hwdec-current"), property("time-pos"),
                   CMTimeGetSeconds(CMTimebaseGetTime(clockBase)), CMTimebaseGetRate(clockBase),
                   layer.sampleBufferRenderer.error);
+            NSLog(@"Primary %@ (%@, %@ to %@), secondary %@ (%@, %@ to %@), layout %@ rows %@ collision %@",
+                  property("sid"), property("sub-visibility"), property("sub-start"), property("sub-end"),
+                  property("secondary-sid"), property("secondary-sub-visibility"),
+                  property("secondary-sub-start"), property("secondary-sub-end"),
+                  property("sub-layout"), property("sub-layout-rows"), property("sub-layout-collision"));
             exit(1);
         }
         if (done()) return;
@@ -235,7 +240,7 @@ int main(int argc, char **argv)
         for (size_t i = 0; i < sizeof(options) / sizeof(*options); i++)
             mpvOK(mpv_set_option_string(player, options[i][0], options[i][1]), options[i][0]);
         mpvOK(mpv_initialize(player), "initialize");
-        mpvOK(mpv_request_log_messages(player, "info"), "logging");
+        mpvOK(mpv_request_log_messages(player, "debug"), "logging");
         if (![property("avsamplebuffer-input") isEqualToString:@"no"]) return 1;
         mpvOK(mpv_command(player, (const char *[]){ "loadfile", argv[1], NULL }), "loadfile");
         waitFor("initial output", ^bool {
@@ -279,6 +284,25 @@ int main(int argc, char **argv)
         mpvOK(mpv_command(player, (const char *[]){ "seek", "0.125", "absolute+exact", NULL }), "seek PGS pair");
         waitFor("author overlap", ^bool { return [property("sub-layout-collision") isEqualToString:@"yes"]; });
         expectFrame("pgs-overlap", 0.125, OverlappingGraphics);
+        // A single visible rectangle is not proof that the two independent
+        // streams survived the seek. Inspect each decoder on the paused frame.
+        const char *visibility[] = {"sub-visibility", "secondary-sub-visibility"};
+        for (int i = 0; i < 2; i++) {
+            set(visibility[0], "no");
+            set(visibility[1], "no");
+            expectFrame(i ? "pgs-clear-secondary" : "pgs-clear-primary", 0.125, ClearFrame);
+            set(visibility[i], "yes");
+            expectFrame(i ? "pgs-secondary" : "pgs-primary", 0.125, OverlappingGraphics);
+            waitFor("isolated PGS", ^bool {
+                return [property("sub-layout-collision") isEqualToString:@"no"] &&
+                    [property("sub-layout-rows") isEqualToString:@"0"];
+            });
+            set(visibility[1 - i], "yes");
+            waitFor("restored PGS overlap", ^bool {
+                return [property("sub-layout-collision") isEqualToString:@"yes"] &&
+                    property("sub-layout-rows").intValue != 0;
+            });
+        }
         set("sub-layout", "auto");
         expectFrame("pgs-auto", 0.125, StackedGraphics);
         if (![property("sub-layout-collision") isEqualToString:@"no"]) return 1;
