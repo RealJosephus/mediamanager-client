@@ -97,6 +97,7 @@ export function subtitleDelivery(streams, resolve, video) {
   let output = !original && supplied ? suppliedSubtitle(supplied, selected, streams) : undefined;
   if (output?.method === 'Embed' && decoder) indices.add(output.index);
   const candidates = new Set();
+  const negotiable = new Set();
   const urls = new Set();
   /** @type {ExternalSubtitle[]} */
   const externalSubtitles = [];
@@ -104,6 +105,11 @@ export function subtitleDelivery(streams, resolve, video) {
     const index = stream.Index;
     if (stream.Type !== 'Subtitle' || typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) continue;
     candidates.add(index);
+    // Some original-file responses enumerate an external placeholder with
+    // just an index. Removing Embed from the device profile cannot convert
+    // that placeholder into a second stream. A real URL can still qualify it.
+    if (!original || !stream.IsExternal || label(stream.Codec) ||
+        stream.DeliveryMethod === 'Embed' || stream.DeliveryMethod === 'Encode') negotiable.add(index);
     if (indices.has(index) || (stream.DeliveryMethod !== 'External' && (stream.DeliveryMethod || !stream.IsExternal))) continue;
     const target = label(stream.DeliveryUrl);
     if (!target) continue;
@@ -116,6 +122,7 @@ export function subtitleDelivery(streams, resolve, video) {
     if (!format) continue;
     urls.add(url.href);
     indices.add(index);
+    negotiable.add(index);
     externalSubtitles.push({ index, url: url.href, format, title: label(stream.Title) ?? label(stream.DisplayTitle),
       language: label(stream.Language), isDefault: stream.IsDefault === true, isForced: stream.IsForced === true });
   }
@@ -134,7 +141,7 @@ export function subtitleDelivery(streams, resolve, video) {
   const subtitlePairLimit = burned !== undefined ? 'burned' :
     candidates.size > 1 && indices.size < 2 ? 'delivery' : undefined;
   // A burnt subtitle cannot be turned off, moved or paired by the client.
-  return { output, burned, available: candidates.size, subtitlePairLimit,
+  return { output, burned, available: candidates.size, negotiable: negotiable.size, subtitlePairLimit,
     subtitleIndices: burned === undefined ? [...indices].sort((a, b) => a - b) : [],
     externalSubtitles: burned === undefined ? externalSubtitles.sort((a, b) => a.index - b.index) : [] };
 }
@@ -162,10 +169,11 @@ export async function negotiateSubtitles(edition, requested, prefer, offer) {
     if (key(next.source.Id) !== key(edition) || !hasPair(next.subtitles.subtitleIndices, requested)) throw reason;
     return { ...next, primary: requested };
   }
-  const { subtitleIndices, burned, available } = first.subtitles;
+  const { subtitleIndices, burned, available, negotiable } = first.subtitles;
   const primary = requested ?? first.subtitles.output?.index ?? first.source.DefaultSubtitleStreamIndex ?? undefined;
   const missing = primary !== undefined && primary >= 0 && !subtitleIndices.includes(primary);
-  if (first.source.Id && (available > 1 || prefer) && (burned !== undefined || missing || subtitleIndices.length < 2 ||
+  if (first.source.Id && (negotiable > 1 || prefer || missing && available > 1) &&
+      (burned !== undefined || missing || subtitleIndices.length < 2 ||
       prefer && subtitleIndices.length < available)) {
     try {
       const next = await offer(first.source.Id, true);

@@ -61,6 +61,29 @@ test('Jellyfin reuses original streams and sends no local subtitle preferences o
   assert.doesNotMatch(JSON.stringify(calls[0]?.body), /secondary|preferSeparate/i);
 });
 
+test('an untyped sidecar index alone never replaces direct playback or its account-selected audio', async () => {
+  const placeholder = { Type: 'Subtitle', IsExternal: true, Index: 12 };
+  const first = { ...file, Id: edition, DefaultAudioStreamIndex: 2, MediaStreams: [...file.MediaStreams,
+    { Type: 'Audio', Index: 2, Codec: 'aac' }, dialogue, placeholder] };
+  const alternate = { PlaySessionId: 'e'.repeat(32), MediaSources: [{ ...first,
+    MediaStreams: [...first.MediaStreams.slice(0, -1), { ...tracks[1], IsExternal: true }] }] };
+  const { client, calls } = await fixture([first], [], alternate);
+  const stream = await client.prepare(movie, 20, [], true);
+  assert.equal(stream.id, session);
+  assert.equal(stream.audioIndex, 2);
+  assert.equal(stream.subtitlePairLimit, 'delivery');
+  assert.deepEqual(stream.subtitleIndices, [5]);
+  assert.equal(calls.length, 1);
+  for (const options of [{ preferSeparateSubtitles: true }, { subtitleStreamIndex: 12 }]) {
+    const restored = await fixture([first], [], alternate);
+    const paired = await restored.client.prepare(movie, 20, [], true, options);
+    assert.deepEqual(paired.subtitleIndices, [5, 12]);
+    assert.equal(paired.id, alternate.PlaySessionId);
+    assert.equal(restored.calls.length, 2);
+    assert.equal(restored.calls[1]?.body.MediaSourceId, edition);
+  }
+});
+
 test('Jellyfin only exposes the selected Embed in a remux, and never burns a separately loaded track', async () => {
   const source = { ...remux, Id: edition, DefaultSubtitleStreamIndex: 12, MediaStreams: [
     ...file.MediaStreams, { ...dialogue, DeliveryMethod: 'Embed' }, { ...signs, DeliveryMethod: 'Embed' },

@@ -809,13 +809,13 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             ? { files: [], tracks: [] } : libraryAudio(source.Path, streams);
           const localSidecars = useDecoder && options.supportsExternalAudio === true && source.Protocol === 'File'
             && source.IsRemote === false && associated.length > 0;
-          const selectedSidecar = localSidecars && audio?.IsExternal && associatedTracks.some(track => track.index === audio.Index);
+          const selectedSidecar = localSidecars && audio?.IsExternal === true && associatedTracks.some(track => track.index === audio.Index);
           // MediaManager reports video eligibility separately. Only accept the file-backed, audio-only
           // incompatibility of an authorized plan. Remote policy, bitrate and video failures keep their negotiated path.
           const reasonsForSelection = source.TranscodingUrl && source.SupportsTranscoding === true
             ? resolveServerUrl(source.TranscodingUrl, root).searchParams.get('TranscodeReasons') : undefined;
           const separateVideo = selectedSidecar && video?.SupportsDirectPlay === true && source.Protocol === 'File'
-            && source.IsRemote === false && reasonsForSelection?.split(',').includes('AudioIsExternal')
+            && source.IsRemote === false && reasonsForSelection?.split(',').includes('AudioIsExternal') === true
             && reasonsForSelection.split(',').every(reason => reason === 'AudioIsExternal' || reason === 'AudioCodecNotSupported');
           const format = needsAvcDecoder || audio?.IsExternal ? undefined : formats.find(entry => entry.codec === videoCodec &&
             entry.container.split(',').some(name => containers.includes(name)) &&
