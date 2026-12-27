@@ -684,7 +684,7 @@ export function createLibraryHub(
   function checkSelection(runtime: SlotRuntime, domain: VideoSelection['domain'], id: string, selection?: VideoSelection) {
     if (selection && (selection.domain !== domain || selection.itemId !== id || selection.slotId !== runtime.slot.slotId
       || selection.pluginId !== runtime.slot.pluginId
-      || selection.catalogScope !== undefined && selection.catalogScope !== runtime.session.catalogScope))
+      || selection.catalogScope !== runtime.session.catalogScope))
       throw new Error('configuration-changed');
   }
 
@@ -1749,6 +1749,8 @@ export function createLibraryHub(
     const candidates: CatalogCandidate[] = [seed];
     const settled = await Promise.allSettled(playableRuntimes.map(async rt => {
       const present = known.filter(source => source.slotId === rt.slot.slotId);
+      if (present.some(source => source.pluginId !== rt.slot.pluginId || source.catalogScope !== rt.session.catalogScope
+        || !source.playable || source.restricted)) throw new Error('configuration-changed');
       if (present.length) return present.map((source): CatalogCandidate => ({
         slotId: source.slotId, itemId: source.itemId, title: source.title ?? entry.title,
         domain: entry.domain, playable: true, providerIds: ids, episodeOrder: source.episodeOrder,
@@ -1884,7 +1886,7 @@ export function createLibraryHub(
         // The persisted layout is geometry only. Names, titles, images and playback URLs require live authorization.
         const views = model.home.sections.map(section => section.viewType);
         void storage.set(key, JSON.stringify({ account, views })).catch(() => {});
-        return { ...model, libraryOrders: orders };
+        return { ...model, libraryOrders: orders, catalogScope: session.catalogScope };
       });
     },
     async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean) {

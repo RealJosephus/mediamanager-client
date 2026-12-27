@@ -2,7 +2,7 @@ import type { SourceLibrarySort, SourcePresentation } from '@mediamanager/plugin
 
 export type LibraryOrder = { sort: SourceLibrarySort; descending: boolean };
 export type LibraryOrders = Record<string, LibraryOrder>;
-export type OrderedPresentation = SourcePresentation & { libraryOrders?: LibraryOrders };
+export type OrderedPresentation = SourcePresentation & { libraryOrders?: LibraryOrders; catalogScope?: string };
 
 // Each storage scope already belongs to one server account. A combined category
 // has its own choice and never overwrites the order of its member libraries.

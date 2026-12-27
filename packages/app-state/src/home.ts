@@ -62,6 +62,8 @@ export interface CardSource {
   card: SourceMediaCard;
 }
 export interface CatalogCard extends CardSource {
+  /** Opaque visibility of the account when its presentation was loaded. */
+  catalogScope?: string;
   /** Originating library for navigation within a merged category. */
   viewId?: string;
   merged?: MergedCatalogEntry;
@@ -127,7 +129,7 @@ export function musicSource(entry: CatalogCard, slotId: string): CatalogCard | u
 }
 
 function sectionKey({ slot, model }: AccountHome, section: SourceHomeSection) {
-  return JSON.stringify([slot.slotId, slot.userId, model.revision, section.id]);
+  return JSON.stringify([slot.slotId, slot.userId, model.revision, section.id, model.catalogScope]);
 }
 
 function blocks(account: AccountHome) {
@@ -227,7 +229,7 @@ export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string
       else if (page.failed) failed.push(source);
       else if (page.next !== null) more.push(source);
       for (const card of page?.entries ?? []) {
-        const entry = { slot: source.slot, card }, key = cardKey(entry);
+        const entry = { slot: source.slot, card, catalogScope: source.model.catalogScope }, key = cardKey(entry);
         if (row.section.kind === 'resume-video') resumed.add(key);
         cards.set(key, entry);
       }
@@ -524,8 +526,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
       if (prev.scope !== key) return prev;
       const pages = new Map(prev.pages);
       for (const row of layout.plans) for (const item of row.sources) if (item.slot.slotId === slotId) pages.delete(item.key);
-      const libraryOrders = prev.accounts.get(slotId)?.model?.libraryOrders;
-      return { ...prev, pages, accounts: new Map(prev.accounts).set(slotId, { model: { ...model, libraryOrders }, received: revision }) };
+      const { libraryOrders, catalogScope } = prev.accounts.get(slotId)?.model ?? {};
+      return { ...prev, pages, accounts: new Map(prev.accounts).set(slotId, { model: { ...model, libraryOrders, catalogScope }, received: revision }) };
     });
   }
   function refresh() { setAttempt(i => i + 1); }

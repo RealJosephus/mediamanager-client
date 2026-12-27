@@ -412,7 +412,7 @@ export function discoveryWork(entry: MergedCatalogEntry, card: SourceMediaCard):
   const provider = entry.allSources.find(row => row.slotId === entry.targetSlotId && !row.playable && !row.restricted);
   if (!provider || (card.kind !== 'movie' && card.kind !== 'series')) return;
   const [group] = mergeCatalogEntries([videoCandidate(card, card.kind, provider)]).groups;
-  return group && videoGroup(group, [provider.slotId], () => provider);
+  return group && videoGroup(group, [provider.slotId], () => provider, () => provider.catalogScope);
 }
 
 export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<typeof createLibraryHub>['discoveryEpisodes'], initial?: string) {

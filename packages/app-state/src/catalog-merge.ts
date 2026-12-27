@@ -118,6 +118,7 @@ export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySor
 // never fetch another account, even to fill in a better poster or title.
 export function mergeCatalogCards(entries: CatalogCard[], order: readonly string[]): CatalogCard[] {
   const slots = new Map<string, ConnectionSlot>();
+  const scopes = new Map<string, string | undefined>();
   const byItem = new Map<string, CatalogCard>();
   const versions = new Set<string>();
   const candidates: CatalogCandidate[] = [];
@@ -132,6 +133,7 @@ export function mergeCatalogCards(entries: CatalogCard[], order: readonly string
       candidates.push(videoCandidate(card, card.kind, slot));
     } else continue;
     slots.set(slot.slotId, slot);
+    scopes.set(slot.slotId, entry.catalogScope);
     const key = identity(card.kind, slot.slotId, card.id);
     // A row naming distinct cuts of the same item carries independent progress.
     if (byItem.has(key)) versions.add(key);
@@ -152,7 +154,7 @@ export function mergeCatalogCards(entries: CatalogCard[], order: readonly string
         .map(source => byItem.get(identity(group.domain, source.slotId, source.itemId))!);
       winner = { ...musicSources[0]!, musicSources };
     } else {
-      const merged = videoGroup(group, order, id => slots.get(id));
+      const merged = videoGroup(group, order, id => slots.get(id), id => scopes.get(id));
       const owner = byItem.get(identity(group.domain, merged.targetSlotId, merged.targetItemId))!;
       const copies = keys.map(key => byItem.get(key)!.card);
       const premiereDate = owner.card.premiereDate ?? copies.find(card => card.premiereDate)?.premiereDate;

@@ -350,12 +350,12 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
     if (options.sourceIds && !options.sourceIds.includes(account.slot.slotId) || !search || !search.groups.length || options.group && !search.groups.includes(options.group) ||
       options.excludeGroups && search.groups.every(group => options.excludeGroups!.includes(group)) ||
       !options.text && !identifier && search.empty === 'none' || options.identifiers && !identifier || isMediaAddress(options.text ?? '')) return [];
-    return [{ ...account, identifier, id: account.slot.slotId }];
+    return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.catalogScope]) }];
   });
   return routeViews(route, home).flatMap(entry => {
     const tab = options.tab ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === options.tab) : entry.view.defaultLandingTab;
     if (!tab) return [];
-    return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id]) }];
+    return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id, entry.model.catalogScope]) }];
   });
 }
 
@@ -456,11 +456,19 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   useLayoutEffect(() => {
     // A provider invalidates existing cursors as soon as it starts loading a presentation.
     // Ignore any late page result for that slot without cancelling unrelated accounts.
-    for (const target of targets) if (target.presentationState) {
-      inFlight.current.get(target.id)?.search?.abort();
-      inFlight.current.delete(target.id);
+    const available = new Set(targets.filter(target => !target.presentationState).map(target => target.id));
+    for (const [id, request] of inFlight.current) if (!available.has(id)) {
+      request.search?.abort();
+      inFlight.current.delete(id);
     }
-  }, [sources]);
+    const visible = new Set(targets.map(target => target.id));
+    const previousSize = active.size;
+    for (const id of active.keys()) if (!visible.has(id)) {
+      active.delete(id);
+      seenRefresh.current.delete(id);
+    }
+    if (active.size !== previousSize) setState({ key, pages: new Map(active) });
+  }, [sources, active]);
   useEffect(() => {
     current.current = active; live.current = true; inFlight.current = new Map();
     seenRefresh.current = new Map();
@@ -502,7 +510,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         if (page.previous) previous.push(target);
       }
       for (const card of page?.entries ?? []) {
-        const entry = { card, slot: target.slot, viewId: target.view?.id };
+        const entry = { card, slot: target.slot, viewId: target.view?.id, catalogScope: target.model.catalogScope };
         known.set(cardKey(entry), entry);
       }
     }
@@ -520,15 +528,15 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial,
       recent: feed?.selected === 'recent' ? recent : [], both: feed?.both, feed: feed?.selected };
   }, [pages, sources, preferred]);
-  const [review, setReview] = useState<{ slotId: string; revision: string; label: string }>();
+  const [review, setReview] = useState<{ slotId: string; targetId: string; revision: string; label: string }>();
   const [clearing, setClearing] = useState(false);
   const clearingNow = useRef(false);
   const labels = result.recent.length ? accountChoices(home.scope.slots) : [];
   const choices = result.recent.map(({ target, revision }) => ({
-    slotId: target.slot.slotId, revision, label: labels.find(row => row.value === target.slot.slotId)!.label,
+    slotId: target.slot.slotId, targetId: target.id, revision, label: labels.find(row => row.value === target.slot.slotId)!.label,
   }));
   const selected = review && foreground && result.recent.find(({ target, revision }) =>
-    target.slot.slotId === review.slotId && revision === review.revision);
+    target.id === review.targetId && revision === review.revision);
   useEffect(() => {
     if (review && !selected && !clearing) setReview(undefined);
   }, [review, selected, clearing]);

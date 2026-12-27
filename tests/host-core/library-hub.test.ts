@@ -2016,12 +2016,14 @@ test('opening a merged edition checks its live identity and retires a reassigned
   const choice = videoSelection(film, slotId, item.id), show = videoSelection(series, slotId, item.id);
   assert.ok(choice && show);
   assert.throws(() => videoSelection(film, slotId, 'absent'), /configuration-changed/);
-  for (const invalid of [show, { ...choice, catalogScope: 'other' }, { ...choice, pluginId: 'other' },
+  for (const invalid of [show, { ...choice, catalogScope: undefined }, { ...choice, catalogScope: 'other' }, { ...choice, pluginId: 'other' },
     { ...choice, slotId: primary.slotId }, { ...choice, itemId: 'other' }]) {
     await assert.rejects(hub.details(item.id, 'cut', slotId, false, invalid), /configuration-changed/);
   }
   assert.equal(reads, 0);
   const openMovie = () => hub.details(item.id, 'cut', slotId, false, choice);
+  const stale = await hub.resolvePlayableSources({ ...film, playableSources: [primary, { ...alternate, catalogScope: 'other' }] });
+  assert.deepEqual(stale.map(row => row.slotId), [primary.slotId]);
   const openSeries = () => hub.seriesSeasons(item.id, slotId, show);
   assert.equal((await openMovie()).versionId, 'cut');
   assert.equal((await openSeries()).id, item.id);

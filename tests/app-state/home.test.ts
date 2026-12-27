@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendCards, appendEntries, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
-import { canPlayVideo, currentVideoSources } from '../../packages/app-state/src/video.ts';
+import { canPlayVideo, currentVideoSources, videoSelection } from '../../packages/app-state/src/video.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-state/src/catalog-filters.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
@@ -183,6 +183,26 @@ test('a recommended title cannot replace or acquire a different account’s rece
   assert.equal(searchFeed(cards.slice(1), history, 'suggestions').selected, 'recent');
 });
 
+test('a change of catalog visibility replaces search and library cursors even when the plugin reuses a revision', () => {
+  const source = account('viewer', 'latest');
+  source.model.search = { empty: 'recent', groups: ['movies'], shortTermHint: false };
+  const view: CatalogView = { ...source, view: { id: 'cinema', name: 'Movies', kind: 'movies',
+    defaultLandingTab: 'movies', tabs: ['movies'], defaultSort: 'title', defaultViewShape: 'poster',
+    collectionGrouping: 'none', excludeFromHome: false } };
+  const home = { accounts: [source], views: [view] };
+  function identities() {
+    return [
+      homeRows([source], source, false)[0]!.sources[0]!.key,
+      libraryTargets({ type: 'search' }, home, { text: 'North', limit: 48 })[0]!.id,
+      libraryTargets({ type: 'library', viewId: 'cinema', slotId: 'viewer' }, home, { limit: 48 })[0]!.id,
+    ];
+  }
+  source.model.catalogScope = 'all';
+  const previous = identities();
+  source.model.catalogScope = 'family';
+  identities().forEach((value, i) => assert.notEqual(value, previous[i]));
+});
+
 test('search shares library shapes without forcing a mixed page into a list', () => {
   const { slot } = account('one');
   const entry = (kind: SourceMediaCard['kind']) => ({ slot, card: { ...card(kind), kind } });
@@ -351,16 +371,20 @@ test('multi-account catalog and release rows select a real priority owner withou
   const film = (id: string, version: string): SourceMediaCard => ({
     ...card(id, version), kind: 'movie', title: 'Film ' + id, providerIds: { tmdb: '45', imdb: 'tt102' },
   });
-  const first = { slot: a.slot, card: film('original', 'long') };
-  const second = { slot: b.slot, card: { ...film('local', 'short'), communityRating: 9.8 } };
+  a.model.catalogScope = 'scope-a';
+  b.model.catalogScope = 'scope-b';
+  const first = { slot: a.slot, catalogScope: 'scope-a', card: film('original', 'long') };
+  const second = { slot: b.slot, catalogScope: 'scope-b', card: { ...film('local', 'short'), communityRating: 9.8 } };
   const conflict = { slot: b.slot, card: { ...film('another', ''), providerIds: { tmdb: '45', imdb: 'tt103' } } };
-  const show = (owner: typeof first, order: SourceMediaCard['episodeOrder']) => ({ slot: owner.slot,
+  const show = (owner: typeof first, order: SourceMediaCard['episodeOrder']) => ({ slot: owner.slot, catalogScope: owner.catalogScope,
     card: { ...owner.card, kind: 'series' as const, playable: false, episodeOrder: order } });
   const entries = mergeCatalogCards([second, first, conflict, show(first, { kind: 'aired' }), show(second, { kind: 'dvd' })], ['a', 'b']);
   assert.deepEqual(entries.map(row => [row.card.kind, row.card.title]), [
     ['movie', 'Film original'], ['movie', 'Film another'], ['series', 'Film original'],
   ]);
   assert.equal(entries[0]?.card.versionId, 'long');
+  assert.equal(videoSelection(entries[0]?.merged)?.catalogScope, 'scope-a');
+  assert.equal(videoSelection(entries[2]?.merged, 'b', 'local')?.catalogScope, 'scope-b');
   assert.equal(entries[0]?.card.communityRating, 9.8);
   assert.equal(entries[2]?.card.communityRating, 9.8);
   assert.deepEqual(entries[0]?.merged?.playableSources.map(row => [row.slotId, row.itemId]), [['a', 'original'], ['b', 'local']]);
@@ -373,6 +397,7 @@ test('multi-account catalog and release rows select a real priority owner withou
   const result = populateRows(rows, pages, true);
   assert.deepEqual(result.map(row => row.entries.map(entry => entry.slot.slotId)), [['b'], ['b', 'a']]);
   assert.equal(result[0]!.entries[0]!.merged?.targetItemId, 'local');
+  assert.equal(videoSelection(result[0]!.entries[0]!.merged)?.catalogScope, 'scope-b');
   assert.equal(result[1]!.entries[1]!.merged, undefined);
 });
 
