@@ -14,6 +14,8 @@
   "primaryMargin": "기본 자막 위로 이동(%)",
   "secondaryMargin": "보조 자막 위로 이동(%)",
   "subtitleCollision": "자막이 겹칩니다. 배치를 바꾸거나 위치를 조정하세요.",
+  "subtitleBurned": "자막이 영상에 입혀져 있어 이동하거나 끌 수 없습니다.",
+  "subtitlePairUnavailable": "현재 재생 방식에서는 두 개의 독립된 자막 트랙을 사용할 수 없습니다.",
   "subtitleOutputLimited": "이 출력에서는 두 자막을 함께 표시할 수 없습니다.",
   "autoFullscreen": "전체 화면으로 재생 시작",
   "screenDirection": "전체 화면 방향",

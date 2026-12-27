@@ -14,6 +14,8 @@
   "primaryMargin": "Primary offset (%)",
   "secondaryMargin": "Secondary offset (%)",
   "subtitleCollision": "Subtitles still overlap. Try another layout or adjust the offsets.",
+  "subtitleBurned": "The subtitles are burned into this video and cannot be moved or turned off.",
+  "subtitlePairUnavailable": "This playback mode cannot provide two separate subtitle tracks.",
   "subtitleOutputLimited": "This output cannot show both subtitles.",
   "autoFullscreen": "Start playback in fullscreen",
   "screenDirection": "Fullscreen orientation",

@@ -949,7 +949,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
             contentType: playlist ? (supported.includes(hlsMime) ? hlsMime : undefined)
               : matchedFormat?.codec === 'h264' ? 'video/mp4' : matchedFormat?.mime,
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,
-            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
+            hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: originalFile ? /** @type {const} */ ('DirectPlay') : playback.playMethod, isHls: playlist,
             qualities, selectedQualityId: allowDirectPlay ? 'original' : options.qualityId ?? (requestedBitrate ? 'bitrate:' + requestedBitrate : 'auto'),
@@ -973,7 +973,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           recovery: recovery(playback.playMethod, url),
           contentType, extension,
-          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,

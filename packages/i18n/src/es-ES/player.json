@@ -14,6 +14,8 @@
   "primaryMargin": "Desplazamiento principal (%)",
   "secondaryMargin": "Desplazamiento secundario (%)",
   "subtitleCollision": "Los subtítulos aún se superponen. Cambia la disposición o ajusta las posiciones.",
+  "subtitleBurned": "Los subtítulos están grabados en la imagen y no se pueden mover ni desactivar.",
+  "subtitlePairUnavailable": "Este modo de reproducción no ofrece dos pistas de subtítulos independientes.",
   "subtitleOutputLimited": "Esta salida no permite mostrar ambos subtítulos.",
   "autoFullscreen": "Iniciar en pantalla completa",
   "screenDirection": "Orientación de pantalla",

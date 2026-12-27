@@ -774,7 +774,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             extension: playlist ? 'm3u8' : matchedDecoder?.extension,
             hasAudio: audioStreams.length > 0,
             // The remux contains one track. Keep the full menu for server-side switches.
-            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary),
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary),
             audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
             playMethod: playback.playMethod, isHls: playlist,
             qualities, selectedQualityId: 'original',
@@ -798,7 +798,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
           contentType, extension,
-          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary),
+          hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
           playMethod: playback.playMethod, isHls,
           qualities, selectedQualityId,

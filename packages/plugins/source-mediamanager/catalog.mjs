@@ -883,7 +883,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio),
             // The remux contains one track. Keep the full menu for server-side switches.
-            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks,
+            audioIndices: remux && audioIndex !== undefined ? [audioIndex] : audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks,
             ...(externalAudio.length ? { externalAudio } : associatedTracks.length ? { serverAudioSelection: true } : {}),
             externalSubtitles, playMethod: playback.playMethod, isHls: false, qualities, selectedQualityId: 'original',
           };
@@ -904,7 +904,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
-          audioIndices, subtitleIndices, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
+          audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
           ...(associatedTracks.length ? { serverAudioSelection: true } : {}),
         };
       });

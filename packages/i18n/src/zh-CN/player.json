@@ -14,6 +14,8 @@
   "primaryMargin": "主字幕上移（%）",
   "secondaryMargin": "副字幕上移（%）",
   "subtitleCollision": "字幕仍有重叠，请切换布局或调整位置。",
+  "subtitleBurned": "字幕已烧录到视频中，无法移动或关闭。",
+  "subtitlePairUnavailable": "当前播放方式无法提供两条独立字幕。",
   "subtitleOutputLimited": "当前输出方式无法同时显示两条字幕。",
   "autoFullscreen": "自动全屏播放",
   "screenDirection": "全屏方向",

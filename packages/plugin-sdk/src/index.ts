@@ -472,6 +472,9 @@ export interface SourcePreparedStream {
    * embedded track mapping cannot be determined. Exclude sidecars. */
   audioIndices: readonly number[];
   subtitleIndices: readonly number[];
+  /** Why two independently selectable subtitles cannot be obtained from
+   * this rendition, even when the original edition lists several tracks. */
+  subtitlePairLimit?: 'burned' | 'delivery';
   /** Source-selected subtitle in the current edition. -1 disables subtitles.
    * Omit for decoder-managed tracks or an unavailable selection. */
   subtitleIndex?: number;

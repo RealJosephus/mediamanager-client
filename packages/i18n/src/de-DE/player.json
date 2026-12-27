@@ -14,6 +14,8 @@
   "primaryMargin": "Erste Spur nach oben (%)",
   "secondaryMargin": "Zweite Spur nach oben (%)",
   "subtitleCollision": "Untertitel überlappen sich noch. Anordnung oder Positionen ändern.",
+  "subtitleBurned": "Die Untertitel sind ins Bild eingebrannt und lassen sich weder verschieben noch ausblenden.",
+  "subtitlePairUnavailable": "In diesem Wiedergabemodus sind keine zwei getrennten Untertitelspuren verfügbar.",
   "subtitleOutputLimited": "Diese Ausgabe kann nicht beide Untertitel anzeigen.",
   "autoFullscreen": "Wiedergabe im Vollbild starten",
   "screenDirection": "Vollbildausrichtung",

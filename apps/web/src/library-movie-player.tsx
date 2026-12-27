@@ -1173,6 +1173,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     tracks={<>
       <AudioTracks audio={audio} labels={audioLabels} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay}
         single={player.captions && stream?.audioTracks.length === 1 ? stream.audioTracks[0] : undefined} />
+      {stream?.subtitlePairLimit === 'burned' ? <p role="status">{t('player:subtitleBurned')}</p> :
+        (stream?.subtitlePairLimit === 'delivery' || (stream?.subtitleIndices.length ?? 0) > 1 && !player.captions?.secondary)
+          && <p role="status">{t('player:subtitlePairUnavailable')}</p>}
       {player.captions && <SubtitleTracks captions={player.captions} labels={captionLabels} temporary={temporary !== undefined}
         select={change => { active?.rewind?.cancel(); changeTrack(async () => { await change(); rememberPair(); }); }}
         onPairChange={rememberPair} delay={subtitleDelay}

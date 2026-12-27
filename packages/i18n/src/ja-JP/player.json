@@ -14,6 +14,8 @@
   "primaryMargin": "主字幕の上方向の移動量（%）",
   "secondaryMargin": "副字幕の上方向の移動量（%）",
   "subtitleCollision": "字幕が重なっています。配置を変更するか位置を調整してください。",
+  "subtitleBurned": "字幕が映像に焼き込まれているため、移動や非表示はできません。",
+  "subtitlePairUnavailable": "現在の再生方法では、2 つの独立した字幕トラックを利用できません。",
   "subtitleOutputLimited": "この出力では両方の字幕を同時に表示できません。",
   "autoFullscreen": "全画面で再生を開始",
   "screenDirection": "全画面の向き",

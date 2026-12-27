@@ -14,6 +14,8 @@
   "primaryMargin": "Décalage principal (%)",
   "secondaryMargin": "Décalage secondaire (%)",
   "subtitleCollision": "Les sous-titres se chevauchent encore. Modifiez la disposition ou les décalages.",
+  "subtitleBurned": "Les sous-titres sont incrustés dans la vidéo. Vous ne pouvez ni les déplacer ni les masquer.",
+  "subtitlePairUnavailable": "Ce mode de lecture ne propose pas deux pistes de sous-titres distinctes.",
   "subtitleOutputLimited": "Cette sortie ne peut pas afficher les deux sous-titres.",
   "autoFullscreen": "Démarrer en plein écran",
   "screenDirection": "Orientation en plein écran",

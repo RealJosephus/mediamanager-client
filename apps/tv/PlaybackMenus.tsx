@@ -277,7 +277,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     (!stream?.decoderTracks || track.sourceIndex !== undefined || attached.has(track.id)));
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
-  const showTracks = !!expectTracks || !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || Boolean(error);
+  const showTracks = !!expectTracks || !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || !!stream?.subtitlePairLimit || Boolean(error);
   const chapters = hideChapters ? [] : bookChapters?.length ? bookChapters : list?.chapters ?? [];
   useEffect(() => onChapters?.(current && !hideChapters ? list?.chapters : undefined), [onChapters, current, list, hideChapters]);
   const showChapters = chapterTime !== undefined && chapters.length > 0;
@@ -403,6 +403,9 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
             </View> : null}
             {current && (libraryAudio && list || audio.length > 0) &&
               <TrackRows key={'audio-options-' + revision} kind="audio" rows={audioOptions()} />}
+            {stream?.subtitlePairLimit && <Text accessibilityRole="alert" style={styles.errorText} className="text-lg">
+              {t(stream.subtitlePairLimit === 'burned' ? 'player:subtitleBurned' : 'player:subtitlePairUnavailable')}
+            </Text>}
             {current && (subtitles.length > 0 || !!external?.length) &&
               <TrackRows key={'subtitle-options-' + revision} kind="subtitle" rows={subtitleOptions()} off={{
                 key: 'off', label: t('common:off'), selected: !subtitles.some(track => track.selected),

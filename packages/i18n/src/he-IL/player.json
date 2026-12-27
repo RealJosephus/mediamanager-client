@@ -14,6 +14,8 @@
   "primaryMargin": "הגבהת כתוביות ראשיות (%)",
   "secondaryMargin": "הגבהת כתוביות משניות (%)",
   "subtitleCollision": "הכתוביות עדיין חופפות. אפשר לשנות את הפריסה או את המיקום.",
+  "subtitleBurned": "הכתוביות צרובות בתמונה ואי אפשר להזיז או להסתיר אותן.",
+  "subtitlePairUnavailable": "מצב ההפעלה הנוכחי אינו מאפשר שני ערוצי כתוביות נפרדים.",
   "subtitleOutputLimited": "הפלט הזה לא תומך בהצגת שתי הכתוביות יחד.",
   "autoFullscreen": "הפעלת וידאו במסך מלא",
   "screenDirection": "כיוון מסך מלא",

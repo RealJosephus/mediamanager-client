@@ -130,8 +130,11 @@ export function subtitleDelivery(streams, resolve, video) {
     }
   }
   const burned = output?.method === 'Encode' ? output.index : undefined;
+  /** @type {import('../plugin-sdk/src/index.ts').SourcePreparedStream['subtitlePairLimit']} */
+  const subtitlePairLimit = burned !== undefined ? 'burned' :
+    candidates.size > 1 && indices.size < 2 ? 'delivery' : undefined;
   // A burnt subtitle cannot be turned off, moved or paired by the client.
-  return { output, burned, available: candidates.size,
+  return { output, burned, available: candidates.size, subtitlePairLimit,
     subtitleIndices: burned === undefined ? [...indices].sort((a, b) => a - b) : [],
     externalSubtitles: burned === undefined ? externalSubtitles.sort((a, b) => a.index - b.index) : [] };
 }

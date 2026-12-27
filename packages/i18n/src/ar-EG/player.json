@@ -14,6 +14,8 @@
   "primaryMargin": "رفع الترجمة الرئيسية (%)",
   "secondaryMargin": "رفع الترجمة الثانوية (%)",
   "subtitleCollision": "ما زال هناك تداخل. غيّر التخطيط أو اضبط الموضع.",
+  "subtitleBurned": "الترجمة مدمجة في صورة الفيديو ولا يمكن تحريكها أو إيقافها.",
+  "subtitlePairUnavailable": "وضع التشغيل الحالي لا يوفّر مسارين منفصلين للترجمة.",
   "subtitleOutputLimited": "لا يدعم هذا المخرج عرض الترجمتين معًا.",
   "autoFullscreen": "بدء التشغيل بملء الشاشة",
   "screenDirection": "اتجاه ملء الشاشة",

@@ -104,6 +104,7 @@ test('Jellyfin can recover an explicitly paired edition when no burner is availa
 test('Jellyfin retries an automatic burn with one pinned, unburned session and two authorized resources', async () => {
   const { client, calls } = await fixture([burned], [], { PlaySessionId: secondSession, MediaSources: [file, unburned] });
   const stream = await client.prepare(movie, 17.5, [], true);
+  assert.equal(stream.subtitlePairLimit, undefined);
   assert.equal(calls.length, 2);
   assert.equal(calls[0]?.body.MediaSourceId, undefined);
   const second = calls[1]!.body;
@@ -141,6 +142,7 @@ test('Jellyfin retains an unavoidable burn and never pairs a different version o
     assert.deepEqual(stream.subtitleIndices, []);
     assert.deepEqual(stream.externalSubtitles, []);
     assert.equal(stream.url, address + burned.TranscodingUrl);
+    assert.equal(stream.subtitlePairLimit, 'burned');
     await client.update(stream.id, 'start', 0, false, { subtitle: -1 });
     assert.equal(calls[2]?.body.SubtitleStreamIndex, 12);
   }
