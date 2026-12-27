@@ -12,7 +12,7 @@ import type { SourceReceiverCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
-import { canPlayVideo, currentVideoSources, discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
+import { canPlayVideo, currentVideoSources, discoveryWork, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
   editionFor, episodeHeading, mediaHeading, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, videoSelection, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
@@ -32,7 +32,8 @@ import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state
 import { FlashList } from '@shopify/flash-list';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
 import { preferredTracks } from '@mediamanager/i18n';
-import type { LibraryEpisode, LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
+import type { LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
+import { readTVSeries, type Series } from './series';
 import { accessibleMediaSlots, isDirectoryOnly, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
 import { useMediaDirectory } from '@mediamanager/app-state/files';
 import { FileLibrary } from './FileLibrary';
@@ -67,7 +68,6 @@ type Catalog = {
   entries: Card[]; next: number | null; cursor?: MergedBrowseCursor; retryCursor?: MergedBrowseCursor; warnings?: string[];
   pageCount?: number; loaded?: MergedBrowseResult['loaded'];
 };
-type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[]; seasonId?: string; alternatives?: MergedCatalogEntry };
 type Sequence = { main: LibraryMovie; steps: VideoStep[]; index: number; tracks: Preselection; playlist?: VideoPlaylist; receiver?: ReceiverQueue };
 type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: LibraryMovie; stream: LibraryStream; network: NetworkPlayback; seen?: PlaybackState;
   transport?: (command: DeviceTransport) => void | Promise<void>; deferred?: DeviceTransport[];
@@ -529,10 +529,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         if (merged.metadataOnlyFallback) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
+      if (target.kind === 'series') return { series: await readTVSeries(hub, target.id, target.slotId, target.merged) };
       const selection = videoSelection(target.merged, target.slotId, target.id);
-      if (target.kind !== 'series') return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId, false, selection), alternatives: target.merged };
-      const detail = await hub.seriesSeasons(target.id, target.slotId, selection), seasonId = firstSeasonId(detail);
-      return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, target.slotId), alternatives: target.merged } };
+      return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId, false, selection), alternatives: target.merged };
     }, result => {
       if (options.related) setTrail(rows => [...rows, { movie, series, alternatives, discovery, selected: lastEpisode, work: options.visit }]);
       selectWork(undefined);
@@ -1161,9 +1160,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         void run(() => refreshEditedVideo(movie, hub.details), detail => setMovie(current => current === movie ? detail : current));
       } else if (series?.detail.slotId === id) {
         changed.current = true;
-        void run(async () => ({ ...series, detail: await hub.seriesSeasons(series.detail.id, id),
-          episodes: await hub.seasonEpisodes(series.detail.id, series.seasonId, id) }),
-        value => setSeries(current => current === series ? value : current));
+        void run(() => readTVSeries(hub, series.detail.id, id, series.alternatives, series.seasonId),
+          value => setSeries(current => current === series ? value : current));
       } else home.refresh();
     }} />;
   if (editor && !(adminEntry && (photosOpen && photoSlots.length || booksOpen && readerSlots.length))) return withMusic(editor);
@@ -1237,11 +1235,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (!series || !slot || !isPersonalMediaSlot(slot)) return;
       void run(async () => {
         await hub.setPlayed(slot.slotId, id, played);
-        const detail = await hub.seriesSeasons(series.detail.id, slot.slotId);
-        const seasonId = detail.seasons.some(row => row.id === series.seasonId) ? series.seasonId : firstSeasonId(detail);
-        const episodes = await hub.seasonEpisodes(detail.id, seasonId, slot.slotId);
-        return { ...series, detail, seasonId, episodes };
-      }, value => { changed.current = true; setSeries(value); });
+        return readTVSeries(hub, series.detail.id, slot.slotId, choices, series.seasonId);
+      }, value => { changed.current = true; setSeries(current => current === series ? value : current); });
     };
     const shared = { ...navigation, context: displayFor(item), name: [slot?.serverName, slot?.username].filter(Boolean).join(' · '),
       alternatives: choices && currentVideoSources(choices, originSlots) };
