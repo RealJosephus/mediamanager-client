@@ -12,7 +12,7 @@ const config = {
   root: resolve('tests/browser/subtitle-host'), configFile: false, worker: { format: 'es' },
   build: { outDir: resolve('.test-output/subtitle-host'), emptyOutDir: true }, logLevel: 'warn',
 };
-let server, browser, font, video;
+let server, browser, font, video, blockedWasm;
 before(async () => {
   await build(config);
   server = await preview({
@@ -21,6 +21,11 @@ before(async () => {
         server.middlewares.use((request, response, next) => {
           response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
           if (request.url?.includes('isolated=1')) response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+          if (blockedWasm && /\/jassub-worker-.*\.wasm(?:\?|$)/.test(request.url)) {
+            blockedWasm.started.resolve();
+            void blockedWasm.resume.promise.then(() => { if (!response.destroyed) next(); });
+            return;
+          }
           next();
         });
       },
@@ -64,6 +69,45 @@ Style: Fixture,Caption Fixture,30,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:00:00.00,0:00:09.00,Fixture,,0,0,0,,AAAAA
 `;
+
+test('closing a subtitle while its real worker is loading releases fonts and permits a fresh selection', { timeout: 30000 }, async t => {
+  const page = await browser.newPage();
+  const gate = { started: Promise.withResolvers(), resume: Promise.withResolvers() };
+  const errors = [];
+  t.after(async () => { blockedWasm = undefined; gate.resume.resolve(); await page.close(); });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route('**/caption.ttc', route => route.fulfill({ contentType: 'font/collection', body: font }));
+  await page.route('**/black.webm', route => route.fulfill({ contentType: 'video/webm', body: video }));
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?isolated=1`);
+  blockedWasm = gate;
+  await page.evaluate(async subtitles => {
+    const video = document.querySelector('video');
+    video.src = '/black.webm';
+    await video.play();
+    window.controller = new AbortController();
+    window.showCaptions = signal => createAssOverlay({ video, signal, subtitles, onInk() {},
+      loadFontAttachments: async signal => [new Uint8Array(await (await fetch('/caption.ttc', { signal })).arrayBuffer())] });
+    window.starting = showCaptions(controller.signal).then(() => 'opened', error => error.name);
+  }, subtitles);
+  await gate.started.promise;
+  assert.ok(page.workers().length);
+  assert.ok(await page.evaluate(() => document.fonts.size > 0 && !!document.querySelector('canvas.JASSUB')));
+  const result = await page.evaluate(async () => {
+    controller.abort();
+    return [await starting, document.fonts.size, !!document.querySelector('canvas.JASSUB'), document.querySelector('video').paused];
+  });
+  assert.deepEqual(result, ['AbortError', 0, false, false]);
+  const deadline = Date.now() + 3000;
+  while (page.workers().length && Date.now() < deadline) await delay(25);
+  assert.equal(page.workers().length, 0, 'Closing a track cannot require the unfinished download');
+  blockedWasm = undefined;
+  gate.resume.resolve();
+  await page.evaluate(async () => { window.overlay = await showCaptions(new AbortController().signal); });
+  await page.locator('canvas.JASSUB').waitFor();
+  await page.evaluate(async () => { await overlay.destroy(); });
+  assert.equal(await page.evaluate(() => document.fonts.size), 0);
+  assert.deepEqual(errors, []);
+});
 
 test('missing canvas transfer leaves video running without loading ASS assets or fonts', async t => {
   const page = await browser.newPage();

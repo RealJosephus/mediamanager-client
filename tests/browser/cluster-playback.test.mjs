@@ -415,5 +415,9 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(streamRequests, previousReads);
     await videoBack(page).click();
     await page.locator('button.start:enabled').waitFor();
+    assert.deepEqual(await page.evaluate(() => ({
+      decoders: AVPlayer.Instances.length, captions: document.querySelectorAll('canvas.JASSUB').length,
+      fonts: [...document.fonts].filter(face => face.family.includes('Caption')).length,
+    })), { decoders: 0, captions: 0, fonts: 0 });
   }
 });

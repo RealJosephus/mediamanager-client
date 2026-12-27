@@ -1,5 +1,6 @@
 import { subtitleFrameClock, type PublishInk } from './subtitle-ink.ts';
 import { maxSubtitleFontBytes, readSubtitleFontFaces, webFontBudget } from './subtitle-fonts.ts';
+import { waitForMedia } from './companion-audio.ts';
 
 export interface AssDialogueUpdate {
   generation: number;
@@ -16,6 +17,7 @@ export type AssOverlayOptions = ({
 }) & {
   subtitles: string;
   onInk?: PublishInk;
+  onError?: () => void;
   readDialogues?: (generation: number, count: number) => AssDialogueUpdate | null;
   loadFontAttachments?: (signal: AbortSignal) => Promise<readonly Uint8Array[]>;
   signal?: AbortSignal;
@@ -94,9 +96,9 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   if (typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function') {
     throw new DOMException('ASS/SSA requires a transferable canvas', 'NotSupportedError');
   }
-  const [{ default: JASSUB }, attachments] = await Promise.all([
+  const [{ default: JASSUB }, attachments] = await waitForMedia(Promise.all([
     import('jassub'), options.loadFontAttachments?.(signal) ?? [],
-  ]);
+  ]), signal);
   signal.throwIfAborted();
   const doc = (options.video ?? options.surface.container).ownerDocument;
   const registry = doc.fonts;
@@ -126,7 +128,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
         const name = face.names[0];
         if (!name || !registry || typeof FontFace !== 'function') continue;
         try {
-          registered.push(await new FontFace(CSS.escape(name), bytes, { weight: face.weight, style: face.style }).load());
+          registered.push(await waitForMedia(new FontFace(CSS.escape(name), bytes, { weight: face.weight, style: face.style }).load(), signal));
         } catch { signal.throwIfAborted(); }
       }
     } catch (error) {
@@ -135,6 +137,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     if (fonts.length === before) rejectedFonts.push(index);
     signal.throwIfAborted();
   }
+  signal.throwIfAborted();
   const video = options.video;
   const surface = options.surface;
   const canvas = doc.createElement('canvas');
@@ -156,7 +159,12 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   catch (error) { canvas.remove(); throw error; }
   const index = options.onInk && dialogueIndex();
   index?.add(options.subtitles);
-  const port = (renderer as unknown as { _worker: Worker })._worker;
+  const port = renderer._worker;
+  const lifetime = new AbortController();
+  const reply = <T>(work: Promise<T>) => waitForMedia(work, lifetime.signal);
+  // JASSUB's own destroy() awaits this promise before terminating its worker.
+  // It must share the same cancellation as our initialization and draw calls.
+  renderer.ready = reply(renderer.ready);
   type Mask = { width: number; height: number; rects: Int32Array };
   const control = () => renderer.renderer as unknown as {
     watchInk(enabled: boolean): Promise<void>;
@@ -182,7 +190,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     if (active.cueId || !(active.recent > time - 0.35)) return;
     const sample = active.recent - 0.001, previous = index.current(sample);
     if (!previous.cueId || previous.flags !== 8) return;
-    void control().measureInk(sample).then(mask => {
+    void reply(control().measureInk(sample)).then(mask => {
       if (!closed && !signal.aborted && sequence === paintSequence && mask?.rects.length) {
         options.onInk?.({ ...mask, element: canvas, flags: 8, cueId: previous.cueId,
           started: (previous.started + origin) * 1000, ended: (active.recent + origin) * 1000 });
@@ -198,8 +206,8 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     if (!frame.width || !frame.height) return;
     const update = options.readDialogues?.(generation, count);
     if (update) {
-      if (update.header !== undefined) await renderer.renderer.setTrack(update.header + '\n' + update.dialogues);
-      else await renderer.renderer.processData(update.dialogues);
+      if (update.header !== undefined) await reply(renderer.renderer.setTrack(update.header + '\n' + update.dialogues));
+      else await reply(renderer.renderer.processData(update.dialogues));
       index?.add((update.header ?? '') + '\n' + update.dialogues, update.header !== undefined);
       generation = update.generation; count = update.count;
       force = true;
@@ -217,7 +225,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     }
     if (force || frame.time !== lastTime) {
       lastTime = frame.time;
-      await renderer.manualRender({ mediaTime: frame.time, width: frame.width, height: frame.height, expectedDisplayTime: performance.now() }, force);
+      await reply(renderer.manualRender({ mediaTime: frame.time, width: frame.width, height: frame.height, expectedDisplayTime: performance.now() }, force));
     }
   }
   function draw(force = false) {
@@ -232,36 +240,56 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   }
   let closed: Promise<void> | undefined;
   function destroy() {
+    if (closed) return closed;
     signal.removeEventListener('abort', onAbort);
+    port.removeEventListener('error', failed);
+    port.removeEventListener('messageerror', failed);
+    lifetime.abort();
     if (index) {
       port.removeEventListener('message', coverage);
       options.onInk?.();
     }
     animation.destroy();
     for (const face of registered) registry.delete(face);
-    // Let in-flight worker messages settle before JASSUB releases its port.
-    return closed ??= drawing.then(() => renderer.destroy());
+    // Let pending application calls unwind before JASSUB releases its port.
+    return closed = drawing.then(() => renderer.destroy()).catch(reason => {
+      if (reason !== lifetime.signal.reason) throw reason;
+    });
   }
-  function onAbort() { void destroy().catch(() => {}); }
+  function onAbort() {
+    if (signal.aborted) lifetime.abort(signal.reason);
+    void destroy().catch(() => {});
+  }
+  let attached = false;
+  function failed() {
+    if (closed || signal.aborted) return;
+    lifetime.abort(new Error('Subtitle renderer worker failed'));
+    onAbort();
+    if (attached) options.onError?.();
+  }
   try {
     for (const face of registered) registry.add(face);
     signal.addEventListener('abort', onAbort, { once: true });
+    port.addEventListener('error', failed);
+    port.addEventListener('messageerror', failed);
     await renderer.ready;
+    lifetime.signal.throwIfAborted();
     if (index) {
       port.addEventListener('message', coverage);
-      await control().watchInk(true);
+      await reply(control().watchInk(true));
     }
-    signal.throwIfAborted();
+    lifetime.signal.throwIfAborted();
     if (video) {
       // Only bind video callbacks after the worker has successfully initialized.
       canvas.classList.remove('ass-surface');
       canvas.style.position = 'absolute';
       canvas.style.pointerEvents = 'none';
-      await renderer.setVideo(video);
+      await reply(renderer.setVideo(video));
     }
     await draw(true);
-    signal.throwIfAborted();
+    lifetime.signal.throwIfAborted();
     if (surface || options.readDialogues) animation.request(tick);
+    attached = true;
     return { destroy, rejectedFonts, async delay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Subtitle delay must be finite');
       renderer.timeOffset = -milliseconds / 1000;
