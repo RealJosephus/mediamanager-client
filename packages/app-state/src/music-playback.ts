@@ -146,7 +146,7 @@ type QueueControls = ReturnType<typeof useMusicLibrary>['controls'];
 type PreparedTrack = { entry: QueuedTrack; session: TrackSession; stream: LibraryStream };
 
 function queueable(stream: LibraryStream) {
-  return !stream.isLive && !stream.protectedContent && stream.expiresAtMs === undefined && !stream.separateVideo
+  return !stream.accessSignal?.aborted && !stream.isLive && !stream.protectedContent && stream.expiresAtMs === undefined && !stream.separateVideo
     && !stream.isHls && stream.hasAudio && /^https?:\/\//i.test(stream.url);
 }
 
@@ -158,6 +158,7 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
   let revision = 0, closed = false, write: QueueMusic | undefined;
   let requested: QueuedTrack | undefined, waiting: TrackSession | undefined;
   let prepared: PreparedTrack | undefined;
+  let unwatch: (() => void) | undefined;
   let chain = Promise.resolve();
   function send(id: number, gainDb: number, track?: PreparedTrack) {
     const enqueue = write!;
@@ -167,7 +168,7 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
       // Another bridge command may have held this write while the account,
       // occurrence, sleep timer or decoder changed. Do not hand a retired
       // address to the decoder, even briefly before the next withdrawal.
-      if (closed || waiting !== track.session || following() !== track.entry) return;
+      if (closed || waiting !== track.session || following() !== track.entry || track.stream.accessSignal?.aborted) return;
       prepared = track;
       return enqueue(id, track.stream.url, gainDb, track.entry, track.stream.sourcePluginId);
     });
@@ -184,6 +185,8 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
   }
   function cancel(withdraw: boolean) {
     const session = waiting, issued = prepared;
+    unwatch?.();
+    unwatch = undefined;
     requested = undefined;
     waiting = undefined;
     prepared = undefined;
@@ -206,6 +209,16 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
     void session.ready.then(async stream => {
       if (closed || waiting !== session || !stream) return;
       if (!queueable(stream) || stream.timelineStartMs) throw Error('unsupported');
+      const access = stream.accessSignal;
+      if (access) {
+        const revoked = () => {
+          if (closed || waiting !== session) return;
+          cancel(true);
+          requested = next;
+        };
+        access.addEventListener('abort', revoked, { once: true });
+        unwatch = () => access.removeEventListener('abort', revoked);
+      }
       await send(id, musicGainDb(next.track), { entry: next, session, stream });
     }).catch(() => {
       // An unsupported source or a rejected prefetch retains ordinary end-of-track negotiation.
@@ -223,10 +236,12 @@ export function musicSuccessor(entry: QueuedTrack, queue: Pick<QueueControls, 's
       if (closed) return true;
       if (!clock.trackRevision) return !!waiting && !clock.ended;
       if (revision && revision !== clock.trackRevision && clock.musicFrom === revision) {
-        if (!prepared || prepared.entry !== following()) { fail(); return true; }
+        if (!prepared || prepared.entry !== following() || prepared.stream.accessSignal?.aborted) { fail(); return true; }
         const next = prepared;
         closed = true;
         unsubscribe();
+        unwatch?.();
+        unwatch = undefined;
         prepared = undefined;
         waiting = undefined;
         promote(next, clock);
@@ -305,6 +320,7 @@ export function useMusicPlayback(api: Pick<MusicLibraryApi, 'prepareTrack' | 're
       controls?.bindEdition(entry.key, stream.mediaSourceId);
       const lease = watchStreamLease(stream, api.refreshStream, play, failed);
       cancelLease = lease.close;
+      if (!active) return;
       const currentEntry = entry;
       function reopen(qualityId: string, time: number, continuation?: PlaybackRecovery) {
         if (!active || generation !== token || !stream || !Number.isFinite(time) || time < 0

@@ -144,7 +144,8 @@ test('native prefetch follows queue occurrences, retracts removed streams and ha
 });
 
 test('a queued prefetch cannot submit a retired URL after an earlier decoder call returns', async () => {
-  for (const change of ['remove', 'sleep', 'replace', 'close', 'reject']) {
+  for (const change of ['remove', 'sleep', 'replace', 'close', 'reject', 'revoke', 'revoke-queued']) {
+    const guest = new AbortController();
     const active = { key: 1, track, slotId: 'owner' }, candidate = { key: 2, track, slotId: 'guest' };
     const third = { key: 3, track, slotId: 'owner' };
     let sleeping = false, notify = () => {}, reservations = 0;
@@ -154,7 +155,7 @@ test('a queued prefetch cannot submit a retired URL after an earlier decoder cal
     const open = createMusicSessions({
       async prepareTrack() {
         const id = 'reservation-' + ++reservations;
-        return { ...prepared, id, url: 'https://example.test/' + id };
+        return { ...prepared, id, url: 'https://example.test/' + id, accessSignal: guest.signal };
       },
       async update(id, event) { assert.equal(event, 'stop'); stops.push(id); },
     }, musicProfiles);
@@ -176,9 +177,11 @@ test('a queued prefetch cannot submit a retired URL after an earlier decoder cal
     if (change === 'sleep') sleeping = true;
     if (change === 'replace') queue.advance({ ...clock, trackRevision: 12 }, write);
     if (change === 'close') queue.close();
+    if (change === 'revoke') guest.abort();
     notify();
     pending.resolve();
     await new Promise(resolve => setImmediate(resolve));
+    if (change === 'revoke-queued') guest.abort();
     notify();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(stops, ['reservation-1'], change);
@@ -186,7 +189,7 @@ test('a queued prefetch cannot submit a retired URL after an earlier decoder cal
     const replacement = 'https://example.test/reservation-2';
     assert.deepEqual(writes, change === 'replace' ? [initial, [12, ''], [12, replacement]]
       : change === 'remove' ? [initial, [11, replacement]]
-      : change === 'reject' ? [initial, [11, 'https://example.test/reservation-1'], [11, '']]
+      : change === 'reject' || change === 'revoke-queued' ? [initial, [11, 'https://example.test/reservation-1'], [11, '']]
       : [initial], change);
     queue.close();
     await new Promise(resolve => setImmediate(resolve));

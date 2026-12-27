@@ -656,9 +656,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (signal.aborted) return;
       let stream: LibraryStream = active.stream;
       let lease: ReturnType<typeof watchStreamLease> | undefined;
-      if (stream.expiresAtMs !== undefined) {
-        if (stream.expiresAtMs <= Date.now()) throw Error('expired');
-        const expire = () => { void fail('expired'); };
+      if (stream.expiresAtMs !== undefined || stream.accessSignal) {
+        if (stream.accessSignal?.aborted) throw Error('forbidden');
+        if (stream.expiresAtMs !== undefined && stream.expiresAtMs <= Date.now()) throw Error('expired');
+        const expire = () => {
+          if (stream.accessSignal?.aborted) void fail('forbidden', false);
+          else void fail('expired');
+        };
         lease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
           if (signal.aborted || attempt.current !== active) return;
           const previous = active.player;

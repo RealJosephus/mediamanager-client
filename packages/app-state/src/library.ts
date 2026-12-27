@@ -123,6 +123,8 @@ export type LibraryReceiverMedia =
   | { kind: 'video'; movie: LibraryMovie }
   | { kind: 'audio'; slotId: string; track: SourceTrackEntry; versionId?: string };
 export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?: boolean; mediaReferrer?: string; sourcePluginId?: string;
+  /** Local to the owning host. A revoked account cannot keep decoding a buffered stream. */
+  accessSignal?: AbortSignal;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & BookState & { slotId: string; readingId: string; signal: AbortSignal };
 type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
@@ -214,6 +216,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 };
 
 interface PlaybackBinding {
+  access?: AbortController;
   lease?: { stream: SourcePreparedStream; selectedQualityId: string; preferredTier?: SourcePrepareOptions['preferredTier'];
     pending?: Promise<LibraryStream> };
   windowEndpoint?: string;
@@ -744,6 +747,7 @@ export function createLibraryHub(
     const id = playbackSlotId(slotId);
     const runtime = id ? runtimes.get(id) : undefined;
     if (!runtime || !runtime.slot.playable) throw new Error('unauthorized');
+    if (retiring.has(runtime)) throw new Error('forbidden');
     return runtime;
   }
 
@@ -845,6 +849,9 @@ export function createLibraryHub(
 
   function revokePersonalAccess(slotId: string, keepReview = false) {
     if (!keepReview) accessReviews.get(slotId)?.controller.abort();
+    for (const binding of playbackSessions.values()) {
+      if (binding.slotId === slotId) binding.access?.abort();
+    }
     listDeletions.delete(slotId);
     revokeReader(slotId);
     transferTests.get(slotId)?.controller.abort();
@@ -1227,7 +1234,7 @@ export function createLibraryHub(
     if (!current() || retiring.has(runtime)) return false;
     let next: SourceSession | undefined;
     let slot: ConnectionSlot | undefined;
-    let replaced = false;
+    let draining: Promise<void> | undefined;
     try {
       try {
         const review = await runtime.session.reviewAccess(controller.signal);
@@ -1240,9 +1247,9 @@ export function createLibraryHub(
           runtime.slot = { ...runtime.slot, username: renamed.username };
           return true;
         }
-        // Once the source confirms a grant change, a failed restore must
-        // not leave the previous session available for another command.
-        replaced = true;
+        // Stop decoders and revoke command authority synchronously. A slow
+        // restore or a late tuner release cannot prolong the old grant.
+        draining = retire(runtime, true);
         next = await plugin.restore(contextFor(pluginId, slotId, deviceId, address, true, controller));
         if (!current()) return false;
         slot = restoredSlot(runtime.slot, plugin, next);
@@ -1253,26 +1260,28 @@ export function createLibraryHub(
           return true;
         }
       } catch (reason) {
-        if (!current() || !replaced && (!(reason instanceof Error) ||
+        if (!current() || !draining && (!(reason instanceof Error) ||
           !['unauthorized', 'forbidden', 'identity-mismatch'].includes(reason.message))) return false;
         // Keep the saved slot for reauthentication. Do not send a logout
         // with credentials that may belong to another window or server.
         slot = undefined;
       }
       if (!current()) return false;
-      await retire(runtime, true);
-      try {
+      draining ??= retire(runtime, true);
+      await draining;
+      if (!current()) return false;
+      if (next && slot && (!mediaStore || await mediaStore.confirmConnection(slot, true).catch(() => false))) {
         if (!current()) return false;
-        if (next && slot && (!mediaStore || await mediaStore.confirmConnection(slot, true).catch(() => false))) {
-          if (!current()) return false;
-          runtimes.set(slotId, { slot: { ...runtime.slot, username: slot.username, capabilities: slot.capabilities }, session: next });
-          next = undefined;
-        } else if (current()) removeRuntime(slotId, true);
-        else return false;
-        try { await runtime.session.dispose?.(); } catch { /* The old session has already been retired. */ }
-        return true;
-      } finally { retiring.delete(runtime); }
-    } finally { await next?.dispose?.(); }
+        runtimes.set(slotId, { slot: { ...runtime.slot, username: slot.username, capabilities: slot.capabilities }, session: next });
+        next = undefined;
+      } else if (current()) removeRuntime(slotId, true);
+      else return false;
+      try { await runtime.session.dispose?.(); } catch { /* The old session has already been retired. */ }
+      return true;
+    } finally {
+      if (draining && retiring.get(runtime) === draining) retiring.delete(runtime);
+      await next?.dispose?.();
+    }
   }
 
   function refreshAccess(slotId: string): Promise<boolean> {
@@ -1333,7 +1342,8 @@ export function createLibraryHub(
 
   function publishedStream(stream: SourcePreparedStream, id: string, slotId: string, renewable: boolean): LibraryStream {
     const pluginId = runtimes.get(slotId)?.slot.pluginId;
-    const output: LibraryStream = { ...stream, id, slotId, renewable, sourcePluginId: pluginId };
+    const output: LibraryStream = { ...stream, id, slotId, renewable, sourcePluginId: pluginId,
+      accessSignal: playbackSessions.get(id)?.access?.signal };
     // A provider cannot turn arbitrary output fields into decoder options.
     delete output.mediaReferrer;
     delete output.preferredTier;
@@ -1410,6 +1420,7 @@ export function createLibraryHub(
       const lease = stream.expiresAtMs !== undefined && session.refreshStream
         ? { stream, selectedQualityId: selected.selectedQualityId, preferredTier: options.music ? undefined : tier } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
+        access: new AbortController(),
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
       const published = publishedStream(selected, id, slotId, !!lease);
       return !options.music && tier ? { ...published, preferredTier: tier } : published;
@@ -3081,7 +3092,8 @@ export function createLibraryHub(
       for (const review of accessReviews.values()) review.controller.abort();
       directories.clear();
       for (const id of adminAccess.keys()) revokeAdmin(id);
-      for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys(), ...transferTests.keys()]) revokePersonalAccess(slotId);
+      for (const slotId of new Set([...readingGrants.keys(), ...pendingWrites.keys(), ...transferTests.keys(),
+        ...Array.from(playbackSessions.values(), binding => binding.slotId)])) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();
       await queueWrites;

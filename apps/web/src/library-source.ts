@@ -65,8 +65,9 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     closeHost = attachLibraryHost(channel.port1, host);
     worker.postMessage({ hostPort: channel.port2 }, [channel.port2]);
   }
-  const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void }>();
+  const pending = new Map<number, { resolve(value: unknown): void; reject(reason: Error): void; stop?: string }>();
   const books = new Map<string, AbortController>();
+  const streams = new Map<string, AbortController>();
   let serial = 0, closed = false;
   function terminate() {
     if (closed) return;
@@ -77,14 +78,22 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     pending.clear();
     for (const controller of books.values()) controller.abort();
     books.clear();
+    for (const controller of streams.values()) controller.abort();
+    streams.clear();
     worker.terminate();
     onClosed?.();
   }
   worker.onerror = worker.onmessageerror = terminate;
-  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown; readingId?: string }
-    | { readingRevoked: string } | OfflinePlayerRequest | ProviderRequest>) => {
+  worker.onmessage = ({ data }: MessageEvent<{ id: number; error?: string; value?: unknown; readingId?: string;
+      streamId?: string; renewed?: boolean }
+    | { readingRevoked: string } | { streamRevoked: string } | OfflinePlayerRequest | ProviderRequest>) => {
     if ('providerPort' in data) { providers.start(data); return; }
     if ('offlinePlayerPort' in data) { void forwardOfflinePlayerRequest(data); return; }
+    if ('streamRevoked' in data) {
+      streams.get(data.streamRevoked)?.abort();
+      streams.delete(data.streamRevoked);
+      return;
+    }
     if ('readingRevoked' in data) {
       books.get(data.readingRevoked)?.abort();
       books.delete(data.readingRevoked);
@@ -93,7 +102,14 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     const caller = pending.get(data.id);
     if (!caller) return;
     pending.delete(data.id);
+    if (caller.stop) streams.delete(caller.stop);
     if (data.error) caller.reject(new Error(data.error));
+    else if (data.streamId) {
+      const controller = data.renewed ? streams.get(data.streamId) : new AbortController();
+      if (!controller) return caller.reject(new Error('forbidden'));
+      streams.set(data.streamId, controller);
+      caller.resolve({ ...data.value as LibraryStream, accessSignal: controller.signal });
+    }
     else if (data.readingId) {
       const controller = new AbortController();
       books.set(data.readingId, controller);
@@ -105,7 +121,8 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void) {
     return new Promise<Awaited<ReturnType<WorkerCommands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
       const id = ++serial;
-      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<WorkerCommands[K]>>), reject });
+      const stop = method === 'update' && args[1] === 'stop' && typeof args[0] === 'string' ? args[0] : undefined;
+      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<WorkerCommands[K]>>), reject, stop });
       worker.postMessage({ id, method, args });
     });
   }

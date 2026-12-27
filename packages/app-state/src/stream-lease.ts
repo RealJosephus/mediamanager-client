@@ -13,12 +13,14 @@ export interface StreamLease {
 export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
   replace: (stream: LibraryStream) => void, expire: () => void,
   renewDecoder?: (next: LibraryStream, previous: number) => Promise<boolean>): StreamLease {
-  if (stream.expiresAtMs === undefined) return { check() {}, close() {} };
-  let deadline = stream.expiresAtMs;
+  const access = stream.accessSignal;
+  if (stream.expiresAtMs === undefined && !access) return { check() {}, close() {} };
+  let deadline = stream.expiresAtMs ?? Infinity;
   let closed = false, retry = 500, nextAttempt = Infinity;
   let hard: ReturnType<typeof setTimeout>, soft: ReturnType<typeof setTimeout>;
   function close() {
     closed = true;
+    access?.removeEventListener('abort', stop);
     clearTimeout(hard);
     clearTimeout(soft);
   }
@@ -46,7 +48,7 @@ export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
     if (closed) return;
     const until = deadline;
     const now = Date.now();
-    if (now >= until) return stop();
+    if (access?.aborted || now >= until) return stop();
     if (now < nextAttempt) return;
     // JS timers may be throttled while another Activity owns the display.
     // A native sample and the timer can arrive in the same event loop turn.
@@ -54,7 +56,7 @@ export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
     clearTimeout(soft);
     void refresh(stream.id, until).then(async next => {
       if (closed) return;
-      if (Date.now() >= until || next.id !== stream.id || next.slotId !== stream.slotId
+      if (Date.now() >= until || next.id !== stream.id || next.slotId !== stream.slotId || next.accessSignal !== access
         || next.expiresAtMs === undefined || !Number.isSafeInteger(next.expiresAtMs) || next.expiresAtMs <= until) return stop();
       if (renewDecoder) {
         // The old hard timer stays armed while the playback process accepts
@@ -89,6 +91,10 @@ export function watchStreamLease(stream: LibraryStream, refresh: Refresh,
       plan(deadline - lead);
     }
   }
-  arm();
+  if (access?.aborted) stop();
+  else {
+    access?.addEventListener('abort', stop, { once: true });
+    if (deadline !== Infinity) arm();
+  }
   return { check, close };
 }

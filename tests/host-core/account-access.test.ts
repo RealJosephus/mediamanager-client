@@ -55,16 +55,19 @@ test('renaming the signed-in user retains playback, while new grants replace the
   const f = await fixture(t);
   const { slotId, hub, events, check } = f;
   await hub.setServerAlias(slotId, 'My alias');
-  await hub.prepare('film', 0, [], true, { slotId });
+  const media = await hub.prepare('film', 0, [], true, { slotId });
+  assert.ok(media.accessSignal);
   assert.equal(await check(), false);
   f.rename('Current name');
   assert.equal(await check(), true);
   assert.deepEqual(events, ['check:1', 'check:1']);
+  assert.equal(media.accessSignal.aborted, false);
   assert.equal((await f.store.listConnectionSlots())[0]?.username, 'Current name');
   assert.equal(hub.realtimeSlots()[0]?.adminFeeds, undefined);
   f.elevate(true);
   assert.equal(await check(), true);
   assert.deepEqual(events.slice(-3), ['check:1', 'stop:1', 'dispose:1']);
+  assert.equal(media.accessSignal.aborted, true);
   assert.ok(hub.realtimeSlots()[0]?.adminFeeds);
   assert.ok((await f.store.listConnectionSlots())[0]?.capabilities.includes('declarativeAdmin'));
   f.elevate(false);
@@ -77,16 +80,39 @@ test('renaming the signed-in user retains playback, while new grants replace the
   assert.equal(events.some(step => step.startsWith('logout:')), false);
 });
 
+test('access is withdrawn before a slow restore can deliver a new session', async t => {
+  const f = await fixture(t);
+  const stream = await f.hub.prepare('film', 0, [], true, { slotId: f.slotId });
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  f.onRestore(async () => { entered.resolve(); await finish.promise; });
+  f.elevate(true);
+  const pending = f.check();
+  await entered.promise;
+  try {
+    assert.equal(stream.accessSignal?.aborted, true);
+    await assert.rejects(f.hub.prepare('film', 0, [], true, { slotId: f.slotId }), /forbidden/);
+    await assert.rejects(f.hub.loadAdminView(f.slotId), /forbidden/);
+  } finally { finish.resolve(); }
+  assert.equal(await pending, true);
+  const next = await f.hub.prepare('film', 0, [], true, { slotId: f.slotId });
+  assert.equal(next.accessSignal?.aborted, false);
+  await f.hub.release();
+  assert.equal(next.accessSignal?.aborted, true);
+  assert.deepEqual(f.events.filter(value => value.startsWith('stop:')), ['stop:1', 'stop:2']);
+});
+
 test('a late review cannot republish grants across a profile lock, even after unlocking the same slot', async t => {
   const f = await fixture(t);
   const { hub, slotId } = f;
   assert.equal(await hub.setProfileLock(slotId, '1234'), 'accepted');
+  const stream = await hub.prepare('film', 0, [], true, { slotId });
   const entered = Promise.withResolvers<AbortSignal>(), finish = Promise.withResolvers<void>();
   f.onCheck(async signal => { entered.resolve(signal); await finish.promise; });
   f.elevate(true);
   const pending = f.check();
   const signal = await entered.promise;
   await hub.lockProfiles();
+  assert.equal(stream.accessSignal?.aborted, true);
   assert.equal(signal.aborted, true);
   assert.equal(await f.check(), false);
   assert.equal(await hub.unlockProfile(slotId, '1234'), 'accepted');
@@ -125,10 +151,13 @@ test('overlapping notices coalesce and an expired account stays available only f
   assert.deepEqual(await Promise.all([first, ...more]), [false, false, false, false]);
   assert.deepEqual(f.events, ['check:1', 'check:1']);
   f.onCheck(async () => { throw Error('request'); });
+  const media = await f.hub.prepare('film', 0, [], true, { slotId: f.slotId });
   assert.equal(await f.check(), false);
+  assert.equal(media.accessSignal?.aborted, false);
   assert.equal(f.hub.realtimeSlots().length, 1);
   f.onCheck(async () => { throw Error('unauthorized'); });
   assert.equal(await f.check(), true);
+  assert.equal(media.accessSignal?.aborted, true);
   assert.deepEqual(f.hub.realtimeSlots(), []);
   assert.deepEqual((await f.hub.connectionOverview()).unavailable, [f.slotId]);
   assert.equal(f.events.at(-1), 'dispose:1');

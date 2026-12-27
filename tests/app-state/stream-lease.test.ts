@@ -8,6 +8,35 @@ const first: LibraryStream = { id: 'one', slotId: 'slot', selectedQualityId: 'au
   externalSubtitles: [], isHls: false, playMethod: 'DirectPlay', qualities: [], expiresAtMs: 18000, renewable: true };
 const second = { ...first, url: 'https://media.example/two', expiresAtMs: 26000 };
 
+test('revocation stops fixed and renewable decoders once, even during a late renewal', async t => {
+  let now = 10000;
+  t.mock.method(Date, 'now', () => now);
+  const owner = new AbortController();
+  const accessSignal = owner.signal;
+  const events: string[] = [];
+  const pending = Promise.withResolvers<LibraryStream>();
+  const watch = (name: string, fixed = true) => watchStreamLease({
+    ...first, expiresAtMs: fixed ? undefined : first.expiresAtMs, accessSignal,
+  }, async () => { events.push('refresh'); return pending.promise; },
+  () => events.push('replace'), () => events.push(name));
+  const fixed = watch('fixed');
+  watch('detached').close();
+  const live = watch('live', false);
+  t.after(live.close);
+  now = 16000;
+  live.check();
+  assert.deepEqual([...events], ['refresh']);
+  owner.abort();
+  pending.resolve({ ...second, accessSignal });
+  await pending.promise;
+  await Promise.resolve();
+  now = 30000;
+  live.check();
+  fixed.check();
+  watch('late');
+  assert.deepEqual(events, ['refresh', 'fixed', 'live', 'late']);
+});
+
 test('native clock samples can renew and expire a suspended panel without running its timers', async t => {
   let now = 10000;
   t.mock.method(Date, 'now', () => now);

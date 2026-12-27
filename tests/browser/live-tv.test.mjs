@@ -14,6 +14,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const directory = await mkdtemp(join(tmpdir(), 'mm-live-guide-'));
   const user = '1'.repeat(32), channel = '2'.repeat(32), program = '3'.repeat(32), play = '4'.repeat(32);
   const other = '5'.repeat(32);
+  const account = { Id: user, ServerId: 'live-guide', Name: 'Viewer', Policy: { IsAdministrator: false,
+    EnableMediaPlayback: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true } };
+  let holdRestore, revokedReads = 0;
   const sockets = new WebSocketServer({ noServer: true });
   let connections = 0;
   let reservation;
@@ -56,8 +59,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="32"><rect width="72" height="32" fill="#28788b"/></svg>');
     }
     if (path === 'Items/' + other + '/Images/Primary') return res.writeHead(404).end();
-    if (path === 'Users/AuthenticateByName') return json({ User: { Id: user, Policy: { EnableLiveTvAccess: true,
-      EnableLiveTvManagement: true } }, ServerId: 'live-guide', AccessToken: 'guide-token' });
+    if (path === 'Users/AuthenticateByName') return json({ User: account, ServerId: account.ServerId, AccessToken: 'guide-token' });
+    if (path === 'Users/Me') {
+      if (holdRestore && ++revokedReads > 1) await holdRestore.promise;
+      return json(account);
+    }
     if (path === 'media/live.m3u8' || /^media\/part\d\d\.ts$/.test(path)) {
       const bytes = await readFile(join(directory, path.slice(6)));
       return res.writeHead(200, { 'Content-Type': path.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl',
@@ -677,6 +683,24 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
     assert.equal(requests.find(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).body.MediaSourceId,
       'capture-Edition-A');
+    await recording.click();
+    await button('Pause').waitFor();
+    const beforeRevocation = requests.length;
+    holdRestore = Promise.withResolvers();
+    account.Policy.EnableMediaPlayback = false;
+    try {
+      // The socket payload is deliberately stale. Only the authenticated read
+      // can revoke access, even if restoring the replacement session stalls.
+      announce('UserUpdated', { Policy: { EnableMediaPlayback: true } });
+      await page.getByText('This account does not have access.', { exact: true }).waitFor();
+      await button('Stop playback').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => !window.mediaKeys.has('pause') && !window.mediaKeys.has('seekto'));
+      assert.equal(await page.locator('.stage .surface video, .stage .surface audio').count(), 0);
+      assert.ok(revokedReads >= 1);
+      const after = requests.slice(beforeRevocation);
+      assert.equal(after.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
+      assert.equal(after.filter(req => req.path.endsWith('/PlaybackInfo')).length, 0);
+    } finally { holdRestore.resolve(); }
     assert.deepEqual(errors, []);
   } catch (error) {
     t.diagnostic(JSON.stringify({ pending: [...pending.values()], errors }));

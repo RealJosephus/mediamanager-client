@@ -145,7 +145,7 @@ interface VideoProps {
 
 export function VideoPlayer(props: VideoProps) {
   const { network } = props;
-  if (!network?.refreshStream || network.stream.expiresAtMs === undefined)
+  if (!network?.refreshStream || network.stream.expiresAtMs === undefined && !network.stream.accessSignal)
     return <PlayerSurface {...props} key={network?.stream.expiresAtMs} />;
   return <LeasedVideo key={network.stream.id} {...props} network={network} />;
 }
@@ -162,19 +162,23 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
       if (!active) return;
       active = false;
       setNetwork(undefined);
-      if (network.failed) network.failed('expired');
+      if (network.failed) network.failed(network.stream.accessSignal?.aborted ? 'forbidden' : 'expired');
       else close.current();
     };
+    const access = network.stream.accessSignal;
     const lease = watchStreamLease(network.stream, network.refreshStream, next => {
       const current = snapshot.current;
       if (current?.state.ended) return stop();
+      // The old lease has closed, but the surface still owns the decoder
+      // until the asynchronous track handover finishes.
+      access?.addEventListener('abort', stop, { once: true });
       // Keep the old URL's cutoff in force while the native view supplies its track snapshot.
       const limit = setTimeout(stop, Math.max(0, network.stream.expiresAtMs! - Date.now()));
       void (current?.tracks() ?? Promise.resolve(undefined)).catch(() => undefined).then(tracks => {
         clearTimeout(limit);
         if (!active) return;
         const latest = snapshot.current;
-        if (Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
+        if (access?.aborted || Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
         setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
           restoreRendition: latest?.state.rendition ?? network.restoreRendition,
           position: next.isLive ? 0 : latest?.state.time ?? network.position,
@@ -186,9 +190,9 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') lease.check();
     });
-    return () => { active = false; subscription.remove(); lease.close(); };
+    return () => { active = false; access?.removeEventListener('abort', stop); subscription.remove(); lease.close(); };
   }, [network]);
-  if (!network) return null;
+  if (!network || network.stream.accessSignal?.aborted) return null;
   return <PlayerSurface {...props} key={network.stream.expiresAtMs} network={network}
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }

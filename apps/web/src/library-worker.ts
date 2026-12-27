@@ -5,7 +5,7 @@ import { playbackPluginPolicy } from '@mediamanager/app-state/playback-plugins';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
-import { createLibraryHub, type LibraryBook } from '@mediamanager/app-state/library';
+import { createLibraryHub, type LibraryBook, type LibraryStream } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots } from '@mediamanager/host-core';
 import type { LibraryRequest } from './library-source';
 import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
@@ -301,6 +301,16 @@ let playbackLane = idle;
 function respond(data: LibraryRequest, run: () => Promise<unknown>) {
   void run().then(
     value => {
+      if (data.method === 'prepare' || data.method === 'prepareTrack' || data.method === 'prepareLiveChannel'
+        || data.method === 'refreshStream') {
+        const { accessSignal, ...stream } = value as LibraryStream;
+        if (!accessSignal || accessSignal.aborted) return self.postMessage({ id: data.id, error: 'forbidden' });
+        const renewed = data.method === 'refreshStream';
+        // All renewals of the same host playback ID share one authority.
+        if (!renewed) accessSignal.addEventListener('abort',
+          () => self.postMessage({ streamRevoked: stream.id }), { once: true });
+        return self.postMessage({ id: data.id, value: stream, streamId: stream.id, renewed });
+      }
       if (data.method !== 'bookManifest') return self.postMessage({ id: data.id, value });
       // AbortSignal is local to this worker. Install the notification before
       // publishing the signed URL so an immediate relock cannot race delivery.
