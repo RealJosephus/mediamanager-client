@@ -46,6 +46,9 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         return json(200, { User: { Id: userId, Name: 'Viewer', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'realtime-fixture' });
       }
       if (!authorization.includes('Token="' + token + '"')) return json(401, {});
+      if (pathname === '/media/Users/' + userId) return json(200, {
+        Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: true },
+      });
       if (['/media/Sessions/Capabilities/Full', '/media/emby/Sessions/Capabilities/Full'].includes(pathname) && request.method === 'POST') {
         const parts = [];
         for await (const part of request) parts.push(part);

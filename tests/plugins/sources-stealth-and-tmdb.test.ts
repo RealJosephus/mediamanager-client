@@ -4,10 +4,11 @@ import { createServer, type IncomingMessage } from 'node:http';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { mergeCatalogEntries, resolveCardPresentation, resolveDetailTarget } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, createScopedStorage, validatePluginManifest, type SourcePreparedStream, type SourceRealtimeConnection } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, validatePluginManifest, type SourcePreparedStream, type SourceRealtimeConnection, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { beginDeviceSignIn as beginEmbySignIn, connectEmby, connectSource as openEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfTypes, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
+import { restoreSource as restoreManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 
 async function readJson(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -20,7 +21,7 @@ test('restoring an Emby dashboard verifies the current administrator before admi
   const login = { User: { Id: user, Policy: { IsAdministrator: true } }, ServerId: 'upstream', AccessToken: 'credential' };
   const storage = createScopedStorage(createMemoryBackend(), 'source-emby', 'dashboard');
   await storage.set('session', JSON.stringify({ address, login }));
-  let current = { ...login.User, ServerId: login.ServerId };
+  const current = { ...login.User, ServerId: login.ServerId };
   const context = { storage, address, deviceId: 'desktop', appVersion: '1', locale: 'en-US',
     async fetch(input: Parameters<typeof fetch>[0]) {
       assert.equal(String(input), address + '/emby/Users/' + user);
@@ -37,13 +38,54 @@ test('restoring an Emby dashboard verifies the current administrator before admi
     assert.deepEqual(JSON.parse(feed.stop), { MessageType: name + 'Stop' });
     assert.equal(feed.event, name);
   }
-  for (current of [{ ...current, ServerId: 'unrelated' }, { ...current, Policy: { IsAdministrator: false } }]) {
-    const restored = await restoreEmby(context);
-    assert.equal(restored.accountKind, 'user');
-    assert.equal(restored.realtime?.adminFeeds, undefined);
-    assert.equal('loadAdminState' in restored, false);
-  }
 });
+
+for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJellyfin], ['MediaManager', restoreManager]] as const) {
+  test(source + ' restores grants only from a matching account, including promotions, demotions and offline use', async () => {
+    const address = 'https://library.example/media', user = 'f'.repeat(32);
+    const login = { User: { Id: user, Name: 'Old name', Policy: { IsAdministrator: false, EnableLiveTvAccess: false } },
+      ServerId: 'upstream', AccessToken: 'credential' };
+    const storage = createScopedStorage(createMemoryBackend(), 'source', 'dashboard');
+    const persist = () => storage.set('session', JSON.stringify({ address, login }));
+    await persist();
+    const current = { Id: user, Name: 'New name', ServerId: login.ServerId, Policy: { IsAdministrator: true, EnableLiveTvAccess: true } };
+    let response = () => Response.json(current);
+    let requests = 0;
+    const context = { storage, address, deviceId: 'desktop', appVersion: '1', locale: 'en-US',
+      async fetch(input: Parameters<typeof fetch>[0], init?: RequestInit) {
+        requests++;
+        assert.equal(String(input), address + (source === 'Emby' ? '/emby' : '') + '/Users/' + user);
+        assert.match(new Headers(init?.headers).get(source === 'Emby' ? 'X-Emby-Authorization' : 'Authorization') ?? '',
+          /Token="credential"/);
+        return response();
+      } };
+    const promoted: SourceSession = await restore(context);
+    assert.equal(promoted.username, 'New name');
+    assert.ok(promoted.realtime?.adminFeeds);
+    assert.ok(promoted.loadAdminState);
+    assert.ok(promoted.scheduleRecording);
+    login.User.Policy.IsAdministrator = true;
+    await persist();
+    for (response of [() => Response.json({ ...current, Policy: { IsAdministrator: false, EnableLiveTvAccess: false } }),
+      () => new Response(null, { status: 503 }), () => Response.json({ ...current, Policy: [] })]) {
+      const restored: SourceSession = await restore(context);
+      assert.equal(restored.accountKind, 'user');
+      assert.equal(restored.realtime?.adminFeeds, undefined);
+      assert.equal('loadAdminState' in restored, false);
+      assert.equal(restored.scheduleRecording, undefined);
+    }
+    for (const mismatch of [{ ServerId: 'unrelated' }, { Id: 'e'.repeat(32) }]) {
+      response = () => Response.json({ ...current, ...mismatch });
+      await assert.rejects(restore(context), /identity-mismatch/);
+    }
+    response = () => Response.json({ ...current, Policy: { IsAdministrator: true, IsDisabled: true } });
+    await assert.rejects(restore(context), /unauthorized/);
+    response = () => new Response(null, { status: 401 });
+    await assert.rejects(restore(context), /unauthorized/);
+    await assert.rejects(restore({ ...context, address: address + '/unrelated' }), /forbidden/);
+    assert.equal(requests, 8);
+  });
+}
 
 test('only the consenting slot mints a direct MKV ticket and renewal ends with that selection', async () => {
   const address = 'https://library.example/media', base = 'https://edge.example/route/';

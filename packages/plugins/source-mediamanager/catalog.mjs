@@ -22,7 +22,7 @@ import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
-import { isManagementIdentity } from '../media-browser-auth.mjs';
+import { isManagementIdentity, restoreUserAccess } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 
@@ -290,19 +290,20 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
 
 /**
  * A signed-in source owns one server, one user's token and the reverse proxy base path.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, deviceStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, transport?: typeof fetch }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, restored?: boolean, version: string, deviceStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, transport?: typeof fetch }} input
  */
-export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, transport = fetch, deviceStorage }) {
+export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, restored = false, transport = fetch, deviceStorage }) {
   const root = serverRoot(address);
   let token = '';
   const request = createRequest(root, authorizationHeader(deviceId, version), transport, () => token);
   /** @type {CatalogLogin} */
-  const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
+  let login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
     method: 'POST', body: JSON.stringify({ Username: username, Pw: password }),
   })).json();
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
+  if (restored) login = { ...login, User: await restoreUserAccess(request, login.User, login.ServerId) };
   const syncPlay = groupPlayback(request, login.User);
   const socketUrl = new URL('socket', root);
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1010,6 +1011,7 @@ export async function restoreSource(context) {
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
   if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
+  if (context.address && serverRoot(context.address) !== serverRoot(saved.address)) throw new Error('forbidden');
   return openSource({ address: saved.address }, context, saved.login, true);
 }
 
@@ -1023,7 +1025,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot, transport: context.fetch, deviceStorage: context.storage });
+  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot, restored, transport: context.fetch, deviceStorage: context.storage });
   if (!restored) {
     try { await client.persistSession(context.storage); }
     catch (error) { await client.signOut().catch(() => undefined); throw error; }

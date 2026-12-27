@@ -16,8 +16,8 @@ import { playbackTicks, reportablePosition, transferSampler, buildQualities, mat
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
-import { accountHistory, currentAdmin, embyAdmin, embyAdminFeeds } from './admin.mjs';
+import { isManagementIdentity, restoreUserAccess, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
+import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
 import { sectionEditor } from './home-sections.mjs';
@@ -303,12 +303,13 @@ export async function connectEmby({ address, username, password, deviceId, versi
   const request = createRequest(root, authHeader, transport, () => token);
 
   /** @type {CatalogLogin} */
-  const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
+  let login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
     method: 'POST', body: JSON.stringify({ Username: username, Pw: password }),
   })).json();
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
       typeof login.User?.Id !== 'string' || !isSafePathSegment(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
+  if (restored) login = { ...login, User: await restoreUserAccess(request, login.User, login.ServerId || login.User.ServerId || login.SessionInfo?.ServerId) };
   const socketUrl = new URL('../embywebsocket', root);
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   socketUrl.searchParams.set('api_key', token);
@@ -373,8 +374,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (!token) throw new Error('unauthorized');
     return request(path, options);
   }
-  const administrator = !!serverId && policy?.IsAdministrator === true &&
-    (!restored || await currentAdmin(authorized, userId, serverId).catch(() => false));
+  const administrator = !!serverId && policy?.IsAdministrator === true;
   const admin = administrator
     ? embyAdmin(authorized, userId, serverId, locale, root, deviceId)
     : serverId && !isManagementIdentity(userId) && deletionGrant(policy)

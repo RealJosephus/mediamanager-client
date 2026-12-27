@@ -22,7 +22,7 @@ import { playbackTicks, reportablePosition, transferSampler, buildQualities, mat
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { isManagementIdentity, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
+import { isManagementIdentity, restoreUserAccess, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
 const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
 const splashscreen = { exposesLocation: (/** @type {unknown} */ version) => atLeast(version, '10.11') };
@@ -265,20 +265,21 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
 /**
  * Connect to a Jellyfin server with the user's account.
  * Never performs background crawling, cross-server writebacks, or unrequested plugin probes.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, version: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, restored?: boolean, version: string, clientIdentity?: string, deviceName?: string, transport?: typeof fetch, proxyStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage }} input
  */
-export async function connectJellyfin({ address, username, password, deviceId, version, clientIdentity, deviceName, loginSnapshot, transport = fetch, proxyStorage }) {
+export async function connectJellyfin({ address, username, password, deviceId, version, clientIdentity, deviceName, loginSnapshot, restored = false, transport = fetch, proxyStorage }) {
   const root = serverRoot(address);
   let token = '';
   const request = createRequest(root, authorizationHeader(deviceId, version, deviceName, clientIdentity), transport, () => token);
 
   /** @type {CatalogLogin} */
-  const login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
+  let login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
     method: 'POST', body: JSON.stringify({ Username: username, Pw: password }),
   })).json();
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
       typeof login.User?.Id !== 'string' || !guid.test(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
+  if (restored) login = { ...login, User: await restoreUserAccess(request, login.User, login.ServerId || login.User.ServerId || login.SessionInfo?.ServerId) };
   const syncPlay = groupPlayback(request, login.User);
   const socketUrl = new URL('socket', root);
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -936,6 +937,7 @@ export async function restoreSource(context) {
   if (!serialized) throw new Error('unauthorized');
   const saved = /** @type {{ address?: unknown, login?: CatalogLogin } | null} */ (JSON.parse(serialized));
   if (typeof saved?.address !== 'string' || !saved.login) throw new Error('response');
+  if (context.address && serverRoot(context.address) !== serverRoot(saved.address)) throw new Error('forbidden');
   return openSource({ address: saved.address }, context, saved.login, true);
 }
 
@@ -952,7 +954,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const danmuProbe = restored ? await context.storage.get('danmuProbe') === 'true' : values.danmuProbe === true;
   const client = await connectJellyfin({ address, username, password, deviceId: context.deviceId, version: context.nativeApi ? androidClient.version : context.appVersion,
     clientIdentity: context.nativeApi ? androidClient.name : undefined, deviceName: context.nativeApi ? androidClient.device : undefined,
-    loginSnapshot, transport: context.fetch, proxyStorage: context.storage });
+    loginSnapshot, restored, transport: context.fetch, proxyStorage: context.storage });
   if (!restored) {
     try {
       if (!isManagementIdentity(client.userId)) {

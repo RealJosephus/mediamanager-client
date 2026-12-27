@@ -1,6 +1,40 @@
 // @ts-check
 export const clientName = 'MediaManager';
 
+/**
+ * A saved token can outlive a role, a display name or a DVR grant. Verify
+ * the current account before constructing commands or feed subscriptions.
+ * The response may contain a profile PIN. Retain only the name and policy.
+ * @template {{ Id: string, Name?: string, Policy?: Record<string, any> }} T
+ * @param {(path: string, init?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} request
+ * @param {T} user @param {string | undefined} server
+ * @returns {Promise<T>}
+ */
+export async function restoreUserAccess(request, user, server) {
+  if (isManagementIdentity(user.Id)) return user;
+  const restricted = () => ({ ...user, Policy: {
+    ...user.Policy, IsAdministrator: false, EnableSubtitleManagement: false,
+    EnableLyricManagement: undefined, EnableContentDeletion: false, EnableContentDeletionFromFolders: [],
+    EnableLiveTvManagement: false, SyncPlayAccess: 'None',
+  } });
+  if (!server) return restricted();
+  let current;
+  try {
+    current = await (await request('Users/' + encodeURIComponent(user.Id), { timeoutMs: 5000 })).json();
+  } catch (reason) {
+    if (reason instanceof Error && ['unauthorized', 'forbidden'].includes(reason.message)) throw reason;
+    // Keep an offline profile available without restoring privileged controls.
+    return restricted();
+  }
+  if (current?.Id !== undefined && current.Id !== user.Id ||
+      current?.ServerId !== undefined && current.ServerId !== server) throw new Error('identity-mismatch');
+  if (current?.Policy?.IsDisabled === true) throw new Error('unauthorized');
+  if (!current?.Id || !current.ServerId || !current.Policy || typeof current.Policy !== 'object' ||
+      Array.isArray(current.Policy) || typeof current.Policy.IsAdministrator !== 'boolean') return restricted();
+  return { ...user, Name: typeof current.Name === 'string' && current.Name.trim() ? current.Name : user.Name,
+    Policy: current.Policy };
+}
+
 /** @param {string} deviceId @param {string} version @param {string} [deviceName] @param {string} [name] */
 export function authorizationHeader(deviceId, version, deviceName = clientName, name = clientName) {
   if (typeof version !== 'string' || !version.trim()) throw new Error('request');
