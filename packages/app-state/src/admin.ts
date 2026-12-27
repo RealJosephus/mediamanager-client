@@ -53,7 +53,11 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [selection, setSelection] = useState<{ id: string; key?: string }>();
   const [draft, setDraft] = useState<Readonly<Record<string, unknown>>>({});
   const [busy, setBusy] = useState(true);
-  const [foreground, setForeground] = useState(true);
+  const [foreground, showForeground] = useState(true);
+  const visibleNow = useRef(true);
+  const disclosureRevision = useRef(0);
+  const draftRevision = useRef(0);
+  const [draftVersion, setDraftVersion] = useState(0);
   const [reviewing, setReviewing] = useState(false);
   const [pending, setPending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -63,18 +67,33 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<SourceAdminActionResult>();
   const disclosure = result?.outcome === 'completed' && result.secret ? result : undefined;
-  const dismiss = useCallback(() => setResult(current => current?.secret ? undefined : current), []);
+  const dismiss = useCallback(() => {
+    ++disclosureRevision.current;
+    setResult(current => current?.secret ? undefined : current);
+  }, []);
+  const setForeground = useCallback((visible: boolean) => {
+    visibleNow.current = visible;
+    if (!visible) dismiss();
+    showForeground(visible);
+  }, [dismiss]);
   const suspend = useCallback(() => {
     dismiss();
-    if (!view) return;
-    setDraft(current => {
-      const clean = { ...current };
-      for (const section of view.schema.sections) for (const field of section.fields) {
-        if (field.kind === 'secret') clean[field.id] = view.values[field.id];
-      }
-      return clean;
-    });
+    if (!view?.schema.sections.some(section => section.fields.some(field => field.kind === 'secret'))) return;
+    setDraftVersion(++draftRevision.current);
+    setDraft(current => resetSubmittedSecrets(view, current, current));
   }, [dismiss, view]);
+  // A slow preview, failed reload or reconciliation still owns the draft
+  // captured before suspension. Never restore its discarded credentials.
+  function recoverDraft(snapshot: AdminView, values: typeof draft) {
+    return draftVersion === draftRevision.current ? values : resetSubmittedSecrets(snapshot, values, values);
+  }
+  function checkPrivateInputs(snapshot: AdminView, values: typeof draft) {
+    if (draftVersion === draftRevision.current && visibleNow.current) return;
+    if (snapshot.schema.sections.some(group => group.fields.some(field =>
+      field.kind === 'secret' && Object.hasOwn(values, field.id) && different(values[field.id], snapshot.values[field.id])))) {
+      throw new Error('admin-private-input-expired');
+    }
+  }
   useEffect(() => {
     if (!disclosure) return;
     const timer = setTimeout(dismiss, 60_000);
@@ -138,6 +157,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   function refresh(previous: AdminView, current: typeof draft, next: AdminView, review: boolean, saved = {}) {
+    current = recoverDraft(previous, current);
     const { values, pending, locked } = refreshDraft(previous, current, next, saved);
     const retained = new Set(pending.map(id => pathDraftKey(next, id)));
     for (const key of directories.current.keys()) if (!retained.has(key)) directories.current.delete(key);
@@ -183,6 +203,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     try {
       let next = await load();
       if (token !== lifetime.current) return;
+      values = recoverDraft(previous, values);
       // Rebuild a dependent section before rebasing its edited inputs. A
       // freshly loaded form only knows the currently saved choices.
       if (next.previewFields?.some(id => previous.previewFields?.includes(id) &&
@@ -197,7 +218,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     } catch {
       if (token !== lifetime.current) return;
       setError('refresh-failed');
-      setDraft(values);
+      setDraft(recoverDraft(previous, values));
       setConflict({ locked: [], unavailable: true });
     }
   }
@@ -291,6 +312,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     return run(async snapshot => {
       await checkDirectories(snapshot, changed);
       if (token !== lifetime.current) return;
+      checkPrivateInputs(snapshot, changed);
       const next = await host.saveAdminView(slotId, snapshot.revision, changed);
       if (token !== lifetime.current) return;
       refresh(snapshot, draft, next, false, changed);
@@ -318,10 +340,12 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     const secrets = section.fields.filter(field => field.kind === 'secret' && !view?.editableFields?.includes(field.id));
     const retained = secrets.length ? { ...draft, ...Object.fromEntries(secrets.map(field => [field.id, ''])) } : draft;
     const token = lifetime.current;
+    const reveal = visibleNow.current ? disclosureRevision.current : undefined;
     await run(async snapshot => {
-      if (secrets.length) setDraft(retained);
+      if (secrets.length) setDraft(recoverDraft(snapshot, retained));
       await checkDirectories(snapshot, values);
       if (token !== lifetime.current) return;
+      checkPrivateInputs(snapshot, values);
       if (section.fields.some(field => field.id === actionId && field.cancellable)) {
         setCancellation({ revision: snapshot.revision, actionId, requested: false });
       }
@@ -333,7 +357,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
         removed(outcome.message);
         return;
       }
-      setResult(outcome);
+      setResult(outcome.secret && (!visibleNow.current || reveal !== disclosureRevision.current)
+        ? { outcome: 'blocked', message: '', messageCode: 'operation.disclosureExpired' }
+        : outcome);
       if (outcome.outcome === 'blocked' && outcome.refresh) await reconcile(snapshot, retained);
       else if (outcome.outcome === 'completed' && outcome.refresh !== false) {
         if (outcome.returnToParent && trail.length && !outcome.secret && !snapshot.schema.sections.some(group =>
@@ -353,7 +379,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
           if (token === lifetime.current) refresh(snapshot, retained, next, false, completed);
         } catch {
           if (token !== lifetime.current) return;
-          setDraft({ ...retained, ...completed });
+          setDraft(recoverDraft(snapshot, { ...retained, ...completed }));
           setError('refresh-failed');
           setConflict({ locked: [], unavailable: true });
         }
@@ -507,7 +533,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   return { view, draft, busy, cancellation, cancelAction, error, result: disclosure ? undefined : result, disclosure, dismiss, suspend, guard,
     liveTopic, invalidateLive, setForeground, refreshing, applyQuery,
     query: inputs && activeSection === inputs ? query : undefined,
-    fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : view?.revision + ':' + activeSection?.id,
+    fieldKey: statusSection ? JSON.stringify([slotId, currentPage, activeSection?.id]) : JSON.stringify([view?.revision, activeSection?.id, draftVersion]),
     setValue, changes, save, saveDocument, fieldActions, dirty, trail, pages, currentPage,
     discard, modified, activeInput, actionInput, retryLoad, conflict, selectedSection, selectSection,
     confirmDraft: () => { if (!busy && !conflict?.unavailable) { setConflict(undefined); setError(undefined); } },
@@ -522,6 +548,7 @@ export function adminErrorKey(code: string) {
     case 'unauthorized': return 'errors:adminUnauthorized';
     case 'configuration-changed': return 'errors:adminConflict';
     case 'configuration-secrets-changed': return 'errors:adminSecretConflict';
+    case 'admin-private-input-expired': return 'admin:privateInputExpired';
     case 'configuration-unverified': return 'errors:adminUnverified';
     case 'refresh-failed': return 'errors:adminRefresh';
     case 'invalid-path-rule': return 'errors:pathRule';

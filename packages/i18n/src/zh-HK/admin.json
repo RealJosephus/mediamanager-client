@@ -1,4 +1,6 @@
 {
+  "disclosureExpired": "應用程式已切換到背景。請重新要求查看密鑰。",
+  "privateInputExpired": "應用程式已切換到背景。請重新填寫已清空的敏感欄位再提交。",
   "noPage": "伺服器未提供此頁面資源。",
   "noRequest": "請求不可用。",
   "tooLarge": "設定過大。",

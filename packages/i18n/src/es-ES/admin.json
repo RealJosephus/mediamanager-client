@@ -1,4 +1,6 @@
 {
+  "disclosureExpired": "La aplicación pasó a segundo plano. Vuelve a solicitar el dato secreto para verlo.",
+  "privateInputExpired": "La aplicación pasó a segundo plano. Rellena de nuevo los campos confidenciales que se borraron antes de enviar el formulario.",
   "noPage": "El servidor no proporcionó este recurso de la página.",
   "noRequest": "Solicitud no disponible.",
   "tooLarge": "La configuración es demasiado grande.",

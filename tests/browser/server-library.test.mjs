@@ -1391,6 +1391,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const signedManifest = name => ({ Name: name, Url: 'https://repo.example/list?token=hidden-' + name, Enabled: false });
   let repositories = [signedManifest('Archive'), signedManifest('Mirror')], repositoryWrites = 0;
   const installing = Promise.withResolvers(), cancelled = Promise.withResolvers();
+  const revealing = Promise.withResolvers(), releaseKey = Promise.withResolvers();
+  t.after(() => releaseKey.resolve());
+  let delayKey = false;
   let installationId;
   let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
@@ -1477,7 +1480,13 @@ test('administrator API keys manage backups, viewer templates and plugin release
         NodePackage: { id: 'example', retained: false }, versions: [{
         name: 'Fixture', owner: 'Example publisher', version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
       }] }]);
-      case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
+      case '/Auth/Keys':
+        if (delayKey) {
+          delayKey = false;
+          revealing.resolve();
+          await releaseKey.promise;
+        }
+        return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }, { Id: declaredId, Name: 'Artwork service' }]);
       case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin', Version: '1.0.0', Status: 'Active',
         NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } },
@@ -1694,6 +1703,21 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('button', { name: 'Kitchen receiver', exact: true }).click();
   await page.getByRole('button', { name: 'Show API key' }).click();
   assert.equal(await page.getByText('receiver-private-key', { exact: true }).count(), 0);
+  delayKey = true;
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Show API key' }).click();
+  await Promise.race([revealing.promise, new Promise((_, reject) => AbortSignal.timeout(15_000)
+    .addEventListener('abort', () => reject(new Error('Key disclosure was never requested'))))]);
+  // Headless tabs may all remain visible. Drive the same lifecycle events
+  // sent when a page enters and returns from the back/forward cache.
+  const leaveAndReturn = () => page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  });
+  await leaveAndReturn();
+  releaseKey.resolve();
+  await page.getByRole('alert').filter({ hasText: 'Request the secret again to view it.' }).waitFor();
+  assert.equal(await page.getByText('receiver-private-key', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Show API key' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Show API key' }).click();
   const disclosure = page.getByRole('dialog', { name: 'API key', exact: true });
   await disclosure.getByText('receiver-private-key', { exact: true }).waitFor();
@@ -1833,6 +1857,13 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.equal(await page.locator('.admin-panel iframe').count(), 0);
   assert.doesNotMatch(await page.locator('.admin-panel').innerHTML(), /stored-access-code|internal-marker/);
   await download.click();
+  await code.fill('discard-this-on-suspension');
+  await leaveAndReturn();
+  await page.waitForFunction(() => {
+    const input = document.querySelector('.admin-panel input[type=password]');
+    return input instanceof HTMLInputElement && input.value === '';
+  });
+  assert.equal(await download.getAttribute('aria-checked'), 'true');
   await code.fill('new-access-code');
   await adminButton('Back to Server plugins').click();
   await guard.waitFor();

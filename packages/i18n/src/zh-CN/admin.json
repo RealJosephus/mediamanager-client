@@ -1,4 +1,6 @@
 {
+  "disclosureExpired": "应用已切到后台。请重新请求查看密钥。",
+  "privateInputExpired": "应用已切到后台。请重新填写已清空的敏感字段后再提交。",
   "noPage": "服务器未提供此页面资源。",
   "noRequest": "请求不可用。",
   "tooLarge": "配置过大。",

@@ -35,14 +35,26 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   }), [source]);
   const admin = useLibraryAdmin(host, slot.slotId, undefined, revision, entry, close);
   useEffect(() => {
-    const changed = () => {
-      admin.setForeground(!window.document.hidden);
-      if (!window.document.hidden) admin.invalidateLive();
+    const leave = () => {
+      admin.setForeground(false);
+      admin.suspend();
     };
-    admin.setForeground(!window.document.hidden);
+    const changed = () => {
+      if (window.document.hidden) return leave();
+      admin.setForeground(true);
+      admin.invalidateLive();
+    };
+    if (window.document.hidden) leave();
+    else admin.setForeground(true);
     window.document.addEventListener('visibilitychange', changed);
-    return () => window.document.removeEventListener('visibilitychange', changed);
-  }, [admin.setForeground, admin.invalidateLive]);
+    window.addEventListener('pagehide', leave);
+    window.addEventListener('pageshow', changed);
+    return () => {
+      window.document.removeEventListener('visibilitychange', changed);
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('pageshow', changed);
+    };
+  }, [admin.setForeground, admin.invalidateLive, admin.suspend]);
   useEffect(() => {
     if (admin.liveTopic) return source.watchAdmin(slot.slotId, admin.liveTopic, admin.invalidateLive);
   }, [source, slot.slotId, admin.liveTopic, admin.invalidateLive]);
@@ -51,12 +63,6 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   const { selectedSection, selectSection: setSelectedSection } = admin;
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
-  useEffect(() => {
-    const hide = () => { if (window.document.hidden) admin.suspend(); };
-    hide();
-    window.document.addEventListener('visibilitychange', hide);
-    return () => window.document.removeEventListener('visibilitychange', hide);
-  }, [admin.disclosure, admin.suspend]);
   useEffect(() => {
     if (!admin.dirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };

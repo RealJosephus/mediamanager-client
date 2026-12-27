@@ -23,6 +23,10 @@ test('a disputed save drops submitted secrets before refresh and preserves indep
   assert.equal(resetSubmittedSecrets(state, draft, { note: 'pending' }), draft);
   const latest = { ...state, values: { ...state.values, name: 'two' } };
   assert.deepEqual(refreshDraft(state, safe, latest).values, { ...safe, name: 'two' });
+  const suspended = resetSubmittedSecrets(state, draft, draft);
+  assert.deepEqual(refreshDraft(state, suspended, latest), {
+    values: { name: 'two', note: 'pending', key: '', token: '' }, pending: ['note'], locked: [],
+  });
 });
 
 test('record drafts follow label translations but never switch column identities or permissions', () => {

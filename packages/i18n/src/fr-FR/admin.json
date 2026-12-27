@@ -1,4 +1,6 @@
 {
+  "disclosureExpired": "L’application est passée en arrière-plan. Demandez à nouveau à afficher la valeur secrète.",
+  "privateInputExpired": "L’application est passée en arrière-plan. Renseignez à nouveau les champs confidentiels effacés avant l’envoi.",
   "noPage": "Le serveur n’a pas fourni cette ressource de page.",
   "noRequest": "Requête indisponible.",
   "tooLarge": "Configuration trop volumineuse.",

@@ -1,4 +1,6 @@
 {
+  "disclosureExpired": "Die App wurde in den Hintergrund verschoben. Fordern Sie den geheimen Wert erneut an, um ihn anzuzeigen.",
+  "privateInputExpired": "Die App wurde in den Hintergrund verschoben. Füllen Sie die geleerten vertraulichen Felder vor dem Absenden erneut aus.",
   "noPage": "Der Server hat diese Seitenressource nicht bereitgestellt.",
   "noRequest": "Anfrage nicht verfügbar.",
   "tooLarge": "Konfiguration zu groß.",
