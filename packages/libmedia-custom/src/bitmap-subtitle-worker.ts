@@ -1,3 +1,4 @@
+import { matroskaBitmapTimeline } from './matroska-subtitles.ts';
 import { xsubFrame } from './xsub.ts';
 import { bitmapInk } from './subtitle-ink.ts';
 import { initWasm, DvbParser, PgsParser, VobSubParserLowLevel } from 'libbitsub';
@@ -6,7 +7,7 @@ import { readRemoteSubtitle } from './remote-subtitle.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 
 export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
-export type BitmapRequest = { file: File; vobSubData?: File } | { remote: BitmapRemote } | { index: number }
+export type BitmapRequest = { file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote } | { index: number }
   | { embedded: true } | { update: BitmapUpdate; position: number };
 export type BitmapReply =
   | { type: 'ready'; starts: Float64Array; file?: File }
@@ -128,7 +129,7 @@ async function load(file: File, vobSubData?: File) {
     vob.loadFromData(index.text, new Uint8Array(await vobSubData.arrayBuffer()));
     timeOrigin = index.origin;
   }
-  else vob.loadFromMks(new Uint8Array(await file.arrayBuffer()));
+  else throw Error('Missing VobSub data file');
   return vob;
 }
 
@@ -137,11 +138,6 @@ async function load(file: File, vobSubData?: File) {
 async function loadRemote({ url, format }: BitmapRemote) {
   const signal = new AbortController().signal;
   await initWasm();
-  if (format === 'mks') {
-    const file = await readRemoteSubtitle(url, format, signal);
-    parser = await load(file);
-    return file;
-  }
   const pgs = new PgsParser();
   parser = pgs;
   let published = 0, last = 0;
@@ -176,8 +172,20 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
     }
     if (!('index' in data)) {
       let file: File | undefined;
-      if ('remote' in data) file = await loadRemote(data.remote);
-      else parser = await load(data.file, data.vobSubData);
+      if ('remote' in data && data.remote.format === 'mks') {
+        file = await readRemoteSubtitle(data.remote.url, 'mks', new AbortController().signal);
+      } else if ('remote' in data) file = await loadRemote(data.remote);
+      const local = 'file' in data ? data.file : undefined;
+      const sidecar = local ?? file;
+      if (sidecar && /\.mks$/i.test(sidecar.name)) {
+        if (sidecar.size > maxVobSubBytes) throw Error('Matroska subtitle too large');
+        const result = await matroskaBitmapTimeline(new Uint8Array(await sidecar.arrayBuffer()),
+          'mksTrack' in data ? data.mksTrack : undefined);
+        timeline = result.timeline;
+        self.postMessage({ type: 'ready', starts: result.starts, file } satisfies BitmapReply);
+        return;
+      }
+      if ('file' in data) parser = await load(data.file, data.vobSubData);
       if (!parser.count) throw Error('The bitmap subtitle file contains no cues.');
       const times = parser.getTimestamps();
       self.postMessage({ type: 'ready', starts: timeOrigin ? times.map(time => time + timeOrigin) : times, file } satisfies BitmapReply);

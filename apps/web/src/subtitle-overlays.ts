@@ -1,5 +1,5 @@
 import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
-import { maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
+import { inspectBitmapSidecar, maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { readRemoteSubtitle, type RemoteSubtitleFormat } from '@mediamanager/libmedia-custom/remote-subtitle';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { readRemoteSubtitleFonts, readSubtitleFonts } from '@mediamanager/libmedia-custom/subtitle-fonts';
@@ -126,6 +126,18 @@ export async function prepareSubtitleFiles(captions: readonly LocalCaption[], si
   const plain: LocalCaption[] = [], overlays: LocalCaption[] = [];
   for (const caption of captions) {
     if (!/\.(?:ass|ssa|sup|mks|idx)$/i.test(caption.input.name)) { plain.push(caption); continue; }
+    if (/\.mks$/i.test(caption.input.name) && caption.input.size <= maxVobSubBytes) {
+      const tracks = await inspectBitmapSidecar(caption.input, signal).catch(() => []);
+      signal.throwIfAborted();
+      if (tracks.length > 1) {
+        for (const [ordinal, track] of tracks.entries()) {
+          const language = track.language || caption.language;
+          const label = caption.label + ' · ' + mediaTrackLabel({ title: track.name, language }, ordinal + 1);
+          overlays.push({ ...caption, mksTrack: track.number, label, language });
+        }
+        continue;
+      }
+    }
     if (!caption.vobSubData || caption.input.size > maxVobSubBytes - caption.vobSubData.size) { overlays.push(caption); continue; }
     const entries = await readVobSubTracks(caption.input, signal).catch(() => []);
     signal.throwIfAborted();
@@ -306,7 +318,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         }
       } else if (file && /\.(?:sup|mks|idx)$/i.test(file.input.name)) {
         const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
-        overlay = await createBitmapOverlay({ ...surface, onInk, video, file: file.input, vobSubData: file.vobSubData, signal: request.signal,
+        overlay = await createBitmapOverlay({ ...surface, onInk, video, file: file.input, mksTrack: file.mksTrack, vobSubData: file.vobSubData, signal: request.signal,
           onError: () => { if (!request.signal.aborted) reportUnreadable(file.label); } });
       } else {
         const [{ createAssOverlay }, subtitles] = await Promise.all([

@@ -3,9 +3,9 @@ import type { BitmapRemote, BitmapReply, BitmapRequest } from './bitmap-subtitle
 import type { ReadBitmaps } from './embedded-bitmap.ts';
 
 export type { ReadBitmaps };
-type Options = ({ file: File; vobSubData?: File; remote?: never; read?: never }
-  | { file?: never; vobSubData?: never; remote: BitmapRemote; read?: never }
-  | { file?: never; vobSubData?: never; remote?: never; read: ReadBitmaps }) & {
+type Options = ({ file: File; mksTrack?: number; vobSubData?: File; remote?: never; read?: never }
+  | { file?: never; mksTrack?: never; vobSubData?: never; remote: BitmapRemote; read?: never }
+  | { file?: never; mksTrack?: never; vobSubData?: never; remote?: never; read: ReadBitmaps }) & {
   container: HTMLElement;
   video?: HTMLVideoElement;
   frame(): { time: number; width: number; height: number };
@@ -26,7 +26,7 @@ function cueAt(starts: Float64Array, milliseconds: number) {
 }
 
 /** Own one parser worker for the selected file. Transfer cropped pixels only when the cue changes. */
-export async function createBitmapOverlay({ file, vobSubData, remote, read, container, video, frame, signal, onError, onComplete, onInk }: Options) {
+export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, read, container, video, frame, signal, onError, onComplete, onInk }: Options) {
   signal.throwIfAborted();
   const layer = container.ownerDocument.createElement('div'), canvas = container.ownerDocument.createElement('canvas');
   layer.className = 'bitmap-subtitles';
@@ -127,7 +127,7 @@ export async function createBitmapOverlay({ file, vobSubData, remote, read, cont
         }
         if (data.type === 'error') reject(Error(data.message));
       };
-      const request: BitmapRequest = read ? { embedded: true } : remote ? { remote } : { file, vobSubData };
+      const request: BitmapRequest = read ? { embedded: true } : remote ? { remote } : { file, mksTrack, vobSubData };
       worker.postMessage(request);
     });
     cancelLoad = undefined;

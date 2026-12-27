@@ -1,5 +1,5 @@
 interface Bounds { start: number; end: number }
-interface EbmlElement extends Bounds { id: number; offset: number; size: number; complete: boolean }
+export interface EbmlElement extends Bounds { id: number; offset: number; size: number; complete: boolean }
 
 const EBML_HEADER_ID = 0x1a45dfa3;
 const SEGMENT_ID = 0x18538067;
@@ -28,7 +28,7 @@ const CUE_TRACK_ID = 0xf7;
 const CUE_CLUSTER_POSITION_ID = 0xf1;
 const CUE_RELATIVE_POSITION_ID = 0xf0;
 
-function readVint(bytes: Uint8Array, at: number, end: number, kind: 'id' | 'size' | 'number' | 'delta') {
+export function readVint(bytes: Uint8Array, at: number, end: number, kind: 'id' | 'size' | 'number' | 'delta') {
   const first = bytes[at];
   if (!first) return;
   const width = 1 + Math.clz32(first << 24);
@@ -48,7 +48,7 @@ function readVint(bytes: Uint8Array, at: number, end: number, kind: 'id' | 'size
   if (unknown || Number.isSafeInteger(value)) return { value: unknown ? Infinity : value, next: at + width };
 }
 
-function* ebmlElements(data: Uint8Array, bounds: Bounds = { start: 0, end: data.length }): Generator<EbmlElement> {
+export function* ebmlElements(data: Uint8Array, bounds: Bounds = { start: 0, end: data.length }): Generator<EbmlElement> {
   let offset = bounds.start;
   while (offset < bounds.end) {
     const id = readVint(data, offset, bounds.end, 'id');
@@ -61,7 +61,7 @@ function* ebmlElements(data: Uint8Array, bounds: Bounds = { start: 0, end: data.
   }
 }
 
-function readUint(data: Uint8Array, element: EbmlElement): number | undefined {
+export function readUint(data: Uint8Array, element: EbmlElement): number | undefined {
   if (!element.complete || element.size > 8) return;
   let value = 0;
   for (let i = element.start; i < element.end; i++) value = value * 256 + data[i]!;

@@ -3092,6 +3092,8 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
     await writeFile(join(folder, 'Film.fr.vtt'), encode(vtt));
     await writeFile(join(folder, 'Film.it.SRT'), Buffer.from('\ufeff1\r\n00:00:00,000 --> 00:00:15,125\r\nSubRip opening', 'utf16le'));
     if (route === 'direct') {
+      execFileSync('ffmpeg', ['-v', 'error', '-i', sup, '-i', mks, '-map', '0:s', '-map', '1:s', '-c', 'copy',
+        '-metadata:s:s:0', 'title=BD overlay', '-metadata:s:s:1', 'title=DVD overlay', '-f', 'matroska', join(folder, 'Film.both.mks')]);
       await writeFile(join(folder, 'Film.de.srt'), '1\n00:00:05,000 --> 00:00:02,000\nReversed timestamps\n');
       for (const name of ['Film.bad.sup', 'Film.bad.mks']) await writeFile(join(folder, name), Buffer.from([1, 2, 3]));
       await writeFile(join(folder, 'Film.bad.idx'), 'size: 720x480\nid: en, index: 0\ntimestamp: 00:00:00:000, filepos: 00000000\n');
@@ -3148,7 +3150,7 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       const chooser = await opening;
       const accepted = (await chooser.element().getAttribute('accept')).split(',');
       for (const extension of ['.srt', '.vtt', '.ass', '.ssa', '.sup', '.mks', '.idx', '.sub']) assert.ok(accepted.includes(extension));
-      const names = ['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks', 'Film.bad.sup', 'Film.bad.mks'];
+      const names = ['Film.mp4', 'Film.it.SRT', 'Film.fr.vtt', 'Film.en.ass', 'Film.de.srt', 'Film.en.sup', 'Film.ja.mks', 'Film.both.mks', 'Film.bad.sup', 'Film.bad.mks'];
       await chooser.setFiles([...names, 'Film.dvd.idx', 'Film.dvd.sub', 'Film.bad.idx', 'Film.bad.sub'].map(name => join(root, 'direct', name)));
       await page.locator('.osd-title').getByRole('heading', { name: 'Film.mp4', exact: true }).waitFor();
       assert.equal(await page.locator('[data-panel=queue]').count(), 0, 'Subtitle companions are not separate movies');
@@ -3213,10 +3215,10 @@ test('renders text, styled and bitmap captions on native, hybrid and software vi
       await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
       await pixels(false);
     }
-    // SUP + DVD in MKS share a baseline. Each parser survives independent
-    // pauses, delay changes, swaps and restoring a single track.
-    await chooseTrack(group, 'Film.en.sup');
-    await chooseTrack(group, 'Film.ja.mks', /^Secondary subtitles/);
+    // Select both independent tracks of one Matroska sidecar, or the
+    // same formats from standalone companion files on the other routes.
+    await chooseTrack(group, route === 'direct' ? /Film\.both\.mks .*BD overlay/ : 'Film.en.sup');
+    await chooseTrack(group, route === 'direct' ? /Film\.both\.mks .*DVD overlay/ : 'Film.ja.mks', /^Secondary subtitles/);
     await page.waitForFunction(() => {
       const items = [...document.querySelectorAll('.surface .bitmap-subtitles canvas[data-subtitle-slot]')];
       if (items.length !== 2 || items.some(item => item.hidden)) return false;

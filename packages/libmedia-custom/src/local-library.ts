@@ -1,5 +1,6 @@
 import { companionAudioFiles, type AssociatedAudioFile } from './companion-audio.ts';
 import { companionOwner, companionStem } from '../../plugin-sdk/src/companion-names.ts';
+export { inspectBitmapSidecar } from './matroska-subtitles.ts';
 export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv|ssif|wmv|3gp)$/i;
@@ -14,7 +15,7 @@ export function localPhoto(file: File) {
   return /\.(?:jpe?g|jfif|png|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(file.name)
     || /^image\/(?:jpeg|png|gif|webp|avif|bmp|heic|heif|tiff)$/i.test(file.type);
 }
-export interface LocalCaption { input: File; language: string; label: string; vobSubData?: File }
+export interface LocalCaption { input: File; language: string; label: string; mksTrack?: number; vobSubData?: File }
 export interface UnmatchedFile { file: File; reason: 'ambiguousVideo' | 'missingVideo' | 'missingVobSub' | 'audioNeedsFolder' }
 
 const stem = (file: File) => companionStem(file.name);

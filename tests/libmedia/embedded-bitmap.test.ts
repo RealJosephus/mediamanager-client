@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bitmapInk } from '../../packages/libmedia-custom/src/subtitle-ink.ts';
 import { BitmapTimeline, dvbDisplay, pgsDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
+import { matroskaBitmaps, matroskaBitmapTimeline } from '../../packages/libmedia-custom/src/matroska-subtitles.ts';
 import { matroskaElementHeader, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 
 const pgs: BitmapUpdate = { generation: 1, format: 'pgs', packets: [], ended: false, invalid: false };
@@ -41,11 +42,18 @@ test('retains the active palette epoch until a later epoch is safe to use and re
   assert.throws(() => track.push({ ...pgs, packets: [packet(151000, Uint8Array.of(0x16, 1))], ended: true }, 0), /Incomplete/);
 });
 
-test('a DVD packet is rewrapped as a single Matroska track with unmodified codec-private and SPU bytes', () => {
+test('a DVD packet is rewrapped as a single Matroska track with unmodified codec-private and SPU bytes', async () => {
   const privateData = new TextEncoder().encode('size: 720x480\npalette: ' + 'ffffff,'.repeat(15) + '000000\n');
   for (const size of [125, 127, 128, 16383, 16384, 64000]) {
     const data = new Uint8Array(size).fill(0xa6);
     const file = vobSubPacket(privateData, packet(3000, data, 5000));
+    assert.deepEqual(matroskaBitmaps(file).map(track => [track.number, track.format]), [[1, 'vobsub']]);
+    await assert.rejects(matroskaBitmapTimeline(file, 2), /Unknown/);
+    const { timeline, starts } = await matroskaBitmapTimeline(file);
+    assert.deepEqual(timeline.header, privateData);
+    assert.deepEqual(starts, Float64Array.of(0));
+    assert.deepEqual(timeline.displays[0]!.data, data);
+    assert.equal(timeline.displays[0]!.duration, 5000);
     const root = matroskaElementHeader(file)!;
     assert.equal(root.id, 0x1a45dfa3);
     const segment = matroskaElementHeader(file.subarray(root.headerLength + root.payloadLength))!;
