@@ -13,6 +13,8 @@ import {
 
 export interface ConnectionSlot {
   slotId: string;
+  /** Advances on credential replacement without changing the saved account identity. */
+  loginRevision?: number;
   pluginId: string;
   serverId: string;
   /** Local display name. When an alias is in use, retain the provider name for reset. */

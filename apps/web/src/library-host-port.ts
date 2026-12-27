@@ -5,6 +5,7 @@ import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
 import type { CatalogDomain, CatalogIdentity, ConnectionRenewal, LibraryPersistence, PreferenceName, WatchProgressRecord } from '@mediamanager/sqlite-engine';
 
 type Scope = { pluginId: string; slotId: string };
+type StorageScope = Scope & { requireConnection: boolean; loginRevision?: number };
 type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSourceId'>;
 export type StorageCommand =
   | { operation: 'rememberCatalog'; slotId: string; domain: CatalogDomain; entries: readonly CatalogIdentity[]; cachedAt: number; ttlMs: number }
@@ -20,7 +21,7 @@ export type StorageCommand =
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'setConnectionName'; slotId: string; name: string; original?: string }
   | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; renewal?: ConnectionRenewal }
-    & Pick<ConnectionSlot, 'slotId' | 'pluginId' | 'serverId' | 'userId' | 'username' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
+    & Pick<ConnectionSlot, 'slotId' | 'loginRevision' | 'pluginId' | 'serverId' | 'userId' | 'username' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
   | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean; onlyIfUnset?: boolean }
@@ -33,9 +34,9 @@ export type StorageCommand =
   | { operation: 'acknowledgeWatchEvents'; targetSlotId: string; eventIds: readonly string[] }
   | { operation: 'setWatchSyncDestination'; originSlotId: string; targetSlotId: string | null }
   | ({ operation: 'linkPlaybackPlugin' | 'clearScope' } & Scope)
-  | ({ operation: 'listKeys'; requireConnection: boolean } & Scope)
-  | ({ operation: 'get' | 'delete'; key: string; requireConnection: boolean } & Scope)
-  | ({ operation: 'set'; key: string; value: string; updatedAt: number; requireConnection: boolean } & Scope);
+  | ({ operation: 'listKeys' } & StorageScope)
+  | ({ operation: 'get' | 'delete'; key: string } & StorageScope)
+  | ({ operation: 'set'; key: string; value: string; updatedAt: number } & StorageScope);
 
 interface HttpRequest {
   pluginId: string;
@@ -176,7 +177,7 @@ export function libraryServicesFromPort(port: MessagePort) {
     confirmConnection: (slot, refresh) => {
       const { slotId, pluginId, serverId, userId, deviceId, address, playable, isApiKeyAdmin } = slot;
       return call<boolean>({ operation: 'confirmConnection', slotId, pluginId, serverId, userId, deviceId, address, playable,
-        isApiKeyAdmin, renewal: typeof refresh === 'object' ? refresh : undefined,
+        isApiKeyAdmin, loginRevision: slot.loginRevision, renewal: typeof refresh === 'object' ? refresh : undefined,
         username: refresh === true ? slot.username : undefined, capabilities: refresh === true ? slot.capabilities : undefined });
     },
     deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),
@@ -199,12 +200,13 @@ export function libraryServicesFromPort(port: MessagePort) {
     setWatchSyncDestination: (originSlotId, targetSlotId) => call({ operation: 'setWatchSyncDestination', originSlotId, targetSlotId }),
     linkPlaybackPlugin: (pluginId, slotId) => call<boolean>({ operation: 'linkPlaybackPlugin', pluginId, slotId }),
     clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
-    scopedPluginStorage(pluginId, slotId, requireConnection = false) {
+    scopedPluginStorage(pluginId, slotId, requireConnection = false, loginRevision) {
+      const scope = { pluginId, slotId, requireConnection, loginRevision };
       return {
-        get: key => call({ operation: 'get', pluginId, slotId, key, requireConnection }),
-        set: (key, value) => call({ operation: 'set', pluginId, slotId, key, value, requireConnection, updatedAt: Date.now() }),
-        delete: key => call({ operation: 'delete', pluginId, slotId, key, requireConnection }),
-        listKeys: () => call({ operation: 'listKeys', pluginId, slotId, requireConnection }),
+        get: key => call({ operation: 'get', ...scope, key }),
+        set: (key, value) => call({ operation: 'set', ...scope, key, value, updatedAt: Date.now() }),
+        delete: key => call({ operation: 'delete', ...scope, key }),
+        listKeys: () => call({ operation: 'listKeys', ...scope }),
       };
     },
   };

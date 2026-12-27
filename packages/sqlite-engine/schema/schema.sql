@@ -51,10 +51,17 @@ CREATE TABLE IF NOT EXISTS source_plugin_preference (
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
 ) WITHOUT ROWID;
 
+CREATE TABLE IF NOT EXISTS connection_login (
+    slot_id TEXT PRIMARY KEY NOT NULL REFERENCES connection_slot(slot_id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK (revision > 0)
+) WITHOUT ROWID;
+
 -- A disable can commit in another window before the account is removed.
 -- Recheck both the owning source and any linked effect inside the write.
 CREATE VIEW IF NOT EXISTS enabled_connection AS
-    SELECT slot_id, plugin_id FROM connection_slot WHERE enabled = 1
+    SELECT slot_id, plugin_id, COALESCE((SELECT revision FROM connection_login
+        WHERE slot_id = connection_slot.slot_id), 0) AS login_revision
+    FROM connection_slot WHERE enabled = 1
     AND NOT EXISTS (SELECT 1 FROM source_plugin_preference AS p
         WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled);
 
@@ -69,6 +76,8 @@ CREATE VIEW IF NOT EXISTS connection_renewal AS
 CREATE TRIGGER IF NOT EXISTS apply_connection_renewal INSTEAD OF UPDATE ON connection_renewal BEGIN
     UPDATE connection_slot SET address = NEW.address, username = NEW.username,
         capabilities_json = NEW.capabilities_json WHERE slot_id = OLD.slot_id;
+    INSERT INTO connection_login (slot_id, revision) VALUES (OLD.slot_id, 1)
+        ON CONFLICT(slot_id) DO UPDATE SET revision = revision + 1;
     INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
         SELECT OLD.plugin_id, OLD.slot_id, key, value, NEW.updated_at FROM json_each(NEW.credentials) WHERE 1
         ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
@@ -76,9 +85,9 @@ CREATE TRIGGER IF NOT EXISTS apply_connection_renewal INSTEAD OF UPDATE ON conne
 END;
 
 CREATE VIEW IF NOT EXISTS enabled_plugin_scope AS
-    SELECT slot_id, plugin_id FROM enabled_connection
+    SELECT slot_id, plugin_id, login_revision FROM enabled_connection
     UNION ALL
-    SELECT account.slot_id, scope.plugin_id
+    SELECT account.slot_id, scope.plugin_id, account.login_revision
     FROM enabled_connection AS account JOIN playback_plugin_scope AS scope ON account.slot_id = scope.slot_id
     WHERE NOT EXISTS (SELECT 1 FROM source_plugin_preference AS p
         WHERE p.plugin_id = scope.plugin_id AND NOT p.enabled);
@@ -166,6 +175,7 @@ CREATE TABLE IF NOT EXISTS library_preference (
 ) WITHOUT ROWID;
 
 CREATE TRIGGER IF NOT EXISTS cleanup_connection_slot AFTER DELETE ON connection_slot BEGIN
+    DELETE FROM connection_login WHERE slot_id = OLD.slot_id;
     DELETE FROM media_cache WHERE slot_id = OLD.slot_id;
     DELETE FROM watch_progress WHERE slot_id = OLD.slot_id;
     DELETE FROM plugin_storage WHERE plugin_id = OLD.plugin_id AND instance_slot_id = OLD.slot_id;

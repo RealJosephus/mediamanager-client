@@ -25,6 +25,12 @@ pub struct HeadsetLayout {
 
 pub struct MediaStore(Connection);
 
+#[derive(Default)]
+struct PluginAccess {
+    require_connection: bool,
+    login_revision: Option<u64>,
+}
+
 const SCHEMA: &str = include_str!("../../../../packages/sqlite-engine/schema/schema.sql");
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -80,7 +86,7 @@ impl MediaStore {
         instance_slot_id: &str,
         key: &str,
     ) -> Result<Option<String>> {
-        self.read_plugin_value(plugin_id, instance_slot_id, key, false)
+        self.read_plugin_value(plugin_id, instance_slot_id, key, PluginAccess::default())
     }
 
     fn read_plugin_value(
@@ -88,13 +94,14 @@ impl MediaStore {
         plugin_id: &str,
         instance_slot_id: &str,
         key: &str,
-        require_connection: bool,
+        access: PluginAccess,
     ) -> Result<Option<String>> {
         self.0
             .query_row(
                 "SELECT value FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
-                 AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))",
-                params![plugin_id, instance_slot_id, key, require_connection],
+                 AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2
+                    AND (?5 IS NULL OR login_revision = ?5)))",
+                params![plugin_id, instance_slot_id, key, access.require_connection, access.login_revision],
                 |row| row.get(0),
             )
             .optional()
@@ -108,7 +115,14 @@ impl MediaStore {
         value: &str,
         updated_at: i64,
     ) -> Result<()> {
-        self.store_plugin_value(plugin_id, instance_slot_id, key, value, updated_at, false)
+        self.store_plugin_value(
+            plugin_id,
+            instance_slot_id,
+            key,
+            value,
+            updated_at,
+            PluginAccess::default(),
+        )
     }
 
     fn store_plugin_value(
@@ -118,15 +132,15 @@ impl MediaStore {
         key: &str,
         value: &str,
         updated_at: i64,
-        require_connection: bool,
+        access: PluginAccess,
     ) -> Result<()> {
         self.0.execute(
             "INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
              SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR EXISTS
-                (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2)
+                (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2 AND (?7 IS NULL OR login_revision = ?7))
              ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at",
-            params![plugin_id, instance_slot_id, key, value, updated_at, require_connection],
+            params![plugin_id, instance_slot_id, key, value, updated_at, access.require_connection, access.login_revision],
         )?;
         Ok(())
     }

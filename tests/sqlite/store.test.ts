@@ -86,7 +86,7 @@ test('discovery mirror renewal either commits the whole account or leaves the ol
   assert.equal(await storage.get('settings'), null);
   raw.exec('DROP TRIGGER reject_update');
   assert.equal(await owner.confirmConnection(slot, next), true);
-  assert.deepEqual(await other.listConnectionSlots(), [{ ...before, address: next.address, username: next.username,
+  assert.deepEqual(await other.listConnectionSlots(), [{ ...before, loginRevision: 1, address: next.address, username: next.username,
     capabilities: next.capabilities }]);
   assert.equal(await storage.get('token'), 'new');
   assert.equal(await storage.get('settings'), 'new-endpoint');

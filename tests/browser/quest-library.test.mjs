@@ -89,12 +89,12 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           case 'upsertSlot': slots.set(r.slot.slotId, r.slot); return true;
           case 'confirmConnection': {
             const saved = slots.get(r.slotId);
-            if (!saved?.enabled || ['pluginId', 'serverId', 'userId', 'deviceId', 'address', 'playable', 'isApiKeyAdmin']
+            if (!saved?.enabled || ['pluginId', 'loginRevision', 'serverId', 'userId', 'deviceId', 'address', 'playable', 'isApiKeyAdmin']
               .some(field => saved[field] !== r[field])) return false;
             if (r.capabilities) { saved.capabilities = r.capabilities; saved.username = r.username; }
             if (r.renewal) {
               const { address, username, capabilities, credentials } = r.renewal;
-              Object.assign(saved, { address, username, capabilities });
+              Object.assign(saved, { address, username, capabilities, loginRevision: (saved.loginRevision ?? 0) + 1 });
               for (const [name, value] of Object.entries(credentials)) kv.set(JSON.stringify([r.pluginId, r.slotId, name]), value);
             }
             return true;

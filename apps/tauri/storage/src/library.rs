@@ -1,4 +1,4 @@
-use super::{MediaStore, WatchProgress};
+use super::{MediaStore, PluginAccess, WatchProgress};
 use rusqlite::{Error, OptionalExtension, Result, params, types::Type};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConnectionSlot {
     slot_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    login_revision: Option<u64>,
     plugin_id: String,
     server_id: String,
     server_name: String,
@@ -64,6 +66,7 @@ pub enum LibraryStorageRequest {
     },
     ConfirmConnection {
         slot_id: String,
+        login_revision: Option<u64>,
         plugin_id: String,
         server_id: String,
         user_id: Option<String>,
@@ -164,6 +167,7 @@ pub enum LibraryStorageRequest {
         slot_id: String,
         key: String,
         require_connection: bool,
+        login_revision: Option<u64>,
     },
     Set {
         plugin_id: String,
@@ -172,17 +176,20 @@ pub enum LibraryStorageRequest {
         value: String,
         updated_at: i64,
         require_connection: bool,
+        login_revision: Option<u64>,
     },
     Delete {
         plugin_id: String,
         slot_id: String,
         key: String,
         require_connection: bool,
+        login_revision: Option<u64>,
     },
     ListKeys {
         plugin_id: String,
         slot_id: String,
         require_connection: bool,
+        login_revision: Option<u64>,
     },
 }
 
@@ -279,7 +286,8 @@ impl MediaStore {
             ListSlots { enabled_only } => {
                 let mut statement = self.0.prepare(
                     "SELECT slot_id, plugin_id, server_id, server_name, address, user_id, username,
-                            device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name
+                            device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank, reported_server_name,
+                            (SELECT revision FROM connection_login WHERE slot_id = connection_slot.slot_id) AS login_revision
                      FROM connection_slot
                      WHERE ?1 = 0 OR slot_id IN (SELECT slot_id FROM enabled_connection)
                      ORDER BY priority_rank ASC, slot_id ASC",
@@ -291,6 +299,7 @@ impl MediaStore {
                         })?;
                     let slot = ConnectionSlot {
                         slot_id: row.get(0)?,
+                        login_revision: row.get(14)?,
                         plugin_id: row.get(1)?,
                         server_id: row.get(2)?,
                         server_name: row.get(3)?,
@@ -332,6 +341,7 @@ impl MediaStore {
             }
             ConfirmConnection {
                 slot_id,
+                login_revision,
                 plugin_id,
                 server_id,
                 user_id,
@@ -346,7 +356,8 @@ impl MediaStore {
                 validate_scope(&plugin_id, &slot_id)?;
                 const MATCH: &str = "slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4
                     AND device_id = ?5 AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8
-                    AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2)";
+                    AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2 AND login_revision = ?9)";
+                let revision = login_revision.unwrap_or_default();
                 if let Some(next) = renewal {
                     if capabilities.is_some() || username.is_some() {
                         return Err(Error::InvalidParameterName(
@@ -357,11 +368,11 @@ impl MediaStore {
                         validate_key(key)?;
                     }
                     let accepted = self.0.query_row(
-                        &format!("UPDATE connection_renewal SET address = ?9, username = ?10, capabilities_json = ?11,
-                            credentials = ?12, updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+                        &format!("UPDATE connection_renewal SET address = ?10, username = ?11, capabilities_json = ?12,
+                            credentials = ?13, updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
                             WHERE {MATCH} RETURNING 1 AS accepted"),
                         params![slot_id, plugin_id, server_id, user_id, device_id, address, playable, is_api_key_admin,
-                            next.address, next.username, json!(next.capabilities).to_string(), json!(next.credentials).to_string()],
+                            revision, next.address, next.username, json!(next.capabilities).to_string(), json!(next.credentials).to_string()],
                         |_| Ok(()),
                     ).optional()?;
                     return Ok(Value::Bool(accepted.is_some()));
@@ -370,7 +381,7 @@ impl MediaStore {
                     match capabilities {
                         Some(values) => self.0.execute(
                             &format!(
-                                "UPDATE connection_slot SET capabilities_json = ?9, username = ?10 WHERE {MATCH}"
+                                "UPDATE connection_slot SET capabilities_json = ?10, username = ?11 WHERE {MATCH}"
                             ),
                             params![
                                 slot_id,
@@ -381,6 +392,7 @@ impl MediaStore {
                                 address,
                                 playable,
                                 is_api_key_admin,
+                                revision,
                                 json!(values).to_string(),
                                 username
                             ],
@@ -395,7 +407,8 @@ impl MediaStore {
                                 device_id,
                                 address,
                                 playable,
-                                is_api_key_admin
+                                is_api_key_admin,
+                                revision
                             ],
                             |row| row.get::<_, bool>(0),
                         )?,
@@ -734,6 +747,7 @@ impl MediaStore {
                 slot_id,
                 key,
                 require_connection,
+                login_revision,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 validate_key(&key)?;
@@ -741,7 +755,10 @@ impl MediaStore {
                     &plugin_id,
                     &slot_id,
                     &key,
-                    require_connection
+                    PluginAccess {
+                        require_connection,
+                        login_revision
+                    }
                 )?))
             }
             Set {
@@ -751,6 +768,7 @@ impl MediaStore {
                 value,
                 updated_at,
                 require_connection,
+                login_revision,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 validate_key(&key)?;
@@ -760,7 +778,10 @@ impl MediaStore {
                     &key,
                     &value,
                     updated_at,
-                    require_connection,
+                    PluginAccess {
+                        require_connection,
+                        login_revision,
+                    },
                 )?;
                 Ok(Value::Null)
             }
@@ -769,29 +790,33 @@ impl MediaStore {
                 slot_id,
                 key,
                 require_connection,
+                login_revision,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 validate_key(&key)?;
                 self.0.execute("DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
-                    AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))",
-                    params![plugin_id, slot_id, key, require_connection])?;
+                    AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2
+                        AND (?5 IS NULL OR login_revision = ?5)))",
+                    params![plugin_id, slot_id, key, require_connection, login_revision])?;
                 Ok(Value::Null)
             }
             ListKeys {
                 plugin_id,
                 slot_id,
                 require_connection,
+                login_revision,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 let mut statement = self.0.prepare(
                     "SELECT storage_key FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2
-                     AND (?3 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))
+                     AND (?3 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2
+                        AND (?4 IS NULL OR login_revision = ?4)))
                      ORDER BY storage_key ASC",
                 )?;
-                let keys = statement
-                    .query_map(params![plugin_id, slot_id, require_connection], |row| {
-                        row.get::<_, String>(0)
-                    })?;
+                let keys = statement.query_map(
+                    params![plugin_id, slot_id, require_connection, login_revision],
+                    |row| row.get::<_, String>(0),
+                )?;
                 Ok(json!(keys.collect::<Result<Vec<_>>>()?))
             }
         }
@@ -841,6 +866,7 @@ mod tests {
         let mut reopened = MediaStore::open(&path).unwrap();
         let rows = run(&mut reopened, list).unwrap();
         assert_eq!(rows[0]["address"], "https://new.example/");
+        assert_eq!(rows[0]["loginRevision"], 1);
         assert_eq!(rows[0]["capabilities"], json!(["catalog", "metadata"]));
         assert_eq!(
             reopened
@@ -910,6 +936,22 @@ mod tests {
         renewal["renewal"] = json!({"capabilities":["playback"], "credentials":{"session": "fresh", "options": "play"}});
         assert_eq!(run(renewal.clone()), true);
         assert_eq!(run(read.clone()), "fresh");
+        assert_eq!(run(renewal.clone()), false);
+        assert_eq!(run(confirm.clone()), false);
+        let mut old = read.clone();
+        old["loginRevision"] = json!(0);
+        assert_eq!(run(old.clone()), Value::Null);
+        old["operation"] = json!("delete");
+        run(old);
+        let mut late = write.clone();
+        late["loginRevision"] = json!(0);
+        run(late);
+        assert_eq!(run(read.clone()), "fresh");
+        let mut current = read.clone();
+        current["loginRevision"] = json!(1);
+        assert_eq!(run(current), "fresh");
+        confirm["loginRevision"] = json!(1);
+        renewal["loginRevision"] = json!(1);
         renewal["userId"] = json!("stranger");
         renewal["renewal"]["credentials"] = json!({"session": "different"});
         assert_eq!(run(renewal), false);

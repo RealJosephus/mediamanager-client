@@ -1428,6 +1428,64 @@ test('a provider cannot change the credential kind of a persisted identity durin
   await restored.release();
 });
 
+test('same-address renewal revokes old plugin heaps and refreshes the other window without losing the account', async t => {
+  const sql = await libraryDatabase(t);
+  const mediaStore = new ClientMediaStore(sql), secondary = new ClientMediaStore(sql);
+  const scopes: import('../../packages/plugin-sdk/src/index.ts').ScopedStorage[] = [];
+  const restored: string[] = [];
+  const input = { pluginId: 'rotating', deviceId: 'desk', values: { credential: 'original' } };
+  function session(storage: typeof scopes[number]) {
+    scopes.push(storage);
+    return { serverId: 'cinema', userId: 'viewer', serverName: 'Home', address: 'https://library.test/', playable: true,
+      async signOut() {}, async dispose() { await storage.delete('session'); } };
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: input.pluginId, name: 'Movies', slot: 'source', version: '1', sourceCapabilities: ['catalog', 'playback'] },
+    async connect(values, context) {
+      await context.storage.set('session', String(values.credential));
+      return session(context.storage);
+    },
+    async restore(context) {
+      restored.push(String(await context.storage.get('session')));
+      return session(context.storage);
+    },
+  };
+  const first = createLibraryHub([plugin], '1', { mediaStore });
+  const second = createLibraryHub([plugin], '1', { mediaStore: secondary });
+  const original = await first.connectSlot(input);
+  const saved = mediaStore.scopedPluginStorage(input.pluginId, original.slotId);
+  await saved.set('bookmark', 'page 7');
+  await second.restorePersistedState();
+  assert.deepEqual(restored, ['original']);
+  const login = async (credential: string) => first.connectSlot({ ...input, values: { credential }, reauthenticateSlotId: original.slotId });
+  const fresh = await login('fresh');
+  assert.equal(fresh.slotId, original.slotId);
+  assert.equal(fresh.loginRevision, 1);
+  assert.equal(await saved.get('session'), 'fresh');
+  assert.equal(await secondary.confirmConnection(original, false), false);
+  assert.equal(await secondary.confirmConnection(original, { ...original, credentials: { session: 'late' } }), false);
+  await assert.rejects(second.connectSlot({ ...input, reauthenticateSlotId: original.slotId }), /unavailable/);
+  assert.equal(scopes.length, 3);
+  for (const old of scopes.slice(0, 2)) {
+    assert.equal(await old.get('session'), null);
+    assert.deepEqual(await old.listKeys(), []);
+    await old.set('session', 'late');
+    await old.delete('bookmark');
+  }
+  assert.equal(await scopes[2]!.get('bookmark'), 'page 7');
+  await scopes[2]!.set('session', 'refreshed');
+  await second.restorePersistedState();
+  assert.deepEqual(restored, ['original', 'refreshed']);
+  assert.equal((await second.listSlots()).slots[0]!.loginRevision, 1);
+  assert.equal((await login('third')).loginRevision, 2);
+  await second.close();
+  assert.equal(await saved.get('session'), 'third');
+  assert.equal(await saved.get('bookmark'), 'page 7');
+  await first.removeSlot(original.slotId);
+  assert.deepEqual(await saved.listKeys(), []);
+  await first.close();
+});
+
 test('renewal preserves scoped data and checks the account before admitting any new credential writes', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   let restored = false;

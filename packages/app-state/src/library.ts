@@ -342,12 +342,12 @@ export function createLibraryHub(
     },
   }, Date.now, createId);
 
-  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring = false,
+  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring?: ConnectionSlot,
     review?: AbortController) {
     if (closed) throw new Error('closed');
     const controller = review ?? new AbortController();
     const base = address || pluginMap.get(pluginId)?.manifest.networkOrigins?.[0];
-    const persisted = mediaStore?.scopedPluginStorage(pluginId, slotId, true)
+    const persisted = mediaStore?.scopedPluginStorage(pluginId, slotId, true, restoring?.loginRevision ?? 0)
       ?? createScopedStorage(storageBackend, pluginId, slotId);
     const staging = !restoring && mediaStore?.scopedPluginStorage(pluginId, slotId);
     // Initial authentication needs a private scope before the slot exists.
@@ -409,11 +409,13 @@ export function createLibraryHub(
     const slots = mediaStore ? await mediaStore.listConnectionSlots('enabled') : savedSlots();
     check();
     const target = slots.find(slot => slot.slotId === targetId && slot.pluginId === plugin.manifest.id && slot.enabled);
+    const active = runtimes.get(targetId) ?? locked.get(targetId);
     if (!target || !enabledPlugins.has(target.pluginId) || disconnecting.has(targetId) ||
+        active && !sameConnection(active.slot, target) ||
         [...reauthenticating.values()].some(entry => entry.target.slotId === targetId)) throw new Error('unavailable');
     const context = contextFor(target.pluginId, id, target.deviceId, address);
     const pending = new Map<string, string>();
-    const existing = mediaStore?.scopedPluginStorage(target.pluginId, targetId, true)
+    let existing = mediaStore?.scopedPluginStorage(target.pluginId, targetId, true, target.loginRevision ?? 0)
       ?? createScopedStorage(storageBackend, target.pluginId, targetId);
     // A replacement session may run in a new provider heap. Expose only its own
     // declared settings record, never an old session or a key in the UI schema.
@@ -447,6 +449,7 @@ export function createLibraryHub(
       if (mediaStore) {
         if (!await mediaStore.confirmConnection(target, { address, username, capabilities, credentials: Object.fromEntries(pending) }))
           throw new Error('unavailable');
+        existing = mediaStore.scopedPluginStorage(target.pluginId, targetId, true, (target.loginRevision ?? 0) + 1);
       } else {
         if (!runtimes.has(targetId) && !locked.has(targetId)) throw new Error('unavailable');
         for (const [key, value] of pending) await existing.set(key, value);
@@ -613,7 +616,7 @@ export function createLibraryHub(
       let session: SourceSession | undefined;
       accessFailures.delete(slot.slotId);
       try {
-        const context = contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true);
+        const context = contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, slot);
         session = await plugin.restore(context);
         const restored = restoredSlot(slot, plugin, session);
         if (context.signal.aborted) continue;
@@ -790,7 +793,8 @@ export function createLibraryHub(
   }
 
   function sameConnection(left: ConnectionSlot, right: ConnectionSlot) {
-    return sameWatchAccount(left, right) && left.address === right.address && left.playable === right.playable
+    return sameWatchAccount(left, right) && left.loginRevision === right.loginRevision
+      && left.address === right.address && left.playable === right.playable
       && left.isApiKeyAdmin === right.isApiKeyAdmin;
   }
 
@@ -1402,7 +1406,7 @@ export function createLibraryHub(
         // restore or a late tuner release cannot prolong the old grant.
         draining = retire(runtime, true);
         if (review.catalogChanged) withdraw();
-        next = await plugin.restore(contextFor(pluginId, slotId, deviceId, address, true, controller));
+        next = await plugin.restore(contextFor(pluginId, slotId, deviceId, address, runtime.slot, controller));
         if (!current()) return false;
         if (next.catalogScope !== runtime.session.catalogScope) withdraw();
         slot = restoredSlot(runtime.slot, plugin, next);
@@ -1637,7 +1641,7 @@ export function createLibraryHub(
         }
         if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()
           || (runtimes.get(target.slotId) ?? locked.get(target.slotId)) !== old) throw new Error('unavailable');
-        const refreshed = { ...grantSlot(target, slot), address: slot.address,
+        const refreshed = { ...grantSlot(target, slot), address: slot.address, loginRevision: (target.loginRevision ?? 0) + 1,
           ...savedConnectionName(target, session) };
         await renewal.promote(refreshed);
         accessFailures.delete(target.slotId);
@@ -1719,7 +1723,7 @@ export function createLibraryHub(
   }
   function layoutCache(slotId: string, television: boolean, merged: boolean) {
     const { slot } = requirePlayable(slotId);
-    const storage = mediaStore?.scopedPluginStorage(slot.pluginId, slotId, true)
+    const storage = mediaStore?.scopedPluginStorage(slot.pluginId, slotId, true, slot.loginRevision ?? 0)
       ?? createScopedStorage(storageBackend, slot.pluginId, slotId);
     return { storage, key: 'layout.' + (television ? 'tv' : 'standard') + (merged ? '.all' : '.single'),
       account: JSON.stringify([slot.serverId, slot.userId, slot.capabilities]) };
@@ -1728,7 +1732,7 @@ export function createLibraryHub(
     if (!item || item.length > 512 || slotId === undefined && !/^[0-9a-f]{64}$/.test(item)) throw Error('Invalid book');
     const account = slotId === undefined ? undefined : requirePlayable(slotId).slot;
     const plugin = account?.pluginId ?? 'local-reader';
-    const store = mediaStore?.scopedPluginStorage(plugin, slotId ?? 'files', slotId !== undefined)
+    const store = mediaStore?.scopedPluginStorage(plugin, slotId ?? 'files', slotId !== undefined, account?.loginRevision ?? 0)
       ?? createScopedStorage(storageBackend, plugin, slotId ?? 'files');
     const key = 'reader:' + encodeURIComponent(account ? JSON.stringify([account.serverId, account.userId, item]) : item);
     return bookPreferences(store, key, slotId !== undefined);
@@ -3000,7 +3004,7 @@ export function createLibraryHub(
         if (runtime.session.reviewAccess && plugin?.restore) {
           // A locked profile has no socket. Verify its PIN on the current
           // session, keeping both the session and new grants private until accepted.
-          const context = contextFor(pluginId, slotId, deviceId, address, true);
+          const context = contextFor(pluginId, slotId, deviceId, address, runtime.slot);
           signal = context.signal;
           candidate = await plugin.restore(context);
           if (!current()) throw new Error('unavailable');
@@ -3377,7 +3381,7 @@ export function createLibraryHub(
       if (!binding?.watch || !binding.subtitles || binding.stopping || binding.access?.signal.aborted) return;
       const { slotId, subtitles, watch } = binding;
       const { slot } = requirePlayable(slotId);
-      const storage = mediaStore?.scopedPluginStorage(slot.pluginId, slotId, true)
+      const storage = mediaStore?.scopedPluginStorage(slot.pluginId, slotId, true, slot.loginRevision ?? 0)
         ?? createScopedStorage(storageBackend, slot.pluginId, slotId);
       const persist = subtitlePairStore(storage, [slot.serverId, slot.userId, watch.itemId, watch.versionId], subtitles);
       return withPersonalAccess(slotId, 'online', async () => {

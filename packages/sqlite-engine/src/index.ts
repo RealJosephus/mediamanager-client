@@ -197,20 +197,20 @@ export class ClientMediaStore {
   async confirmConnection(slot: ConnectionSlot, refresh: boolean | ConnectionRenewal): Promise<boolean> {
     const match = `slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4 AND device_id = ?5
       AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8
-      AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2)`;
+      AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2 AND login_revision = ?9)`;
     const params: SqlValue[] = [slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null,
-      slot.deviceId, slot.address ?? null, slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0];
+      slot.deviceId, slot.address ?? null, slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0, slot.loginRevision ?? 0];
     if (typeof refresh === 'object') {
       if (Object.entries(refresh.credentials).some(([key, value]) => !key || key.includes('::') || typeof value !== 'string'))
         throw new Error('Invalid credentials');
       const written = await this.#db.query(
-        `UPDATE connection_renewal SET address = ?9, username = ?10, capabilities_json = ?11, credentials = ?12, updated_at = ?13
+        `UPDATE connection_renewal SET address = ?10, username = ?11, capabilities_json = ?12, credentials = ?13, updated_at = ?14
          WHERE ${match} RETURNING 1 AS accepted`, [...params, refresh.address ?? null, refresh.username ?? null,
           JSON.stringify(refresh.capabilities), JSON.stringify(refresh.credentials), this.#now()]);
       return written.length === 1;
     }
     const rows = refresh
-      ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?9, username = ?10 WHERE ${match} RETURNING slot_id`,
+      ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?10, username = ?11 WHERE ${match} RETURNING slot_id`,
         [...params, JSON.stringify(slot.capabilities), slot.username ?? null])
       : await this.#db.query(`SELECT slot_id FROM connection_slot WHERE ${match}`, params);
     return rows.length === 1;
@@ -220,13 +220,15 @@ export class ClientMediaStore {
   async listConnectionSlots(scope: 'all' | 'enabled' = 'all'): Promise<(ConnectionSlot & { priorityRank: number })[]> {
     const rows = await this.#db.query(
       `SELECT slot_id, plugin_id, server_id, server_name, reported_server_name, address, user_id, username,
-              device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank
+              device_id, capabilities_json, playable, is_api_key_admin, enabled, priority_rank,
+              (SELECT revision FROM connection_login WHERE slot_id = connection_slot.slot_id) AS login_revision
        FROM connection_slot
        WHERE ?1 = 0 OR slot_id IN (SELECT slot_id FROM enabled_connection)
        ORDER BY priority_rank ASC, slot_id ASC`, [scope === 'enabled' ? 1 : 0],
     );
     return rows.map(row => ({
       slotId: String(row.slot_id),
+      ...row.login_revision != null && { loginRevision: Number(row.login_revision) },
       pluginId: String(row.plugin_id),
       serverId: String(row.server_id),
       serverName: String(row.server_name),
@@ -342,7 +344,7 @@ export class ClientMediaStore {
     await this.#db.run('DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2', [pluginId, instanceSlotId]);
   }
 
-  scopedPluginStorage(pluginId: string, instanceSlotId: string, requireConnection = false): ScopedStorage {
+  scopedPluginStorage(pluginId: string, instanceSlotId: string, requireConnection = false, loginRevision?: number): ScopedStorage {
     if (!SCOPE_PLUGIN_ID_RE.test(pluginId)) throw new Error('Invalid pluginId for scoped storage.');
     if (!instanceSlotId || /[:\s]/.test(instanceSlotId)) throw new Error('Invalid instanceSlotId for scoped storage.');
     const validateKey = (key: string) => {
@@ -353,8 +355,9 @@ export class ClientMediaStore {
       get: async key => {
         const rows = await this.#db.query(
           `SELECT value FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
-           AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))`,
-          [pluginId, instanceSlotId, validateKey(key), requireConnection ? 1 : 0],
+           AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2
+             AND (?5 IS NULL OR login_revision = ?5)))`,
+          [pluginId, instanceSlotId, validateKey(key), requireConnection ? 1 : 0, loginRevision ?? null],
         );
         return rows[0]?.value == null ? null : String(rows[0].value);
       },
@@ -362,25 +365,27 @@ export class ClientMediaStore {
         await this.#db.run(
           `INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
            SELECT ?1, ?2, ?3, ?4, ?5 WHERE ?6 = 0 OR EXISTS
-             (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2)
+             (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2 AND (?7 IS NULL OR login_revision = ?7))
            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
              value = excluded.value, updated_at = excluded.updated_at`,
-          [pluginId, instanceSlotId, validateKey(key), value, this.#now(), requireConnection ? 1 : 0],
+          [pluginId, instanceSlotId, validateKey(key), value, this.#now(), requireConnection ? 1 : 0, loginRevision ?? null],
         );
       },
       delete: async key => {
         await this.#db.run(
           `DELETE FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2 AND storage_key = ?3
-           AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))`,
-          [pluginId, instanceSlotId, validateKey(key), requireConnection ? 1 : 0],
+           AND (?4 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2
+             AND (?5 IS NULL OR login_revision = ?5)))`,
+          [pluginId, instanceSlotId, validateKey(key), requireConnection ? 1 : 0, loginRevision ?? null],
         );
       },
       listKeys: async () => {
         const rows = await this.#db.query(
           `SELECT storage_key FROM plugin_storage WHERE plugin_id = ?1 AND instance_slot_id = ?2
-           AND (?3 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2))
+           AND (?3 = 0 OR EXISTS (SELECT 1 FROM enabled_plugin_scope WHERE plugin_id = ?1 AND slot_id = ?2
+             AND (?4 IS NULL OR login_revision = ?4)))
            ORDER BY storage_key ASC`,
-          [pluginId, instanceSlotId, requireConnection ? 1 : 0],
+          [pluginId, instanceSlotId, requireConnection ? 1 : 0, loginRevision ?? null],
         );
         return rows.map(row => String(row.storage_key));
       },
