@@ -79,7 +79,7 @@ function TrackRows({ kind, rows, off }: { kind: TrackKind; rows: TrackRow[]; off
   </>;
 }
 
-export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels }: {
+export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, onSelection, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels }: {
   children?(actions: OsdActions): ReactNode;
   audioOnly?: boolean;
   sleep?: SleepMenu;
@@ -87,6 +87,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   expectTracks?: boolean;
   temporary?: boolean;
   manualSubtitle?(): void;
+  onSelection?(list: PlaybackTracks, kind: TrackKind): void;
   delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
@@ -149,6 +150,8 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
         const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
         if (pending.current === request && result.revision === revision && (!expectTracks || result.tracks.length)) {
           received = true;
+          if (currentChoice && !('audioIndex' in currentChoice))
+            onSelection?.(result, 'kind' in currentChoice ? currentChoice.kind : 'subtitle');
           setList(result);
           setError('');
         }
@@ -164,7 +167,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
       if (pending.current === request) pending.current = null;
     }
     return received;
-  }, [revision, surface, t, loadExternal, libraryAudio, expectTracks, manualSubtitle]);
+  }, [revision, surface, t, loadExternal, libraryAudio, expectTracks, manualSubtitle, onSelection]);
 
   useEffect(() => {
     setError('');

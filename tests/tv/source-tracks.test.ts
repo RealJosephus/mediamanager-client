@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { receiverTrackOptions, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
+import { deviceTrack, receiverTrackOptions, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
@@ -13,6 +13,20 @@ const edition = {
   playMethod: 'DirectPlay' as const, audioIndices: [1, 2], subtitleIndices: [3, 5, 6],
   externalSubtitles: [{ index: 5, url: 'https://example.test/5.srt', format: 'srt' as const, isDefault: false, isForced: false }],
 };
+
+test('a recreated TV decoder finds local tracks by stream index and never guesses missing or duplicate indices', () => {
+  const first = { revision: 1, tracks: [track('audio', 1, true, 0), track('subtitle', 2, true, 3)] };
+  const next = { revision: 2, tracks: [
+    track('audio', 1, true, 1), track('audio', 7, false, 0),
+    track('subtitle', 9, false, 3), track('subtitle', 2, false, 4), track('subtitle', 10, false, 4),
+  ] };
+  assert.equal(deviceTrack(next, 'audio').id(deviceTrack(first, 'audio').selected!), 7);
+  assert.equal(deviceTrack(next, 'subtitle').id(deviceTrack(first, 'subtitle').selected!), 9);
+  assert.equal(deviceTrack(next, 'audio').id(3), undefined);
+  assert.equal(deviceTrack(next, 'subtitle').id(4), undefined);
+  assert.equal(deviceTrack(next, 'subtitle').selected, -1);
+  assert.equal(deviceTrack(first, 'subtitle').id(-1), 0);
+});
 
 test('only consistent ordinals can fill missing decoder indices, including sparse and reordered editions', () => {
   const resolve = (rows: [number, number?][], indices?: number[]) => [...mapSourceTracks(

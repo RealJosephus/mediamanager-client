@@ -238,11 +238,15 @@ def wait_seek_thumbnail(name):
 
 def press_track(name):
     remote("DPAD_CENTER")
-    deadline = time.monotonic() + 10
+    wait_checked_track(re.escape(name))
+
+
+def wait_checked_track(pattern):
+    deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        if any(node.get("content-desc") == name and node.get("checked") == "true" for node in window()):
+        if any(re.fullmatch(pattern, control_label(node)) and node.get("checked") == "true" for node in window()):
             return
-    raise AssertionError(f"{name} was not selected")
+    raise AssertionError(f"{pattern} was not selected")
 
 
 def track_below(pattern):
@@ -1096,6 +1100,10 @@ def test_cached_media():
     wait_focus("Audio and subtitles")
     caption = (240 / 320, 32 / 180)
     wait_pixel("paused-subtitle", (0, 0, 255), caption)
+    cycle_foreground()
+    wait_button("Play")
+    wait_pixel("restored-subtitle", (0, 0, 255), caption)
+    select_button("Audio and subtitles", activate=False)
     focus_forward_from_tracks()
     for _ in range(6):
         remote("DPAD_CENTER")
@@ -1384,15 +1392,21 @@ def test_directory_source():
     wait_focus("Play")
     select_button("Audio and subtitles")
     wait_focus("Close")
-    for track in [r".*Sea #2\.fr\.flac.*", r".*Sea #2\.es\.srt.*"]:
+    companions = [r".*Sea #2\.fr\.flac.*", r".*Sea #2\.es\.srt.*"]
+    for track in companions:
         select_button(track, activate=False, scroll=True)
         remote("DPAD_CENTER")
-        finish = time.monotonic() + 15
-        while time.monotonic() < finish:
-            if any(re.fullmatch(track, control_label(node)) and node.get("checked") == "true" for node in window()):
-                break
-        else:
-            raise AssertionError(f"Companion was not selected: {track}")
+        wait_checked_track(track)
+    remote("BACK")
+    wait_focus("Audio and subtitles")
+    cycle_foreground()
+    wait_button("Play")
+    wait_pixel("directory-restore", (0, 255, 0))
+    select_button("Audio and subtitles")
+    wait_focus("Close")
+    for track in companions:
+        select_button(track, activate=False, scroll=True)
+        wait_checked_track(track)
     remote("BACK")
     wait_focus("Audio and subtitles")
     remote("BACK")

@@ -3,6 +3,19 @@ import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import type { PlaybackTracks, TrackKind } from '../tauri/playback/tracks';
 import { mapSourceTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 
+function selection(list: PlaybackTracks, kind: TrackKind, byIndex: ReadonlyMap<number, number>) {
+  const current = list.tracks.find(track => track.kind === kind && track.selected);
+  const selected = current ? [...byIndex].find(([, id]) => id === current.id)?.[0] : kind === 'subtitle' ? -1 : undefined;
+  return { selected, id: (index: number) => index === -1 && kind === 'subtitle' ? 0 : byIndex.get(index) };
+}
+
+/** Rebind a local file by its embedded stream index. An mpv ID can point to
+ * another track after rebuilding the display surface. */
+export function deviceTrack(list: PlaybackTracks, kind: TrackKind) {
+  return selection(list, kind, mapSourceTracks(list.tracks.filter(track => track.kind === kind),
+    undefined, track => track.sourceIndex));
+}
+
 /** Source indices survive a stream change. Decoder IDs belong only to the current load. */
 export function sourceTracks(list: PlaybackTracks,
   stream: Pick<SourcePreparedStream, 'audioIndices' | 'subtitleIndices' | 'externalSubtitles' | 'playMethod' | 'decoderTracks'>
@@ -19,9 +32,7 @@ export function sourceTracks(list: PlaybackTracks,
     if (kind === 'subtitle') for (const [index, id] of external) {
       if (sidecars.has(index) && list.tracks.some(track => track.kind === kind && track.id === id)) byIndex.set(index, id);
     }
-    const current = list.tracks.find(track => track.kind === kind && track.selected);
-    const selected = current ? [...byIndex].find(([, id]) => id === current.id)?.[0] : kind === 'subtitle' ? -1 : undefined;
-    return { selected, id: (index: number) => index === -1 && kind === 'subtitle' ? 0 : byIndex.get(index) };
+    return selection(list, kind, byIndex);
   }
   return {
     audio: map('audio', stream.audioIndices),

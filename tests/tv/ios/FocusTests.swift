@@ -74,6 +74,14 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func cycleForeground() {
+        XCUIRemote.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.wait(for: .runningBackgroundSuspended, timeout: 5))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
+    }
+
+    @MainActor
     func selectButton(_ pattern: String, type: XCUIElement.ElementType = .button, activate: Bool = true,
                       file: StaticString = #filePath, line: UInt = #line) {
         let target = app.descendants(matching: type).matching(NSPredicate(format: "label MATCHES %@", pattern)).firstMatch
@@ -342,10 +350,7 @@ final class FocusTests: XCTestCase {
         selectButton(#"Queue \(2\)"#)
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Play", activate: false)
-        remote.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.wait(for: .runningBackgroundSuspended, timeout: 5))
-        app.activate()
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
+        cycleForeground()
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.descendants(matching: .any)["Seek"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
@@ -684,9 +689,14 @@ final class FocusTests: XCTestCase {
         remote.press(.menu)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         _ = try pixel([0, 0, 255], name: "French subtitles", x: 240 / 320, y: 32 / 180)
+        cycleForeground()
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
+        _ = try pixel([0, 0, 255], name: "Restored French subtitles", x: 240 / 320, y: 32 / 180)
+        selectButton("Audio and subtitles", activate: false)
         openMenu(first: "Main · English", second: "Commentary · French")
         _ = below("Main · English")
-        _ = below("Commentary · French")
+        let commentary = below("Commentary · French")
+        XCTAssertTrue((commentary.value as? String)?.components(separatedBy: ", ").contains("checked") == true, app.debugDescription)
         selectTrack(below("Off"))
         remote.press(.menu)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)

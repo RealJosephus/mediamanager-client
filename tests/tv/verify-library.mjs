@@ -338,6 +338,10 @@ if (sqlite) {
   const reads = directory.filter(r => r.method === 'GET' && r.from === 0);
   assert.deepEqual([...new Set(reads.map(r => r.index))].sort(), [0, 1, 2]);
   assert.equal(reads[0].index, 0, 'Open the main file before requesting any companions');
+  const firstSubtitle = reads.findIndex(entry => entry.index === 2);
+  const restored = reads.findIndex((r, i) => r.index === 0 && i > firstSubtitle);
+  assert.ok(restored > 0 && [1, 2].every(index => reads.slice(restored + 1).some(r => r.index === index)),
+    'After the launcher closes, read the current file and reattach both selected companions');
   assert.ok(directory.slice(directory.lastIndexOf(reads.at(-1)) + 1).some(r => r.path === 'directory/api/fs/list'));
   assert.ok(requests.slice(requests.indexOf(directory[0])).every(r => !r.path.startsWith(start)),
     'A directory playback must never write to the other media server');
