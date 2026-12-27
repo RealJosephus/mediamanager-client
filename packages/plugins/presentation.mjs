@@ -246,8 +246,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   }
 
   /** @type {Contract['searchCatalog']} */
-  const searchCatalog = async (revision, query) => {
-    const state = check(revision), search = state.model.search;
+  const searchCatalog = async (revision, query, signal) => {
+    const state = check(revision, signal), search = state.model.search;
     if (!search) throw new Error('unsupported');
     const recent = search.empty === 'recent' && !query.text.trim() && !query.group && !query.offset;
     const read = recent ? ++historyRead : undefined;
@@ -256,11 +256,12 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       const observed = historyWrite;
       if (recent) {
         await observed;
-        check(revision);
+        check(revision, signal);
         if (observed !== historyWrite) continue;
       }
-      const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes, get, map: state.map });
-      check(revision);
+      const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes,
+        get: path => get(path, signal), map: state.map });
+      check(revision, signal);
       if (recent && observed !== historyWrite) continue;
       if (read === historyRead && page.entries.length && state.policy.IsDisabled !== true) {
         historyRevision = revision + '/' + read;

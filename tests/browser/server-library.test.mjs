@@ -4584,7 +4584,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       return json({ Items: items, TotalRecordCount: items.length });
     }
     if (readSearch && url.searchParams.has('SearchTerm')) {
-      const page = await readSearch(url.searchParams.get('SearchTerm'), Number(url.searchParams.get('StartIndex')));
+      const page = await readSearch(url.searchParams.get('SearchTerm'), Number(url.searchParams.get('StartIndex')), res);
+      if (res.headersSent || res.destroyed) return;
       return page ? json(page) : res.writeHead(503).end();
     }
     if (url.searchParams.get('SearchTerm') === studio.Name) return json({ Items: [studio], TotalRecordCount: 1 });
@@ -5066,6 +5067,30 @@ test('retrying a catalog page retains focus until new results arrive or the user
     });
     assert.deepEqual(reads.filter(([value]) => value === term).map(([, offset]) => offset), [0, 36, 36]);
   }
+});
+
+test('changing search text closes unfinished HTTP responses before the source timeout', async t => {
+  const started = Promise.withResolvers(), stopped = Promise.withResolvers();
+  const { page } = await openSearchCatalog(t, { async readSearch(term, _offset, res) {
+    if (term === 'Dawn') {
+      res.once('close', () => stopped.resolve(res.writableFinished));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"Items":[');
+      started.resolve();
+      return;
+    }
+    return { Items: [{ Id: 'c'.repeat(32), Name: term + ' feature', Type: 'Movie' }], TotalRecordCount: 1 };
+  } });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const input = page.getByRole('searchbox');
+  await input.fill('Dawn');
+  const within = promise => Promise.race([promise, new Promise((_, reject) =>
+    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Search transport timeout'))))]);
+  await within(started.promise);
+  await input.fill('Dusk');
+  assert.equal(await within(stopped.promise), false);
+  await page.locator('.catalog-view .card-link').filter({ hasText: 'Dusk feature' }).waitFor();
+  assert.equal(await page.locator('.catalog-view .catalog-notice').count(), 0);
 });
 
 test('a filtered search page keeps the next cursor available without crawling for a visible match', async t => {

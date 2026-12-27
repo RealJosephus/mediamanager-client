@@ -121,10 +121,23 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void, cata
   function call<K extends keyof WorkerCommands>(method: K, ...args: Parameters<WorkerCommands[K]>) {
     return new Promise<Awaited<ReturnType<WorkerCommands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
+      const signal = method === 'searchCatalog' ? args[3] as AbortSignal | undefined : undefined;
+      signal?.throwIfAborted();
       const id = ++serial;
       const stop = method === 'update' && args[1] === 'stop' && typeof args[0] === 'string' ? args[0] : undefined;
-      pending.set(id, { resolve: value => resolve(value as Awaited<ReturnType<WorkerCommands[K]>>), reject, stop });
-      worker.postMessage({ id, method, args });
+      function cancel() {
+        if (!pending.delete(id)) return;
+        worker.postMessage({ cancelSearch: id });
+        reject(signal?.reason);
+      }
+      signal?.addEventListener('abort', cancel, { once: true });
+      const detach = () => signal?.removeEventListener('abort', cancel);
+      pending.set(id, {
+        resolve: value => { detach(); resolve(value as Awaited<ReturnType<WorkerCommands[K]>>); },
+        reject: reason => { detach(); reject(reason); }, stop,
+      });
+      try { worker.postMessage({ id, method, args: signal ? args.slice(0, 3) : args }); }
+      catch (error) { pending.delete(id); detach(); reject(error); }
     });
   }
   return { call, close: terminate };

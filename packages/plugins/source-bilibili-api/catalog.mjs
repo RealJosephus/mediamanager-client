@@ -44,10 +44,10 @@ async function open(values, context, previous, signal = context.signal) {
   if (signal?.aborted || context.signal?.aborted) throw Error('closed');
   await context.storage.set('session', JSON.stringify({ codec, cookies: client.cookies }));
 
-  async function view(id) {
+  async function view(id, owner) {
     const params = directId(id);
     if (!params) throw Error('unsupported');
-    const video = await client.request('/x/web-interface/view', params);
+    const video = await client.request('/x/web-interface/view', params, false, owner);
     if ((params.bvid && params.bvid !== video.bvid) || (params.aid && params.aid !== String(video.aid))) throw Error('response');
     return video;
   }
@@ -56,7 +56,7 @@ async function open(values, context, previous, signal = context.signal) {
     for (const entry of Array.from(history.values()).reverse()) if (entry.id === id) return entry;
   }
 
-  async function browseMovies(input = '', offset = 0, resumeOnly = false) {
+  async function browseMovies(input = '', offset = 0, resumeOnly = false, owner) {
     if (closed) throw Error('closed');
     const search = input.trim();
     if (resumeOnly) {
@@ -70,12 +70,12 @@ async function open(values, context, previous, signal = context.signal) {
     }
     if (directId(search)) {
       if (offset > 0) return { entries: [], next: null };
-      const video = await view(search);
+      const video = await view(search, owner);
       return { entries: [item(video, last(video.bvid))], next: null };
     }
     const page = Math.floor(offset / pageSize) + 1;
     const data = search
-      ? await client.request('/x/web-interface/wbi/search/type', { search_type: 'video', keyword: search, page, page_size: pageSize }, true)
+      ? await client.request('/x/web-interface/wbi/search/type', { search_type: 'video', keyword: search, page, page_size: pageSize }, true, owner)
       : await client.request('/x/web-interface/popular', { pn: page, ps: pageSize });
     const results = search ? data.result ?? [] : data.list;
     if (!Array.isArray(results)) throw Error('response');
@@ -138,9 +138,9 @@ async function open(values, context, previous, signal = context.signal) {
   const revision = 'bilibili-' + (client.userId ?? 'guest');
   const sections = [['resume', 'resume-video'], ['popular', 'latest']].map(([id, kind]) =>
     ({ id, kind, originId: id, viewType: 'landscape-cards', imagePreference: 'thumb', direction: 'horizontal' }));
-  async function cards(token, text, offset, resume, limit = pageSize) {
+  async function cards(token, text, offset, resume, limit = pageSize, owner) {
     if (closed || token !== revision) throw Error('configuration-changed');
-    const page = await browseMovies(text, offset, resume);
+    const page = await browseMovies(text, offset, resume, owner);
     if (closed) throw Error('closed');
     const entries = page.entries.slice(0, limit).map(entry => ({ ...entry, kind: 'video', playable: true, thumbUrl: entry.posterUrl }));
     return { entries, next: entries.length < page.entries.length ? offset + entries.length : page.next };
@@ -148,7 +148,8 @@ async function open(values, context, previous, signal = context.signal) {
   return {
     serverId: 'bilibili', serverName: 'Bilibili', address: api, playable: true,
     userId: client.userId, username: client.username, accountKind: client.userId ? 'user' : 'anonymous',
-    browseMovies, details, prepare, update, dispose,
+    browseMovies: (input, offset, resumeOnly) => browseMovies(input, offset, resumeOnly),
+    details, prepare, update, dispose,
     async presentation() {
       if (closed) throw Error('closed');
       return { revision, administrator: false, home: { sections, format: 'fixed', allDisabled: false },
@@ -165,9 +166,11 @@ async function open(values, context, previous, signal = context.signal) {
       if (!sections.some(row => row.id === section)) throw Error('unsupported');
       return cards(token, '', offset, section === 'resume');
     },
-    searchCatalog(token, query) {
-      if (!query.text.trim() || query.group && query.group !== 'videos') return { entries: [], next: null };
-      return cards(token, query.text, query.offset, false, query.limit);
+    async searchCatalog(token, query, owner) {
+      if (owner?.aborted) throw Error('aborted');
+      if (!query.text.trim() || query.group && query.group !== 'videos' || query.excludeGroups?.includes('videos'))
+        return { entries: [], next: null };
+      return cards(token, query.text, query.offset, false, query.limit, owner);
     },
     async catalogDetails(domain, id) {
       if (domain !== 'movie') throw Error('unsupported');

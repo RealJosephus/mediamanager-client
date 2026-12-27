@@ -286,7 +286,8 @@ export interface SourcePresentationContract extends SourcePlaylistContract, Sour
   fetchPage(revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean): Promise<SourceCardPage>;
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
   libraryFilters?(revision: string, scope: SourceLibraryScope): Promise<SourceLibraryFacets>;
-  searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
+  /** The caller can retire one query without closing the slot or cancelling another search. */
+  searchCatalog(revision: string, query: SourceSearchRequest, signal?: AbortSignal): Promise<SourceCardPage>;
   recordSearch(revision: string, ids: readonly string[]): Promise<void>;
   clearSearchHistory?(revision: string, historyRevision: string, signal?: AbortSignal): Promise<void>;
   homeEditor(revision: string): Promise<SourceHomeEditor>;

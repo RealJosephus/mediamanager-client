@@ -1886,6 +1886,49 @@ test('discovery retries only failed accounts, preserving confirmed identifiers, 
   assert.deepEqual(reads, ['first']);
 });
 
+test('superseded searches cannot populate discovery and account release cancels even uncooperative sources', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const started = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()];
+  const resume = Promise.withResolvers<void>();
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'viewer', playable: true, async signOut() {},
+        async searchCatalog(_, query, signal) {
+          assert.ok(signal);
+          if (query.text !== 'new') {
+            started[query.text === 'old' ? 0 : 1]!.resolve(signal);
+            await resume.promise;
+          }
+          return { entries: [{ id: query.text, title: 'Film', kind: 'movie' as const, playable: true,
+            providerIds: { tmdb: query.text === 'new' ? '51' : '52' } }], next: null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: 'cinema', deviceId: 'test', values: {} });
+  const search = (text: string, signal?: AbortSignal) =>
+    hub.searchCatalog(slotId, 'r', { text, offset: 0, limit: 10 }, signal);
+  const controller = new AbortController();
+  const old = assert.rejects(search('old', controller.signal), /superseded/);
+  const first = await started[0]!.promise;
+  const other = assert.rejects(search('other'), /forbidden/);
+  const second = await started[1]!.promise;
+  controller.abort(Error('superseded'));
+  await old;
+  assert.equal(first.aborted, true);
+  assert.equal(second.aborted, false);
+  await assert.rejects(search('ignored', controller.signal), /superseded/);
+  assert.equal((await search('new')).entries[0]?.id, 'new');
+  await hub.release();
+  await other;
+  assert.equal(second.aborted, true);
+  resume.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(row => row.itemId), ['new']);
+});
+
 test('discovery reuses authorized identities across home, library and explicit search without retaining browsing data', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const lookups: string[] = [];

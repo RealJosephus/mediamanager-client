@@ -220,7 +220,8 @@ async function open(context, values) {
       if (!sections.some(row => row.id === section)) throw Error('unsupported');
       return cards(token, '', offset, section === 'resume');
     },
-    async searchCatalog(token, query) {
+    async searchCatalog(token, query, signal) {
+      if (signal?.aborted) throw Error('aborted');
       if (!query.text.trim() || query.group && query.group !== 'videos' || query.excludeGroups?.includes('videos'))
         return { entries: [], next: null };
       return cards(token, query.text, query.offset, false, query.limit);

@@ -301,6 +301,7 @@ export function createLibraryHub(
   const adminAccess = new Map<string, symbol>();
   const adminPending = new WeakMap<SourceSession, Promise<void>>();
   const pendingWrites = new Map<string, Map<AbortController, string>>();
+  const pendingSearches = new Map<string, Set<AbortController>>();
   const receivers = new Map<string, { owner: DeviceSession; enabled: boolean; pending: Promise<void> }>();
   const listDeletions = new Map<string, { revision: string; session: SourceSession; value: SourceListDeletion }>();
   const listAdditions = new Map<string, { revision: string; session: SourceSession; review: string; selection: string }>();
@@ -699,13 +700,15 @@ export function createLibraryHub(
     throw new Error('configuration-changed');
   }
 
-  async function readCards(runtime: SlotRuntime, read: () => Promise<SourceCardPage>) {
+  async function readCards(runtime: SlotRuntime, read: () => Promise<SourceCardPage>, signal?: AbortSignal) {
     const { slotId } = runtime.slot;
     const grant = personalGrant(slotId, 'online'), cachedAt = Date.now();
     await grant.verify();
     if (!grant.current()) throw new Error('forbidden');
     const page = await read();
+    signal?.throwIfAborted();
     await grant.verify();
+    signal?.throwIfAborted();
     if (!grant.current()) throw new Error('forbidden');
     if (mediaStore && page.entries.length) {
       const videos = page.entries.filter(row => !row.missing && row.id?.trim() && row.title?.trim());
@@ -950,6 +953,9 @@ export function createLibraryHub(
     transferTests.get(slotId)?.controller.abort();
     transferTests.delete(slotId);
     directories.revoke(slotId);
+    const searches = pendingSearches.get(slotId);
+    pendingSearches.delete(slotId);
+    if (searches) for (const controller of searches) controller.abort(new Error('forbidden'));
     const writes = pendingWrites.get(slotId);
     pendingWrites.delete(slotId);
     if (writes) for (const controller of writes.keys()) controller.abort();
@@ -1999,11 +2005,36 @@ export function createLibraryHub(
       if (!url || !slot.capabilities.includes('streamExtractor') || !session.resolveMediaLink) throw new Error('forbidden');
       return withPersonalAccess(slotId, 'online', () => session.resolveMediaLink!(url));
     },
-    async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
+    async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest, owner?: AbortSignal) {
+      owner?.throwIfAborted();
       const runtime = requirePlayable(slotId);
       if (!runtime.session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
-      const read = () => runtime.session.searchCatalog!(revision, query);
-      return query.text.trim() ? readCards(runtime, read) : withPersonalAccess(slotId, 'online', read);
+      const searches = pendingSearches.get(slotId) ?? new Set<AbortController>();
+      const active = new AbortController();
+      searches.add(active);
+      pendingSearches.set(slotId, searches);
+      const signal = owner ? AbortSignal.any([owner, active.signal]) : active.signal;
+      const read = async () => {
+        signal.throwIfAborted();
+        const page = await runtime.session.searchCatalog!(revision, query, signal);
+        signal.throwIfAborted();
+        return page;
+      };
+      // Older plugins may ignore the optional signal. Do not retain their
+      // callers or let a late page enter the discovery index.
+      let abort!: () => void;
+      const aborted = new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason ?? new Error('aborted'));
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      try {
+        const page = query.text.trim() ? readCards(runtime, read, signal) : withPersonalAccess(slotId, 'online', read);
+        return await Promise.race([page, aborted]);
+      } finally {
+        signal.removeEventListener('abort', abort);
+        searches.delete(active);
+        if (!searches.size && pendingSearches.get(slotId) === searches) pendingSearches.delete(slotId);
+      }
     },
     async recordSearch(slotId: string, revision: string, ids: readonly string[]) {
       const session = requirePlayable(slotId).session;
@@ -3327,7 +3358,7 @@ export function createLibraryHub(
       for (const review of accessReviews.values()) review.controller.abort();
       directories.clear();
       for (const id of adminAccess.keys()) revokeAdmin(id);
-      for (const slotId of new Set([...readingGrants.keys(), ...pendingWrites.keys(), ...transferTests.keys(),
+      for (const slotId of new Set([...readingGrants.keys(), ...pendingWrites.keys(), ...pendingSearches.keys(), ...transferTests.keys(),
         ...Array.from(playbackSessions.values(), binding => binding.slotId)])) revokePersonalAccess(slotId);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();

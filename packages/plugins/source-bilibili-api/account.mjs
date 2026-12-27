@@ -95,16 +95,17 @@ export async function account(context, previous, signal) {
       closed = true;
       for (const name of Object.keys(cookies)) delete cookies[name];
     },
-    async request(path, params, signed = false) {
-      if (closed) throw Error('closed');
+    async request(path, params, signed = false, owner) {
+      if (closed || owner?.aborted) throw Error('closed');
       if (signed && Date.now() >= validUntil) {
         pending ??= navigate(context.signal).finally(() => { pending = undefined; });
         await pending;
       }
-      if (closed) throw Error('closed');
+      if (closed || owner?.aborted) throw Error('closed');
       const query = signed ? signedQuery(key, params) : new URLSearchParams(params).toString();
-      const result = await read(context, api + path + '?' + query, context.signal, cookies);
-      if (closed) throw Error('closed');
+      const signal = owner && context.signal ? AbortSignal.any([owner, context.signal]) : owner ?? context.signal;
+      const result = await read(context, api + path + '?' + query, signal, cookies);
+      if (closed || signal?.aborted) throw Error('closed');
       return result;
     },
   };

@@ -24,7 +24,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   membershipWrite?(method: string, query: URLSearchParams): void;
   deleteItem?(path: string, method: string, headers: Headers): Response;
   playlistWrite?(path: string, body: Row, headers: Headers): Response | void;
-  pager?: (path: string, query: URLSearchParams) => Promise<Response> | Response;
+  pager?: (path: string, query: URLSearchParams, signal?: AbortSignal | null) => Promise<Response> | Response;
 } = {}) {
   const calls: { path: string; query: URLSearchParams; method: string; body: Row }[] = [];
   const config: Row = { LatestItemsExcludes: [b], HidePlayedInLatest: true, ProfilePin: 'private-value', ...initial.config };
@@ -74,7 +74,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         if (path === 'DisplayPreferences/usersettings') return Response.json({ Id: 'display', CustomPrefs: prefs, Client: 'emby' });
         if (path === 'usersettings/' + user) return Response.json(prefs);
         if (path.endsWith('/HomeSections')) return Response.json(initial.sections);
-        if (initial.pager) return initial.pager(path, query);
+        if (initial.pager) return initial.pager(path, query, init?.signal);
         if (path.endsWith('/Latest')) return Response.json([{ Id: episode, Type: 'Movie', Name: 'Feature' }]);
         return Response.json({ Items: [{ ...showCard, TopParentId: a }], TotalRecordCount: 1 });
       } });
@@ -1002,6 +1002,37 @@ test('late row responses cannot cross a layout revision even when the row ID is 
   await session.presentation!({ television: true });
   delayed.resolve(Response.json({ Items: [showCard] }));
   await assert.rejects(first, /configuration-changed/);
+});
+
+test('cancelling a search reaches each source transport and never authorizes a late history selection', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const started = Promise.withResolvers<AbortSignal>(), release = Promise.withResolvers<void>();
+    const { session } = await fixture(connect, { version: connect === emby ? '4.10.1.0' : undefined, sections: [],
+      async pager(_path, query, signal) {
+        const old = query.get('SearchTerm') === 'Previous';
+        if (old) {
+          assert.ok(signal);
+          started.resolve(signal);
+          await release.promise;
+        }
+        return Response.json({ Items: [{ Id: old ? a : b, Type: 'Movie', Name: 'Film' }], TotalRecordCount: 1 });
+      } });
+    const { revision } = await session.presentation!({ television: false });
+    const search = (text: string, signal?: AbortSignal) =>
+      session.searchCatalog!(revision, { text, offset: 0, limit: 20 }, signal);
+    const controller = new AbortController();
+    const cancelled = assert.rejects(search('Previous', controller.signal));
+    const transport = await started.promise;
+    controller.abort();
+    assert.equal(transport.aborted, true);
+    assert.equal((await search('Next')).entries[0]?.id, b);
+    release.resolve();
+    await cancelled;
+    if (connect === emby) {
+      await assert.rejects(session.recordSearch!(revision, [a]), /forbidden/);
+      await session.recordSearch!(revision, [b]);
+    }
+  }
 });
 
 test('search suggestions and recent selections are scoped to a confirmed revision', async () => {

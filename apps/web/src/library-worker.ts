@@ -328,10 +328,26 @@ function respond(data: LibraryRequest, run: () => Promise<unknown>) {
   );
 }
 
-self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePort }>) => {
+const searches = new Map<number, AbortController>();
+self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePort } | { cancelSearch: number }>) => {
+  if ('cancelSearch' in data) {
+    searches.get(data.cancelSearch)?.abort();
+    return;
+  }
   if ('hostPort' in data) {
     if (!hubReady && !danmakuReady && !hostPort) hostPort = data.hostPort;
     else data.hostPort.close();
+    return;
+  }
+  if (data.method === 'searchCatalog') {
+    // Register before waiting for authentication so even a queued request can be cancelled.
+    const controller = new AbortController();
+    searches.set(data.id, controller);
+    data.args[3] = controller.signal;
+    respond(data, () => authLifecycle.then(() => {
+      controller.signal.throwIfAborted();
+      return execute(data);
+    }).finally(() => searches.delete(data.id)));
     return;
   }
   // Keep the start and cancel of each independent operation on the same

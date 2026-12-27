@@ -397,7 +397,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
   const live = useRef(false);
-  const inFlight = useRef(new Map<string, { revision: string }>());
+  const inFlight = useRef(new Map<string, { revision: string; search?: AbortController }>());
   const seenRefresh = useRef(new Map<string, string>());
   function request(target: Target, previous = false, refresh = false) {
     if (!live.current || current.current !== active || target.presentationState) return;
@@ -410,7 +410,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const offset = revalidate ? (old?.start ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
     const pending = inFlight.current;
     if (pending.get(id)?.revision === model.revision || offset === null || previous && !old?.previous) return;
-    const operation = { revision: model.revision };
+    const operation = { revision: model.revision, search: route.type === 'search' ? new AbortController() : undefined };
     const cancelled = () => current.current !== active || !live.current || pending.get(id) !== operation;
     function put(value: Cursor) {
       if (cancelled()) return;
@@ -420,6 +420,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       setState({ key, pages: new Map(active) });
     }
     const before = old ?? { entries: [], next: 0 };
+    pending.get(id)?.search?.abort();
     pending.set(id, operation);
     // An empty page is also a settled result. Keep its actions mounted during a background refresh.
     if (!revalidate || old?.failed && !old.entries.length) {
@@ -430,7 +431,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       if (route.type === 'search') return client.searchCatalog(slotId, model.revision, {
         group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
         offset: start, limit: options.limit,
-      });
+      }, operation.search?.signal);
       const filters = await facets.scope(target, { ...options.filters, ...route.type === 'library' && route.filters });
       if (!filters || cancelled()) return { entries: [], start, next: null, total: 0 };
       return client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
@@ -455,12 +456,20 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   useLayoutEffect(() => {
     // A provider invalidates existing cursors as soon as it starts loading a presentation.
     // Ignore any late page result for that slot without cancelling unrelated accounts.
-    for (const target of targets) if (target.presentationState) inFlight.current.delete(target.id);
+    for (const target of targets) if (target.presentationState) {
+      inFlight.current.get(target.id)?.search?.abort();
+      inFlight.current.delete(target.id);
+    }
   }, [sources]);
   useEffect(() => {
     current.current = active; live.current = true; inFlight.current = new Map();
     seenRefresh.current = new Map();
-    return () => { live.current = false; };
+    const operations = inFlight.current;
+    return () => {
+      live.current = false;
+      for (const operation of operations.values()) operation.search?.abort();
+      operations.clear();
+    };
   }, [active]);
   useEffect(() => {
     if (!foreground) return;
