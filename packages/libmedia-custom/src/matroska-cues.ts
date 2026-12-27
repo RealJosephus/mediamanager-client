@@ -351,7 +351,10 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
     remaining.delete(at);
   }
   for (const element of ebmlElements(payload)) {
+    // Filtering invalidates Position, PrevSize and the Cluster's CRC-32.
+    // A direct Void is reserved for offset records in sparse responses.
     if (!element.complete || segmentElements.has(element.id) || element.id === 0xa1 || element.id === 0xa2
+      || element.id === 0xa7 || element.id === 0xab || element.id === 0xbf || (!cues && element.id === 0xec)
       || element.id === 0xaf || ++count > 131072) throw Error('Invalid Cluster child');
     encoded = element.end;
     if (cues && element.id === 0xec) {

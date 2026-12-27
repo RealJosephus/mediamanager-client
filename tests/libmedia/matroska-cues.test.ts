@@ -272,8 +272,13 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
   const header = file.length - body.length - start;
   const gap = Uint8Array.of(0xec, 0x84, 0, removed.length >>> 16, removed.length >>> 8, removed.length);
   const tags = ebmlElement([0x12, 0x54, 0xc3, 0x67], new Uint8Array());
-  for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section', 'lost-frame', 'shifted', 'no-time', 'wrong-length']) {
-    const sparse = ['unknown', 'missing-gap', 'extra-section'].includes(fault);
+  const unexpected = new Map([
+    ['position', ebmlElement([0xa7], ebmlUint(start))], ['previous', ebmlElement([0xab], ebmlUint(8192))],
+    ['checksum', ebmlElement([0xbf], new Uint8Array(4))], ['unmarked-gap', gap],
+  ]);
+  for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section', 'lost-frame', 'shifted', 'no-time',
+    'wrong-length', ...unexpected.keys(), 'sparse-checksum']) {
+    const sparse = ['unknown', 'missing-gap', 'extra-section', 'sparse-checksum'].includes(fault);
     const original = concat(file, tags);
     if (sparse) original.set([0x3f, 0xff, 0xff], start + 4);
     let requested = 0;
@@ -291,9 +296,11 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
         const frame = video.slice();
         if (fault === 'track') frame[2] = 0x82;
         if (fault === 'shifted') frame[4] = 1;
+        const extra = fault === 'extra-section' ? tags : fault === 'sparse-checksum' ? unexpected.get('checksum') : undefined;
+        const remainder = removed.length - (extra?.length ?? 0);
         const encoded = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), fault === 'no-time' ? new Uint8Array() : timestamp,
-          fault === 'unknown' ? gap : fault === 'extra-section' ? concat(tags,
-            Uint8Array.of(0xec, 0x84, 0, removed.length >>> 16, removed.length >>> 8, removed.length - tags.length)) : new Uint8Array(),
+          fault === 'unknown' ? gap : extra ? concat(extra, Uint8Array.of(0xec, 0x84, 0, remainder >>> 16, remainder >>> 8, remainder))
+            : unexpected.get(fault) ?? new Uint8Array(),
           fault === 'sibling' ? tags : fault === 'cut' ? frame.subarray(0, -1) : fault === 'lost-frame' ? new Uint8Array() : frame);
         return new Response(encoded.slice(), { headers: { 'X-Stream-Window-Range': range,
           'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(hi - lo + 1),
@@ -582,7 +589,7 @@ test('a superseded raw read cancels HTTP without retiring the preferred route', 
         // A valid but too short saving to fit even a Void header requires a raw read.
         const range = url.searchParams.get('extent')!;
         const [start, end] = range.split('-').map(Number) as [number, number];
-        const payload = ebmlElement([0xec], new Uint8Array(119999));
+        const payload = ebmlElement([0xa3], concat(Uint8Array.of(0x83, 0, 0, 0x80), new Uint8Array(119995)));
         return new Response(concat(compactWindow, payload).slice(), { headers: {
           'X-Stream-Window-Range': 'bytes ' + range + '/' + file.length,
           'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1) } });
