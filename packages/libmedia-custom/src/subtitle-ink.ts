@@ -7,6 +7,8 @@ export interface SubtitleInk {
   cueId: number;
   flags: number;
   reserveHeight?: number;
+  started?: number;
+  ended?: number;
 }
 export type PublishInk = (ink?: SubtitleInk) => void;
 

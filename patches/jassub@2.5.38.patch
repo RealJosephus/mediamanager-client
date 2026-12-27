@@ -41,11 +41,24 @@ diff --git a/dist/wasm/jassub-worker.js b/dist/wasm/jassub-worker.js
 diff --git a/dist/worker/worker.js b/dist/worker/worker.js
 --- a/dist/worker/worker.js
 +++ b/dist/worker/worker.js
-@@ -297,13 +297,79 @@
+@@ -297,13 +297,93 @@
          this._availableFonts = {};
      }
 +    watchInk(value) { this._watchInk = value; }
-+    _reportInk(images, time) {
++    // Measure a bounded preceding display after a seek without ever
++    // publishing it to the compositor's GPU canvas.
++    measureInk(time) {
++        const visible = this._lastDrawTime;
++        if (visible == null) return;
++        try {
++            const view = this._wasm.rawRender(time, 1);
++            return this._reportInk(view ? readImages(view) : [], time, true);
++        }
++        finally {
++            this._wasm.rawRender(visible, 1);
++        }
++    }
++    _reportInk(images, time, measuring = false) {
 +        const { width, height } = this._gpurender.canvas;
 +        const heap = self.HEAPU8RAW;
 +        // libass supplies coverage masks before GPU composition. Keep outline,
@@ -106,6 +119,7 @@ diff --git a/dist/worker/worker.js b/dist/worker/worker.js
 +            if (rows[2*y + 1]) runs.push(rows[2*y], y, rows[2*y + 1], y + 1);
 +        }
 +        const rects = Int32Array.from(runs);
++        if (measuring) return { width, height, rects };
 +        self.postMessage({ type: 'mm-subtitle-ink', time, width, height, rects }, [rects.buffer]);
 +    }
      _lastDrawTime;

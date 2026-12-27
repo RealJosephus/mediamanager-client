@@ -9,10 +9,14 @@ import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
 export type BitmapRequest = { file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote } | { index: number }
   | { embedded: true } | { update: BitmapUpdate; position: number };
+interface HistoryMask {
+  width: number; height: number; start: number; end: number;
+  rects: Int32Array<ArrayBuffer>;
+}
 export type BitmapReply =
   | { type: 'ready'; starts: Float64Array; file?: File }
   | { type: 'error'; message: string }
-  | { type: 'frame'; index: number; end: number; image?: {
+  | { type: 'frame'; index: number; end: number; history?: HistoryMask; image?: {
     rects: Int32Array<ArrayBuffer>; reserveHeight: number;
     pixels: Uint8ClampedArray<ArrayBuffer>; width: number; height: number;
     x: number; y: number; screenWidth: number; screenHeight: number;
@@ -102,6 +106,28 @@ function reserveHeight(index: number, height: number, screenHeight: number) {
   return height;
 }
 
+function precedingDisplay(index: number): HistoryMask | undefined {
+  if (index <= 0) return;
+  const time = timeline ? timeline.displays[index]?.time : parser.getCueMetadata(index)?.startTime;
+  const start = timeline ? timeline.displays[index - 1]?.time : parser.getCueMetadata(index - 1)?.startTime;
+  if (start === undefined || time === undefined) return;
+  try {
+    const { frame, end } = timeline ? embeddedFrame(timeline, index - 1) : fileFrame(index - 1);
+    if (!frame?.bounds || end < time - 350 || frame.imageData.height > frame.screenHeight / 3 ||
+        frame.offsetY + frame.imageData.height / 2 < frame.screenHeight / 2) return;
+    const rects = bitmapInk(frame.imageData.data, frame.imageData.width, frame.imageData.height);
+    for (let i = 0; i < rects.length; i += 4) {
+      rects[i] = rects[i]! + frame.offsetX;
+      rects[i + 1] = rects[i + 1]! + frame.offsetY;
+      rects[i + 2] = rects[i + 2]! + frame.offsetX;
+      rects[i + 3] = rects[i + 3]! + frame.offsetY;
+    }
+    const origin = timeline ? 0 : timeOrigin;
+    return { rects, width: frame.screenWidth, height: frame.screenHeight, start: start + origin,
+      end: Math.min(time, timeline ? end : end - origin) + origin };
+  } catch { return; }
+}
+
 async function load(file: File, vobSubData?: File) {
   timeOrigin = 0;
   await initWasm();
@@ -179,6 +205,7 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
       const sidecar = local ?? file;
       if (sidecar && /\.mks$/i.test(sidecar.name)) {
         if (sidecar.size > maxVobSubBytes) throw Error('Matroska subtitle too large');
+        await initWasm();
         const result = await matroskaBitmapTimeline(new Uint8Array(await sidecar.arrayBuffer()),
           'mksTrack' in data ? data.mksTrack : undefined);
         timeline = result.timeline;
@@ -198,7 +225,10 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
       reserveHeight: reserveHeight(index, frame.imageData.height, frame.screenHeight),
       pixels: frame.imageData.data, width: frame.imageData.width, height: frame.imageData.height,
       x: frame.offsetX, y: frame.offsetY, screenWidth: frame.screenWidth, screenHeight: frame.screenHeight } : undefined;
-    self.postMessage({ type: 'frame', index, end, image } satisfies BitmapReply, { transfer: image ? [image.pixels.buffer, image.rects.buffer] : [] });
+    const history = image?.rects.length ? undefined : precedingDisplay(index);
+    const transfer = image ? [image.pixels.buffer, image.rects.buffer] : [];
+    if (history) transfer.push(history.rects.buffer);
+    self.postMessage({ type: 'frame', index, end, image, history } satisfies BitmapReply, { transfer });
   } catch (reason) {
     self.postMessage({ type: 'error', message: reason instanceof Error ? reason.message : String(reason) } satisfies BitmapReply);
   }

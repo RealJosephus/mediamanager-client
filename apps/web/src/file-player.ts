@@ -73,7 +73,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   readBitmapSubtitles(generation: number, slot?: 0 | 1): ReturnType<NonNullable<CaptionSlot['readBitmaps']>>;
   delegateAss(enabled: boolean, slot?: 0 | 1): void;
   delegateText?(enabled: boolean, slot?: 0 | 1): void;
-  readTextSubtitles?(slot: 0 | 1, time: number, lookahead: number): readonly TimedCaption[];
+  readTextSubtitles?(slot: 0 | 1, time: number, lookahead: number, history?: number): readonly TimedCaption[];
 }
 interface EngineConstructor {
   audioContext?: AudioContext;
@@ -114,6 +114,8 @@ export interface TimedCaption {
   text: string;
   webvtt: boolean;
   cue?: VTTCue;
+  settings?: string;
+  identifier?: string;
 }
 
 export interface CaptionSlot {
@@ -277,7 +279,7 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
         states[index]!.delegated = value;
         layout();
       },
-      read: (time, lookahead) => player.readTextSubtitles!(index, time, lookahead),
+      read: (time, lookahead) => player.readTextSubtitles!(index, time, lookahead, 350),
     } : undefined,
     selected: () => states[index]!.enabled ? player.getSelectedSubtitleStreamId(index) : -1,
     async delay(milliseconds) {

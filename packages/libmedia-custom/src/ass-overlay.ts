@@ -24,19 +24,29 @@ export type AssOverlayOptions = ({
 // Track authored drawing groups, not glyphs. Recolouring karaoke glyphs or
 // updating a transform cannot create a new positioning decision every frame.
 function dialogueIndex() {
-  type Event = { start: number; end: number; pinned: boolean; id: number; max: number };
+  type Event = { start: number; end: number; flags: number; id: number; max: number; lines: number };
+  const styles = new Map<string, number>();
   const events: Event[] = [];
   let serial = 0;
   const seconds = (value: string) => value.split(':').reduce((n, item) => n * 60 + Number(item), 0);
   return {
     add(source: string, reset = false) {
-      if (reset) events.length = 0;
+      if (reset) { events.length = 0; styles.clear(); }
+      let columns: string[] = [];
+      for (const match of source.matchAll(/^(Format|Style)\s*:\s*([^\n\r]+)/gmi)) {
+        const parts = match[2]!.split(',').map(p => p.trim().toLowerCase());
+        if (match[1]!.toLowerCase() === 'format') { columns = parts; continue; }
+        const alignment = Number(parts[columns.indexOf('alignment')]), font = parts[columns.indexOf('fontname')];
+        styles.set(parts[0]!, font?.startsWith('@') ? 5 : alignment && alignment !== 2 ? 1 : 8);
+      }
       const from = events.length;
       for (const match of source.matchAll(/^Dialogue\s*:[^,\n]*,([^,\n]+),([^,\n]+),(.*)$/gmi)) {
         const start = seconds(match[1]!), end = seconds(match[2]!);
         if (!Number.isFinite(start) || !(end > start)) continue;
-        events.push({ start, end, id: ++serial, max: end,
-          pinned: /\\(?:pos|move|org|i?clip)\s*\(|\\(?:an[4-9]|p[1-9]|[kK][fo]?\d)/.test(match[3]!) });
+        const line = match[3]!, style = line.slice(0, line.indexOf(',')).trim().toLowerCase();
+        const pinned = /\\(?:pos|move|org|i?clip)\s*\(|\\(?:an[13456789]|p[1-9]|[kK][fo]?\d)/.test(line);
+        const flags = /\\fn@/.test(line) ? 5 : pinned ? 1 : styles.get(style) ?? 8;
+        events.push({ start, end, id: ++serial, max: end, flags, lines: line.split(/\\N/).length });
       }
       if (events.length === from) return;
       events.sort((a, b) => a.start - b.start);
@@ -50,14 +60,29 @@ function dialogueIndex() {
         if (events[mid]!.start <= time) lo = mid + 1;
         else hi = mid;
       }
-      let cueId = 0, flags = 8;
-      for (let i = lo - 1; i >= 0 && events[i]!.max > time; i--) {
+      let cueId = 0, flags = 8, started = -Infinity, recent = -Infinity, through = time, lines = 0;
+      const changes: [number, number][] = [];
+      for (let i = lo - 1; i >= 0 && events[i]!.max > time - 0.35; i--) {
         const event = events[i]!;
-        if (event.end <= time) continue;
+        if (event.end <= time) { recent = Math.max(recent, event.end); continue; }
+        started = Math.max(started, event.start);
+        through = Math.max(through, event.end);
         cueId = event.id;
-        if (event.pinned) flags = 1;
+        if (event.flags & 1) flags = flags & 1 ? flags | event.flags : event.flags;
+        lines += event.lines;
+        changes.push([event.end, -event.lines]);
       }
-      return { cueId, flags };
+      for (let i = lo; i < events.length && events[i]!.start < time + 3 && changes.length < 512; i++) {
+        const event = events[i]!;
+        if (event.start >= through + 0.35) break;
+        if (event.flags !== 8) continue;
+        through = Math.max(through, event.end);
+        changes.push([event.start, event.lines], [event.end, -event.lines]);
+      }
+      changes.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let count = lines, peak = lines;
+      for (const [, delta] of changes) peak = Math.max(peak, count += delta);
+      return { cueId, flags, started, recent, factor: lines && flags === 8 ? peak / lines : 1 };
     },
   };
 }
@@ -132,10 +157,37 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   const index = options.onInk && dialogueIndex();
   index?.add(options.subtitles);
   const port = (renderer as unknown as { _worker: Worker })._worker;
+  type Mask = { width: number; height: number; rects: Int32Array };
+  const control = () => renderer.renderer as unknown as {
+    watchInk(enabled: boolean): Promise<void>;
+    measureInk(time: number): Promise<Mask | undefined>;
+  };
+  let paintSequence = 0;
   function coverage({ data }: MessageEvent) {
     if (closed || signal.aborted || data?.type !== 'mm-subtitle-ink' || !index) return;
-    const { width, height, rects, time } = data;
-    options.onInk?.(rects.length ? { element: canvas, width, height, rects, ...index.current(time) } : undefined);
+    const sequence = ++paintSequence, { width, height, rects, time } = data;
+    const active = index.current(time);
+    const origin = -renderer.timeOffset;
+    if (rects.length) {
+      let top = height, bottom = 0;
+      for (let i = 0; i < rects.length; i += 4) {
+        top = Math.min(top, rects[i + 1]);
+        bottom = Math.max(bottom, rects[i + 3]);
+      }
+      options.onInk?.({ element: canvas, width, height, rects, flags: active.flags, cueId: active.cueId,
+        started: (active.started + origin) * 1000, reserveHeight: Math.ceil((bottom - top) * active.factor) });
+      return;
+    }
+    options.onInk?.();
+    if (active.cueId || !(active.recent > time - 0.35)) return;
+    const sample = active.recent - 0.001, previous = index.current(sample);
+    if (!previous.cueId || previous.flags !== 8) return;
+    void control().measureInk(sample).then(mask => {
+      if (!closed && !signal.aborted && sequence === paintSequence && mask?.rects.length) {
+        options.onInk?.({ ...mask, element: canvas, flags: 8, cueId: previous.cueId,
+          started: (previous.started + origin) * 1000, ended: (active.recent + origin) * 1000 });
+      }
+    }).catch(() => {});
   }
   let animation = 0, lastTime = NaN, lastWidth = 0, lastHeight = 0;
   let generation = -1, count = 0, drawing = Promise.resolve();
@@ -147,7 +199,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     if (update) {
       if (update.header !== undefined) await renderer.renderer.setTrack(update.header + '\n' + update.dialogues);
       else await renderer.renderer.processData(update.dialogues);
-      index?.add(update.dialogues, update.header !== undefined);
+      index?.add((update.header ?? '') + '\n' + update.dialogues, update.header !== undefined);
       generation = update.generation; count = update.count;
       force = true;
     }
@@ -196,7 +248,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     await renderer.ready;
     if (index) {
       port.addEventListener('message', coverage);
-      await (renderer.renderer as unknown as { watchInk(enabled: boolean): Promise<void> }).watchInk(true);
+      await control().watchInk(true);
     }
     signal.throwIfAborted();
     if (video) {

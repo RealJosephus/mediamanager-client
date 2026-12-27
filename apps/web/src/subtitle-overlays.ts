@@ -68,7 +68,7 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
     runningMax = Math.max(runningMax, cues[i]!.end);
     maxEnd[i] = runningMax;
   }
-  const timed = cues.map(cue => ({ ...cue, start: cue.start * 1000, end: cue.end * 1000, webvtt: false }));
+  const timed = cues.map(cue => ({ ...cue, start: cue.start * 1000, end: cue.end * 1000, text: cue.payload ?? cue.text, webvtt: !!cue.payload }));
   let previous: TimedCaption[] = [], delegated = false;
   function read(time: number, ahead: number) {
     const now = time - delaySeconds * 1000;
@@ -79,7 +79,7 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
       else high = mid;
     }
     const result = [];
-    for (let i = low - 1; i >= 0 && maxEnd[i]! * 1000 > now; i--) if (timed[i]!.end > now) result.push(timed[i]!);
+    for (let i = low - 1; i >= 0 && maxEnd[i]! * 1000 > now - 350; i--) if (timed[i]!.end > now - 350) result.push(timed[i]!);
     result.reverse();
     if (previous.length !== result.length || result.some((item, i) => previous[i] !== item)) previous = result;
     return previous;
@@ -306,7 +306,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           if (request.signal.aborted || signal.aborted) return;
           if (video) overlay = createVideoTextOverlay(video, vttFile, remoteEntry.label, remoteEntry.language ?? '',
             () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); });
-          else overlay = createCanvasTextOverlay(container, surface.frame, parseWebVttCues(await readSubtitleText(vttFile)));
+          else overlay = createCanvasTextOverlay(container, surface.frame, parseWebVttCues(await readSubtitleText(vttFile), true));
         } else {
           const [{ createAssOverlay }, subtitles] = await Promise.all([
             import('@mediamanager/libmedia-custom/ass-overlay'), readSubtitleText(remoteFile),

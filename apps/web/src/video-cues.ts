@@ -47,16 +47,27 @@ export function createCueDelay() {
 export function createTimedCueReader() {
   let previous: import('./file-player').TimedCaption[] = [];
   let previousDelay = 0;
+  let prefix = new Float64Array(), last: TextTrackCueList | null | undefined;
   return (track: TextTrack | undefined, now: number, ahead: number, delay: number) => {
     const list = track?.cues;
     if (!list?.length) return [];
-    const cues = Array.from(track.activeCues ?? []).filter((c): c is VTTCue => c instanceof VTTCue);
+    if (last !== list || prefix.length !== list.length || previousDelay !== delay) {
+      last = list;
+      prefix = new Float64Array(list.length);
+      for (let i = 0; i < list.length; i++) prefix[i] = Math.max(list[i]!.endTime * 1000, prefix[i - 1] ?? -Infinity);
+    }
+    const cues: VTTCue[] = [];
     let low = 0, high = list.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
       if (list[mid]!.startTime * 1000 <= now) low = mid + 1;
       else high = mid;
     }
+    for (let i = low - 1; i >= 0 && prefix[i]! > now - 350; i--) {
+      const cue = list[i]!;
+      if (cue instanceof VTTCue && cue.endTime * 1000 > now - 350) cues.push(cue);
+    }
+    cues.reverse();
     for (let i = low; i < list.length && cues.length < 128; i++) {
       const cue = list[i]!;
       if (cue.startTime * 1000 > now + ahead) break;

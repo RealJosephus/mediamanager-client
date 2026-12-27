@@ -37,6 +37,8 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
   if (!context) throw Error('The bitmap subtitle canvas is unavailable.');
   const worker = new Worker(new URL('./bitmap-subtitle-worker.ts', import.meta.url), { type: 'module' });
   let ink: SubtitleInk | undefined, sent: SubtitleInk | undefined;
+  let previous: SubtitleInk | undefined, cueStart = 0, previousEnd = 0;
+  let placement: { x: number; y: number; screenWidth: number; screenHeight: number } | undefined;
   function publish(value?: SubtitleInk) {
     if (sent !== value) { sent = value; onInk?.(value); }
   }
@@ -64,7 +66,22 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
     }
     const hidden = !hasPixels || !scale || video?.seeking === true || index !== renderedIndex || time >= cueEnd;
     if (canvas.hidden !== hidden) canvas.hidden = hidden;
-    publish(hidden ? undefined : ink);
+    const live = scale > 0 && !video?.seeking && index >= 0 && index === renderedIndex;
+    if (live && hidden && !previous && placement && ink?.flags === 8 && cueEnd <= time && time - cueEnd < 350) {
+      // The canvas is display:none after its explicit end. Measure against
+      // the original picture plane instead of reading a zero-sized rectangle.
+      const { x, y, screenWidth, screenHeight } = placement;
+      const rects = ink.rects.map((v, i) => v + (i % 2 ? y : x));
+      previousEnd = cueEnd;
+      previous = { ...ink, element: layer, width: screenWidth, height: screenHeight, rects };
+    }
+    const history = previous;
+    const end = previous ? previousEnd : cueEnd;
+    if (live && hidden && history?.flags === 8 && end <= time && time - end < 350) {
+      if (!sent || sent.ended !== end + delayMs || sent.rects !== history.rects) {
+        publish({ ...history, ended: end + delayMs });
+      }
+    } else publish(hidden || !ink?.rects.length ? undefined : ink);
     if (index >= 0 && index !== renderedIndex && !inFlight && !indexing) {
       inFlight = true;
       pendingIndex = starts;
@@ -88,7 +105,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
             renderedIndex = -1;
             hasPixels = false;
             canvas.hidden = true;
-            ink = undefined;
+            ink = previous = undefined;
             publish();
           }
           indexing = true;
@@ -154,16 +171,25 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
       if (pendingIndex !== starts) { update(); return; }
       renderedIndex = data.index;
       cueEnd = data.end;
-      hasPixels = !!data.image;
+      ink = previous = undefined;
       const image = data.image;
+      placement = image && { x: image.x, y: image.y, screenWidth: image.screenWidth, screenHeight: image.screenHeight };
+      hasPixels = !!image?.rects.length;
+      const history = data.history;
+      if (history) {
+        previousEnd = history.end;
+        previous = { element: layer, width: history.width, height: history.height, rects: history.rects,
+          cueId: history.start + 1, flags: 8, started: history.start + delayMs };
+      }
       if (image && Number.isFinite(image.screenWidth) && Number.isFinite(image.screenHeight) && image.screenWidth > 0 && image.screenHeight > 0 && image.width > 0 && image.height > 0) {
         try {
           canvas.width = image.width; canvas.height = image.height;
           context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
         } catch (error) { fail(error instanceof Error ? error.message : String(error)); return; }
+        cueStart = starts?.[renderedIndex] ?? renderedIndex;
         const dialogue = image.height <= image.screenHeight / 3 && image.y + image.height / 2 >= image.screenHeight / 2;
         ink = { element: canvas, width: image.width, height: image.height, rects: image.rects,
-          cueId: (starts?.[renderedIndex] ?? renderedIndex) + 1, flags: dialogue ? 8 : 1,
+          cueId: cueStart + 1, started: cueStart + delayMs, flags: dialogue ? 8 : 1,
           reserveHeight: dialogue ? image.reserveHeight : 0 };
         canvas.style.left = 100 * image.x / image.screenWidth + '%';
         canvas.style.top = 100 * image.y / image.screenHeight + '%';
@@ -179,6 +205,10 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
     band.observe(container, { attributes: true, attributeFilter: ['data-subtitle-band'] });
     for (const event of events) video?.addEventListener(event, sync);
     update(); tick();
-    return { destroy, delay(milliseconds: number) { delayMs = milliseconds; update(); } };
+    return { destroy, delay(milliseconds: number) {
+      delayMs = milliseconds;
+      if (ink) ink = { ...ink, started: cueStart + delayMs };
+      update();
+    } };
   } catch (error) { destroy(); throw error; }
 }

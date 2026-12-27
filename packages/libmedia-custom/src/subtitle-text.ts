@@ -20,6 +20,9 @@ export interface TextCue {
   start: number;
   end: number;
   text: string;
+  payload?: string;
+  settings?: string;
+  identifier?: string;
 }
 
 function decodeVttEntities(input: string): string {
@@ -52,17 +55,20 @@ function vttSeconds(value: string) {
   return Number(parts[1] ?? 0) * 3600 + Number(parts[2]) * 60 + Number(parts[3]) + Number(parts[4]!.padEnd(3, '0')) / 1000;
 }
 
-export function parseWebVttCues(text: string): TextCue[] {
+export function parseWebVttCues(text: string, keepMarkup = false): TextCue[] {
   const cues: TextCue[] = [];
   for (const block of text.replace(/\r\n?/g, '\n').trim().split(/\n(?:[ \t]*\n)+/)) {
     const lines = block.split('\n');
     const timingIndex = lines.findIndex(line => line.includes('-->'));
     if (timingIndex < 0) continue;
-    const match = /^(\S+)[ \t]*-->[ \t]*(\S+)/.exec(lines[timingIndex]!.trim());
+    const timing = lines[timingIndex]!.trim();
+    const match = /^(\S+)[ \t]*-->[ \t]*(\S+)/.exec(timing);
     if (!match) continue;
     const start = vttSeconds(match[1]!), end = vttSeconds(match[2]!);
     const body = decodeVttEntities(lines.slice(timingIndex + 1).join('\n').replace(/<\/?[^>]+>/g, '')).trim();
-    if (start !== undefined && end !== undefined && end > start && body) cues.push({ start, end, text: body });
+    if (start !== undefined && end !== undefined && end > start && body) cues.push({ start, end, text: body,
+      ...keepMarkup && { payload: lines.slice(timingIndex + 1).join('\n'), settings: timing.slice(match[0].length).trim(),
+        identifier: timingIndex ? lines[timingIndex - 1] : undefined } });
   }
   return cues.sort((a, b) => a.start - b.start || a.end - b.end);
 }

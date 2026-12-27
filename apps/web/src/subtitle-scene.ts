@@ -29,15 +29,40 @@ export interface SceneSource {
   delay(): number;
 }
 
+function cueFor(event: TimedCaption) {
+  if (event.cue || !event.webvtt || typeof VTTCue === 'undefined') return event.cue;
+  const cue = new VTTCue(event.start / 1000, event.end / 1000, event.text);
+  cue.id = event.identifier ?? '';
+  // Validate fields separately so an unknown setting cannot suppress text.
+  for (const token of (event.settings ?? '').split(/\s+/)) {
+    const [key, raw] = token.split(':');
+    if (!raw) continue;
+    const [v, align] = raw.split(','), value = v ?? '';
+    const n = parseFloat(value), percent = /^\d+(?:\.\d+)?%$/.test(value) && n <= 100;
+    if (key === 'line' && (percent || /^-?\d+$/.test(value) && Number.isSafeInteger(n))) {
+      cue.snapToLines = !percent;
+      cue.line = n;
+      if (align === 'start' || align === 'center' || align === 'end') cue.lineAlign = align;
+    }
+    if (key === 'position' && percent) {
+      cue.position = n;
+      if (align === 'line-left' || align === 'center' || align === 'line-right') cue.positionAlign = align;
+    }
+    if (key === 'size' && percent) cue.size = n;
+    if (key === 'align' && ['start', 'end', 'center', 'left', 'right'].includes(value)) cue.align = value as VTTCue['align'];
+    if (key === 'vertical' && (value === 'rl' || value === 'lr')) cue.vertical = value;
+  }
+  return cue;
+}
+
 function renderLine(doc: Document, event: TimedCaption) {
   const block = doc.createElement('div');
   block.className = 'subtitle-line';
   block.dir = 'auto';
-  const cue = event.cue;
+  const cue = cueFor(event);
   // Delegate VTT markup to the browser's restricted cue parser. No HTML
   // from a subtitle file or remote source is inserted into the page.
   if (cue) block.append(cue.getCueAsHTML());
-  else if (event.webvtt && typeof VTTCue !== 'undefined') block.append(new VTTCue(0, 1, event.text).getCueAsHTML());
   else block.textContent = event.text;
   if (cue) {
     if (cue.vertical) block.style.writingMode = 'vertical-' + cue.vertical;
@@ -101,6 +126,20 @@ function measuredText(container: HTMLElement, source: SceneSource, index: number
         boundary = Math.min(boundary, entry.end);
       }
     }
+    let ended: number | undefined;
+    if (!visible.length) {
+      // A seek into a short break must recover the earlier reservation
+      // without painting a single pixel of the already ended caption.
+      let recent = -Infinity;
+      for (const entry of entries) if (entry.end <= time && entry.end > time - 350) recent = Math.max(recent, entry.end);
+      if (Number.isFinite(recent)) {
+        ended = recent + source.delay();
+        boundary = Math.min(boundary, recent + 350);
+        for (const cue of entries) if (cue.start < recent && cue.end >= recent) visible.push(cue);
+      }
+    }
+    lines.style.visibility = ended === undefined ? '' : 'hidden';
+    lines.setAttribute('aria-hidden', String(ended !== undefined));
     if (visible.length !== active.length || visible.some((cue, i) => cue !== active[i])) {
       active = visible;
       lines.replaceChildren(...active.map(cue => renderLine(doc, cue)));
@@ -122,7 +161,7 @@ function measuredText(container: HTMLElement, source: SceneSource, index: number
       rects.push(Math.floor(area.left - box.left), Math.floor(area.top - box.top),
         Math.ceil(area.right - box.left), Math.ceil(area.bottom - box.top));
     }
-    if (active.some(cue => cue.cue?.vertical)) flags |= 4;
+    if (active.some(cue => cue.cue?.vertical || /\bvertical:(?:rl|lr)/.test(cue.settings ?? ''))) flags |= 4;
     if (preview && ahead.length) {
       const heights = Array.from(preview.children, el => el.getBoundingClientRect().height);
       for (const event of ahead) {
@@ -132,7 +171,8 @@ function measuredText(container: HTMLElement, source: SceneSource, index: number
       preview.remove();
     }
     return ink = { element: node, width: box.width, height: box.height, rects: Int32Array.from(rects),
-      cueId: Math.round(active[0]!.start) + 1, flags, reserveHeight };
+      cueId: Math.round(active[0]!.start) + 1, flags, reserveHeight,
+      started: active.reduce((latest, event) => Math.max(latest, event.start), -Infinity) + source.delay(), ended };
   }
   return { paint, destroy: () => node.remove() };
 }
@@ -159,6 +199,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
   safe.className = 'subtitle-safe-area';
   safe.setAttribute('aria-hidden', 'true');
   let observer: ResizeObserver | undefined;
+  let opening = true;
   function invalidate() {
     if (!planes.length || scheduled) return;
     scheduled = true;
@@ -169,7 +210,13 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     const now = Math.round(clock() * 1000);
     if (!Number.isFinite(now)) return;
     const inks = planes.map(p => p.text ? p.text.paint(now, dirty) : p.source.ink());
-    if (!dirty && !force && planes.every((p, i) => p.ink === inks[i])) return;
+    if (!dirty && !force && planes.every((p, i) => p.ink === inks[i] || inks[i]?.ended !== undefined && !p.ink)) return;
+    if (opening && inks.every(ink => ink?.rects.length)) {
+      // The workers may arrive in different tasks after seeking. The first
+      // complete pair must be eligible to reconstruct the preceding overlap.
+      if (inks.some(ink => ink?.ended !== undefined)) solver.reset();
+      opening = false;
+    }
     dirty = false;
     const box = container.getBoundingClientRect(), area = safe.getBoundingClientRect();
     if (!box.width || !box.height) return;
@@ -181,7 +228,10 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
       now, modes[layout.mode], 0);
     const cssX = (container.clientWidth || box.width) / box.width, cssY = (container.clientHeight || box.height) / box.height;
     for (const [i, plane] of planes.entries()) {
-      const ink = inks[i], lock = layout.lock === (i ? 'secondary' : 'primary') ? 2 : 0;
+      const other = inks[1 - i], lock = layout.lock === (i ? 'secondary' : 'primary') ? 2 : 0;
+      let ink = inks[i];
+      if (ink?.ended !== undefined && (other?.started === undefined || other.ended !== undefined ||
+        other.started >= ink.ended || ink.ended > now || now - ink.ended >= 350 || ink.flags !== 8 || other.flags !== 8)) ink = undefined;
       const margin = i ? layout.secondaryMargin : layout.primaryMargin;
       if (ink?.element !== plane.ink?.element) {
         if (plane.ink) observer?.unobserve(plane.ink.element);
@@ -209,7 +259,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
         dst[count++] = Math.ceil(dx + src[j + 2]! * sx - 0.0001);
         dst[count++] = Math.ceil(dy + src[j + 3]! * sy - 0.0001);
       }
-      solver.track(i, count / 4, ink.cueId, ink.flags | lock, margin, Math.ceil((ink.reserveHeight ?? 0) * sy));
+      solver.track(i, count / 4, ink.cueId, ink.flags | lock | (ink.ended === undefined ? 0 : 16), margin, Math.ceil((ink.reserveHeight ?? 0) * sy));
     }
     conflict = solver.solve() !== 0;
     container.toggleAttribute('data-subtitle-collision', conflict);
@@ -224,7 +274,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     draw(false);
     if (planes.some(p => p.text)) raf = requestAnimationFrame(tick);
   }
-  function reset() { solver?.reset(); dirty = true; invalidate(); }
+  function reset() { solver?.reset(); opening = true; dirty = true; invalidate(); }
   function clear() {
     cancelAnimationFrame(raf);
     observer?.disconnect();
@@ -241,6 +291,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     if (!pair) return;
     solver ??= newSolver();
     solver.reset();
+    opening = true;
     layout = value;
     dirty = true;
     container.setAttribute('data-dual-subtitles', '');
