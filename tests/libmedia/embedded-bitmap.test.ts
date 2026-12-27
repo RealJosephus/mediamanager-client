@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { bitmapInk } from '../../packages/libmedia-custom/src/subtitle-ink.ts';
-import { BitmapTimeline, dvbDisplay, pgsDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
+import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
 import { matroskaBitmaps, matroskaBitmapTimeline } from '../../packages/libmedia-custom/src/matroska-subtitles.ts';
 import { matroskaElementHeader, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 
@@ -22,12 +22,24 @@ test('assembles split PGS headers, payloads, timestamps and explicit clears with
     assert.deepEqual(timeline.displays[0]!.data, first);
     assert.ok(timeline.displays[0]!.epoch);
     assert.ok(timeline.displays[1]!.clear);
-    const stream = pgsDisplay(timeline.displays[1]!, -45);
-    assert.equal(new DataView(stream.buffer).getUint32(2), 595 * 90);
-    assert.equal(new DataView(stream.buffer).getUint32(6), 595 * 90);
-    assert.deepEqual(stream.slice(10, -13), pcs(false));
-    assert.deepEqual(stream.slice(-3), end);
+    assert.deepEqual(timeline.displays[1]!.data, clear);
+    assert.deepEqual(timeline.displays.map(cue => cue.time), [-45, 550]);
   }
+});
+
+test('PGS acquisition points release earlier objects only after the delayed replay window', () => {
+  const track = new BitmapTimeline(pgs);
+  const display = (time: number, state: number) => {
+    const data = Uint8Array.of(...pcs(), ...end);
+    data[10] = state;
+    return packet(time, data);
+  };
+  track.push({ ...pgs, packets: [display(0, 0x80), display(9000, 0x40), display(11000, 0)] }, 0);
+  assert.deepEqual(track.displays.map(cue => cue.epoch), [true, true, false]);
+  assert.deepEqual([...track.push(pgs, 68999)], [0, 9000, 11000]);
+  assert.deepEqual([...track.push(pgs, 69000)], [9000, 11000]);
+  assert.deepEqual([...track.push(pgs, 81000)], [9000, 11000]);
+  assert.equal(track.displays[1]!.time, 11000);
 });
 
 test('retains the active palette epoch until a later epoch is safe to use and rejects incomplete data', () => {

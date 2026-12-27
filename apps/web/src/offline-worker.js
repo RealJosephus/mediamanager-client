@@ -42,7 +42,11 @@ async function pinDownloadPlayer(decoder, signal) {
   const pin = (async () => {
     if (decoder && !engineFiles.includes('avplayer/avplayer.js')) throw new Error('Offline decoder unavailable');
     if (decoder) await pinFiles(runtimeCache, runtime, engineFiles, signal);
-    else await pinFiles(cacheName, scope, playbackFiles, signal);
+    else {
+      await pinFiles(cacheName, scope, playbackFiles, signal);
+      // Direct video can still have local or downloaded PGS sidecars.
+      if (engineFiles.includes('avplayer/pgs.js')) await pinFiles(runtimeCache, runtime, ['avplayer/pgs.js'], signal);
+    }
     signal?.throwIfAborted();
     await caches.open(marker);
   })().catch(error => { pins.delete(marker); signal?.throwIfAborted(); throw error; });

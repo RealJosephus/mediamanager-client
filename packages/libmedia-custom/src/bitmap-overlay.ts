@@ -3,6 +3,7 @@ import type { BitmapRemote, BitmapReply, BitmapRequest } from './bitmap-subtitle
 import type { ReadBitmaps } from './embedded-bitmap.ts';
 
 export type { ReadBitmaps };
+declare const __MM_ENGINE_PATH__: string;
 type Options = ({ file: File; mksTrack?: number; vobSubData?: File; remote?: never; read?: never }
   | { file?: never; mksTrack?: never; vobSubData?: never; remote: BitmapRemote; read?: never }
   | { file?: never; mksTrack?: never; vobSubData?: never; remote?: never; read: ReadBitmaps }) & {
@@ -145,7 +146,10 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
         }
         if (data.type === 'error') reject(Error(data.message));
       };
-      const request: BitmapRequest = read ? { embedded: true } : remote ? { remote } : { file, mksTrack, vobSubData };
+      const base = new URL(typeof __MM_ENGINE_PATH__ === 'string' ? __MM_ENGINE_PATH__ : './', document.baseURI);
+      const pgsModule = new URL('avplayer/pgs.js', base).href;
+      const request: BitmapRequest = read ? { embedded: true, pgsModule } : remote ? { remote, pgsModule }
+        : { file, mksTrack, vobSubData, pgsModule };
       worker.postMessage(request);
     });
     cancelLoad = undefined;

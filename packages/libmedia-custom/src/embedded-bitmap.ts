@@ -64,27 +64,6 @@ interface Display extends BitmapPacket {
   clear: boolean;
 }
 
-/** Restore the SUP transport envelope around original HDMV segments. The
- * epoch uses relative 90 kHz times so a long movie or a negative PTS cannot
- * wrap the unsigned transport clock. The presentation clock stays signed. */
-export function pgsDisplay(display: BitmapPacket, origin: number) {
-  const ticks = Math.round((display.time - origin) * 90);
-  if (ticks < 0 || ticks > 0xffffffff) throw Error('Invalid PGS epoch time');
-  const parts: Uint8Array[] = [];
-  for (let at = 0; at < display.data.length;) {
-    const end = at + 3 + display.data[at + 1]! * 256 + display.data[at + 2]!;
-    if (!Number.isInteger(end) || end > display.data.length) throw Error('Invalid PGS segment');
-    const header = new Uint8Array(10);
-    header.set([0x50, 0x47]);
-    const view = new DataView(header.buffer);
-    view.setUint32(2, ticks);
-    view.setUint32(6, ticks);
-    parts.push(header, display.data.subarray(at, end));
-    at = end;
-  }
-  return join(parts);
-}
-
 /** libbitsub accepts one DVB PES data field per DV record. Rebase 90 kHz
  * timestamps at acquisition points so late seeks cannot overflow the field. */
 export function dvbDisplay(display: BitmapPacket, origin: number) {
@@ -115,6 +94,14 @@ export class BitmapTimeline {
     this.header = update.header ?? new Uint8Array();
   }
   push(update: BitmapUpdate, position: number) {
+    this.append(update, position);
+    return this.starts();
+  }
+  starts() {
+    return Float64Array.from(this.displays, cue => cue.time);
+  }
+  /** Publish one snapshot per visible update, even for streams split over many segments. */
+  append(update: BitmapUpdate, position: number) {
     if (update.invalid || update.format !== this.format) throw Error('Invalid bitmap packet');
     this.prune(position);
     for (const packet of update.packets) {
@@ -129,7 +116,6 @@ export class BitmapTimeline {
       if (this.pending) throw Error('Incomplete bitmap segment');
       this.finish();
     }
-    return Float64Array.from(this.displays, cue => cue.time);
   }
   private add(display: Display) {
     if (this.bytes + display.data.length > maxVobSubBytes || this.displays.length >= 65536) {
@@ -211,8 +197,10 @@ export class BitmapTimeline {
       if (type === 0x16) {
         if (size < 11) throw Error('Invalid PGS composition');
         this.finish();
+        // A PGS acquisition point (0x40) carries a complete display just
+        // like an epoch start (0x80). Match the demuxer's seek boundaries.
         this.current = { time: source.time, duration: source.duration, segments: [],
-          epoch: !!(data[at + 10]! & 0x80), clear: data[at + 13] === 0 && data[at + 11] === 0 };
+          epoch: !!(data[at + 10]! & 0xc0), clear: data[at + 13] === 0 && data[at + 11] === 0 };
       }
       if (this.current) {
         this.partialBytes += size + 3;

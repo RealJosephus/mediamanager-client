@@ -215,6 +215,12 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await button(second, 'Play offline').waitFor();
   assert.ok(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-player:'))));
   assert.equal(await second.evaluate(async () => (await caches.keys()).some(name => name.startsWith('mediamanager-download-decoder:'))), decoder);
+  const cachedPlayers = await second.evaluate(async () => {
+    const name = (await caches.keys()).find(key => key.startsWith('mediamanager-engine:'));
+    return name ? (await (await caches.open(name)).keys()).map(key => new URL(key.url).pathname) : [];
+  });
+  assert.ok(cachedPlayers.some(path => path.endsWith('/avplayer/pgs.js')), 'PGS sidecars must also work with direct offline video');
+  assert.equal(cachedPlayers.some(path => path.endsWith('/avplayer/avplayer.js')), decoder);
   const first = { range: undefined, validator: undefined, search: '' };
   const resume = { range: 'bytes=' + split + '-', validator: '"cut-1"', search: '' };
   const remainder = { ...resume, range: 'bytes=' + secondSplit + '-' };

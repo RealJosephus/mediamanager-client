@@ -156,8 +156,8 @@ def engine(sources, checkout, web, variants):
         soundtouch["compiledTree"] = {"component": "libmedia", "path": subtree, "tree": git(checkout, "rev-parse", "HEAD:" + subtree.rstrip("/")).decode().strip()}
     sources.add_git("ffmpeg-wasm", repository(pin["ffmpeg"]["repository"]), pin["ffmpeg"]["revision"], recurse=False)
     folder = web / "engine" / (revision + "-" + os.environ["MM_RELEASE_CODEC_HASH"])
-    if not (folder / "avplayer/avplayer.js").is_file():
-        raise ValueError("Missing versioned AVPlayer")
+    if not all((folder / "avplayer" / name).is_file() for name in ("avplayer.js", "pgs.js")):
+        raise ValueError("Missing versioned AVPlayer or its PGS decoder")
     modules = {}
     builds = {}
     for variant in ("baseline", "atomic", "simd", "64"):

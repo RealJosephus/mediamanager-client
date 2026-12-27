@@ -3091,6 +3091,113 @@ test('positions external and embedded bitmap and styled subtitles inside an anam
   await page.getByRole('button', { name: 'Stop playback' }).click();
 });
 
+// The first epoch has exactly one object and one window. At 2 s and 4 s
+// the disc changes only palette entry 1. The ordinary empty PCS at 6 s
+// must still erase the display, and the next epoch at 9 s starts white.
+function changingPgsPalette(y) {
+  const stream = presentationGraphics({ y }), parts = [];
+  function segment(ms, type, body) {
+    const header = Buffer.alloc(13);
+    header.write('PG');
+    header.writeUInt32BE(ms * 90, 2);
+    header.writeUInt32BE(ms * 90, 6);
+    header[10] = type;
+    header.writeUInt16BE(body.length, 11);
+    parts.push(header, body);
+  }
+  for (let at = 0; at < stream.length;) {
+    const end = at + 13 + stream.readUInt16BE(at + 11);
+    const packet = stream.subarray(at, end);
+    if (packet[10] === 0x16 && at) packet.writeUInt16BE(packet.readUInt16BE(18) + 2, 18);
+    parts.push(packet);
+    if (packet[10] === 0x80 && packet.readUInt32BE(2) === 0) {
+      for (const [version, luma, cr, cb, alpha] of [[1, 81, 240, 90, 255], [2, 145, 34, 54, 128]]) {
+        const pcs = Buffer.from(stream.subarray(13, 24));
+        pcs.writeUInt16BE(version, 5);
+        pcs[7] = 0;
+        pcs[8] = 0x80;
+        pcs[10] = 0;
+        segment(version * 2000, 0x16, pcs);
+        segment(version * 2000, 0x14, Buffer.from([0, version, 1, luma, cr, cb, alpha]));
+        segment(version * 2000, 0x80, Buffer.alloc(0));
+      }
+    }
+    at = end;
+  }
+  return Buffer.concat(parts);
+}
+
+test('embedded PGS and external SUP recolor the same object, clear it and restore its previous palette on seek',
+  { timeout: 90000 }, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'mediamanager-pgs-palette-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const folder = join(root, 'media'), input = join(root, 'embedded.sup');
+    await mkdir(folder);
+    // Distinct positions prove that the external overlay did not retain the embedded track's canvas.
+    await writeFile(input, changingPgsPalette(144));
+    await writeFile(join(folder, 'Film.en.sup'), changingPgsPalette(288));
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=8:d=18',
+      '-i', input, '-map', '0:v:0', '-map', '1:s:0', '-c:v', 'mpeg4', '-threads', '1', '-g', '8', '-c:s', 'copy',
+      '-metadata:s:s:0', 'title=Palette graphics', '-disposition:s:0', 'default', '-cluster_time_limit', '1000',
+      join(folder, 'Film.mkv')]);
+    const server = await createPlayerServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 1 }), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    await page.getByLabel('Media folder').setInputFiles(folder);
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    assert.equal(await page.evaluate(() => AVPlayer.Instances[0].isMSE()), false);
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    const seek = page.getByRole('slider', { name: 'Seek' });
+    for (const [label, y] of [[/Palette graphics/, 144], ['Film.en.sup', 288]]) {
+      await openPanel(page, 'tracks');
+      await chooseTrack(group, label);
+      await closePanel(page);
+      const box = await seek.boundingBox();
+      const canvas = page.locator('.surface .bitmap-subtitles canvas');
+      await canvas.waitFor({ state: 'attached' });
+      for (const [seconds, color] of [[1, 'white'], [3, 'red'], [5, 'green'], [7, 'clear'], [10, 'white'],
+        [5, 'green'], [3, 'red'], [1, 'white']]) {
+        await seek.click({ position: { x: box.width * seconds / 18, y: box.height / 2 } });
+        await page.waitForFunction(time => Math.abs(Number(AVPlayer.Instances[0].currentTime) - time) < 750, seconds * 1000);
+        await page.waitForFunction(({ y, color }) => {
+          const image = document.querySelector('.surface .bitmap-subtitles canvas');
+          if (!image) return false;
+          if (color === 'clear') return image.hidden;
+          if (image.hidden || image.width !== 120 || image.height !== 48 ||
+            Math.abs(parseFloat(image.style.top) - y * 100 / 480) > 0.1) return false;
+          const [r, g, b, a] = image.getContext('2d').getImageData(60, 24, 1, 1).data;
+          return color === 'white' ? Math.min(r, g, b) > 220 && a === 255
+            : color === 'red' ? r > 210 && Math.max(g, b) < 60 && a === 255
+              : g > 185 && Math.max(r, b) < 60 && Math.abs(a - 128) < 2;
+        }, { color, y }, { timeout: 8000 });
+        assert.equal(await canvas.count(), 1);
+        const plane = await page.locator('.surface .bitmap-subtitles').boundingBox();
+        const clip = { x: Math.round(plane.x + plane.width / 2) - 2,
+          y: Math.round(plane.y + plane.height * (y + 24) / 480) - 2, width: 4, height: 4 };
+        const { data } = PNG.sync.read(await page.screenshot({ clip,
+          style: '.stage > :is(.player-strip, .player-drawer, .controls) { visibility: hidden !important }' }));
+        const [r, g, b] = data;
+        t.diagnostic(JSON.stringify({ track: String(label), seconds, color, pixel: [r, g, b] }));
+        if (color === 'clear') assert.ok(Math.max(r, g, b) < 20);
+        if (color === 'white') assert.ok(Math.min(r, g, b) > 220);
+        if (color === 'red') assert.ok(r > 200 && Math.max(g, b) < 60);
+        if (color === 'green') assert.ok(g > 85 && g < 145 && Math.max(r, b) < 40);
+      }
+      await openPanel(page, 'tracks');
+      await chooseTrack(group, 'Off');
+      await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
+      await closePanel(page);
+    }
+    await page.getByRole('button', { name: 'Stop playback' }).click();
+    assert.deepEqual(errors, []);
+  });
+
 test('renders text, styled and bitmap captions on native, hybrid and software video', { timeout: 180000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
   t.after(() => rm(root, { recursive: true, force: true }));

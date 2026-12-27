@@ -1,14 +1,15 @@
 import { matroskaBitmapTimeline } from './matroska-subtitles.ts';
 import { xsubFrame } from './xsub.ts';
 import { bitmapInk } from './subtitle-ink.ts';
-import { initWasm, DvbParser, PgsParser, VobSubParserLowLevel } from 'libbitsub';
-import { BitmapTimeline, dvbDisplay, pgsDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
+import { initWasm, DvbParser, VobSubParserLowLevel } from 'libbitsub';
+import { SupTimeline } from './sup-timeline.ts';
+import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { readRemoteSubtitle } from './remote-subtitle.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 
 export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
-export type BitmapRequest = { file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote } | { index: number }
-  | { embedded: true } | { update: BitmapUpdate; position: number };
+export type BitmapRequest = (({ file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote }
+  | { embedded: true }) & { pgsModule: string }) | { index: number } | { update: BitmapUpdate; position: number };
 interface HistoryMask {
   width: number; height: number; start: number; end: number;
   rects: Int32Array<ArrayBuffer>;
@@ -22,9 +23,24 @@ export type BitmapReply =
     x: number; y: number; screenWidth: number; screenHeight: number;
   } };
 
-let parser: PgsParser | DvbParser | VobSubParserLowLevel;
+interface PgsFrame {
+  bounds: true; imageData: ImageData; offsetX: number; offsetY: number; screenWidth: number; screenHeight: number;
+}
+type DecodePgs = (displays: BitmapTimeline['displays'], first: number, index: number) => PgsFrame | undefined;
+let pgsModule: string, decodePgs: DecodePgs;
+let parser: DvbParser | VobSubParserLowLevel;
 let timeOrigin = 0;
 let timeline: BitmapTimeline | undefined, generation = -1;
+
+async function prepare(format: BitmapUpdate['format']) {
+  if (format === 'pgs') {
+    // The host supplies the exact engine revision used by this player.
+    // Sidecars and in-band displays share its object, palette and crop rules.
+    const module = await import(/* @vite-ignore */ pgsModule);
+    if (typeof module.decodePgs !== 'function') throw Error('PGS decoder unavailable');
+    decodePgs = module.decodePgs;
+  } else if (format !== 'xsub') await initWasm();
+}
 
 function embeddedFrame(track: BitmapTimeline, index: number) {
   const { displays } = track, cue = displays[index];
@@ -60,21 +76,13 @@ function embeddedFrame(track: BitmapTimeline, index: number) {
       return { frame, end: metadata && metadata.endTime > metadata.startTime ? Math.min(end, origin + metadata.endTime) : end };
     } finally { dvb.dispose(); }
   }
-  const pgs = new PgsParser();
-  try {
-    for (let i = first; i <= index; i++) pgs.feed(pgsDisplay(displays[i]!, displays[first]!.time));
-    pgs.finishFeed();
-    if (!pgs.count) throw Error('Invalid PGS display');
-    const frame = pgs.renderFrameDataAtIndex(pgs.count - 1, { crop: 'bounds' });
-    if (!frame && pgs.getLastRenderIssue() && displays[first]!.epoch) throw Error('Invalid PGS composition');
-    return { frame, end };
-  } finally { pgs.dispose(); }
+  return { frame: decodePgs(displays, first, index), end };
 }
 
 function fileFrame(index: number) {
   const end = (parser.getCueMetadata(index)?.endTime ?? 0) + timeOrigin;
   const frame = parser.renderFrameDataAtIndex(index, { crop: 'bounds' });
-  const issue = !frame && !(parser instanceof PgsParser) && parser.getLastRenderIssue();
+  const issue = !frame && parser.getLastRenderIssue();
   if (issue) throw Error(issue);
   return { frame, end };
 }
@@ -131,11 +139,11 @@ function precedingDisplay(index: number): HistoryMask | undefined {
 async function load(file: File, vobSubData?: File) {
   timeOrigin = 0;
   await initWasm();
-  if (/\.(?:sup|dvb|dvbsub)$/i.test(file.name)) {
+  if (/\.(?:dvb|dvbsub)$/i.test(file.name)) {
     if (file.size > maxVobSubBytes) throw Error('The bitmap subtitle input exceeds 256 MiB.');
     // DVB sidecars contain timestamped DV records or concatenated PES.
     // Never assign display times based on file offsets or frame rate.
-    const stream = /\.sup$/i.test(file.name) ? new PgsParser() : new DvbParser();
+    const stream = new DvbParser();
     const reader = file.stream().getReader();
     let readBytes = 0;
     try {
@@ -163,34 +171,49 @@ async function load(file: File, vobSubData?: File) {
 
 // A selected bitmap track owns this worker, its parser and its fetch. The
 // player terminates all three together on a track switch or playback exit.
-async function loadRemote({ url, format }: BitmapRemote) {
-  const signal = new AbortController().signal;
-  await initWasm();
-  const pgs = new PgsParser();
-  parser = pgs;
-  let published = 0, last = 0;
-  const file = await readRemoteSubtitle(url, format, signal, block => {
-    pgs.feed(block);
-    const now = performance.now();
-    if (pgs.count > published && (!published || now - last >= 100)) {
-      self.postMessage({ type: 'ready', starts: pgs.getTimestamps() } satisfies BitmapReply);
-      published = pgs.count;
-      last = now;
-    }
-  });
-  pgs.finishFeed();
-  return file;
+async function loadPgs(source: File | BitmapRemote) {
+  await prepare('pgs');
+  const sup = new SupTimeline();
+  timeline = sup.timeline;
+  let file: File | undefined;
+  if (source instanceof File) {
+    if (source.size > maxVobSubBytes) throw Error('The bitmap subtitle input exceeds 256 MiB.');
+    const reader = source.stream().getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        sup.feed(value);
+      }
+    } finally { reader.releaseLock(); }
+  } else {
+    let published = 0, last = 0;
+    file = await readRemoteSubtitle(source.url, source.format, new AbortController().signal, block => {
+      sup.feed(block);
+      const now = performance.now(), count = sup.timeline.displays.length;
+      if (count > published && (!published || now - last >= 100)) {
+        const starts = sup.timeline.starts();
+        self.postMessage({ type: 'ready', starts } satisfies BitmapReply, { transfer: [starts.buffer] });
+        published = count;
+        last = now;
+      }
+    });
+  }
+  sup.finish();
+  const starts = sup.timeline.starts();
+  self.postMessage({ type: 'ready', starts, file } satisfies BitmapReply, { transfer: [starts.buffer] });
 }
 
 self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
   try {
+    if ('pgsModule' in data) pgsModule = data.pgsModule;
     if ('embedded' in data) {
-      await initWasm();
       self.postMessage({ type: 'ready', starts: new Float64Array() } satisfies BitmapReply);
       return;
     }
     if ('update' in data) {
       if (!timeline || generation !== data.update.generation) {
+        if (timeline?.format !== data.update.format) await prepare(data.update.format);
         timeline = new BitmapTimeline(data.update);
         generation = data.update.generation;
       }
@@ -202,14 +225,21 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
       let file: File | undefined;
       if ('remote' in data && data.remote.format === 'mks') {
         file = await readRemoteSubtitle(data.remote.url, 'mks', new AbortController().signal);
-      } else if ('remote' in data) file = await loadRemote(data.remote);
+      } else if ('remote' in data) {
+        await loadPgs(data.remote);
+        return;
+      }
       const local = 'file' in data ? data.file : undefined;
+      if (local && /\.sup$/i.test(local.name)) {
+        await loadPgs(local);
+        return;
+      }
       const sidecar = local ?? file;
       if (sidecar && /\.mks$/i.test(sidecar.name)) {
         if (sidecar.size > maxVobSubBytes) throw Error('Matroska subtitle too large');
-        await initWasm();
         const result = await matroskaBitmapTimeline(new Uint8Array(await sidecar.arrayBuffer()),
           'mksTrack' in data ? data.mksTrack : undefined);
+        await prepare(result.timeline.format);
         timeline = result.timeline;
         self.postMessage({ type: 'ready', starts: result.starts, file } satisfies BitmapReply);
         return;

@@ -7,6 +7,8 @@ on:
       - 'tools/ci/install-ubuntu.sh'
       - 'tools/release/components.json'
       - '.github/workflows/subtitles.yml'
+      - 'packages/libmedia-custom/engine.json'
+      - 'packages/libmedia-custom/player-build.mjs'
       - 'packages/libmedia-custom/src/**'
       - 'packages/libmedia-custom/package.json'
       - 'packages/subtitle-layout/**'
@@ -37,6 +39,23 @@ jobs:
           package-manager-cache: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
+      - name: Resolve the selected engine
+        id: engine
+        run: node packages/libmedia-custom/player-build.mjs | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/libmedia
+          ref: ${{ steps.engine.outputs.revision }}
+          path: .test-input/libmedia
+          sparse-checkout: |
+            packages/avcodec
+            scripts
+          persist-credentials: false
+      - name: Build the same PGS decoder as the player
+        working-directory: .test-input/libmedia
+        run: |
+          npm ci --legacy-peer-deps --ignore-scripts
+          npm run build-pgs
       - name: Generate the two-face font and a black video
         run: |
           mkdir -p .test-input
@@ -51,6 +70,7 @@ jobs:
         env:
           TTC_FIXTURE: .test-input/caption.ttc
           BLACK_VIDEO: .test-input/black.webm
+          LIBMEDIA_DIST: .test-input/libmedia/dist
         run: node --test --test-concurrency=1 tests/browser/subtitles.test.mjs tests/browser/subtitle-pairing.test.mjs
       - name: Save subtitle pairing frames and pixel counts
         if: always()

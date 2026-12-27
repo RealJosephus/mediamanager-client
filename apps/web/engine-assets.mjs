@@ -18,8 +18,10 @@ const codecs = installedDirectory(process.env.WASM_DIST, 'wasm');
 const releaseHash = process.env.MM_RELEASE_CODEC_HASH;
 if (releaseHash && !/^[a-f0-9]{64}$/.test(releaseHash)) throw Error('Invalid release codec digest');
 const bundle = resolve(dist, 'avplayer/avplayer.js');
+const pgs = resolve(dist, 'avplayer/pgs.js');
 const playerRevision = process.env.LIBMEDIA_DIST && !process.env.MM_LIBMEDIA_REVISION && existsSync(bundle)
-  ? createHash('sha256').update(readFileSync(bundle)).digest('hex') : revision ?? 'unprepared';
+  ? createHash('sha256').update(readFileSync(bundle)).update(existsSync(pgs) ? readFileSync(pgs) : '').digest('hex')
+  : revision ?? 'unprepared';
 export const enginePath = 'engine/' + playerRevision + (releaseHash ? '-' + releaseHash : '') + '/';
 const playerAsset = /^(avplayer\/[\w.-]+\.js|(decode|resample|scale|stretchpitch)\/[\w.-]+\.wasm)$/;
 

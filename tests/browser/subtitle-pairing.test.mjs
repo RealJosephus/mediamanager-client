@@ -22,6 +22,8 @@ let browser, server;
 before(async () => {
   await build(config);
   await mkdir(evidence, { recursive: true });
+  await mkdir(resolve(outDir, 'avplayer'), { recursive: true });
+  await copyFile(resolve(process.env.LIBMEDIA_DIST, 'avplayer/pgs.js'), resolve(outDir, 'avplayer/pgs.js'));
   await copyFile(process.env.TTC_FIXTURE, resolve(outDir, 'caption.ttc'));
   execFileSync('ffmpeg', ['-v', 'error', '-stream_loop', '8', '-i', process.env.BLACK_VIDEO,
     '-map', '0:v:0', '-c:v', 'copy', resolve(outDir, 'clock.webm')]);

@@ -16,7 +16,7 @@ const root = join(destination, enginePath);
 await mkdir(root, { recursive: false });
 await mkdir(join(root, 'avplayer'));
 const player = (await readdir(join(engine, 'dist/avplayer'))).filter(f => /^[\w.-]+\.js$/.test(f));
-assert(player.includes('avplayer.js'));
+assert(player.includes('avplayer.js') && player.includes('pgs.js'));
 const shipped = player.map(name => 'avplayer/' + name);
 for (const name of player) await copyFile(join(engine, 'dist/avplayer', name), join(root, 'avplayer', name));
 for (const [variant, suffix] of Object.entries({ baseline: '', atomic: '-atomic', simd: '-simd', '64': '-64' })) {

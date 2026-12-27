@@ -25,7 +25,8 @@ function checkout(folder, repository, revision) {
 const engine = checkout('libmedia', pin.repository, playerRevision);
 const ready = join(work, 'player-built');
 if (fresh && existsSync(ready)) throw Error('A fresh release player requires an empty work directory');
-if (!existsSync(ready) || !existsSync(join(engine, 'dist/avplayer/avplayer.js'))) {
+const playerFiles = ['avplayer.js', 'pgs.js'].map(name => join(engine, 'dist/avplayer', name));
+if (!existsSync(ready) || playerFiles.some(path => !existsSync(path))) {
   if (fresh) {
     // html2js belongs to the separate template/UI build and has no distribution
     // license in its published package. Keep it out of the standalone player's offline cache.
@@ -46,6 +47,7 @@ if (!existsSync(ready) || !existsSync(join(engine, 'dist/avplayer/avplayer.js'))
     await rename(join(engine, 'dist/avplayer'), join(work, 'upstream-avplayer'));
   }
   execSync('npm run build-avplayer', { cwd: engine, stdio: 'inherit' });
+  if (playerFiles.some(path => !existsSync(path))) throw Error('Missing AVPlayer or its PGS decoder');
   await writeFile(ready, playerRevision + '\n');
 }
 if (process.argv.includes('--full')) {
