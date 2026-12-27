@@ -29,6 +29,73 @@ test('out-of-range Matroska numbers and ambiguous source stream indices cannot s
   }
 });
 
+test('extended headers serve playback and font slices even when the track table precedes the large header field', async t => {
+  const limit = 1024 * 1024;
+  const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
+    ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
+  const padding = ebmlElement([0xec], new Uint8Array(70000).fill(17));
+  const cues = (offset: number) => ebmlElement([0x1c, 0x53, 0xbb, 0x6b], ebmlElement([0xbb], concat(
+    ebmlElement([0xb3], ebmlUint(0)), ebmlElement([0xb7], concat(ebmlElement([0xf7], ebmlUint(1)),
+      ebmlElement([0xf1], Uint8Array.of(offset >>> 16, offset >>> 8, offset)))))));
+  const attachments = ebmlElement([0x19, 0x41, 0xa4, 0x69], ebmlElement([0x61, 0xa7],
+    ebmlElement([0x46, 0x5c], Uint8Array.from({ length: limit }, (_, i) => i % 251))));
+  for (const fields of [concat(tracks, padding), concat(padding, tracks)]) {
+    const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
+      concat(fields, cues(fields.length + cues(0).length), ebmlElement([0x1f, 0x43, 0xb6, 0x75], compactWindow.subarray(5)), attachments)));
+    const ranges: string[] = [];
+    let replaced = false;
+    const windows = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+      windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(_, init) {
+        const headers = new Headers(init?.headers), range = headers.get('Range')!;
+        assert.equal(headers.get('If-Range'), ranges.length ? '"movie"' : null);
+        ranges.push(range);
+        const [start, end] = range.slice(6).split('-').map(Number) as [number, number];
+        return new Response(file.slice(start, end + 1), { status: 206, headers: {
+          'Content-Range': range.replace('=', ' ') + '/' + file.length, ETag: replaced ? '"other"' : '"movie"',
+        } });
+      } });
+    assert.ok(windows);
+    const video = windows.createLoader(class {});
+    await video.seek(65536n);
+    const sample = new Uint8Array(20);
+    assert.equal(await video.read(sample), 20);
+    assert.deepEqual(sample, file.slice(65536, 65556));
+    const cached = await windows.readAttachmentRange(80000, 80300, t.signal);
+    assert.deepEqual(cached, file.slice(80000, 80301));
+    cached.fill(0);
+    assert.deepEqual(await windows.readAttachmentRange(80000, 80300, t.signal), file.slice(80000, 80301));
+    assert.deepEqual(ranges, ['bytes=0-65535', 'bytes=65536-1048575']);
+    assert.deepEqual(await windows.readAttachmentRange(limit - 17, limit + 31, t.signal), file.slice(limit - 17, limit + 32));
+    assert.equal(ranges.at(-1), 'bytes=1048576-1048607');
+    assert.equal(windows.stats().retainedBytes, limit + 32);
+    replaced = true;
+    await assert.rejects(windows.readAttachmentRange(limit - 17, limit + 31, t.signal), /expected byte range/);
+    assert.equal(windows.stats().fallbackReason, undefined);
+    await video.stop();
+  }
+});
+
+test('a cued keyframe within a partial playback prefix needs no additional timeline read', async t => {
+  const file = indexedMovie();
+  const ranges: string[] = [];
+  const windows = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher(_, init) {
+      ranges.push(new Headers(init?.headers).get('Range')!);
+      return new Response(file.slice(0, 65536), { status: 206, headers: { 'Content-Range': 'bytes 0-65535/' + file.length } });
+    } });
+  assert.ok(windows);
+  const start = parseMatroskaHeaderIndex(file)!.firstCluster!, end = file.length - 1;
+  const bytes = windows.bufferedRange(start, end);
+  assert.ok(bytes);
+  assert.equal(bytes.length, 65536 - start);
+  assert.deepEqual(matroskaCuePacket(bytes, { start, end, timeSeconds: 0 }, 1, 1_000_000), Uint8Array.of(55));
+  bytes.fill(0);
+  assert.deepEqual(windows.bufferedRange(start, end), file.slice(start, 65536));
+  assert.deepEqual(ranges, ['bytes=0-65535']);
+});
+
 test('relative subtitle and video Cues survive sparse audio removal, arbitrary reads and malformed gap fallback', async t => {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2, 17].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));

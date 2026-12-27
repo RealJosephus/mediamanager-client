@@ -195,13 +195,16 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       return read(original);
     }
   }
-  const prefix = await raw(0, sizeProbe - 1);
+  let prefix = await raw(0, sizeProbe - 1);
   const validator = rangeValidator(prefix);
   let header = parseMatroskaHeaderIndex(prefix.bytes, prefix.size);
-  if (!header?.tracks && prefix.size > sizeProbe) {
+  // Large attachments can precede either the track table or inline Cues.
+  // Retain every verified byte for the demuxer, font loader and timeline.
+  if ((!header?.tracks || header.cuesOffset === undefined && !header.clusterOffsets.length) && prefix.size > sizeProbe) {
     const extended = await raw(sizeProbe, Math.min(4 * readAheadBytes, prefix.size) - 1, prefix);
     const bytes = new Uint8Array(prefix.bytes.length + extended.bytes.length);
     bytes.set(prefix.bytes); bytes.set(extended.bytes, prefix.bytes.length);
+    prefix = { ...prefix, end: extended.end, bytes };
     header = parseMatroskaHeaderIndex(bytes, prefix.size);
   }
   if (!header?.tracks?.length || header.cuesOffset === undefined) return;
@@ -451,10 +454,15 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
         || end >= prefix.size || end - start >= maxClusterBytes) throw Error('Invalid attachment range');
       if (end < prefix.bytes.length) return prefix.bytes.slice(start, end + 1);
-      const { bytes } = await raw(start, end, prefix, cursor, { attachment: true });
+      const missing = Math.max(start, prefix.bytes.length);
+      const { bytes } = await raw(missing, end, prefix, cursor, { attachment: true });
       signal.throwIfAborted();
       cursor.throwIfAborted();
-      return bytes;
+      if (missing === start) return bytes;
+      const attachment = new Uint8Array(end - start + 1);
+      attachment.set(prefix.bytes.subarray(start));
+      attachment.set(bytes, missing - start);
+      return attachment;
     },
     bufferedRange(start: number, end: number) {
       if (signal.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) ||
@@ -462,7 +470,9 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
       // Compact windows without relative positions are addressed by timestamp.
       // Skipping other tracks may bring a full keyframe inside the preview limit.
       const cached = buffered.get(start);
-      if (!cached) return end < prefix.bytes.length ? prefix.bytes.slice(start, end + 1) : undefined;
+      // The requested span may exceed the read-ahead while its keyframe
+      // already fits. A partial local hit must not trigger a network probe.
+      if (!cached) return start < prefix.bytes.length ? prefix.bytes.slice(start, end + 1) : undefined;
       const result = new Uint8Array(Math.min(end + 1, cached.end) - start);
       writeWindow(result, cached, 0, result.length);
       return result;
