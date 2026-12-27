@@ -135,6 +135,19 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
         until(&format!("missing ASS plus {name}"), || {
             left() && right(green) && surface.matches(160, 90, [255; 3])
         });
+        if name == "en.sup" {
+            for (time, color) in [
+                ("7", green),
+                ("10", [255; 3]),
+                ("7", green),
+                ("2", [255; 3]),
+            ] {
+                player.run(&["seek", time, "absolute+exact"]);
+                until(&format!("incorrect external PGS display at {time}"), || {
+                    left() && right(green) && surface.matches(160, 90, color)
+                });
+            }
+        }
         player.run(&["set", "secondary-sid", "no"]);
         until(
             "closing the bitmap plane changed the primary drawing",
@@ -394,10 +407,14 @@ fn collisions(surface: &Surface, player: &Player, dir: &Path) {
                     && surface.matches(10, 165, [0, 255, 0])
                     && player.rows() == 0
             });
-            for at in ["10", "2"] {
-                player.run(&["seek", at, "absolute+exact"]);
+            for at in [10, 5, 14, 2] {
+                player.run(&["seek", &at.to_string(), "absolute+exact"]);
                 until("PGS relocation changed after seek", || {
-                    inverse_translation(&a, &b, &frame(surface)) == moved
+                    player
+                        .get("time-pos")
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .is_some_and(|time| (time - f64::from(at)).abs() < 0.15)
+                        && inverse_translation(&a, &b, &frame(surface)) == moved
                 });
             }
         }

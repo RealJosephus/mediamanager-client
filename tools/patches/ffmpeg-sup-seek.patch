@@ -1,0 +1,56 @@
+diff --git a/libavformat/demux.c b/libavformat/demux.c
+--- a/libavformat/demux.c
++++ b/libavformat/demux.c
+@@ -1164,6 +1164,12 @@
+         av_log(s, AV_LOG_DEBUG, "OUTdelayed:%d/%d pts:%s, dts:%s cur_dts:%s st:%d (%d)\n",
+             presentation_delayed, delay, av_ts2str(pkt->pts), av_ts2str(pkt->dts), av_ts2str(sti->cur_dts), st->index, st->id);
+ 
++    // The SUP demuxer marks only independently decodable PGS display sets.
++    // Preserve its packet flags for format-level seeks and player caches.
++    if (st->codecpar->codec_id == AV_CODEC_ID_HDMV_PGS_SUBTITLE &&
++        !strcmp(s->iformat->name, "sup"))
++        return;
++
+     /* update flags */
+     if (st->codecpar->codec_type == AVMEDIA_TYPE_DATA || ff_is_intra_only(st->codecpar->codec_id))
+         pkt->flags |= AV_PKT_FLAG_KEY;
+diff --git a/libavformat/supdec.c b/libavformat/supdec.c
+--- a/libavformat/supdec.c
++++ b/libavformat/supdec.c
+@@ -52,7 +52,6 @@
+         return ret;
+ 
+     pkt->stream_index = 0;
+-    pkt->flags |= AV_PKT_FLAG_KEY;
+     pkt->pos = pos;
+     pkt->pts = pts;
+     // Many files have DTS set to 0 for all packets, so assume 0 means unset.
+@@ -64,6 +63,20 @@
+ 
+         if ((ret = av_append_packet(s->pb, pkt, len)) < 0)
+             return ret;
++
++        // SUP packets are segments, not complete pictures. A normal PCS can
++        // reuse the palette and objects of its epoch. Only an acquisition or
++        // epoch boundary (or the start of the file) can be decoded in isolation.
++        // Index presentation time: decoder pre-roll may give a later epoch an
++        // earlier DTS, and END often shares the timestamp of the entire set.
++        if (pkt->size == len + 3 && (pos == 0 ||
++            (len >= 11 && pkt->data[0] == 0x16 && (pkt->data[3 + 7] & 0xc0)))) {
++            pkt->flags |= AV_PKT_FLAG_KEY;
++            ff_reduce_index(s, 0);
++            ret = av_add_index_entry(s->streams[0], pos, pts, 0, 0, AVINDEX_KEYFRAME);
++            if (ret < 0)
++                return ret;
++        }
+     }
+ 
+     return 0;
+@@ -103,7 +116,6 @@
+     .p.long_name    = NULL_IF_CONFIG_SMALL("raw HDMV Presentation Graphic Stream subtitles"),
+     .p.extensions   = "sup",
+     .p.mime_type    = "application/x-pgs",
+-    .p.flags        = AVFMT_GENERIC_INDEX,
+     .read_probe     = sup_probe,
+     .read_header    = sup_read_header,
+     .read_packet    = sup_read_packet,

@@ -1,9 +1,34 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
 
 const file = name => join(process.argv[2], name);
+
+// Probe the same native libraries that the desktop player will load. A raw
+// display spans several same-PTS packets. Its END must never replace its PCS
+// in the seek index, and a normal clear can depend on that earlier epoch.
+async function checkSupSeeks() {
+  const sup = presentationGraphics(), segments = [];
+  for (let at = 0; at < sup.length; at += 13 + sup.readUInt16BE(at + 11)) {
+    const time = sup.readUInt32BE(at + 2), type = sup[at + 10];
+    if (time === 90000 * 9) {
+      // The next acquisition is decoded early but must not be visible at 8.5s.
+      sup.writeUInt32BE(90000 * 8, at + 6);
+      if (type === 0x16) sup[at + 13 + 7] = 0x40;
+    }
+    segments.push([at, type === 0x16 && (time === 0 || time === 90000 * 9)]);
+  }
+  await writeFile(file('seek.sup'), sup);
+  const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-read_intervals',
+    '2%+#5,8.5%+#7,10%+#5,2%+#5', '-show_packets', '-show_entries', 'packet=pos,flags', '-of', 'json', file('seek.sup')]));
+  assert.deepEqual(packets.map(packet => [Number(packet.pos), packet.flags.includes('K')]), [
+    ...segments.slice(0, 5), ...segments.slice(0, 7), ...segments.slice(7, 12), ...segments.slice(0, 5),
+  ], 'raw PGS must seek to complete display sets in both directions');
+}
+
+await checkSupSeeks();
 await writeFile(file('en.sup'), presentationGraphics());
 await writeFile(file('fr.sup'), presentationGraphics({ x: 54, y: 80 }));
 await writeBilingualVobSub(file('en.sup'), file('fr.sup'), file('film.idx'), file('film.sub'));

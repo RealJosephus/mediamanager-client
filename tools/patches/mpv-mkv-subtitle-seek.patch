@@ -1,15 +1,16 @@
 diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
 --- a/demux/demux_mkv.c
 +++ b/demux/demux_mkv.c
-@@ -225,6 +225,7 @@
+@@ -225,6 +225,8 @@
      int v_skip_to_keyframe, a_skip_to_keyframe;
      int a_skip_preroll;
      int subtitle_preroll;
 +    bool reading_subtitle_cluster;
++    mkv_track_t *bitmap_preroll;
  
      bool index_has_durations;
  
-@@ -1078,8 +1079,15 @@
+@@ -1078,8 +1080,15 @@
      if (track->last_index_entry != (size_t)-1) {
          mkv_index_t *index = &mkv_d->indexes[track->last_index_entry];
          // Never add blocks which are already covered by the index.
@@ -26,17 +27,51 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
      }
      cue_index_add(demuxer, track->tnum, filepos, timecode, duration);
      track->last_index_entry = mkv_d->num_indexes - 1;
-@@ -3065,6 +3073,17 @@
+@@ -3065,6 +3074,51 @@
      }
  }
  
++static bool bitmap_track(mkv_track_t *track)
++{
++    return track->type == MATROSKA_TRACK_SUBTITLE && track->codec_id &&
++           (!strcmp(track->codec_id, "S_HDMV/PGS") ||
++            !strcmp(track->codec_id, "S_DVBSUB") ||
++            !strcmp(track->codec_id, "S_VOBSUB"));
++}
++
++// Matroska may mark every segment as a keyframe, including a palette
++// change, an object fragment and END. Cache seeks need the acquisition
++// that defines the objects, even when it has no CueDuration.
++static bool bitmap_start(mkv_track_t *track, struct demux_packet *dp)
++{
++    const uint8_t *p = dp->buffer;
++    size_t len = dp->len;
++    if (!strcmp(track->codec_id, "S_HDMV/PGS"))
++        return len >= 14 && p[0] == 0x16 && (p[10] & 0xc0);
++    if (!strcmp(track->codec_id, "S_DVBSUB")) {
++        size_t start = len && p[0] == 0x20 ? 2 : 0;
++        for (size_t i = start; i + 6 <= len && p[i] == 0x0f; ) {
++            size_t size = AV_RB16(p + i + 4);
++            if (size > len - i - 6)
++                break;
++            if (p[i + 1] == 0x10 && size >= 2)
++                return (p[i + 7] & 0x0c) != 0;
++            i += 6 + size;
++        }
++        return false;
++    }
++    return true; // DVD subpictures are self-contained.
++}
++
 +static bool selected_subtitle_track(mkv_demuxer_t *mkv_d, uint64_t tnum)
 +{
++    if (mkv_d->bitmap_preroll)
++        return tnum == mkv_d->bitmap_preroll->tnum;
 +    for (int i = 0; i < mkv_d->num_tracks; i++) {
 +        mkv_track_t *track = mkv_d->tracks[i];
 +        if (track->tnum == tnum)
 +            return track->type == MATROSKA_TRACK_SUBTITLE && track->stream &&
-+                   demux_stream_is_selected(track->stream);
++                   !bitmap_track(track) && demux_stream_is_selected(track->stream);
 +    }
 +    return false;
 +}
@@ -44,7 +79,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  static int read_block(demuxer_t *demuxer, int64_t end, struct block_info *block)
  {
      mkv_demuxer_t *mkv_d = (mkv_demuxer_t *) demuxer->priv;
-@@ -3086,6 +3105,10 @@
+@@ -3086,6 +3140,10 @@
      num = ebml_read_length(s);
      if (num == EBML_UINT_INVALID || stream_tell(s) >= endpos)
          goto exit;
@@ -55,7 +90,26 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
  
      /* time (relative to cluster time) */
      if (stream_tell(s) + 3 > endpos)
-@@ -3341,6 +3364,8 @@
+@@ -3166,7 +3224,8 @@
+             int64_t end_time = block_info->timecode + block_info->duration;
+             if (!block_info->duration)
+                 end_time = INT64_MAX;
+-            use_this_block = end_time > mkv_d->skip_to_timecode;
++            use_this_block = end_time > mkv_d->skip_to_timecode ||
++                             mkv_d->bitmap_preroll != NULL;
+             if (use_this_block) {
+                 if (mkv_d->subtitle_preroll) {
+                     mkv_d->subtitle_preroll--;
+@@ -3216,7 +3275,7 @@
+              * packets resulting from parsing. */
+             if (i == 0 || track->default_duration) {
+                 dp->pts = current_pts + i * track->default_duration;
+-                dp->keyframe = keyframe;
++                dp->keyframe = bitmap_track(track) ? bitmap_start(track, dp) : keyframe;
+             }
+             if (track->block_dts)
+                 MPSWAP(double, dp->pts, dp->dts);
+@@ -3341,6 +3400,8 @@
  
      while (1) {
          while (stream_tell(s) < mkv_d->cluster_end) {
@@ -64,7 +118,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
              int64_t start_filepos = stream_tell(s);
              switch (ebml_read_id(s)) {
              case MATROSKA_ID_TIMECODE: {
-@@ -3380,6 +3405,8 @@
+@@ -3380,6 +3441,8 @@
              }
  
              case MATROSKA_ID_CLUSTER:
@@ -73,7 +127,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
                  mkv_d->cluster_start = start_filepos;
                  goto next_cluster;
  
-@@ -3394,6 +3421,8 @@
+@@ -3394,6 +3457,8 @@
          }
  
      find_next_cluster:
@@ -82,7 +136,7 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
          mkv_d->cluster_end = 0;
          for (;;) {
              mkv_d->cluster_start = stream_tell(s);
-@@ -3428,7 +3457,10 @@
+@@ -3427,7 +3492,10 @@
      MP_ASSERT_UNREACHABLE();
  
  add_block:
@@ -94,12 +148,10 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
      MP_TARRAY_APPEND(mkv_d, mkv_d->blocks, mkv_d->num_blocks, block);
      return 1;
  }
-@@ -3524,6 +3556,38 @@
-         return -1;
-     }
+@@ -3526,6 +3594,89 @@
      return 0;
-+}
-+
+ }
+ 
 +// Read the selected subtitle blocks in one indexed cluster. The next normal
 +// read starts at the video seek position, even for an hours-long subtitle.
 +static void read_subtitle_cluster(demuxer_t *demuxer, uint64_t pos)
@@ -130,10 +182,63 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
 +    }
 +    mkv_d->reading_subtitle_cluster = false;
 +    mkv_d->cluster_tc = previous_tc;
- }
- 
++}
++
++// Walk just the selected track's earlier indexed clusters, newest first.
++// Reverse the packet stack once per track so a split display, palette reuse
++// and explicit clears reach the decoder in the original file order.
++static void restore_bitmap_tracks(demuxer_t *demuxer, uint64_t resume, int64_t tc)
++{
++    mkv_demuxer_t *mkv_d = demuxer->priv;
++    for (int t = 0; t < mkv_d->num_tracks; t++) {
++        mkv_track_t *track = mkv_d->tracks[t];
++        if (!bitmap_track(track) || !track->stream ||
++            !demux_stream_is_selected(track->stream))
++            continue;
++        struct demux_packet *history[NUM_SUB_PREROLL_PACKETS];
++        int base = mkv_d->num_packets, count = 0;
++        uint64_t before = resume;
++        size_t bytes = 0;
++        bool done = false, overflow = false;
++        int clusters = 0;
++        mkv_d->bitmap_preroll = track;
++        for (size_t i = mkv_d->num_indexes; i && !done && mkv_d->subtitle_preroll; ) {
++            const mkv_index_t *cue = &mkv_d->indexes[--i];
++            if (cue->tnum != track->tnum || cue->timecode > tc || cue->filepos >= before)
++                continue;
++            if (demux_cancel_test(demuxer) || ++clusters > NUM_SUB_PREROLL_PACKETS)
++                break;
++            before = cue->filepos;
++            read_subtitle_cluster(demuxer, before);
++            while (mkv_d->num_packets > base) {
++                struct demux_packet *dp = mkv_d->packets[--mkv_d->num_packets];
++                if (!done && (count + base >= NUM_SUB_PREROLL_PACKETS ||
++                              dp->len > 16 * 1024 * 1024 - bytes))
++                    done = overflow = true;
++                if (done) {
++                    talloc_free(dp);
++                    continue;
++                }
++                history[count++] = dp;
++                bytes += dp->len;
++                done = dp->keyframe;
++            }
++        }
++        mkv_d->bitmap_preroll = NULL;
++        while (count) {
++            struct demux_packet *dp = history[--count];
++            if (overflow)
++                talloc_free(dp);
++            else
++                add_packet(demuxer, track->stream, dp);
++        }
++    }
++}
++
  static struct mkv_index *seek_with_cues(struct demuxer *demuxer, int seek_id,
-@@ -3587,16 +3651,30 @@
+                                         int64_t target_timecode, int flags)
+ {
+@@ -3587,19 +3738,34 @@
                  // but contains subtitle packets overlapping with the cluster
                  // at seek_pos.
                  uint64_t target = seek_pos;
@@ -170,3 +275,31 @@ diff --git a/demux/demux_mkv.c b/demux/demux_mkv.c
                  prev_target = target;
              }
              seek_pos = prev_target;
++            restore_bitmap_tracks(demuxer, seek_pos, index->timecode);
+         }
+ 
+         mkv_d->cluster_end = 0;
+@@ -3615,11 +3781,13 @@
+     uint64_t v_tnum = -1;
+     uint64_t a_tnum = -1;
+     bool st_active[STREAM_TYPE_COUNT] = {0};
++    bool indexed_graphics = false;
+     mkv_seek_reset(demuxer);
+     for (int i = 0; i < mkv_d->num_tracks; i++) {
+         mkv_track_t *track = mkv_d->tracks[i];
+         if (demux_stream_is_selected(track->stream)) {
+             st_active[track->stream->type] = true;
++            indexed_graphics |= bitmap_track(track);
+             if (track->type == MATROSKA_TRACK_VIDEO)
+                 v_tnum = track->tnum;
+             if (track->type == MATROSKA_TRACK_AUDIO)
+@@ -3629,7 +3797,8 @@
+ 
+     mkv_d->subtitle_preroll = NUM_SUB_PREROLL_PACKETS;
+     int preroll_opt = mkv_d->opts->subtitle_preroll;
+-    if (preroll_opt == 1 || (preroll_opt == 2 && mkv_d->index_has_durations))
++    if (preroll_opt == 1 ||
++        (preroll_opt == 2 && (mkv_d->index_has_durations || indexed_graphics)))
+         flags |= SEEK_HR;
+     if (!st_active[STREAM_SUB])
+         flags &= ~SEEK_HR;

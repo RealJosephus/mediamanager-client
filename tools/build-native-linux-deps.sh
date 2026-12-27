@@ -4,7 +4,7 @@ if [[ -n ${MM_RELEASE_EVIDENCE:-} ]]; then source "$(dirname "$0")/release/trace
 
 work=$(cd "$1" && pwd)
 patches=$(cd "$(dirname "$0")/patches" && pwd)
-for patch in "$patches"/ffmpeg-{dash-seek,http-preview}.patch; do
+for patch in "$patches"/ffmpeg-{dash-seek,http-preview,sup-seek}.patch; do
   if ! git -C "$work/ffmpeg" apply --reverse --check "$patch" 2>/dev/null; then
     git -C "$work/ffmpeg" apply "$patch"
   fi

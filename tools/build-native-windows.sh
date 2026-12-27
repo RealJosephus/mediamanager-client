@@ -16,6 +16,7 @@ apply_patch() {
 }
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-dash-seek.patch"
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-http-preview.patch"
+apply_patch "$work/ffmpeg" "$patches/ffmpeg-sup-seek.patch"
 (
   cd "$work/build-ffmpeg"
   "$work/ffmpeg/configure" --prefix="$prefix" --target-os=mingw32 --disable-static --enable-shared \
