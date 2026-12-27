@@ -38,12 +38,28 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private var pip: AVPictureInPictureController?
     private var pipReady: NSKeyValueObservation?
     private var pipTimeout: DispatchWorkItem?
-    private var pipStart: ((Result<Void, Error>) -> Void)?
+    private var pipCommand: ((Result<Void, Error>) -> Void)?
+    private var pipRevision: UInt64?
+    private var restoringWindow = false
+    private var pendingMetal: Result<Void, Error>?
+    private var activation: NSObjectProtocol?
+    private var outputFailure: NativePlaybackError?
     private weak var picker: UIDocumentPickerViewController?
     private var selection: ((Result<Void, Error>) -> Void)?
 
-    init(surface: PlaybackVideoSurface) { self.surface = surface }
-    deinit { if let player { mm_ios_player_destroy(player) } }
+    init(surface: PlaybackVideoSurface) {
+        self.surface = surface
+        super.init()
+        activation = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                guard let self, let result = self.pendingMetal else { return }
+                self.restoreMetal(result)
+            }
+    }
+    deinit {
+        if let activation { NotificationCenter.default.removeObserver(activation) }
+        if let player { mm_ios_player_destroy(player) }
+    }
 
     func open(_ url: URL, paused: Bool = false) throws {
         guard url.isFileURL else { throw NativePlaybackError("Choose a local document") }
@@ -105,6 +121,9 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         guard usingMovieSamples != enabled else { return }
         if enabled {
             let state = try snapshot()
+            guard !protectedSource, mm_ios_player_can_output_samples(player) else {
+                throw NativePlaybackError("Sample output is unavailable for this movie")
+            }
             guard surface.attachMovieSamples(at: state["time"] as? Double ?? 0, paused: state["paused"] as? Bool ?? true)
                 else { throw NativePlaybackError("Cannot create the sample presentation clock") }
         }
@@ -241,6 +260,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func snapshot(statistics: Bool = false) throws -> [String: Any] {
+        if let outputFailure { throw outputFailure }
         guard let player else {
             if statistics { return [:] }
             return ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false]
@@ -261,26 +281,33 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
                 let linear = seekableDuration(result) == nil
                 if pip.requiresLinearPlayback != linear { pip.requiresLinearPlayback = linear }
             }
-            if AVPictureInPictureController.isPictureInPictureSupported() {
-                result["pictureInPictureAvailable"] = pip == nil && mm_ios_player_uses_videotoolbox(player)
+            if !protectedSource, AVPictureInPictureController.isPictureInPictureSupported() {
+                let active = pip?.isPictureInPictureActive == true
+                result["pictureInPictureActive"] = active
+                result["pictureInPictureAvailable"] = pipCommand == nil && (active ||
+                    !usingMovieSamples && pip == nil && mm_ios_player_can_output_samples(player))
             }
         }
         return result
     }
 
     func stop() {
+        outputFailure = nil
+        pendingMetal = nil
+        pipRevision = nil
+        restoringWindow = false
         if let controller = pip {
+            pip = nil
             controller.delegate = nil
             controller.stopPictureInPicture()
             controller.contentSource = nil
-            pip = nil
-            finishPiPStart(.failure(NativePlaybackError("Playback closed")))
         }
-        if let player { mm_ios_player_destroy(player); self.player = nil }
+        if let player { self.player = nil; mm_ios_player_destroy(player) }
         if usingMovieSamples { surface.resumeMetal(); usingMovieSamples = false }
         file = nil
         title = nil
         surface.isHidden = true
+        finishPiPCommand(.failure(NativePlaybackError("Playback closed")))
     }
 
     func close() {
@@ -293,12 +320,16 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     /// Side-effect-free state read for AVPictureInPictureSampleBufferPlaybackDelegate query callbacks (H-10).
-    private func queryState() -> [String: Any]? {
-        guard let player, let result = try? readJSON(mm_ios_player_snapshot(player, false)) else { return nil }
-        if result["error"] is String {
-            DispatchQueue.main.async { [weak self] in self?.stop() }
+    private func queryState(_ controller: AVPictureInPictureController) -> [String: Any]? {
+        guard controller === pip, let player, let result = try? readJSON(mm_ios_player_snapshot(player, false)) else { return nil }
+        if let message = result["error"] as? String {
+            DispatchQueue.main.async { [weak self, weak controller] in
+                guard let self, let controller, self.pip === controller else { return }
+                self.failPicture(NativePlaybackError(message))
+            }
             return nil
         }
+        guard (result["trackRevision"] as? NSNumber)?.uint64Value == pipRevision else { return nil }
         return result
     }
 
@@ -348,18 +379,34 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 }
 
 extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
-    func startPictureInPicture(_ completion: @escaping (Result<Void, Error>) -> Void) {
+    func pictureInPicture(revision: UInt64, exit: Bool, _ completion: @escaping (Result<Void, Error>) -> Void) {
         do {
             let state = try snapshot()
-            guard state["pictureInPictureAvailable"] as? Bool == true else {
+            guard revision > 0, (state["trackRevision"] as? NSNumber)?.uint64Value == revision else {
+                throw NativePlaybackError("The selected media has changed")
+            }
+            guard state["pictureInPictureAvailable"] as? Bool == true, surface.window != nil,
+                  UIApplication.shared.applicationState == .active else {
                 throw NativePlaybackError("Picture in Picture is unavailable for this movie")
             }
+            if exit {
+                guard let pip, pipRevision == revision, pip.isPictureInPictureActive else {
+                    throw NativePlaybackError("The selected picture is no longer active")
+                }
+                restoringWindow = true
+                waitForPiP(pip, completion)
+                pip.stopPictureInPicture()
+                return
+            }
+            guard pip == nil else { throw NativePlaybackError("Picture in Picture is already active") }
             try setMovieSamples(true)
             let controller = AVPictureInPictureController(contentSource: surface.pictureInPictureSource(delegate: self))
             controller.requiresLinearPlayback = seekableDuration(state) == nil
             pip = controller
+            pipRevision = revision
+            restoringWindow = false
             controller.delegate = self
-            pipStart = completion
+            waitForPiP(controller, completion)
             pipReady = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
                 DispatchQueue.main.async {
                     guard let self, self.pip === controller, self.pipReady != nil, controller.isPictureInPicturePossible else { return }
@@ -367,36 +414,65 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
                     controller.startPictureInPicture()
                 }
             }
-            let timeout = DispatchWorkItem { [weak self, weak controller] in
-                guard let self, let controller, self.pip === controller, self.pipStart != nil else { return }
-                self.endPiP(controller, .failure(NativePlaybackError("Picture in Picture did not start")))
-            }
-            pipTimeout = timeout
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
         } catch { completion(.failure(error)) }
     }
 
-    private func finishPiPStart(_ result: Result<Void, Error>) {
+    private func waitForPiP(_ controller: AVPictureInPictureController, _ completion: @escaping (Result<Void, Error>) -> Void) {
+        pipCommand = completion
+        let timeout = DispatchWorkItem { [weak self, weak controller] in
+            guard let self, let controller, self.pip === controller, self.pipCommand != nil else { return }
+            self.endPiP(controller, .failure(NativePlaybackError("Picture in Picture did not respond")))
+        }
+        pipTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
+    }
+
+    private func finishPiPCommand(_ result: Result<Void, Error>) {
         pipReady = nil
         pipTimeout?.cancel()
         pipTimeout = nil
-        let callback = pipStart
-        pipStart = nil
+        let callback = pipCommand
+        pipCommand = nil
         callback?(result)
+    }
+
+    private func failPicture(_ error: NativePlaybackError) {
+        // A system-initiated stop can fail after the start command resolved.
+        // Preserve the error for playback_status until stop or a new open.
+        finishPiPCommand(.failure(error))
+        stop()
+        outputFailure = error
+    }
+
+    private func restoreMetal(_ result: Result<Void, Error>) {
+        pendingMetal = nil
+        do {
+            try setMovieSamples(false)
+            finishPiPCommand(result)
+        } catch { failPicture(NativePlaybackError("media-video-output")) }
     }
 
     private func endPiP(_ controller: AVPictureInPictureController, _ result: Result<Void, Error>) {
         guard pip === controller else { return }
         pip = nil
+        pipRevision = nil
+        pipReady = nil
+        pipTimeout?.cancel()
         controller.delegate = nil
         controller.stopPictureInPicture()
         controller.contentSource = nil
-        do { try setMovieSamples(false); finishPiPStart(result) }
-        catch { finishPiPStart(.failure(error)) }
+        if UIApplication.shared.applicationState != .active {
+            // Closing the system window must not leave the movie playing
+            // unseen. Restoring it keeps the original playback transport.
+            if !restoringWindow { try? setPaused(true) }
+            pendingMetal = result
+            return
+        }
+        restoreMetal(result)
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        if controller === pip { finishPiPStart(.success(())) }
+        if controller === pip { finishPiPCommand(.success(())) }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
@@ -404,32 +480,35 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
-        endPiP(controller, .failure(NativePlaybackError("Picture in Picture stopped")))
+        endPiP(controller, restoringWindow ? .success(()) : .failure(NativePlaybackError("Picture in Picture stopped")))
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        completion(surface.window != nil)
+        restoringWindow = controller === pip && surface.window != nil
+        completion(restoringWindow)
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        if controller === pip { try? setPaused(!playing) }
+        if queryState(controller) != nil { try? setPaused(!playing) }
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
-        (queryState()?["paused"] as? Bool) ?? true
+        (queryState(controller)?["paused"] as? Bool) ?? true
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        guard let duration = queryState()?["duration"] as? Double, duration.isFinite, duration > 0 else { return .invalid }
+        guard let duration = queryState(controller)?["duration"] as? Double, duration.isFinite, duration > 0 else { return .invalid }
         return CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 1000000))
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
                                     completion completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
-        guard controller === pip, let state = queryState(), let position = state["time"] as? Double,
+        guard let state = queryState(controller), let player, let pipRevision, let position = state["time"] as? Double,
               let duration = seekableDuration(state), interval.seconds.isFinite else { return }
-        try? seek(max(0, min(duration, position + interval.seconds)))
+        if mm_ios_player_seek_track(player, pipRevision, max(0, min(duration, position + interval.seconds))) == 1 {
+            controller.invalidatePlaybackState()
+        }
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize size: CMVideoDimensions) {}

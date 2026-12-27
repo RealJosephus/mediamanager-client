@@ -9,14 +9,28 @@ ffmpeg -loglevel error -y -f lavfi -i color=magenta:size=128x72:rate=4 -t 1 -an 
   -pix_fmt yuv420p -g 1 -flags:v +bitexact -fflags +bitexact -map_metadata -1 "$work/frame.mp4"
 ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=8:d=1' -f lavfi -i 'color=blue:s=128x72:r=8:d=2' \
   -filter_complex 'concat=n=2:v=1:a=0' -threads 1 -c:v ffv1 -fflags +bitexact -map_metadata -1 "$work/movie.mkv"
+cat > "$work/sample.ass" <<'ASS'
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 128
+PlayResY: 72
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,sans-serif,16,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:14.00,Default,,0,0,0,,{\an7\pos(16,20)\bord0\shad0\1c&HFFFFFF&\p1}m 0 0 l 32 0 32 32 0 32
+ASS
 ffmpeg -loglevel error -y -f lavfi -i 'color=lime:s=128x72:r=8:d=2' -f lavfi -i 'color=blue:s=128x72:r=8:d=2' \
-  -f lavfi -i 'color=red:s=128x72:r=8:d=10' -f lavfi -i sine=sample_rate=48000:duration=14 \
-  -filter_complex 'concat=n=3:v=1:a=0[v]' -map '[v]' -map 3:a -threads 1 -c:v libx264 -pix_fmt yuv420p -g 8 \
-  -c:a flac -fflags +bitexact -map_metadata -1 "$work/timeline.mkv"
+  -f lavfi -i 'color=red:s=128x72:r=8:d=10' -f lavfi -i sine=sample_rate=48000:duration=14 -i "$work/sample.ass" \
+  -filter_complex 'concat=n=3:v=1:a=0[v]' -map '[v]' -map 3:a -map 4:s -threads 1 -c:v libx264 -pix_fmt yuv420p -g 8 \
+  -c:a flac -c:s ass -disposition:s:0 0 -fflags +bitexact -map_metadata -1 "$work/timeline.mkv"
+ffmpeg -loglevel error -y -i "$work/timeline.mkv" -map 0 -threads 1 -c:v ffv1 -pix_fmt yuv420p10le -g 1 \
+  -c:a copy -c:s copy -disposition:s:0 0 -fflags +bitexact -map_metadata -1 "$work/software.mkv"
 # Both Xcode builds copy the same resources, including the VideoToolbox-only host.
 python3 -B apps/tauri/playback/mask/catalog.py packages/plugins "$work/VideoMasks"
 bash tests/native/foreground-mask-movie.sh ffmpeg "$work/portrait.mp4"
-shasum -a 256 "$work/frame.mp4" "$work/movie.mkv" "$work/timeline.mkv" "$work/portrait.mp4" "$work/VideoMasks/catalog.json"
+shasum -a 256 "$work/frame.mp4" "$work/movie.mkv" "$work/timeline.mkv" "$work/software.mkv" "$work/portrait.mp4" "$work/VideoMasks/catalog.json"
 export PKG_CONFIG_LIBDIR="$prefix/lib/pkgconfig" PKG_CONFIG_PATH=
 packages=(libavformat libavcodec libavutil)
 settings=()

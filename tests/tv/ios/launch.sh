@@ -48,6 +48,9 @@ python3 tests/tv/fixtures.py "$data/Library/Caches/mediamanager-photos"
 command -v ffmpeg || brew install ffmpeg
 command -v 7zz || command -v 7z || brew install sevenzip
 bash tests/tv/video-fixture.sh "$data/Library/Caches/mediamanager-videos"
+ffmpeg -loglevel error -y -i "$data/Library/Caches/mediamanager-videos/Television colors.mkv" \
+  -map 0 -threads 1 -c:v ffv1 -pix_fmt yuv420p10le -g 1 -c:a copy -c:s copy \
+  "$data/Library/Caches/mediamanager-videos/Video samples.mkv"
 bash tests/tv/network-media.sh "$out/media" "$data/Library/Caches/mediamanager-videos/Television colors.mkv"
 mkdir -p "$out/network"
 : > "$out/network/port"

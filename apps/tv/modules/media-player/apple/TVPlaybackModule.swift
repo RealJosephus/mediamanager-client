@@ -176,7 +176,7 @@ final class TVPlaybackView: ExpoView {
 
     private func canPresentPicture(_ player: OpaquePointer, state: [String: Any]) -> Bool {
         !protectedSource && state["ended"] as? Bool != true && (state["trackRevision"] as? Int ?? 0) > 0
-            && AVPictureInPictureController.isPictureInPictureSupported() && mm_ios_player_uses_videotoolbox(player)
+            && AVPictureInPictureController.isPictureInPictureSupported() && mm_ios_player_can_output_samples(player)
     }
 
     func pictureInPicture(revision: Int, live: Bool, expiresAtMs: Double, promise: Promise) {

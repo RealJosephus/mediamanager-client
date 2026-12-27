@@ -4,6 +4,7 @@ import Network
 import WebKit
 
 private struct PauseArgs: Decodable { let paused: Bool }
+private struct PictureArgs: Decodable { let revision: UInt64; let exit: Bool }
 private struct ChooseFileArgs: Decodable { let audioOnly: Bool? }
 private struct FingerprintArgs: Decodable { let revision: UInt64 }
 private struct TrackArgs: Decodable { let revision: UInt64; let subtitle: Bool; let id: UInt32 }
@@ -377,7 +378,8 @@ final class PlaybackPlugin: Plugin {
     @objc func pictureInPicture(_ invoke: Invoke) {
         DispatchQueue.main.async {
             do {
-                try self.playback().startPictureInPicture { result in
+                let args = try invoke.parseArgs(PictureArgs.self)
+                try self.playback().pictureInPicture(revision: args.revision, exit: args.exit) { result in
                     switch result {
                     case .success: invoke.resolve()
                     case .failure(let error): invoke.reject(error.localizedDescription)

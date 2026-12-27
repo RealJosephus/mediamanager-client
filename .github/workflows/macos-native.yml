@@ -26,6 +26,7 @@ on:
       - 'tests/native/web-extensions.m'
       - 'tests/native/macos-plane-upload.c'
       - 'tests/native/macos-desktop.swift'
+      - 'tests/native/macos-sample-output.*'
       - 'pnpm-lock.yaml'
       - 'tools/build-native-macos.sh'
       - 'tools/patch-mpv-moltenvk.sh'
@@ -137,6 +138,20 @@ jobs:
         with:
           path: .test-input/native/install
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Verify decoded 8-bit, 10-bit, BGRA and AVC sample-layer pixels, captions and timebase
+        timeout-minutes: 5
+        run: |
+          bash tests/native/macos-sample-output.sh "$PWD/.test-input/native/install" "$PWD/.test-output/macos-samples"
+          cat .test-output/macos-samples/*.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && hashFiles('.test-output/macos-samples/inputs.sha256') != ''
+        with:
+          name: macos-sample-output
+          path: |
+            .test-output/macos-samples/*.txt
+            .test-output/macos-samples/*.sha256
+            .test-output/macos-samples/*.pgm
+          include-hidden-files: true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.16.0

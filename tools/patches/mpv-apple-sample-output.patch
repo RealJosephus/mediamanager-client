@@ -1,10 +1,15 @@
 --- a/meson.build
 +++ b/meson.build
-@@ -1383,3 +1383,3 @@
-     if features['vulkan'] and features['moltenvk']
--        sources += files('video/out/vulkan/context_moltenvk.m')
-+        sources += files('video/out/vulkan/context_moltenvk.m', 'video/out/vo_avsamplebuffer.m')
-     endif
+@@ -1576,4 +1576,9 @@
+ features += {'videotoolbox-pl': videotoolbox_pl.allowed()}
++features += {'avsamplebuffer': darwin and features['videotoolbox-pl']}
++if features['avsamplebuffer']
++    dependencies += dependency('appleframeworks', modules: ['AVFoundation', 'CoreMedia'])
++    sources += files('video/out/vo_avsamplebuffer.m')
++endif
+ if features['videotoolbox-gl'] or features['videotoolbox-pl'] or features['ios-gl']
+     sources += files('video/out/hwdec/hwdec_vt.c')
+ endif
 --- a/video/out/vo.c
 +++ b/video/out/vo.c
 @@ -42,2 +42,3 @@
@@ -13,7 +18,46 @@
  extern const struct vo_driver video_out_x11;
 @@ -102,2 +103,5 @@
      // should not be auto-selected
-+#if HAVE_MOLTENVK
++#if HAVE_AVSAMPLEBUFFER
 +    &video_out_avsamplebuffer,
 +#endif
      &video_out_image,
+--- a/player/command.c
++++ b/player/command.c
+@@ -68,3 +68,4 @@
+ #include "video/hwdec.h"
++#include "filters/f_swscale.h"
+ #include "audio/aframe.h"
+ #include "audio/format.h"
+@@ -2706,6 +2707,23 @@
+     return property_imgparams(&p, action, arg);
+ }
+-
++
++#if HAVE_AVSAMPLEBUFFER
++static int mp_property_sample_input(void *ctx, struct m_property *prop,
++                                    int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    struct vo_chain *chain = mpctx->vo_chain;
++    struct track *track = chain ? chain->track : NULL;
++    struct mp_image_params p = {0};
++    if (track && track->dec && !track->image && !track->attached_picture &&
++        mpctx->video_out && mpctx->video_out->config_ok)
++        mp_decoder_wrapper_get_video_dec_params(track->dec, &p);
++    bool ok = p.w > 0 && p.h > 0 && p.imgfmt &&
++              (p.imgfmt == IMGFMT_VIDEOTOOLBOX ? p.hw_subfmt != 0 : mp_sws_supports_input(p.imgfmt));
++    return m_property_bool_ro(action, arg, ok);
++}
++#endif
++
+ static int mp_property_dec_imgparams(void *ctx, struct m_property *prop,
+                                     int action, void *arg)
+ {
+@@ -4791,3 +4809,6 @@
+     {"video-dec-params", mp_property_dec_imgparams},
+     {"video-params", mp_property_vd_imgparams},
++#if HAVE_AVSAMPLEBUFFER
++    {"avsamplebuffer-input", mp_property_sample_input},
++#endif
+     {"video-frame-info", mp_property_video_frame_info},

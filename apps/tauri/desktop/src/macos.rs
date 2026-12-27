@@ -98,13 +98,10 @@ fn can_start(state: &Playback, status: &PlaybackStatus) -> bool {
     !state.protected_content
         && state.picture.is_none()
         && state.title.is_some()
-        && status.track_revision != 0
-        && !status.idle
-        && !status.ended
         && !status.buffering
-        && status.video_output.as_deref() == Some("gpu-next")
         && status.width.is_some_and(|v| v > 0)
         && status.height.is_some_and(|v| v > 0)
+        && state.player.can_output_apple_samples()
         && unsafe { mm_pip_supported(state.player.surface().0.as_ptr()) }
 }
 

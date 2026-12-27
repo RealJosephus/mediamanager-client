@@ -265,6 +265,23 @@ def macos(app, prefix, evidence):
         subprocess.run(["codesign", "--force", "--sign", "-", dylib], check=True)
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    original = (prefix / "lib/libmpv.dylib").resolve(strict=True)
+    packaged = [dest for dest, source in seen.items() if source == original]
+    if len(packaged) != 1:
+        raise ValueError(f"Expected one bundled copy of the playback build, found {packaged}")
+    player = packaged[0]
+    imports = run("otool", "-L", player)
+    frameworks = ["AVFoundation", "CoreMedia", "CoreVideo"]
+    if any(f"/{name}.framework/" not in imports for name in frameworks):
+        raise ValueError(f"Missing sample-output frameworks in {player}: {imports}")
+    code = player.read_bytes()
+    options = ["gpu-next", "vo-avsamplebuffer", "avsamplebuffer-input"]
+    if any(option.encode() + b"\0" not in code for option in options):
+        raise ValueError(f"Missing Apple video output in {player}")
+    write_json(evidence / "macos-video-outputs.json", {
+        "inputSha256": digest(original), "packagedSha256": digest(player),
+        "packagedAs": player.relative_to(app).as_posix(), "frameworks": frameworks, "options": options,
+    })
     write_json(evidence / "homebrew-packages.json", packages)
     (evidence / "brew.lock").write_text(run("brew", "list", "--versions"), encoding="utf-8")
 

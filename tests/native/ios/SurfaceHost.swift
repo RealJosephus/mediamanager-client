@@ -45,7 +45,10 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         setenv("MEDIAMANAGER_MPV_LOG", caches.appendingPathComponent(sampleMovie ? "timeline.log" : "movie.log").path, 1)
         buttons += " <button>Seek video</button> <button>Open file</button> <button>Pause video</button> <button>Inspect video</button>"
         if sampleMovie {
-            buttons = "<button>Open AVC</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
+            buttons = "<button>Open AVC</button> <button>Open FFV1</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Captions on</button> <button>Captions off</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
+        }
+        if ProcessInfo.processInfo.arguments.contains("--picture-movie") {
+            buttons = "<button>Open FFV1</button> <button>Picture</button> <button>Stale picture</button> <button>Inspect output</button> <button>Close</button>"
         }
         if ProcessInfo.processInfo.arguments.contains("--mask-movie") {
             buttons = "<button>Open portrait</button> <button>Mask on</button> <button>Mask off</button> <button>Seek blue</button> <button>Movie samples</button> <button>Inspect mask</button> <button>Close</button>"
@@ -161,10 +164,11 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                     status("Mask cleared")
                 }
             } catch { status(error.localizedDescription) }
-        case "Open AVC":
-            guard let url = Bundle.main.url(forResource: "timeline", withExtension: "mkv") else { status("Missing AVC movie"); return }
+        case "Open AVC", "Open FFV1":
+            let name = message.body as? String == "Open FFV1" ? "software" : "timeline"
+            guard let url = Bundle.main.url(forResource: name, withExtension: "mkv") else { status("Missing sample movie"); return }
             let session = NativePlaybackSession(surface: surface)
-            do { try session.open(url, paused: true); player = session; status("Opened timeline") }
+            do { try session.open(url, paused: true); player = session; status("Opened " + name) }
             catch { status(error.localizedDescription) }
         case "Movie samples", "Movie Metal":
             do {
@@ -172,10 +176,54 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                 try player.setMovieSamples((message.body as? String) == "Movie samples")
                 status(player.usingMovieSamples ? "Using movie samples" : "Using movie Metal")
             } catch { status(error.localizedDescription) }
+        case "Picture", "Stale picture":
+            do {
+                guard let player else { status("Missing player"); return }
+                let state = try player.snapshot()
+                guard let revision = (state["trackRevision"] as? NSNumber)?.uint64Value, revision > 0 else {
+                    status("Missing movie revision"); return
+                }
+                let stale = message.body as? String == "Stale picture"
+                let active = state["pictureInPictureActive"] as? Bool == true
+                if !stale && state["pictureInPictureAvailable"] as? Bool != true {
+                    status("Picture unavailable")
+                    return
+                }
+                player.pictureInPicture(revision: stale ? revision + 1 : revision, exit: active) { [weak self] result in
+                    do {
+                        try result.get()
+                        let next = try player.snapshot()
+                        guard (next["trackRevision"] as? NSNumber)?.uint64Value == revision,
+                              (next["pictureInPictureActive"] as? Bool) == !active, player.usingMovieSamples == !active else {
+                            self?.status("Unexpected picture owner"); return
+                        }
+                        self?.status(active ? "Picture restored" : "Picture active")
+                    } catch { self?.status(error.localizedDescription) }
+                }
+            } catch { status(error.localizedDescription) }
         case "Seek blue":
             do { try player?.seek(3); status("Sought to blue") } catch { status(error.localizedDescription) }
+        case "Captions on", "Captions off":
+            do {
+                guard let player else { status("Missing player"); return }
+                let tracks = try player.tracks()
+                guard let revision = (tracks["revision"] as? NSNumber)?.uint64Value,
+                      let entries = tracks["tracks"] as? [[String: Any]],
+                      let track = entries.first(where: { $0["kind"] as? String == "subtitle" }),
+                      let id = (track["id"] as? NSNumber)?.uint32Value else { status("Missing ASS track"); return }
+                let enabled = message.body as? String == "Captions on"
+                try player.selectTrack(revision: revision, subtitle: true, id: enabled ? id : 0)
+                status(enabled ? "Selected ASS" : "Disabled ASS")
+            } catch { status(error.localizedDescription) }
         case "Play video":
-            do { try player?.setPaused(false); status("Playing timeline") } catch { status(error.localizedDescription) }
+            do {
+                guard let player, let revision = (try player.snapshot()["trackRevision"] as? NSNumber)?.uint64Value else {
+                    status("Missing movie revision"); return
+                }
+                try player.setPlaybackLevel(revision: revision, key: "rate", value: 1.5)
+                try player.setPaused(false)
+                status("Playing timeline")
+            } catch { status(error.localizedDescription) }
         case "Inspect output":
             do {
                 guard let player else { status("Missing player"); return }
@@ -189,8 +237,10 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                 let output = stats["output"] as? String ?? "none", decoder = stats["hardwareDecoder"] as? String ?? "none"
                 let position = (state["time"] as? Double ?? 0), paused = state["paused"] as? Bool ?? false
                 let clock = surface.sampleLayer.controlTimebase.map { CMTimeGetSeconds(CMTimebaseGetTime($0)) } ?? -1
-                status(String(format: "%@ %@ paused %d ready %d position %.3f clock %.3f", output, decoder,
-                              paused ? 1 : 0, ready ? 1 : 0, position, clock))
+                let rate = surface.sampleLayer.controlTimebase.map { CMTimebaseGetRate($0) } ?? -1
+                let revision = (state["trackRevision"] as? NSNumber)?.uint64Value ?? 0
+                status(String(format: "%@ %@ paused %d ready %d position %.3f clock %.3f revision %llu rate %.3f", output, decoder,
+                              paused ? 1 : 0, ready ? 1 : 0, position, clock, revision, rate))
             } catch { status(error.localizedDescription) }
         case "Seek video":
             guard let player else { status("Missing player"); return }

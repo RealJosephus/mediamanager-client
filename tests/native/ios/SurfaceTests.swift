@@ -1,3 +1,4 @@
+import AVKit
 import CoreImage
 import XCTest
 
@@ -139,44 +140,115 @@ final class SurfaceTests: XCTestCase {
 
     @MainActor
     func testOneMovieSwitchesBetweenMetalAndLiveVideoToolboxSamples() throws {
+        try exerciseSampleOutput(software: false)
+    }
+
+    @MainActor
+    func testTenBitSoftwareMovieSwitchesBetweenMetalAndSamples() throws {
+        try exerciseSampleOutput(software: true)
+    }
+
+    @MainActor
+    func testSystemPictureCommandsBelongToTheCurrentMovie() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--sample-movie", "--picture-movie"]
+        app.launch()
+        defer { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        let open = app.buttons["Open FFV1"]
+        waitForInitialControl(open, in: app)
+        open.tap()
+        let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        try waitForPixel("Paused software movie", timeout: 30, matching: green)
+        let rejected = app.staticTexts["The selected media has changed"]
+        app.buttons["Stale picture"].tap()
+        XCTAssertTrue(rejected.waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Picture"].tap()
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            XCTAssertTrue(app.staticTexts["Picture active"].waitForExistence(timeout: 12), app.debugDescription)
+            app.buttons["Stale picture"].tap()
+            XCTAssertTrue(rejected.waitForExistence(timeout: 5), app.debugDescription)
+            app.buttons["Inspect output"].tap()
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'avsamplebuffer '")).firstMatch
+                .waitForExistence(timeout: 5), app.debugDescription)
+            app.buttons["Picture"].tap()
+            XCTAssertTrue(app.staticTexts["Picture restored"].waitForExistence(timeout: 12), app.debugDescription)
+        } else {
+            XCTAssertTrue(app.staticTexts["Picture unavailable"].waitForExistence(timeout: 5), app.debugDescription)
+        }
+        app.buttons["Inspect output"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'gpu-next ' AND label CONTAINS 'paused 1 ready 0'"))
+            .firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        try waitForPixel("Restored software movie", matching: green)
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.staticTexts["Detached"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func exerciseSampleOutput(software: Bool) throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["--sample-movie"]
         app.launch()
         defer { app.terminate() }
         XCUIDevice.shared.orientation = .portrait
-        let open = app.buttons["Open AVC"]
+        let name = software ? "software" : "timeline"
+        let open = app.buttons[software ? "Open FFV1" : "Open AVC"]
         waitForInitialControl(open, in: app)
         open.tap()
         let green: ([UInt8]) -> Bool = { $0[1] > 170 && max($0[0], $0[2]) < 65 }
         let blue: ([UInt8]) -> Bool = { $0[2] > 170 && max($0[0], $0[1]) < 65 }
         let red: ([UInt8]) -> Bool = { $0[0] > 170 && max($0[1], $0[2]) < 65 }
-        XCTAssertTrue(app.staticTexts["Opened timeline"].waitForExistence(timeout: 8), app.debugDescription)
-        try waitForPixel("Paused AVC on Metal", timeout: 30, matching: green)
+        let white: ([UInt8]) -> Bool = { min($0[0], $0[1], $0[2]) > 200 }
+        let caption = CGPoint(x: 0.25, y: 0.5)
+        XCTAssertTrue(app.staticTexts["Opened " + name].waitForExistence(timeout: 8), app.debugDescription)
+        try waitForPixel("Paused movie on Metal", timeout: 30, matching: green)
+        app.buttons["Captions off"].tap()
+        try waitForPixel("Unobstructed Metal frame", at: caption, matching: green)
         app.buttons["Movie samples"].tap()
         XCTAssertTrue(app.staticTexts["Using movie samples"].waitForExistence(timeout: 6), app.debugDescription)
         app.buttons["Seek blue"].tap()
-        try waitForPixel("Same AVC on the sample layer after seeking", matching: blue)
+        try waitForPixel("Same movie on the sample layer after seeking", matching: blue)
+        app.buttons["Captions on"].tap()
+        try waitForPixel("Paused sample layer composites ASS", at: caption, matching: white)
+        try waitForPixel("Movie pixels outside the subtitle", matching: blue)
+        app.buttons["Captions off"].tap()
+        try waitForPixel("Paused sample layer removes ASS", at: caption, matching: blue)
         app.buttons["Inspect output"].tap()
-        let sample = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'avsamplebuffer videotoolbox paused 1 ready 1'")).firstMatch
+        let sample = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'avsamplebuffer ' AND label CONTAINS 'paused 1 ready 1'")).firstMatch
         XCTAssertTrue(sample.waitForExistence(timeout: 6), app.debugDescription)
         let words = sample.label.split(separator: " ")
+        XCTAssertEqual(words.count, 14)
+        if software { XCTAssertTrue(["no", "none"].contains(String(words[1])), sample.label) }
+        else { XCTAssertEqual(words[1], "videotoolbox") }
+        let revision = try XCTUnwrap(UInt64(words[11]))
+        XCTAssertGreaterThan(revision, 0)
         let position = try XCTUnwrap(Double(words[7])), clock = try XCTUnwrap(Double(words[9]))
         XCTAssertEqual(position, 3, accuracy: 0.13)
         XCTAssertEqual(clock, position, accuracy: 0.13)
         print(sample.label)
         app.buttons["Play video"].tap()
-        try waitForPixel("Sample layer advances to the third AVC segment", matching: red)
+        try waitForPixel("Sample layer advances to the third segment", matching: red)
+        app.buttons["Inspect output"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'rate 1.500'")).firstMatch
+            .waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["Pause video"].tap()
-        XCTAssertTrue(app.staticTexts["timeline.mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(app.staticTexts[name + ".mkv, paused true, width 128"].waitForExistence(timeout: 6), app.debugDescription)
+        app.buttons["Captions on"].tap()
+        try waitForPixel("ASS on the last sample segment", at: caption, matching: white)
         app.buttons["Movie Metal"].tap()
         XCTAssertTrue(app.staticTexts["Using movie Metal"].waitForExistence(timeout: 6), app.debugDescription)
-        try waitForPixel("Paused AVC returns from sample output to Metal", matching: red)
+        try waitForPixel("Paused movie returns from sample output to Metal", matching: red)
+        try waitForPixel("Metal retained the sample layer's selected subtitle", at: caption, matching: white)
+        app.buttons["Captions off"].tap()
+        try waitForPixel("Restored Metal hides the subtitle", at: caption, matching: red)
         app.buttons["Seek blue"].tap()
         try waitForPixel("Restored Metal decoder seeks back to blue", matching: blue)
         app.buttons["Inspect output"].tap()
         let metal = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'gpu-next ' AND label CONTAINS 'paused 1 ready 0 position 3.'")).firstMatch
         XCTAssertTrue(metal.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertTrue(metal.label.contains("revision \(revision) "), metal.label)
         print(metal.label)
         app.buttons["Close"].tap()
         XCTAssertTrue(app.staticTexts["Detached"].waitForExistence(timeout: 5))

@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import subprocess
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -12,6 +13,27 @@ from sources import ROOT, digest, git, record, write_json
 
 ANDROID = {"android", "android-quest", "android-tv"}
 APPLE = {"ios", "apple-tv"}
+
+
+def apple_sample_sources(sources, work, build):
+    features = (build / "config.h").read_text().splitlines()
+    if "#define HAVE_AVSAMPLEBUFFER 1" not in features or "#define HAVE_VIDEOTOOLBOX_PL 1" not in features:
+        raise ValueError("Missing Apple sample or Metal video output")
+    commands = json.loads((build / "compile_commands.json").read_bytes())
+    driver = work / "mpv/video/out/vo_avsamplebuffer.m"
+    if not any((Path(c["directory"]) / c["file"]).resolve() == driver.resolve() for c in commands):
+        raise ValueError("Missing the sample driver in libmpv's compilation database")
+    component = sources.components["mpv"]
+    inputs = []
+    with tarfile.open(sources.output / component["addedSource"]["file"], "r:gz") as overlay:
+        for path in ("ios/vo_avsamplebuffer.m", "ios/ImageSample.h", "playback/apple/SamplePixels.h"):
+            client = ROOT / "apps/tauri" / path
+            compiled = driver.parent / client.name
+            archived = overlay.extractfile(compiled.relative_to(work / "mpv").as_posix())
+            if digest(compiled) != digest(client) or not archived or archived.read() != client.read_bytes():
+                raise ValueError(f"The archived and compiled copies must match {path}")
+            inputs.append(record(client, ROOT))
+    component["sampleOutputSources"] = inputs
 
 
 def apple_linked_objects(path):
@@ -125,6 +147,15 @@ def native(sources, payload, work, variant, target, evidence):
     if target in APPLE or target == "macos":
         patch = work / "mpvkit-moltenvk.patch"
         sources.components["mpv"]["patches"].append(sources.evidence("native/mpv", patch.name, patch.read_bytes()))
+        build = work / ("build-" + variant + "-player/mpv" if target in APPLE else "build-mpv")
+        apple_sample_sources(sources, work, build)
+    if target == "macos":
+        outputs = json.loads((evidence / "desktop/macos-video-outputs.json").read_bytes())
+        player = link_inputs["libmpv.dylib"]
+        if (outputs["inputSha256"] != player["sha256"] or
+                outputs["packagedSha256"] != payload.files[outputs["packagedAs"]]["sha256"]):
+            raise ValueError("The packaged libmpv differs from the signed Apple playback build")
+        player.update(outputs)
     if target in {"android", "android-quest"}:
         pin = json.loads((ROOT / "apps/tauri/quest/sources.json").read_bytes())
         part = sources.add_git("openxr-loader", "https://github.com/" + pin["repository"], pin["commit"], recurse=False,
@@ -189,6 +220,8 @@ def native(sources, payload, work, variant, target, evidence):
         if len(maps) != 1:
             raise ValueError(f"Expected the device application linker map in {evidence}")
         objects = apple_linked_objects(maps[0])
+        if not any(b"/libmpv.a" in obj and b"vo_avsamplebuffer.m" in obj for obj in objects):
+            raise ValueError(f"Missing the sample output in the linked {target} application")
         for name, item in link_inputs.items():
             archive = "libarchive.framework/libarchive" if name == "libarchive-tvOS" else name
             member = re.compile(rb"/" + re.escape(archive.encode("utf-8")) + rb"[\[(]")

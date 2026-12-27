@@ -1,3 +1,4 @@
+import AVKit
 import XCTest
 
 final class TauriPlayerTests: XCTestCase {
@@ -54,9 +55,28 @@ final class TauriPlayerTests: XCTestCase {
         let caption = CGPoint(x: (viewport.midX + 80 * scale - window.minX) / window.width,
                               y: (viewport.midY - 58 * scale - window.minY) / window.height)
         try waitForPixel("French subtitle on the paused Metal surface", at: caption) { $0[2] > 170 && max($0[0], $0[1]) < 65 }
+        let picture = control("Picture in picture")
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            for expected in [true, false] {
+                tapControl(picture)
+                let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    guard picture.exists else { return false }
+                    let active = picture.isSelected || (picture.value as? String) == "1" || (picture.value as? NSNumber)?.boolValue == true
+                    return active == expected
+                }, object: picture)
+                XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed, app.debugDescription)
+            }
+            XCTAssertTrue(app.buttons["Play"].exists, app.debugDescription)
+            try waitForPixel("Tauri restores the paused caption from Picture in Picture", at: caption) {
+                $0[2] > 170 && max($0[0], $0[1]) < 65
+            }
+        } else {
+            XCTAssertFalse(picture.exists, app.debugDescription)
+        }
         if !directTracks { tapControl(settings) }
         tracks.tap()
         if expand.exists { expand.tap() }
+        XCTAssertTrue(frenchAudio.waitForExistence(timeout: 5), app.debugDescription)
         tapControl(control("Subtitle track Right · French"))
         tapControl(control("Off"))
         let subtitlesOff = control("Subtitle track Off")

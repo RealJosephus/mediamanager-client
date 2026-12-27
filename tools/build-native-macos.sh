@@ -58,7 +58,7 @@ meson install -C "$work/build-placebo"
 meson setup "$work/build-mpv" "$work/mpv" --prefix "$prefix" --libdir lib --buildtype release --wrap-mode nodownload \
   -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dcocoa=enabled -Dswift-build=enabled -Dmoltenvk=enabled -Dvulkan=enabled \
   -Davfoundation=enabled -Dvideotoolbox-pl=enabled -Drubberband=enabled
-for feature in VULKAN MOLTENVK AVFOUNDATION VIDEOTOOLBOX_PL; do
+for feature in VULKAN MOLTENVK AVFOUNDATION AVSAMPLEBUFFER VIDEOTOOLBOX_PL; do
   grep -Fx "#define HAVE_$feature 1" "$work/build-mpv/config.h"
 done
 grep -Fq 'video/out/vo_avsamplebuffer.m' "$work/build-mpv/compile_commands.json"

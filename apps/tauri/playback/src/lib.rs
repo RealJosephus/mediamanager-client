@@ -739,6 +739,18 @@ impl<S> NativePlayer<S> {
         Ok(())
     }
 
+    /// Ask the active decoder about the actual picture format before changing output.
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+    pub fn can_output_apple_samples(&self) -> bool {
+        self.track_revision.get() != 0
+            && !self.music_mode.get()
+            && self.property(c"avsamplebuffer-input").as_deref() == Some("yes")
+            && self.property(c"current-vo").as_deref() == Some("gpu-next")
+            && self.property(c"vo").as_deref() != Some("avsamplebuffer")
+            && self.property(c"idle-active").as_deref() == Some("no")
+            && self.property(c"eof-reached").as_deref() == Some("no")
+    }
+
     /// Switch the existing video chain without interrupting the audio or reopening the document.
     ///
     /// # Safety
@@ -749,6 +761,9 @@ impl<S> NativePlayer<S> {
         layer: Option<NonNull<std::ffi::c_void>>,
     ) -> Result<(), String> {
         if let Some(layer) = layer {
+            if !self.can_output_apple_samples() {
+                return Err("The current video cannot use Apple sample output".into());
+            }
             self.bypass_filters(false)?;
             self.clear_video_shaders()?;
             self.command(&[

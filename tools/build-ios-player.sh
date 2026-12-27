@@ -151,13 +151,14 @@ apply_patch "$work/mpv" "$tools_dir/patches/mpv-timeline-preview.patch"
 cp "$root/apps/tauri/playback/mask/"mask-{config.h,player.c,player.h,gpu.c,gpu.h,vo.c,vo.h} "$work/mpv/video/out/"
 cp "$root/apps/tauri/playback/preview/"{mm-timeline.h,timeline-cache.inc} "$work/mpv/demux/"
 cp "$root/apps/tauri/playback/preview/"{timeline-player.c,timeline-block.h,timeline-decode.c,timeline-decode.h} "$work/mpv/player/"
-cp "$root/apps/tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$work/mpv/video/out/"
+cp "$root/apps/tauri/ios/"{vo_avsamplebuffer.m,ImageSample.h} "$root/apps/tauri/playback/apple/SamplePixels.h" "$work/mpv/video/out/"
 build_meson mpv -Dauto_features=disabled -Dgpl=true -Dlibmpv=true -Dcplayer=false -Dgl=disabled \
   -Dvulkan=enabled -Dmoltenvk=enabled -Dvideotoolbox-pl=enabled -Daudiounit=enabled -Drubberband=enabled
-for feature in VULKAN MOLTENVK VIDEOTOOLBOX_PL AUDIOUNIT RUBBERBAND; do
+for feature in VULKAN MOLTENVK AVSAMPLEBUFFER VIDEOTOOLBOX_PL AUDIOUNIT RUBBERBAND; do
   grep -Fx "#define HAVE_$feature 1" "$build/mpv/config.h"
 done
 grep -Fx '#define HAVE_GL 0' "$build/mpv/config.h"
+grep -Fq 'video/out/vo_avsamplebuffer.m' "$build/mpv/compile_commands.json"
 pkg-config --modversion mpv libplacebo libass fribidi freetype2 harfbuzz dovi dav1d rubberband libavcodec
 xcrun lipo "$prefix/lib/libmpv.a" -verify_arch arm64
-shasum -a 256 "$prefix/lib/libmpv.a"
+shasum -a 256 "$work/mpv/video/out/"{vo_avsamplebuffer.m,ImageSample.h,SamplePixels.h} "$prefix/lib/libmpv.a"

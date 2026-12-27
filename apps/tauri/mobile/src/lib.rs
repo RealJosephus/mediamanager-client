@@ -489,8 +489,19 @@ async fn fullscreen(webview: Webview, enabled: bool) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn picture_in_picture(webview: Webview) -> Result<Value, String> {
-    call(webview, "pictureInPicture", json!({})).await
+async fn picture_in_picture(webview: Webview, revision: u64, exit: bool) -> Result<Value, String> {
+    if webview.label() != "player" {
+        return Err("Player window required".into());
+    }
+    if revision == 0 || !cfg!(target_os = "ios") {
+        return Err("Picture in Picture is unavailable".into());
+    }
+    call(
+        webview,
+        "pictureInPicture",
+        json!({ "revision": revision, "exit": exit }),
+    )
+    .await
 }
 
 #[tauri::command]

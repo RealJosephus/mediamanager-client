@@ -1,6 +1,7 @@
 import { headsetNotice, message as localText, pluginLabel } from '@mediamanager/i18n';
 import { PlayerPanels } from './player-panels';
 import { maximumPlaybackRate, playbackLevels } from '@mediamanager/app-state/playback-levels';
+import { mediaFailureCode } from '@mediamanager/app-state/playback-recovery';
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { useVideoDirection } from './video-fullscreen';
 import { useDevicePreferences } from './device-preferences';
@@ -141,8 +142,8 @@ export function NativePlayerApp() {
     [state.trackRevision, state.videoShaderAvailable, state.shaderAdapter, state.appleSilicon, state.videoShaderTier]);
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [problem, setError] = useState(''), [immersive, setImmersive] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const error = problem || (unavailable ? t('player:stateUnavailable') : '');
+  const [statusError, setStatusError] = useState<'library:outputError' | 'player:stateUnavailable'>();
+  const error = problem || (statusError ? t(statusError) : '');
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [workspacePlugins, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
   const entries = useMemo(() => workspacePlugins.map(item => ({ ...item, name: pluginLabel(item.manifest) })), [workspacePlugins, t]);
@@ -217,13 +218,16 @@ export function NativePlayerApp() {
         const next = await readPanelStatus<Status>(mountedControls.current);
         if (active && next) {
           document.documentElement.toggleAttribute('data-headset-panel', !!next.headsetPanel);
-          setUnavailable(false);
+          setStatusError(undefined);
           setState(previous => panelSnapshot(previous, next));
           if (libraryOpen && next.title && !download) setLibraryOpen(false);
         }
         if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
-      } catch {
-        if (active) { setUnavailable(true); if (libraryOpen === undefined) setLibraryOpen(true); }
+      } catch (reason) {
+        if (active) {
+          setStatusError(mediaFailureCode(reason) === 'media-video-output' ? 'library:outputError' : 'player:stateUnavailable');
+          if (libraryOpen === undefined) setLibraryOpen(true);
+        }
       }
       if (active) timer = window.setTimeout(poll, libraryOpen ? 750 : 200);
     };
@@ -235,6 +239,7 @@ export function NativePlayerApp() {
     try { setError(''); setState(await panelCommand<Status>(name, args)); return true; }
     catch {
       setError(name === 'choose_file' ? localText('diagnostics:documentUnavailable')
+        : name === 'picture_in_picture' ? localText('library:outputError')
         : name === 'stop' ? localText('diagnostics:stopFailed') : localText('player:levelFailed'));
       return false;
     }

@@ -83,16 +83,16 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
-    func exercisePictureInPicture(background: Bool) {
+    func exercisePictureInPicture(background: Bool, codec: String = "h264") {
         let remote = XCUIRemote.shared
         let label = "Picture in picture"
         let button = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
-        let metal = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gpu-next' AND label CONTAINS 'h264'")).firstMatch
-        let samples = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'avsamplebuffer' AND label CONTAINS 'h264'")).firstMatch
+        let metal = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gpu-next' AND label CONTAINS %@", codec)).firstMatch
+        let samples = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'avsamplebuffer' AND label CONTAINS %@", codec)).firstMatch
         selectButton("Statistics")
         XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
-        let decoder = metal.label.components(separatedBy: " · ")
-        if AVPictureInPictureController.isPictureInPictureSupported() && decoder.contains("videotoolbox") {
+        if codec == "ffv1" { XCTAssertFalse(metal.label.contains("videotoolbox"), metal.label) }
+        if AVPictureInPictureController.isPictureInPictureSupported() {
             selectButton(label, type: .any)
             XCTAssertTrue(samples.waitForExistence(timeout: 12), app.debugDescription)
             let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -101,7 +101,7 @@ final class FocusTests: XCTestCase {
             }, object: button)
             XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 12), .completed, app.debugDescription)
             let evidence = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            evidence.name = "VideoToolbox movie in system Picture in Picture"
+            evidence.name = codec + " movie in system Picture in Picture"
             evidence.lifetime = .keepAlways
             add(evidence)
             if background {
@@ -788,5 +788,19 @@ final class FocusTests: XCTestCase {
         remote.press(.menu)
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(focused(title).waitForExistence(timeout: 10), app.debugDescription)
+
+        selectButton("Video samples[.]mkv")
+        XCTAssertTrue(focused("Pause").waitForExistence(timeout: 15), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Audio and subtitles")
+        selectButton("Right · French", type: .any)
+        remote.press(.menu)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        _ = try pixel([0, 0, 255], name: "Software movie with subtitles", x: 240 / 320, y: 32 / 180)
+        exercisePictureInPicture(background: false, codec: "ffv1")
+        _ = try pixel([0, 0, 255], name: "Restored software movie with subtitles", x: 240 / 320, y: 32 / 180)
+        remote.press(.menu)
+        XCTAssertTrue(focused("Video samples.mkv").waitForExistence(timeout: 10), app.debugDescription)
     }
 }

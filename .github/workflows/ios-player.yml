@@ -21,6 +21,7 @@ on:
       - 'apps/tauri/playback/library_http.rs'
       - 'apps/tauri/playback/plugin-policy/**'
       - 'apps/tauri/playback/mask/**'
+      - 'apps/tauri/playback/apple/**'
       - 'apps/tauri/playback/preview/**'
       - 'apps/tauri/playback/Cargo.toml'
       - 'apps/tauri/Cargo.lock'
