@@ -382,6 +382,8 @@ function taskStatus(id, record, values, tr) {
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
  *   validateDirectory?: ReturnType<typeof directoryValidator>, paths?: ReturnType<typeof serverPaths>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
+ *   networkEditor?: { page: string, label: string, load(tr: Translate): Promise<AdminState>,
+ *     save(form: AdminState['baselineSnapshot'], changes: AdminState['values'], tr: Translate): Promise<AdminState> },
  *   packages?: Parameters<typeof packageAdmin>[2], storageInfo?: boolean, categoryCountsOnly?: boolean, labels?: Record<string, readonly string[]>,
  *   encodingFields?: readonly AdminField[], metadataFormat?: 'item' | 'linked', metadataLockIds?: Readonly<Record<string, number>>,
  *   encodingPages?: (settings: Readonly<Record<string, unknown>>, tr: Translate) => AdminState['pages'],
@@ -457,6 +459,7 @@ export function adminOperations(request, root, options = {}) {
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || page === 'installed' ? page
+    : page === options.networkEditor?.page ? page
     : extension?.pages?.owns(page) ? 'extension'
     : page === 'live-sources' || page === 'live-discover' ? 'live-sources'
     : stations && (stations.channelDirectory(page) || page.startsWith(stations.details)) ? 'live-station'
@@ -549,6 +552,7 @@ export function adminOperations(request, root, options = {}) {
     copy?.reset();
     if (metadata.owns(page)) return metadata.load(page);
     if (defaults.owns(page)) return defaults.load(page);
+    if (options.networkEditor?.page === page) return options.networkEditor.load(tr);
     if (extension?.pages?.owns(page)) return extension.pages.load(page, tr, locale);
     if (systemPage(page)) return system.load(page, query);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
@@ -679,6 +683,7 @@ export function adminOperations(request, root, options = {}) {
       // The native serializer omits null text. Leave absent fields undefined so
       // unrelated edits do not turn an omitted setting into an empty string.
       if (page === 'network') {
+        if (options.networkEditor) pages = [{ value: options.networkEditor.page, label: tr(options.networkEditor.label) }];
         for (const key of ['CertificatePath', 'CertificatePassword']) {
           if (!Object.hasOwn(record, key)) record[key] = undefined;
         }
@@ -1005,6 +1010,9 @@ export function adminOperations(request, root, options = {}) {
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
       if (baseline.page !== 'overview') {
         const form = resolveForm(baseline);
+        if (options.networkEditor?.page === baseline.page) {
+          return publish(await options.networkEditor.save(form, changes, tr));
+        }
         return publish(await savePage(baseline.page, form, changes, form.presentation === 'form' ? 'form' : undefined));
       }
       const grant = { ...baseline };

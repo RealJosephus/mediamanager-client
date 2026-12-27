@@ -14,6 +14,7 @@ import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
 import { libraryEditor } from './library-admin.mjs';
 import { channelManagement, configurationEditor, deviceReview, executionReview, metadataLockIds } from './configuration-admin.mjs';
+import { outboundProxyEditor } from './outbound-proxy.mjs';
 import { validId as validSourceId, key as sourceKey, episodeOrder } from '../presentation-cards.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
@@ -38,7 +39,7 @@ function adminCapabilities(request, serverId) {
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
     approvals: accountApprovals(request, serverId, () => true),
     reviewConfiguration: configurationEditor(request), deviceReview: deviceReview(request), executionReview: executionReview(request),
-    channelManagement: channelManagement(request, serverId),
+    channelManagement: channelManagement(request, serverId), networkEditor: outboundProxyEditor(request),
     metadataLockIds, splashscreen: true, allowPublishedEquals: true,
     accountTemplate: { path: 'emby/Users/New', password: true },
     packages: { localRepositories: true, bundledRepository: 'mediamanager://plugins/bundled', pinRepository: true,
