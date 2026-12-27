@@ -15,6 +15,26 @@ struct NativePlaybackError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// A live playlist can expose a finite, seekable buffer. Its duration must
+// never appear as the end of the programme in the system controls.
+struct PictureTimeline {
+    let range: CMTimeRange
+    let seekLimit: Double?
+
+    init(_ state: [String: Any], live: Bool) {
+        if live {
+            range = CMTimeRange(start: .zero, duration: .positiveInfinity)
+            seekLimit = nil
+        } else if let seconds = state["duration"] as? Double, seconds.isFinite, seconds > 0 {
+            range = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 1000000))
+            seekLimit = state["seekable"] as? Bool == true ? seconds : nil
+        } else {
+            range = .invalid
+            seekLimit = nil
+        }
+    }
+}
+
 private final class PlaybackFile {
     let url: URL
     private let scoped: Bool
@@ -40,6 +60,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private var pipTimeout: DispatchWorkItem?
     private var pipCommand: ((Result<Void, Error>) -> Void)?
     private var pipRevision: UInt64?
+    private var pipLive = false
     private var restoringWindow = false
     private var pendingMetal: Result<Void, Error>?
     private var activation: NSObjectProtocol?
@@ -253,12 +274,6 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return id
     }
 
-    private func seekableDuration(_ state: [String: Any]) -> Double? {
-        guard state["seekable"] as? Bool == true, let duration = state["duration"] as? Double,
-              duration.isFinite, duration > 0 else { return nil }
-        return duration
-    }
-
     func snapshot(statistics: Bool = false) throws -> [String: Any] {
         if let outputFailure { throw outputFailure }
         guard let player else {
@@ -278,7 +293,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
             }
             result["title"] = title
             if let pip {
-                let linear = seekableDuration(result) == nil
+                let linear = PictureTimeline(result, live: pipLive).seekLimit == nil
                 if pip.requiresLinearPlayback != linear { pip.requiresLinearPlayback = linear }
             }
             if !protectedSource, AVPictureInPictureController.isPictureInPictureSupported() {
@@ -295,6 +310,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         outputFailure = nil
         pendingMetal = nil
         pipRevision = nil
+        pipLive = false
         restoringWindow = false
         if let controller = pip {
             pip = nil
@@ -379,7 +395,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 }
 
 extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
-    func pictureInPicture(revision: UInt64, exit: Bool, _ completion: @escaping (Result<Void, Error>) -> Void) {
+    func pictureInPicture(revision: UInt64, exit: Bool, live: Bool, _ completion: @escaping (Result<Void, Error>) -> Void) {
         do {
             let state = try snapshot()
             guard revision > 0, (state["trackRevision"] as? NSNumber)?.uint64Value == revision else {
@@ -401,7 +417,8 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
             guard pip == nil else { throw NativePlaybackError("Picture in Picture is already active") }
             try setMovieSamples(true)
             let controller = AVPictureInPictureController(contentSource: surface.pictureInPictureSource(delegate: self))
-            controller.requiresLinearPlayback = seekableDuration(state) == nil
+            pipLive = live
+            controller.requiresLinearPlayback = PictureTimeline(state, live: live).seekLimit == nil
             pip = controller
             pipRevision = revision
             restoringWindow = false
@@ -456,6 +473,7 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
         guard pip === controller else { return }
         pip = nil
         pipRevision = nil
+        pipLive = false
         pipReady = nil
         pipTimeout?.cancel()
         controller.delegate = nil
@@ -497,15 +515,15 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        guard let duration = queryState(controller)?["duration"] as? Double, duration.isFinite, duration > 0 else { return .invalid }
-        return CMTimeRange(start: .zero, duration: CMTime(seconds: duration, preferredTimescale: 1000000))
+        guard let state = queryState(controller) else { return .invalid }
+        return PictureTimeline(state, live: pipLive).range
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
                                     completion completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
         guard let state = queryState(controller), let player, let pipRevision, let position = state["time"] as? Double,
-              let duration = seekableDuration(state), interval.seconds.isFinite else { return }
+              position.isFinite, let duration = PictureTimeline(state, live: pipLive).seekLimit, interval.seconds.isFinite else { return }
         if mm_ios_player_seek_track(player, pipRevision, max(0, min(duration, position + interval.seconds))) == 1 {
             controller.invalidatePlaybackState()
         }

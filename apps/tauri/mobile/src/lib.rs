@@ -489,7 +489,12 @@ async fn fullscreen(webview: Webview, enabled: bool) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn picture_in_picture(webview: Webview, revision: u64, exit: bool) -> Result<Value, String> {
+async fn picture_in_picture(
+    webview: Webview,
+    revision: u64,
+    exit: bool,
+    live: bool,
+) -> Result<Value, String> {
     if webview.label() != "player" {
         return Err("Player window required".into());
     }
@@ -499,7 +504,7 @@ async fn picture_in_picture(webview: Webview, revision: u64, exit: bool) -> Resu
     call(
         webview,
         "pictureInPicture",
-        json!({ "revision": revision, "exit": exit }),
+        json!({ "revision": revision, "exit": exit, "live": live }),
     )
     .await
 }

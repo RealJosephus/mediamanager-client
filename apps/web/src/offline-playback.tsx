@@ -158,9 +158,9 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
       failed(reason);
     } finally { if (!signal.aborted || !active.current) setOpening(false); }
   }
-  async function control(work: () => void | Promise<unknown>) {
+  async function control(work: () => void | Promise<unknown>, failure: 'library:playError' | 'library:outputError' = 'library:playError') {
     try { await work(); if (player && player === active.current?.player) setState(player.state()); }
-    catch { setError(t('library:playError')); }
+    catch { if (player && player === active.current?.player) setError(t(failure)); }
   }
   const native = !file && playback?.nativeSurface && (opening || !!player);
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
@@ -175,7 +175,7 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
       levels: player.levels, video: player.video, cuePreview: player.cuePreview, nativePreview: player.nativePreview,
       hidePreviews: item.spoilerHidden, immersive,
       pipActive: player.nativeDisplay?.pictureInPictureActive,
-      onPip: player.pictureInPicture ? () => void control(() => player.pictureInPicture?.()) : undefined,
+      onPip: player.pictureInPicture ? () => void control(() => player.pictureInPicture?.(), 'library:outputError') : undefined,
       onToggle: () => void control(() => state.paused ? player.play() : player.pause()),
       onSeek: seconds => void control(() => player.seek(seconds)), onFull: full, onStop: back,
     }}

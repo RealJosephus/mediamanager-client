@@ -317,7 +317,7 @@
   "playbackLimit": "서버의 재생 제한에 도달했습니다. 다시 시도하거나 서버 관리자에게 문의하세요.",
   "playError": "영화를 재생하지 못했습니다.",
   "trackError": "선택한 트랙을 변경하지 못했습니다.",
-  "outputError": "브라우저에서 선택한 동영상 출력을 열지 못했습니다.",
+  "outputError": "동영상 출력을 전환할 수 없습니다.",
   "reportError": "서버에서 재생 위치를 저장하지 못했습니다.",
   "tapToPlay": "영화를 시작하려면 재생을 누르세요.",
   "addressError": "기본 경로를 포함한 HTTP 또는 HTTPS 서버 URL을 입력하세요.",

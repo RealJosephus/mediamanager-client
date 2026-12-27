@@ -374,7 +374,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         const revision = status.trackRevision;
         const exit = !!status.pictureInPictureActive;
         return status.pictureInPictureAvailable ? async () => {
-          await command(() => invoke('picture_in_picture', { revision, exit }));
+          await command(() => invoke('picture_in_picture', { revision, exit, live: !!movie.isLive }));
           return true;
         } : undefined;
       },

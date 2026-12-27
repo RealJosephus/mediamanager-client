@@ -317,7 +317,7 @@
   "playbackLimit": "Le serveur signale une limite de lecture. Réessayez ou contactez l’administrateur du serveur.",
   "playError": "Impossible de lire le film.",
   "trackError": "Impossible de mettre à jour la piste sélectionnée.",
-  "outputError": "Le navigateur n’a pas pu ouvrir la sortie vidéo sélectionnée.",
+  "outputError": "Impossible de changer de sortie vidéo.",
   "reportError": "Le serveur n’a pas pu enregistrer la position de lecture.",
   "tapToPlay": "Appuyez sur Lecture pour démarrer le film.",
   "addressError": "Saisissez l’URL HTTP ou HTTPS du serveur, chemin de base compris.",

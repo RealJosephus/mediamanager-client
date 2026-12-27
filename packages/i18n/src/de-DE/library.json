@@ -317,7 +317,7 @@
   "playbackLimit": "Der Server meldet ein Wiedergabelimit. Versuche es erneut oder wende dich an die Serververwaltung.",
   "playError": "Film konnte nicht abgespielt werden.",
   "trackError": "Die gewählte Spur konnte nicht aktualisiert werden.",
-  "outputError": "Der Browser konnte die gewählte Videoausgabe nicht öffnen.",
+  "outputError": "Die Videoausgabe konnte nicht gewechselt werden.",
   "reportError": "Der Server konnte die Wiedergabeposition nicht speichern.",
   "tapToPlay": "Drücke auf Wiedergabe, um den Film zu starten.",
   "addressError": "Gib die HTTP- oder HTTPS-URL des Servers einschließlich Basispfad ein.",

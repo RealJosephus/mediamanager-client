@@ -84,10 +84,16 @@ impl Drop for Surface {
 pub(super) struct Picture {
     layer: NonNull<c_void>,
     revision: u64,
+    live: bool,
     pending: Option<oneshot::Sender<Result<(), String>>>,
 }
 
-fn duration(status: &PlaybackStatus) -> f64 {
+fn duration(status: &PlaybackStatus, live: bool) -> f64 {
+    // A sliding playlist can report a finite duration and support seeks
+    // inside the current buffer. It is not the programme's time range.
+    if live {
+        return 0.0;
+    }
     status
         .duration
         .filter(|s| s.is_finite() && *s > 0.0)
@@ -133,7 +139,7 @@ pub(super) fn update_picture(
         {
             close_picture(state)?;
         } else {
-            let length = duration(status);
+            let length = duration(status, picture.live);
             unsafe {
                 mm_pip_update(
                     state.player.surface().0.as_ptr(),
@@ -180,11 +186,14 @@ extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
                 }
             }
             PLAY | PAUSE => state.player.set_paused(event == PAUSE)?,
-            SKIP if value.is_finite() && status.seekable && duration(&status) > 0.0 => {
+            SKIP if value.is_finite()
+                && status.seekable
+                && duration(&status, picture.live) > 0.0 =>
+            {
                 if let Some(now) = status.position.filter(|v| v.is_finite()) {
                     state.player.seek_on_track(
                         picture.revision,
-                        (now + value).clamp(0.0, duration(&status)),
+                        (now + value).clamp(0.0, duration(&status, picture.live)),
                     )?;
                 }
             }
@@ -199,12 +208,13 @@ extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
 fn prepare_picture(
     state: &mut Playback,
     revision: u64,
+    live: bool,
 ) -> Result<oneshot::Receiver<Result<(), String>>, String> {
     let status = state.player.status();
     if status.track_revision != revision || !can_start(state, &status) {
         return Err("Picture in Picture is unavailable for this movie".into());
     }
-    let length = duration(&status);
+    let length = duration(&status, live);
     let position = status
         .position
         .filter(|v| v.is_finite() && *v >= 0.0)
@@ -225,6 +235,7 @@ fn prepare_picture(
     state.picture = Some(Picture {
         layer,
         revision,
+        live,
         pending: Some(respond),
     });
     // AppKit retains the layer and its timebase until close_picture or Surface::drop.
@@ -240,6 +251,7 @@ pub(super) async fn picture_in_picture(
     window: WebviewWindow,
     revision: u64,
     exit: bool,
+    live: bool,
 ) -> Result<(), String> {
     if window.label() != "player" {
         return Err("Picture in Picture requires the player window".into());
@@ -258,7 +270,7 @@ pub(super) async fn picture_in_picture(
                     }
                     return Ok(None);
                 }
-                prepare_picture(state, revision).map(Some)
+                prepare_picture(state, revision, live).map(Some)
             }));
         })
         .map_err(|e| e.to_string())?;

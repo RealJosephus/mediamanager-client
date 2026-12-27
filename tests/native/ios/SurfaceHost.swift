@@ -185,11 +185,17 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                 }
                 let stale = message.body as? String == "Stale picture"
                 let active = state["pictureInPictureActive"] as? Bool == true
+                let movie = PictureTimeline(state, live: false)
+                let broadcast = PictureTimeline(state, live: true)
+                guard movie.range.duration.seconds > 0, movie.range.duration.seconds.isFinite,
+                      movie.seekLimit != nil, broadcast.seekLimit == nil, broadcast.range.duration.isPositiveInfinity else {
+                    status("Unexpected picture timeline"); return
+                }
                 if !stale && state["pictureInPictureAvailable"] as? Bool != true {
                     status("Picture unavailable")
                     return
                 }
-                player.pictureInPicture(revision: stale ? revision + 1 : revision, exit: active) { [weak self] result in
+                player.pictureInPicture(revision: stale ? revision + 1 : revision, exit: active, live: true) { [weak self] result in
                     do {
                         try result.get()
                         let next = try player.snapshot()

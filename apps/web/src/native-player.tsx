@@ -142,7 +142,7 @@ export function NativePlayerApp() {
     [state.trackRevision, state.videoShaderAvailable, state.shaderAdapter, state.appleSilicon, state.videoShaderTier]);
   useEffect(() => { if (!state.trackRevision) setTrackList(undefined); }, [state.trackRevision]);
   const [problem, setError] = useState(''), [immersive, setImmersive] = useState(false);
-  const [statusError, setStatusError] = useState<'library:outputError' | 'player:stateUnavailable'>();
+  const [statusError, setStatusError] = useState<'diagnostics:videoFailed' | 'player:stateUnavailable'>();
   const error = problem || (statusError ? t(statusError) : '');
   const [catalog, setCatalog] = useState<WorkspaceCatalog>();
   const [workspacePlugins, setEntries] = useState<ReturnType<WorkspaceCatalog['list']>>([]);
@@ -225,7 +225,7 @@ export function NativePlayerApp() {
         if (active && libraryOpen === undefined) setLibraryOpen(!next?.title);
       } catch (reason) {
         if (active) {
-          setStatusError(mediaFailureCode(reason) === 'media-video-output' ? 'library:outputError' : 'player:stateUnavailable');
+          setStatusError(mediaFailureCode(reason) === 'media-video-output' ? 'diagnostics:videoFailed' : 'player:stateUnavailable');
           if (libraryOpen === undefined) setLibraryOpen(true);
         }
       }
@@ -447,7 +447,7 @@ export function NativePlayerApp() {
         nativePreview: !audioOnly && state.trackRevision ? { revision: state.trackRevision, open: openNativePreview } : undefined,
         pipActive: state.pictureInPictureActive,
         onPip: !audioOnly && state.pictureInPictureAvailable ? () => void command('picture_in_picture', {
-          revision: state.trackRevision, exit: !!state.pictureInPictureActive,
+          revision: state.trackRevision, exit: !!state.pictureInPictureActive, live: false,
         }) : undefined,
         immersive, onToggle: () => void toggle(), onSeek: seconds => void command('seek', { seconds }),
         onFull: () => void full(!immersive), onStop: () => void stopOrReturn(),

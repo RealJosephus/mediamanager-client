@@ -411,7 +411,12 @@ function PlayerApp() {
               onToggle: () => void toggle(), onFull: full, onStop: stop,
               onNext: file && titles[index + 1] ? () => select(index + 1, true) : undefined,
               nextLabel: audioOnly ? t('library:nextTrack') : undefined,
-              onPip: !audioOnly && session.current?.pictureInPicture ? () => void session.current?.pictureInPicture?.().catch(reason => setError(String(reason))) : undefined,
+              onPip: !audioOnly && session.current?.pictureInPicture ? () => {
+                const owner = session.current;
+                void owner?.pictureInPicture?.().catch(() => {
+                  if (owner === session.current) setError(t('library:outputError'));
+                });
+              } : undefined,
               onSeek: time => {
                 setState(previous => ({ ...previous, time }));
                 void session.current?.seek(time).catch(reason => setError(String(reason)));

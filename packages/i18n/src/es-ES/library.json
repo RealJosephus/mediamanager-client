@@ -317,7 +317,7 @@
   "playbackLimit": "El servidor indica un límite de reproducción. Inténtalo de nuevo o contacta con el administrador.",
   "playError": "No se pudo reproducir la película.",
   "trackError": "No se pudo actualizar la pista seleccionada.",
-  "outputError": "El navegador no pudo abrir la salida de vídeo seleccionada.",
+  "outputError": "No se pudo cambiar la salida de vídeo.",
   "reportError": "El servidor no pudo guardar la posición de reproducción.",
   "tapToPlay": "Pulsa Reproducir para iniciar la película.",
   "addressError": "Introduce la URL HTTP o HTTPS del servidor con su ruta base.",

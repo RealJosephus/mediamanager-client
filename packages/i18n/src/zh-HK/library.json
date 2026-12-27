@@ -317,7 +317,7 @@
   "playbackLimit": "伺服器報告已達到播放限制。請重試或聯繫伺服器管理員。",
   "playError": "無法播放此電影。",
   "trackError": "無法更新所選軌道。",
-  "outputError": "瀏覽器無法打開所選影片輸出。",
+  "outputError": "無法切換影片輸出。",
   "reportError": "伺服器無法儲存播放進度。",
   "tapToPlay": "按播放鍵開始播放電影。",
   "addressError": "請輸入 HTTP 或 HTTPS 伺服器網址，包含基礎路徑。",

@@ -2511,16 +2511,22 @@ test('offers system Picture in Picture only when the current native movie suppor
   const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(() => {
     window.pipAvailable = false;
-    window.pipStarts = 0;
+    window.pipActions = [];
+    window.pipActive = false;
     window.hardwareVolume = 45;
-    window.__TAURI_INTERNALS__ = { invoke: async command => {
+    window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
       if (command === 'playback_status') {
         if (window.offline) throw Error('Bridge temporarily unavailable');
+        if (window.brokenOutput) throw Error('media-video-output');
         return { title: 'Movie.mkv', time: 3, duration: 14, paused: true, ended: false, trackRevision: 1,
-          levels: { volume: window.hardwareVolume }, pictureInPictureAvailable: window.pipAvailable };
+          levels: { volume: window.hardwareVolume }, pictureInPictureAvailable: window.pipAvailable, pictureInPictureActive: window.pipActive };
       }
       if (command === 'playback_tracks') return { revision: 1, tracks: [] };
-      if (command === 'picture_in_picture') { window.pipStarts++; window.pipAvailable = false; return; }
+      if (command === 'picture_in_picture') {
+        window.pipActions.push(args);
+        window.pipActive = !args.exit;
+        return;
+      }
       throw Error('Unexpected native command ' + command);
     } };
   });
@@ -2540,8 +2546,17 @@ test('offers system Picture in Picture only when the current native movie suppor
   const full = page.getByRole('button', { name: 'Enter immersive view' });
   assert.equal(await pip.evaluate(node => node.nextElementSibling?.getAttribute('aria-label')), await full.getAttribute('aria-label'));
   await pip.click();
+  await page.getByRole('button', { name: 'Picture in picture', pressed: true }).waitFor();
+  await page.keyboard.press('p');
+  await page.getByRole('button', { name: 'Picture in picture', pressed: false }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pipActions), [
+    { revision: 1, exit: false, live: false }, { revision: 1, exit: true, live: false },
+  ]);
+  await page.evaluate(() => { window.brokenOutput = true; });
+  await alert.filter({ hasText: 'Could not initialize video output.' }).waitFor();
+  await page.evaluate(() => { window.pipAvailable = false; window.brokenOutput = false; });
+  await alert.waitFor({ state: 'detached' });
   await pip.waitFor({ state: 'detached' });
-  assert.equal(await page.evaluate(() => window.pipStarts), 1);
 });
 
 test('operates the headset panel with keyboard and touch and sends the selected projection to the host', async t => {
