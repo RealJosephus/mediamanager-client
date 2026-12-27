@@ -346,6 +346,15 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (tvOutput != null) tvOutput.interrupt();
     }
 
+    public boolean seekTrack(long revision, double seconds) {
+        requireOpen();
+        if (Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds < 0) throw new IllegalArgumentException("Invalid playback position");
+        if (player == 0 || revision <= 0 || !seekOnTrack(player, revision, seconds)) return false;
+        resumeTime = seconds;
+        if (tvOutput != null) tvOutput.interrupt();
+        return true;
+    }
+
     static double resumePosition(long player, double fallback) {
         double time = player == 0 ? Double.NaN : position(player);
         return time >= 0 && !Double.isInfinite(time) ? time : fallback;
@@ -763,6 +772,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                                   String recovery, double rate, double volume, boolean muted);
     static native void pause(long player, boolean paused);
     static native void seekTo(long player, double seconds);
+    private static native boolean seekOnTrack(long player, long revision, double seconds);
     static native double position(long player);
     static native double audioPts(long player);
     static native String snapshot(long player);

@@ -116,6 +116,12 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         playback.seek(seconds)
     }
 
+    fun seekTrack(revision: Long, seconds: Double): Boolean {
+        if (!playback.seekTrack(revision, seconds)) return false
+        playbackError = null
+        return true
+    }
+
     fun setVideoOutputMode(mode: String) {
         playbackError = null
         playback.setVideoOutputMode(mode)
@@ -171,6 +177,7 @@ class TVPlaybackModule : Module() {
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.seek(seconds) }
+            AsyncFunction("seekTrack") { view: TVPlaybackView, revision: Long, seconds: Double -> view.seekTrack(revision, seconds) }
             AsyncFunction("playbackTracks") { view: TVPlaybackView -> view.playback.tracks() }
             AsyncFunction("selectRendition") { view: TVPlaybackView, revision: Long, id: Int ->
                 view.playback.selectRendition(revision, id)

@@ -62,6 +62,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   playbackState(includeStatistics: boolean): Promise<string>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
+  seekTrack(revision: number, seconds: number): Promise<boolean>;
   queueMusic(revision: number, url: string, gainDb: number, sourcePluginId: string): Promise<void>;
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
@@ -100,6 +101,10 @@ export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
 const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string; onSurfaceAttached(): void }>("TVPlayback") : null;
+
+function foreground() {
+  return !AppState.currentState || AppState.currentState === 'active';
+}
 
 const shadow = { textShadowColor: 'rgba(0,0,0,0.75)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 };
 const styles = StyleSheet.create({
@@ -276,6 +281,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const triedFallback = useRef(false);
   const externalIds = useRef(new Map<number, number>());
   const trackRevision = useRef(0);
+  const interruptions = useRef(0);
   const manualTracks = useRef<Partial<Record<TrackKind, number>>>({});
   const rememberTrack = useCallback((list: PlaybackTracks, kind: TrackKind) => {
     if (list.revision !== trackRevision.current) return;
@@ -389,14 +395,13 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       { audio: network.restoreAudio, subtitle: network.restoreSubtitle }) : undefined;
     const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle
       || initial?.audio !== undefined || initial?.subtitle !== undefined;
-    const openPaused = !!group || restoring || !!network?.paused;
     const sourceOptions = { referrer: network?.stream.mediaReferrer ?? '', sourcePluginId: network?.stream.sourcePluginId ?? '',
       localRecovery: network?.localRecovery ?? '' };
     let reading = false, refreshPending = false;
     // A command can finish while a previous decoder snapshot is still in flight.
     // Read again after it settles without running track restoration twice.
     function refresh() {
-      if (!active) return;
+      if (!active || !foreground()) return;
       clearTimeout(timer);
       if (reading) refreshPending = true;
       else void read();
@@ -404,9 +409,14 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     async function read() {
       reading = true;
       let delay = 300;
+      // The app can leave and return while a track, level or stream is
+      // loading. A result from before suspension cannot resume the decoder.
+      const turn = interruptions.current;
+      const current = () => active && interruptions.current === turn && foreground();
+      const openPaused = !!turn || !!group || restoring || !!network?.paused;
       try {
         const handle = surface.current;
-        if (handle) {
+        if (handle && current()) {
           if (network) {
             if (network.stream.isLive && !liveDeadline.current) liveDeadline.current = Date.now() + 30000;
             remoteOpen.current ??= handle.openNetwork(network.stream.url, item.name, network.position, openPaused,
@@ -416,15 +426,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             remoteOpen.current ??= device.open(handle);
             await remoteOpen.current;
           }
+          if (!current()) return;
           let clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
+          if (!current()) return;
           if (network && alignAudio && !trackRevision.current && clock.trackRevision) {
-            clock = await alignMusicDecoder(network.position, clock, () => active && handle === surface.current,
-              seconds => handle.seek(seconds), async () => JSON.parse(await handle.playbackState(statistics)));
+            const revision = clock.trackRevision;
+            clock = await alignMusicDecoder(network.position, clock, () => current() && handle === surface.current,
+              async seconds => {
+                if (!(await handle.seekTrack(revision, seconds))) throw Error('Playback changed');
+              }, async () => JSON.parse(await handle.playbackState(statistics)));
           }
-          if (!active) return;
-          if (normalize && !trackRevision.current && clock.trackRevision) {
+          if (!current()) return;
+          if (normalize && clock.trackRevision && clock.trackRevision !== trackRevision.current && clock.musicFrom !== trackRevision.current) {
             await handle.queueMusic(clock.trackRevision, '', normalize, '');
-            if (!active) return;
+            if (!current()) return;
           }
           if (network?.advance?.(clock, (revision, url, gainDb, _track, sourcePluginId) =>
             handle.queueMusic(revision, url, gainDb, sourcePluginId ?? ''))) {
@@ -445,36 +460,36 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
               levelState.current = { revision, controller };
               if (restore) {
                 await controller.update(restore);
-                if (!active) return;
+                if (!current()) return;
               }
             }
           }
           const value = network?.audioOnly ? musicTrackClock(clock, network.stream, network.trackDuration ?? 0) : clock;
-          if (active && !network && value.trackRevision && value.trackRevision !== trackRevision.current) {
+          if (current() && !network && value.trackRevision && value.trackRevision !== trackRevision.current) {
             const preferences = deviceTrackPreferences();
             const manual = manualTracks.current;
             if (preferences?.preferAudio || preferences?.preferSubtitles || manual.audio !== undefined || manual.subtitle !== undefined) {
               const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-              if (!active || list.revision !== value.trackRevision) return;
+              if (!current() || list.revision !== value.trackRevision) return;
               await applyDecoderTracks(list.tracks, async (kind, id) => {
-                if (active && manual[kind] === undefined) await handle.selectPlaybackTrack(list.revision, kind === 'subtitle', id);
+                if (current() && manual[kind] === undefined) await handle.selectPlaybackTrack(list.revision, kind === 'subtitle', id);
               }, 0);
               for (const kind of ['audio', 'subtitle'] as const) {
                 const index = manual[kind];
                 if (index === undefined) continue;
                 const track = deviceTrack(list, kind);
                 const id = track.id(index);
-                if (active && id !== undefined && track.selected !== index)
+                if (current() && id !== undefined && track.selected !== index)
                   await handle.selectPlaybackTrack(list.revision, kind === 'subtitle', id);
               }
             }
-            if (!active) return;
+            if (!current()) return;
             if (delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
-            if (delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
-            if (!active) return;
+            if (current() && delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
+            if (!current()) return;
             trackRevision.current = value.trackRevision;
           }
-          if (active) {
+          if (current()) {
             playbackClock.current = value;
             // Reopening the decoder temporarily clears the duration of the same cached file.
             // Keep its seek controls mounted so the remote retains its focused button.
@@ -497,24 +512,26 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 if (split?.controls) {
                   const video = network.stream.separateVideo!.find(v => v.qualityId === split.controls!.selected())!;
                   await handle.selectLibraryVideo(value.trackRevision, video.url);
-                  if (!active) return;
+                  if (!current()) return;
                 }
                 const audio = manualTracks.current.audio ?? initial?.audio;
                 const subtitle = manualTracks.current.subtitle ?? initial?.subtitle;
                 if (!network.audioOnly && (nativeAudio || audio !== undefined || subtitle !== undefined || network.bindTransport)) {
                   const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-                  if (!active) return;
+                  if (!current()) return;
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
                   if (network.bindTransport) receiverTracks.current = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
                   if (nativeAudio && desiredAudio.current !== undefined) {
-                    await handle.selectPlaybackTrack(list.revision, false, await nativeAudio.resolve(desiredAudio.current, list));
+                    const id = await nativeAudio.resolve(desiredAudio.current, list);
+                    if (!current()) return;
+                    await handle.selectPlaybackTrack(list.revision, false, id);
                   } else if (network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
                     && audio !== undefined && mapped.audio.selected !== audio) {
                     const id = mapped.audio.id(audio);
                     if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
                   }
-                  if (!active) return;
+                  if (!current()) return;
                   if (subtitle !== undefined && mapped.subtitle.selected !== subtitle) {
                     const external = network.stream.externalSubtitles.find(track => track.index === subtitle);
                     const id = mapped.subtitle.id(subtitle);
@@ -522,18 +539,18 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                       if (external) await loadExternal(list.revision, external);
                       else if (id !== undefined) await handle.selectPlaybackTrack(list.revision, true, id);
                     } catch {
-                      if (!active) return;
+                      if (!current()) return;
                       setCommandError(t('library:trackError'));
                     }
                   }
                 }
-                if (delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
-                if (delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
-                if (first && restoring && !network.paused && !group) {
+                if (current() && delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
+                if (current() && delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
+                if (current() && first && !turn && restoring && !network.paused && !group) {
                   await handle.setPaused(false);
                   observed = { ...value, paused: false };
                 }
-                if (!active) return;
+                if (!current()) return;
                 trackRevision.current = value.trackRevision;
                 publish(observed);
               }
@@ -554,19 +571,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           }
         }
       } catch (reason) {
+        if (!current()) return;
         const handle = surface.current;
-        if (active && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
+        if (handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
           remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, openPaused,
             !!network.stream.protectedContent, sourceOptions);
           void remoteOpen.current.catch(() => undefined);
-        } else if (active) {
+        } else {
           setPollError(playbackFailureText(reason, !!network));
           network?.failed?.(reason, { ...delays }, levelState.current?.controller.saved());
         }
       } finally {
         reading = false;
-        if (active) timer = setTimeout(read, refreshPending ? 0 : delay);
+        if (active && foreground()) timer = setTimeout(read, refreshPending ? 0 : delay);
         refreshPending = false;
       }
     }
@@ -623,9 +641,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", nextState => {
-      if (nextState !== "active" && surface.current) {
-        void surface.current.setPaused(true).catch(() => {});
-      }
+      if (nextState === 'active') { refreshClock.current?.(); return; }
+      interruptions.current++;
+      pendingSeek.current = null;
+      void surface.current?.setPaused(true).catch(() => {});
     });
     return () => subscription.remove();
   }, []);
@@ -656,15 +675,16 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
     wake();
     const handle = surface.current;
-    if (!handle) return;
+    if (!handle || !foreground()) return;
+    const turn = interruptions.current;
     void run(handle)
       .then(() => {
-        if (handle !== surface.current) return;
+        if (handle !== surface.current || turn !== interruptions.current) return;
         setCommandError(""); setPollError("");
         refreshClock.current?.();
       })
       .catch(reason => {
-        if (handle === surface.current) setCommandError(playbackFailureText(reason, !!network));
+        if (handle === surface.current && turn === interruptions.current) setCommandError(playbackFailureText(reason, !!network));
       });
   }, [t, wake]);
 
@@ -687,15 +707,23 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const { back, forward } = network?.audioOnly ? { back: 30, forward: 30 } : skipSteps(network?.playbackSettings);
   const seekTo = useCallback((seconds: number, skip?: ReturnType<typeof skipTarget>) => {
-    if (!canSeek) return;
-    pendingSeek.current = skip ?? skipTarget(null, rawTime, duration, seconds - rawTime, Date.now());
+    if (!canSeek || !foreground()) return;
+    const revision = network?.audioOnly ? state?.trackRevision : undefined;
+    if (network?.audioOnly && (!revision || revision !== trackRevision.current)) return;
+    const target = skip ?? skipTarget(null, rawTime, duration, seconds - rawTime, Date.now());
+    pendingSeek.current = target;
     if (network?.reposition) return network.reposition(seconds);
     command(async handle => {
       const done = network?.beginSeek?.();
-      try { await (group ? group.request({ type: 'seek', position: seconds }) : handle.seek(seconds)); }
+      try {
+        if (group) await group.request({ type: 'seek', position: seconds });
+        else if (revision) {
+          if (!(await handle.seekTrack(revision, seconds)) && pendingSeek.current === target) pendingSeek.current = null;
+        } else await handle.seek(seconds);
+      }
       finally { done?.(); }
     });
-  }, [command, group, network, canSeek, rawTime, duration]);
+  }, [command, group, network, canSeek, rawTime, duration, state?.trackRevision]);
   const step = useCallback((delta: number) => skipTarget(pendingSeek.current, rawTime, duration, delta, Date.now()), [rawTime, duration]);
   const seekBy = useCallback((delta: number) => {
     const next = step(delta);
@@ -763,7 +791,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     }
     if (Number(event.eventKeyAction) !== 1) return;
     if (key === 'next' || key === 'previous' || key === 'info') {
-      if (menuOpen || !state?.trackRevision || AppState.currentState && AppState.currentState !== 'active') return;
+      if (menuOpen || !state?.trackRevision || !foreground()) return;
       if (key === 'info') {
         if (!network?.audioOnly) {
           returnToPlay();

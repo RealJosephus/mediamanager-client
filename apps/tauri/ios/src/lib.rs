@@ -163,6 +163,29 @@ pub unsafe extern "C" fn mm_ios_player_seek(player: *mut IosPlayer, seconds: f64
     report(player.0.seek(seconds))
 }
 
+/// Return 1 when applied, 0 for an obsolete entry and -1 for a player error.
+///
+/// # Safety
+/// The caller must own a live handle and serialize playback commands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_player_seek_track(
+    player: *mut IosPlayer,
+    revision: u64,
+    seconds: f64,
+) -> i32 {
+    let Some(player) = (unsafe { player.as_ref() }) else {
+        return -1;
+    };
+    match player.0.seek_on_track(revision, seconds) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(error) => {
+            report(Err(error));
+            -1
+        }
+    }
+}
+
 /// # Safety
 /// The caller must own a live handle and serialize playback commands.
 #[unsafe(no_mangle)]

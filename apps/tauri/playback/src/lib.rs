@@ -776,10 +776,23 @@ impl<S> NativePlayer<S> {
     }
 
     pub fn seek(&self, seconds: f64) -> Result<(), String> {
+        self.seek_at(None, seconds).map(|_| ())
+    }
+
+    /// A preview belongs to the entry that supplied its clock. A gapless
+    /// transition can happen before the UI observes the new track revision.
+    pub fn seek_on_track(&self, revision: u64, seconds: f64) -> Result<bool, String> {
+        self.seek_at(Some(revision), seconds)
+    }
+
+    fn seek_at(&self, revision: Option<u64>, seconds: f64) -> Result<bool, String> {
         if !seconds.is_finite() || seconds < 0.0 {
             return Err("Invalid playback position".into());
         }
         self.drain_events();
+        if revision.is_some_and(|id| id == 0 || id != self.track_revision.get()) {
+            return Ok(false);
+        }
         let paused =
             self.track_revision.get() != 0 && self.property(c"pause").as_deref() == Some("yes");
         let paused_audio = paused && self.property(c"current-tracks/video/id").is_none();
@@ -794,7 +807,7 @@ impl<S> NativePlayer<S> {
                 target: seconds,
                 verify_after_restart: None,
             }));
-        Ok(())
+        Ok(true)
     }
 
     pub fn stop(&self) -> Result<(), String> {

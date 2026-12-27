@@ -9,6 +9,8 @@ void mm_ios_player_set_mask_directory(MMIosPlayer * _Nonnull player, const char 
 bool mm_ios_player_open(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused);
 bool mm_ios_player_open_media(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused, bool protectedContent, const char * _Nonnull referrer, const char * _Nonnull sourcePluginId, const char * _Nonnull localRecovery);
 bool mm_ios_player_seek(MMIosPlayer * _Nonnull player, double seconds);
+// 1 applied, 0 obsolete revision, -1 playback error.
+int32_t mm_ios_player_seek_track(MMIosPlayer * _Nonnull player, uint64_t revision, double seconds);
 bool mm_ios_player_set_paused(MMIosPlayer * _Nonnull player, bool paused);
 bool mm_ios_player_uses_videotoolbox(MMIosPlayer * _Nonnull player);
 char * _Nullable mm_ios_player_tracks(MMIosPlayer * _Nonnull player);

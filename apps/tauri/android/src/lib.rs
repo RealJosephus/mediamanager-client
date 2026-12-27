@@ -255,6 +255,18 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_seekTo(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_seekOnTrack(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    seconds: jdouble,
+) -> jboolean {
+    let result = with_player(id, |p| p.seek_on_track(revision as u64, seconds));
+    jboolean::from(checked(&mut env, result))
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_position(
     mut env: JNIEnv,
     _: JClass,

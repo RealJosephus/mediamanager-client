@@ -397,6 +397,18 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
     assert_ne!(next.track_revision, first);
     assert!(!next.paused && next.position.is_some_and(|p| p > 0.25));
     assert!(player.queue_music(first, "", 0.0, "").is_err());
+    player.set_paused(true)?;
+    until("the next song did not pause", || player.status().paused);
+    assert!(!player.seek_on_track(first, 0.0)?);
+    assert!(!player.seek_on_track(0, 0.0)?);
+    assert!(player.status().position.is_some_and(|p| p > 0.25));
+    assert!(player.seek_on_track(next.track_revision, -1.0).is_err());
+    assert!(player.seek_on_track(next.track_revision, f64::NAN).is_err());
+    assert!(player.seek_on_track(next.track_revision, 0.125)?);
+    until("the active song did not seek", || {
+        let state = player.status();
+        state.paused && state.position.is_some_and(|p| (p - 0.125).abs() < 0.01)
+    });
     player.queue_music(next.track_revision, "", 0.0, "")?;
     player.stop()?;
     until("music output did not close", || player.status().idle);

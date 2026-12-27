@@ -300,6 +300,15 @@ final class TVPlaybackView: ExpoView {
         resumePosition = max(0.0, seconds)
     }
 
+    func seekTrack(revision: Int, seconds: Double) throws -> Bool {
+        guard seconds.isFinite, seconds >= 0 else { throw playbackError("Invalid playback position") }
+        guard let player, let revision = UInt64(exactly: revision) else { return false }
+        let applied = mm_ios_player_seek_track(player, revision, seconds)
+        guard applied >= 0 else { throw playbackError("Cannot seek the track") }
+        if applied == 1 { resumePosition = seconds }
+        return applied == 1
+    }
+
     func tracks() throws -> String {
         guard let player, let data = mm_ios_player_tracks(player) else { throw playbackError("Cannot read playback tracks") }
         defer { mm_ios_player_free_string(data) }
@@ -440,6 +449,9 @@ public final class TVPlaybackModule: Module {
             }
             AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool?) in try view.setPaused(value) }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }
+            AsyncFunction("seekTrack") { (view: TVPlaybackView, revision: Int, seconds: Double) in
+                try view.seekTrack(revision: revision, seconds: seconds)
+            }
             AsyncFunction("playbackTracks") { (view: TVPlaybackView) in try view.tracks() }
             AsyncFunction("selectRendition") { (view: TVPlaybackView, revision: Int, id: Int) in
                 try view.selectRendition(revision: revision, id: id)
