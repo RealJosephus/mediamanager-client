@@ -987,13 +987,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(detail.values['release:0'].includes(url));
       const admission = Promise.withResolvers();
       const originalInstall = runtime.plugins.installRelease;
-      runtime.plugins.installRelease = async function (inspected, signal, installed) {
+      runtime.plugins.installRelease = async function (inspected, signal, installed, options) {
         assert.equal(installed, null);
+        assert.equal(options.retained, false);
         admission.resolve();
         const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
         if (!deadline.aborted) await new Promise(resolve => deadline.addEventListener('abort', resolve, { once: true }));
         assert.ok(signal.aborted, 'The authenticated cancellation should reach the plugin host');
-        return originalInstall.call(this, inspected, signal, installed);
+        return originalInstall.call(this, inspected, signal, installed, options);
       };
       try {
         const controller = new AbortController();
@@ -1060,11 +1061,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       // Another operator disables the plugin after the catalog was fetched.
       // The update must not run code or revive the previous installation.
       let held = false;
-      runtime.plugins.installRelease = async function (inspected, signal, installed) {
+      runtime.plugins.installRelease = async function (inspected, signal, installed, options) {
         held = true;
         assert.equal(installed.enabled, true);
         await this.setEnabled('dashboard-fixture', false);
-        return originalInstall.call(this, inspected, signal, installed);
+        return originalInstall.call(this, inspected, signal, installed, options);
       };
       try {
         await assert.rejects(act(upgrade, 'install:0'), /configuration-changed/);
@@ -1080,7 +1081,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), false);
       for (const verb of ['Enable', 'Disable', 'Enable', 'Uninstall']) await manage(verb, '1.1.0');
       assert.equal((await view('plugins')).pages.some(entry => entry.value === page.value), false);
-      const reinstalled = await act(await view(pkg.value), 'install:0');
+      const reinstall = await view(pkg.value);
+      assert.match(reinstall.values['release:0'], /Reinstalling will reuse the saved data and settings/);
+      const confirmation = reinstall.schema.sections.flatMap(section => section.fields).find(field => field.id === 'install:0');
+      assert.match(confirmation.confirmMessage, /Status after installation · Disabled/);
+      const reinstalled = await act(reinstall, 'install:0');
       assert.equal(reinstalled.message, 'Dashboard fixture 1.1.0 · Disabled');
       assert.equal(runtime.plugins.get('dashboard-fixture').enabled, false);
       await manage('Enable', '1.1.0');

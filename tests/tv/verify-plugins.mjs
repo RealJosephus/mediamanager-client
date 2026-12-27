@@ -145,14 +145,19 @@ const server = createServer(async (req, res) => {
   if (route === 'Users/Me/ExternalWatchHistory') return json(req.method === 'POST' ? { Accepted: 1 } : { Items: [], NextStartIndex: null });
   if (route === 'System/Info/Public') return json({ Id: 'server', Version: '4.9.1.0' });
   if (route === 'Plugins' && url.searchParams.get('includeNodeDetails') === 'true') return json([]);
-  if (route === 'Packages') return json([{ name: 'Fixture', guid: movie, versions: [{
-    version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
-  }] }]);
+  if (route === 'Packages') {
+    assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
+    return json([{ name: 'Fixture', guid: movie, owner: 'Publisher', NodePackage: { id: 'fixture', retained: true }, versions: [{
+      name: 'Fixture', owner: 'Publisher', version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
+    }] }]);
+  }
   if (route === 'Packages/Installed/Fixture') {
     assert.equal(req.method, 'POST');
     assert.equal(url.searchParams.get('installationId'), attempt);
     assert.equal(url.searchParams.get('assemblyGuid'), movie);
     assert.equal(url.searchParams.get('installOnly'), 'true');
+    assert.equal(url.searchParams.get('retained'), 'true');
+    assert.equal(url.searchParams.get('catalogOwner'), 'Publisher');
     assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
     installStarted.resolve();
     await Promise.race([installCancelled.promise, new Promise(resolve => AbortSignal.timeout(15_000).addEventListener('abort', resolve))]);
@@ -430,6 +435,8 @@ try {
     if (pluginId === 'source-mediamanager') {
       const detail = await connected.loadAdminState('package:' + movie);
       const controller = new AbortController();
+      assert.match(detail.values['release:0'], /Reinstalling will reuse the saved data and settings/);
+      assert.match(detail.values['release:0'], /Status after installation · Disabled/);
       const pending = connected.performAdminAction('install:0', {}, detail.baselineSnapshot, { id: attempt, signal: controller.signal });
       await Promise.race([installStarted.promise, pending.then(() => assert.fail('Installation ended before admission'))]);
       controller.abort();

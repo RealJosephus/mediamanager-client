@@ -29,9 +29,14 @@ function extensions(entries) {
   return /** @type {string[]} */ (entries.slice().sort());
 }
 
+/** @param {unknown} id */
+function validId(id) {
+  return typeof id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(id);
+}
+
 /** @param {Package} pkg */
 function validPackage(pkg) {
-  return typeof pkg?.id === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(pkg.id)
+  return validId(pkg?.id)
     && typeof pkg.version === 'string' && /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(pkg.version)
     && typeof pkg.digest === 'string' && /^[a-f0-9]{64}$/.test(pkg.digest);
 }
@@ -114,6 +119,27 @@ export function packageGuard(request) {
     }
   }
   return {
+    async catalog(load) {
+      const rows = await load('Packages?includeNodeDetails=true');
+      const seen = new Set();
+      return rows.map(row => {
+        const info = row?.NodePackage;
+        if (!validId(info?.id) || typeof info.retained !== 'boolean' || seen.has(info.id)
+          || !Array.isArray(row.versions)) throw Error('response');
+        seen.add(info.id);
+        const versions = [];
+        let sameName = true, sameOwner = true;
+        for (const release of row.versions) {
+          if (typeof release?.name !== 'string' || !release.name.trim() || typeof release.owner !== 'string') throw Error('response');
+          sameName &&= release.name === row.name;
+          sameOwner &&= release.owner === row.owner;
+          versions.push({ ...release, review: { id: info.id, retained: info.retained, name: release.name, owner: release.owner } });
+        }
+        // The merged description belongs to one catalog only.
+        return { ...row, versions, ...(!sameName && { name: info.id }), ...(!sameOwner && { owner: '' }),
+          ...(!sameName || !sameOwner ? { description: '', overview: '' } : {}) };
+      });
+    },
     async installations() {
       return (await installedPackages(request)).map(row => ({
         Id: row.guid, Name: row.name, Version: row.versionNumber, Status: row.status, CanUninstall: row.uninstallable,
@@ -131,20 +157,22 @@ export function packageGuard(request) {
       });
       return { label: tr('Active extensions'), value: names.length ? tr.list(names) : tr('No active extensions') };
     },
-    async install(path, guid, version, consume, previous, operation) {
+    async install(path, guid, version, consume, review, previous, operation) {
       if (operation?.signal.aborted) return false;
       const current = await lookup(guid);
       if (operation?.signal.aborted) return false;
       const expected = current && selection(current.digest, current.enabled);
-      if (previous ? !expected || previous.selection !== expected : !!current) throw new Error('configuration-changed');
-      const guarded = path + '&' + (expected ?? 'installOnly=true') + '&includeNodeDetails=true';
+      if (previous ? !expected || previous.selection !== expected || current?.id !== review.id || review.retained : !!current)
+        throw new Error('configuration-changed');
+      const guarded = path + '&' + new URLSearchParams({ catalogOwner: review.owner }) + '&'
+        + (expected ?? 'installOnly=true&retained=' + review.retained) + '&includeNodeDetails=true';
       /** @param {Response} response */
       async function verify(response) {
         const receipt = await response.json();
         if (!validPackage(receipt) || typeof receipt.enabled !== 'boolean'
           || typeof receipt.guid !== 'string' || !adminGuid.test(receipt.guid)) throw new Error('response');
         const row = await installed(guid);
-        if (receipt.version !== version || !verified(row, receipt)
+        if (receipt.id !== review.id || receipt.version !== version || review.retained && receipt.enabled || !verified(row, receipt)
           || current && (current.id !== row.id || current.enabled !== row.enabled)) throw new Error('configuration-changed');
         return { name: row.name, version: row.version, enabled: row.enabled };
       }
@@ -265,7 +293,10 @@ export function nodePackages(request) {
           !candidate.compatible && tr('This package requires an incompatible server version.')].filter(Boolean).join('\n');
         return { schema: { version: 1, sections: [{ id: 'directory', title: tr('Review package'), fields: [
           { id: 'details', kind: 'status-card', label: title },
-          ...(!changed && candidate.compatible && candidate.sameOwner ? [action('applyPackage', operation, prompt)] : []),
+          ...(!changed && candidate.compatible && candidate.sameOwner ? [action('applyPackage', operation, [prompt,
+            candidate.retained && tr('Reinstalling will reuse the saved data and settings.'),
+            tr('Status after installation') + ' · ' + (candidate.enabled ? tr('Enabled') : tr('Disabled')),
+          ].filter(Boolean).join('\n'))] : []),
           action('cancelReview', tr('Discard review'), tr('Discard this review and return to the directory entry?')),
         ] }] }, values: { details }, baselineSnapshot };
       }

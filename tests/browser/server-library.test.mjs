@@ -1427,6 +1427,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
       assert.equal(url.searchParams.get('assemblyGuid'), pluginId);
       assert.equal(url.searchParams.get('installedDigest'), 'a'.repeat(64));
       assert.equal(url.searchParams.get('enabled'), 'true');
+      assert.equal(url.searchParams.get('catalogOwner'), 'Example publisher');
+      assert.equal(url.searchParams.has('retained'), false);
       assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
       installationId = url.searchParams.get('installationId');
       assert.match(installationId, /^[0-9a-f]{32}$/);
@@ -1471,8 +1473,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
         repositoryWrites++;
         return res.writeHead(204).end();
       }
-      case '/Packages': return json(200, [{ name: 'Fixture', guid: pluginId, versions: [{
-        version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
+      case '/Packages?includeNodeDetails=true': return json(200, [{ name: 'Fixture', guid: pluginId, owner: 'Example publisher',
+        NodePackage: { id: 'example', retained: false }, versions: [{
+        name: 'Fixture', owner: 'Example publisher', version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
       }] }]);
       case '/Auth/Keys': return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }, { Id: declaredId, Name: 'Artwork service' }]);
@@ -1810,9 +1813,10 @@ test('administrator API keys manage backups, viewer templates and plugin release
     .getByRole('button', { name: 'Cancel' }).click();
   await adminButton('Back to Server plugins').click();
   await adminButton('Install or update plugins').click();
-  await adminButton('Fixture').click();
+  await adminButton('Fixture · Example publisher').click();
   await adminButton('Fixture 1.0.0').click();
   await adminButton('Install 1.0.0').click();
+  assert.match(await page.getByRole('alertdialog').innerText(), /example · Example publisher/);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Install 1.0.0' }).click();
   await Promise.race([installing.promise, new Promise((_, reject) => AbortSignal.timeout(15_000)
     .addEventListener('abort', () => reject(new Error('Installation was never submitted'))))]);

@@ -25,15 +25,18 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * settings?: PackageSettings,
  * }} PackageConfiguration */
 /** @typedef {{
+ * catalog(load: (path: string) => Promise<any[]>): Promise<Package[]>,
  * installations(): Promise<Installed[]>,
  * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
- * install(path: string, guid: string, version: string, consume: () => void, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
+ * install(path: string, guid: string, version: string, consume: () => void, review: ReleaseReview, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string): Promise<void>,
  * changeUpdates(id: string, selection: string, policy: UpdatePolicy): Promise<void>,
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
-/** @typedef {{ version: string, channel?: string, repositoryName: string, repositoryUrl: string, checksum: string, sourceUrl: string, changelog: string, targetAbi: string }} Release */
+/** @typedef {{ id: string, retained: boolean, name: string, owner: string }} ReleaseReview */
+/** @typedef {{ version: string, channel?: string, repositoryName: string, repositoryUrl: string, checksum: string,
+ * sourceUrl: string, changelog: string, targetAbi: string, review?: ReleaseReview }} Release */
 /** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, premium?: boolean, versions: Release[] }} Package */
 /** @typedef {{
  * installations(): Promise<Installed[]>,
@@ -180,7 +183,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
 
   /** @param {AbortSignal} [signal] @returns {Promise<Package[]>} */
   async function packages(signal) {
-    const rows = await list('Packages', signal);
+    const rows = guard ? await guard.catalog(path => list(path, signal)) : await list('Packages', signal);
     const seen = new Set();
     for (const row of rows) {
       if (!text(row?.name) || typeof row.guid !== 'string' || !adminGuid.test(row.guid) || !Array.isArray(row.versions)
@@ -193,8 +196,9 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   /** @param {Package} pkg @param {Release} release */
   function selectable(pkg, release) {
     if (pinRepository && !/^[a-f0-9]{64}$/.test(release?.checksum)) return false;
-    if (!numericVersion.test(release?.version) || !text(release.repositoryUrl) || /[/\\]/.test(pkg.name)
-      || pkg.name === '.' || pkg.name === '..' || /^0+$/.test(key(pkg.guid))) return false;
+    const name = guard ? release?.review?.name : pkg.name;
+    if (!name || !numericVersion.test(release?.version) || !text(release.repositoryUrl) || /[/\\]/.test(name)
+      || name === '.' || name === '..' || /^0+$/.test(key(pkg.guid))) return false;
     // Some servers filter the merged package by repository, then choose the first matching version.
     return pkg.versions.filter(other => other?.version === release.version && (!channels || other.channel === release.channel)
       && (!pinRepository || other.repositoryUrl === release.repositoryUrl)).length === 1;
@@ -230,18 +234,24 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       if (!release || !text(release.version)) throw new Error('response');
       const id = 'release:' + i;
       const version = [release.version, channels && release.channel].filter(Boolean).join(' · ');
-      const title = pkg.name + ' ' + version;
+      const review = guard && release.review;
+      if (review?.retained && current.length) throw Error('configuration-changed');
+      const title = (review?.name ?? pkg.name) + ' ' + version;
+      const attribution = [review?.id, review?.owner].filter(Boolean).join(' · ');
+      const reuse = review?.retained && [tr('Reinstalling will reuse the saved data and settings.'),
+        tr('Status after installation') + ' · ' + tr('Disabled')].join('\n');
       const available = selectable(pkg, release);
       const location = displayAddress(release.repositoryUrl);
-      values[id] = [channels && pkg.premium && tr('Premium plugin'), location, text(release.targetAbi) && 'ABI ' + release.targetAbi,
-        displayAddress(release.sourceUrl), text(release.checksum), text(release.changelog),
+      values[id] = [channels && pkg.premium && tr('Premium plugin'), attribution, location, text(release.targetAbi) && 'ABI ' + release.targetAbi,
+        displayAddress(release.sourceUrl), text(release.checksum), text(release.changelog), reuse,
         !available && tr('This version cannot be selected uniquely. Check the enabled repositories.')].filter(Boolean).join('\n');
       sections.push({ id, title, fields: [
         { id, kind: 'status-card', label: channels ? tr('Plugin catalog') :
           release.repositoryName === release.repositoryUrl ? location : text(release.repositoryName) || tr('Repository') },
         ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version }),
-          current.length ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
-            : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })),
+          [current.length ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
+            : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location }),
+          attribution, reuse].filter(Boolean).join('\n')),
           ...(guard && { cancellable: true }) }] : []),
       ] });
     }
@@ -425,14 +435,19 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     if (operation?.signal.aborted) return false;
     const pkg = rows.find(row => row.guid === original.guid);
     const release = pkg?.versions.find(row => row?.version === selected.version && row.repositoryUrl === selected.repositoryUrl);
-    if (!pkg || pkg.name !== original.name || pkg.owner !== original.owner || !release || !selectable(pkg, release)
+    if (!pkg || !release || !selectable(pkg, release)
+      || (guard ? JSON.stringify(release.review) !== JSON.stringify(selected.review) : pkg.name !== original.name || pkg.owner !== original.owner)
       || release.sourceUrl !== selected.sourceUrl || release.checksum !== selected.checksum || release.targetAbi !== selected.targetAbi
       || release.repositoryName !== selected.repositoryName) throw new Error('configuration-changed');
     const query = new URLSearchParams({ assemblyGuid: pkg.guid, version: release.version, repositoryUrl: release.repositoryUrl });
     if (pinRepository) query.set('checksum', release.checksum);
     try {
-      const path = 'Packages/Installed/' + encodeURIComponent(pkg.name) + '?' + query;
-      if (guard) return await guard.install(path, pkg.guid, release.version, consume, /** @type {Installed | undefined} */ (baseline.previous), operation);
+      const path = 'Packages/Installed/' + encodeURIComponent(guard && release.review ? release.review.name : pkg.name) + '?' + query;
+      if (guard) {
+        if (!release.review) throw Error('response');
+        return await guard.install(path, pkg.guid, release.version, consume, release.review,
+          /** @type {Installed | undefined} */ (baseline.previous), operation);
+      }
       const current = await versions(pkg.guid);
       if (operation?.signal.aborted) return false;
       if (JSON.stringify(current) !== JSON.stringify(baseline.installedVersions)) throw new Error('configuration-changed');
