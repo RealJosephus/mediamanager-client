@@ -2185,13 +2185,20 @@ test('overview grants bind backup contents and restore confirmation to the issui
     DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: true, Subtitles: false, Trickplay: false } };
   const writes: unknown[] = [];
   const tag = '"internal-list-tag"';
+  const saved = { ...manifest, Path: 'D:\\private\\new & verified.zip' };
+  const files = [manifest];
   const open = () => adminOperations(async (path, init) => {
     if (path === 'System/Configuration') return Response.json({ ServerName: 'Home', Password: 'private' });
-    if (path === 'Backup') return Response.json([manifest], { headers: { ETag: tag } });
+    if (path === 'Backup') return Response.json(files, { headers: { ETag: tag } });
+    if (path === 'Backup/Manifest?path=new+%26+verified.zip') {
+      assert.equal(init?.cache, 'no-store');
+      return Response.json(saved);
+    }
     assert.equal(init?.method, 'POST');
     writes.push({ path, value: JSON.parse(String(init?.body)), tag: new Headers(init?.headers).get('if-match') });
     if (path === 'Backup/Restore') throw Object.assign(new Error('request'), { status: 422, reason: 'invalid_archive' });
-    return new Response(null, { status: 204 });
+    files.push(saved);
+    return Response.json(saved);
   }, address, { backups: 'required' });
   const a = open(), b = open();
   const first = await a.loadAdminState();
@@ -2212,6 +2219,54 @@ test('overview grants bind backup contents and restore confirmation to the issui
   assert.equal((await create()).outcome, 'completed');
   await assert.rejects(create(), /configuration-changed/);
   assert.deepEqual(writes[1], { path: 'Backup/Create', tag: null, value: manifest.Options });
+  const next = await b.loadAdminState();
+  assert.equal(next.values.archive, 'new & verified.zip');
+  assert.doesNotMatch(JSON.stringify(next), /private|internal-list-tag/);
+  assert.equal((await a.loadAdminState()).values.archive, archive);
+});
+
+test('a successful backup POST needs a new, matching saved manifest and never repeats a write', async () => {
+  const saved = { Path: '/private/finished.zip', ServerVersion: '10.11.11', BackupEngineVersion: '0.2.0',
+    DateCreated: '2026-03-01T10:00:00Z', Options: { Database: true, Metadata: false, Subtitles: true, Trickplay: false } };
+  for (const phase of ['empty', 'malformed', 'old', 'options', 'missing', 'unreadable', 'changed', 'replaced', 'offline', 'denied', 'saved']) {
+    let writes = 0, checks = 0;
+    const admin = adminOperations(async (path, init) => {
+      if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+      if (path === 'Backup') return Response.json(phase === 'old' ? [saved] : []);
+      if (path === 'Backup/Create') {
+        writes++;
+        assert.equal(init?.method, 'POST');
+        assert.deepEqual(JSON.parse(String(init?.body)), saved.Options);
+        if (phase === 'empty') return new Response(null, { status: 204 });
+        if (phase === 'malformed') return new Response('<html>private path</html>');
+        if (phase === 'options') return Response.json({ ...saved, Options: { ...saved.Options, Metadata: true } });
+        return Response.json(saved);
+      }
+      checks++;
+      assert.equal(path, 'Backup/Manifest?path=finished.zip');
+      assert.equal(init?.cache, 'no-store');
+      if (phase === 'offline') throw new TypeError('private address');
+      if (phase === 'denied') throw Object.assign(new Error('unauthorized'), { status: 401 });
+      if (phase === 'missing') throw Object.assign(new Error('request'), { status: 404 });
+      if (phase === 'unreadable') return new Response(null, { status: 204 });
+      if (phase === 'changed') return Response.json({ ...saved, Options: { ...saved.Options, Subtitles: false } });
+      if (phase === 'replaced') return Response.json({ ...saved, DateCreated: '2026-03-02T10:00:00Z' });
+      return Response.json(saved);
+    }, address);
+    const form = await admin.loadAdminState();
+    const create = () => admin.performAdminAction('createBackup', saved.Options, form.baselineSnapshot);
+    if (phase === 'denied') await assert.rejects(create(), /unauthorized/);
+    else {
+      const result = await create();
+      assert.equal(result.outcome, phase === 'saved' ? 'completed' : 'blocked', phase);
+      assert.equal(result.messageCode, phase === 'saved' ? 'backup.created' : 'backup.unverified');
+      if (phase !== 'saved') assert.equal(result.refresh, true);
+      assert.doesNotMatch(JSON.stringify(result), /private|finished\.zip/);
+    }
+    await assert.rejects(create(), /configuration-changed/);
+    assert.equal(writes, 1);
+    assert.equal(checks, ['empty', 'malformed', 'old', 'options'].includes(phase) ? 0 : 1);
+  }
 });
 
 test('reopening the overview revokes an in-flight Jellyfin manifest review and configuration save', async () => {

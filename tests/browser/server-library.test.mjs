@@ -1556,6 +1556,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
       case '/Backup/Create':
         if (!allowed) return json(422, {});
         creations++; return json(200, archives[0]);
+      case '/Backup/Manifest?path=new-backup.zip':
+        assert.equal(req.method, 'GET');
+        return json(200, archives[0]);
       case '/Backup/Restore': {
         assert.equal(req.headers['if-match'], '"archives,' + creations + '"');
         const chunks = [];
@@ -1615,6 +1618,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await confirm();
   await page.getByText('Backup created.', { exact: true }).waitFor();
   assert.equal(creations, 1);
+  assert.equal(requests.filter(path => path === '/Backup/Manifest?path=new-backup.zip').length, 1);
   await page.getByRole('button', { name: 'Restore a backup', exact: true }).click();
   const details = page.locator('.schema-status-card').filter({ hasText: 'Archive details' });
   await details.filter({ hasText: 'Server 13.0.0' }).waitFor();

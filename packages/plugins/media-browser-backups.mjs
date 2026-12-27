@@ -30,6 +30,8 @@ function manifest(entry) {
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{backups?: 'required' | 'optional' | 'none'}} options */
 export function backupAdmin(tr, request, { backups = 'optional' }) {
+  /** @type {Archive | undefined} */
+  let created;
   async function load() {
     if (backups === 'none') return;
     let response;
@@ -52,7 +54,9 @@ export function backupAdmin(tr, request, { backups = 'optional' }) {
         confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
     ] }];
     if (archives[0]) {
-      values.archive = archives[0].name;
+      // Another administrator can finish a different backup first. Select
+      // the verified result only if this list still contains that manifest.
+      values.archive = archives.find(row => created && sameManifest(row, created))?.name ?? archives[0].name;
       /** @type {Field[]} */
       const fields = [{ id: 'archive', kind: 'select', label: 'Backup archive', labelKey: 'server:archive', required: true,
         options: archives.map(({ name }) => ({ value: name, label: name })) }];
@@ -67,7 +71,47 @@ export function backupAdmin(tr, request, { backups = 'optional' }) {
         confirmMessage: 'Replace the selected server data from this backup and reload the server?', confirmMessageKey: 'server:confirmRestore' });
       sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields });
     }
+    created = undefined;
     return { sections, values, archives, tag };
+  }
+
+  /** @param {Archive} left @param {Archive} right */
+  function sameManifest(left, right) {
+    return left.name === right.name && left.created === right.created && left.server === right.server &&
+      left.engine === right.engine && left.includes.join(',') === right.includes.join(',');
+  }
+
+  /** @param {Archive} selected */
+  async function savedManifest(selected) {
+    const response = await request('Backup/Manifest?' + new URLSearchParams({ path: selected.name }), { cache: 'no-store' });
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => undefined);
+      return false;
+    }
+    return sameManifest(selected, manifest(await response.json()));
+  }
+
+  /** @param {Response} response @param {Snapshot} options @param {Snapshot} [baseline] */
+  async function verifyCreation(response, options, baseline) {
+    created = undefined;
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => undefined);
+      return false;
+    }
+    try {
+      const archive = manifest(await response.json());
+      if (contents.some(field => archive.includes.includes(field.id) !== options[field.id]) ||
+          Array.isArray(baseline?.archives) && baseline.archives.some(row => row.name === archive.name)) return false;
+      if (!await savedManifest(archive)) return false;
+      created = archive;
+      return true;
+    } catch (error) {
+      const status = /** @type {{status?: number}} */ (error)?.status;
+      if (status === 401 || status === 403 || error instanceof Error && error.message === 'unauthorized') throw error;
+      // The write was already accepted. Never repeat it to resolve a lost
+      // receipt, missing archive, unreadable manifest or transport failure.
+      return false;
+    }
   }
 
   /** @param {string} name @param {Snapshot} [baseline] */
@@ -81,9 +125,7 @@ export function backupAdmin(tr, request, { backups = 'optional' }) {
       if (typeof baseline.backupTag !== 'string') throw new Error('configuration-changed');
       return { 'If-Match': baseline.backupTag };
     }
-    const response = await request('Backup/Manifest?' + new URLSearchParams({ path: name }));
-    if (response.status === 204 || JSON.stringify(manifest(await response.json())) !== JSON.stringify(selected))
-      throw new Error('configuration-changed');
+    if (!await savedManifest(selected)) throw new Error('configuration-changed');
   }
 
   /** @param {string} id @param {Snapshot} values @param {Snapshot} [baseline]
@@ -107,7 +149,10 @@ export function backupAdmin(tr, request, { backups = 'optional' }) {
       consume?.();
       const response = await request(create ? 'Backup/Create' : 'Backup/Restore',
         { method: 'POST', headers, body: JSON.stringify(payload), timeoutMs: 15 * 60_000 });
-      await response.body?.cancel();
+      if (create) {
+        if (!await verifyCreation(response, payload, baseline)) return { outcome: 'blocked', messageCode: 'backup.unverified',
+          refresh: true, message: 'Could not verify the saved backup. Check the archive list before trying again.' };
+      } else await response.body?.cancel();
     } catch (error) {
       const { status, reason } = /** @type {{ status?: number, reason?: string }} */ (error);
       if (!create && status === 404) throw new Error('configuration-changed');

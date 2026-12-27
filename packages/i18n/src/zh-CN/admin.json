@@ -73,6 +73,7 @@
   "backup_invalid_backup": "服务器拒绝了备份归档或其存储卷（HTTP 422）。",
   "backup_conflict": "备份与其他操作冲突，或源文件已更改。",
   "backup_created": "备份已创建。",
+  "backup_unverified": "无法核实已保存的备份。请先检查备份列表，再决定是否重试。",
   "backup_restore_accepted": "已接受恢复请求，正在重新加载服务器。",
   "contract_backupSpace": "备份卷可用空间不足。",
   "contract_backupBusy": "已有其他备份正在进行。",

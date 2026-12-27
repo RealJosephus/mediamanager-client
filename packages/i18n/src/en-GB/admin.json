@@ -73,6 +73,7 @@
   "backup_invalid_backup": "The server rejected the backup archive or its storage volume (HTTP 422).",
   "backup_conflict": "The backup conflicts with another operation or a changed source file.",
   "backup_created": "Backup created.",
+  "backup_unverified": "Could not verify the saved backup. Check the archive list before trying again.",
   "backup_restore_accepted": "Restore accepted. Reloading the server.",
   "contract_backupSpace": "Insufficient free space on the backup volume.",
   "contract_backupBusy": "Another backup is already in progress.",

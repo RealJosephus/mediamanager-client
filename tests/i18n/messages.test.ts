@@ -293,6 +293,8 @@ test('decouples all 5 language dimensions, RTL DOM mirroring, CJK glyph routing,
     assert.equal(translateServerContractTerm('vfsState', 'read-only'), 'Read-only');
     assert.equal(translateServerContractTerm('deliveryMode', 'redirect-proxy'), 'Redirect to proxy');
     assert.equal(translateServerContractTerm('backupError', 'insufficient_space'), 'Insufficient free space on the backup volume.');
+    assert.equal(translateServerContractTerm('backupError', 'unverified'),
+      'Could not verify the saved backup. Check the archive list before trying again.');
     assert.equal(translateServerContractTerm('task', 'Custom Plugin Task'), 'Custom Plugin Task');
   } finally {
     await i18n.changeLanguage(original);
