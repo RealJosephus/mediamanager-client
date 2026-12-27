@@ -61,6 +61,10 @@ export function checkPreference(name: PreferenceName, value?: string | null) {
 export type SqlValue = string | number | null;
 export type SqlRow = Record<string, SqlValue>;
 
+export interface ConnectionRenewal extends Pick<ConnectionSlot, 'address' | 'username' | 'capabilities'> {
+  credentials: Readonly<Record<string, string>>;
+}
+
 export interface SqlExecutor {
   exec(sql: string): Promise<void> | void;
   query(sql: string, params?: readonly SqlValue[]): Promise<SqlRow[]> | SqlRow[];
@@ -190,22 +194,22 @@ export class ClientMediaStore {
   }
 
   /** A delayed plugin restore may refresh an existing account, but cannot recreate one after logout. */
-  async confirmConnection(slot: ConnectionSlot, refreshCapabilities: boolean, credentials?: Readonly<Record<string, string>>): Promise<boolean> {
+  async confirmConnection(slot: ConnectionSlot, refresh: boolean | ConnectionRenewal): Promise<boolean> {
     const match = `slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4 AND device_id = ?5
       AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8
       AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2)`;
     const params: SqlValue[] = [slot.slotId, slot.pluginId, slot.serverId, slot.userId ?? null,
       slot.deviceId, slot.address ?? null, slot.playable ? 1 : 0, slot.isApiKeyAdmin ? 1 : 0];
-    if (credentials && Object.keys(credentials).length) {
-      if (refreshCapabilities || Object.keys(credentials).some(key => !key || key.includes('::'))) throw new Error('Invalid credentials');
+    if (typeof refresh === 'object') {
+      if (Object.entries(refresh.credentials).some(([key, value]) => !key || key.includes('::') || typeof value !== 'string'))
+        throw new Error('Invalid credentials');
       const written = await this.#db.query(
-        `INSERT INTO plugin_storage(plugin_id, instance_slot_id, storage_key, value, updated_at)
-         SELECT ?2, ?1, key, value, ?10 FROM json_each(?9) WHERE EXISTS(SELECT 1 FROM connection_slot WHERE ${match})
-         ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-         RETURNING storage_key`, [...params, JSON.stringify(credentials), this.#now()]);
-      return written.length === Object.keys(credentials).length;
+        `UPDATE connection_renewal SET address = ?9, username = ?10, capabilities_json = ?11, credentials = ?12, updated_at = ?13
+         WHERE ${match} RETURNING 1 AS accepted`, [...params, refresh.address ?? null, refresh.username ?? null,
+          JSON.stringify(refresh.capabilities), JSON.stringify(refresh.credentials), this.#now()]);
+      return written.length === 1;
     }
-    const rows = refreshCapabilities
+    const rows = refresh
       ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?9, username = ?10 WHERE ${match} RETURNING slot_id`,
         [...params, JSON.stringify(slot.capabilities), slot.username ?? null])
       : await this.#db.query(`SELECT slot_id FROM connection_slot WHERE ${match}`, params);

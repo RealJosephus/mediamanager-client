@@ -62,6 +62,43 @@ test('connection aliases survive reopening the current schema', async t => {
   assert.deepEqual(await store.listConnectionSlots(), []);
 });
 
+test('discovery mirror renewal either commits the whole account or leaves the old endpoint and keys intact', async t => {
+  const raw = new DatabaseSync(':memory:');
+  t.after(() => raw.close());
+  const db = nodeSqliteAdapter(raw);
+  await initializeSchema(db, await loadSchema());
+  const owner = new ClientMediaStore(db), other = new ClientMediaStore(db);
+  const slot = createConnectionSlot({ slotId: 'movies', pluginId: 'search', serverId: 'provider', address: 'https://old.example/',
+    serverName: 'Movies', username: 'Initial', deviceId: 'desk', capabilities: ['catalog', 'metadata'] });
+  await owner.upsertConnectionSlot(slot, 3);
+  const storage = other.scopedPluginStorage(slot.pluginId, slot.slotId);
+  await storage.set('token', 'old');
+  await storage.set('language', 'en');
+  await other.setConnectionName(slot.slotId, 'My collection', 'Movies');
+  const [before] = await other.listConnectionSlots();
+  const next = { address: 'https://new.example/', username: 'New', capabilities: ['catalog', 'metadata', 'search'] as const,
+    credentials: { token: 'new', settings: 'new-endpoint' } };
+  raw.exec(`CREATE TRIGGER reject_update BEFORE INSERT ON plugin_storage WHEN NEW.storage_key = 'settings'
+    BEGIN SELECT RAISE(ABORT, 'settings failed'); END;`);
+  await assert.rejects(owner.confirmConnection(slot, next), /settings failed/);
+  assert.deepEqual(await other.listConnectionSlots(), [before]);
+  assert.equal(await storage.get('token'), 'old');
+  assert.equal(await storage.get('settings'), null);
+  raw.exec('DROP TRIGGER reject_update');
+  assert.equal(await owner.confirmConnection(slot, next), true);
+  assert.deepEqual(await other.listConnectionSlots(), [{ ...before, address: next.address, username: next.username,
+    capabilities: next.capabilities }]);
+  assert.equal(await storage.get('token'), 'new');
+  assert.equal(await storage.get('settings'), 'new-endpoint');
+  assert.equal(await storage.get('language'), 'en');
+  assert.equal(await owner.confirmConnection(slot, { ...next, credentials: { token: 'stale' } }), false);
+  assert.equal(await storage.get('token'), 'new');
+  await other.deleteConnectionSlot(slot.slotId);
+  assert.equal(await owner.confirmConnection({ ...slot, address: next.address }, next), false);
+  assert.deepEqual(await storage.listKeys(), []);
+  assert.deepEqual(await other.listConnectionSlots(), []);
+});
+
 test('a durable plugin disable revokes existing source and effect scopes before slot removal', async t => {
   const raw = new DatabaseSync(':memory:');
   t.after(() => raw.close());
@@ -95,7 +132,7 @@ test('a durable plugin disable revokes existing source and effect scopes before 
   assert.equal(await owner.linkPlaybackPlugin('other-effect', slot.slotId), false);
   assert.equal(await local.get('offset'), '2');
   assert.equal(await owner.confirmConnection(slot, false), false);
-  assert.equal(await owner.confirmConnection(slot, false, { session: 'renewed' }), false);
+  assert.equal(await owner.confirmConnection(slot, { ...slot, credentials: { session: 'renewed' } }), false);
   assert.equal(await owner.confirmConnection({ ...slot, username: 'Stale' }, true), false);
   await assert.rejects(owner.upsertConnectionSlot({ ...slot, slotId: 'new' }), /forbidden/);
   await assert.rejects(owner.upsertConnectionSlot({ ...slot, username: 'Stale' }), /forbidden/);

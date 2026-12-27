@@ -58,6 +58,23 @@ CREATE VIEW IF NOT EXISTS enabled_connection AS
     AND NOT EXISTS (SELECT 1 FROM source_plugin_preference AS p
         WHERE p.plugin_id = connection_slot.plugin_id AND NOT p.enabled);
 
+-- A verified replacement may move a discovery slot to a different mirror.
+-- Apply the endpoint, account grants and only the submitted keys in one
+-- statement. The view never stores a second copy of the credentials.
+CREATE VIEW IF NOT EXISTS connection_renewal AS
+    SELECT slot_id, plugin_id, server_id, user_id, device_id, address, playable,
+           is_api_key_admin, username, capabilities_json, NULL AS credentials, NULL AS updated_at
+    FROM connection_slot;
+
+CREATE TRIGGER IF NOT EXISTS apply_connection_renewal INSTEAD OF UPDATE ON connection_renewal BEGIN
+    UPDATE connection_slot SET address = NEW.address, username = NEW.username,
+        capabilities_json = NEW.capabilities_json WHERE slot_id = OLD.slot_id;
+    INSERT INTO plugin_storage (plugin_id, instance_slot_id, storage_key, value, updated_at)
+        SELECT OLD.plugin_id, OLD.slot_id, key, value, NEW.updated_at FROM json_each(NEW.credentials) WHERE 1
+        ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
+            value = excluded.value, updated_at = excluded.updated_at;
+END;
+
 CREATE VIEW IF NOT EXISTS enabled_plugin_scope AS
     SELECT slot_id, plugin_id FROM enabled_connection
     UNION ALL

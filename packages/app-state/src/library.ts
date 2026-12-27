@@ -293,7 +293,7 @@ export function createLibraryHub(
   const reauthenticating = new Map<string, {
     target: ConnectionSlot; revision: number;
     savedLock(session: SourceSession): Promise<boolean>;
-    promote(): Promise<void>;
+    promote(next: ConnectionSlot): Promise<void>;
   }>();
   const disconnecting = new Map<string, Promise<void>>();
   const disabling = new Set<string>();
@@ -443,9 +443,10 @@ export function createLibraryHub(
       readingLock = true;
       try { return await session.profileLockEnabled!(); }
       finally { readingLock = false; }
-    }, async promote() {
+    }, async promote({ address, username, capabilities }) {
       if (mediaStore) {
-        if (!await mediaStore.confirmConnection(target, false, Object.fromEntries(pending))) throw new Error('unavailable');
+        if (!await mediaStore.confirmConnection(target, { address, username, capabilities, credentials: Object.fromEntries(pending) }))
+          throw new Error('unavailable');
       } else {
         if (!runtimes.has(targetId) && !locked.has(targetId)) throw new Error('unavailable');
         for (const [key, value] of pending) await existing.set(key, value);
@@ -1636,11 +1637,11 @@ export function createLibraryHub(
         }
         if (closed || signal?.aborted || disconnecting.has(target.slotId) || relocked()
           || (runtimes.get(target.slotId) ?? locked.get(target.slotId)) !== old) throw new Error('unavailable');
-        await renewal.promote();
-        accessFailures.delete(target.slotId);
-        reauthenticating.delete(slotId);
         const refreshed = { ...grantSlot(target, slot), address: slot.address,
           ...savedConnectionName(target, session) };
+        await renewal.promote(refreshed);
+        accessFailures.delete(target.slotId);
+        reauthenticating.delete(slotId);
         revokeAdmin(target.slotId);
         revokePersonalAccess(target.slotId);
         if (closed || signal?.aborted || disconnecting.has(target.slotId)) {
@@ -1650,7 +1651,6 @@ export function createLibraryHub(
           throw new Error('unavailable');
         }
         transferred = true;
-        if (changeMirror) await mediaStore?.upsertConnectionSlot(refreshed);
         if (savedLock) protectedSlots.add(target.slotId);
         if (relocked()) {
           // A switch or background lock during the credential write takes

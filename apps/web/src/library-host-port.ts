@@ -2,7 +2,7 @@ import type { NativeTransferCommand } from './native-downloads.ts';
 import { requestBody } from './request-body.ts';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import type { ProviderIds, SourceFetch } from '@mediamanager/plugin-sdk';
-import type { CatalogDomain, CatalogIdentity, LibraryPersistence, PreferenceName, WatchProgressRecord } from '@mediamanager/sqlite-engine';
+import type { CatalogDomain, CatalogIdentity, ConnectionRenewal, LibraryPersistence, PreferenceName, WatchProgressRecord } from '@mediamanager/sqlite-engine';
 
 type Scope = { pluginId: string; slotId: string };
 type WatchProgressKey = Pick<WatchProgressRecord, 'slotId' | 'itemId' | 'mediaSourceId'>;
@@ -19,7 +19,7 @@ export type StorageCommand =
   | { operation: 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'setConnectionName'; slotId: string; name: string; original?: string }
-  | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; credentials?: Readonly<Record<string, string>> }
+  | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; renewal?: ConnectionRenewal }
     & Pick<ConnectionSlot, 'slotId' | 'pluginId' | 'serverId' | 'userId' | 'username' | 'deviceId' | 'address' | 'playable' | 'isApiKeyAdmin'>)
   | { operation: 'deleteSlot' | 'setActiveSlot'; slotId: string }
   | { operation: 'swapPriorities'; first: string; second: string }
@@ -173,11 +173,11 @@ export function libraryServicesFromPort(port: MessagePort) {
       if (!await call<boolean>({ operation: 'upsertSlot', slot })) throw Error('forbidden');
     },
     setConnectionName: (slotId, name, original) => call({ operation: 'setConnectionName', slotId, name, original }),
-    confirmConnection: (slot, refreshCapabilities, credentials) => {
+    confirmConnection: (slot, refresh) => {
       const { slotId, pluginId, serverId, userId, deviceId, address, playable, isApiKeyAdmin } = slot;
       return call<boolean>({ operation: 'confirmConnection', slotId, pluginId, serverId, userId, deviceId, address, playable,
-        isApiKeyAdmin, credentials, username: refreshCapabilities ? slot.username : undefined,
-        capabilities: refreshCapabilities ? slot.capabilities : undefined });
+        isApiKeyAdmin, renewal: typeof refresh === 'object' ? refresh : undefined,
+        username: refresh === true ? slot.username : undefined, capabilities: refresh === true ? slot.capabilities : undefined });
     },
     deleteConnectionSlot: slotId => call({ operation: 'deleteSlot', slotId }),
     swapConnectionPriorities: (first, second) => call({ operation: 'swapPriorities', first, second }),

@@ -26,6 +26,15 @@ pub struct ConnectionSlot {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectionRenewal {
+    address: Option<String>,
+    username: Option<String>,
+    capabilities: Vec<String>,
+    credentials: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(
     tag = "operation",
     rename_all = "camelCase",
@@ -64,7 +73,7 @@ pub enum LibraryStorageRequest {
         playable: bool,
         is_api_key_admin: bool,
         capabilities: Option<Vec<String>>,
-        credentials: Option<std::collections::BTreeMap<String, String>>,
+        renewal: Option<ConnectionRenewal>,
     },
     DeleteSlot {
         slot_id: String,
@@ -332,30 +341,30 @@ impl MediaStore {
                 playable,
                 is_api_key_admin,
                 capabilities,
-                credentials,
+                renewal,
             } => {
                 validate_scope(&plugin_id, &slot_id)?;
                 const MATCH: &str = "slot_id = ?1 AND plugin_id = ?2 AND server_id = ?3 AND user_id IS ?4
                     AND device_id = ?5 AND address IS ?6 AND playable = ?7 AND is_api_key_admin = ?8
                     AND EXISTS (SELECT 1 FROM enabled_connection WHERE slot_id = ?1 AND plugin_id = ?2)";
-                if let Some(values) = credentials.filter(|values| !values.is_empty()) {
-                    if capabilities.is_some() {
+                if let Some(next) = renewal {
+                    if capabilities.is_some() || username.is_some() {
                         return Err(Error::InvalidParameterName(
                             "Conflicting connection update".into(),
                         ));
                     }
-                    for key in values.keys() {
+                    for key in next.credentials.keys() {
                         validate_key(key)?;
                     }
-                    let count = self.0.execute(
-                        &format!("INSERT INTO plugin_storage(plugin_id, instance_slot_id, storage_key, value, updated_at)
-                            SELECT ?2, ?1, key, value, CAST(unixepoch('subsec') * 1000 AS INTEGER) FROM json_each(?9)
-                            WHERE EXISTS(SELECT 1 FROM connection_slot WHERE {MATCH})
-                            ON CONFLICT(plugin_id, instance_slot_id, storage_key) DO UPDATE SET
-                            value = excluded.value, updated_at = excluded.updated_at"),
-                        params![slot_id, plugin_id, server_id, user_id, device_id, address, playable, is_api_key_admin, json!(values).to_string()],
-                    )?;
-                    return Ok(Value::Bool(count == values.len()));
+                    let accepted = self.0.query_row(
+                        &format!("UPDATE connection_renewal SET address = ?9, username = ?10, capabilities_json = ?11,
+                            credentials = ?12, updated_at = CAST(unixepoch('subsec') * 1000 AS INTEGER)
+                            WHERE {MATCH} RETURNING 1 AS accepted"),
+                        params![slot_id, plugin_id, server_id, user_id, device_id, address, playable, is_api_key_admin,
+                            next.address, next.username, json!(next.capabilities).to_string(), json!(next.credentials).to_string()],
+                        |_| Ok(()),
+                    ).optional()?;
+                    return Ok(Value::Bool(accepted.is_some()));
                 }
                 let exists =
                     match capabilities {
@@ -794,6 +803,62 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mirror_and_credentials_roll_back_together_on_storage_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("mirror.sqlite3");
+        let mut store = MediaStore::open(&path).unwrap();
+        let run = |db: &mut MediaStore, request| {
+            db.library_storage(serde_json::from_value(request).unwrap())
+        };
+        let slot = json!({"slotId":"catalog", "pluginId":"discovery", "deviceId":"screen",
+            "serverId":"provider", "serverName":"My library", "address":"https://old.example/",
+            "capabilities":["catalog"], "playable":false, "enabled":true, "isApiKeyAdmin":false});
+        run(&mut store, json!({"operation":"upsertSlot", "slot":slot})).unwrap();
+        store
+            .plugin_storage_set("discovery", "catalog", "key", "old", 1)
+            .unwrap();
+        store.0.execute_batch("CREATE TRIGGER fail_renewal BEFORE INSERT ON plugin_storage WHEN NEW.storage_key = 'settings'
+            BEGIN SELECT RAISE(ABORT, 'settings failed'); END;").unwrap();
+        let request = json!({"operation":"confirmConnection", "slotId":"catalog", "pluginId":"discovery",
+            "serverId":"provider", "deviceId":"screen", "address":"https://old.example/",
+            "playable":false, "isApiKeyAdmin":false, "renewal":{"address":"https://new.example/",
+            "capabilities":["catalog","metadata"], "credentials":{"key":"new","settings":"fresh"}}});
+        let list = json!({"operation":"listSlots"});
+        let before = run(&mut store, list.clone()).unwrap();
+        assert!(run(&mut store, request.clone()).is_err());
+        assert_eq!(run(&mut store, list.clone()).unwrap(), before);
+        assert_eq!(
+            store
+                .plugin_storage_get("discovery", "catalog", "key")
+                .unwrap()
+                .as_deref(),
+            Some("old")
+        );
+        store.0.execute_batch("DROP TRIGGER fail_renewal").unwrap();
+        assert_eq!(run(&mut store, request.clone()).unwrap(), true);
+        assert_eq!(run(&mut store, request).unwrap(), false);
+        drop(store);
+        let mut reopened = MediaStore::open(&path).unwrap();
+        let rows = run(&mut reopened, list).unwrap();
+        assert_eq!(rows[0]["address"], "https://new.example/");
+        assert_eq!(rows[0]["capabilities"], json!(["catalog", "metadata"]));
+        assert_eq!(
+            reopened
+                .plugin_storage_get("discovery", "catalog", "key")
+                .unwrap()
+                .as_deref(),
+            Some("new")
+        );
+        assert_eq!(
+            reopened
+                .plugin_storage_get("discovery", "catalog", "settings")
+                .unwrap()
+                .as_deref(),
+            Some("fresh")
+        );
+    }
+
+    #[test]
     fn guarded_storage_and_capability_refresh_never_recreate_a_logged_out_slot() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("accounts.sqlite3");
@@ -827,7 +892,7 @@ mod tests {
         assert_eq!(run(create), false);
         assert_eq!(run(confirm.clone()), false);
         let mut stale = confirm.clone();
-        stale["credentials"] = json!({"session":"stale"});
+        stale["renewal"] = json!({"capabilities":["playback"], "credentials":{"session":"stale"}});
         assert_eq!(run(stale), false);
         assert_eq!(run(read.clone()), Value::Null);
         let keys = json!({"operation":"listKeys", "slotId":"one", "pluginId":"source-fixture", "requireConnection":true});
@@ -842,11 +907,11 @@ mod tests {
         run(write.clone());
         assert_eq!(run(read.clone()), "current");
         let mut renewal = confirm.clone();
-        renewal["credentials"] = json!({"session": "fresh", "options": "play"});
+        renewal["renewal"] = json!({"capabilities":["playback"], "credentials":{"session": "fresh", "options": "play"}});
         assert_eq!(run(renewal.clone()), true);
         assert_eq!(run(read.clone()), "fresh");
         renewal["userId"] = json!("stranger");
-        renewal["credentials"] = json!({"session": "different"});
+        renewal["renewal"]["credentials"] = json!({"session": "different"});
         assert_eq!(run(renewal), false);
         assert_eq!(run(read.clone()), "fresh");
         run(write.clone());
