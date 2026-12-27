@@ -366,12 +366,18 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await days.nth(2).click();
     await page.waitForFunction(expected => document.querySelector('.live-axis time')?.dateTime === expected,
       new Date(Date.parse(originalTime) + 2 * 86400000).toISOString());
+    // The calendar may have been open across a new half-hour. "Now" must
+    // select the current interval, and "Later" advances from that interval.
+    const earliest = Date.now();
     await button('Now').click();
     await broadcast.waitFor();
+    const currentTime = Date.parse(await firstTick.getAttribute('datetime'));
+    assert.ok(currentTime <= Date.now() && currentTime + 1800000 > earliest);
+    assert.equal(currentTime % 1800000, 0);
     await button('Later').click();
     await morning.waitFor();
     const later = await firstTick.getAttribute('datetime');
-    assert.equal(Date.parse(later) - Date.parse(originalTime), 3 * 3600000);
+    assert.equal(Date.parse(later) - currentTime, 3 * 3600000);
     await button('7 · Studio TV').click();
     await button('Next day').click();
     await button('Back').click();
