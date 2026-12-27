@@ -39,6 +39,9 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   t.after(() => { app.httpServer.closeAllConnections(); return app.close(); });
   const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
   const user = '1'.repeat(32), movie = '2'.repeat(32), edition = '3'.repeat(32);
+  const viewer = { Id: user, ServerId: 'offline-fixture', Name: 'Viewer', Configuration: {},
+    Policy: { IsAdministrator: false, EnableContentDownloading: true, SyncPlayAccess: 'None' } };
+  let liveChecks = 0;
   const item = { Id: movie, Type: 'Movie', Name: 'Offline.fixture.' + 'LongUnbrokenFilename'.repeat(3), RunTimeTicks: 60000000 };
   const downloads = [], unexpected = [];
   const closed = Promise.withResolvers();
@@ -54,9 +57,10 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (path === '/sub/System/Ping') return json('MediaManager');
     if (path === '/sub/Users/AuthenticateByName') return json({ AccessToken: 'offline-fixture-token',
-      User: { Id: user, Name: 'Viewer', Policy: { EnableContentDownloading: true, SyncPlayAccess: 'None' } }, ServerId: 'offline-fixture' });
+      User: viewer, ServerId: viewer.ServerId });
     if (!req.headers.authorization?.includes('Token="offline-fixture-token"')) return res.writeHead(401).end();
-    if (path === '/sub/Users/' + user) return json({ Id: user, Configuration: {} });
+    if (path === '/sub/Users/Me' && req.method === 'GET') { liveChecks++; return json(viewer); }
+    if (path === '/sub/Users/' + user) return json(viewer);
     if (path === '/sub/UserViews') return json({ Items: [] });
     if (path === '/sub/System/Info/Public') return json({ Version: '10.11.0' });
     if (path === '/sub/DisplayPreferences/usersettings') return json({
@@ -238,6 +242,8 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await second.close();
 
   await context.setOffline(true);
+  const beforeOffline = liveChecks;
+  assert.ok(beforeOffline > 0, 'Reopening online must check the current grant before resuming the download');
   const offline = await library();
   await offline.setViewportSize({ width: 568, height: 320 });
   if (decoder) {
@@ -297,9 +303,11 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     await replay.press('Enter');
     await button(offline, 'Skip intro').waitFor();
   }
+  assert.equal(liveChecks, beforeOffline, 'Cached playback must work without an online identity response');
   await context.setOffline(false);
   const account = await library();
   await librarySettings(account).click();
+  assert.ok(liveChecks > beforeOffline, 'An online cold start must review the account again');
   await signOut(account);
   await button(offline, 'Media library').click();
   await button(offline, 'Sign in').waitFor();
