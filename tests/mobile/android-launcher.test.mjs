@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { screen } from './android-launcher.mjs';
+import { advanceChromeFirstRun, screen } from './android-launcher.mjs';
 
 const xml = '<hierarchy rotation="0"><node text="Play" bounds="[10,20][30,60]" /></hierarchy>';
 const stopped = code => Object.assign(Error('UIAutomator stopped'), { code });
@@ -83,4 +83,50 @@ test('declines only the Chrome notification offer that can cover the install men
   assert.equal((await capture('Another offer', 'com.android.chrome')).length, 2);
   assert.equal((await capture(offer, 'example.app')).length, 2);
   assert.deepEqual(taps, [['tap', '30', '50']]);
+});
+
+const welcome = '<node text="Welcome to Chrome" package="com.android.chrome" clickable="false" bounds="[48,410][672,490]" />';
+const account = '<node text="Add account to device" package="com.android.chrome" resource-id="com.android.chrome:id/signin_fre_continue_button" clickable="true" enabled="true" bounds="[48,800][672,896]" />';
+const dismiss = '<node text="Use without an account" package="com.android.chrome" resource-id="com.android.chrome:id/signin_fre_dismiss_button" clickable="true" enabled="true" bounds="[48,896][672,992]" />';
+
+async function firstRunInputs(nodes, next = nodes, activity = '') {
+  const inputs = [];
+  let dumps = 0;
+  const run = async (_mode, command, ...args) => {
+    if (command === 'input') inputs.push(args);
+    if (command === 'cat') return '<hierarchy>' + (dumps++ ? next : nodes) + '</hierarchy>';
+    if (command === 'dumpsys') return '    topResumedActivity=ActivityRecord{46e780d u0 ' + activity + ' t8}';
+    return '';
+  };
+  await advanceChromeFirstRun(await screen(run), run);
+  return inputs;
+}
+
+test('scrolls the inert heading when the signed-out action is clipped, never the add-account button', async () => {
+  for (const partial of ['', dismiss.replace('672,992', '672,906')]) {
+    assert.deepEqual(await firstRunInputs(welcome + account + partial), [['swipe', '360', '450', '360', '210', '350']]);
+  }
+  assert.deepEqual(await firstRunInputs(welcome + account + dismiss), [['tap', '360', '944']]);
+  assert.deepEqual(await firstRunInputs(account + dismiss.replace('signin_fre_dismiss_button', '0_resource_name_obfuscated')),
+    [['tap', '360', '944']]);
+});
+
+test('rechecks the signed-out action after reflow and rejects account actions and unrelated prompts', async () => {
+  const before = welcome + account + dismiss;
+  const shifted = welcome + account.replace('800', '896').replace('672,896', '672,992')
+    + dismiss.replace('896', '992').replace('672,992', '672,1088');
+  assert.deepEqual(await firstRunInputs(before, shifted), []);
+  assert.deepEqual(await firstRunInputs(before, welcome + account + dismiss.replace('enabled="true"', 'enabled="false"')), []);
+  for (const decoy of [dismiss.replace('dismiss_button', 'continue_button'), dismiss.replace('Use without an account', 'Continue'),
+    dismiss.replace('Use without an account', 'Skip'), dismiss.replace('package="com.android.chrome"', 'package="com.google.android.gms"')]) {
+    assert.deepEqual(await firstRunInputs(account + decoy), []);
+  }
+});
+
+test('backs out of the observed Google add-account error without tapping any Google controls', async () => {
+  const error = '<node text="Something went wrong" package="com.google.android.gms" bounds="[65,422][637,544]" />';
+  assert.deepEqual(await firstRunInputs(error, error, 'com.google.android.gms/.auth.uiflows.addaccount.ErrorActivity'),
+    [['keyevent', 'KEYCODE_BACK']]);
+  assert.deepEqual(await firstRunInputs(error, error, 'com.google.android.gms/.other.ErrorActivity'), []);
+  assert.deepEqual(await firstRunInputs(error, error, 'com.android.chrome/.Main'), []);
 });

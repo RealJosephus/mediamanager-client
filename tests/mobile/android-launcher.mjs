@@ -33,6 +33,7 @@ export async function screen(run = adb, deadline) {
     const bounds = /^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/.exec(attr('bounds'));
     if (!bounds) return [];
     return [{ label: attr('text') || attr('content-desc'), pkg: attr('package'), id: attr('resource-id'), type: attr('class'), clickable: attr('clickable') === 'true',
+      enabled: attr('enabled') === 'true', top: +bounds[2], bottom: +bounds[4],
       x: Math.floor((+bounds[1] + +bounds[3]) / 2), y: Math.floor((+bounds[2] + +bounds[4]) / 2) }];
   });
   // The freshly booted launcher can stall while Chrome or its installation menu is in the foreground.
@@ -50,6 +51,54 @@ export async function screen(run = adb, deadline) {
 
 export const tap = item => adb('shell', 'input', 'tap', String(item.x), String(item.y));
 const labels = items => items.map(item => item.label).filter(Boolean);
+
+function chromeFirstRunControls(items) {
+  const chrome = items.filter(item => item.pkg === 'com.android.chrome');
+  const welcome = chrome.find(item => item.label === 'Welcome to Chrome' && !item.clickable);
+  const account = chrome.find(item => item.id === 'com.android.chrome:id/signin_fre_continue_button'
+    || item.label === 'Add account to device');
+  const buttons = chrome.filter(item => item.clickable && item.enabled && item.bottom > item.top);
+  const dismiss = buttons.find(item => /^(Use without an account|Continue without an account|Stay signed out)$/.test(item.label)
+    && (item.id === 'com.android.chrome:id/signin_fre_dismiss_button'
+      || (account?.label === 'Add account to device' && (!item.id || item.id.endsWith('/0_resource_name_obfuscated')))));
+  if (account || dismiss || chrome.some(item => item.id.startsWith('com.android.chrome:id/signin_fre_'))) {
+    // The sign-in actions are stacked inside a ScrollView. Wait for a usable
+    // portion of the lower button, clear of the account action above it.
+    if (dismiss && (!account || (dismiss.top >= account.bottom
+      && dismiss.bottom - dismiss.top >= (account.bottom - account.top) / 2))) {
+      return { button: dismiss };
+    }
+    return { signingIn: true, scroll: welcome && account && welcome.bottom < account.top ? welcome : undefined };
+  }
+  return { button: buttons.find(item => /^(Accept &amp; continue|No thanks|Got it|Skip)$/.test(item.label)) };
+}
+
+export async function advanceChromeFirstRun(items, run = adb, deadline) {
+  if (items.some(item => item.pkg === 'com.google.android.gms')) {
+    const activities = await run('shell', 'dumpsys', 'activity', 'activities');
+    const resumed = activities.split('\n').find(line => /topResumedActivity|mResumedActivity/.test(line));
+    if (!/ com\.google\.android\.gms\/(?:com\.google\.android\.gms)?\.auth\.uiflows\.addaccount\.\w+Activity\b/.test(resumed ?? '')) return;
+    await run('shell', 'input', 'keyevent', 'KEYCODE_BACK');
+    return 'Returned from Google account setup';
+  }
+  const { button, scroll, signingIn } = chromeFirstRunControls(items);
+  if (scroll && scroll.y > 60) {
+    // A cold device can interpret a swipe as a tap. Start on the inert
+    // welcome heading, never inside the button that adds a Google account.
+    await run('shell', 'input', 'swipe', String(scroll.x), String(scroll.y),
+      String(scroll.x), String(Math.max(30, scroll.y - 240)), '350');
+    return 'Scrolled the Chrome welcome screen';
+  }
+  if (!button) return signingIn ? 'Waiting for the Chrome signed-out action' : undefined;
+  // Chrome can reflow both buttons while loading policy or settling a scroll.
+  const next = chromeFirstRunControls(await screen(run, deadline)).button;
+  if (!next || button.id !== next.id || button.label !== next.label || button.x !== next.x || button.y !== next.y) {
+    return 'Waiting for Chrome controls to settle';
+  }
+  await run('shell', 'input', 'tap', String(next.x), String(next.y));
+  return 'Selected ' + next.label;
+}
+
 async function findAndTap(predicate, action, scrollMenu = false) {
   const until = Date.now() + 20000;
   let items;

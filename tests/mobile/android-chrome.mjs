@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright';
 import { serveMobileFixture } from './mobile-fixture.mjs';
-import { adb, installFromChrome, playFromLauncher, screen, tap } from './android-launcher.mjs';
+import { adb, advanceChromeFirstRun, installFromChrome, playFromLauncher, screen } from './android-launcher.mjs';
 
 const pkg = 'com.android.chrome';
 const fixture = await serveMobileFixture(process.env.LIBMEDIA_DIST);
@@ -22,17 +22,12 @@ try {
   for (;;) {
     // Use the ordinary first-run choices on the fresh emulator image.
     const hierarchy = await screen(adb, deadline);
-    const choice = hierarchy.find(item => /^(Use without an account|Continue without an account|Accept &amp; continue|No thanks|Got it|Skip)$/i.test(item.label));
-    if (choice) await tap(choice);
+    const action = await advanceChromeFirstRun(hierarchy, adb, deadline);
+    if (action) console.log('Chrome first run', action);
     else {
       const tabs = await fetch('http://127.0.0.1:' + port + '/json/list').then(r => r.json()).catch(() => []);
-      if (tabs.some(tab => tab.type === 'page' && tab.url === landing)) break;
-      const welcome = hierarchy.find(item => item.pkg === pkg && item.label === 'Welcome to Chrome');
-      const account = hierarchy.find(item => item.pkg === pkg && item.label === 'Add account to device');
-      if (welcome && account && account.y > welcome.y) {
-        await adb('shell', 'input', 'swipe', String(account.x), String(account.y - 20),
-          String(welcome.x), String(Math.max(30, welcome.y - 180)), '350');
-      } else if (Date.now() - lastOpen > 8000 && hierarchy.some(item => item.pkg === 'com.google.android.apps.nexuslauncher')) {
+      if (hierarchy.some(item => item.pkg === pkg) && tabs.some(tab => tab.type === 'page' && tab.url === landing)) break;
+      if (Date.now() - lastOpen > 8000 && hierarchy.some(item => item.pkg === 'com.google.android.apps.nexuslauncher')) {
         await openFixture();
         lastOpen = Date.now();
       }
