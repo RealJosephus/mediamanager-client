@@ -574,14 +574,23 @@ test('upstream source plays real media and persists per-account sessions', { tim
       assert.equal(repositories.schema.sections.length, original.length + 1);
       const inputs = { newName: 'Disabled test repository', newUrl: 'https://disabled.invalid/index.json', newEnabled: false };
       try {
-        await account.performAdminAction('repository:add', inputs, repositories.baselineSnapshot);
+        assert.equal((await account.performAdminAction('repository:add', inputs, repositories.baselineSnapshot)).outcome, 'completed');
         const updated = await account.loadAdminState('repositories');
         const last = original.length;
         assert.equal(updated.values['name:' + last], inputs.newName);
         assert.equal(updated.values['url:' + last], inputs.newUrl);
         assert.equal(updated.values['enabled:' + last], false);
         assert.deepEqual((await (await admin('Repositories')).json())[last], { Name: inputs.newName, Url: inputs.newUrl, Enabled: false });
-        await account.performAdminAction('repository:remove:' + last, {}, updated.baselineSnapshot);
+        const signed = inputs.newUrl + '?token=private-test-value';
+        const replacement = await account.performAdminAction('repository:update:' + last, {
+          ['replacement:' + last]: signed, ['name:' + last]: 'Rotated', ['enabled:' + last]: false,
+        }, updated.baselineSnapshot);
+        assert.equal(replacement.outcome, 'completed');
+        const rotated = await account.loadAdminState('repositories');
+        assert.equal(rotated.values['url:' + last], inputs.newUrl + '…');
+        assert.doesNotMatch(JSON.stringify({ rotated, replacement }), /private-test-value/);
+        assert.deepEqual(await (await admin('Repositories')).json(), [...original, { Name: 'Rotated', Url: signed, Enabled: false }]);
+        assert.equal((await account.performAdminAction('repository:remove:' + last, {}, rotated.baselineSnapshot)).outcome, 'completed');
         assert.deepEqual(await (await admin('Repositories')).json(), original);
       } finally {
         await admin('Repositories', 'POST', original);

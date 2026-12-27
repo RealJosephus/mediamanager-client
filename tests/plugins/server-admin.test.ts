@@ -1425,6 +1425,87 @@ test('repository edits preserve server fields and never overwrite a newer list o
   assert.deepEqual(rows, [{ Name: 'Renamed', Url: 'https://one.example/index.json', Enabled: false, Extension: 42 }]);
 });
 
+test('repository URL replacements keep signed addresses in the reviewed connection and leave the bundled catalog in place', async () => {
+  const bundledRepository = 'mediamanager://plugins/bundled';
+  const bundled = { Name: 'Bundled', Url: bundledRepository, Enabled: true };
+  const secret = 'https://repo.example/index?key=previous';
+  const replacement = 'https://repo.example/index?key=rotated';
+  const other = { Name: 'Another', Url: 'https://other.example/index', Enabled: false };
+  let rows: unknown[] = [bundled, { Name: secret, Url: secret, Enabled: false, Private: 123 }, other];
+  let writes = 0;
+  const request = async (path: string, init?: RequestInit) => {
+    assert.equal(path, 'Repositories');
+    if (init?.method === 'POST') {
+      assert.equal(new Headers(init.headers).get('if-match'), '"before"');
+      rows = JSON.parse(String(init.body));
+      writes++;
+      return new Response(null, { status: 204 });
+    }
+    return Response.json(rows, { headers: { ETag: '"before"' } });
+  };
+  const session = adminOperations(request, address, { packages: { localRepositories: true, bundledRepository },
+    reviewConfiguration: configurationEditor(request) });
+  const view = await session.loadAdminState('repositories');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.equal(view.values['replacement:0'], undefined);
+  assert.equal(view.values['replacement:1'], '');
+  assert.equal(view.schema.sections[1]!.fields.find(field => field.id === 'replacement:1')!.kind, 'secret');
+  assert.equal(view.actionDraftKeys?.['replacement:1'], undefined);
+  const replace = (i: number, url: string) => session.performAdminAction('repository:update:' + i, {
+    ['name:' + i]: '', ['enabled:' + i]: true, ['replacement:' + i]: url,
+  }, view.baselineSnapshot);
+  await assert.rejects(replace(0, replacement), /forbidden/);
+  for (const url of [other.Url, 'file://host/repo', 'https://user:pass@repo.example/', 'http://host/list#fragment', bundledRepository]) {
+    await assert.rejects(replace(1, url), /invalid-setting/);
+  }
+  assert.equal(writes, 0);
+  const receipt = await replace(1, replacement);
+  assert.equal(receipt.outcome, 'completed');
+  await assert.rejects(replace(1, secret), /configuration-changed/);
+  assert.equal(writes, 1);
+  assert.deepEqual(rows, [bundled, { Name: null, Url: replacement, Enabled: true, Private: 123 }, other]);
+  const refreshed = await session.loadAdminState('repositories');
+  assert.equal(refreshed.values['url:1'], 'https://repo.example/index…');
+  assert.doesNotMatch(JSON.stringify({ view, receipt, refreshed }), /key=|previous|rotated/);
+});
+
+test('repository changes require ordered readback of all private addresses, names and flags without replaying writes', async () => {
+  const entry = (key: string) => ({ Name: 'Catalog', Url: 'https://repo.example/index?token=' + key, Enabled: false });
+  for (const problem of ['stale', 'order', 'name', 'enabled', 'removed', 'extra', 'unreadable', 'malformed']) {
+    const original = [entry('one'), entry('two')];
+    let written: typeof original | undefined;
+    let writes = 0;
+    const session = adminOperations(async (path, init) => {
+      assert.equal(path, 'Repositories');
+      if (init?.method === 'POST') {
+        writes++;
+        written = JSON.parse(String(init.body));
+        return new Response(null, { status: 204 });
+      }
+      if (!written || problem === 'stale') return Response.json(original);
+      if (problem === 'unreadable') throw new Error('offline');
+      if (problem === 'malformed') return Response.json([{}]);
+      if (problem === 'order') written.reverse();
+      if (problem === 'enabled') written[1]!.Enabled = true;
+      if (problem === 'name') written[1]!.Name = 'Renamed';
+      if (problem === 'removed') written.pop();
+      if (problem === 'extra') written.push(entry('extra'));
+      return Response.json(written);
+    }, address);
+    const view = await session.loadAdminState('repositories');
+    const save = () => session.performAdminAction('repository:update:0', {
+      'name:0': 'Catalog', 'enabled:0': false, 'replacement:0': entry('three').Url,
+    }, view.baselineSnapshot);
+    const receipt = await save();
+    assert.equal(receipt.outcome, 'blocked', problem);
+    assert.equal(receipt.refresh, true);
+    assert.match(receipt.message, /Check the list/);
+    assert.doesNotMatch(JSON.stringify(receipt), /token=/);
+    await assert.rejects(save(), /configuration-changed/);
+    assert.equal(writes, 1);
+  }
+});
+
 test('repository drafts follow unique manifests after deletion without retaining credentials or reassigning edits', async () => {
   const entry = (key: string) => ({ Name: 'Catalog', Url: 'https://repo.example/list?token=' + key, Enabled: true });
   let rows = [entry('first'), entry('second'), entry('third')];

@@ -946,10 +946,23 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const before = await view('repositories');
       assert.deepEqual(Object.keys(before.baselineSnapshot).sort(), ['page', 'revision']);
       const url = pathToFileURL(directory).href;
-      await act(before, 'repository:add', { newName: 'Fixture', newUrl: url, newEnabled: true });
+      await act(before, 'repository:add', {
+        newName: 'Disabled', newUrl: 'https://disabled.invalid/index?token=private-test-value', newEnabled: false,
+      });
       await assert.rejects(act(before, 'repository:add', {
         newName: 'Stale', newUrl: 'https://stale.invalid/index.json', newEnabled: false,
       }), /configuration-changed/);
+      const disabled = await view('repositories');
+      const added = disabled.schema.sections.findIndex((_, i) => disabled.values['name:' + i] === 'Disabled');
+      assert.ok(added >= 0);
+      assert.doesNotMatch(JSON.stringify(disabled), /private-test-value/);
+      await act(disabled, 'repository:update:' + added, {
+        ['name:' + added]: 'Fixture', ['replacement:' + added]: url, ['enabled:' + added]: true,
+      });
+      const enabled = await view('repositories');
+      assert.equal(enabled.values['url:' + added], url);
+      assert.equal(enabled.values['replacement:' + added], '');
+      assert.equal(enabled.values['enabled:' + added], true);
       const catalog = await view('packages');
       const pkg = catalog.pages.find(entry => entry.label === 'Dashboard fixture');
       assert.ok(pkg);

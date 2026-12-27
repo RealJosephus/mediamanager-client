@@ -256,6 +256,18 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     return rows;
   }
 
+  /** @param {unknown} input @param {Repository[]} rows @param {number} [editing] */
+  function manifestAddress(input, rows, editing) {
+    const address = text(input);
+    let url;
+    try { url = new URL(address); } catch { throw new Error('invalid-setting'); }
+    const local = localRepositories && url.protocol === 'file:' && !url.host && !url.pathname.startsWith('//') && !url.search;
+    if (url.username || url.password || url.hash || /[\r\n\t]/.test(address)
+      || (!local && !['http:', 'https:'].includes(url.protocol))
+      || rows.some((row, i) => i !== editing && row.Url === address)) throw new Error('invalid-setting');
+    return address;
+  }
+
   // Only an unambiguous manifest can carry edits across a reorder. Keep the
   // complete URLs inside this connection, including any query credentials.
   /** @type {Map<string, string>} */
@@ -288,9 +300,13 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       values['url:' + i] = location;
       values['name:' + i] = name;
       values['enabled:' + i] = row.Enabled;
+      const replaceable = row.Url !== bundledRepository;
+      if (replaceable) values['replacement:' + i] = '';
       return { id: 'repository:' + i, title, fields: [
         { id: 'url:' + i, kind: 'status-card', label: tr('Manifest URL') },
         { id: 'name:' + i, kind: 'text', label: tr('Repository name') },
+        ...(replaceable ? [{ id: 'replacement:' + i, kind: /** @type {const} */ ('secret'), label: tr('New manifest URL'),
+          description: tr('Leave blank to keep the stored value.') + ' ' + tr('Only change this address if you trust the new repository. Check automatic updates after saving.') }] : []),
         { id: 'enabled:' + i, kind: 'switch', label: tr('Enabled') },
         action('repository:update:' + i, tr('Update repository'), tr('Update {url}?', { url: location })),
         ...(row.Url === bundledRepository ? []
@@ -422,12 +438,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const rows = await repositories(review);
     if (JSON.stringify(rows) !== JSON.stringify(baseline.rows)) throw new Error('configuration-changed');
     if (verb === 'add') {
-      const Name = text(inputs.newName), Url = text(inputs.newUrl), Enabled = inputs.newEnabled;
-      let url;
-      try { url = new URL(Url); } catch { throw new Error('invalid-setting'); }
-      const local = localRepositories && url.protocol === 'file:' && !url.host && !url.pathname.startsWith('//') && !url.search;
-      if (!Name || typeof Enabled !== 'boolean' || url.username || url.password || url.hash
-        || (!local && !['http:', 'https:'].includes(url.protocol)) || rows.some(row => row.Url === Url)) throw new Error('invalid-setting');
+      const Name = text(inputs.newName), Url = manifestAddress(inputs.newUrl, rows), Enabled = inputs.newEnabled;
+      if (!Name || typeof Enabled !== 'boolean') throw new Error('invalid-setting');
       rows.push({ Name, Url, Enabled });
     } else {
       const row = rows[i];
@@ -438,6 +450,14 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       } else {
         const name = inputs['name:' + i], enabled = inputs['enabled:' + i];
         if (typeof name !== 'string' || typeof enabled !== 'boolean') throw new Error('invalid-setting');
+        const replacement = inputs['replacement:' + i];
+        if (replacement !== undefined && typeof replacement !== 'string') throw new Error('invalid-setting');
+        if (replacement) {
+          if (row.Url === bundledRepository) throw new Error('forbidden');
+          row.Url = manifestAddress(replacement, rows, i);
+        }
+        // A legacy name can be the signed address itself. Do not copy it to
+        // the new repository, even when only the query string changed.
         if (row.Name !== row.Url || name.trim()) row.Name = name.trim() || null;
         row.Enabled = enabled;
       }
@@ -445,6 +465,14 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     consume();
     if (review) await review.commit(rows);
     else await request('Repositories', { method: 'POST', body: JSON.stringify(rows) });
+    // Both endpoints replace the entire list. Compare the private addresses
+    // in order, even when two rows have the same redacted display address.
+    const saved = await repositories().catch(() => undefined);
+    if (!saved || saved.length !== rows.length) return false;
+    return rows.every((row, i) => {
+      const other = saved[i];
+      return other && row.Url === other.Url && row.Enabled === other.Enabled && (row.Name ?? null) === (other.Name ?? null);
+    });
   }
 
   /** @returns {import('../plugin-sdk/src/index.ts').SourceAdminActionResult} */
@@ -469,7 +497,9 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       if (typeof result === 'object') return { outcome: 'completed',
         message: result.name + ' ' + result.version + ' · ' + (result.enabled ? tr('Enabled') : tr('Disabled')) };
     } else if (id === 'repository:add' || /^repository:(update|remove):\d+$/.test(id)) {
-      await editRepositories(verb, Number(index), inputs, baseline, consume);
+      if (!await editRepositories(verb, Number(index), inputs, baseline, consume)) return {
+        outcome: 'blocked', refresh: true, message: tr('Could not verify the saved repositories. Check the list before trying again.'),
+      };
       return { outcome: 'completed', message: tr('Plugin repositories updated.') };
     } else throw new Error('forbidden');
     return { outcome: 'completed', message: tr('Plugin change accepted. Check the installed versions for restart requirements.') };
