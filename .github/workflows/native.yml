@@ -255,13 +255,15 @@ jobs:
           xvfb-run -a -s '-screen 0 1280x800x24 +extension Composite' dbus-run-session -- bash -ec '
             openbox >.test-output/openbox-trace.log 2>&1 &
             xcompmgr -n >.test-output/xcompmgr-trace.log 2>&1 &
-            for attempt in {1..10}; do
+            result=0
+            for attempt in {1..18}; do
               echo "Shutdown pass $attempt"
               options=()
               if ((attempt % 3 == 0)); then options+=(--close-in-workspace); fi
-              MEDIAMANAGER_MPV_LOG="$PWD/.test-output/x11-trace.log" \
-                /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1" "${options[@]}"
+              MEDIAMANAGER_MPV_LOG="$PWD/.test-output/x11-trace-$attempt.log" \
+                /usr/bin/python3 tests/native/desktop.py apps/tauri/target/debug/mediamanager-desktop "$1" "${options[@]}" || result=1
             done
+            exit "$result"
           ' -- "$PWD/.test-input/native/Color change.mkv"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -271,7 +273,7 @@ jobs:
             .test-output/native-player.log
             .test-output/x11-player.log
             .test-output/x11-workspace.log
-            .test-output/x11-trace.log
+            .test-output/x11-trace-*.log
             .test-output/wayland-player.log
             .test-output/native-desktop.png
             .test-output/native-before-pause.png

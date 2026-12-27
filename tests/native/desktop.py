@@ -139,7 +139,7 @@ class Page(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path in ["/entered-fullscreen", "/left-fullscreen"]:
+        if self.path in self.server.display_events:
             self.server.display_events[self.path].set()
             self.send_response(204)
             self.send_header("Cache-Control", "no-store")
@@ -237,13 +237,24 @@ class Page(BaseHTTPRequestHandler):
                 full.style.cssText = 'position:fixed;bottom:0;left:0;width:120px;height:60px;background:#1428f0;color:white';
                 full.onmouseenter = () => { full.style.background = '#1446f0'; };
                 full.onmouseleave = () => { full.style.background = '#1428f0'; };
+                const signal = name => fetch('/' + name + '-fullscreen', {cache: 'no-store'});
+                full.onmousedown = e => { if (e.isTrusted && e.button === 0) signal('pressed'); };
+                full.onmouseup = e => { if (e.isTrusted && e.button === 0) signal('released'); };
                 document.addEventListener('onfullscreenchange' in document ? 'fullscreenchange' : 'webkitfullscreenchange', () => {
-                    fetch((document.fullscreenElement || document.webkitFullscreenElement) ? '/entered-fullscreen' : '/left-fullscreen');
+                    signal((document.fullscreenElement || document.webkitFullscreenElement) ? 'entered' : 'left');
                 });
-                full.onclick = () => {
-                    if (document.fullscreenElement || document.webkitFullscreenElement)
-                        (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-                    else (picture.requestFullscreen || picture.webkitRequestFullscreen).call(picture);
+                document.addEventListener('onfullscreenerror' in document ? 'fullscreenerror' : 'webkitfullscreenerror',
+                    () => signal('rejected'));
+                full.onclick = async e => {
+                    if (!e.isTrusted) return;
+                    signal('clicked');
+                    try {
+                        if (document.fullscreenElement || document.webkitFullscreenElement)
+                            await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+                        else await (picture.requestFullscreen || picture.webkitRequestFullscreen).call(picture);
+                    } catch {
+                        signal('rejected');
+                    }
                 };
                 picture.appendChild(full);
                 localStorage.marker = 'shared';
@@ -289,7 +300,8 @@ def exercise_workspace(close_in_workspace):
         server.first_file = b"first response" + bytes(131072) + b"!"
         server.holding_download = Event()
         server.finish_download = Event()
-        server.display_events = {name: Event() for name in ("/entered-fullscreen", "/left-fullscreen")}
+        server.display_events = {f"/{name}-fullscreen": Event() for name in
+                                 ("pressed", "released", "clicked", "rejected", "entered", "left")}
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             # Use a local list on both visits. The default subscription should
@@ -326,8 +338,22 @@ def exercise_workspace(close_in_workspace):
                 # the hit target. Confirm the page received the pointer first.
                 command("xdotool", "mousemove", str(x + 76), str(y + h - 26))
                 wait_for("WebKit did not target the fullscreen button", lambda: at_bottom(hovered=True))
-                command("xdotool", "click", "1")
-                wait_for("WebKit did not signal " + event, server.display_events[event].is_set)
+                signals = server.display_events
+                for signal in signals.values():
+                    signal.clear()
+                # Wait for the actual child view to handle the press before
+                # releasing it. Always release the X button even on failure.
+                command("xdotool", "mousedown", "1")
+                try:
+                    wait_for("WebKit missed fullscreen press", signals["/pressed-fullscreen"].is_set)
+                finally:
+                    command("xdotool", "mouseup", "1")
+                wait_for("WebKit missed fullscreen release", signals["/released-fullscreen"].is_set)
+                wait_for("WebKit missed fullscreen click", signals["/clicked-fullscreen"].is_set)
+                def changed():
+                    assert not signals["/rejected-fullscreen"].is_set(), "WebKit rejected " + event
+                    return signals[event].is_set()
+                wait_for("WebKit did not signal " + event, changed)
 
             def browser_fullscreen():
                 if "_NET_WM_STATE_FULLSCREEN" not in command("xprop", "-id", window, "_NET_WM_STATE"):
