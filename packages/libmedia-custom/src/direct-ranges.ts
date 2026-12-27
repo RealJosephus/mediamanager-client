@@ -1,10 +1,9 @@
 import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
 
 function identity(headers: Headers) {
-  if (!originalMediaBytes(headers)) return;
-  const etag = headers.get('ETag'), modified = headers.get('Last-Modified');
-  if (etag !== null && etag.length > 1024) return;
-  return { etag, modified };
+  // Compare the entire opaque tag. Dropping a long tag would let a capped
+  // response silently replace a version that an earlier cursor pinned.
+  return { etag: headers.get('ETag'), modified: headers.get('Last-Modified') };
 }
 
 class InvalidRange extends Error {}
@@ -29,12 +28,11 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
   // Keep the source-issued entry point, never a response's temporary redirect.
   let active = url;
   const origins = new Map<string, string>();
-  let version: ReturnType<typeof identity>, blocked = false, ambiguous = false;
+  let version: ReturnType<typeof identity> | undefined, blocked = false;
   function observe(entry: string, response: Response, switching: boolean) {
     const current = identity(response.headers);
-    if (switching && (ambiguous || !current || (version && (version.etag !== current.etag || version.modified !== current.modified))))
+    if (switching && version && (version.etag !== current.etag || version.modified !== current.modified))
       throw new InvalidRange('Matroska fallback representation changed');
-    if (!current) { blocked = ambiguous = true; return; }
     // Let the same movie entry obtain another short-lived address only after
     // a playback GET exposed a stable storage origin and a strong entity tag.
     const origin = storageOrigin(entry, response);
@@ -184,7 +182,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     const entry = active;
     const response = await request(entry, start, end, signal, true);
     const current = identity(response.headers);
-    if (blocked || !current || origins.get(entry) !== storageOrigin(entry, response)
+    if (blocked || !originalMediaBytes(response.headers) || origins.get(entry) !== storageOrigin(entry, response)
       || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;
       discardMedia(response);

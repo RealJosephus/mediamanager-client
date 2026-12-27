@@ -228,7 +228,11 @@ test('a stalled origin resumes the exact suffix while a paused decoder keeps its
 });
 
 test('capped reads pin validators first exposed after an unversioned range', { timeout: 5000 }, async t => {
-  for (const changed of [false, true]) {
+  const prefix = '"' + 'x'.repeat(1024);
+  for (const [current, next] of [
+    ['"second"', null], ['"second"', '"third"'], ['"second"', prefix + 'b"'],
+    [prefix + 'a"', prefix + 'b"'], [prefix + 'a"', null],
+  ] as const) {
     const { Input } = network();
     const starts: number[] = [];
     let releases = 0;
@@ -236,9 +240,9 @@ test('capped reads pin validators first exposed after an unversioned range', { t
       const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
       starts.push(start);
       const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
-      if (start === 8) headers.set('ETag', '"second"');
+      if (start === 8) headers.set('ETag', current);
       if (start < 16) return new Response(new Uint8Array(8).fill(start), { status: 206, headers });
-      if (changed) headers.set('ETag', '"third"');
+      if (next) headers.set('ETag', next);
       return new Response(new ReadableStream({ cancel() { releases++; } }), { status: 206, headers });
     });
     assert.ok(source);
@@ -279,6 +283,7 @@ test('capped reads reject a disappearing version even through the same URL', asy
 test('a rotated redirect resumes the missing suffix and shares the validated route with audio and previews', async t => {
   const { Input } = network();
   const backup = url + '?server';
+  const etag = '"' + 'edition-'.repeat(160) + '"';
   let switched = 0;
   const calls: [string, number][] = [];
   const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
@@ -294,7 +299,7 @@ test('a rotated redirect resumes the missing suffix and shares the validated rou
     const limit = Math.min(end, start + 15);
     const body = new Uint8Array(entry === url ? 8 : limit + 1 - start).fill(start % 251);
     return new Response(body, { status: 206, headers: {
-      'Content-Range': 'bytes ' + start + '-' + limit + '/' + length, ETag: '"cut"',
+      'Content-Range': 'bytes ' + start + '-' + limit + '/' + length, ETag: etag,
     } });
   }, { url: backup, selected: () => { switched++; } });
   assert.ok(source?.previewRange);
