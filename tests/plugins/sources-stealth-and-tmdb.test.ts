@@ -40,7 +40,7 @@ test('rechecking an ordinary login preserves the group until its actual grants c
   const signal = new AbortController().signal;
   assert.deepEqual(await review(signal), { username: 'Alice', reload: false });
   policy.IsAdministrator = true;
-  assert.deepEqual(await review(signal), { username: 'Alice', reload: true });
+  assert.deepEqual(await review(signal), { username: 'Alice', reload: true, catalogChanged: true });
   policy.IsAdministrator = false;
   policy.SyncPlayAccess = 'JoinGroups';
   assert.deepEqual(await review(signal), { username: 'Alice', reload: true });

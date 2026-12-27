@@ -463,7 +463,7 @@ async function verifyRecorder(recorder, first, secondGuide) {
   assert.ok(reports.entries.every(item => item.kind === 'program' && item.channelId === pilot.channelId && item.broadcast));
   assert.deepEqual((await search('No scheduled title')).entries, []);
   const savedChannels = async () => (await recorder.listFavoriteChannels(0, 13)).map(entry => entry.id);
-  let filter;
+  let channelFilter;
   if (secondGuide) {
     // Both independent source plugins read the guide assembled from the real
     // playlist and XML listings. Favorites belong to the logged-in viewer.
@@ -471,11 +471,11 @@ async function verifyRecorder(recorder, first, secondGuide) {
     assert.deepEqual(tags.map(row => row.name), ['Kids']);
     assert.deepEqual(await secondGuide.listChannelTags(0, 21, ''), tags);
     assert.deepEqual(await secondGuide.listChannelTags(0, 21, 'missing'), []);
-    filter = { tagIds: [tags[0].id] };
+    channelFilter = { tagIds: [tags[0].id] };
     for (const guide of [recorder, secondGuide]) {
-      assert.deepEqual((await guide.listChannels(0, 13, filter)).map(row => row.id), [pilot.channelId]);
-      assert.deepEqual(await guide.listChannels(1, 13, filter), []);
-      assert.deepEqual(await guide.listFavoriteChannels(0, 13, filter), []);
+      assert.deepEqual((await guide.listChannels(0, 13, channelFilter)).map(row => row.id), [pilot.channelId]);
+      assert.deepEqual(await guide.listChannels(1, 13, channelFilter), []);
+      assert.deepEqual(await guide.listFavoriteChannels(0, 13, channelFilter), []);
     }
   } else assert.equal(recorder.listChannelTags, undefined);
   assert.ok(!(await savedChannels()).includes(pilot.channelId));
@@ -483,8 +483,8 @@ async function verifyRecorder(recorder, first, secondGuide) {
   try {
     assert.ok((await savedChannels()).includes(pilot.channelId));
     if (secondGuide) {
-      assert.deepEqual((await recorder.listFavoriteChannels(0, 13, filter)).map(row => row.id), [pilot.channelId]);
-      assert.deepEqual(await secondGuide.listFavoriteChannels(0, 13, filter), []);
+      assert.deepEqual((await recorder.listFavoriteChannels(0, 13, channelFilter)).map(row => row.id), [pilot.channelId]);
+      assert.deepEqual(await secondGuide.listFavoriteChannels(0, 13, channelFilter), []);
     }
     assert.equal((await recorder.listChannels()).find(row => row.id === pilot.channelId)?.favorite, true);
   } finally { await recorder.setFavorite(pilot.channelId, false); }
