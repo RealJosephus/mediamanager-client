@@ -1885,6 +1885,59 @@ test('discovery retries only failed accounts, preserving confirmed identifiers, 
   assert.deepEqual(reads, ['first']);
 });
 
+test('discovery reuses authorized identities across home, library and explicit search without retaining browsing data', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const lookups: string[] = [];
+  const movie = (id: string, tmdb: string) => ({ id, title: 'La laguna ' + id, kind: 'movie' as const, playable: true,
+    providerIds: { tmdb, imdb: ' TT' + tmdb + ' ' }, overview: 'Private description', position: 17, duration: 100,
+    favorite: true, posterUrl: 'https://image.test/signed', versionId: 'private-cut' });
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect({ scope }) {
+      return { serverId: 's', serverName: 'Media', userId: 'viewer', playable: true, catalogScope: String(scope), async signOut() {},
+        async fetchPage() {
+          return { entries: [movie('from-home', '81'), { ...movie('hidden', '82'), missing: true },
+            { ...movie('restricted', '83'), playable: false }, { ...movie('episode', '84'), kind: 'episode' as const }], next: null };
+        },
+        async libraryPage() {
+          return { entries: [{ ...movie('from-library', '81'), kind: 'series' as const, playable: false,
+            episodeOrder: { kind: 'group' as const, id: 'dvd', debug: 'private' } }], next: null };
+        },
+        async searchCatalog(_, query) {
+          return { entries: [query.text.trim() ? movie('from-search', '85') : movie('history', '86')], next: null };
+        },
+        async browseMovies(search) {
+          lookups.push(search);
+          return { entries: [], next: null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const connect = (scope: string, reauthenticateSlotId?: string) =>
+    hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: { scope }, reauthenticateSlotId });
+  const { slotId } = await connect('family');
+  await hub.fetchPage(slotId, 'r', 'new', 0);
+  await hub.libraryPage(slotId, 'r', { viewId: 'tv', tab: 'series', offset: 0, limit: 10 });
+  for (const text of ['private search', ' ']) await hub.searchCatalog(slotId, 'r', { text, offset: 0, limit: 10 });
+  const find = (domain: 'movie' | 'series', tmdb: string, imdb?: string) =>
+    hub.resolvePlayableSources({ domain, title: 'The lagoon', providerIds: { tmdb, imdb } });
+  assert.deepEqual((await find('movie', '81')).map(row => row.itemId), ['from-home']);
+  assert.deepEqual((await find('series', '81')).map(row => [row.itemId, row.episodeOrder]),
+    [['from-library', { kind: 'group', id: 'dvd' }]]);
+  assert.deepEqual((await find('movie', '85')).map(row => row.itemId), ['from-search']);
+  assert.deepEqual(lookups, []);
+  const movies = await mediaStore.listCachedMedia('movie'), series = await mediaStore.listCachedMedia('series');
+  assert.deepEqual(movies.map(row => row.itemId).sort(), ['from-home', 'from-search']);
+  assert.deepEqual(movies.find(row => row.itemId === 'from-home')?.providerIds, { tmdb: '81', imdb: 'tt81' });
+  assert.deepEqual(series.map(row => row.payload), [{ catalogScope: 'family', episodeOrder: { kind: 'group', id: 'dvd' } }]);
+  assert.doesNotMatch(JSON.stringify([movies, series]), /signed|private|favorite|position/i);
+  assert.deepEqual(await find('movie', '81', 'tt92'), []);
+  await connect('children', slotId);
+  assert.deepEqual(await find('movie', '81'), []);
+  assert.deepEqual(lookups, ['The lagoon', 'The lagoon']);
+});
+
 test('a localized discovery title resolves by provider ID, caching only a complete verified set of alternatives', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const calls: number[] = [];
@@ -1961,6 +2014,45 @@ test('a discovery lookup preserves only the episode layout across cache hits, up
   assert.deepEqual((await reopened.listCachedMedia('series'))[0]?.payload, { unrelated: 'kept' });
   assert.deepEqual(reads, ['Season']);
   await hub.signOut();
+});
+
+test('a malformed catalog page cannot pollute discovery or prevent retrying only the failed source', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const calls: string[] = [];
+  let fault = 'cursor';
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect({ label }) {
+      const name = String(label);
+      return { serverId: name, serverName: name, userId: 'viewer', playable: true, async signOut() {},
+        async browseMovies(_, offset) {
+          calls.push(name + '/' + offset);
+          const id = !offset ? name : fault || 'last';
+          return { entries: [{ id, title: offset && fault === 'title' ? ' ' : id, year: 2001, overview: '',
+            providerIds: { tmdb: offset ? '3' : name === 'a' ? '1' : '2' }, position: 0, duration: 90 }],
+            next: name === 'a' && (!offset || fault === 'cursor') ? 20 : null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  for (const label of ['a', 'b']) await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: { label } });
+  const first = await hub.browseMerged('movie');
+  assert.ok(first.cursor);
+  let cursor = first.cursor;
+  for (fault of ['cursor', 'title']) {
+    const page = await hub.browseMerged('movie', '', { cursor });
+    assert.deepEqual(page.warnings, ['a']);
+    assert.deepEqual(page.entries.map(row => row.title).sort(), ['a', 'b']);
+    assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(row => row.itemId).sort(), ['a', 'b']);
+    assert.ok(page.retryCursor);
+    cursor = structuredClone(page.retryCursor);
+  }
+  fault = '';
+  const recovered = await hub.browseMerged('movie', '', { cursor });
+  assert.deepEqual(recovered.warnings, []);
+  assert.deepEqual(recovered.entries.map(row => row.title).sort(), ['a', 'b', 'last']);
+  assert.deepEqual(calls.slice(2), ['a/20', 'a/20', 'a/20']);
 });
 
 test('merged windows page each plugin independently and reassess provider conflicts across page boundaries', async () => {

@@ -25,7 +25,7 @@ import {
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
-  type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
+  type SourceCardPage, type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
   type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions, type SourceSubtitleFont,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type SourceVideoFilter, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
@@ -659,6 +659,42 @@ export function createLibraryHub(
     return stopping;
   }
 
+  function checkCatalogPage(page: SourceCatalogPage, offset: number) {
+    if (!Array.isArray(page.entries) || page.entries.some(row => typeof row?.id !== 'string' || !row.id.trim()
+      || typeof row.title !== 'string' || !row.title.trim())
+      || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw new Error('response');
+  }
+
+  async function rememberVideos(runtime: SlotRuntime, domain: 'movie' | 'series', rows: SourceCatalogPage['entries'], cachedAt: number) {
+    if (!mediaStore || !rows.length || !isPersonalMediaSlot(runtime.slot) || runtime.session.playbackAllowed === false
+      || runtimes.get(runtime.slot.slotId) !== runtime) return;
+    // Keep only the identity and source layout. Artwork, playback state and search text stay out of the index.
+    const entries = rows.map(entry => ({ itemId: entry.id, title: entry.title, catalogScope: runtime.session.catalogScope,
+      ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
+      providerIds: normalizeProviderIds(entry.providerIds) }));
+    await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
+  }
+
+  async function readCards(runtime: SlotRuntime, read: () => Promise<SourceCardPage>) {
+    const { slotId } = runtime.slot;
+    const grant = personalGrant(slotId, 'online'), cachedAt = Date.now();
+    await grant.verify();
+    if (!grant.current()) throw new Error('forbidden');
+    const page = await read();
+    await grant.verify();
+    if (!grant.current()) throw new Error('forbidden');
+    if (mediaStore && page.entries.length) {
+      const videos = page.entries.filter(row => !row.missing && row.id?.trim() && row.title?.trim());
+      // Series are navigable folders. Only a movie requires direct playability on the card.
+      await Promise.all([
+        rememberVideos(runtime, 'movie', videos.filter(row => row.kind === 'movie' && row.playable), cachedAt),
+        rememberVideos(runtime, 'series', videos.filter(row => row.kind === 'series'), cachedAt),
+      ]).catch(() => { /* An unavailable local index must not hide a successful online page. */ });
+      if (!grant.current()) throw new Error('forbidden');
+    }
+    return page;
+  }
+
   async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false,
     order?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder, batch?: ReturnType<typeof catalogAccess>) {
     const access = batch ?? catalogAccess([runtime]);
@@ -671,14 +707,8 @@ export function createLibraryHub(
       : runtime.session.browseSeries?.(search, offset, language, order));
     if (!page) throw new Error('unsupported');
     access.check();
-    if (mediaStore && runtime.slot.playable && page.entries.length && runtimes.get(runtime.slot.slotId) === runtime) {
-      const entries = page.entries.map(entry => ({ itemId: entry.id, title: entry.title,
-        catalogScope: runtime.session.catalogScope,
-        ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
-        providerIds: normalizeProviderIds(entry.providerIds) }));
-      // List membership is short-lived. Never store signed posters or the user's watch state here.
-      await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
-    }
+    checkCatalogPage(page, offset);
+    await rememberVideos(runtime, domain, page.entries, cachedAt);
     if (!batch) await access.verify();
     access.check();
     return page;
@@ -1828,9 +1858,9 @@ export function createLibraryHub(
       });
     },
     async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean) {
-      const session = requirePlayable(slotId).session;
-      if (!session.fetchPage) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.fetchPage!(revision, sectionId, offset, order, descending));
+      const runtime = requirePlayable(slotId);
+      if (!runtime.session.fetchPage) throw new Error('unsupported');
+      return readCards(runtime, () => runtime.session.fetchPage!(revision, sectionId, offset, order, descending));
     },
     async libraryFilters(slotId: string, revision: string, scope: import('@mediamanager/plugin-sdk').SourceLibraryScope) {
       const session = requirePlayable(slotId).session;
@@ -1838,9 +1868,9 @@ export function createLibraryHub(
       return withPersonalAccess(slotId, 'online', () => session.libraryFilters!(revision, scope));
     },
     async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
-      const session = requirePlayable(slotId).session;
-      if (!session.libraryPage) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.libraryPage!(revision, query));
+      const runtime = requirePlayable(slotId);
+      if (!runtime.session.libraryPage) throw new Error('unsupported');
+      return readCards(runtime, () => runtime.session.libraryPage!(revision, query));
     },
     async playlistDirectory(slotId: string, revision: string, offset: number) {
       return withPersonalAccess(slotId, 'online', () => {
@@ -1946,9 +1976,10 @@ export function createLibraryHub(
       return withPersonalAccess(slotId, 'online', () => session.resolveMediaLink!(url));
     },
     async searchCatalog(slotId: string, revision: string, query: SourceSearchRequest) {
-      const session = requirePlayable(slotId).session;
-      if (!session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.searchCatalog!(revision, query));
+      const runtime = requirePlayable(slotId);
+      if (!runtime.session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
+      const read = () => runtime.session.searchCatalog!(revision, query);
+      return query.text.trim() ? readCards(runtime, read) : withPersonalAccess(slotId, 'online', read);
     },
     async recordSearch(slotId: string, revision: string, ids: readonly string[]) {
       const session = requirePlayable(slotId).session;
@@ -3324,7 +3355,8 @@ export function createLibraryHub(
         if (prior && (browseOptions.cursor?.retryOnly ? prior.retryAt === undefined : prior.next === null)) return prior;
         const offset = prior?.retryAt ?? prior?.next ?? start;
         const entries = new Map<string, CatalogCandidate>();
-        if (domain === 'movie' && !runtime.session.browseMovies || domain === 'series' && !runtime.session.browseSeries) {
+        if (domain === 'movie' && !runtime.session.browseMovies || domain === 'series' && !runtime.session.browseSeries
+          || domain === 'trending' && !runtime.session.browseTrending) {
           return { entries: [], next: null, failed: false, pageCount: 0 };
         }
         const append = (entry: CatalogCandidate) => entries.set(entry.domain + '/' + entry.itemId, entry);
@@ -3332,13 +3364,14 @@ export function createLibraryHub(
         const page = domain === 'trending'
           ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale)
           : await catalogPage(runtime, domain, search, offset, false, discoveryOrder, access);
-        if (!page) return { entries: [], next: null, failed: false, pageCount: 0 };
+        if (!page) throw new Error('response');
+        if (domain === 'trending') checkCatalogPage(page, offset);
         for (const entry of page.entries) {
           const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
-          if (type === 'movie' || type === 'series') append(videoCandidate(entry, type, runtime.slot));
+          if (type !== 'movie' && type !== 'series') throw new Error('response');
+          append(videoCandidate(entry, type, runtime.slot));
         }
-        const invalid = page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset);
-        return { entries: [...entries.values()], next: invalid ? null : page.next, failed: invalid, pageCount: (prior?.pageCount ?? 0) + 1 };
+        return { entries: [...entries.values()], next: page.next, failed: false, pageCount: (prior?.pageCount ?? 0) + 1 };
       }));
 
       await access.verify();
