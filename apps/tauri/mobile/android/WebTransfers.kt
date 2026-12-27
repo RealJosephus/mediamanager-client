@@ -151,7 +151,7 @@ internal class WebTransfers(host: Context, key: String, private val profile: Str
                 var url = URL(address)
                 for (redirect in 0..10) {
                     check(!closed && WebStage.allowed(url.toString()) && canDownload(url.toString()))
-                    val http = url.openConnection() as HttpURLConnection
+                    val http = NativeNetworkProxy.connect(url)
                     connection = http
                     try {
                         http.instanceFollowRedirects = false

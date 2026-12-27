@@ -4,6 +4,7 @@ import UIKit
 import WebKit
 import Security
 import WebExtensions
+import PlaybackBridge
 
 struct WebStageRequest: Decodable {
     struct Profile: Decodable { let id: String; let ephemeral: Bool }
@@ -63,16 +64,29 @@ private func siteOrigin(_ url: URL?) -> String? {
     return "\(scheme)://\(domain)\(port)"
 }
 
+private func configureWebProxy(_ store: WKWebsiteDataStore?) -> Bool {
+    guard #available(iOS 17.0, *) else { return true }
+    let endpoint = mm_ios_system_network_proxy() ? nil : mm_ios_network_proxy_bridge()
+    return MMSetWebStoreProxy(store, endpoint)
+}
+
+@_cdecl("mm_ios_refresh_web_proxy")
+public func refreshWebProxy() -> Bool {
+    // The Rust host schedules this on the UI thread before committing policy.
+    configureWebProxy(nil)
+}
+
 @MainActor private final class Partition {
     let store: WKWebsiteDataStore
     let ephemeral: Bool
     var extensions: AnyObject?
 
-    init(id: UUID, ephemeral: Bool) {
+    init(id: UUID, ephemeral: Bool) throws {
         self.ephemeral = ephemeral
         if ephemeral { store = .nonPersistent() }
         else if #available(iOS 17.0, *) { store = WKWebsiteDataStore(forIdentifier: id) }
         else { store = .default() }
+        guard configureWebProxy(store) else { throw NativePlaybackError("WebKit proxy configuration failed") }
     }
 
     func invalidate() {
@@ -612,7 +626,7 @@ private func siteOrigin(_ url: URL?) -> String? {
         case "extensions":
             guard #available(iOS 18.4, *), let info = request.profile, info.id == profile, !info.ephemeral,
                   let kind = request.kind else { throw NativePlaybackError("Extensions unavailable") }
-            let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: false)
+            let partition = try partitions[profile] ?? Partition(id: identifier(profile), ephemeral: false)
             guard !partition.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
             partitions[profile] = partition
             let manager = partition.extensions as? MMWebExtensions ??
@@ -671,7 +685,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                   profile == "default" || info.ephemeral || Self.supportsStores else {
                 throw NativePlaybackError("Invalid data partition")
             }
-            let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
+            let partition = try partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
             guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
             partitions[profile] = partition
             try partition.manageData(request, completion: completion)
@@ -682,7 +696,7 @@ private func siteOrigin(_ url: URL?) -> String? {
                   profile == "default" || info.ephemeral || Self.supportsStores else {
                 throw NativePlaybackError("Invalid web viewport")
             }
-            let partition = partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
+            let partition = try partitions[profile] ?? Partition(id: identifier(profile), ephemeral: info.ephemeral)
             guard partition.ephemeral == info.ephemeral else { throw NativePlaybackError("Profile mode mismatch") }
             partitions[profile] = partition
             let item = try WebTab(profile: profile, partition: partition, stage: self, url: url, initialization: request.initialization,

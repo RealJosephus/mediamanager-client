@@ -44,6 +44,12 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     }
 
     static { System.loadLibrary("mediamanager_android"); }
+
+    /** Host-only routes. The bridge URL contains a process-local access token. */
+    public static native boolean setNetworkProxy(String settings);
+    public static native String networkProxyBridge();
+    public static native String networkProxyRealm();
+    public static native String networkProxyMode();
     private final boolean allowSoftwareGpu;
     private final String shaderTier;
     private boolean protectedSource;

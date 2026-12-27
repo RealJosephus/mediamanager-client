@@ -180,6 +180,10 @@ impl Extraction {
             }
         }
         command.env("PYTHONUTF8", "1");
+        // A provider controls only the authorized lookup URL. The host gives
+        // the trusted process a revocable relay instead of an upstream secret.
+        let route = mediamanager_outbound::ExtractionProxy::new()?;
+        route.configure(&mut command);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -218,10 +222,24 @@ impl Extraction {
                 }
                 let value: Value = serde_json::from_slice(bytes.as_deref().ok_or("response")?)
                     .map_err(|_| "response")?;
-                return value.is_object().then_some(value).ok_or("response");
+                if !value.is_object() || contains_proxy(&value, &route) {
+                    return Err("response");
+                }
+                return Ok(value);
             }
             thread::sleep(Duration::from_millis(25));
         }
+    }
+}
+
+fn contains_proxy(value: &Value, route: &mediamanager_outbound::ExtractionProxy) -> bool {
+    match value {
+        Value::String(text) => route.present_in(text),
+        Value::Object(map) => map
+            .iter()
+            .any(|(key, value)| route.present_in(key) || contains_proxy(value, route)),
+        Value::Array(values) => values.iter().any(|value| contains_proxy(value, route)),
+        _ => false,
     }
 }
 
@@ -279,6 +297,12 @@ mod tests {
 for last; do :; done
 case "$last" in
   */error) exit 1 ;;
+  */expose) printf '{"nested":[{"endpoint":"%s"}]}' "$https_proxy" ;;
+  */route) test "$http_proxy" = "$https_proxy" && test "$https_proxy" = "$all_proxy" || exit 1
+    case "$http_proxy" in
+      http://mediamanager:*@127.0.0.1:*) echo '{"private":true}' ;;
+      *) exit 1 ;;
+    esac ;;
   */wait) exec sleep 60 ;;
   */big) exec head -c 9000000 /dev/zero ;;
   */invalid) echo '[]' ;;
@@ -292,7 +316,11 @@ esac
         let address = "https://media.example/video?item=a&clip=b";
         let result = job(path.clone(), address).run().unwrap();
         assert_eq!(result["url"], address);
-        for name in ["invalid", "error", "big"] {
+        let route = job(path.clone(), "https://media.example/route")
+            .run()
+            .unwrap();
+        assert_eq!(route["private"], true);
+        for name in ["invalid", "error", "big", "expose"] {
             assert_eq!(
                 job(path.clone(), &format!("https://media.example/{name}")).run(),
                 Err("response")

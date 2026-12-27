@@ -56,12 +56,16 @@ case "$1" in
       "$fixture/.BrowserTransfers" | tee .test-output/android-transfers.txt
     grep -F 'result=transfers-verified' .test-output/android-transfers.txt
     grep -F 'INSTRUMENTATION_CODE: -1' .test-output/android-transfers.txt
+    timeout 90 adb shell am instrument -w "$fixture/.BrowserProxy" | tee .test-output/android-browser-proxy.txt
+    grep -F 'result=browser-proxy-verified' .test-output/android-browser-proxy.txt
+    grep -F 'INSTRUMENTATION_CODE: -1' .test-output/android-browser-proxy.txt
     mkdir -p .test-output/quest
     timeout 110 adb shell am instrument -w "$fixture/dev.mediamanager.playback.HeadsetHandoff" \
       | tee .test-output/quest/android-headset-handoff.txt
     grep -F 'result=headset-handoff-verified' .test-output/quest/android-headset-handoff.txt
     grep -F 'INSTRUMENTATION_CODE: -1' .test-output/quest/android-headset-handoff.txt
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+      echo 'Verified the installed WebView proxy, loopback authentication boundary and direct/system changes.' >> "$GITHUB_STEP_SUMMARY"
       echo 'Verified two private headset launches, process separation, the paused return clocks and WebView continuity in the installed APK.' >> "$GITHUB_STEP_SUMMARY"
     fi
     ;;

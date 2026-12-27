@@ -414,6 +414,9 @@ impl<S> NativePlayer<S> {
             (c"osc", "no"),
             (c"input-default-bindings", "no"),
             (c"tls-verify", "yes"),
+            // Only the private relay token enters libmpv. Origin TLS stays
+            // end-to-end for video, HLS, external audio and subtitle tracks.
+            (c"http-proxy", mediamanager_outbound::bridge()?),
         ] {
             let value = CString::new(value).map_err(|e| e.to_string())?;
             let code =

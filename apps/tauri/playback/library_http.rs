@@ -17,6 +17,12 @@ use tokio::sync::oneshot;
 
 #[path = "certificate.rs"]
 mod certificate;
+#[path = "library_assets.rs"]
+pub(crate) mod library_assets;
+#[path = "library_socket.rs"]
+pub(crate) mod library_socket;
+#[path = "proxy_settings.rs"]
+pub(crate) mod proxy_settings;
 
 #[cfg(test)]
 #[path = "tests/library_http/cancellation.rs"]
@@ -53,6 +59,8 @@ pub struct LibraryHttpReply {
 #[derive(Default)]
 pub struct LibraryHttp {
     clients: Clients,
+    assets: library_assets::Streams,
+    sockets: library_socket::Sockets,
     exceptions: certificate::Exceptions,
     requests: Mutex<Requests>,
 }
@@ -192,6 +200,29 @@ pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
 }
 
 #[tauri::command]
+pub(crate) async fn get_web_proxy_support(webview: Webview) -> Result<bool, String> {
+    if webview.label() != "player" {
+        return Err("Invalid window".into());
+    }
+    #[cfg(target_os = "android")]
+    {
+        let response = crate::call(webview, "webProxySupport", serde_json::json!({})).await?;
+        Ok(response["supported"].as_bool().unwrap_or(false))
+    }
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        unsafe extern "C" {
+            fn mm_web_proxy_supported() -> bool;
+        }
+        Ok(unsafe { mm_web_proxy_supported() })
+    }
+    #[cfg(any(windows, target_os = "linux"))]
+    {
+        Ok(true)
+    }
+}
+
+#[tauri::command]
 pub(crate) fn cancel_library_http(webview: Webview, id: String) -> Result<(), String> {
     if webview.label() != "player" {
         return Err("Invalid window".into());
@@ -242,13 +273,13 @@ impl LibraryHttp {
         let approved = self.exceptions.clients(&origin);
         let clients = approved.as_deref().unwrap_or(&self.clients);
         let attempt = request.try_clone().ok_or("Request cannot be repeated")?;
-        match clients.get(streaming)?.execute(attempt).await {
+        match clients.for_url(streaming, url)?.execute(attempt).await {
             Ok(response) => Ok(response),
             Err(error) => {
                 // Retry only a rejected TLS handshake, before HTTP headers or body could be sent.
                 let clients = self.exceptions.review(url, &error).await?;
                 clients
-                    .get(streaming)?
+                    .for_url(streaming, url)?
                     .execute(request)
                     .await
                     .map_err(|_| "The request failed".into())
@@ -261,40 +292,78 @@ impl LibraryHttp {
 struct Clients {
     allowed: Option<certificate::Denial>,
     cached: [OnceLock<Result<Client, String>>; 2],
+    routed: [Mutex<Option<RoutedClient>>; 2],
+}
+
+struct RoutedClient {
+    policy: std::sync::Weak<mediamanager_outbound::Policy>,
+    client: Client,
 }
 
 impl Clients {
     fn get(&self, streaming: bool) -> Result<&Client, String> {
         self.cached[usize::from(streaming)]
-            .get_or_init(|| {
-                static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
-                let roots = ROOTS.get_or_init(|| {
-                    let mut roots = rustls::RootCertStore::empty();
-                    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
-                    Arc::new(roots)
-                });
-                let verifier = certificate::Verifier::new(roots.clone(), self.allowed.clone())?;
-                let tls = rustls::ClientConfig::builder()
-                    .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(verifier))
-                    .with_no_client_auth();
-                let builder = Client::builder()
-                    .tls_backend_preconfigured(tls)
-                    .redirect(reqwest::redirect::Policy::none())
-                    .connect_timeout(Duration::from_secs(8));
-                // Long downloads have a per-read timeout, not a deadline for the entire film.
-                let builder = if streaming {
-                    builder.read_timeout(Duration::from_secs(30))
-                } else {
-                    builder.timeout(Duration::from_secs(20))
-                };
-                builder
-                    .build()
-                    .map_err(|_| "Cannot initialize the library HTTP client".to_owned())
-            })
+            .get_or_init(|| self.build(streaming, false))
             .as_ref()
             .map_err(Clone::clone)
+    }
+
+    fn for_url(&self, streaming: bool, url: &tauri::Url) -> Result<Client, String> {
+        let policy = mediamanager_outbound::current();
+        if !policy.needs_proxy(url) {
+            return self.get(streaming).cloned();
+        }
+        // Keep CONNECT pools separate from direct pools, and never reuse a
+        // tunnel after a profile change, including a change of credentials.
+        let mut cached = self.routed[usize::from(streaming)]
+            .lock()
+            .map_err(|_| "Unavailable")?;
+        let key = Arc::downgrade(&policy);
+        if let Some(entry) = cached.as_ref()
+            && entry.policy.ptr_eq(&key)
+        {
+            return Ok(entry.client.clone());
+        }
+        let client = self.build(streaming, true)?;
+        *cached = Some(RoutedClient {
+            policy: key,
+            client: client.clone(),
+        });
+        Ok(client)
+    }
+
+    fn build(&self, streaming: bool, routed: bool) -> Result<Client, String> {
+        static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
+        let roots = ROOTS.get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            Arc::new(roots)
+        });
+        let verifier = certificate::Verifier::new(roots.clone(), self.allowed.clone())?;
+        let tls = rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        let mut builder = Client::builder().no_proxy();
+        if routed {
+            let relay = reqwest::Proxy::all(mediamanager_outbound::bridge()?)
+                .map_err(|_| "Cannot configure the native proxy")?;
+            builder = builder.proxy(relay);
+        }
+        let builder = builder
+            .tls_backend_preconfigured(tls)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8));
+        // Long downloads have a per-read timeout, not a deadline for the entire film.
+        let builder = if streaming {
+            builder.read_timeout(Duration::from_secs(30))
+        } else {
+            builder.timeout(Duration::from_secs(20))
+        };
+        builder
+            .build()
+            .map_err(|_| "Cannot initialize the library HTTP client".to_owned())
     }
 }
 

@@ -34,6 +34,15 @@ final class DepthModelFiles {
 
     static DepthModelFiles install(File root, DepthPluginAssets.Assets assets, DepthPluginAssets plugin, BooleanSupplier cancelled)
             throws IOException, JSONException {
+        return install(root, assets, plugin, url -> (HttpURLConnection)url.openConnection(), cancelled);
+    }
+
+    interface ConnectionFactory {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+
+    static DepthModelFiles install(File root, DepthPluginAssets.Assets assets, DepthPluginAssets plugin,
+                                   ConnectionFactory network, BooleanSupplier cancelled) throws IOException, JSONException {
         check(cancelled);
         byte[] metadata = DepthPluginAssets.read(assets, plugin.metadata);
         JSONObject model = new JSONObject(new String(metadata, StandardCharsets.UTF_8));
@@ -62,8 +71,8 @@ final class DepthModelFiles {
                 publish(temp, notice);
             } finally { Files.deleteIfExists(temp.toPath()); }
         }
-        member(graphFile, assets, plugin, ncnn, graph, cancelled);
-        member(weightsFile, assets, plugin, ncnn, weights, cancelled);
+        member(graphFile, assets, plugin, ncnn, graph, network, cancelled);
+        member(weightsFile, assets, plugin, ncnn, weights, network, cancelled);
         check(cancelled);
         return new DepthModelFiles(plugin, graphFile, weightsFile, ncnn);
     }
@@ -83,7 +92,7 @@ final class DepthModelFiles {
     }
 
     private static void member(File target, DepthPluginAssets.Assets assets, DepthPluginAssets plugin, JSONObject ncnn,
-                               JSONObject member, BooleanSupplier cancelled)
+                               JSONObject member, ConnectionFactory network, BooleanSupplier cancelled)
             throws IOException, JSONException {
         long bytes = DepthPluginAssets.integer(member, "bytes", 1, Integer.MAX_VALUE);
         String hash = member.getString("sha256");
@@ -100,7 +109,7 @@ final class DepthModelFiles {
         long start = DepthPluginAssets.integer(member, "offset", 0, archiveBytes - packed);
         if (matches(target, bytes, hash, cancelled)) return;
         check(cancelled);
-        HttpURLConnection connection = (HttpURLConnection)url.openConnection();
+        HttpURLConnection connection = network.open(url);
         connection.setConnectTimeout(15000);
         connection.setReadTimeout(20000);
         long end = start + packed - 1;

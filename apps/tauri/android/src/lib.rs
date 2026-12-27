@@ -44,6 +44,58 @@ fn players_map() -> &'static Mutex<HashMap<jlong, SendPlayer>> {
 }
 static NEXT_ID: AtomicI64 = AtomicI64::new(1);
 
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_setNetworkProxy(
+    mut env: JNIEnv,
+    _: JClass,
+    settings: JString,
+) -> jboolean {
+    mediamanager_outbound::android::register(&env);
+    let Ok(value) = env.get_string(&settings) else {
+        return 0;
+    };
+    let value = String::from(value);
+    if value.is_empty() {
+        mediamanager_outbound::block();
+        return JNI_TRUE;
+    }
+    u8::from(mediamanager_outbound::configure_json(&value))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_networkProxyBridge(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    mediamanager_outbound::android::register(&env);
+    env.new_string(mediamanager_outbound::bridge().unwrap_or_default())
+        .map_or(ptr::null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_networkProxyRealm(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    env.new_string(mediamanager_outbound::bridge_realm().unwrap_or_default())
+        .map_or(ptr::null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_networkProxyMode(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    use mediamanager_outbound::Mode;
+    let mode = match mediamanager_outbound::current().settings().mode {
+        Mode::System => "system",
+        Mode::Manual => "manual",
+        Mode::Direct => "direct",
+    };
+    env.new_string(mode)
+        .map_or(ptr::null_mut(), |s| s.into_raw())
+}
+
 fn with_player<T>(
     id: jlong,
     op: impl FnOnce(&mut Player) -> Result<T, String>,
@@ -75,6 +127,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_attach(
     subtitle_surface: JObject,
     software: jboolean,
 ) -> jlong {
+    mediamanager_outbound::android::register(&env);
     let result = (|| {
         let vm = env.get_java_vm().map_err(|e| e.to_string())?;
         if unsafe { av_jni_set_java_vm(vm.get_java_vm_pointer().cast(), ptr::null_mut()) } < 0 {

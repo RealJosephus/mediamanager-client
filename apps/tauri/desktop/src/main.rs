@@ -23,6 +23,26 @@ mod script_http;
 mod settings_frame;
 mod web_engine;
 
+// WebView2 has a fixed environment for the lifetime of a profile. Its
+// authenticated local proxy reads the current policy on each new connection.
+#[cfg(windows)]
+pub(crate) async fn refresh_web_proxy(_: &tauri::Webview) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), String> {
+    let (send, receive) = tokio::sync::oneshot::channel();
+    webview.run_on_main_thread(move || {
+        #[cfg(target_os = "linux")]
+        let updated = web_engine::refresh_linux_proxy();
+        #[cfg(target_os = "macos")]
+        let updated = web_engine::refresh_apple_proxy();
+        let _ = send.send(updated);
+    }).map_err(|_| "Cannot update browser proxy")?;
+    receive.await.map_err(|_| "Cannot update browser proxy")?
+}
+
 use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
 use network::{NetworkMedia, RemoteSubtitle};
 use platform::Surface;
@@ -689,6 +709,7 @@ fn main() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .plugin(library_http::proxy_settings::startup())
         .on_window_event(library_http::window_event)
         .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
@@ -701,6 +722,14 @@ fn main() {
             open_downloaded,
             library_http,
             library_http::cancel_library_http,
+            library_http::get_web_proxy_support,
+            library_http::library_assets::library_asset_open,
+            library_http::library_assets::library_asset_read,
+            library_http::proxy_settings::get_network_proxy,
+            library_http::proxy_settings::set_network_proxy,
+            library_http::library_socket::library_socket_open,
+            library_http::library_socket::library_socket_send,
+            library_http::library_socket::library_socket_close,
             library_http::certificate_prompts,
             library_http::certificate_decision,
             quality_network::quality_network,

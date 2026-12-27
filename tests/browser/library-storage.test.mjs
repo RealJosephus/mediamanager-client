@@ -2,6 +2,7 @@ import { librarySettings, signOut } from './library-controls.mjs';
 import { observeStep } from './observe-step.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
@@ -192,6 +193,48 @@ for (const [engine, secure, backend] of [
       }, true);
     });
     await chooseQuality(pages[0]);
+    if (engine === chromium && secure) {
+      const page = pages[0];
+      const network = page.getByRole('region', { name: 'Outbound proxy' });
+      await network.getByRole('button', { name: /Use system proxy/ }).click();
+      await page.getByRole('option', { name: 'Manual proxy' }).click();
+      const address = network.getByLabel('HTTP or HTTPS proxy address');
+      const exportButton = network.getByRole('button', { name: 'Download PAC file' });
+      await address.fill('http://user:private-password@proxy.invalid');
+      await exportButton.click();
+      await network.getByRole('alert').waitFor();
+      assert.doesNotMatch(await network.innerText(), /private-password/);
+      // Exercise the file that the settings panel produces in a separate
+      // browser profile, without touching the runner's system proxy.
+      const seen = [];
+      const gateway = createServer((request, response) => {
+        if (request.headers.host !== 'proxy-fixture.invalid') return response.writeHead(404).end();
+        seen.push(request.url);
+        response.writeHead(200, { 'Content-Type': 'text/plain' }).end('via the configured proxy');
+      });
+      gateway.on('connect', (_, socket) => socket.destroy());
+      await new Promise(resolve => gateway.listen(0, '127.0.0.1', resolve));
+      try {
+        await address.fill('http://127.0.0.1:' + gateway.address().port);
+        await network.getByLabel(/Bypass proxy for/).fill('.local.test, 192.168.0.0/16');
+        const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
+        assert.equal(download.suggestedFilename(), 'mediamanager.pac');
+        const pac = await readFile(await download.path());
+        assert.doesNotMatch(pac.toString(), /private-password/);
+        const routed = await chromium.launch({ args: [
+          '--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,' + pac.toString('base64'),
+        ] });
+        try {
+          const tab = await routed.newPage();
+          await tab.goto('http://proxy-fixture.invalid/selected', { timeout: 10000 });
+          assert.equal(await tab.locator('body').innerText(), 'via the configured proxy');
+          assert.ok(seen.includes('http://proxy-fixture.invalid/selected'));
+        } finally { await routed.close(); }
+      } finally { gateway.closeAllConnections(); gateway.close(); }
+      await network.getByRole('button', { name: /Manual proxy/ }).click();
+      await page.getByRole('option', { name: 'Use system proxy' }).click();
+      await exportButton.waitFor({ state: 'detached' });
+    }
     const speed = pages[0].getByRole('region', { name: 'Server speed test' });
     const alice = speed.getByRole('group', { name: /Alice/ });
     const bob = speed.getByRole('group', { name: /Bob/ });

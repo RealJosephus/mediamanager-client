@@ -124,6 +124,10 @@ dialog.mm-settings-modal[open] { display: flex; flex-direction: column; }
   font-size: 13px;
 }
 .mm-settings-card > h4 { font-size: 15px; font-weight: 600; }
+.mm-outbound label { display: grid; min-width: 0; gap: var(--mm-space-xs); overflow-wrap: anywhere; }
+.mm-outbound input { min-width: 0; width: 100%; }
+.mm-outbound > button { align-self: flex-start; }
+.mm-outbound [role=alert] { color: var(--mm-danger); }
 .mm-settings-card > h4:not(:first-child) { padding-top: var(--panel-padding); }
 .mm-settings-card.mm-appearance-card { gap: 8px; }
 [data-theme=light] .mm-settings-card.mm-appearance-card {

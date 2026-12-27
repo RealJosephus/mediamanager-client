@@ -22,7 +22,24 @@ diff --git a/libavformat/http.c b/libavformat/http.c
      { "method", "Override the HTTP method or set the expected HTTP method from a client", OFFSET(method), AV_OPT_TYPE_STRING, { .str = NULL }, 0, 0, D | E },
      { "reconnect", "auto reconnect after disconnect before EOF", OFFSET(reconnect), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, D },
      { "reconnect_at_eof", "auto reconnect at EOF", OFFSET(reconnect_at_eof), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, D },
-@@ -1379,6 +1386,46 @@
+@@ -264,4 +271,5 @@
+     env_no_proxy = getenv_utf8("no_proxy");
+-    use_proxy  = !ff_http_match_no_proxy(env_no_proxy, hostname) &&
++    // A caller-supplied proxy already applies its own bypass policy.
++    use_proxy  = (s->http_proxy || !ff_http_match_no_proxy(env_no_proxy, hostname)) &&
+                  proxy_path && av_strstart(proxy_path, "http://", NULL);
+     freeenv_utf8(env_no_proxy);
+@@ -315,5 +323,9 @@
+                     path1);
+         path = urlbuf;
+         av_url_split(NULL, 0, proxyauth, sizeof(proxyauth),
+                      hostname, sizeof(hostname), &port, NULL, 0, proxy_path);
++        // An exact preview range cannot retry after a 407 response.
++        if (s->http_proxy && !strcmp(hostname, "127.0.0.1") &&
++            av_strstart(proxyauth, "mediamanager:", NULL))
++            s->proxy_auth_state.auth_type = HTTP_AUTH_BASIC;
+     }
+@@ -1379,6 +1391,46 @@
          p++;
          while (av_isspace(*p))
              p++;
@@ -69,7 +86,19 @@ diff --git a/libavformat/http.c b/libavformat/http.c
          if (!av_strcasecmp(tag, "Location")) {
              if ((ret = parse_location(s, p)) < 0)
                  return ret;
-@@ -1778,6 +1825,9 @@
+@@ -1758,7 +1810,8 @@
+     if (proxyauthstr)
+         av_bprintf(&request, "Proxy-%s", proxyauthstr);
+     av_bprintf(&request, "\r\n");
+-
++
+-    av_log(h, AV_LOG_DEBUG, "request: %s\n", request.str);
++    if (!proxyauthstr)
++        av_log(h, AV_LOG_DEBUG, "request: %s\n", request.str);
+-
++
+     if (!av_bprint_is_complete(&request)) {
+@@ -1778,6 +1831,9 @@
      s->buf_ptr          = s->buffer;
      s->buf_end          = s->buffer;
      s->line_count       = 0;
@@ -79,7 +108,7 @@ diff --git a/libavformat/http.c b/libavformat/http.c
      s->off              = 0;
      s->icy_data_read    = 0;
      s->filesize         = UINT64_MAX;
-@@ -1807,6 +1857,13 @@
+@@ -1807,6 +1863,13 @@
      s->nb_requests++;
      s->sum_latency += latency;
      s->max_latency = FFMAX(s->max_latency, latency);
@@ -93,3 +122,21 @@ diff --git a/libavformat/http.c b/libavformat/http.c
  
      if (s->new_location)
          s->off = off;
+@@ -2411,6 +2474,8 @@
+     av_url_split(NULL, 0, auth, sizeof(auth), hostname, sizeof(hostname), &port,
+                  pathbuf, sizeof(pathbuf), uri);
++    if (!strcmp(hostname, "127.0.0.1") && av_strstart(auth, "mediamanager:", NULL))
++        s->proxy_auth_state.auth_type = HTTP_AUTH_BASIC;
+     ff_url_join(hoststr, sizeof(hoststr), NULL, NULL, hostname, port, NULL);
+     path = pathbuf;
+     if (*path == '/')
+         path++;
+diff --git a/libavformat/tls.c b/libavformat/tls.c
+--- a/libavformat/tls.c
++++ b/libavformat/tls.c
+@@ -78,4 +78,4 @@
+     env_no_proxy = getenv_utf8("no_proxy");
+-    use_proxy = !ff_http_match_no_proxy(env_no_proxy, c->underlying_host) &&
++    use_proxy = (c->http_proxy || !ff_http_match_no_proxy(env_no_proxy, c->underlying_host)) &&
+                 proxy_path && av_strstart(proxy_path, "http://", NULL);
+     freeenv_utf8(env_no_proxy);

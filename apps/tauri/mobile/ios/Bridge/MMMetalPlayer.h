@@ -4,6 +4,10 @@
 #include <stdint.h>
 
 typedef struct MMIosPlayer MMIosPlayer;
+bool mm_ios_set_network_proxy(const char * _Nonnull settings);
+bool mm_ios_system_network_proxy(void);
+const char * _Nonnull mm_ios_network_proxy_bridge(void);
+const char * _Nonnull mm_ios_network_proxy_realm(void);
 MMIosPlayer * _Nullable mm_ios_player_create(void * _Nonnull metalLayer, bool allowSoftware);
 void mm_ios_player_set_mask_directory(MMIosPlayer * _Nonnull player, const char * _Nonnull path);
 bool mm_ios_player_open(MMIosPlayer * _Nonnull player, const char * _Nonnull path, double seconds, bool paused);

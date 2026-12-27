@@ -49,6 +49,7 @@ on:
       - 'apps/web/src/player-panels.*'
       - 'apps/tauri/Cargo.*'
       - 'vendor/wry/**'
+      - 'apps/tauri/outbound/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
       - 'apps/tauri/storage/**'

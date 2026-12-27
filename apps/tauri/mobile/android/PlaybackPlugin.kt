@@ -68,6 +68,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private val stopping = mutableListOf<Invoke>()
     private var panel: WebView? = null
     @Volatile private var webStage: WebStage? = null
+    private var stageRevision = 0L
     private val main = Handler(Looper.getMainLooper())
     private var expiry: Runnable? = null
     private fun wakeLibrary() {
@@ -334,8 +335,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             clearRestoredPanel()
             videoOrientation(null)
             playerBrightness(null)
-            webStage?.shutdown()
-            webStage = null
+            closeWebStage()
         }
         panel = webView
         if (headTracking) webView.setOnKeyListener { _, key, event ->
@@ -552,6 +552,29 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
     }
 
+    private fun closeWebStage() {
+        stageRevision++
+        webStage?.shutdown()
+        webStage = null
+    }
+
+    @Command fun webProxySupport(invoke: Invoke) {
+        host.runOnUiThread {
+            invoke.resolve(JSObject().apply { put("supported", WebStageProxy.supported()) })
+        }
+    }
+
+    @Command fun refreshWebProxy(invoke: Invoke) {
+        host.runOnUiThread {
+            WebStageProxy.refresh { success ->
+                if (success) invoke.resolve() else {
+                    closeWebStage()
+                    invoke.reject("Cannot update browser proxy")
+                }
+            }
+        }
+    }
+
     @Command fun webEngine(invoke: Invoke) {
         host.runOnUiThread {
             try {
@@ -581,13 +604,20 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         check(!host.packageManager.hasSystemFeature("android.software.leanback"))
                         val scope = request.getString("scope")
                         require(scope.isNotBlank() && scope.length <= 512)
-                        webStage?.shutdown()
-                        webStage = WebStage(host, requireNotNull(panel), scope, request.getLong("filterOwner"))
-                        invoke.resolve()
+                        val owner = request.getLong("filterOwner")
+                        closeWebStage()
+                        val revision = stageRevision
+                        WebStageProxy.refresh { success ->
+                            try {
+                                check(success) { "Cannot update browser proxy" }
+                                check(!host.isDestroyed && stageRevision == revision) { "Web stage closed" }
+                                webStage = WebStage(host, requireNotNull(panel), scope, owner)
+                                invoke.resolve()
+                            } catch (error: Exception) { invoke.reject(error.message ?: "Cannot open web stage") }
+                        }
                     }
                     "shutdown" -> {
-                        webStage?.shutdown()
-                        webStage = null
+                        closeWebStage()
                         invoke.resolve()
                     }
                     else -> {
@@ -646,7 +676,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 check(device.get()) { "Spatial depth is unavailable on this device" }
                 val plugin = DepthPluginAssets.resolve(host.assets::open, descriptor)
                 require(plugin.acceptsSource(width, height, width.toDouble() / height)) { "Unsupported web video aspect ratio" }
-                DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin) { host.isDestroyed || webStage !== stage }
+                DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin, NativeNetworkProxy::connect) { host.isDestroyed || webStage !== stage }
             }
             host.runOnUiThread {
                 preparingDepth = false
@@ -815,7 +845,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         require(plugin.acceptsSource(info.getInt("width"), info.getInt("height"), info.getDouble("displayAspect"))) {
                             "The selected model does not support this picture aspect ratio"
                         }
-                        DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin) {
+                        DepthModelFiles.install(host.noBackupFilesDir, host.assets::open, plugin, NativeNetworkProxy::connect) {
                             host.isDestroyed || revision != documentRevision || movie?.expired() == true
                         }
                     }
@@ -1272,8 +1302,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             documentRevision++
             clearNetwork()
             networkView?.revoke()
-            webStage?.shutdown()
-            webStage = null
+            closeWebStage()
             panel = null
             headsetIO.shutdown()
             video?.let { it.close(); (it.parent as? ViewGroup)?.removeView(it) }

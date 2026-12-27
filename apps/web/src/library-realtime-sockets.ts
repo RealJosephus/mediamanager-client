@@ -14,12 +14,13 @@ export type RealtimeRelay = LibraryRealtimeNotice | { type: 'probe'; slotId: str
 // A receiver must own the socket locally. Only share interests with other
 // transports. Never broadcast a device command or an authenticated endpoint.
 export function createTransportPool(notify: (notice: LibraryRealtimeNotice) => void,
-  locks?: Parameters<typeof createRealtimeSockets>[1], channel?: BroadcastChannel) {
+  locks?: Parameters<typeof createRealtimeSockets>[1], channel?: BroadcastChannel,
+  connect?: Parameters<typeof createRealtimeSockets>[3]) {
   const receivers = new Map<string, ReceiverListener>();
   const sockets = createRealtimeSockets(notice => {
     if (notice.type === 'connected' || notice.type === 'disconnected') receivers.get(notice.slotId)?.({ event: notice.type });
     notify(notice);
-  }, locks, (id, message) => receivers.get(id)?.({ event: 'command', message }));
+  }, locks, (id, message) => receivers.get(id)?.({ event: 'command', message }), connect);
   const owner = crypto.getRandomValues(new Uint32Array(4)).join('-');
   let local: readonly RealtimeSlot[] = [], published: Interest[] = [];
   const other = new Map<string, { expires: number; interests: Interest[]; receivers: string[] }>();

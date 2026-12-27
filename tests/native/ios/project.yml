@@ -20,11 +20,15 @@ targets:
         UIFileSharingEnabled: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            web-proxy.invalid:
+              NSExceptionAllowsInsecureHTTPLoads: true
         UILaunchScreen: {}
     sources:
       - SurfaceHost.swift
       - WebTransferFixture.swift
       - ../../../apps/tauri/mobile/ios/WebTransfer.swift
+      - ../../../apps/tauri/mobile/ios/WebExtensions/MMWebProxy.m
       - DecodedFrame.c
       - ../../../apps/tauri/mobile/ios/PlaybackVideoSurface.swift
       - ../../../apps/tauri/mobile/ios/NativePlaybackSession.swift
@@ -49,6 +53,8 @@ targets:
       - path: ../../../.test-input/ios-native/licenses
         type: folder
         buildPhase: resources
+    dependencies:
+      - sdk: Network.framework
     configFiles:
       Debug: ../../../.test-input/ios-native/FFmpeg.xcconfig
       Release: ../../../.test-input/ios-native/FFmpeg.xcconfig

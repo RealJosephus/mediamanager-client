@@ -1,3 +1,4 @@
+import { NetworkImage } from './network-image';
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useId, useLayoutEffect, type RefObject } from 'react';
@@ -12,7 +13,7 @@ export { defaultValuesForSchema } from '@mediamanager/plugin-sdk';
 export type PluginFieldValues = Record<string, UiFieldValue>;
 
 const controls: FieldControls = {
-  Picture: ({ label, source, loaded, failed }) => <img className="schema-picture" crossOrigin="anonymous"
+  Picture: ({ label, source, loaded, failed }) => <NetworkImage className="schema-picture" crossOrigin="anonymous"
     referrerPolicy="no-referrer" alt={label} src={source} onLoad={loaded} onError={failed} />,
   async importAttachment(field, signal) {
     if (signal.aborted) return;

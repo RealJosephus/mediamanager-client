@@ -9,6 +9,7 @@ import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search
 import { newSearchGroup, searchChoices, SearchGroupEditor, SearchGroupList } from './search-sources';
 import { DeviceDisplaySwitches } from './home-settings';
 import { useDevicePreferences } from './device-preferences';
+import { OutboundProxySettings } from './outbound-proxy';
 import type { IconName } from '@mediamanager/design-tokens';
 import {
   accountTrackSettings, resolveFormatLocale, supportedCollatorCatalog, supportedLocaleCatalog, supportedTrackLanguageCatalog,
@@ -673,6 +674,7 @@ function QualitySettingsPanel({ source, slots, locale }: { source: Source; slots
           {!values && <button type="button" className="secondary" onClick={() => void update()}>{t('common:retry')}</button>}
         </p>}
       </section>
+      <OutboundProxySettings />
       {!loading && tests.length > 0 && <section className="mm-settings-card" aria-label={t('library:transferTitle')}>
         <h4>{t('library:transferTitle')}</h4>
         <p className="mm-transfer-note">{t('library:transferNote')}</p>

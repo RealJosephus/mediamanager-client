@@ -1,3 +1,4 @@
+import { NetworkImage } from './network-image';
 import { chapterTitleAt, timelineChapters, useTimelineSheets, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
@@ -120,7 +121,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   const ratio = aspectRatio > 0 && Number.isFinite(aspectRatio) ? aspectRatio : 16 / 9;
   return <span className="seek-preview-frame" hidden={loaded !== url}>
     <span className="seek-preview-tile" style={{ aspectRatio: ratio, width: Math.min(1, ratio * 9 / 16) * 100 + '%' }}>
-      <img key={url} ref={image} crossOrigin="anonymous" src={url} alt="" referrerPolicy="no-referrer"
+      <NetworkImage key={url} ref={image} crossOrigin="anonymous" src={url} alt="" referrerPolicy="no-referrer"
         onLoad={() => {
           sheets.settle(url, true);
           setLoaded(url);

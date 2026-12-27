@@ -14,6 +14,8 @@ mod inline;
 mod input;
 pub(super) use inline::{PageSource, Placement, site_request};
 mod menu;
+#[cfg(any(windows, target_os = "linux"))]
+mod proxy;
 mod shortcuts;
 mod tools;
 use serde::Deserialize;
@@ -310,6 +312,41 @@ fn within_site(address: &str, sites: Option<&[String]>) -> bool {
         })
 }
 
+#[cfg(target_os = "macos")]
+fn apple_web_proxy_endpoint() -> Result<Option<std::ffi::CString>, String> {
+    if !named_stores() || mediamanager_outbound::current().is_system() {
+        return Ok(None);
+    }
+    // Both explicit modes use the bridge. An empty WebKit override would
+    // restore the system proxy even when the user requested direct traffic.
+    std::ffi::CString::new(mediamanager_outbound::bridge()?)
+        .map(Some)
+        .map_err(|_| "Invalid local network bridge".into())
+}
+
+#[cfg(target_os = "macos")]
+fn configure_apple_proxy(store: Option<&objc2_web_kit::WKWebsiteDataStore>) -> Result<(), String> {
+    unsafe extern "C" {
+        fn MMSetWebStoreProxy(
+            store: *const std::ffi::c_void,
+            endpoint: *const std::ffi::c_char,
+        ) -> bool;
+    }
+    let proxy = apple_web_proxy_endpoint()?;
+    let endpoint = proxy.as_ref().map_or(std::ptr::null(), |url| url.as_ptr());
+    let store = store.map_or(std::ptr::null(), |value| std::ptr::from_ref(value).cast());
+    // The configuration owns the store throughout this main-thread call.
+    if !unsafe { MMSetWebStoreProxy(store, endpoint) } {
+        return Err("WebKit proxy configuration failed".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_apple_proxy() -> Result<(), String> {
+    configure_apple_proxy(None)
+}
+
 fn named_stores() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
@@ -501,6 +538,18 @@ thread_local! {
     static ENGINE: RefCell<SystemWebViewBackend> = RefCell::new(SystemWebViewBackend::default());
     #[cfg(target_os = "linux")]
     static WINDOW_CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn refresh_linux_proxy() -> Result<(), String> {
+    ENGINE.with(|state| {
+        let views = {
+            let engine = state.try_borrow().map_err(|_| "Browser unavailable")?;
+            engine.tabs.values().chain(engine.maintenance.iter())
+                .map(|tab| tab.view.clone()).collect::<Vec<_>>()
+        };
+        proxy::refresh(&views)
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -784,6 +833,7 @@ impl SystemWebViewBackend {
         let builder = {
             use wry::WebViewBuilderExtWindows;
             builder
+                .with_proxy_config(proxy::configuration()?)
                 .with_profile_name(&key)
                 .with_incognito(profile.ephemeral)
         };
@@ -813,6 +863,7 @@ impl SystemWebViewBackend {
                         manager.configure(&config);
                     }
                 }
+                configure_apple_proxy(Some(&config.websiteDataStore()))?;
                 config
             };
             builder
@@ -829,6 +880,7 @@ impl SystemWebViewBackend {
             let view = builder
                 .build_gtk(self.layer.as_ref().ok_or("No web layer")?)
                 .map_err(error)?;
+            proxy::install(&view)?;
             if let (Some(value), Some(context)) = (&accept_language, view.webview().context()) {
                 let tags: Vec<_> = value
                     .split(',')
@@ -882,6 +934,7 @@ impl SystemWebViewBackend {
             let terminated = events.clone();
             unsafe {
                 let web = view.controller().CoreWebView2().map_err(error)?;
+                proxy::install(&web)?;
                 let parent = window.clone();
                 web.add_ContainsFullScreenElementChanged(
                     &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |_, _| {

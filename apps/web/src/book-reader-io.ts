@@ -1,6 +1,7 @@
 import type { BookState, ReadingPhase } from '@mediamanager/app-state/reading';
 import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOptions, type FileEntry, type HttpOptions } from '@zip.js/zip.js/external';
 import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
+import { readLibraryAsset, routesLibraryAsset } from './library-asset.ts';
 
 export const maxPageBytes = 64 * 1024 * 1024;
 const maxArchiveBytes = 256 * 1024 * 1024;
@@ -24,6 +25,10 @@ export function bookUrl(value: string) {
 }
 
 export function fetchBook(url: string, signal: AbortSignal, init?: RequestInit) {
+  if (routesLibraryAsset(url)) {
+    return readLibraryAsset(bookUrl(url), false, init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      new Headers(init?.headers).get('range'));
+  }
   return fetch(bookUrl(url), { ...init, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
     signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal });
 }

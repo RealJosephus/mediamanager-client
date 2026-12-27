@@ -25,6 +25,23 @@ extern crate mediamanager_ios as _;
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_mediamanager_playback);
 
+#[cfg(target_os = "ios")]
+pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), String> {
+    unsafe extern "C" { fn mm_ios_refresh_web_proxy() -> bool; }
+    let (send, receive) = tokio::sync::oneshot::channel();
+    webview.run_on_main_thread(move || {
+        let _ = send.send(unsafe { mm_ios_refresh_web_proxy() });
+    }).map_err(|_| "Cannot update browser proxy")?;
+    if receive.await.unwrap_or(false) { Ok(()) }
+    else { Err("Cannot update browser proxy".into()) }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), String> {
+    call(webview.clone(), "refreshWebProxy", json!({})).await
+        .map(|_| ()).map_err(|_| "Cannot update browser proxy".into())
+}
+
 async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String> {
     webview
         .state::<PluginHandle<Wry>>()
@@ -593,6 +610,7 @@ pub fn run() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .plugin(library_http::proxy_settings::startup())
         .on_window_event(library_http::window_event)
         .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
@@ -608,6 +626,14 @@ pub fn run() {
             quality_network,
             library_http,
             library_http::cancel_library_http,
+            library_http::get_web_proxy_support,
+            library_http::library_assets::library_asset_open,
+            library_http::library_assets::library_asset_read,
+            library_http::proxy_settings::get_network_proxy,
+            library_http::proxy_settings::set_network_proxy,
+            library_http::library_socket::library_socket_open,
+            library_http::library_socket::library_socket_send,
+            library_http::library_socket::library_socket_close,
             library_http::certificate_prompts,
             library_http::certificate_decision,
             choose_file,

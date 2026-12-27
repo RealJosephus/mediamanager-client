@@ -1,4 +1,6 @@
 import { claimGroup, socketLocks } from './realtime-locks';
+import { isTauri } from '@tauri-apps/api/core';
+import { nativeLibrarySocket } from './native-library-socket';
 import type { ReceiverTransport } from '@mediamanager/app-state/playback-receiver';
 import {
   createTransportPool, realtimeChannelName, type LibraryRealtimeNotice, type RealtimeRelay, type RealtimeRequest,
@@ -21,7 +23,7 @@ let nativeSockets: ReturnType<typeof createTransportPool> | undefined;
 function openNativeTransport(notify: Listener): RealtimeTransport {
   const sockets = nativeSockets ??= createTransportPool(notice => {
     for (const [listener, slots] of nativeOwners) if (slots.some(slot => slot.slotId === notice.slotId)) listener(notice);
-  });
+  }, undefined, undefined, isTauri() ? nativeLibrarySocket : undefined);
   const reconcile = () => sockets.replace(Array.from(nativeOwners.values()).flat());
   return {
     replace(slots) {
@@ -127,7 +129,9 @@ export function openLibraryRealtime(listener: Listener, native = false) {
   }
 
   function openTransport(): RealtimeTransport | undefined {
-    if (native && !navigator.locks) return openNativeTransport(notify);
+    // Shared workers have no native IPC. Keep the authenticated stream on
+    // the same device transport as media and the library's HTTP requests.
+    if (native && (isTauri() || !navigator.locks)) return openNativeTransport(notify);
     if (typeof SharedWorker !== 'function') return openFallback(notify, native);
     let worker: SharedWorker;
     try {

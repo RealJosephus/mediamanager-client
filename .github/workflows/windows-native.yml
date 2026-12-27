@@ -16,6 +16,7 @@ on:
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/desktop/**'
       - 'apps/tauri/web-policy/**'
+      - 'apps/tauri/outbound/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/x11.rs'
       - 'apps/web/**'

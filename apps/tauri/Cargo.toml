@@ -1,5 +1,5 @@
 [workspace]
-members = ["playback", "playback/plugin-policy", "desktop", "android", "ios", "mobile", "storage", "web-policy"]
+members = ["playback", "playback/plugin-policy", "desktop", "android", "ios", "mobile", "storage", "web-policy", "outbound"]
 default-members = ["playback"]
 resolver = "2"
 
@@ -7,12 +7,17 @@ resolver = "2"
 base64 = "0.23.1"
 mediamanager-plugin-policy = { path = "playback/plugin-policy" }
 mediamanager-web-policy = { path = "web-policy" }
+mediamanager-outbound = { path = "outbound" }
+futures-util = { version = "0.3", features = ["sink"] }
+tokio-websockets = { version = "=0.13.3", features = ["client", "ring", "getrandom"] }
+ring = "0.17"
+keyring = { version = "=3.6.3", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 webpki-roots = "1"
 sha2 = "0.11"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "net", "rt", "io-util", "macros"] }
 
 [patch.crates-io]
 wry = { path = "../../vendor/wry" }

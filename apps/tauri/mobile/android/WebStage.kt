@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -26,6 +27,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.webkit.ProfileStore
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
 import androidx.webkit.UserAgentMetadata
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebStorageCompat
@@ -34,10 +37,105 @@ import androidx.webkit.WebViewFeature
 import app.tauri.plugin.JSObject
 import java.io.File
 import java.io.ByteArrayInputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** WebKit owns a single process-wide override. Changes and navigation wait
+ * on its completion listener, including across host activity recreation. */
+internal object WebStageProxy {
+    private val main = Handler(Looper.getMainLooper())
+    private val executor = Executor { work -> main.post(work) }
+    private val waiting = mutableListOf<(Boolean) -> Unit>()
+    private const val LOOPBACK = "127.0.0.1"
+    private const val LOCAL_USER = "mediamanager"
+    private val secret = Regex("[A-Za-z0-9_-]{43}")
+    private var manual = false
+
+    fun supported() = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+
+    private fun bridge(): URI {
+        val endpoint = URI(PlaybackSurface.networkProxyBridge())
+        check(endpoint.scheme == "http" && endpoint.host == LOOPBACK && endpoint.port in 1..65535 &&
+              endpoint.rawPath.isNullOrEmpty() && endpoint.rawQuery == null && endpoint.rawFragment == null)
+        return endpoint
+    }
+
+    fun refresh(done: (Boolean) -> Unit) {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        waiting.add(done)
+        if (waiting.size == 1) update()
+    }
+
+    private fun finish(success: Boolean) {
+        val listeners = waiting.toList()
+        waiting.clear()
+        for (listener in listeners) listener(success)
+    }
+
+    private fun update() {
+        if (!supported()) {
+            // Older system WebViews retain their platform route. The host
+            // exposes that distinction separately from native HTTP support.
+            manual = false
+            finish(true)
+            return
+        }
+        try {
+            val mode = PlaybackSurface.networkProxyMode()
+            val listener = Runnable {
+                if (mode != PlaybackSurface.networkProxyMode()) {
+                    update()
+                } else {
+                    manual = mode == "manual"
+                    finish(true)
+                }
+            }
+            val controller = ProxyController.getInstance()
+            if (mode == "system") {
+                controller.clearProxyOverride(executor, listener)
+                return
+            }
+            val config = ProxyConfig.Builder()
+            when (mode) {
+                "direct" -> config.addDirect()
+                "manual" -> {
+                    // Retain WebKit's implicit loopback and link-local
+                    // exclusions, including all host-owned Tauri origins.
+                    val port = bridge().port
+                    config.addProxyRule("http://127.0.0.1:$port")
+                        .addBypassRule("*.localhost")
+                        .addBypassRule("localhost")
+                        .addBypassRule(LOOPBACK)
+                }
+                else -> error("Invalid web proxy mode")
+            }
+            controller.setProxyOverride(config.build(), executor, listener)
+        } catch (_: Exception) {
+            manual = false
+            finish(false)
+        }
+    }
+
+    fun authenticate(handler: HttpAuthHandler, host: String?, realm: String?) {
+        // Android does not tell us whether this challenge came from the
+        // origin or proxy. A hostname alone cannot authenticate a gateway.
+        // The relay's per-process challenge is independent of its password.
+        val password = runCatching {
+            if (!manual || host != LOOPBACK || realm == null || !secret.matches(realm) ||
+                PlaybackSurface.networkProxyMode() != "manual") return@runCatching null
+            val expected = PlaybackSurface.networkProxyRealm() ?: return@runCatching null
+            if (!MessageDigest.isEqual(realm.toByteArray(), expected.toByteArray())) return@runCatching null
+            val userInfo = bridge().rawUserInfo ?: return@runCatching null
+            if (!userInfo.startsWith("$LOCAL_USER:")) return@runCatching null
+            userInfo.substringAfter(':').takeIf(secret::matches)
+        }.getOrNull()
+        if (password == null) handler.cancel() else handler.proceed(LOCAL_USER, password)
+    }
+}
 
 /** Plain system views. No Tauri activity hooks, message listeners or JavascriptInterface. */
 internal class WebStage(private val host: Activity, private val panel: WebView, private val scope: String,
@@ -477,6 +575,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
             }
             installMenu()
             view.webViewClient = object : WebViewClient() {
+                override fun onReceivedHttpAuthRequest(web: WebView, handler: HttpAuthHandler, host: String?, realm: String?) =
+                    WebStageProxy.authenticate(handler, host, realm)
+
                 override fun onReceivedSslError(web: WebView, handler: SslErrorHandler, error: SslError) {
                     val url = error.url ?: return handler.cancel()
                     val uri = Uri.parse(url)
@@ -549,6 +650,9 @@ internal class WebStage(private val host: Activity, private val panel: WebView, 
                     child.settings.allowFileAccess = false
                     child.settings.allowContentAccess = false
                     child.webViewClient = object : WebViewClient() {
+                        override fun onReceivedHttpAuthRequest(web: WebView, handler: HttpAuthHandler, host: String?, realm: String?) =
+                            WebStageProxy.authenticate(handler, host, realm)
+
                         private fun capture(url: String): Boolean {
                             panel.post {
                                 if (popups.contains(child) && !crashed && document == opener && permits(url)) {

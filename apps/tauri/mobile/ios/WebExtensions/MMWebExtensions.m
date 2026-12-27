@@ -1,4 +1,5 @@
 #import "include/MMWebExtensions.h"
+#import "include/MMWebProxy.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #if TARGET_OS_OSX
@@ -494,10 +495,11 @@ bool mm_extensions_available(void) {
     if (@available(macOS 15.4, *)) return true;
     return false;
 }
-void *mm_extensions_new(const unsigned char *uuid) {
+void *mm_extensions_new(const unsigned char *uuid, const char *proxy) {
     if (@available(macOS 15.4, *)) {
         NSUUID *identifier = [[NSUUID alloc] initWithUUIDBytes:uuid];
         WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:identifier];
+        if (!MMSetWebStoreProxy(store, proxy)) return NULL;
         return (__bridge_retained void *)[[MMWebExtensions alloc] initWithIdentifier:identifier store:store];
     }
     return NULL;

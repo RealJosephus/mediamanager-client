@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import "MMWebExtensions.h"
+#import "MMWebProxy.h"
 
 // Drive only the two user decisions. Package import, grants, the content world,
 // the action popover and the per-profile data stores use the shipping code.
@@ -58,6 +59,24 @@ static WKWebView *checkPage(TestProfile *profile, NSWindow *window, NSURL *url, 
     return view;
 }
 
+static void testProxy(NSWindow *window) {
+    WKWebsiteDataStore *unowned = WKWebsiteDataStore.nonPersistentDataStore;
+    WKWebsiteDataStore *store = WKWebsiteDataStore.nonPersistentDataStore;
+    const char *endpoint = "http://fixture:token@127.0.0.1:17824";
+    NSCAssert(mm_web_proxy_supported(), @"Missing WebKit proxy support");
+    NSCAssert(!MMSetWebStoreProxy(store, "http://fixture:token@other.invalid:17824"), @"Accepted non-bridge");
+    NSCAssert(MMSetWebStoreProxy(store, endpoint) && store.proxyConfigurations.count == 1, @"Missing proxy");
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = store;
+    WKWebView *view = [[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
+    [window.contentView addSubview:view];
+    [view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://web-proxy.invalid:17825/"]]];
+    waitUntil(^BOOL{ return !view.loading && [view.title isEqual:@"Proxied"]; });
+    NSCAssert(MMSetWebStoreProxy(nil, endpoint) && !unowned.proxyConfigurations.count, @"Touched an unrelated profile");
+    NSCAssert(MMSetWebStoreProxy(nil, NULL) && !store.proxyConfigurations.count, @"Failed to restore system policy");
+    [view removeFromSuperview];
+}
+
 static TestProfile *newProfile(NSUUID *uuid) {
     return [[TestProfile alloc] initWithIdentifier:uuid store:[WKWebsiteDataStore dataStoreForIdentifier:uuid]];
 }
@@ -71,6 +90,7 @@ int main(int argc, const char *argv[]) {
         NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 640, 480)
             styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
         [window makeKeyAndOrderFront:nil];
+        testProxy(window);
         NSURL *url = [NSURL URLWithString:@(argv[1])];
         NSUUID *uuid = NSUUID.UUID, *separate = NSUUID.UUID;
         TestProfile *profile = newProfile(uuid);

@@ -19,11 +19,13 @@ on:
       - 'apps/tauri/ios/ImageSample.h'
       - 'apps/tauri/mobile/ios/WebExtensions/**'
       - 'apps/tauri/web-policy/**'
+      - 'apps/tauri/outbound/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
       - 'apps/web/**'
       - 'tests/native/metal-surface.m'
       - 'tests/native/web-extensions.m'
+      - 'tests/native/ios/web-proxy.py'
       - 'tests/native/macos-plane-upload.c'
       - 'tests/native/macos-desktop.swift'
       - 'tests/native/macos-sample-output.*'
@@ -76,9 +78,9 @@ jobs:
         run: |
           bridge=apps/tauri/mobile/ios/WebExtensions
           clang -fobjc-arc -fblocks -mmacosx-version-min=15.4 -I"$bridge/include" \
-            tests/native/web-extensions.m "$bridge/MMWebExtensions.m" \
-            -framework AppKit -framework WebKit -framework UniformTypeIdentifiers -o .test-output/web-extensions
-          python3 - <<'PY'
+            tests/native/web-extensions.m "$bridge/MMWebExtensions.m" "$bridge/MMWebProxy.m" \
+            -framework AppKit -framework WebKit -framework Network -framework UniformTypeIdentifiers -o .test-output/web-extensions
+          python3 -B tests/native/ios/web-proxy.py macos python3 - <<'PY'
           import http.server, subprocess, threading
           class Page(http.server.BaseHTTPRequestHandler):
               def do_GET(self):

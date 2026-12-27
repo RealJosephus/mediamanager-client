@@ -36,6 +36,9 @@ import { WorkspaceStage } from './workspace-stage';
 import type { PlaybackTracks } from '../../tauri/playback/tracks';
 import { localAudio } from '@mediamanager/libmedia-custom/local-library';
 import type { SavedHeadsetLayout } from './headset-layout';
+import { setLibraryAssetTransport } from './library-asset';
+
+setLibraryAssetTransport(invoke);
 
 interface Status extends NativePlaybackStatus {
   restoredDocument?: number;

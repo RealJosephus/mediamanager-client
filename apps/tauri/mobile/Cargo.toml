@@ -12,6 +12,11 @@ crate-type = ["lib", "cdylib", "staticlib"]
 tauri-build = "=2.8.0"
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+mediamanager-outbound.workspace = true
+futures-util.workspace = true
+tokio-websockets.workspace = true
+ring.workspace = true
+tempfile = "3"
 base64.workspace = true
 mediamanager-plugin-policy.workspace = true
 mediamanager-web-policy.workspace = true
@@ -27,9 +32,11 @@ serde_json = "1"
 tauri = { version = "=2.13.0", features = ["custom-protocol"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
 mediamanager-ios = { path = "../ios" }
 
 [target.'cfg(target_os = "android")'.dependencies]
+ndk-context = "0.1"
 jni = "=0.21.1"
 
 [target.'cfg(target_os = "macos")'.build-dependencies]

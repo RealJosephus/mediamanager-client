@@ -7,7 +7,7 @@ use wry::{WebViewExtDarwin, WebViewExtMacOS};
 
 unsafe extern "C" {
     fn mm_extensions_available() -> bool;
-    fn mm_extensions_new(uuid: *const u8) -> *mut c_void;
+    fn mm_extensions_new(uuid: *const u8, proxy: *const c_char) -> *mut c_void;
     fn mm_extensions_release(manager: *mut c_void);
     fn mm_extensions_configure(manager: *mut c_void, config: *const c_void);
     fn mm_extensions_view(manager: *mut c_void, view: *const c_void, change: i32);
@@ -43,7 +43,9 @@ impl Drop for Manager {
 impl Manager {
     pub fn new(key: &str) -> Result<Self, String> {
         let uuid = md5::compute(key.as_bytes()).0;
-        NonNull::new(unsafe { mm_extensions_new(uuid.as_ptr()) })
+        let proxy = super::apple_web_proxy_endpoint()?;
+        let endpoint = proxy.as_ref().map_or(null(), |url| url.as_ptr());
+        NonNull::new(unsafe { mm_extensions_new(uuid.as_ptr(), endpoint) })
             .map(Self)
             .ok_or_else(|| "Web extensions unavailable".into())
     }

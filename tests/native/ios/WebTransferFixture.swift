@@ -29,17 +29,18 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
     lost.finish(nil)
     guard expired == 1 else { throw Failure("A late start completed twice") }
 
-    func start(_ endpoint: String) async throws -> WebTransfer {
+    func start(_ endpoint: String, origin: URL? = nil, browser: WKWebView? = nil) async throws -> WebTransfer {
         let folder = profile.appendingPathComponent(UUID().uuidString)
-        let request = URLRequest(url: URL(string: endpoint + "?ticket=private", relativeTo: server)!.absoluteURL)
+        let source = origin ?? server
+        let request = URLRequest(url: URL(string: endpoint + "?ticket=private", relativeTo: source)!.absoluteURL)
         return try await withCheckedThrowingContinuation { result in
-            WebDownloadStart.start(request, in: view) { operation in
+            WebDownloadStart.start(request, in: browser ?? view) { operation in
                 guard let operation else {
                     result.resume(throwing: Failure("Download did not start at " + endpoint))
                     return
                 }
                 let transfer = WebTransfer(operation, profile: "default", folder: folder) { address in
-                    address.host == server.host && address.port == server.port && address.path != "/denied"
+                    address.host == source.host && address.port == source.port && address.path != "/denied"
                 }
                 result.resume(returning: transfer)
             }
@@ -84,6 +85,36 @@ func exerciseBrowserTransfers(_ view: WKWebView) async throws {
     try await waitFor("Cancelled destination remained") { !FileManager.default.fileExists(atPath: destination.path) }
     guard (reply as? HTTPURLResponse)?.statusCode == 204, pending.status == "failed",
           try Data(contentsOf: file) == body else { throw Failure("Retirement changed another transfer") }
+
+    if #available(iOS 17.0, *) {
+        let config = WKWebViewConfiguration()
+        let store = WKWebsiteDataStore.nonPersistent()
+        config.websiteDataStore = store
+        guard mm_web_proxy_supported(), !MMSetWebStoreProxy(store, "http://fixture:token@example.invalid:80"),
+              MMSetWebStoreProxy(store, nil) else { throw Failure("Invalid proxy registration") }
+        let browser = WKWebView(frame: view.bounds, configuration: config)
+        view.superview?.insertSubview(browser, belowSubview: view)
+        defer {
+            browser.removeFromSuperview()
+            _ = MMSetWebStoreProxy(nil, nil)
+        }
+        let target = URL(string: "http://web-proxy.invalid:17825/")!
+        // Apply to a retained view, without replacing its cookie partition.
+        guard MMSetWebStoreProxy(nil, "http://fixture:token@127.0.0.1:17824") else {
+            throw Failure("Could not activate the test proxy")
+        }
+        browser.load(URLRequest(url: target))
+        try await waitFor("WebKit failed to proxy the document or script") {
+            !browser.isLoading && browser.title == "Proxied"
+        }
+        let download = try await start("download", origin: target, browser: browser)
+        try await waitFor("WKDownload did not use the browsing proxy") { download.status != "downloading" }
+        let protectedFile = profile.appendingPathComponent(download.id).appendingPathComponent("proxied.bin")
+        guard download.status == "completed", try Data(contentsOf: protectedFile) == Data("authenticated WKDownload".utf8),
+              download.snapshot()["url"] as? String == target.appendingPathComponent("attachment").absoluteString else {
+            throw Failure("Proxied cookies, redirects or transfer contents changed")
+        }
+    }
 
     let alias = root.appendingPathComponent("alias")
     try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: profile)

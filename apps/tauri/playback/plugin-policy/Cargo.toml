@@ -15,3 +15,6 @@ url = "2"
 
 [build-dependencies]
 serde_json = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", windows))'.dependencies]
+mediamanager-outbound.workspace = true

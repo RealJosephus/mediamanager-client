@@ -35,6 +35,7 @@ fn main() {
             .file("src/web_engine/certificates.m")
             .file("src/web_engine/tools.m")
             .file("../mobile/ios/WebExtensions/MMWebExtensions.m")
+            .file("../mobile/ios/WebExtensions/MMWebProxy.m")
             .flag("-fblocks")
             .flag("-fobjc-arc")
             .compile("mm_metal_surface");

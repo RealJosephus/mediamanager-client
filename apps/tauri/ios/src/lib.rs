@@ -22,6 +22,44 @@ impl Drop for MetalLayer {
 pub struct IosPlayer(NativePlayer<MetalLayer>);
 
 /// # Safety
+/// The caller supplies a valid null-terminated UTF-8 settings string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mm_ios_set_network_proxy(settings: *const c_char) -> bool {
+    !settings.is_null()
+        && unsafe { CStr::from_ptr(settings) }
+            .to_str()
+            .is_ok_and(mediamanager_outbound::configure_json)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mm_ios_system_network_proxy() -> bool {
+    mediamanager_outbound::current().is_system()
+}
+
+/// This immutable string is owned by the process and must not be freed.
+#[unsafe(no_mangle)]
+pub extern "C" fn mm_ios_network_proxy_realm() -> *const c_char {
+    static REALM: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+    REALM
+        .get_or_init(|| {
+            CString::new(mediamanager_outbound::bridge_realm().unwrap_or_default())
+                .unwrap_or_default()
+        })
+        .as_ptr()
+}
+
+/// This immutable string is owned by the process and must not be freed.
+#[unsafe(no_mangle)]
+pub extern "C" fn mm_ios_network_proxy_bridge() -> *const c_char {
+    static BRIDGE: std::sync::OnceLock<CString> = std::sync::OnceLock::new();
+    BRIDGE
+        .get_or_init(|| {
+            CString::new(mediamanager_outbound::bridge().unwrap_or_default()).unwrap_or_default()
+        })
+        .as_ptr()
+}
+
+/// # Safety
 /// The caller supplies a CAMetalLayer on the main thread. The player retains it until destruction.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mm_ios_player_create(

@@ -21,6 +21,7 @@ on:
       - 'tests/browser/book-fixtures.py'
       - 'tests/browser/fixtures/password-protected.pdf'
       - 'apps/tauri/android/**'
+      - 'apps/tauri/outbound/**'
       - 'apps/tauri/playback/**'
       - '!apps/tauri/playback/tests/**'
       - 'apps/tauri/storage/**'

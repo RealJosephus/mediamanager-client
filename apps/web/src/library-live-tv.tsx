@@ -1,3 +1,4 @@
+import { NetworkImage } from './network-image';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { adjacentProgram, channelLabel, groupGuidePrograms, guideSections, offsetChanges, programFilters, programTags, programTime, suggestedInfo, recordingDays, recordingInfo, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
@@ -388,7 +389,7 @@ function GuideChannel({ channel, style }: { channel: SourceChannelEntry; style: 
   const logo = style !== 'name' && channel.logoUrl !== failed ? channel.logoUrl : undefined;
   return <span>
     {(channel.number || channel.favorite) && <small>{channel.favorite && <Icon name="heart-filled" size={13} />} {channel.number}</small>}
-    {logo && <img className="live-logo" src={logo} alt="" referrerPolicy="no-referrer" loading="lazy"
+    {logo && <NetworkImage className="live-logo" src={logo} alt="" referrerPolicy="no-referrer" loading="lazy"
       onError={() => setFailed(logo)} />}
     {(!logo || style === 'both') && <bdi>{channel.name}</bdi>}
   </span>;

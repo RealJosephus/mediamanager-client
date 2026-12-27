@@ -8,6 +8,8 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { embedderPolicy } from '../isolation-headers.mjs';
+import { routesLibraryAsset } from './library-asset';
+import { NetworkImage } from './network-image';
 
 // Under require-corp, an opaque first request can leave WebKit with a cached
 // response lacking CORS headers even when the server accepts anonymous CORS.
@@ -84,7 +86,7 @@ export function MediaImage({
 
   function failed(node: HTMLImageElement) {
     if (node !== localRef.current) return;
-    if (src && remote && !alternative) {
+    if (src && remote && !alternative && !routesLibraryAsset(src)) {
       if (!preferCors) setRetry({ src });
       else if (!recovery.current) {
         recovery.current = new AbortController();
@@ -114,7 +116,7 @@ export function MediaImage({
   useLayoutEffect(() => {
     if (!src) return;
     const node = localRef.current;
-    if (node && node.complete) {
+    if (node && node.hasAttribute('src') && node.complete) {
       if (node.naturalWidth > 0) {
         const nextShape = variant === 'logo' ? classifyLogo(node.naturalWidth, node.naturalHeight) : undefined;
         setRecord(prev => (
@@ -131,7 +133,7 @@ export function MediaImage({
   }
 
   const image = (
-    <img
+    <NetworkImage
       key={cors ? 'cors' : 'default'}
       crossOrigin={cors ? 'anonymous' : undefined}
       ref={node => {
