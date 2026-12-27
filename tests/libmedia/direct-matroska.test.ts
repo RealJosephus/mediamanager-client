@@ -227,6 +227,32 @@ test('a stalled origin resumes the exact suffix while a paused decoder keeps its
   }
 });
 
+test('capped reads pin validators first exposed after an unversioned range', { timeout: 5000 }, async t => {
+  for (const changed of [false, true]) {
+    const { Input } = network();
+    const starts: number[] = [];
+    let releases = 0;
+    const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+      const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
+      starts.push(start);
+      const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
+      if (start === 8) headers.set('ETag', '"second"');
+      if (start < 16) return new Response(new Uint8Array(8).fill(start), { status: 206, headers });
+      if (changed) headers.set('ETag', '"third"');
+      return new Response(new ReadableStream({ cancel() { releases++; } }), { status: 206, headers });
+    });
+    assert.ok(source);
+    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    assert.equal(await decoder.read(sample), 8);
+    assert.equal(await decoder.read(sample), 8);
+    assert.ok(await decoder.read(sample) < 0);
+    assert.deepEqual(starts, [0, 8, 16]);
+    assert.deepEqual(sample, new Uint8Array(8).fill(8));
+    assert.equal(releases, 1);
+    source.close();
+  }
+});
+
 test('capped reads reject a disappearing version even through the same URL', async t => {
   for (const [key, value] of [['ETag', '"cut"'], ['Last-Modified', 'Wed, 21 Oct 2015 07:28:00 GMT']] as const) {
     const { Input } = network();

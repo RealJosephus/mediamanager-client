@@ -285,6 +285,87 @@ test('seeking or stopping one decoder releases its pending reads without consumi
   await Promise.all([audio.stop(), video.stop()]);
 });
 
+test('slow continuous prefix, probe, Cluster and preview reads keep their route through EOF', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const file = indexedMovie();
+  const requests: AbortSignal[] = [];
+  let windows = 0;
+  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
+    audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher(input, init) {
+      const url = new URL(String(input));
+      assert.equal(url.pathname, '/auto');
+      requests.push(init!.signal!);
+      const window = url.searchParams.get('extent');
+      const range = window ?? new Headers(init?.headers).get('Range')!.slice(6);
+      const [start, end] = range.split('-').map(Number) as [number, number];
+      const bytes = window ? compactWindow : file.slice(start, end + 1);
+      const span = 'bytes ' + range + '/' + file.length;
+      if (window) windows++;
+      let step = 0;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          t.mock.timers.tick(10000);
+          if (step === 0) controller.enqueue(bytes.slice(0, 5));
+          else if (step === 1) controller.enqueue(bytes.slice(5));
+          else controller.close();
+          step++;
+        },
+      }, { highWaterMark: 0 });
+      return window ? new Response(body, { headers: {
+        'X-Stream-Window-Range': span, 'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(end - start + 1),
+      } }) : new Response(body, { status: 206, headers: { 'Content-Range': span } });
+    } });
+  assert.ok(stream);
+  const decoder = stream.createLoader(class {}), output = new Uint8Array(8).fill(99);
+  await decoder.seek(70000n);
+  assert.equal(await decoder.read(output), output.length);
+  assert.deepEqual(output, new Uint8Array(8));
+  assert.equal(windows, 1);
+  const preview = await stream.previewRange(66000, 66511, t.signal);
+  assert.equal(preview.status, 206);
+  assert.deepEqual(preview.bytes, file.slice(66000, 66512));
+  assert.equal(stream.stats().fallbackReason, undefined);
+  assert.equal(stream.stats().retainedBytes, 65536 + 12 + compactWindow.length + 512);
+  t.mock.timers.tick(60000);
+  assert.ok(requests.every(signal => !signal.aborted));
+  await decoder.stop();
+});
+
+test('late headers, empty chunks and missing EOF cannot keep a window open', { timeout: 5000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const file = indexedMovie();
+  for (const phase of ['headers', 'first-byte', 'eof']) {
+    const late = Promise.withResolvers<Response>(), ready = Promise.withResolvers<void>();
+    let cancelled = 0, pulls = 0;
+    const open = openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+      windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher() {
+        if (phase === 'headers') { ready.resolve(); return late.promise; }
+        t.mock.timers.tick(14000);
+        const body = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (pulls++ === 0) controller.enqueue(phase === 'eof' ? file.slice(0, 65536) : new Uint8Array());
+            else ready.resolve();
+          },
+          cancel() { cancelled++; return new Promise(() => {}); },
+        }, { highWaterMark: 0 });
+        return new Response(body, { status: 206, headers: { 'Content-Range': 'bytes 0-65535/' + file.length } });
+      } });
+    await ready.promise;
+    t.mock.timers.tick(phase === 'first-byte' ? 999 : 14999);
+    assert.equal(cancelled, 0);
+    t.mock.timers.tick(1);
+    await assert.rejects(open, { name: 'TimeoutError' });
+    if (phase === 'headers') {
+      late.resolve(new Response(new ReadableStream({ cancel() { cancelled++; } })));
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(cancelled, 1);
+  }
+});
+
 test('only the last reader cancels a shared probe or Cluster body and the next seek reopens it', { timeout: 5000 }, async t => {
   const file = indexedMovie();
   for (const phase of ['probe', 'headers', 'body']) {

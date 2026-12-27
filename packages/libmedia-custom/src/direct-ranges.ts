@@ -49,7 +49,9 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
         throw new InvalidRange('Matroska source changed during playback');
       }
     }
-    version ??= current;
+    // An earlier response may have hidden a validator that later ranges
+    // expose. Once observed, it must also survive every subsequent retry.
+    version = current;
   }
   function request(entry: string, start: number, end: number, signal: AbortSignal, preview = false) {
     signal.throwIfAborted();
