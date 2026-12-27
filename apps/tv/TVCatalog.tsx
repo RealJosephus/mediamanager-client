@@ -15,7 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { Modal } from './LocalizedModal';
-import { Action, CatalogTabs, RetryNotice, actionListContent } from './Action';
+import { Action, CatalogTabs, ConfirmationDialog, RetryNotice, actionListContent } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
@@ -73,6 +73,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const visible = useRef<string | undefined>(undefined);
   const index = Math.max(0, pages.entries.findIndex(entry => cardKey(entry) === anchor));
   const history = accounts.filter(row => row.model.search?.empty === 'recent');
+  const recent = pages.history;
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const) : route.title ?? first?.name;
   function submit(value: string) {
     clearTimeout(delay.current);
@@ -81,18 +82,12 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   }
   async function clearHistory() {
     fail(false);
-    try {
-      await Promise.all(history.map(({ model, slot }) => {
-        const ids = pages.entries.filter(entry => entry.slot.slotId === slot.slotId).map(entry => entry.card.id);
-        return ids.length ? hub.recordSearch(slot.slotId, model.revision, ids, false) : undefined;
-      }));
-      pages.reload();
-    } catch { fail(true); }
+    try { await recent.clear(); } catch { fail(true); }
   }
   const cardActions: TVCardActions = { ...actions, merged: actions.merged || search && accounts.length > 1, width, selection: anchor,
     select(entry, action) {
       const account = history.find(row => row.slot.slotId === entry.slot.slotId);
-      if (search && term && account) void hub.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => fail(true));
+      if (search && term && account) void hub.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id]).catch(() => fail(true));
       if (entry.card.kind === 'photo') view(cardKey(entry));
       else actions.select(entry, action);
     } };
@@ -128,7 +123,14 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         <Action label={t('catalog:all')} checked={!currentGroup} press={() => choose(undefined)} />
         {groups.map(key => <Action key={key} label={t(`catalog:${key}` as const)} checked={currentGroup === key} press={() => choose(key)} />)}
       </ScrollView>}
-      {!term && history.length > 0 && pages.entries.length > 0 && <Action label={t('catalog:clearHistory')} press={() => void clearHistory()} />}
+      {!!recent.choices.length && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={actionListContent}>
+        {recent.choices.map(choice => <Action key={choice.slotId} disabled={recent.clearing}
+          label={t('catalog:clearHistory') + (accounts.length > 1 ? ' · ' + choice.label : '')} press={() => recent.ask(choice)} />)}
+      </ScrollView>}
+      {recent.review && <ConfirmationDialog title={t('catalog:clearHistory')} label={t('catalog:clearHistory')}
+        cancel={() => recent.ask()} busy={recent.clearing} confirm={() => void clearHistory()}>
+        <Text className="text-secondary text-lg">{t('catalog:clearHistoryConfirm', { name: recent.review.label })}</Text>
+      </ConfirmationDialog>}
     </> : <>
       {!(route.type === 'library' && (route.parentId || route.filters)) && <CatalogTabs items={tabs} selected={tab}
         label={value => t(`catalog:${value}` as const)}

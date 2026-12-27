@@ -248,6 +248,7 @@ export function openLibrarySource(host?: LibraryHost) {
       libraryFilters: (...args) => call('libraryFilters', ...args),
       searchCatalog: (...args) => call('searchCatalog', ...args),
       recordSearch: (...args) => call('recordSearch', ...args),
+      clearSearchHistory: (...args) => call('clearSearchHistory', ...args),
       homeEditor: (...args) => call('homeEditor', ...args),
       homeCandidates: (...args) => call('homeCandidates', ...args),
       editHome: (...args) => call('editHome', ...args),

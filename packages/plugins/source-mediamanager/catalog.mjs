@@ -27,7 +27,9 @@ import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 
 const pageSize = 40;
-const accountHistory = async () => ({ tracks: true, search: false });
+// Compatible clients and imported accounts can have a search history even
+// though the native search landing page offers suggestions.
+const accountHistory = async () => ({ tracks: true, search: true });
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request @param {string} serverId */
 function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({

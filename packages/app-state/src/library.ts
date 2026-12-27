@@ -1950,10 +1950,16 @@ export function createLibraryHub(
       if (!session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
       return withPersonalAccess(slotId, 'online', () => session.searchCatalog!(revision, query));
     },
-    async recordSearch(slotId: string, revision: string, ids: readonly string[], selected: boolean) {
+    async recordSearch(slotId: string, revision: string, ids: readonly string[]) {
       const session = requirePlayable(slotId).session;
       if (!session.recordSearch) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.recordSearch!(revision, ids, selected));
+      return withPersonalAccess(slotId, 'online', () => session.recordSearch!(revision, ids));
+    },
+    async clearSearchHistory(slotId: string, revision: string, historyRevision: string) {
+      return withRevocableWrite(slotId, 'presentation', (session, signal) => {
+        if (!session.clearSearchHistory || !historyRevision) throw new Error('forbidden');
+        return session.clearSearchHistory(revision, historyRevision, signal);
+      });
     },
     async homeEditor(slotId: string, revision: string) {
       const session = requirePlayable(slotId).session;

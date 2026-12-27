@@ -37,7 +37,7 @@ export function artwork(card: SourceMediaCard, shape: SourceCardShape) {
   return thumbnailShape(shape) === 'landscape' ? card.thumbUrl ?? card.backdropUrl ?? card.posterUrl : card.posterUrl ?? card.thumbUrl;
 }
 
-export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'libraryPage' | 'libraryFilters' | 'homeEditor' | 'homeCandidates'
+export type HomeClient = Pick<Hub, 'photo' | 'presentation' | 'fetchPage' | 'homeStructure' | 'searchCatalog' | 'recordSearch' | 'clearSearchHistory' | 'libraryPage' | 'libraryFilters' | 'homeEditor' | 'homeCandidates'
   | 'editHome' | 'updatePresentation' | 'refreshItem' | 'setPlayed' | 'hideFromResume' | 'setFavorite' | 'saveLibraryOrders'>;
 export type ConnectionOverview = Awaited<ReturnType<Hub['connectionOverview']>>;
 
@@ -280,7 +280,7 @@ export function appendCards(existing: readonly SourceMediaCard[], incoming: Sour
 export async function refreshVisiblePages<T>(
   read: (offset: number, remaining: number) => Promise<{
     entries: readonly T[]; next: number | null; total?: number; start?: number; alphabet?: SourceCardPage['alphabet'];
-    prefixes?: SourceCardPage['prefixes'];
+    prefixes?: SourceCardPage['prefixes']; historyRevision?: string;
   }>,
   key: (entry: T) => string, pages: number, cancelled: () => boolean, offset = 0, until?: number,
 ) {
@@ -296,6 +296,7 @@ export async function refreshVisiblePages<T>(
     prefixes ??= page.prefixes;
     if (cancelled() || page.next === null || pageCount >= pages || until !== undefined && page.next >= until) {
       return { entries: [...entries.values()], next: page.next, total: page.total, start, alphabet: page.alphabet,
+        ...(page.historyRevision && { historyRevision: page.historyRevision }),
         ...(prefixes ? { prefixes } : {}), pageCount, manualMore: page.next !== null && before === entries.size };
     }
     offset = page.next;

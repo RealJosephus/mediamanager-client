@@ -49,6 +49,8 @@ export interface SourceMediaCard extends SourceCatalogEntry {
 export interface SourceCardPage {
   entries: readonly SourceMediaCard[];
   next: number | null;
+  /** One-use permission to clear all recent searches on this account, including older entries outside the page. */
+  historyRevision?: string;
   total?: number;
   start?: number;
   alphabet?: 'filter' | 'jump';
@@ -285,7 +287,8 @@ export interface SourcePresentationContract extends SourcePlaylistContract, Sour
   libraryPage(revision: string, query: SourceLibraryRequest): Promise<SourceCardPage>;
   libraryFilters?(revision: string, scope: SourceLibraryScope): Promise<SourceLibraryFacets>;
   searchCatalog(revision: string, query: SourceSearchRequest): Promise<SourceCardPage>;
-  recordSearch(revision: string, ids: readonly string[], selected: boolean): Promise<void>;
+  recordSearch(revision: string, ids: readonly string[]): Promise<void>;
+  clearSearchHistory?(revision: string, historyRevision: string, signal?: AbortSignal): Promise<void>;
   homeEditor(revision: string): Promise<SourceHomeEditor>;
   homeCandidates?(revision: string, request: SourceHomeCandidateRequest): Promise<SourceHomeCandidatePage>;
   /** Check cancellation after each asynchronous review and before every write, including local preferences. */

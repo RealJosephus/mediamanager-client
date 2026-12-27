@@ -7,6 +7,7 @@ import type { WorkSelection } from './video.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { facetNames, facetTitles, useLibraryFilters } from './catalog-filters.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
+import { accountChoices } from './accounts.ts';
 
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
@@ -334,6 +335,7 @@ export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage & Pi
   const start = previous || !cursor ? page.start ?? offset : cursor.start ?? 0;
   const stalled = !previous && next !== null && next <= offset && existing.length === entries.length ? (cursor?.stalled ?? 0) + 1 : 0;
   return { entries, start, next: next === null ? null : Math.max(next, offset), total: page.total,
+    ...(page.historyRevision && { historyRevision: page.historyRevision }),
     pageCount: (cursor?.pageCount ?? 0) + (page.pageCount ?? 1),
     manualMore: previous ? cursor?.manualMore : page.manualMore || next !== null && existing.length === entries.length,
     prefixes: page.prefixes ?? cursor?.prefixes,
@@ -431,7 +433,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     void read.then(page => put(revalidate ? acceptPage(undefined, page, offset, false) : acceptPage(old, page, offset, previous)), error => {
       const failed = error instanceof Error ? error.message : 'unavailable';
       const discard = changed || ['unauthorized', 'forbidden', 'configuration-changed'].includes(failed);
-      if (revalidate && !discard && before.entries.length) return;
+      if (revalidate && !discard && before.entries.length && !before.historyRevision) return;
       put(discard ? { entries: [], next: 0, failed } : { ...before, failed, retryPrevious: previous, loading: false });
     }).finally(() => { if (pending.get(id) === operation) pending.delete(id); });
   }
@@ -458,8 +460,18 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   }, [sources, active, foreground, key, refreshToken]);
   const result = useMemo(() => {
     const known = new Map<string, CatalogCard>(), pending: Target[] = [], failed: Target[] = [], more: Target[] = [], previous: Target[] = [];
+    const recent: { target: Target; revision: string }[] = [];
+    let hasHistory = false;
     for (const target of targets) {
       const page = pages.get(target.id);
+      // Determine ownership before merging duplicate cards. A suggestion on
+      // another account must never authorize clearing this one's history.
+      if (route.type === 'search' && !options.text && !target.identifier && target.model.search?.empty === 'recent' && page?.entries.length) {
+        hasHistory = true;
+        if (page.historyRevision && page.revision === target.model.revision && !target.presentationState && !page.loading && !page.failed) {
+          recent.push({ target, revision: page.historyRevision });
+        }
+      }
       if (target.presentationState === 'refreshing' || !target.presentationState && (!page || page.loading)) pending.push(target);
       if (target.presentationState === 'stale' || page?.failed) failed.push(target);
       else if (!target.presentationState && page && !page.loading) {
@@ -480,8 +492,48 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       const page = pages.get(target.id);
       return !page?.entries.length && !page?.direction && !page?.failed;
     });
-    return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial };
+    return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial, recent, hasHistory };
   }, [pages, sources]);
+  const [review, setReview] = useState<{ slotId: string; revision: string; label: string }>();
+  const [clearing, setClearing] = useState(false);
+  const clearingNow = useRef(false);
+  const labels = result.recent.length ? accountChoices(home.scope.slots) : [];
+  const choices = result.recent.map(({ target, revision }) => ({
+    slotId: target.slot.slotId, revision, label: labels.find(row => row.value === target.slot.slotId)!.label,
+  }));
+  const selected = review && foreground && result.recent.find(({ target, revision }) =>
+    target.slot.slotId === review.slotId && revision === review.revision);
+  useEffect(() => {
+    if (review && !selected && !clearing) setReview(undefined);
+  }, [review, selected, clearing]);
+  const history = {
+    choices, review: selected ? review : undefined, clearing,
+    ask(choice?: typeof review) { if (!clearingNow.current) setReview(choice); },
+    async clear() {
+      if (!selected || clearingNow.current || current.current !== active || !live.current) return;
+      const { target, revision } = selected;
+      if (active.get(target.id)?.historyRevision !== revision || inFlight.current.has(target.id)) {
+        setReview(undefined);
+        throw new Error('configuration-changed');
+      }
+      clearingNow.current = true;
+      setClearing(true);
+      try {
+        await client.clearSearchHistory(target.slot.slotId, target.model.revision, revision);
+      } finally {
+        clearingNow.current = false;
+        setReview(undefined);
+        setClearing(false);
+        // A lost response can still mean the server cleared the account. Drop
+        // the consumed grant and reload just that source, even on failure.
+        if (current.current === active && live.current && active.get(target.id)?.historyRevision === revision) {
+          active.delete(target.id);
+          setState({ key, pages: new Map(active) });
+          request(target);
+        }
+      }
+    },
+  };
   const [random, shuffle] = useState<{ key: string; original: CatalogCard[]; entries: CatalogCard[] }>();
   const only = targets.length === 1 ? pages.get(targets[0]!.id) : undefined;
   const mixed = random?.key === key && random.original === result.entries;
@@ -505,7 +557,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
-  return { ...result, key, targets, facets, mixed, single: only, alphabet, prefixes, total, parents, entries: mixed ? random.entries : result.entries,
+  return { ...result, history, key, targets, facets, mixed, single: only, alphabet, prefixes, total, parents, entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),

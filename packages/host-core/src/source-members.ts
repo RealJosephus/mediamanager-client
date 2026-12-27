@@ -15,7 +15,7 @@ export const sourceMembers = {
   playlistSettings: 'method', savePlaylistSettings: 'method',
   reviewListDeletion: 'method', deleteMediaList: 'method',
   collectionDirectory: 'method', editCollection: 'method',
-  searchCatalog: 'method', recordSearch: 'method', resolveMediaLink: 'method',
+  searchCatalog: 'method', recordSearch: 'method', clearSearchHistory: 'method', resolveMediaLink: 'method',
   presentation: 'method', fetchPage: 'method', libraryPage: 'method', libraryFilters: 'method', homeEditor: 'method',
   homeCandidates: 'method',
   editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',
@@ -64,7 +64,7 @@ export const signalArguments: Readonly<Record<string, number | undefined>> = {
   bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
   playlistSettings: 2, savePlaylistSettings: 2,
   reviewPlaylistAddition: 2, reviewListDeletion: 2, deleteMediaList: 2,
-  editHome: 2, updatePresentation: 2, refreshItem: 3, approveDeviceSignIn: 1,
+  editHome: 2, updatePresentation: 2, refreshItem: 3, approveDeviceSignIn: 1, clearSearchHistory: 2,
   sendDeviceCommand: 3, editDeviceQueue: 4, setPlaybackReceiver: 2,
   scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,
 } satisfies SignalArguments;

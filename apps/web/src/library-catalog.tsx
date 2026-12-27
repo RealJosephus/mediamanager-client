@@ -20,7 +20,7 @@ import { BrowseCardLayout, CardButton, CatalogEmptyState, SkeletonCard, type Cat
 import { CatalogTabs } from './catalog-rail';
 import { focusAndReveal, moveInGrid } from './gamepad-navigation';
 import { Icon } from './icon';
-import { Modal, useModal } from './modal';
+import { Confirmation, Modal, useModal } from './modal';
 import { AnchoredPopover, ChoiceMenu, MultiChoiceMenu, SettingSwitch } from './selection-controls';
 import { LibraryHeading } from './library-heading';
 import { LibrarySearchFields, usePageAction, useSearchResultFocus } from './library-search';
@@ -365,7 +365,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const title = search ? t('library:search') : route.type === 'category' ? t(`catalog:${route.kind}` as const)
     : route.title || first?.name || t('home:library');
   const history = libraryAccounts.filter(account => account.model.search?.empty === 'recent');
-  const hasHistory = history.some(({ slot }) => pages.entries.some(entry => entry.slot.slotId === slot.slotId));
+  const { hasHistory, history: recent } = pages;
   useEffect(() => {
     if (search && foreground) input.current?.focus();
     return () => clearTimeout(timer.current);
@@ -400,18 +400,15 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   async function clearHistory() {
     setFailed(false);
     try {
-      await Promise.all(history.map(({ model, slot }) => {
-        const ids = pages.entries.filter(entry => entry.slot.slotId === slot.slotId).map(entry => entry.card.id);
-        return ids.length ? actions.source.home.recordSearch(slot.slotId, model.revision, ids, false) : undefined;
-      }));
-      pages.reload();
+      await recent.clear();
+      input.current?.focus({ preventScroll: true });
     } catch { setFailed(true); }
   }
   const cardActions: CatalogActions = { ...actions, merged: actions.merged || search && libraryAccounts.length > 1,
     openCard(entry, action, trigger) {
       const account = history.find(row => row.slot.slotId === entry.slot.slotId);
       if (search && term && account && action !== 'download') {
-        void actions.source.home.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id], true).catch(() => setFailed(true));
+        void actions.source.home.recordSearch(entry.slot.slotId, account.model.revision, [entry.card.id]).catch(() => setFailed(true));
       }
       if (entry.card.kind === 'photo') viewPhoto(cardKey(entry));
       else actions.openCard(entry, action, trigger);
@@ -523,8 +520,13 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       {downloadsFailed && <RetryNotice message={t('library:downloadError')} pending={stored.retrying} retry={stored.retry} />}
       {!term && pages.entries.length > 0 && <div className="library-nav">
         <h2>{t(hasHistory ? 'catalog:recentSearch' : 'catalog:suggestions')}</h2>
-        {hasHistory && <button className="secondary" onClick={() => void clearHistory()}>{t('catalog:clearHistory')}</button>}
+        {recent.choices.map(choice => <button key={choice.slotId} className="secondary" disabled={recent.clearing}
+          onClick={() => recent.ask(choice)}>{t('catalog:clearHistory')}{libraryAccounts.length > 1 && <> · <bdi>{choice.label}</bdi></>}</button>)}
       </div>}
+      {recent.review && <Confirmation title={t('catalog:clearHistory')} onCancel={() => recent.ask()} busy={recent.clearing}
+        action={{ label: t('catalog:clearHistory'), danger: true, run: () => void clearHistory() }}>
+        <p>{t('catalog:clearHistoryConfirm', { name: recent.review.label })}</p>
+      </Confirmation>}
       {failed && <p role="alert">{t('library:requestError')}</p>}
     </> : <>
       <div className="catalog-navigation" data-inline={showTabs && !sorts || undefined}>

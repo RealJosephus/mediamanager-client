@@ -1007,17 +1007,64 @@ test('search suggestions and recent selections are scoped to a confirmed revisio
   await local.session.searchCatalog!(a.revision, { text: '', offset: 0, limit: 48 });
   assert.equal(local.calls.at(-1)?.query.get('Limit'), '20');
   assert.equal(local.calls.at(-1)?.query.get('SortBy'), 'IsFavoriteOrLiked,Random');
-  await assert.rejects(local.session.recordSearch!(a.revision, [episode], true), /forbidden/);
+  await assert.rejects(local.session.recordSearch!(a.revision, [episode]), /forbidden/);
+  assert.equal(local.session.clearSearchHistory, undefined);
   const b = await server.session.presentation!({ television: false });
   assert.equal(b.search?.empty, 'recent');
-  await server.session.searchCatalog!(b.revision, { text: '', offset: 0, limit: 48 });
+  const search = (text = '') => server.session.searchCatalog!(b.revision, { text, offset: 0, limit: 48 });
+  const recent = await search();
   assert.equal(server.calls.at(-1)?.query.get('WasSearched'), 'true');
-  await server.session.recordSearch!(b.revision, [episode], false);
-  assert.deepEqual(server.calls.at(-1)?.body, { Ids: [episode], WasSearched: false });
-  await assert.rejects(server.session.recordSearch!(b.revision, [show], true), /forbidden/);
+  assert.ok(recent.historyRevision);
+  await assert.rejects(server.session.recordSearch!(b.revision, [episode]), /forbidden/);
+  assert.equal((await search('beginning')).historyRevision, undefined);
+  await server.session.recordSearch!(b.revision, [episode]);
+  assert.equal(server.calls.at(-1)?.path, 'Users/' + user + '/SearchedItems');
+  assert.deepEqual(server.calls.at(-1)?.body, { Ids: [episode] });
+  await assert.rejects(server.session.recordSearch!(b.revision, [show]), /forbidden/);
+  const clear = (revision: string, signal?: AbortSignal) => server.session.clearSearchHistory!(b.revision, revision, signal);
+  await assert.rejects(clear(recent.historyRevision), /configuration-changed/);
+  const previous = await search(), next = await search();
+  await assert.rejects(clear(previous.historyRevision!), /configuration-changed/);
+  await assert.rejects(clear(next.historyRevision!, AbortSignal.abort()), /forbidden/);
+  const actions = await Promise.allSettled([clear(next.historyRevision!), clear(next.historyRevision!)]);
+  assert.equal(actions.filter(outcome => outcome.status === 'fulfilled').length, 1);
+  await assert.rejects(clear(next.historyRevision!), /configuration-changed/);
+  const writes = server.calls.filter(call => call.method === 'POST' && call.path !== 'Users/AuthenticateByName');
+  assert.deepEqual(writes.map(row => row.path), ['Users/' + user + '/SearchedItems', 'Users/' + user + '/RecentlySearched/Delete']);
+  assert.deepEqual(writes[1]!.body, {});
   const before = server.calls.length;
   await assert.rejects(server.session.searchCatalog!(b.revision, { text: 'https://private.invalid/?key=secret', offset: 0, limit: 48 }), /request/);
   assert.equal(server.calls.length, before);
+});
+
+test('only the latest nonempty history page on the same personal session authorizes a clear', async () => {
+  const late = Promise.withResolvers<Response>();
+  const started = Promise.withResolvers<void>();
+  const rows = { Items: [showCard], TotalRecordCount: 1 };
+  let read = 0;
+  const options = { version: '4.10.0.5', sections: [] };
+  const first = await fixture(emby, { ...options, pager() {
+    if (++read === 1) { started.resolve(); return late.promise; }
+    return Response.json(read === 2 ? { Items: [], TotalRecordCount: 0 } : rows);
+  } });
+  const other = await fixture(emby, options);
+  const model = () => first.session.presentation!({ television: false });
+  const { revision } = await model();
+  const query = { text: '', offset: 0, limit: 20 };
+  const search = () => first.session.searchCatalog!(revision, query);
+  const delayed = search();
+  await started.promise;
+  assert.equal((await search()).historyRevision, undefined);
+  late.resolve(Response.json(rows));
+  assert.equal((await delayed).historyRevision, undefined);
+  const grant = (await search()).historyRevision!;
+  assert.ok(grant);
+  const tv = await other.session.presentation!({ television: true });
+  await other.session.searchCatalog!(tv.revision, query);
+  await assert.rejects(other.session.clearSearchHistory!(tv.revision, grant), /configuration-changed/);
+  const updated = await model();
+  await assert.rejects(first.session.clearSearchHistory!(updated.revision, grant), /configuration-changed/);
+  for (const { calls } of [first, other]) assert.ok(!calls.some(row => row.path.endsWith('/RecentlySearched/Delete')));
 });
 
 for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {

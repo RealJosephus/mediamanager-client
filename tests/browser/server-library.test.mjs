@@ -4300,6 +4300,18 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     if (emby && path === '/System/Ping') return res.end('Emby Server');
     if (emby && path === '/System/Info/Public') return json({ Version: dynamic ? '4.10.1.0' : '4.8.1.0', Id: 'tv' });
     if (dynamic) {
+      if (dynamic.recent && path === '/Users/' + user + '/Items' && url.searchParams.get('WasSearched') === 'true') {
+        dynamic.reads++;
+        const Items = dynamic.recent.slice(0, Number(url.searchParams.get('Limit')));
+        return json({ Items, TotalRecordCount: dynamic.recent.length });
+      }
+      if (dynamic.recent && req.method === 'POST' && ['/Users/' + user + '/SearchedItems', '/Users/' + user + '/RecentlySearched/Delete'].includes(path)) {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        dynamic.writes.push({ path, body });
+        if (path.endsWith('/RecentlySearched/Delete')) dynamic.recent.length = 0;
+        return res.writeHead(204).end();
+      }
       if (path === '/usersettings/' + user) return json({});
       if (path === '/Users/' + user + '/HomeSections') {
         if (req.method === 'GET') return json(dynamic.rows);
@@ -4335,7 +4347,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       }
     }
     if (path === '/System/Info/Public') return res.end(JSON.stringify({ ProductName: 'MediaManager' }));
-    const Policy = guide ? { EnableLiveTvAccess: true, EnableLiveTvManagement: true }
+    const Policy = dynamic?.recent ? { IsAdministrator: false, EnableMediaPlayback: true, EnableUserPreferenceAccess: true }
+      : guide ? { EnableLiveTvAccess: true, EnableLiveTvManagement: true }
       : editor ? { IsAdministrator: editor.allowed } : undefined;
     if (guide && (path.startsWith('/LiveTv/') || path.endsWith('/PlaybackInfo'))) {
       guide.paths.push(path);
@@ -4373,7 +4386,7 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     if (path === '/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Ava', Policy }, ServerId: 'tv', AccessToken: 'login' });
     if (path === '/Users/' + user) {
       res.setHeader('ETag', '"account-' + accountVersion + '"');
-      return json({ Id: user, Configuration: configuration, Policy });
+      return json({ Id: user, Configuration: configuration, Policy, ...(dynamic?.recent && { ServerId: 'tv', Name: 'Ava' }) });
     }
     if (!emby && path === '/Users/' + user + '/GroupingOptions') return json(groups);
     if (!emby && path === '/Items/Filters2') return json({ Genres: [], Tags: [], Years: [2025], OfficialRatings: [] });
@@ -5253,6 +5266,31 @@ function audioPreference(dialog) {
     },
   };
 }
+
+test('recent searches require account confirmation and clear the entire server history without marking items again', async t => {
+  const dynamic = { rows: [{ Id: 'views', SectionType: 'userviews', Name: 'My Media' }], reads: 0, writes: [],
+    recent: Array.from({ length: 24 }, (_, i) => ({ Id: String(i + 100), Name: 'Recent film ' + i, Type: 'Movie' })) };
+  const { page, user } = await openSearchCatalog(t, { emby: true, dynamic });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const catalog = page.locator('.catalog-view');
+  const clear = catalog.getByRole('button', { name: 'Clear recent searches', exact: true });
+  await clear.click();
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByText(/Clear all recent searches for .*Ava.*including items not shown here/).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(dynamic.writes, []);
+  assert.equal(await catalog.locator('.card-link').count(), 20);
+  const reads = dynamic.reads;
+  await clear.click();
+  const refreshed = page.waitForResponse(response => new URL(response.url()).searchParams.get('WasSearched') === 'true');
+  await dialog.getByRole('button', { name: 'Clear recent searches' }).click();
+  assert.equal((await refreshed).status(), 200);
+  await clear.waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => !document.querySelector('.catalog-view .card-link'));
+  assert.ok(dynamic.reads > reads);
+  assert.deepEqual(dynamic.writes, [{ path: '/Users/' + user + '/RecentlySearched/Delete', body: '' }]);
+  assert.equal(dynamic.recent.length, 0);
+});
 
 test('dynamic home sections search scoped tags, save filters and choose playlists without entering identifiers', async t => {
   const dynamic = { rows: [{ Id: 'views', SectionType: 'userviews', Name: 'My Media' }],

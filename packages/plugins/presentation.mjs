@@ -65,6 +65,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   // Never reuse an earlier editor's revision on the replacement session.
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let generation = 0;
+  let historyRead = 0;
+  /** @type {string | undefined} */
+  let historyRevision;
   /** @type {Awaited<ReturnType<typeof load>> | undefined} */
   let active;
   /** @type {{revision: string; sources: Row[]; views: View[]; groups?: Awaited<ReturnType<typeof getGroups>>;
@@ -186,6 +189,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {Contract['presentation']} */
   async function presentation(options) {
     const epoch = ++generation;
+    historyRevision = undefined;
     editor = undefined; active = undefined;
     const result = await load(options, epoch);
     if (epoch !== generation) throw new Error('configuration-changed');
@@ -229,19 +233,44 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const searchCatalog = async (revision, query) => {
     const state = check(revision), search = state.model.search;
     if (!search) throw new Error('unsupported');
+    const recent = search.empty === 'recent' && !query.text.trim() && !query.group && !query.offset;
+    const read = recent ? ++historyRead : undefined;
+    if (recent) historyRevision = undefined;
     const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes, get, map: state.map });
     check(revision);
-    if (search.empty === 'recent') for (const entry of page.entries) state.searchableItems.add(entry.id);
+    if (read === historyRead && page.entries.length && state.policy.IsDisabled !== true) {
+      historyRevision = revision + '/' + read;
+      return { ...page, historyRevision };
+    }
+    if (search.empty === 'recent' && query.text.trim()) for (const entry of page.entries) state.searchableItems.add(entry.id);
     return page;
   };
 
   /** @type {Contract['recordSearch']} */
-  const recordSearch = async (revision, ids, selected) => {
+  const recordSearch = async (revision, ids) => {
     const state = check(revision);
-    if (state.model.search?.empty !== 'recent' || !ids.length || typeof selected !== 'boolean' ||
+    if (state.model.search?.empty !== 'recent' || !ids.length || state.policy.IsDisabled === true ||
         ids.some(id => !state.searchableItems.has(id))) throw new Error('forbidden');
-    await post(accountPath + '/SearchedItems', { Ids: ids, WasSearched: selected });
+    ++historyRead;
+    historyRevision = undefined;
+    await post(accountPath + '/SearchedItems', { Ids: ids });
     check(revision);
+  };
+
+  // SearchedItems always marks the supplied IDs. Clearing is a separate
+  // account-wide operation, never a request to unmark the first page.
+  /** @type {NonNullable<Contract['clearSearchHistory']>} */
+  const clearSearchHistory = async (revision, expected, signal) => {
+    const state = check(revision, signal);
+    if (state.model.search?.empty !== 'recent' || !expected) throw new Error('forbidden');
+    if (historyRevision !== expected) throw new Error('configuration-changed');
+    const { policy } = await readAccount(signal);
+    check(revision, signal);
+    if (policy.IsDisabled === true) throw new Error('forbidden');
+    if (historyRevision !== expected) throw new Error('configuration-changed');
+    historyRevision = undefined;
+    await request(accountPath + '/RecentlySearched/Delete', { method: 'POST', signal: bounded(signal) });
+    check(revision, signal);
   };
 
   /** @type {Contract['homeEditor']} */
@@ -456,6 +485,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const hideFromResume = async (itemId, hide) => {
     await request(accountPath + '/Items/' + encodeURIComponent(checkedId(itemId)) + '/HideFromResume?Hide=' + String(hide), { method: 'POST' });
   };
-  return { ...playlistMethods({ root, userId, request, variant, native, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch, homeEditor, editHome, updatePresentation, refreshItem, setPlayed,
+  return { ...playlistMethods({ root, userId, request, variant, native, check, readAccount, collectionWrites }), presentation, fetchPage, libraryPage, libraryFilters, searchCatalog, recordSearch,
+    ...(variant && { clearSearchHistory }), homeEditor, editHome, updatePresentation, refreshItem, setPlayed,
     ...sectionEditor ? { homeCandidates } : {}, ...variant ? { hideFromResume } : {} };
 }
