@@ -14,6 +14,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
+import { confirmedSubtitleChoice } from './subtitle-choice';
 import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
 import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
@@ -296,19 +297,27 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const interruptions = useRef(0);
   const manualTracks = useRef<Partial<Record<TrackKind, number>>>({});
   const delays = useRef<TrackDelays>({ audio: 0, subtitle: 0, ...network?.delays }).current;
-  const rememberTrack = useCallback((list: PlaybackTracks, kind: TrackKind) => {
+  const saveSubtitles = useCallback((primary: number | undefined, confirmed: boolean) => {
+    if (!network?.saveSubtitlePair) return;
+    const choice = confirmedSubtitleChoice(delays, primary, confirmed);
+    if (choice !== undefined) void network.saveSubtitlePair(choice).catch(() => setCommandError(t('library:trackError')));
+  }, [network, delays, t]);
+  const rememberTrack = useCallback((list: PlaybackTracks, kind: TrackKind, confirmedSecondary?: boolean) => {
     if (list.revision !== trackRevision.current) return;
     const choice = network ? sourceTracks(list, network.stream, externalIds.current)[kind] : deviceTrack(list, kind);
-    if (pictureTracks.current?.revision === list.revision) pictureTracks.current[kind] = choice.selected;
-    if (choice.selected === undefined) delete manualTracks.current[kind];
-    else manualTracks.current[kind] = choice.selected;
+    const selected = kind === 'subtitle' && rewindRef.current ? rewindRef.current.persistent(choice.selected) : choice.selected;
+    if (pictureTracks.current?.revision === list.revision) pictureTracks.current[kind] = selected;
+    if (selected === undefined) delete manualTracks.current[kind];
+    else manualTracks.current[kind] = selected;
     if (kind === 'subtitle') {
       delays.secondaryIndex = choice.secondary;
       delays.subtitle = list.subtitleDelayMs ?? 0;
       delays.secondary = list.secondarySubtitleDelayMs ?? 0;
       delays.layout = list.subtitleLayout;
+      if (confirmedSecondary !== undefined) saveSubtitles(selected, confirmedSecondary);
+      else if (selected !== delays.confirmedPrimary) delete delays.confirmedPrimary;
     }
-  }, [network, delays]);
+  }, [network, delays, saveSubtitles]);
   const split = useMemo(() => {
     if (!network?.stream.separateVideo) return;
     const life = new AbortController();
@@ -1046,6 +1055,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd}
         levels={levels}
         temporary={temporary !== undefined} manualSubtitle={rewind?.cancel} onSelection={rememberTrack}
+        onSubtitleTiming={revision => {
+          if (revision === trackRevision.current) saveSubtitles(delays.confirmedPrimary, false);
+        }}
         expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
         quality={quality} delays={delays} collision={state?.subtitleCollision}
         timeline={timeline} onChapters={setLocalChapters}

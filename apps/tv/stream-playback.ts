@@ -2,11 +2,11 @@ import type { LibraryStream } from '@mediamanager/app-state/library';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import type { LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import type { TrackDelays as Delays } from '@mediamanager/app-state/track-delay';
-import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
+import type { SubtitleLayout, SubtitlePair } from '@mediamanager/app-state/subtitle-layout';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
 
 // Local decoder state only. The receiver and the server continue to see the primary stream index.
-export type TrackDelays = Delays & { secondaryIndex?: number; layout?: SubtitleLayout };
+export type TrackDelays = Delays & { secondaryIndex?: number; layout?: SubtitleLayout; confirmedPrimary?: number };
 
 export interface StreamClock {
   time: number;
@@ -30,6 +30,7 @@ export interface StreamPlayback<State extends StreamClock = StreamClock> {
   delays?: TrackDelays;
   restoreAudio?: number;
   restoreSubtitle?: number;
+  saveSubtitlePair?(value: SubtitlePair | null): Promise<void>;
   restoreRendition?: QualityOption;
   switchStream?(change: { qualityId: string; audioIndex?: never } | { audioIndex: number; qualityId?: never },
     delays: TrackDelays, levels?: PlaybackLevels): Promise<void>;

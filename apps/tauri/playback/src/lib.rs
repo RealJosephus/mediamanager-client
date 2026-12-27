@@ -897,19 +897,14 @@ impl<S> NativePlayer<S> {
             let audio = self
                 .property(c"current-tracks/audio/id")
                 .and_then(|v| v.parse::<u32>().ok());
-            let subtitle = self
-                .property(c"current-tracks/sub/id")
-                .and_then(|v| v.parse::<u32>().ok());
-            let secondary = self
-                .property(c"current-tracks/sub2/id")
-                .and_then(|v| v.parse::<u32>().ok());
+            let [subtitle, secondary] = self.subtitle_pair().unwrap_or_default();
             for index in 0..count {
                 let field = |key: &str| {
                     self.property(&CString::new(format!("track-list/{index}/{key}")).ok()?)
                 };
                 let (kind, selected_id) = match field("type").as_deref() {
                     Some("audio") => (TrackKind::Audio, audio),
-                    Some("sub") => (TrackKind::Subtitle, subtitle),
+                    Some("sub") => (TrackKind::Subtitle, Some(subtitle)),
                     _ => continue,
                 };
                 if let Some(id) = field("id").and_then(|v| v.parse().ok()) {
@@ -919,7 +914,7 @@ impl<S> NativePlayer<S> {
                         title: field("title"),
                         language: field("lang"),
                         selected: selected_id == Some(id),
-                        selected_secondary: kind == TrackKind::Subtitle && secondary == Some(id),
+                        selected_secondary: kind == TrackKind::Subtitle && secondary == id,
                         forced: field("forced").as_deref() == Some("yes"),
                         source_index: (field("external").as_deref() != Some("yes"))
                             .then(|| field("ff-index").and_then(|value| value.parse().ok()))
@@ -1021,9 +1016,7 @@ impl<S> NativePlayer<S> {
             None
         };
         let result = apply();
-        if self.track_revision.get() != revision {
-            return Err("The selected media has changed".into());
-        }
+        self.check_subtitle_owner(revision)?;
         if let Some(target) = anchor {
             // Keep the selection even if the source stops accepting seeks.
             let restored = self.command(&["seek", &target.to_string(), "absolute+exact"]);
@@ -1077,11 +1070,11 @@ impl<S> NativePlayer<S> {
         // when adjusting either subtitle or the audio clock while playing.
         let seconds = track_delay_seconds(milliseconds)? + self.presentation_delay.get();
         let property = match kind {
-            TrackKind::Audio => "audio-delay",
-            TrackKind::Subtitle => "sub-delay",
-            TrackKind::Secondary => "secondary-sub-delay",
+            TrackKind::Audio => return self.command(&["set", "audio-delay", &seconds.to_string()]),
+            TrackKind::Subtitle => c"sub-delay",
+            TrackKind::Secondary => c"secondary-sub-delay",
         };
-        self.command(&["set", property, &seconds.to_string()])
+        self.write_subtitle_settings(revision, &[(property, seconds.to_string())])
     }
 
     pub fn statistics(&self) -> PlaybackStatistics {

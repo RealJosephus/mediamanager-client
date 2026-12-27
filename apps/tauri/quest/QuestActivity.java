@@ -158,7 +158,9 @@ public class QuestActivity extends Activity {
 
     private Intent playbackResult() {
         Intent request = getIntent();
-        Bundle current = tracks == null ? null : tracks.save();
+        // A network grant can only return controls through its private Binder.
+        // The panel keeps its original flat ids until it rebinds that grant.
+        Bundle current = request.hasExtra(QuestStreamLease.EXTRA) || tracks == null ? null : tracks.save();
         return new Intent().setData(request.getData()).putExtra("position", position).putExtra("paused", paused || ended)
             .putExtra("audioTrack", request.getIntExtra("audioTrack", -1))
             .putExtra("playbackLevels", request.getBundleExtra("playbackLevels"))

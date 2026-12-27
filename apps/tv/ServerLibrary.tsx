@@ -40,7 +40,8 @@ import { FileLibrary } from './FileLibrary';
 import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import type { TrackDelays } from '@mediamanager/app-state/track-delay';
+import type { TrackDelays } from './stream-playback';
+import { openSubtitleChoice } from './subtitle-choice';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Linking, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
@@ -75,7 +76,7 @@ type Run = { generation: number; cancelled?: boolean; queue: Sequence; movie: Li
   readTracks?: Parameters<NetworkPlayback['observe']>[1]; reportedAt: number; running: Promise<unknown>; stopped: boolean; started: boolean };
 type ResumeOptions = { levels?: import('@mediamanager/app-state/playback-levels').PlaybackLevels; mediaSourceId?: string;
   rendition?: QualityOption;
-  audioStreamIndex?: number; subtitleStreamIndex?: number; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
+  audioStreamIndex?: number; subtitleStreamIndex?: number; subtitleExplicit?: boolean; paused?: boolean; delays?: TrackDelays; quality?: QualityOption };
 
 function card(entry: SourceCatalogEntry, kind: Card['kind'], slotId?: string): Card {
   return { key: `${slotId ?? ''}:${entry.id}`, id: entry.id, title: entry.title, kind, slotId, poster: entry.posterUrl };
@@ -601,7 +602,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (result.failure) { setIssue(result.failure); return; }
       const { queue, target, preference } = result;
       queueMicrotask(() => {
-        if (mounted.current) void play(queue, target, target.position, { audioStreamIndex: preference.audio, subtitleStreamIndex: preference.subtitle });
+        if (mounted.current) void play(queue, target, target.position, { audioStreamIndex: preference.audio, subtitleStreamIndex: preference.subtitle,
+          subtitleExplicit: queue.steps[queue.index]?.role === 'main' && queue.tracks.subtitle !== undefined });
       });
     });
   }
@@ -690,16 +692,17 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         qualityId: resume.quality?.id, preferredTier: previous?.stream.preferredTier, recoveryId,
         supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
       }), cancelled)).finally(release);
+    const subtitleChoice = await openSubtitleChoice(hub, stream, resume);
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
-      network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, delays: resume.delays, levels: resume.levels, comments: libraryCommentMedia(hub, target),
+      network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels, comments: libraryCommentMedia(hub, target),
         bindTransport: receiver ? receive => {
           session.transport = receive;
           for (const command of session.deferred?.splice(0) ?? []) void Promise.resolve(receive(command))
             .catch(() => { if (!session.stopped) showReceiver('command-failed'); });
           return () => { if (session.transport === receive) session.transport = undefined; };
         } : undefined,
-        restoreAudio: resume.audioStreamIndex, restoreSubtitle: resume.subtitleStreamIndex, restoreRendition: resume.rendition,
+        restoreAudio: resume.audioStreamIndex, restoreRendition: resume.rendition,
         beginSeek: () => recovery.beginSeek(),
         failed(reason, delays, levels) {
           if (session.stopped || playerRef.current !== session || !mounted.current) return;

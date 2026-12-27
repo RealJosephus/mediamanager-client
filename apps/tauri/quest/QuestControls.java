@@ -284,6 +284,8 @@ final class QuestControls implements AutoCloseable {
             page = Math.min(page, pages - 1);
             row(DISMISS, 0, 4, 0, word("back", "Back"), false);
             if (page > 0) row(PREVIOUS, 1, 4, 0, word("previous", "Previous"), false);
+            if (menu == SUBTITLES && subtitles.size() > 2)
+                row(CAPTIONS_MENU, 2, 4, 0, word("secondarySubtitleTrack", "Secondary subtitles"), selection.state().secondary != 0);
             if (page + 1 < pages) row(NEXT, 3, 4, 0, word("next", "Next"), false);
             for (int n = 0; n < PAGE_SIZE; ++n) {
                 int i = PAGE_SIZE * page + n;
@@ -300,7 +302,7 @@ final class QuestControls implements AutoCloseable {
             row(LATER, 4, 5, 1, word("later", "+30 s"), false);
         }
         row(PLAY, 2, 5, 1, paused ? word("play", "Play") : word("pause", "Pause"), true);
-        int[] commands = { CHAPTERS, AUDIO, subtitles.size() > 2 ? CAPTIONS_MENU : SUBTITLES, PASSTHROUGH, DEPTH_TOGGLE, RECENTER, RETURN };
+        int[] commands = { CHAPTERS, AUDIO, SUBTITLES, PASSTHROUGH, DEPTH_TOGGLE, RECENTER, RETURN };
         boolean[] available = { seekable && !chapters.isEmpty(), audio.size() > 1, !subtitles.isEmpty() && (flags & SPATIAL) != 0,
             (flags & SUPPORTS_ROOM) != 0, (flags & SUPPORTS_DEPTH) != 0, true, true };
         String[] names = { word("chapters", "Chapters"), word("audio", "Audio"), word("subtitles", "Subtitles"),
@@ -331,7 +333,7 @@ final class QuestControls implements AutoCloseable {
             case PREVIOUS: page = Math.max(0, page - 1); return 0;
             case NEXT: ++page; return 0;
             case DISMISS:
-                menu = subtitles.size() > 2 && (menu == SUBTITLES || menu == SECONDARY || menu == LAYOUT) ? CAPTIONS_MENU : 0;
+                menu = menu == CAPTIONS_MENU ? SUBTITLES : menu == SECONDARY || menu == LAYOUT ? CAPTIONS_MENU : 0;
                 page = 0; return 0;
             case EARLIER: seconds = position - 30; break;
             case BACK_TEN: seconds = position - 10; break;
@@ -408,9 +410,10 @@ final class QuestControls implements AutoCloseable {
             String title = menu == CHAPTERS ? word("chapters", "Chapters") :
                 menu == AUDIO ? word("audio", "Audio") : menu == SECONDARY ? word("secondarySubtitleTrack", "Secondary subtitles") :
                 menu == LAYOUT ? word("subtitleLayout", "Subtitle layout") : word("subtitles", "Subtitles");
-            if (menu != CAPTIONS_MENU)
+            if (menu != CAPTIONS_MENU && !(menu == SUBTITLES && subtitles.size() > 2))
                 label(canvas, title + "   " + (page + 1) + " / " + pages, rtl ? WIDTH - 716 : 716, 46, 260, INK);
-            else if (collision) label(canvas, word("subtitleCollision", "Subtitles overlap"), 700, 46, 760, INK);
+            else if (menu == CAPTIONS_MENU && collision)
+                label(canvas, word("subtitleCollision", "Subtitles overlap"), rtl ? 450 : 700, 46, 760, INK);
         }
         for (Button button : buttons) {
             if (button.id == TIMELINE) continue;

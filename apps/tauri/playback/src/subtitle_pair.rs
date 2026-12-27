@@ -1,5 +1,6 @@
 use super::{NativePlayer, TrackKind};
 use serde::{Deserialize, Serialize};
+use std::ffi::CStr;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -8,6 +9,25 @@ pub struct SubtitleLayout {
     pub primary_margin: i32,
     pub secondary_margin: i32,
     pub lock: String,
+}
+
+impl SubtitleLayout {
+    fn settings(&self) -> [(&'static CStr, String); 5] {
+        let flag = |name: &str| if self.lock == name { "yes" } else { "no" };
+        [
+            (
+                c"sub-layout-primary-margin",
+                self.primary_margin.to_string(),
+            ),
+            (
+                c"sub-layout-secondary-margin",
+                self.secondary_margin.to_string(),
+            ),
+            (c"sub-layout-primary-lock", flag("primary").into()),
+            (c"sub-layout-secondary-lock", flag("secondary").into()),
+            (c"sub-layout", self.mode.clone()),
+        ]
+    }
 }
 
 #[derive(Deserialize)]
@@ -31,7 +51,7 @@ enum SubtitleCommand {
 }
 
 impl<S> NativePlayer<S> {
-    fn check_subtitle_owner(&self, revision: u64) -> Result<(), String> {
+    pub(super) fn check_subtitle_owner(&self, revision: u64) -> Result<(), String> {
         self.drain_events();
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
@@ -39,21 +59,115 @@ impl<S> NativePlayer<S> {
         Ok(())
     }
 
-    fn subtitle_pair(&self) -> [u32; 2] {
-        [c"current-tracks/sub/id", c"current-tracks/sub2/id"].map(|key| {
-            self.property(key)
-                .and_then(|value| value.parse().ok())
-                .unwrap_or_default()
-        })
+    pub(super) fn subtitle_pair(&self) -> Result<[u32; 2], String> {
+        // current-tracks may fall back to another selected track while lavfi
+        // owns an input. sid and secondary-sid read the actual slot directly.
+        let read = |key| match self.property(key).as_deref() {
+            Some("no" | "-2") => Some(0),
+            Some(value) => value.parse::<u32>().ok(),
+            None => None,
+        };
+        let pair = [
+            read(c"sid").ok_or("Primary track unavailable")?,
+            read(c"secondary-sid").ok_or("Secondary track unavailable")?,
+        ];
+        if pair[0] != 0 && pair[0] == pair[1] {
+            return Err("Invalid subtitle selection".into());
+        }
+        Ok(pair)
     }
 
-    fn write_subtitle_slot(&self, slot: usize, id: u32) -> Result<(), String> {
+    fn write_subtitle_slot(&self, revision: u64, slot: usize, id: u32) -> Result<(), String> {
+        self.check_subtitle_owner(revision)?;
         let value = if id == 0 {
             "no".to_owned()
         } else {
             id.to_string()
         };
         self.command(&["set", ["sid", "secondary-sid"][slot], &value])
+    }
+
+    fn assign_subtitles(&self, revision: u64, target: [u32; 2]) -> Result<(), String> {
+        let current = self.subtitle_pair()?;
+        // mpv cannot have the same track selected twice. Vacate the first
+        // slot only when transferring it to the second slot.
+        let release = current[0] != 0 && current[0] == target[1];
+        if release {
+            self.write_subtitle_slot(revision, 0, 0)?;
+        }
+        if current[1] != target[1] {
+            self.write_subtitle_slot(revision, 1, target[1])?;
+        }
+        if current[0] != target[0] && (!release || target[0] != 0) {
+            self.write_subtitle_slot(revision, 0, target[0])?;
+        }
+        self.check_subtitle_owner(revision)?;
+        if self.subtitle_pair()? != target {
+            return Err("The requested subtitle could not be selected".into());
+        }
+        Ok(())
+    }
+
+    fn setting_matches(&self, key: &CStr, value: &str) -> bool {
+        let Some(actual) = self.property(key) else {
+            return false;
+        };
+        actual == value
+            || (key.to_bytes().ends_with(b"-delay")
+                && actual
+                    .parse::<f64>()
+                    .ok()
+                    .zip(value.parse::<f64>().ok())
+                    .is_some_and(|(a, b)| (a - b).abs() <= 0.000_001))
+    }
+
+    // Read every old value before touching any property. On failure roll back
+    // all modified fields, including those after a rejected write, and verify
+    // the rollback. Never apply the previous movie's settings to a new owner.
+    pub(super) fn write_subtitle_settings(
+        &self,
+        revision: u64,
+        values: &[(&'static CStr, String)],
+    ) -> Result<(), String> {
+        self.check_subtitle_owner(revision)?;
+        let mut edits = Vec::new();
+        for &(key, ref target) in values {
+            let old = self.property(key).ok_or("Subtitle setting unavailable")?;
+            if old != *target {
+                let name = key.to_str().map_err(|_| "Invalid subtitle setting")?;
+                edits.push((key, format!("file-local-options/{name}"), old, target));
+            }
+        }
+        let result = (|| {
+            for (_, name, _, target) in &edits {
+                self.check_subtitle_owner(revision)?;
+                self.command(&["set", name, target])?;
+            }
+            self.check_subtitle_owner(revision)?;
+            if !values
+                .iter()
+                .all(|(key, target)| self.setting_matches(key, target))
+            {
+                return Err("Subtitle settings were not applied".into());
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            for (key, name, old, _) in edits.iter().rev() {
+                self.check_subtitle_owner(revision)?;
+                if !self.setting_matches(key, old) {
+                    let _ = self.command(&["set", name, old]);
+                }
+            }
+            self.check_subtitle_owner(revision)?;
+            if !edits
+                .iter()
+                .all(|(key, _, old, _)| self.setting_matches(key, old))
+            {
+                return Err("Subtitle settings could not be restored".into());
+            }
+        }
+        result
     }
 
     pub(super) fn select_subtitle(
@@ -63,7 +177,7 @@ impl<S> NativePlayer<S> {
         id: u32,
     ) -> Result<(), String> {
         let slot = usize::from(secondary);
-        let current = self.subtitle_pair();
+        let current = self.subtitle_pair()?;
         if current[slot] == id {
             return Ok(());
         }
@@ -81,27 +195,23 @@ impl<S> NativePlayer<S> {
         let mut target = current;
         target[slot] = id;
         self.change_subtitle(|| {
-            self.check_subtitle_owner(revision)?;
-            let result = self.write_subtitle_slot(slot, id);
-            self.check_subtitle_owner(revision)?;
-            if result.is_ok() && self.subtitle_pair() == target {
-                return Ok(());
+            if let Err(error) = self.assign_subtitles(revision, target) {
+                self.assign_subtitles(revision, current)?;
+                return Err(error);
             }
-            self.write_subtitle_slot(slot, current[slot])?;
-            Err("The requested subtitle could not be selected".into())
+            Ok(())
         })
     }
 
     pub fn swap_subtitles(&self, revision: u64) -> Result<(), String> {
         self.check_subtitle_owner(revision)?;
-        let current = self.subtitle_pair();
+        let current = self.subtitle_pair()?;
         let [Some(primary), Some(secondary)] =
             [c"sub-delay", c"secondary-sub-delay"].map(|key| self.property(key))
         else {
             return Err("Subtitle delays unavailable".into());
         };
-        // mpv cannot have the same track selected twice. Vacate the first
-        // slot before transferring its track. Anchor a paused picture once.
+        // Anchor a paused picture only once for both track transfers.
         let layout = self.subtitle_layout();
         let swapped = SubtitleLayout {
             mode: layout.mode.clone(),
@@ -114,24 +224,14 @@ impl<S> NativePlayer<S> {
             }
             .into(),
         };
-        let assign =
-            |tracks: [u32; 2], delays: [&str; 2], display: SubtitleLayout| -> Result<(), String> {
-                self.check_subtitle_owner(revision)?;
-                self.write_subtitle_slot(0, 0)?;
-                self.write_subtitle_slot(1, tracks[1])?;
-                self.write_subtitle_slot(0, tracks[0])?;
-                self.command(&["set", "sub-delay", delays[0]])?;
-                self.command(&["set", "secondary-sub-delay", delays[1]])?;
-                self.set_subtitle_layout(revision, display)?;
-                self.check_subtitle_owner(revision)?;
-                if self.subtitle_pair() != tracks {
-                    return Err("Subtitle swap was not applied".into());
-                }
-                Ok(())
-            };
+        let mut settings = Vec::from(swapped.settings());
+        settings.extend([(c"sub-delay", secondary), (c"secondary-sub-delay", primary)]);
         self.change_subtitle(|| {
-            if let Err(error) = assign([current[1], current[0]], [&secondary, &primary], swapped) {
-                assign(current, [&primary, &secondary], layout)?;
+            if let Err(error) = self
+                .assign_subtitles(revision, [current[1], current[0]])
+                .and_then(|_| self.write_subtitle_settings(revision, &settings))
+            {
+                self.assign_subtitles(revision, current)?;
                 return Err(error);
             }
             Ok(())
@@ -170,39 +270,7 @@ impl<S> NativePlayer<S> {
         {
             return Err("Invalid subtitle layout".into());
         }
-        let old = self.subtitle_layout();
-        if old == layout {
-            return Ok(());
-        }
-        let set = |value: &SubtitleLayout| -> Result<(), String> {
-            self.check_subtitle_owner(revision)?;
-            let flag = |name: &str| if value.lock == name { "yes" } else { "no" };
-            for (name, setting) in [
-                (
-                    "sub-layout-primary-margin",
-                    value.primary_margin.to_string(),
-                ),
-                (
-                    "sub-layout-secondary-margin",
-                    value.secondary_margin.to_string(),
-                ),
-                ("sub-layout-primary-lock", flag("primary").into()),
-                ("sub-layout-secondary-lock", flag("secondary").into()),
-                ("sub-layout", value.mode.clone()),
-            ] {
-                self.command(&["set", &format!("file-local-options/{name}"), &setting])?;
-            }
-            self.check_subtitle_owner(revision)?;
-            if self.subtitle_layout() != *value {
-                return Err("Subtitle layout unavailable".into());
-            }
-            Ok(())
-        };
-        if let Err(error) = set(&layout) {
-            let _ = set(&old);
-            return Err(error);
-        }
-        Ok(())
+        self.write_subtitle_settings(revision, &layout.settings())
     }
 
     /// The mobile bridges accept this narrow command set, never raw mpv properties.

@@ -48,8 +48,9 @@ export interface LibraryAudioControls {
 
 export type SleepMenu = { selected: SleepPreset; select(value: SleepPreset): void };
 
-function TrackDelay({ kind, revision, surface, delays }: {
+function TrackDelay({ kind, revision, surface, delays, saved }: {
   kind: TrackKind | 'secondary'; revision: number; surface: RefObject<TrackControls | null>; delays: TrackDelays;
+  saved?(): void;
 }) {
   const t = useMessages(), label = t(kind === 'audio' ? 'player:audioDelay' : kind === 'secondary' ? 'player:secondarySubtitleDelay' : 'player:subtitleDelay');
   const input = useTrackDelay(delays[kind] ?? 0, async ms => {
@@ -57,7 +58,10 @@ function TrackDelay({ kind, revision, surface, delays }: {
     if (!handle) throw new Error(t('player:stateUnavailable'));
     if (kind === 'secondary') await controlSubtitles(handle, revision, { action: 'delay', milliseconds: ms });
     else await handle.trackDelay(revision, kind === 'subtitle', ms);
-    if (surface.current === handle) delays[kind] = ms;
+    if (surface.current === handle) {
+      delays[kind] = ms;
+      saved?.();
+    }
   });
   const units = (amount: number) => t('player:milliseconds', { value: amount > 0 ? '+' + amount : String(amount) });
   return <PlaybackDelay label={label} value={input.text} change={value => input.edit(value)}
@@ -120,7 +124,7 @@ function TrackRows({ kind, rows, off }: { kind: TrackKind | 'secondary'; rows: T
   </>;
 }
 
-export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, onSelection, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels, collision }: {
+export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, onSelection, onSubtitleTiming, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels, collision }: {
   children?(actions: OsdActions): ReactNode;
   audioOnly?: boolean;
   sleep?: SleepMenu;
@@ -128,7 +132,8 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   expectTracks?: boolean;
   temporary?: boolean;
   manualSubtitle?(): void;
-  onSelection?(list: PlaybackTracks, kind: TrackKind): void;
+  onSelection?(list: PlaybackTracks, kind: TrackKind, confirmedSecondary: boolean): void;
+  onSubtitleTiming?(revision: number): void;
   delays?: TrackDelays;
   bookChapters?: readonly SourceChapter[];
   onChapters?: (chapters: readonly SourceChapter[] | undefined) => void;
@@ -196,8 +201,11 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
         const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
         if (pending.current === request && result.revision === revision && (!expectTracks || result.tracks.length)) {
           received = true;
-          if (currentChoice && !('audioIndex' in currentChoice))
-            onSelection?.(result, 'kind' in currentChoice ? currentChoice.kind : 'subtitle');
+          if (currentChoice && !('audioIndex' in currentChoice)) {
+            const confirmed = 'control' in currentChoice ? currentChoice.control.action === 'select' || currentChoice.control.action === 'swap'
+              : 'entry' in currentChoice && currentChoice.secondary;
+            onSelection?.(result, 'kind' in currentChoice ? currentChoice.kind : 'subtitle', confirmed);
+          }
           setList(result);
           setError('');
         }
@@ -412,9 +420,11 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
             {current && delays && (audio.length > 0 || !!libraryAudio) &&
               <TrackDelay key={'audio-' + revision} surface={surface} revision={revision} delays={delays} kind="audio" />}
             {current && delays && (subtitles.length > 0 || !!external?.length) &&
-              <TrackDelay key={'sub-' + revision + '-' + first} surface={surface} revision={revision} delays={delays} kind="subtitle" />}
+              <TrackDelay key={'sub-' + revision + '-' + first} surface={surface} revision={revision} delays={delays} kind="subtitle"
+                saved={() => onSubtitleTiming?.(revision)} />}
             {current && delays && second !== undefined &&
-              <TrackDelay key={'second-' + revision + '-' + second} surface={surface} revision={revision} delays={delays} kind="secondary" />}
+              <TrackDelay key={'second-' + revision + '-' + second} surface={surface} revision={revision} delays={delays} kind="secondary"
+                saved={() => onSubtitleTiming?.(revision)} />}
           </ScrollView>}
         </View>
       </View>

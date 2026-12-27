@@ -5,6 +5,9 @@ import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playb
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
 import { subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
+import { confirmedSubtitleChoice, openSubtitleChoice } from '../../apps/tv/subtitle-choice.ts';
+import type { TrackDelays } from '../../apps/tv/stream-playback.ts';
+import type { SubtitlePair } from '../../packages/app-state/src/subtitle-layout.ts';
 
 function track(kind: PlaybackTrack['kind'], id: number, selected: boolean, sourceIndex?: number): PlaybackTrack {
   return { kind, id, selected, title: null, language: null, sourceIndex };
@@ -46,6 +49,50 @@ test('TV keeps the two subtitle stream indices separate across a directly render
   assert.equal(deviceTrack(next, 'subtitle').secondary, 3);
   assert.equal(sourceTracks(first, edition, new Map()).subtitle.secondary, undefined);
   assert.equal(sourceTracks({ ...first, tracks: first.tracks.slice(0, 3) }, edition, new Map()).subtitle.secondary, -1);
+});
+
+test('only confirmed TV subtitle pairs are remembered and explicit changes override the saved edition', async () => {
+  const stream = { id: 'active', mediaSourceId: 'edition', subtitleIndices: [3, 5, 6] };
+  const saved: SubtitlePair = { primary: 3, secondary: 6, primaryDelay: 30, secondaryDelay: -50,
+    layout: { mode: 'bar', lock: 'primary', primaryMargin: 8, secondaryMargin: -3 } };
+  const updates: Array<SubtitlePair | null> = [];
+  const hub = {
+    async subtitlePair(id: string, value?: SubtitlePair | null) {
+      assert.equal(id, stream.id);
+      if (value === undefined) return saved;
+      if (value) await new Promise(resolve => setImmediate(resolve));
+      updates.push(value);
+      return value ?? undefined;
+    },
+  };
+  const initial = await openSubtitleChoice(hub, stream, { subtitleStreamIndex: 5 });
+  assert.equal(initial.restoreSubtitle, saved.primary);
+  assert.equal(initial.delays?.secondaryIndex, saved.secondary);
+  assert.deepEqual(initial.delays?.layout, saved.layout);
+  for (const primary of [-1, 5]) {
+    const explicit = await openSubtitleChoice(hub, stream, { subtitleExplicit: true, subtitleStreamIndex: primary });
+    assert.equal(explicit.restoreSubtitle, primary);
+    assert.equal(explicit.delays, undefined);
+  }
+  const current: TrackDelays = { audio: 0, subtitle: 30, secondary: -50, secondaryIndex: 6, layout: saved.layout };
+  assert.equal(confirmedSubtitleChoice(current, 3, false), undefined);
+  assert.equal(confirmedSubtitleChoice(current, undefined, true), undefined);
+  assert.equal(confirmedSubtitleChoice(current, 6, true), undefined);
+  assert.deepEqual(confirmedSubtitleChoice(current, 3, true), saved);
+  current.secondary = -300;
+  const write = initial.saveSubtitlePair(confirmedSubtitleChoice(current, 3, false)!);
+  current.secondaryIndex = -1;
+  const clear = confirmedSubtitleChoice(current, 3, true);
+  assert.equal(clear, null);
+  await Promise.all([write, initial.saveSubtitlePair(clear)]);
+  assert.deepEqual(updates, [{ ...saved, secondaryDelay: -300 }, null]);
+  assert.equal(confirmedSubtitleChoice(current, 3, false), undefined);
+  const reopening = await openSubtitleChoice(hub, stream, { delays: current, mediaSourceId: 'edition', subtitleStreamIndex: 3 });
+  assert.equal(reopening.delays?.secondaryIndex, -1);
+  const changed = await openSubtitleChoice({ subtitlePair: async () => undefined }, stream,
+    { delays: initial.delays, mediaSourceId: 'previous', subtitleStreamIndex: 3 });
+  assert.equal(changed.restoreSubtitle, undefined);
+  assert.equal(changed.delays?.secondaryIndex, undefined);
 });
 
 test('only consistent ordinals can fill missing decoder indices, including sparse and reordered editions', () => {
