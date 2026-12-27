@@ -10,6 +10,7 @@ import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfType
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
 import { restoreSource as restoreManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { mediaCard } from '../../packages/plugins/presentation-cards.mjs';
+import { accessReview } from '../../packages/plugins/media-browser-auth.mjs';
 
 async function readJson(req: IncomingMessage) {
   const chunks: Buffer[] = [];
@@ -29,6 +30,20 @@ test('a session-wide playback denial retains browsable metadata without making b
   assert.equal(mediaCard({ ...movie, PlayAccess: 'Full' }, readonly)?.playable, false);
   assert.equal(mediaCard({ ...movie, Type: 'Series', IsFolder: true }, readonly)?.kind, 'series');
   assert.equal(mediaCard({ ...movie, IsPlaceHolder: true }, readonly), undefined);
+});
+
+test('rechecking an ordinary login preserves the group until its actual grants change', async () => {
+  const user = { Id: 'member', Name: 'Alice', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } };
+  const policy = { ...user.Policy, IsAdministrator: false };
+  const review = accessReview(async () => Response.json({ ...user, Policy: policy, ServerId: 'movies' }), user, 'movies');
+  assert.ok(review);
+  const signal = new AbortController().signal;
+  assert.deepEqual(await review(signal), { username: 'Alice', reload: false });
+  policy.IsAdministrator = true;
+  assert.deepEqual(await review(signal), { username: 'Alice', reload: true });
+  policy.IsAdministrator = false;
+  policy.SyncPlayAccess = 'JoinGroups';
+  assert.deepEqual(await review(signal), { username: 'Alice', reload: true });
 });
 
 test('restoring an Emby dashboard verifies the current administrator before admitting subscriptions', async () => {

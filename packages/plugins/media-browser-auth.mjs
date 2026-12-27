@@ -51,6 +51,9 @@ const policyFields = [
 function grants(policy) {
   return JSON.stringify(policyFields.map(key => {
     const value = policy?.[key];
+    // Login may omit the administrator flag for regular users. The explicit
+    // false on reconnect grants the same capabilities and keeps their room.
+    if (key === 'IsAdministrator') return value ?? false;
     return Array.isArray(value) ? [...value].sort() : value;
   }));
 }
