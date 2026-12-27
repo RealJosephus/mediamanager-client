@@ -90,8 +90,11 @@ test('coverage preserves holes and translucent strokes and bounds excessive frag
   const pixels = Uint8ClampedArray.from([0, 1, 255, 0, 4, 0, 0, 0, 0, 1].flatMap(a => [220, 220, 220, a]));
   assert.deepEqual(bitmapInk(pixels, 5, 2), Int32Array.of(1, 0, 3, 1, 4, 0, 5, 1, 4, 1, 5, 2));
   const large = new Uint8ClampedArray(512 * 512 * 4);
-  for (let i = 3; i < large.length; i += 8) large[i] = 255;
+  large.fill(255);
+  assert.deepEqual(bitmapInk(large, 512, 512), Int32Array.of(0, 0, 512, 512));
+  large.fill(0);
+  for (let y = 0; y < 512; y++) for (let x = y % 2; x < 512; x += 2) large[4 * (y * 512 + x) + 3] = 255;
   const rects = bitmapInk(large, 512, 512);
   assert.equal(rects.length, 512 * 4);
-  assert.deepEqual(rects.slice(-4), Int32Array.of(0, 511, 511, 512));
+  assert.deepEqual(rects.slice(-4), Int32Array.of(1, 511, 512, 512));
 });

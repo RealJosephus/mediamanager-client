@@ -14,6 +14,8 @@ export type PublishInk = (ink?: SubtitleInk) => void;
  * of runs. Coarsen only that case to per-row bounds without dropping pixels. */
 export function bitmapInk(rgba: Uint8ClampedArray, width: number, height: number) {
   const runs: number[] = [];
+  const last = new Int32Array(width);
+  last.fill(-1);
   let coarse = false;
   for (let y = 0; y < height; y++) {
     const row = y * width;
@@ -26,6 +28,12 @@ export function bitmapInk(rgba: Uint8ClampedArray, width: number, height: number
       } else {
         while (x < width && rgba[4 * (row + x) + 3]) x++;
       }
+      const position = last[left]!;
+      if (!coarse && position >= 0 && runs[position + 2] === x && runs[position + 3] === y) {
+        runs[position + 3] = y + 1;
+        continue;
+      }
+      last[left] = runs.length;
       runs.push(left, y, x, y + 1);
       if (coarse) break;
       if (runs.length >= 65536 * 4) {

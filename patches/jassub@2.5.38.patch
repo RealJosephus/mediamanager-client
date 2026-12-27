@@ -41,7 +41,7 @@ diff --git a/dist/wasm/jassub-worker.js b/dist/wasm/jassub-worker.js
 diff --git a/dist/worker/worker.js b/dist/worker/worker.js
 --- a/dist/worker/worker.js
 +++ b/dist/worker/worker.js
-@@ -297,13 +297,55 @@
+@@ -297,13 +297,79 @@
          this._availableFonts = {};
      }
 +    watchInk(value) { this._watchInk = value; }
@@ -65,17 +65,41 @@ diff --git a/dist/worker/worker.js b/dist/worker/worker.js
 +            rows[2*y] = rows[2*y + 1] ? Math.min(left, rows[2*y]) : left;
 +            rows[2*y + 1] = Math.max(right, rows[2*y + 1]);
 +        };
-+        for (const { w, h, dst_x, dst_y, bitmap, color, stride } of images) {
++        // A nonzero libass cache id names an immutable coverage mask.
++        // Cropped parts can share that id, so include the backing pointer,
++        // dimensions and stride. Drawing position and colour are not identity.
++        const cache = this._maskRuns ??= new Map();
++        for (const { w, h, dst_x, dst_y, bitmap, color, stride, cache_id } of images) {
 +            if ((color & 255) === 255) continue;
-+            const right = Math.min(w, width - dst_x);
-+            for (let y = Math.max(0, -dst_y); y < Math.min(h, height - dst_y); y++) {
++            const key = cache_id && [cache_id, bitmap, w, h, stride].join('/');
++            const hit = key && cache.get(key);
++            if (hit) {
++                for (let i = 0; i < hit.length; i += 3) {
++                    const left = Math.max(0, dst_x + hit[i]);
++                    const y = dst_y + hit[i+1];
++                    const right = Math.min(width, dst_x + hit[i+2]);
++                    if (y >= 0 && y < height && left < right) insert(left, y, right);
++                }
++                continue;
++            }
++            let remember = key && w * h <= 1048576 ? [] : null;
++            for (let y = 0; y < h; y++) {
 +                const addr = bitmap + y * stride;
-+                for (let x = Math.max(0, -dst_x); x < right;) {
++                for (let x = 0; x < w;) {
 +                    if (!heap[addr + x]) { x++; continue; }
 +                    const left = x++;
-+                    while (x < right && heap[addr + x]) x++;
-+                    insert(dst_x + left, dst_y + y, dst_x + x);
++                    while (x < w && heap[addr + x]) x++;
++                    if (remember) {
++                        if (remember.length >= 12288) remember = null;
++                        else remember.push(left, y, x);
++                    }
++                    const x0 = Math.max(0, dst_x + left), x1 = Math.min(width, dst_x + x);
++                    if (dst_y + y >= 0 && dst_y + y < height && x0 < x1) insert(x0, dst_y + y, x1);
 +                }
++            }
++            if (remember) {
++                if (cache.size >= 128) cache.delete(cache.keys().next().value);
++                cache.set(key, Int32Array.from(remember));
 +            }
 +        }
 +        if (rows) for (let y = 0; y < height; y++) {
