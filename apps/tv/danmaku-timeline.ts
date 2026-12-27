@@ -18,11 +18,13 @@ export function lineMetrics(height: number, layout: CommentLayout, controls?: { 
   const font = Math.max(1, Math.floor(Math.min(preferred, limit / (1.25 * lanes))));
   const lineHeight = Math.floor(font * 1.25);
   const step = Math.max(0, limit - lineHeight) / Math.max(1, lanes - 1);
-  return { top, font, lineHeight, step };
+  return { top, font, lineHeight, step, lanes, bottom: top + limit };
 }
 export type LineMetrics = ReturnType<typeof lineMetrics>;
 export interface TVComment {
   start: number; end: number; lane: number; moving: boolean; color: string; text: string;
+  /** Shared screen position for both the React and masked ASS layers. */
+  y?: number;
 }
 
 const empty: readonly TVComment[] = [];

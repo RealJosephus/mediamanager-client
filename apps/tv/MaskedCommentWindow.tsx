@@ -39,19 +39,21 @@ function MeasuredScene({ target, cues, width, height, offset, layout, loaded, co
   useEffect(() => { setInk(previous => Array.from(previous.keys()).every(text => labels.includes(text))
     ? previous : new Map(labels.flatMap(text => previous.has(text) ? [[text, previous.get(text)!] as const] : []))); }, [labels]);
   useEffect(() => {
-    if (!configured || !width || !height || !labels.every(text => ink.has(text))) return;
+    if (!configured || !width || !height) return;
     let live = true;
+    // Drop newly blocked lines immediately, even while measuring new arrivals.
+    const measured = labels.every(text => ink.has(text));
     const rows = cues.flatMap(cue => {
-      const start = cue.start + offset, end = cue.end + offset, size = ink.get(cue.text)!;
-      if (end <= 0) return [];
+      const start = cue.start + offset, end = cue.end + offset, size = ink.get(cue.text);
+      if (end <= 0 || size === undefined) return [];
       const from = cue.moving ? width : (width - size) / 2;
       const to = cue.moving ? -size : from;
       return [{ start: Math.max(0, start), end,
         fromX: Math.round(from + (to - from) * Math.max(0, -start) / (end - start)), toX: Math.round(to),
-        y: Math.round(top + step * cue.lane), color: parseInt(cue.color.slice(1), 16), text: cue.text }];
+        y: cue.y ?? Math.round(top + step * cue.lane), color: parseInt(cue.color.slice(1), 16), text: cue.text }];
     });
     void target.update({ type: 'scene', width, height, font, opacity: layout.opacity, cues: rows }).then(
-      () => { if (live && loaded) target.ready(); },
+      () => { if (live && loaded && measured) target.ready(); },
       () => { if (live) target.failed(); });
     return () => { live = false; };
   }, [target, width, height, cues, offset, ink, labels, font, top, step, configured, loaded, layout.opacity]);

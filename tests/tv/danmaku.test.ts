@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { commentLanes, commentLayers, commentWindow, laneCount, lineMetrics, placeComments, windowSeconds } from '../../apps/tv/danmaku-timeline.ts';
+import { playingLanes, protectComments } from '../../apps/tv/danmaku-rows.ts';
+import { assignCommentRows, occupiedRows } from '../../packages/app-state/src/subtitle-rows.ts';
 import { commentDefaults, commentMaskMode, commentWrites, InvalidRule, InvalidRuleFile, previewRules, readSettings, restoreComments, ruleFile,
   stepOffset, validOffset } from '../../packages/app-state/src/danmaku.ts';
 import { danmakuFont, layoutDanmaku, visibleDanmaku } from '../../apps/web/src/danmaku-layout.ts';
@@ -41,6 +43,86 @@ test('TV comments clear the measured OSD and each lane belongs to exactly one re
     assert.ok(top + (lanes - 1) * step + lineHeight <= height - controls.bottom);
     assert.equal(lineMetrics(height, layout).top, 0);
   }
+});
+
+test('subtitle bands use half-open bounds and preserve the high bit across a whole screen', () => {
+  assert.equal(occupiedRows(0, 10, 300), 1);
+  assert.equal(occupiedRows(10, 20, 300), 2);
+  assert.equal(occupiedRows(9, 21, 300), 7);
+  assert.equal(occupiedRows(290, 330, 300), 1 << 29);
+  assert.equal(occupiedRows(-5, 301, 300), (1 << 30) - 1);
+  for (const [top, bottom, height] of [[5, 5, 300], [20, 2, 300], [-10, 0, 300], [300, 310, 300], [0, 1, 0]] as const) {
+    assert.equal(occupiedRows(top, bottom, height), 0);
+  }
+});
+
+test('comment placement fits the maximum number of complete lines even when old anchors fragment the gaps', () => {
+  const previous = new Map<number, number>([[1, 20], [99, 40]]);
+  const origins = new Set(Array.from({ length: 15 }, (_, i) => i));
+  assignCommentRows(origins, previous, 1 | (1 << 29), 300, 0, 20, 20, 15);
+  assert.deepEqual([...previous.values()].sort((a, b) => a - b), Array.from({ length: 14 }, (_, i) => 10 + 20 * i));
+  assert.equal(previous.has(99), false);
+  for (const height of [540, 721, 1080]) for (const area of [25, 50, 100]) for (const fontScale of [.75, 1, 1.5]) {
+    const layout = { ...commentDefaults, area, fontScale };
+    const { top, bottom, step, lineHeight, lanes } = lineMetrics(height, layout, { top: 96, bottom: 116 });
+    const all = new Set(Array.from({ length: lanes }, (_, i) => i));
+    const assigned = new Map<number, number>();
+    for (const blocked of [7, 7 << 27, 3 << 6 | 7 << 14 | 15 << 22, 0x15555555, (1 << 30) - 1, 0]) {
+      assignCommentRows(all, assigned, blocked, height, top, lineHeight, step, lanes, bottom);
+      // Independent integer scan of the drawable area. There is no need to skip
+      // an earlier free slot when every comment occupies the same line height.
+      let fit = 0;
+      for (let y = top; y + lineHeight <= bottom;) {
+        if (occupiedRows(y, y + lineHeight, height) & blocked) y++;
+        else { fit++; y += lineHeight; }
+      }
+      assert.equal(assigned.size, Math.min(lanes, fit));
+      const positions = [...assigned.values()].sort((a, b) => a - b);
+      positions.forEach((y, index) => {
+        assert.ok(y >= top && y + lineHeight <= bottom);
+        assert.equal(occupiedRows(y, y + lineHeight, height) & blocked, 0);
+        if (index) assert.ok(y - positions[index - 1]! >= lineHeight);
+      });
+    }
+  }
+});
+
+test('TV fixed and masked cues on the same lane share one stable path without changing their clocks', () => {
+  const cues = placeComments([{ text: 'heading', mode: 'top', timeSeconds: 0 },
+    { text: 'footer', mode: 'bottom', timeSeconds: 0 }, { text: 'next', mode: 'scroll', timeSeconds: 4 }]);
+  const metrics = lineMetrics(720, commentDefaults);
+  assert.equal(cues[0]?.lane, cues[2]?.lane);
+  const live = playingLanes(cues, 1), blocked = 7 | (7 << 27);
+  const moved = protectComments(cues, live, new Map(), blocked, 720, metrics);
+  const { overlay, masked } = commentLayers(moved.cues, 'scroll');
+  assert.equal(overlay.length, 2);
+  assert.equal(masked.length, 1);
+  assert.equal(overlay[0]?.y, masked[0]?.y);
+  for (const cue of [...overlay, ...masked]) {
+    assert.ok(cue.y !== undefined);
+    assert.equal(occupiedRows(cue.y, cue.y + metrics.lineHeight, 720) & blocked, 0);
+  }
+  assert.deepEqual(moved.cues?.map(({ y: _y, ...cue }) => cue), cues);
+  const changed = protectComments(cues, live, moved.positions, 7 << 27, 720, metrics);
+  assert.deepEqual(changed.positions, moved.positions);
+  const all = protectComments(cues, live, changed.positions, (1 << 30) - 1, 720, metrics);
+  assert.deepEqual(all.cues, []);
+  const cleared = protectComments(cues, live, changed.positions, 0, 720, metrics);
+  assert.equal(cleared.cues, cues);
+  assert.equal(cleared.positions.size, 0);
+  assert.equal(playingLanes(cues, 4), 1);
+  assert.equal(playingLanes(cues, 12), 0);
+});
+
+test('the TV lookahead cannot consume the only free line before its current occupant leaves', () => {
+  const metrics = lineMetrics(300, commentDefaults);
+  const cues = placeComments([{ text: 'current', mode: 'bottom', timeSeconds: 0 },
+    { text: 'future', mode: 'top', timeSeconds: 3 }]);
+  const mask = ((1 << 30) - 1) ^ (3 << 8);
+  const current = protectComments(cues, playingLanes(cues, 1), new Map(), mask, 300, metrics);
+  assert.deepEqual(current.cues?.map(c => c.text), ['current']);
+  const next = protectComments(cues, playingLanes(cues, 4), current.positions, mask, 300, metrics);
+  assert.deepEqual(next.cues?.map(c => c.text), ['future']);
 });
 
 test('teardown discards late services, rejects pending work and releases a TV VM only once', async () => {

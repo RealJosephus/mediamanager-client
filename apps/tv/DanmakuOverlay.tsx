@@ -4,6 +4,7 @@ import { Text } from './LocalizedText';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import type { CommentSession } from './danmaku-runtime';
 import { commentLayers, lineMetrics, windowSeconds, type LineMetrics, type TVComment } from './danmaku-timeline';
+import { playingLanes, protectComments } from './danmaku-rows';
 import type { PlaybackState } from './VideoPlayer';
 
 import { MaskedCommentWindow, type TVMaskTarget } from './MaskedCommentWindow';
@@ -23,7 +24,7 @@ const Cue = memo(function Cue({ cue, width, metrics, layout, clock }: {
   const x = useMemo(() => clock.interpolate({
     inputRange: [cue.start, cue.end], outputRange: [width, -ink], extrapolate: 'clamp',
   }), [clock, cue.start, cue.end, width, ink]);
-  return <Animated.View style={{ position: 'absolute', left: 0, width, top: top + step * cue.lane,
+  return <Animated.View style={{ position: 'absolute', left: 0, width, top: cue.y ?? top + step * cue.lane,
     alignItems: cue.moving ? 'flex-start' : 'center', opacity: cue.moving && !ink ? 0 : opacity,
     transform: cue.moving ? [{ translateX: x }] : undefined }}>
     <Text numberOfLines={1} allowFontScaling={false} onLayout={cue.moving ? event => setInk(event.nativeEvent.layout.width) : undefined}
@@ -48,7 +49,17 @@ export function DanmakuOverlay({ display, state, failed, mask, controls }: {
   const visible = window && window.revision === revision && time >= window.start && time < window.start + 2 * windowSeconds;
   const mode = mask ? commentMaskMode(settings, !!controls) : 'off';
   const active = visible && !state.ended ? window.cues : undefined;
-  const { overlay, masked } = useMemo(() => commentLayers(active, mode), [active, mode]);
+  const blocked = state.subtitleRows ?? 0;
+  const playing = blocked && active ? playingLanes(active, time) : 0;
+  const previous = useMemo(() => new Map<number, number>(), [session, revision, metrics, state.trackRevision]);
+  // Only rebuild the ASS scene when a lane, the viewport or the occupied bands change.
+  const placement = useMemo(() => protectComments(active, playing, previous, blocked, size.height, metrics),
+    [active, playing, previous, blocked, size.height, metrics]);
+  useLayoutEffect(() => {
+    previous.clear();
+    placement.positions.forEach((y, lane) => previous.set(lane, y));
+  }, [previous, placement]);
+  const { overlay, masked } = useMemo(() => commentLayers(placement.cues, mode), [placement, mode]);
   const drawing = overlay.length > 0;
   const last = useRef<number>(NaN);
   useLayoutEffect(() => {

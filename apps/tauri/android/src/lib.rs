@@ -720,6 +720,7 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_snapshot(
         serde_json::to_string(&serde_json::json!({
             "trackRevision": state.track_revision,
             "subtitleCollision": state.subtitle_collision,
+            "subtitleRows": state.subtitle_rows,
             "levels": state.levels,
             "displayAspect": state.display_aspect,
             "musicFrom": state.music_from,

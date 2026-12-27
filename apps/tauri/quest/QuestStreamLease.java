@@ -45,11 +45,16 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final class Clock {
         final double time, duration;
         final boolean paused, ended;
+        final int subtitleRows;
         Clock(double time, double duration, boolean paused, boolean ended) {
+            this(time, duration, paused, ended, 0);
+        }
+        Clock(double time, double duration, boolean paused, boolean ended, int subtitleRows) {
             this.time = time;
             this.duration = duration;
             this.paused = paused;
             this.ended = ended;
+            this.subtitleRows = !ended && subtitleRows >= 0 && subtitleRows < (1 << 30) ? subtitleRows : 0;
         }
     }
 
@@ -164,8 +169,10 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
             if (peer == null || !peer.equals(decoder)) { reply.writeInt(0); return true; }
             double time = data.readDouble(), duration = data.readDouble();
             boolean paused = data.readInt() != 0, ended = data.readInt() != 0;
+            // Only CLOCK can carry this trailing field. RELEASE retains its outcome and optional bundle.
+            int rows = code == CLOCK && data.dataAvail() >= 4 ? data.readInt() : 0;
             clock = new Clock(Double.isFinite(time) && time >= 0 ? time : clock.time,
-                Double.isFinite(duration) && duration > 0 ? duration : clock.duration, paused, ended);
+                Double.isFinite(duration) && duration > 0 ? duration : clock.duration, paused, ended, rows);
             if (code == RELEASE) {
                 int outcome = data.readInt();
                 if (outcome == RETURNED && valid() && data.dataAvail() > 0) subtitles = SubtitleState.from(data.readBundle());
@@ -210,7 +217,11 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
         }
 
         boolean sample(double time, double duration, boolean paused, boolean ended) throws RemoteException {
-            return report(CLOCK, time, duration, paused, ended, RETURNED);
+            return sample(time, duration, paused, ended, 0);
+        }
+
+        boolean sample(double time, double duration, boolean paused, boolean ended, int subtitleRows) throws RemoteException {
+            return report(CLOCK, time, duration, paused, ended, RETURNED, null, subtitleRows);
         }
 
         boolean updateSource(Bundle stream) {
@@ -233,18 +244,14 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
         }
 
         void finish(double time, double duration, boolean paused, boolean ended, int outcome) throws RemoteException {
-            report(RELEASE, time, duration, paused, ended, outcome);
+            report(RELEASE, time, duration, paused, ended, outcome, null, 0);
         }
 
         void finishMovie(double time, double duration, boolean paused, boolean ended, int outcome, Bundle subtitles) throws RemoteException {
-            report(RELEASE, time, duration, paused, ended, outcome, subtitles);
+            report(RELEASE, time, duration, paused, ended, outcome, subtitles, 0);
         }
 
-        private boolean report(int code, double time, double duration, boolean paused, boolean ended, int outcome) throws RemoteException {
-            return report(code, time, duration, paused, ended, outcome, null);
-        }
-
-        private boolean report(int code, double time, double duration, boolean paused, boolean ended, int outcome, Bundle subtitles) throws RemoteException {
+        private boolean report(int code, double time, double duration, boolean paused, boolean ended, int outcome, Bundle subtitles, int subtitleRows) throws RemoteException {
             Parcel data = Parcel.obtain(), reply = Parcel.obtain();
             try {
                 data.writeStrongBinder(this);
@@ -252,6 +259,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
                 data.writeDouble(duration);
                 data.writeInt(paused ? 1 : 0);
                 data.writeInt(ended ? 1 : 0);
+                if (code == CLOCK && subtitleRows != 0) data.writeInt(subtitleRows);
                 if (code == RELEASE) data.writeInt(outcome);
                 if (code == RELEASE && subtitles != null) data.writeBundle(subtitles);
                 if (!owner.transact(code, data, reply, 0)) return false;

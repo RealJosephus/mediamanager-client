@@ -285,7 +285,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if let outputFailure { throw outputFailure }
         guard let player else {
             if statistics { return [:] }
-            return ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false]
+            return ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
         }
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }

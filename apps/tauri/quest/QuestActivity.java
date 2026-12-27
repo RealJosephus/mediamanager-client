@@ -383,10 +383,12 @@ public class QuestActivity extends Activity {
                 if (player != 0) PlaybackSurface.pause(player, paused);
             }
             long now = SystemClock.uptimeMillis();
+            int subtitleRows = 0;
             if (player != 0 && now - lastPoll >= 250) {
                 audioRoute.apply(player);
                 JSONObject state = new JSONObject(PlaybackSurface.snapshot(player));
                 if (state.optLong("trackRevision") > 0) {
+                    subtitleRows = state.optInt("subtitleRows");
                     boolean buffering = state.optBoolean("buffering");
                     if (!buffering && !state.isNull("time")) {
                         position = state.getDouble("time");
@@ -414,7 +416,7 @@ public class QuestActivity extends Activity {
             if (now - lastPoll >= 250) {
                 lastPoll = now;
                 if (stream != null) {
-                    if (!remote.sample(position, duration, paused, ended)) closing = true;
+                    if (!remote.sample(position, duration, paused, ended, subtitleRows)) closing = true;
                     else if (remote.updateSource(stream) && player != 0 && !closing && !ended && depthEndTime == 0) {
                         // Keep the OpenXR session, tracked screen, swapchains and selected tracks.
                         // The renderer owns the only decoder and reopens it at this sample's clock.

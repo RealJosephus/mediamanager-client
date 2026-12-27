@@ -69,6 +69,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
 }
 export interface PlaybackState extends TransportState, StreamClock {
   subtitleCollision?: boolean;
+  subtitleRows?: number;
   receiverTracks?: ReceiverTracks;
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];

@@ -335,7 +335,7 @@ final class TVPlaybackView: ExpoView {
             // Return decoder status codes in the state just like Android.
             // Expo can wrap a thrown NSError in a platform-specific sentence.
             guard let failure, failure.hasPrefix("media-") else { throw error }
-            let state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "error": failure]
+            let state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "error": failure, "subtitleRows": 0]
             return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
         }
     }
@@ -345,7 +345,7 @@ final class TVPlaybackView: ExpoView {
             updateIdleTimer(playing: false)
             throw playbackError(failure)
         }
-        var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false]
+        var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
         if let player {
             state = try snapshot(player, statistics: false)
             state["pictureInPictureAvailable"] = pip != nil || canPresentPicture(player, state: state)

@@ -49,9 +49,11 @@ final class QuestStreamLeaseCheck {
             !stream.getString("subtitleSource").equals(grant.getString("subtitleSource"))) throw new AssertionError("Wrong source");
         QuestStreamLease.Client stale = new QuestStreamLease.Client(lease, () -> {});
         if (stale.open() != null || stale.sample(81, 90, false, true)) throw new AssertionError("Second claimant");
-        if (!player.sample(26.5, 90, true, false) || samples.get() != 1 ||
+        if (!player.sample(26.5, 90, true, false, 1 << 29) || samples.get() != 1 ||
+            lease.clock().subtitleRows != 1 << 29 ||
             lease.clock().time != 26.5 || !lease.clock().paused) throw new AssertionError("Wrong clock");
         if (!player.sample(Double.NaN, Double.POSITIVE_INFINITY, true, false) ||
+            lease.clock().subtitleRows != 0 ||
             lease.clock().time != 26.5 || lease.clock().duration != 90) throw new AssertionError("Lost a valid clock");
         if (!player.sample(0, 0, true, false) || lease.clock().time != 0 || lease.clock().duration != 90)
             throw new AssertionError("Cannot seek to the beginning");

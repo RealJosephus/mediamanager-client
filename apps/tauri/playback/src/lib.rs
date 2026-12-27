@@ -67,6 +67,7 @@ pub struct PlaybackStatus {
     pub levels: PlaybackLevels,
     pub track_revision: u64,
     pub subtitle_collision: bool,
+    pub subtitle_rows: u32,
     pub music_from: Option<u64>,
     pub video_mask_providers: Vec<String>,
     pub video_shader_available: bool,
@@ -204,6 +205,8 @@ pub struct PlaybackTracks {
     pub subtitle_layout: SubtitleLayout,
     #[serde(rename = "subtitleCollision")]
     pub subtitle_collision: bool,
+    #[serde(rename = "subtitleRows")]
+    pub subtitle_rows: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest: Option<Manifest>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -926,6 +929,24 @@ impl<S> NativePlayer<S> {
         tracks
     }
 
+    // The renderer reports 30 top-to-bottom bands in the final output space.
+    // A paused decoder may still hold the previous frame after deselection.
+    fn subtitle_rows(&self) -> u32 {
+        if self.track_revision.get() == 0 || self.music_mode.get() {
+            return 0;
+        }
+        let rows = self
+            .property(c"sub-layout-rows")
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|&value| value < (1 << 30))
+            .unwrap_or_default();
+        if rows != 0 && matches!(self.subtitle_pair(), Ok([p, s]) if p > 0 && s > 0) {
+            rows
+        } else {
+            0
+        }
+    }
+
     pub fn tracks(&self) -> PlaybackTracks {
         self.drain_events();
         let revision = self.track_revision.get();
@@ -954,6 +975,7 @@ impl<S> NativePlayer<S> {
             secondary_subtitle_delay_ms: delay_ms(c"secondary-sub-delay"),
             subtitle_layout: self.subtitle_layout(),
             subtitle_collision: self.property(c"sub-layout-collision").as_deref() == Some("yes"),
+            subtitle_rows: self.subtitle_rows(),
             manifest,
             chapters,
         }
@@ -1309,6 +1331,7 @@ impl<S> NativePlayer<S> {
             video_shader_available,
             track_revision: self.track_revision.get(),
             subtitle_collision: self.property(c"sub-layout-collision").as_deref() == Some("yes"),
+            subtitle_rows: if ended { 0 } else { self.subtitle_rows() },
             music_from: self.music_from.get(),
             video_mask_providers: self.foreground_mask_providers(),
             buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")

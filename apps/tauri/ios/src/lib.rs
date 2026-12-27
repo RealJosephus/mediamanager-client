@@ -532,6 +532,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         json!({
             "trackRevision": state.track_revision,
             "subtitleCollision": state.subtitle_collision,
+            "subtitleRows": state.subtitle_rows,
             "levels": state.levels,
             "displayAspect": state.display_aspect,
             "musicFrom": state.music_from,

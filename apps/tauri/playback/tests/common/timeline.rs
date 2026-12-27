@@ -157,6 +157,8 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             let first = player.load_subtitle(revision, &pair(0, &data), "", "")?;
             assert_ne!(second, first);
             assert!(selected(first, "en"));
+            assert_eq!(player.status().subtitle_rows, 0);
+            assert_eq!(player.tracks().subtitle_rows, 0);
             assert_eq!(
                 second,
                 player.load_subtitle(revision, &pair(1, &data), "", "")?
@@ -185,6 +187,25 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             let added =
                 player.load_subtitle_for(revision, &text.to_string(), "Text", "de", true)?;
             assert!(selected(second, "fr") && secondary(added));
+            // The English VobSub and German text both have cues at the start.
+            player.select_track(revision, TrackKind::Subtitle, first)?;
+            player.set_paused(false)?;
+            wait(
+                || player.status().subtitle_rows > 0,
+                "Dual subtitles did not reserve any screen rows",
+            );
+            player.set_paused(true)?;
+            wait(
+                || {
+                    let state = player.status();
+                    state.paused && state.subtitle_rows == player.tracks().subtitle_rows
+                },
+                "Track and playback status did not agree on the paused picture",
+            );
+            let rows = player.status().subtitle_rows;
+            assert!((1..(1 << 30)).contains(&rows));
+            assert_eq!(serde_json::to_value(player.tracks())?["subtitleRows"], rows);
+            player.select_track(revision, TrackKind::Subtitle, second)?;
             let defaults = player.tracks().subtitle_layout;
             let layout = SubtitleLayout {
                 mode: "split".into(),
@@ -228,6 +249,8 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             player.set_track_delay(revision, TrackKind::Secondary, 0.0)?;
             player.select_track(revision, TrackKind::Secondary, 0)?;
             assert!(selected(second, "fr") && !secondary(added));
+            assert_eq!(player.status().subtitle_rows, 0);
+            assert_eq!(player.tracks().subtitle_rows, 0);
             let last = player.load_subtitle(revision, &text.to_string(), "Text", "de")?;
             assert_eq!(added, last);
             assert!(selected(last, "de"));

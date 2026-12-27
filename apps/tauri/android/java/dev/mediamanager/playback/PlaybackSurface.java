@@ -629,6 +629,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             }
         }
         if (state == null) state = new JSONObject()
+            .put("subtitleRows", 0)
             .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
         if (tvOutput != null) state.put("outputMode", tvOutput.preference().key);
         if (protectedSource || directVideo) {

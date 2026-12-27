@@ -692,6 +692,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (remoteClock != null && movie != null) {
                 put("title", movie.title)
                 put("time", remoteClock.time); put("duration", remoteClock.duration)
+                put("subtitleRows", remoteClock.subtitleRows)
                 put("paused", remoteClock.paused); put("ended", remoteClock.ended); put("seekable", true)
             }
             if (movie != null) {
@@ -1084,6 +1085,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private fun clockResult(clock: QuestStreamLease.Clock) = JSObject().apply {
         put("time", clock.time)
         put("duration", clock.duration)
+        put("subtitleRows", clock.subtitleRows)
         put("paused", clock.paused)
         put("ended", clock.ended)
     }

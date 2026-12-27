@@ -32,6 +32,8 @@ export interface PlaybackTracks {
   secondarySubtitleDelayMs?: number;
   subtitleLayout?: SubtitleLayout;
   subtitleCollision?: boolean;
+  /** Occupied 30ths of the final picture with dual subtitles. Bit 0 is the top. */
+  subtitleRows?: number;
   tracks: PlaybackTrack[];
   manifest?: import('../../../packages/app-state/src/renditions.ts').NativeManifest;
   chapters?: { start: number; title: string }[];
