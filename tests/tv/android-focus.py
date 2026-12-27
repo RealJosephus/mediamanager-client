@@ -120,6 +120,12 @@ def select_button(pattern, activate=True, scroll=False):
                 closing_keyboard = True
                 continue
         closing_keyboard = False
+        # Fabric can publish focus one frame before the row has screen bounds.
+        # A zero rectangle would send the remote down when the header is above.
+        if current is not None and current.get("bounds") == "[0,0][0,0]":
+            continue
+        if target is not None and target.get("bounds") == "[0,0][0,0]":
+            continue
         if target is None:
             if scroll:
                 remote("DPAD_UP" if scroll == "up" else "DPAD_DOWN")
@@ -705,7 +711,10 @@ def local_comments():
     wait_text("2 comments")
     select_button("Back")
     wait_focus("Comment filters")
-    select_button("Close")
+    select_button("Show danmaku", activate=False)
+    remote("DPAD_UP")
+    wait_focus("Close")
+    remote("DPAD_CENTER")
     wait_focus("Danmaku")
     wait_button("Play")
     visible_comment("comments-top-filtered", red, False)

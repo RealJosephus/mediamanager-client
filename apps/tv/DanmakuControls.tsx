@@ -263,13 +263,14 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
           {/* Fabric creates the native focus guide on mount. Toggling autoFocus later
               can make the header itself selectable and strand the remote above the list. */}
           <TVFocusGuideView autoFocus focusable={!restoring} style={focusBounds}>
-            <PanelHeading ref={panel === 'filters' ? attachHeader : undefined} overlay focusable={!restoring} preferred={!returning} nested={panel !== 'main'} close={() => goBack(false)}
+            <PanelHeading ref={panel === 'filters' || panel === 'main' ? attachHeader : undefined} overlay focusable={!restoring} preferred={!returning} nested={panel !== 'main'} close={() => goBack(false)}
               title={t(panel === 'xml' ? 'danmaku:commentFile' : panel === 'online' ? 'danmaku:online' : panel === 'connection'
                 ? 'danmaku:connection' : panel === 'filters' ? 'danmaku:filter' : panel === 'appearance' ? 'danmaku:appearance' : 'danmaku:title')} />
           </TVFocusGuideView>
           <ScrollView key={panel} contentContainerStyle={actionListContent}>
             {panel === 'main' && <>
-              <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)} />
+              <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)}
+                nextFocusUp={Platform.OS === 'android' ? headerTarget : undefined} />
               {enabled && <>
                 {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={pluginLabel(p.manifest)}
                   checked={p === provider} press={() => setProvider(p)} />)}
