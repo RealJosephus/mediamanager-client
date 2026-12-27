@@ -1,4 +1,4 @@
-import type { PublishInk, SubtitleInk } from './subtitle-ink.ts';
+import { subtitleFrameClock, type PublishInk, type SubtitleInk } from './subtitle-ink.ts';
 import type { BitmapRemote, BitmapReply, BitmapRequest } from './bitmap-subtitle-worker.ts';
 import type { ReadBitmaps } from './embedded-bitmap.ts';
 
@@ -47,7 +47,8 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
   let pendingIndex: Float64Array | undefined;
   let generation = -1, indexing = false;
   let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
-  let animation = 0, videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
+  const animation = subtitleFrameClock(container);
+  let videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
   const resize = new ResizeObserver(([entry]) => {
     if (!entry || closed) return;
     boxWidth = entry.contentRect.width; boxHeight = entry.contentRect.height;
@@ -116,10 +117,10 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
         }
       }
       update();
-      animation = requestAnimationFrame(tick);
+      animation.request(tick);
     } else if (video?.requestVideoFrameCallback) {
       videoCallback = video.requestVideoFrameCallback((_, metadata) => { update(metadata.mediaTime); tick(); });
-    } else animation = requestAnimationFrame(() => { update(); tick(); });
+    } else animation.request(() => { update(); tick(); });
   }
   function destroy() {
     if (closed) return;
@@ -128,7 +129,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
     signal.removeEventListener('abort', destroy);
     for (const event of events) video?.removeEventListener(event, sync);
     if (videoCallback !== undefined) video?.cancelVideoFrameCallback(videoCallback);
-    cancelAnimationFrame(animation);
+    animation.destroy();
     publish();
     band.disconnect(); resize.disconnect(); worker.terminate(); layer.remove();
   }

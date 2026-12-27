@@ -512,7 +512,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     session.loadSubtitleFonts = async owner => readFallbackSubtitleFonts(await embedded?.(owner) ?? [], list, owner,
       undefined, originalFile);
   }
-  const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions);
+  const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions, !movie.protectedContent);
   const player = withOrderedSeeks({ ...playback, switchAudioRequiresNewSession: Boolean(cluster), statistics() {
     const observed = cluster?.stats();
     const mode = observed?.deliveryMode;

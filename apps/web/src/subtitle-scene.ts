@@ -1,5 +1,5 @@
 import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
-import type { SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
+import { subtitleFrameClock, type SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
 import type { CaptionSlot, TimedCaption } from './file-player';
 import { layoutWasmBase64 } from '../../../packages/subtitle-layout/layout-wasm.ts';
 
@@ -185,6 +185,7 @@ function restore(plane: Plane) {
     el.removeAttribute('data-subtitle-slot');
     el.removeAttribute('aria-label');
     el.removeAttribute('lang');
+    if (el.parentElement?.classList.contains('bitmap-subtitles')) el.parentElement.setAttribute('aria-hidden', 'true');
   }
   plane.x = plane.y = 0;
 }
@@ -194,7 +195,8 @@ function restore(plane: Plane) {
  * them together, then commits the two translations in the same paint. */
 export function createSubtitleScene(container: HTMLElement, clock: () => number) {
   let solver: Solver | undefined, layout: SubtitleLayout;
-  let planes: Plane[] = [], raf = 0, scheduled = false, dirty = true, conflict = false;
+  const raf = subtitleFrameClock(container);
+  let planes: Plane[] = [], scheduled = false, dirty = true, conflict = false;
   const safe = container.ownerDocument.createElement('div');
   safe.className = 'subtitle-safe-area';
   safe.setAttribute('aria-hidden', 'true');
@@ -240,6 +242,8 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
           observer?.observe(ink.element);
           ink.element.setAttribute('data-subtitle-slot', String(i));
           ink.element.setAttribute('aria-label', plane.source.label);
+          if (ink.element instanceof HTMLCanvasElement) ink.element.setAttribute('role', 'img');
+          if (ink.element.parentElement?.classList.contains('bitmap-subtitles')) ink.element.parentElement.removeAttribute('aria-hidden');
           if (plane.source.language) ink.element.lang = plane.source.language;
         }
       }
@@ -272,11 +276,11 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
   }
   function tick() {
     draw(false);
-    if (planes.some(p => p.text)) raf = requestAnimationFrame(tick);
+    if (planes.some(p => p.text)) raf.request(tick);
   }
   function reset() { solver?.reset(); opening = true; dirty = true; invalidate(); }
   function clear() {
-    cancelAnimationFrame(raf);
+    raf.cancel();
     observer?.disconnect();
     for (const plane of planes) { restore(plane); plane.text?.destroy(); }
     planes = [];
@@ -305,5 +309,5 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     }));
     tick();
   }
-  return { configure, reset, invalidate, collision: () => conflict, destroy: clear };
+  return { configure, reset, invalidate, collision: () => conflict, destroy() { clear(); raf.destroy(); } };
 }

@@ -255,7 +255,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await page.waitForFunction(() => {
     const canvases = [...document.querySelectorAll('canvas.JASSUB[data-subtitle-slot]')];
     if (canvases.length !== 2) return false;
-    const offsets = canvases.map(node => parseFloat(node.style.translate.split(' ')[1]));
+    const offsets = canvases.map(node => parseFloat(node.style.translate.split(' ')[1] ?? '0'));
     if (!(Math.abs(offsets[0] - offsets[1]) > 1)) return false;
     window.firstSubCanvas = document.querySelector('canvas.JASSUB[data-subtitle-slot="0"]');
     return true;

@@ -1,4 +1,4 @@
-import type { PublishInk } from './subtitle-ink.ts';
+import { subtitleFrameClock, type PublishInk } from './subtitle-ink.ts';
 import { maxSubtitleFontBytes, readSubtitleFontFaces, webFontBudget } from './subtitle-fonts.ts';
 
 export interface AssDialogueUpdate {
@@ -189,7 +189,8 @@ export async function createAssOverlay(options: AssOverlayOptions) {
       }
     }).catch(() => {});
   }
-  let animation = 0, lastTime = NaN, lastWidth = 0, lastHeight = 0;
+  const animation = subtitleFrameClock(canvas);
+  let lastTime = NaN, lastWidth = 0, lastHeight = 0;
   let generation = -1, count = 0, drawing = Promise.resolve();
   async function render(force = false) {
     if (signal.aborted || closed) return;
@@ -226,7 +227,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
   }
   function tick() {
     void draw().catch(() => {}).finally(() => {
-      if (!closed && !signal.aborted) animation = requestAnimationFrame(tick);
+      if (!closed && !signal.aborted) animation.request(tick);
     });
   }
   let closed: Promise<void> | undefined;
@@ -236,7 +237,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
       port.removeEventListener('message', coverage);
       options.onInk?.();
     }
-    cancelAnimationFrame(animation);
+    animation.destroy();
     for (const face of registered) registry.delete(face);
     // Let in-flight worker messages settle before JASSUB releases its port.
     return closed ??= drawing.then(() => renderer.destroy());
@@ -260,7 +261,7 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     }
     await draw(true);
     signal.throwIfAborted();
-    if (surface || options.readDialogues) animation = requestAnimationFrame(tick);
+    if (surface || options.readDialogues) animation.request(tick);
     return { destroy, rejectedFonts, async delay(milliseconds: number) {
       if (!Number.isFinite(milliseconds)) throw new RangeError('Subtitle delay must be finite');
       renderer.timeOffset = -milliseconds / 1000;

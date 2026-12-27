@@ -6,7 +6,8 @@ import { readRemoteSubtitleFonts, readSubtitleFonts } from '@mediamanager/libmed
 import { parseWebVttCues, readSubtitleText, utf8WebVtt, type TextCue } from '@mediamanager/libmedia-custom/subtitle-text';
 import type { CaptionSlot, FilePlayback, TimedCaption } from './file-player';
 import { defaultSubtitleLayout, swapSubtitleLayout, validSubtitleLayout, type SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
-import type { SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
+import { subtitleFrameClock, type SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
+import { subtitleOutput } from './subtitle-output';
 import { createSubtitleScene, type SceneSource } from './subtitle-scene';
 import { createCueDelay, createTimedCueReader } from './video-cues';
 
@@ -84,7 +85,8 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
     if (previous.length !== result.length || result.some((item, i) => previous[i] !== item)) previous = result;
     return previous;
   }
-  let delaySeconds = 0, lastText = '', raf = 0, closed = false;
+  const raf = subtitleFrameClock(container);
+  let delaySeconds = 0, lastText = '', closed = false;
   function activeTextAt(now: number): string {
     if (!cues.length) return '';
     // Binary search last cue with cue.start <= now.
@@ -111,14 +113,14 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
       node.textContent = active;
       node.hidden = delegated || !active;
     }
-    raf = requestAnimationFrame(render);
+    raf.request(render);
   }
   node.hidden = true;
-  raf = requestAnimationFrame(render);
+  raf.request(render);
   return {
     text: { read, delegate(value: boolean) { delegated = value; node.hidden = delegated || !lastText; } },
     delay(milliseconds: number) { delaySeconds = milliseconds / 1000; },
-    destroy() { closed = true; cancelAnimationFrame(raf); node.remove(); },
+    destroy() { closed = true; raf.destroy(); node.remove(); },
   };
 }
 
@@ -154,7 +156,7 @@ export async function prepareSubtitleFiles(captions: readonly LocalCaption[], si
 }
 
 export async function withSubtitleOverlays(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
-  signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = []): Promise<FilePlayback> {
+  signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = [], documentOutput = true): Promise<FilePlayback> {
   const original = session.captions;
   const embedded = original?.tracks.filter(track => track.styled || track.bitmap) ?? [];
   if (!files.length && !embedded.length && !remote.length && (original?.tracks.length ?? 0) < 2) return session;
@@ -350,18 +352,33 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     if (id !== -1 && !tracks.some(track => track.id === id)) return Promise.reject(Error(t('player:subtitleUnavailable')));
     if (!rebind && id !== -1 && stateFor(index ? 0 : 1).selected === id) return swap();
     const state = stateFor(index);
+    const previous = state.selected;
     state.active?.abort();
     const request = state.active = new AbortController();
     state.pending = state.pending.catch(() => {}).then(async () => {
       if (request.signal.aborted) return;
-      try { await mount(state, id, request); }
-      finally { if (!request.signal.aborted) refresh(); }
+      try {
+        await mount(state, id, request);
+      } catch (reason) {
+        if (request.signal.aborted || closed || signal.aborted) return;
+        // A rendition fetch may fail before the engine releases its old
+        // decoder. Rebind the old renderer or release its still-owned port.
+        const actual = engine(index)?.selected() ?? -1;
+        if (previous !== -1 && previous !== id) {
+          try { await mount(state, previous, request); }
+          catch { if (!request.signal.aborted) await engine(index)?.select(-1).catch(() => {}); }
+        } else if (actual !== -1) {
+          if (embedded.some(track => track.id === actual)) await engine(index)?.select(-1).catch(() => {});
+          else state.selected = actual;
+        }
+        throw reason;
+      } finally { if (!request.signal.aborted) refresh(); }
     });
     return state.pending;
   }
 
   async function swap() {
-    await Promise.all(slots.map(state => state.pending));
+    await Promise.allSettled(slots.map(state => state.pending));
     if (closed || signal.aborted) return;
     if (original?.tracks.length && !original.swap) throw Error(t('player:subtitleUnavailable'));
     await original?.swap?.();
@@ -405,14 +422,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     if (!state.overlay && state.selected !== -1) { state.selected = -1; refresh(); }
   });
   const dual = tracks.length > 1 && (!original?.tracks.length || !!original.secondary);
-  const output = (method: () => Promise<boolean>) => async () => {
-    if (!paired) return method();
-    onError(t('player:subtitleOutputLimited'));
-    return false;
-  };
   const result: FilePlayback = { ...session,
-    systemFullscreen: session.systemFullscreen && output(session.systemFullscreen),
-    pictureInPicture: session.pictureInPicture && output(session.pictureInPicture),
+    ...subtitleOutput(container, session, dual && documentOutput, loaders.signal, onError, () => paired, scene.reset),
     async seek(seconds) { scene.reset(); await session.seek(seconds); scene.reset(); },
     captions: {
       tracks, ...bind(0), secondary: dual ? bind(1) : undefined,

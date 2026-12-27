@@ -48,3 +48,30 @@ export function bitmapInk(rgba: Uint8ClampedArray, width: number, height: number
   }
   return Int32Array.from(runs);
 }
+
+/** Keep the pending callback on the window actually showing the surface.
+ * The opener can stop receiving animation frames while minimized. */
+export function subtitleFrameClock(element: HTMLElement) {
+  const surface = element.closest('.surface') ?? element;
+  let owner = element.ownerDocument.defaultView ?? window;
+  let pending: (() => void) | undefined, id = 0;
+  function paint() {
+    id = 0;
+    const run = pending;
+    pending = undefined;
+    run?.();
+  }
+  function cancel() {
+    if (pending) owner.cancelAnimationFrame(id);
+    pending = undefined;
+  }
+  function request(next: () => void) {
+    cancel();
+    owner = element.ownerDocument.defaultView ?? window;
+    pending = next;
+    id = owner.requestAnimationFrame(paint);
+  }
+  function moved() { if (pending) request(pending); }
+  surface.addEventListener('subtitle-window-changed', moved);
+  return { request, cancel, destroy() { cancel(); surface.removeEventListener('subtitle-window-changed', moved); } };
+}
