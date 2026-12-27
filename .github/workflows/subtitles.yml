@@ -9,6 +9,7 @@ on:
       - '.github/workflows/subtitles.yml'
       - 'packages/libmedia-custom/src/**'
       - 'packages/libmedia-custom/package.json'
+      - 'apps/web/src/video-cues.ts'
       - 'tests/subtitles/**'
       - 'tests/browser/subtitle*'
       - 'tests/browser/subtitle-host/**'
@@ -42,8 +43,16 @@ jobs:
           sudo apt-get install -y ffmpeg
           ffmpeg -loglevel error -f lavfi -i color=black:size=320x180:rate=12 -t 2 -c:v libvpx \
             -threads 1 -an -fflags +bitexact -flags:v +bitexact .test-input/black.webm
-      - name: Render ASS and check attached fonts and worker cleanup
+      - name: Check paired subtitle pixels, attached fonts and worker cleanup
         env:
           TTC_FIXTURE: .test-input/caption.ttc
           BLACK_VIDEO: .test-input/black.webm
-        run: node --test tests/browser/subtitles.test.mjs
+        run: node --test --test-concurrency=1 tests/browser/subtitles.test.mjs tests/browser/subtitle-pairing.test.mjs
+      - name: Save subtitle pairing frames and pixel counts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: subtitle-pairing
+          path: .test-output/subtitle-pairing/evidence
+          include-hidden-files: true
+          if-no-files-found: error

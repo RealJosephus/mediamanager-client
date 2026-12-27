@@ -1,0 +1,149 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { after, before, test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { chromium } from 'playwright';
+import { PNG } from 'pngjs';
+import { build, preview } from 'vite';
+import { dvdPalette, presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
+
+const root = resolve('tests/browser/subtitle-host');
+const outDir = resolve('.test-output/subtitle-pairing');
+const evidence = resolve(outDir, 'evidence');
+const config = {
+  root, configFile: false, worker: { format: 'es' }, logLevel: 'warn',
+  build: { outDir, emptyOutDir: true, rolldownOptions: { input: resolve(root, 'pairing.html') } },
+};
+let browser, server;
+
+before(async () => {
+  await build(config);
+  await mkdir(evidence, { recursive: true });
+  await copyFile(process.env.TTC_FIXTURE, resolve(outDir, 'caption.ttc'));
+  execFileSync('ffmpeg', ['-v', 'error', '-stream_loop', '8', '-i', process.env.BLACK_VIDEO,
+    '-map', '0:v:0', '-c:v', 'copy', resolve(outDir, 'clock.webm')]);
+  // Both bitmap codecs place the authored display at the top of the frame.
+  // Their 0–6 s and 9–15 s windows overlap only part of each dialogue cue.
+  const sup = resolve(outDir, 'graphics.sup');
+  await writeFile(sup, presentationGraphics({ x: 300, y: 96 }));
+  execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', sup, '-map', '0:s:0', '-c:s', 'dvdsub',
+    '-palette', dvdPalette, '-f', 'matroska', resolve(outDir, 'graphics.mks')]);
+  await writeFile(resolve(outDir, 'dialogue.ass'), [
+    '[Script Info]', 'ScriptType: v4.00+', 'PlayResX: 320', 'PlayResY: 180', '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+    'Style: Fixture,Caption Fixture,30,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,-1,0,0,100,100,0,0,1,0,0,2,0,0,8,1',
+    '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    'Dialogue: 0,0:00:01.00,0:00:08.00,Fixture,,0,0,0,,AAAAA',
+    'Dialogue: 0,0:00:12.00,0:00:15.00,Fixture,,0,0,0,,AAAAA', '',
+  ].join('\n'));
+  await writeFile(resolve(outDir, 'dialogue.srt'), [
+    '1', '00:00:01,000 --> 00:00:08,000', 'First line of dialogue', '',
+    '2', '00:00:12,000 --> 00:00:15,000', 'Second line of dialogue', '',
+  ].join('\n'));
+  server = await preview({ ...config, preview: { host: '127.0.0.1', port: 0 } });
+  browser = await chromium.launch();
+});
+after(async () => { await browser?.close(); await server?.close(); });
+
+// Inspect the final composited screenshot. A blank OffscreenCanvas, an
+// invisible native text track or a stale bitmap must all fail independently.
+function pixels(png) {
+  const { width, height, data } = PNG.sync.read(png);
+  assert.deepEqual([width, height], [320, 180]);
+  let graphic = 0, dialogue = 0, stray = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4;
+    if (Math.min(data[i], data[i + 1], data[i + 2]) < 200) continue;
+    if (x >= 128 && x < 192 && y >= 30 && y < 60) graphic++;
+    else if (y >= 120) dialogue++;
+    else stray++;
+  }
+  return { graphic, dialogue, stray };
+}
+
+for (const [dialogue, graphic] of [['ass', 'pgs'], ['srt', 'vobsub']]) {
+  const name = dialogue + '-' + graphic;
+  test(name + ' pair on one presented video frame follows seeks, offsets and independent shutdown', { timeout: 60000 }, async t => {
+    const page = await browser.newPage({ viewport: { width: 320, height: 180 }, deviceScaleFactor: 1 });
+    t.after(() => page.close());
+    const errors = [], frames = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+    await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/pairing.html');
+    const picture = await page.evaluate(() => window.pairing.open());
+    assert.equal(picture.width, 320);
+    assert.equal(picture.height, 180);
+    assert.ok(picture.duration > 17);
+    const surface = page.locator('main');
+    const enable = kind => page.evaluate(kind => window.pairing.enable(kind), kind);
+    const disable = kind => page.evaluate(kind => window.pairing.disable(kind), kind);
+    const offset = (kind, ms) => page.evaluate(([kind, ms]) => window.pairing.delay(kind, ms), [kind, ms]);
+    let presented;
+    async function seek(seconds) {
+      presented = await page.evaluate(seconds => window.pairing.seek(seconds), seconds);
+      assert.ok(Math.abs(presented - seconds) < 0.125);
+    }
+    async function capture(label, showDialogue, showGraphic) {
+      const deadline = Date.now() + 5000;
+      let png, score, matched;
+      do {
+        png = await surface.screenshot();
+        score = pixels(png);
+        const text = dialogue === 'ass' ? score.dialogue >= 1800 && score.dialogue <= 2350 : score.dialogue >= 60;
+        const bitmap = score.graphic >= 650 && score.graphic <= 1100;
+        matched = score.stray === 0 && (showDialogue ? text : score.dialogue === 0) && (showGraphic ? bitmap : score.graphic === 0);
+        if (!matched) await delay(50);
+      } while (!matched && Date.now() < deadline);
+      const clock = await page.locator('video').evaluate(video => ({ time: video.currentTime, paused: video.paused }));
+      const record = { label, presented, ...clock, ...score, sha256: createHash('sha256').update(png).digest('hex') };
+      frames.push(record);
+      await writeFile(resolve(evidence, name + '-' + label + '.png'), png);
+      await writeFile(resolve(evidence, name + '.json'), JSON.stringify({ chromium: browser.version(), frames }, null, 2));
+      t.diagnostic(JSON.stringify({ name, ...record }));
+      assert.deepEqual(errors, []);
+      assert.ok(clock.paused && Math.abs(clock.time - presented) < 0.125);
+      assert.ok(matched, name + ' ' + label + ' ' + JSON.stringify(score));
+    }
+
+    await enable(graphic);
+    await enable(dialogue);
+    await seek(2);
+    await capture('01-both', true, true);
+    assert.ok(page.workers().some(worker => worker.url().includes('bitmap-subtitle-worker')));
+    if (dialogue === 'ass') assert.ok(page.workers().length >= 2);
+    await seek(7);
+    await capture('02-dialogue', true, false);
+    await seek(10);
+    await capture('03-graphic', false, true);
+    await seek(13);
+    await capture('04-both', true, true);
+    await seek(17);
+    await capture('05-clear', false, false);
+    await seek(2);
+    await capture('06-back', true, true);
+    await offset(graphic, 3000);
+    await capture('07-shift-graphic', true, false);
+    await offset(graphic, 0);
+    await offset(dialogue, 3000);
+    await capture('08-shift-dialogue', false, true);
+    await offset(dialogue, 0);
+    await capture('09-reset', true, true);
+    await disable(dialogue);
+    await capture('10-disable-dialogue', false, true);
+    await enable(dialogue);
+    await capture('11-rejoin', true, true);
+    await disable(graphic);
+    await capture('12-disable-graphic', true, false);
+    await disable(dialogue);
+    await capture('13-stop', false, false);
+    assert.equal(await page.locator('canvas, track, .bitmap-subtitles').count(), 0);
+    assert.equal(await page.evaluate(() => document.fonts.size), 0);
+    const deadline = Date.now() + 2000;
+    while (page.workers().length && Date.now() < deadline) await delay(25);
+    assert.equal(page.workers().length, 0);
+    assert.deepEqual(errors, []);
+  });
+}
