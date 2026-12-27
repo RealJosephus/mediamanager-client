@@ -1,4 +1,5 @@
 {
+  "outboundProxyReset": "Al guardar el modo del sistema o la conexión directa se borran la dirección, las excepciones y las credenciales del proxy manual.",
   "outboundProxyEmbedded": "En este dispositivo, el navegador integrado sigue utilizando el proxy del sistema. Las demás conexiones usan el ajuste seleccionado.",
   "outboundProxyUsername": "Usuario del proxy",
   "outboundProxyPassword": "Contraseña del proxy",

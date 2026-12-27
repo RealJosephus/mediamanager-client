@@ -64,6 +64,9 @@ export function TVProxySettings({ recover }: { recover?: () => void }) {
   return <View className="gap-4 rounded-xl bg-stage p-4 border border-[#262628]">
     <Text className="text-ink text-xl font-semibold">{t('home:outboundProxy')}</Text>
     <Text className="text-secondary text-lg">{t('home:outboundProxyHint')}</Text>
+    {stored && draft.mode !== 'manual' && <Text accessibilityLiveRegion="polite" className="text-ink text-lg">
+      {t('home:outboundProxyReset')}
+    </Text>}
     <View className="flex-row flex-wrap gap-3">
       {(['system', 'manual', 'direct'] as const).map(mode => <Action key={mode} disabled={busy}
         label={t(mode === 'system' ? 'home:outboundProxySystem' : mode === 'manual' ? 'home:outboundProxyManual' : 'home:outboundProxyDirect')}

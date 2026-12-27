@@ -1,4 +1,5 @@
 {
+  "outboundProxyReset": "Beim Speichern von System-Proxy oder Direktverbindung werden die manuelle Adresse, die Ausnahmen und die Anmeldedaten gelöscht.",
   "outboundProxyEmbedded": "Der integrierte Browser auf diesem Gerät verwendet weiterhin den System-Proxy. Für andere Verbindungen gilt die gewählte Einstellung.",
   "outboundProxyUsername": "Proxy-Benutzername",
   "outboundProxyPassword": "Proxy-Passwort",

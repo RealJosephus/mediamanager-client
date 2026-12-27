@@ -1,4 +1,5 @@
 {
+  "outboundProxyReset": "システム設定または直接接続で保存すると、手動で設定したプロキシのアドレス、例外、認証情報が削除されます。",
   "outboundProxyEmbedded": "この端末の内蔵ブラウザーは引き続きシステムプロキシを使用します。その他の接続には選択した設定が適用されます。",
   "outboundProxyUsername": "プロキシユーザー名",
   "outboundProxyPassword": "プロキシパスワード",

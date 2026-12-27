@@ -37,7 +37,8 @@ export function outboundProxyEditor(request) {
     /** @type {import('../../plugin-sdk/src/index.ts').UiSchemaField[]} */
     const fields = [
       { id: 'mode', kind: 'select', label: tr('Outbound proxy'), required: true,
-        description: tr('System mode checks the server’s HTTP_PROXY, HTTPS_PROXY and NO_PROXY settings first, then desktop proxy settings.'),
+        description: Mode === 'manual' ? tr('Saving system or direct mode clears the manual proxy address, exceptions and credentials.')
+          : tr('System mode checks the server’s HTTP_PROXY, HTTPS_PROXY and NO_PROXY settings first, then desktop proxy settings.'),
         options: [{ value: 'system', label: tr('Use system proxy') }, { value: 'manual', label: tr('Manual proxy') },
           { value: 'direct', label: tr('Direct connection') }] },
       { id: 'address', kind: 'text', label: tr('HTTP or HTTPS proxy address'), ...manual },

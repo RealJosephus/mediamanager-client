@@ -1,4 +1,5 @@
 {
+  "outboundProxyReset": "Enregistrer le mode système ou la connexion directe efface l’adresse, les exceptions et les identifiants du proxy manuel.",
   "outboundProxyEmbedded": "Sur cet appareil, le navigateur intégré continue à utiliser le proxy du système. Les autres connexions utilisent le réglage choisi.",
   "outboundProxyUsername": "Identifiant du proxy",
   "outboundProxyPassword": "Mot de passe du proxy",

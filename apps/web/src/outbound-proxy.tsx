@@ -55,8 +55,9 @@ export function OutboundProxySettings() {
     setDraft({ ...draft, ...next });
     if ('url' in next || 'mode' in next) setCredentials({ username: '', password: '', forget: false });
   }
+  const inline = draft.url.includes('@');
   let same = false;
-  try { same = !draft.url.includes('@') && !!stored.current?.username && new URL(draft.url).origin === stored.current.origin; }
+  try { same = !inline && !!stored.current?.username && new URL(draft.url).origin === stored.current.origin; }
   catch { /* Incomplete input. */ }
   async function save() {
     if (busy) return;
@@ -84,23 +85,24 @@ export function OutboundProxySettings() {
         { value: 'direct', label: t('home:outboundProxyDirect') },
       ]} onChange={mode => edit({ mode })} />
     <p>{t(native ? 'home:outboundProxyHint' : 'home:outboundProxyBrowser')}</p>
+    {stored.current && draft.mode !== 'manual' && <p role="status">{t('home:outboundProxyReset')}</p>}
     {native && !webOverride && draft.mode !== 'system' &&
       <p role="status">{t('home:outboundProxyEmbedded')}</p>}
     {draft.mode === 'manual' && <>
       <label>{t('home:outboundProxyUrl')}
-        <input type={draft.url.includes('@') ? 'password' : 'text'} autoComplete="off" autoCapitalize="none"
+        <input type={inline ? 'password' : 'text'} autoComplete="off" autoCapitalize="none"
           dir="ltr" spellCheck={false} inputMode="url" disabled={busy} value={draft.url} maxLength={2048}
           placeholder="http://proxy.example.org:8080" onChange={event => edit({ url: event.target.value })} />
       </label>
       {native ? <>
         <div className="mm-settings-grid-2" role="group" aria-label={t('home:outboundProxyAuth')}>
           <label>{t('home:outboundProxyUsername')}
-            <input autoComplete="off" autoCapitalize="none" spellCheck={false} dir="auto" disabled={busy || credentials.forget}
+            <input autoComplete="off" autoCapitalize="none" spellCheck={false} dir="auto" disabled={busy || inline || credentials.forget}
               value={credentials.username} placeholder={same && !credentials.forget ? '••••••' : ''}
               onChange={event => { setStatus(undefined); setCredentials({ ...credentials, username: event.target.value }); }} />
           </label>
           <label>{t('home:outboundProxyPassword')}
-            <input type="password" autoComplete="new-password" disabled={busy || credentials.forget}
+            <input type="password" autoComplete="new-password" disabled={busy || inline || credentials.forget}
               value={credentials.password} placeholder={same && !credentials.username && !credentials.forget ? '••••••' : ''}
               onChange={event => { setStatus(undefined); setCredentials({ ...credentials, password: event.target.value }); }} />
           </label>

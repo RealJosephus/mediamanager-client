@@ -1,4 +1,5 @@
 {
+  "outboundProxyReset": "Saving system or direct mode clears the manual proxy address, exceptions and credentials.",
   "outboundProxyEmbedded": "On this device the built-in browser continues to use the system proxy. Other connections use the selected setting.",
   "outboundProxyUsername": "Proxy username",
   "outboundProxyPassword": "Proxy password",

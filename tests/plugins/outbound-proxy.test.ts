@@ -29,7 +29,7 @@ test('only the MediaManager administrator can open a separate outbound editor wi
   const admin = adminOperations(request, root, { labels, networkEditor: outboundProxyEditor(request) });
   const network = await admin.loadAdminState('network', undefined, 'zh-CN');
   assert.ok(network.pages?.some(p => p.value === 'outbound-proxy' && p.label === '服务端出站代理'));
-  const load = () => admin.loadAdminState('outbound-proxy');
+  const load = () => admin.loadAdminState('outbound-proxy', undefined, 'en-US');
   const first = await load();
   assert.equal(first.values.mode, 'system');
   assert.ok(validateUiSchema(first.schema).valid);
@@ -42,6 +42,7 @@ test('only the MediaManager administrator can open a separate outbound editor wi
   assert.deepEqual(writes, [{ Mode: 'manual', Url: 'https://proxy.test:3128', Bypass: ['.example.net', '10.1.0.0/16'],
     Credentials: { Username: 'secret-user', Password: 'secret-value' } }]);
   assert.doesNotMatch(JSON.stringify(saved), /secret-user|secret-value|initial/);
+  assert.match(JSON.stringify(saved.schema), /clears the manual proxy address/);
   assert.ok(saved.editableFields?.includes('forget'));
   await assert.rejects(admin.saveAdminState({ mode: 'direct' }, first.baselineSnapshot), /configuration-changed/);
   const kept = await admin.saveAdminState({ exceptions: 'media.example' }, saved.baselineSnapshot);

@@ -1,4 +1,5 @@
 {
+  "outboundProxyReset": "保存跟随系统或直接连接时，会清除手动填写的代理地址、例外和凭据。",
   "outboundProxyEmbedded": "此设备上的内置浏览器仍跟随系统代理。其他连接使用所选设置。",
   "outboundProxyUsername": "代理用户名",
   "outboundProxyPassword": "代理密码",
