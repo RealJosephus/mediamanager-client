@@ -255,6 +255,20 @@ export interface SourceCatalogPage {
   next: number | null;
 }
 
+/** A visible server record, independent of the language of the discovery card. */
+export interface SourceCatalogMatch {
+  id: string;
+  title: string;
+  providerIds: ProviderIds;
+  episodeOrder?: SourceEpisodeOrder;
+}
+
+export interface SourceCatalogMatches {
+  entries: readonly SourceCatalogMatch[];
+  /** Absolute offset of the next page, or null when all matches are returned. */
+  next: number | null;
+}
+
 /** Details returned by a discovery provider without a playable edition. */
 export interface SourceCatalogDetail extends SourceCatalogEntry, SourceVideoMetadata {
   seasons?: readonly SourceSeasonEntry[];
@@ -1141,6 +1155,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   resolveMediaLink?(address: string): Promise<SourceCatalogEntry>;
   browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
   browseSeries?(search: string, offset: number, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
+  /** On-demand identity lookup for a personal playback account. Return only
+   * records sharing at least one requested ID and no conflicting shared ID. */
+  matchCatalog?(domain: 'movie' | 'series', ids: ProviderIds, offset: number): Promise<SourceCatalogMatches>;
   browseTrending?(window: 'day' | 'week', offset: number, metadataLocale?: string): Promise<{
     entries: readonly (SourceCatalogEntry & { domain: 'movie' | 'series' })[]; next: number | null;
   }>;

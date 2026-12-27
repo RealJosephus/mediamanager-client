@@ -16,6 +16,45 @@ async function readJson(req: IncomingMessage) {
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : undefined;
 }
 
+test('a provider lookup requests only identifiers and checks the account, domain, page and returned identity', async () => {
+  const id = '1'.repeat(32);
+  const record = { Id: id, Type: 'Series', Name: 'La laguna', ProviderIds: { Tmdb: '401', Imdb: 'TT001', TmdbEpisodeGroup: 'coast' } };
+  let response: unknown = { Items: [record], StartIndex: 40, TotalRecordCount: 41 };
+  let calls = 0;
+  const connect = (enabled: boolean) => connectCatalog({
+    address: 'https://library.example/sub', username: 'Kim', password: '', version: '1', deviceId: 'player',
+    loginSnapshot: { AccessToken: 'media-token', User: { Id: '2'.repeat(32), Policy: { EnableMediaPlayback: enabled } } },
+    async transport(input, init) {
+      calls++;
+      const url = new URL(String(input));
+      assert.equal(url.pathname, '/sub/Users/Me/Items/ByProviderIds');
+      assert.deepEqual(Object.fromEntries(url.searchParams), { Domain: 'series', StartIndex: '40', Limit: '40', tmdb: '401', imdb: 'tt001' });
+      assert.match(new Headers(init?.headers).get('Authorization') ?? '', /Token="media-token"/);
+      assert.equal(init?.cache, 'no-store');
+      return Response.json(response);
+    },
+  });
+  const ids = { tmdb: '401', imdb: 'tt001' };
+  await assert.rejects((await connect(false)).matchCatalog('series', ids, 40), /forbidden/);
+  const session = await connect(true);
+  await assert.rejects(session.matchCatalog('series', {}, 40), /request/);
+  await assert.rejects(session.matchCatalog('series', ids, -1), /request/);
+  assert.equal(calls, 0);
+  const read = () => session.matchCatalog('series', ids, 40);
+  assert.deepEqual(await read(), { entries: [{ id, title: record.Name, providerIds: ids,
+    episodeOrder: { kind: 'group', id: 'coast' } }], next: null });
+  for (const change of [{ Type: 'Movie' }, { ProviderIds: { Tmdb: '401', Imdb: 'tt002' } }, { ProviderIds: {} }]) {
+    response = { Items: [{ ...record, ...change }], StartIndex: 40, TotalRecordCount: 41 };
+    await assert.rejects(read(), /response/);
+  }
+  response = { Items: [record], StartIndex: 40, TotalRecordCount: 42 };
+  await assert.rejects(read(), /response/);
+  response = { Items: [record, record], StartIndex: 40, TotalRecordCount: 42 };
+  await assert.rejects(read(), /response/);
+  response = { Items: [record], StartIndex: 0, TotalRecordCount: 1 };
+  await assert.rejects(read(), /response/);
+});
+
 test('loads multi-version details with independent resume positions and negotiates the selected MediaSourceId', async t => {
   const userId = '1'.repeat(32);
   const token = '2'.repeat(32);

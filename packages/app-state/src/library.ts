@@ -1623,6 +1623,41 @@ export function createLibraryHub(
   }
   type DiscoveryLookup = Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'> &
     Partial<Pick<MergedCatalogEntry, 'playableSources' | 'unavailableSources'>>;
+
+  async function matchCatalog(runtime: SlotRuntime, domain: DiscoveryLookup['domain'], ids: ProviderIds,
+    access: ReturnType<typeof catalogAccess>) {
+    const matches: (CatalogCandidate & { providerIds: ProviderIds })[] = [], seen = new Set<string>();
+    const cachedAt = Date.now(), { slotId } = runtime.slot;
+    const lookup = runtime.session.matchCatalog;
+    if (!lookup) throw new Error('unsupported');
+    let offset = 0;
+    for (;;) {
+      access.check();
+      const page = await lookup.call(runtime.session, domain, { ...ids }, offset);
+      await access.verify();
+      if (!Array.isArray(page?.entries)) throw new Error('response');
+      for (const row of page.entries) {
+        const providerIds = normalizeProviderIds(row?.providerIds);
+        if (typeof row?.id !== 'string' || !row.id.trim() || seen.has(row.id) ||
+          typeof row.title !== 'string' || !row.title.trim() || !providerIdsCompatible(ids, providerIds)) throw new Error('response');
+        seen.add(row.id);
+        matches.push({ slotId, itemId: row.id, title: row.title, domain, playable: true, providerIds,
+          ...(domain === 'series' && { episodeOrder: catalogOrder(row.episodeOrder) }) });
+      }
+      if (page.next === null) break;
+      if (!page.entries.length || !Number.isSafeInteger(page.next) || page.next !== matches.length) throw new Error('response');
+      offset = page.next;
+    }
+    // A failed later page must not turn an incomplete result into a cache hit on retry.
+    if (mediaStore && matches.length) {
+      access.check();
+      const entries = matches.map(({ itemId, title, providerIds, episodeOrder }) =>
+        ({ itemId, title, providerIds, episodeOrder, catalogScope: runtime.session.catalogScope }));
+      await mediaStore.rememberCatalog(slotId, domain, entries, cachedAt, 15 * 60_000);
+      access.check();
+    }
+    return matches;
+  }
   // A retry is scoped to the accounts that failed. Preserve the positive
   // matches and the external identifiers that ruled out conflicting editions.
   async function lookupSources(entry: DiscoveryLookup) {
@@ -1659,6 +1694,7 @@ export function createLibraryHub(
       }));
       const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
       if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
+      if (rt.session.matchCatalog) return matchCatalog(rt, entry.domain, ids, access);
       const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;
       if (!loader) return [];
       const page = await catalogPage(rt, entry.domain, entry.title, 0, false, undefined, access);

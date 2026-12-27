@@ -1563,16 +1563,19 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
       json(200, { ServerId: 'mm-srv', User: { Id: mmUser, Name: 'Alice' }, AccessToken: mmToken });
       return;
     }
+    if (url.pathname === '/Users/Me/Items/ByProviderIds') {
+      personalReads++;
+      const found = url.searchParams.get('tmdb') === '8888' && !url.searchParams.has('SearchTerm');
+      if (found) hiddenSearches++;
+      const Items = found ? [{ Id: mmHidden, Type: 'Movie', Name: 'Secret de famille', ProviderIds: { Tmdb: '8888' } }] : [];
+      json(200, { Items, TotalRecordCount: Items.length, StartIndex: 0 });
+      return;
+    }
     if (url.pathname === `/Users/${mmUser}/Items`) {
       personalReads++;
-      const term = url.searchParams.get('SearchTerm') ?? '';
-      const all: { Id: string; Type: string; Name: string; ProductionYear: number; PremiereDate: string; ProviderIds: { Tmdb: string; Imdb?: string } }[] = [
+      const all = [
         { Id: mmMovie, Type: 'Movie', Name: 'Blade Runner (NAS Cut)', ProductionYear: 1982, PremiereDate: '1982-06-25T00:00:00Z', ProviderIds: { Tmdb: '78', Imdb: 'tt0083658' } },
       ];
-      if (term.toLowerCase().includes('hidden gem')) {
-        hiddenSearches++;
-        all.push({ Id: mmHidden, Type: 'Movie', Name: 'Hidden Gem (4K)', ProductionYear: 2025, PremiereDate: '2025-05-01T00:00:00Z', ProviderIds: { Tmdb: '8888' } });
-      }
       json(200, { Items: all, TotalRecordCount: all.length });
       return;
     }
@@ -1699,7 +1702,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   assert.equal(first.warnings.length, 0);
   assert.deepEqual(first.entries.map(e => e.title), ['Hidden Gem', 'Blade Runner (NAS Cut)']);
 
-  // On-demand single search resolves a metadata-only card to a playable server when matching by ProviderIds.
+  // The personal edition has a different title and can only be found by provider ID.
   const hiddenEntry = first.entries[0]!;
   assert.equal(hiddenEntry.metadataOnlyFallback, true);
   assert.equal(discoveryReads, 0);
@@ -1713,7 +1716,7 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   assert.equal(resolvedHidden[0]?.itemId, mmHidden);
   assert.equal(hiddenSearches, 1);
   assert.deepEqual((await hub.resolveMergedEntry(hiddenEntry)).playableSources, resolvedHidden);
-  assert.equal(hiddenSearches, 1, 'A fresh local match avoids repeating the title search on that account');
+  assert.equal(hiddenSearches, 1, 'A fresh local match avoids repeating the identity lookup on that account');
   assert.equal(discoveryReads, 2, 'Opening discovery details again issues a new request');
   assert.ok(resolved.posterUrl?.endsWith('/english.jpg'));
   await hub.writePreference('metadata_locale', 'zh-HK');
@@ -1880,6 +1883,45 @@ test('discovery retries only failed accounts, preserving confirmed identifiers, 
   assert.deepEqual(recovered.playableSources.map(row => row.itemId), ['first', 'second']);
   assert.equal(recovered.unavailableSources, undefined);
   assert.deepEqual(reads, ['first']);
+});
+
+test('a localized discovery title resolves by provider ID, caching only a complete verified set of alternatives', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const calls: number[] = [];
+  let fault = 'offline';
+  const plugin: SourcePlugin = {
+    manifest: { id: 'source-identities', name: 'Private catalog', version: '1.0.0', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 'home', serverName: 'Home', userId: 'viewer', playable: true, async signOut() {},
+        async browseSeries() { throw new Error('The discovery title must not be sent'); },
+        async matchCatalog(domain, ids, offset) {
+          assert.equal(domain, 'series');
+          assert.deepEqual(ids, { tvdb: '81', imdb: 'tt81' });
+          calls.push(offset);
+          if (!offset) return { entries: [{ id: 'first', title: 'La laguna', providerIds: { tvdb: '81' },
+            episodeOrder: { kind: 'group', id: 'coast' } }], next: 1 };
+          if (fault === 'offline') throw new Error('request');
+          return { entries: [{ id: fault === 'repeated' ? 'first' : 'second', title: 'El lago',
+            providerIds: { tvdb: '81', imdb: fault === 'conflict' ? 'tt82' : 'tt81' }, episodeOrder: { kind: 'dvd' } }],
+            next: fault === 'loop' ? 1 : null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'player', values: {} });
+  const lookup = () => hub.resolvePlayableSources({ domain: 'series', title: 'The lagoon', providerIds: { tvdb: '81', imdb: 'TT81' } });
+  for (fault of ['offline', 'conflict', 'repeated', 'loop']) {
+    assert.deepEqual(await lookup(), [], fault);
+    assert.deepEqual(await mediaStore.listCachedMedia('series'), [], fault);
+  }
+  fault = '';
+  const resolved = await lookup();
+  assert.deepEqual(resolved.map(row => [row.itemId, row.episodeOrder]), [
+    ['first', { kind: 'group', id: 'coast' }], ['second', { kind: 'dvd' }],
+  ]);
+  assert.deepEqual(await lookup(), resolved);
+  assert.deepEqual(calls, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+  await hub.signOut();
 });
 
 test('a discovery lookup preserves only the episode layout across cache hits, updates and late pages', async t => {

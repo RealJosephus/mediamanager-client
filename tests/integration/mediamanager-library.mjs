@@ -1830,6 +1830,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           assert.equal(response.status, 200);
           return response.json();
         } }));
+      await child.test('find a renamed film through a metadata identifier without sending a title', async () => {
+        const found = await manager.matchCatalog('movie', { imdb: 'TT0000510' }, 0);
+        assert.deepEqual(found.entries.map(row => [row.id, row.title, row.providerIds.imdb]),
+          [[mkv.id, 'Evening concert', 'tt0000510']]);
+        assert.equal(found.next, null);
+        assert.deepEqual(await manager.matchCatalog('series', { imdb: 'tt0000510' }, 0), { entries: [], next: null });
+        assert.deepEqual(await manager.matchCatalog('movie', { imdb: 'tt0000510' }, 1), { entries: [], next: null });
+      });
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');
         assert.match(nfo, /<title>Ridge walk \(revised\)<\/title>/);

@@ -2,6 +2,23 @@
 
 A source supplies `SourcePresentationContract` through its session. The host renders the returned sections, library views, criteria, language choices and settings. Keep the provider's raw documents, authorization, page builders and network access inside the session. Do not send access tokens or request templates to the host.
 
+## Resolving discovery cards
+
+A playable source with an exact external identifier query can expose
+`SourceSession.matchCatalog(domain, ids, offset)`. Only search the connected
+account's accessible movies or series. The host supplies normalized provider IDs
+without the discovery title, credentials or other accounts' item IDs. Each
+result must share at least one requested ID and agree on every shared provider.
+Return the source item ID, title and verified provider IDs, plus the episode
+order for a series when available.
+
+Start at zero. Return a stable list of distinct items with the next absolute
+offset, or `null` at the end. Use an empty final page for no matches. Throw on
+unavailable, incomplete or unauthorized reads so the host can retry that account.
+The host verifies all pages before caching positive results within the account's
+catalog scope. Sources without this method use the existing title search and
+the same provider ID checks. Normal shelf browsing is independent of this hook.
+
 ## Revisions and pages
 
 Issue a fresh opaque revision for each presentation, scoped to the current account and presentation request. A new presentation invalidates earlier page and editor requests. Recheck the revision after asynchronous work and fail with `configuration-changed` if it is stale. Use stable section identities within a revision. One source block can expand into several visible sections. Return its origin ID where available.

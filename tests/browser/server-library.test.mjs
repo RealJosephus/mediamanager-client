@@ -6591,12 +6591,14 @@ test('one personal account can combine a discovery catalog or browse it in isola
       return json({ total_pages: 1, results: [] });
     if (url.pathname === '/metadata/movie/88') { metadataReads++; return json(discovery); }
     if (url.pathname === '/Users/' + user + '/Items/' + found.Id) return json(found);
+    if (url.pathname === '/Users/Me/Items/ByProviderIds') {
+      reads.push([url.searchParams.get('Domain'), url.searchParams.get('tmdb'), url.searchParams.has('SearchTerm')]);
+      if (lookup === 'offline') return res.writeHead(503).end();
+      const Items = lookup === 'restored' ? [found] : [];
+      return json({ Items, TotalRecordCount: Items.length, StartIndex: 0 });
+    }
     if (url.pathname === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie') {
       reads.push(url.searchParams.get('SearchTerm'));
-      if (url.searchParams.get('SearchTerm') === discovery.title) {
-        if (lookup === 'offline') return res.writeHead(503).end();
-        if (lookup === 'restored') return json({ Items: [found], TotalRecordCount: 1 });
-      }
       return json({ Items: [{ Id: 'b'.repeat(32), Name: 'Family album', Type: 'Movie', ProviderIds: { Tmdb: '731' } }], TotalRecordCount: 1 });
     }
     return res.writeHead(404).end();
@@ -6671,7 +6673,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
   assert.equal(reads.length, before);
   await cards.first().click();
   await page.getByText(discovery.overview, { exact: true }).waitFor();
-  assert.deepEqual(reads.slice(before), [discovery.title]);
+  assert.deepEqual(reads.slice(before), [['movie', '88', false]]);
   const sheet = page.locator('.detail-sheet');
   const warning = sheet.getByRole('alert').filter({ hasText: 'Some sources did not respond' });
   assert.equal(await warning.count(), 0);
@@ -6687,7 +6689,7 @@ test('one personal account can combine a discovery catalog or browse it in isola
   await sheet.getByText(found.Overview, { exact: true }).waitFor();
   assert.equal(await warning.count(), 0);
   assert.equal(metadataReads, 2, 'retrying a missing account does not refetch discovery metadata');
-  assert.deepEqual(reads.slice(before), [discovery.title, discovery.title, discovery.title]);
+  assert.deepEqual(reads.slice(before), Array(3).fill(['movie', '88', false]));
   await sheet.locator('.detail-back').click();
   await sheet.waitFor({ state: 'hidden' });
   await cards.first().and(page.locator(':focus')).waitFor();

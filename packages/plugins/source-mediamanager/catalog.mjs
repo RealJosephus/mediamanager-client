@@ -14,7 +14,7 @@ import { nodePackages, packageGuard } from './node-admin.mjs';
 import { accountEditor } from './account-admin.mjs';
 import { libraryEditor } from './library-admin.mjs';
 import { channelManagement, configurationEditor, deviceReview, executionReview, metadataLockIds } from './configuration-admin.mjs';
-import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
+import { validId as validSourceId, key as sourceKey, episodeOrder } from '../presentation-cards.mjs';
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
@@ -185,7 +185,7 @@ function sameId(left, right) {
 
 /** @param {Record<string, unknown> | undefined} raw */
 function extractProviderIds(raw) {
-  /** @type {{ tmdb?: string, imdb?: string, tvdb?: string }} */
+  /** @type {import('../../plugin-sdk/src/index.ts').ProviderIds} */
   const ids = {};
   if (!raw || typeof raw !== 'object') return ids;
   for (const [key, value] of Object.entries(raw)) {
@@ -194,6 +194,8 @@ function extractProviderIds(raw) {
     if (lower === 'tmdb') ids.tmdb = value.trim();
     else if (lower === 'imdb') ids.imdb = value.trim().toLowerCase();
     else if (lower === 'tvdb') ids.tvdb = value.trim();
+    else if (lower === 'anilist') ids.anilist = value.trim();
+    else if (lower === 'musicbrainz') ids.musicbrainz = value.trim().toLowerCase();
   }
   return ids;
 }
@@ -241,7 +243,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean, EnableContentDownloading?: boolean } }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, Policy?: { IsDisabled?: boolean, IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean, EnableContentDownloading?: boolean } }, ServerId?: string }} CatalogLogin */
 
 /**
  * @param {string} deviceId
@@ -539,6 +541,31 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     const url = new URL('Items/' + encodeURIComponent(versionId) + '/Download', root);
     return { url: url.href, headers: { authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' } };
   }
+  /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['matchCatalog']>} */
+  async function matchCatalog(domain, ids, offset) {
+    requirePlayback(login.User);
+    if (!token || login.User.Policy?.IsDisabled === true) throw new Error('forbidden');
+    const selection = Object.entries(extractProviderIds({ ...ids }));
+    if ((domain !== 'movie' && domain !== 'series') || !Number.isSafeInteger(offset) || offset < 0 ||
+      !selection.length || selection.some(([, id]) => id.length > 256 || /[\x00-\x1f\x7f]/.test(id))) throw new Error('request');
+    const query = new URLSearchParams({ Domain: domain, StartIndex: String(offset), Limit: String(pageSize) });
+    for (const [provider, value] of selection) query.set(provider, value);
+    const result = await (await request('Users/Me/Items/ByProviderIds?' + query)).json();
+    const rows = result?.Items, total = result?.TotalRecordCount;
+    if (!Array.isArray(rows) || result.StartIndex !== offset || !Number.isSafeInteger(total) || total < 0 ||
+      rows.length !== Math.min(pageSize, Math.max(0, total - offset))) throw new Error('response');
+    const seen = new Set();
+    const entries = rows.map(row => {
+      const id = syncId(row?.Id), providerIds = extractProviderIds(row.ProviderIds);
+      const actual = new Map(Object.entries(providerIds));
+      if (seen.has(id) || row.Type !== (domain === 'movie' ? 'Movie' : 'Series') || typeof row.Name !== 'string' || !row.Name.trim() ||
+        !selection.some(([key, value]) => actual.get(key) === value) ||
+        selection.some(([key, value]) => actual.has(key) && actual.get(key) !== value)) throw new Error('response');
+      seen.add(id);
+      return { id, title: row.Name.trim(), providerIds, ...(domain === 'series' && { episodeOrder: episodeOrder(row) }) };
+    });
+    return { entries, next: offset + rows.length < total ? offset + rows.length : null };
+  }
   const videos = videoLibrary({ request, deviceStorage: deviceStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
     variant: false, native: true, token: () => token, loginPolicy: policy, selfPolicy, reviewConfiguration: configurationEditor(request),
     isId: id => guid.test(id), isSourceId: validSourceId, chapters: movieChapters, spatial: videoMetadata,
@@ -679,6 +706,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       : selfPolicy || policy?.EnableSubtitleManagement === true || deletionGrant(policy)
         ? itemOperations(request, root, login.User.Id, selfPolicy, { reviewDeletion: configurationEditor(request) }) : undefined,
     browse: videos.browseMovies,
+    matchCatalog,
     ...libraryBooks({ request, serialized, root, storage: deviceStorage, userId: login.User.Id, pageSize,
       serverId: typeof login.ServerId === 'string' ? login.ServerId : '', key: 'ApiKey', token: () => token,
       identifier: syncId, providerIds: extractProviderIds, editEntry: videos.editEntry,
@@ -1069,6 +1097,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.admin,
     /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
     browseMovies: (search, offset, resumeOnly = false) => client.browse(search, offset, resumeOnly),
+    matchCatalog: client.matchCatalog,
     /** @param {string} search @param {number} offset */
     browseSeries: async (search, offset) => {
       const page = await client.browseSeries(search, offset);
