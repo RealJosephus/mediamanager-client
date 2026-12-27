@@ -8418,8 +8418,10 @@ test('persistent playlists preserve duplicate rows, recheck permissions and remo
       }
       await picker.getByRole('button', { name: 'Weekend' }).click();
       if (title === feature.Name) {
-        const prompt = page.getByRole('dialog', { name: 'This item is already in the playlist.' });
+        const prompt = page.getByRole('alertdialog', { name: 'This item is already in the playlist.', exact: true });
         await prompt.getByRole('button', { name: 'Cancel' }).and(page.locator(':focus')).waitFor();
+        await prompt.getByText('Weekend', { exact: true }).waitFor();
+        await prompt.getByText(title, { exact: true }).waitFor();
         const previous = additions.length;
         await page.keyboard.press('Escape');
         await prompt.waitFor({ state: 'detached' });
