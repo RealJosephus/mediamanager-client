@@ -133,6 +133,165 @@ test('playback plugin choices stay isolated by category and an explicit disable 
   assert.equal((await mediaStore.listPluginEnabledStates()).get('standard-playback-filters'), false);
 });
 
+test('a first discovery visit cannot override another window disabling the source', async t => {
+  const db = await libraryDatabase(t);
+  const mediaStore = new ClientMediaStore(db), other = new ClientMediaStore(db);
+  const id = 'discovery';
+  let opened = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id, name: 'Search', slot: 'source', version: '1', defaultEnabled: false, sourceCapabilities: ['catalog', 'metadata'] },
+    async connect(_, context) {
+      opened++;
+      await context.storage.set('settings', 'before-registration');
+      assert.equal(await context.storage.get('settings'), 'before-registration');
+      assert.deepEqual(await context.storage.listKeys(), ['settings']);
+      await context.storage.delete('settings');
+      assert.equal(await context.storage.get('settings'), null);
+      return { serverId: 'movies', serverName: 'Movies', accountKind: 'anonymous', playable: false, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  assert.equal((await hub.listPlugins())[0]!.onDemand, true);
+  const first = t.mock.method(mediaStore, 'setPluginEnabled', async (pluginId: string, enabled: boolean, onlyIfUnset?: boolean) => {
+    assert.deepEqual([pluginId, enabled, onlyIfUnset], [id, true, true]);
+    await other.setPluginEnabled(id, false);
+    await other.setPluginEnabled(pluginId, enabled, onlyIfUnset);
+  });
+  await assert.rejects(hub.openDiscoveryCatalog(id), /forbidden/);
+  assert.equal(first.mock.callCount(), 1);
+  first.mock.restore();
+  assert.equal(opened, 0);
+  assert.equal((await mediaStore.listPluginEnabledStates()).get(id), false);
+  assert.equal((await hub.listPlugins())[0]!.onDemand, false);
+  assert.deepEqual(await mediaStore.listConnectionSlots(), []);
+  await other.resetPluginPreference(id);
+  await hub.restorePersistedState();
+  const slot = await hub.openDiscoveryCatalog(id);
+  assert.equal((await hub.openDiscoveryCatalog(id)).slotId, slot.slotId);
+  assert.equal(opened, 1);
+  assert.equal((await other.listPluginEnabledStates()).get(id), true);
+  await other.setPluginEnabled(id, false);
+  await assert.rejects(hub.openDiscoveryCatalog(id), /forbidden/);
+  await assert.rejects(hub.connectSlot({ pluginId: id, deviceId: 'stale', values: {} }), /forbidden/);
+  assert.equal(opened, 1);
+  await hub.close();
+});
+
+test('login and pairing admissions cannot survive disable, release or sign-out while reading a preference', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const pluginId = 'approval', input = { pluginId, deviceId: 'screen', values: {} };
+  const plugin: SourcePlugin = {
+    manifest: { id: pluginId, name: 'Approval', slot: 'source', version: '1', sourceCapabilities: ['playback', 'deviceSignIn'] },
+    async connect() { assert.fail('Unexpected stale login'); },
+    async beginDeviceSignIn() { assert.fail('Unexpected stale challenge'); },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  for (const action of ['disable', 'signOut', 'release'] as const) {
+    for (const login of ['connectSlot', 'beginDeviceSignIn'] as const) {
+      const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+      const list = mediaStore.listPluginEnabledStates.bind(mediaStore);
+      const read = t.mock.method(mediaStore, 'listPluginEnabledStates', async () => {
+        const snapshot = await list();
+        started.resolve();
+        await finish.promise;
+        return snapshot;
+      });
+      const pending = hub[login](input);
+      await Promise.race([started.promise, pending.then(() => assert.fail('Authentication ended before preference lookup'))]);
+      read.mock.restore();
+      if (action === 'disable') {
+        await hub.setPluginEnabled(pluginId, false);
+        await hub.setPluginEnabled(pluginId, true);
+      } else await hub[action]();
+      finish.resolve();
+      await assert.rejects(pending, action === 'disable' ? /forbidden/ : /closed/);
+    }
+  }
+  assert.deepEqual(await mediaStore.listConnectionSlots(), []);
+  await hub.close();
+});
+
+test('a stale preference snapshot cannot resurrect a disabled source or retire a fresh login', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const pluginId = 'preferences';
+  const plugin: SourcePlugin = {
+    manifest: { id: pluginId, name: 'Test', slot: 'source', version: '1', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() { return { serverId: 'movies', serverName: 'Movies', playable: true, async signOut() {} }; },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  const input = { pluginId, deviceId: 'screen', values: {} };
+  for (const enabled of [false, true]) {
+    const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const list = mediaStore.listPluginEnabledStates.bind(mediaStore);
+    const read = t.mock.method(mediaStore, 'listPluginEnabledStates', async () => {
+      const snapshot = await list();
+      started.resolve();
+      await finish.promise;
+      return snapshot;
+    });
+    const refreshing = hub.restorePersistedState();
+    await Promise.race([started.promise, refreshing.then(() => assert.fail('Expected a pending preference read'))]);
+    read.mock.restore();
+    await hub.setPluginEnabled(pluginId, enabled);
+    const fresh = enabled ? await hub.connectSlot(input) : undefined;
+    finish.resolve();
+    await refreshing;
+    assert.equal((await hub.listPlugins())[0]!.enabled, enabled);
+    assert.deepEqual((await hub.listSlots()).slots, fresh ? [fresh] : []);
+  }
+  await hub.close();
+});
+
+test('a pairing poll releases once and clears private keys on an external disable or a failed disposer', async t => {
+  const db = await libraryDatabase(t), mediaStore = new ClientMediaStore(db), other = new ClientMediaStore(db);
+  const pluginId = 'pair-cleanup', input = { pluginId, deviceId: 'screen', values: {} };
+  for (const mode of ['refresh', 'poll', 'throw'] as const) {
+    const entered = Promise.withResolvers<void>();
+    let disposed = 0, polls = 0;
+    await other.resetPluginPreference(pluginId);
+    const plugin: SourcePlugin = {
+      manifest: { id: pluginId, slot: 'source', name: 'Pair', version: '1', sourceCapabilities: ['deviceSignIn'] },
+      async connect() { assert.fail('Unexpected login'); },
+      async beginDeviceSignIn(_, context) {
+        await context.storage.set('pin', 'temporary');
+        return {
+          code: '123456', expiresAtMs: Date.now() + 60_000, pollIntervalMs: 2000,
+          async poll(signal) {
+            polls++;
+            entered.resolve();
+            await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+            throw Error('cancelled');
+          },
+          dispose() { disposed++; if (mode === 'throw') throw Error('dispose failed'); },
+        };
+      },
+    };
+    const hub = createLibraryHub([plugin], '1', { mediaStore });
+    const { id } = await hub.beginDeviceSignIn(input);
+    const scope = other.scopedPluginStorage(pluginId, id);
+    assert.equal(await scope.get('pin'), 'temporary');
+    if (mode === 'poll') {
+      await other.setPluginEnabled(pluginId, false);
+      await assert.rejects(hub.pollDeviceSignIn(id), /forbidden/);
+      assert.equal(polls, 0);
+    } else {
+      const pending = assert.rejects(hub.pollDeviceSignIn(id), /cancelled/);
+      await Promise.race([entered.promise, pending.then(() => assert.fail('Expected a pending poll'))]);
+      if (mode === 'throw') await assert.rejects(hub.cancelDeviceSignIn(id), /dispose failed/);
+      else {
+        await other.setPluginEnabled(pluginId, false);
+        await hub.restorePersistedState();
+      }
+      await pending;
+      assert.equal(polls, 1);
+    }
+    assert.equal(disposed, 1);
+    assert.deepEqual(await scope.listKeys(), []);
+    await assert.rejects(hub.pollDeviceSignIn(id), /device-sign-in-expired/);
+    await hub.close();
+  }
+});
+
 test('disabling a source waits for successful stops before revoking accounts and persisting the switch', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const events: string[] = [];

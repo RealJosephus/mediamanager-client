@@ -297,6 +297,8 @@ export function createLibraryHub(
   }>();
   const disconnecting = new Map<string, Promise<void>>();
   const disabling = new Set<string>();
+  const sourceRevisions = new Map<string, symbol>();
+  let preferenceRevision = 0;
   const negotiating = new Map<Promise<LibraryStream>, string>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; account: boolean;
     directories: AdminPathGrants; preview?: AdminPreview; running?: { actionId: string; controller?: AbortController } }>();
@@ -378,12 +380,34 @@ export function createLibraryHub(
       && typeof input.values[field.id] === 'string' && input.values[field.id]));
   }
 
-  async function beginAuthentication(plugin: SourcePlugin, id: string, input: ConnectSlotRequest) {
+  // A disable followed by a fresh enable must not reopen an earlier request.
+  // Capture before the first asynchronous read, even before a VM exists.
+  function sourceRequest(pluginId: string, onDemand = false) {
+    const revision = sourceRevisions.get(pluginId), generation = releaseGeneration;
+    function check() {
+      if (closed || releaseGeneration !== generation) throw Error('closed');
+      if (sourceRevisions.get(pluginId) !== revision || disabling.has(pluginId)
+        || !enabledPlugins.has(pluginId) && (!onDemand || disabledPlugins.has(pluginId))) throw Error('forbidden');
+    }
+    check();
+    return check;
+  }
+
+  async function checkSourcePreference(pluginId: string) {
+    if ((await mediaStore?.listPluginEnabledStates())?.get(pluginId) === false) throw Error('forbidden');
+  }
+
+  async function beginAuthentication(plugin: SourcePlugin, id: string, input: ConnectSlotRequest, check: () => void) {
     const address = connectionAddress(plugin.manifest, input.values);
     const targetId = input.reauthenticateSlotId;
-    if (!targetId) return contextFor(plugin.manifest.id, id, input.deviceId, address);
+    if (!targetId) {
+      if (mediaStore) await checkSourcePreference(plugin.manifest.id);
+      check();
+      return contextFor(plugin.manifest.id, id, input.deviceId, address);
+    }
     const revision = lockRevision;
-    const slots = mediaStore ? await mediaStore.listConnectionSlots() : savedSlots();
+    const slots = mediaStore ? await mediaStore.listConnectionSlots('enabled') : savedSlots();
+    check();
     const target = slots.find(slot => slot.slotId === targetId && slot.pluginId === plugin.manifest.id && slot.enabled);
     if (!target || !enabledPlugins.has(target.pluginId) || disconnecting.has(targetId) ||
         [...reauthenticating.values()].some(entry => entry.target.slotId === targetId)) throw new Error('unavailable');
@@ -537,19 +561,29 @@ export function createLibraryHub(
 
   async function restorePersistedState() {
     if (!mediaStore) return;
+    const revision = preferenceRevision, generation = releaseGeneration;
+    const fresh = () => !closed && revision === preferenceRevision && generation === releaseGeneration;
     await refreshCatalogLocales();
     const preferences = await mediaStore.listPluginEnabledStates();
+    if (!fresh()) return;
+    const revocations: Promise<void>[] = [];
     disabledPlugins.clear();
     for (const [id, plugin] of pluginMap) {
       if (preferences.get(id) === false) disabledPlugins.add(id);
       if (preferences.get(id) ?? (plugin.manifest.defaultEnabled !== false)) enabledPlugins.add(id);
-      else enabledPlugins.delete(id);
+      else if (enabledPlugins.delete(id)) {
+        sourceRevisions.set(id, Symbol());
+        revocations.push(cancelSourceRequests(id));
+      }
     }
+    await Promise.all(revocations);
     const slots = await mediaStore.listConnectionSlots('enabled');
+    if (!fresh()) return;
     const eligible = slots.filter(visibleSlot);
     const admitted = new Map(eligible.map(slot => [slot.slotId, slot] as const));
     for (const id of accessFailures.keys()) if (!admitted.has(id)) accessFailures.delete(id);
     for (const id of [...runtimes.keys(), ...locked.keys()]) {
+      if (!fresh()) return;
       const runtime = runtimes.get(id) ?? locked.get(id);
       const saved = admitted.get(id);
       if (!runtime || (saved && sameConnection(runtime.slot, saved))) continue;
@@ -559,7 +593,8 @@ export function createLibraryHub(
       await runtime.session.dispose?.();
     }
     for (const slot of eligible) {
-      if (closed || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
+      if (!fresh()) return;
+      if (disabling.has(slot.pluginId) || starting.has(slot.slotId) || disconnecting.has(slot.slotId)) continue;
       const existing = runtimes.get(slot.slotId) ?? locked.get(slot.slotId);
       if (existing) {
         // A different window may have edited the display name without changing the session.
@@ -596,6 +631,7 @@ export function createLibraryHub(
             if (!await mediaStore.setConnectionName(slot.slotId, names.serverName, names.reportedServerName)) continue;
           }
         }
+        if (context.signal.aborted || !visibleSlot(slot)) continue;
         (protect ? locked : runtimes).set(slot.slotId, { slot: { ...restored, ...names }, session });
         session = undefined;
       } catch (reason) {
@@ -606,8 +642,9 @@ export function createLibraryHub(
       }
       finally { starting.delete(slot.slotId); await session?.dispose?.(); }
     }
-    syncPriority(eligible);
     const savedActive = await mediaStore.activeSlot();
+    if (!fresh()) return;
+    syncPriority(eligible);
     activeSlotId = savedActive && runtimes.has(savedActive) ? savedActive : firstActiveSlot();
     flushWatchQueue();
   }
@@ -1658,9 +1695,17 @@ export function createLibraryHub(
     if (!pending) return;
     pendingDeviceSignIns.delete(id);
     pending.controller.abort();
-    await pending.challenge.dispose?.();
-    await pending.polling?.catch(() => undefined);
-    await clearConnectionStorage(pending.plugin.manifest.id, id);
+    try { await pending.challenge.dispose?.(); }
+    finally {
+      await pending.polling?.catch(() => undefined);
+      await clearConnectionStorage(pending.plugin.manifest.id, id);
+    }
+  }
+
+  async function cancelSourceRequests(pluginId: string) {
+    for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
+    await Promise.all([assistance.cancelAll(pluginId), ...Array.from(pendingDeviceSignIns, ([id, pending]) =>
+      pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined)]);
   }
 
   async function qualityDefaults(): Promise<QualityDefaults> {
@@ -2248,10 +2293,16 @@ export function createLibraryHub(
     },
 
     async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredSourcePluginInfo[]> {
+      if (closed) throw Error('closed');
       if (!pluginMap.has(pluginId)) throw new Error('response');
       if (disabling.has(pluginId)) throw new Error('unavailable');
+      const revision = Symbol();
+      sourceRevisions.set(pluginId, revision);
+      preferenceRevision++;
       if (enabled) {
         await mediaStore?.setPluginEnabled(pluginId, true);
+        if (closed || sourceRevisions.get(pluginId) !== revision) throw Error('unavailable');
+        preferenceRevision++;
         disabledPlugins.delete(pluginId);
         enabledPlugins.add(pluginId);
       } else {
@@ -2263,10 +2314,7 @@ export function createLibraryHub(
             revokeAdmin(id);
             revokePersonalAccess(id);
           }
-          for (const start of starting.values()) if (start.pluginId === pluginId) start.controller.abort();
-          await assistance.cancelAll(pluginId);
-          await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
-            pending.plugin.manifest.id === pluginId ? cancelDeviceSignIn(id) : undefined));
+          await cancelSourceRequests(pluginId);
           const slots = (mediaStore ? await mediaStore.listConnectionSlots() : savedSlots())
             .filter(slot => slot.pluginId === pluginId);
           const ids = new Set(slots.map(slot => slot.slotId));
@@ -2276,6 +2324,7 @@ export function createLibraryHub(
             ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
           if (reports.some(report => report.status === 'rejected')) throw Error('stop-failed');
           await mediaStore?.setPluginEnabled(pluginId, false);
+          preferenceRevision++;
           disabledPlugins.add(pluginId);
           enabledPlugins.delete(pluginId);
           await Promise.all(slots.map(slot => disconnectSlotInternal(slot.slotId)));
@@ -2287,12 +2336,31 @@ export function createLibraryHub(
     async openDiscoveryCatalog(pluginId: string, settings?: { values: SourcePluginFieldValues; slotId?: string; reset?: boolean }): Promise<ConnectionSlot> {
       const provider = pluginInfos().find(item => item.id === pluginId && item.directDiscovery);
       if (!provider || !(provider.enabled || provider.onDemand)) throw new Error('forbidden');
+      const check = sourceRequest(pluginId, provider.onDemand);
       const previous = (await hub.connectionOverview()).slots.find(slot => slot.pluginId === pluginId
         && (!settings?.slotId || slot.slotId === settings.slotId));
-      if (previous && !settings) return previous;
+      check();
+      if (previous && !settings) {
+        if (mediaStore) await checkSourcePreference(pluginId);
+        check();
+        return previous;
+      }
       if (settings?.slotId && !previous) throw new Error('unavailable');
-      if (provider.onDemand) await hub.setPluginEnabled(pluginId, true);
       const values = pluginInputValues(provider.uiSchema, settings?.values ?? defaultValuesForSchema(provider.uiSchema));
+      if (provider.onDemand) {
+        // A deliberate first visit may opt in only while no window has opted out.
+        if (mediaStore) {
+          await mediaStore.setPluginEnabled(pluginId, true, true);
+          const enabled = (await mediaStore.listPluginEnabledStates()).get(pluginId);
+          check();
+          preferenceRevision++;
+          if (!enabled) {
+            if (enabled === false) disabledPlugins.add(pluginId);
+            throw Error('forbidden');
+          }
+        }
+        enabledPlugins.add(pluginId);
+      }
       return hub.connectSlot({ pluginId, deviceId: previous?.deviceId ?? createId(), values,
         reauthenticateSlotId: previous?.slotId, reuseDiscoveryKey: !settings?.reset });
     },
@@ -2300,11 +2368,13 @@ export function createLibraryHub(
     async connectSlot(input: ConnectSlotRequest): Promise<ConnectionSlot> {
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin) throw new Error('response');
-      if (!enabledPlugins.has(input.pluginId) || disabling.has(input.pluginId)) throw new Error('forbidden');
+      const check = sourceRequest(input.pluginId);
       if (input.reauthenticateSlotId && locked.has(input.reauthenticateSlotId) && !hasPassword(plugin, input)) throw new Error('unauthorized');
       const slotId = createId();
-      const context = await beginAuthentication(plugin, slotId, input);
+      const context = await beginAuthentication(plugin, slotId, input, check);
       try {
+        check();
+        if (context.signal.aborted) throw Error('closed');
         const session = await plugin.connect(input.values, context);
         return await registerConnection(plugin, input, slotId, session, context.signal);
       }
@@ -2318,15 +2388,17 @@ export function createLibraryHub(
       if (input.reauthenticateSlotId && protectedSlots.has(input.reauthenticateSlotId)) throw new Error('forbidden');
       const plugin = pluginMap.get(input.pluginId);
       if (!plugin?.beginDeviceSignIn || !plugin.manifest.sourceCapabilities?.includes('deviceSignIn')) throw new Error('unsupported');
-      if (!enabledPlugins.has(input.pluginId) || disabling.has(input.pluginId)) throw new Error('forbidden');
+      const check = sourceRequest(input.pluginId);
       await Promise.all(Array.from(pendingDeviceSignIns, ([id, pending]) =>
         pending.challenge.expiresAtMs <= Date.now() ? cancelDeviceSignIn(id) : undefined));
-      if (!enabledPlugins.has(input.pluginId)) throw new Error('forbidden');
+      check();
       const id = createId();
-      const context = await beginAuthentication(plugin, id, input);
+      const context = await beginAuthentication(plugin, id, input, check);
       const address = context.address;
       let challenge: SourceDeviceSignIn | undefined;
       try {
+        check();
+        if (context.signal.aborted) throw Error('closed');
         challenge = await plugin.beginDeviceSignIn(input.values, context);
         if (context.signal.aborted) throw new Error('device-sign-in-cancelled');
         const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs } = challenge;
@@ -2347,8 +2419,8 @@ export function createLibraryHub(
         pendingDeviceSignIns.set(id, { plugin, input, challenge, controller: new AbortController() });
         return { id, code, verificationUrl, expiresAtMs, pollIntervalMs, ...(qrUrl ? { qrUrl } : {}) };
       } catch (error) {
-        await challenge?.dispose?.();
-        await clearConnectionStorage(plugin.manifest.id, id);
+        try { await challenge?.dispose?.(); }
+        finally { await clearConnectionStorage(plugin.manifest.id, id); }
         throw error;
       } finally { starting.delete(id); }
     },
@@ -2363,15 +2435,20 @@ export function createLibraryHub(
       if (pending.polling) return pending.polling;
       pending.polling = (async () => {
         try {
+          if (mediaStore) await checkSourcePreference(pending.plugin.manifest.id);
+          if (pending.controller.signal.aborted) throw Error('device-sign-in-cancelled');
           const session = await pending.challenge.poll(pending.controller.signal);
           if (!session) return;
           const slot = await registerConnection(pending.plugin, pending.input, id, session, pending.controller.signal);
           pendingDeviceSignIns.delete(id);
           return slot;
         } catch (error) {
-          pendingDeviceSignIns.delete(id);
-          await pending.challenge.dispose?.();
-          await clearConnectionStorage(pending.plugin.manifest.id, id);
+          // A concurrent cancellation owns teardown and waits for this poll.
+          if (pendingDeviceSignIns.get(id) === pending) {
+            pendingDeviceSignIns.delete(id);
+            try { await pending.challenge.dispose?.(); }
+            finally { await clearConnectionStorage(pending.plugin.manifest.id, id); }
+          }
           throw error;
         } finally { pending.polling = undefined; }
       })();
@@ -3003,6 +3080,7 @@ export function createLibraryHub(
     },
 
     async signOut(): Promise<void> {
+      releaseGeneration++;
       for (const id of adminAccess.keys()) revokeAdmin(id);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();
