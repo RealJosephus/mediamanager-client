@@ -20,6 +20,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -30,6 +31,7 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
     private static final int WIDTH = 512, HEIGHT = 288;
     private ImageReader captions;
     private Surface picture;
+    private int[] graphic;
     private native void render(Surface movie, Surface overlay, String path, boolean gpu);
 
     @Override public void onCreate(Bundle state) {
@@ -72,26 +74,75 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
                 if (image.getWidth() != WIDTH || image.getHeight() != HEIGHT) throw new AssertionError("Wrong overlay dimensions");
                 Image.Plane plane = image.getPlanes()[0];
                 ByteBuffer rgba = plane.getBuffer();
+                int[] pixels = new int[WIDTH * HEIGHT];
                 upper = lower = transparent = 0;
                 for (int y = 0; y < HEIGHT; y++) {
                     for (int x = 0; x < WIDTH; x++) {
                         int p = y * plane.getRowStride() + x * plane.getPixelStride();
                         int alpha = rgba.get(p + 3) & 255;
                         if (alpha == 0) { transparent++; continue; }
+                        pixels[y * WIDTH + x] = rgba.getInt(p);
                         if (alpha < 200 || (rgba.get(p) & 255) < 190 || (rgba.get(p + 1) & 255) < 190 ||
                             (rgba.get(p + 2) & 255) < 190) continue;
                         if (y < HEIGHT / 2) upper++; else lower++;
                     }
                 }
                 if (transparent < WIDTH * HEIGHT * 4 / 5 || (mask == 0 && transparent != WIDTH * HEIGHT)) continue;
-                if ((mask & 1) == 0 ? upper != 0 : upper < 500) continue;
-                if ((mask & 2) == 0 ? lower != 0 : lower < 500) continue;
+                if (mask < 4) {
+                    if ((mask & 1) == 0 ? upper != 0 : upper < 500) continue;
+                    if ((mask & 2) == 0 ? lower != 0 : lower < 500) continue;
+                    if (mask == 2) {
+                        if (graphic == null) graphic = pixels;
+                        if (!Arrays.equals(graphic, pixels)) continue;
+                    }
+                } else if (!matchesLayout(mask, pixels)) continue;
             }
             Log.i(TAG, "mask=" + mask + " upper=" + upper + " lower=" + lower + " clear=" + transparent);
-            if (mask == 3) expectUncaptionedMovie();
+            if (mask == 3 || mask == 5) expectUncaptionedMovie();
             return;
         }
         throw new AssertionError("Missing mask " + mask + " upper=" + upper + " lower=" + lower + " clear=" + transparent);
+    }
+
+    // Both PGS planes were muxed from the same display sets. Reversing their
+    // translations must recover the exact RGBA values of the isolated plane.
+    // Check clear pixels too, including the previous positions after redraw.
+    private boolean matchesLayout(int mask, int[] pixels) {
+        if (graphic == null) throw new AssertionError("Missing isolated PGS reference");
+        int first = HEIGHT;
+        int[] starts = new int[2];
+        int count = 0;
+        boolean previous = false;
+        for (int y = 0; y < HEIGHT; y++) {
+            boolean covered = false;
+            for (int i = y * WIDTH; i < (y + 1) * WIDTH; i++) {
+                if (graphic[i] != 0) first = Math.min(first, y);
+                if (pixels[i] != 0) covered = true;
+            }
+            if (covered && !previous) {
+                if (count == 2) return false;
+                starts[count++] = y;
+            }
+            previous = covered;
+        }
+        if (mask == 4) return count == 1 && starts[0] == first;
+        if (count != 2 || (mask == 5 && starts[1] != first) ||
+            (mask == 6 && (starts[0] > HEIGHT / 8 || starts[1] < HEIGHT * 3 / 4)) ||
+            (mask == 7 && starts[0] < HEIGHT * 3 / 4)) return false;
+        int visible = 0, expected = 0;
+        for (int i = 0; i < pixels.length; i++) {
+            if (pixels[i] != 0) visible++;
+            if (graphic[i] == 0) continue;
+            for (int y : starts) {
+                int index = i + (y - first) * WIDTH;
+                if (index < 0 || index >= pixels.length || pixels[index] != graphic[i]) return false;
+                expected++;
+            }
+        }
+        if (visible != expected || visible == 0) return false;
+        Log.i(TAG, "Verified RGBA mask=" + mask + " translations=" + (starts[0] - first)
+            + "," + (starts[1] - first) + " visible=" + visible);
+        return true;
     }
 
     private void expectUncaptionedMovie() throws InterruptedException {

@@ -56,7 +56,7 @@ ffmpeg -v error -y -f lavfi -i 'color=lime:s=256x144:r=30:d=30' -f lavfi -i 'col
   -c:a aac -c:s ass -disposition:s:0 default -max_interleave_delta 0 -map_metadata -1 -fflags +bitexact "$out/assets/spatial-captions.mkv"
 node tests/native/dual-subtitles.mjs "$out"
 ffmpeg -v error -y -i "$out/assets/spatial-captions.mkv" -i "$out/upper.ass" -t 7 -i "$out/lower.sup" \
-  -map 0:v -map 1:s -map 2:s -c copy "$out/assets/dual-captions.mkv"
+    -map 0:v -map 1:s -map 2:s -map 2:s -c copy "$out/assets/dual-captions.mkv"
 ffprobe -v error -show_entries packet=stream_index,pts_time -of csv=p=0 "$out/assets/spatial-captions.mkv" |
   awk -F, '$1 == 0 { video = $2 }
     $1 == 2 { cues++; if ($2 < video - 0.1 || $2 > video + 0.1) {

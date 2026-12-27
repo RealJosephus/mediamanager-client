@@ -34,7 +34,7 @@ for profile in ffv1-8 ffv1-10 ffv1-bgra h264; do
     -f lavfi -i "$first" -f lavfi -i "$second" \
     -f lavfi -i 'sine=frequency=480:sample_rate=48000:duration=12' -i captions.srt \
     -i upper.ass -t 7 -i lower.sup \
-    -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,setsar=4/3[v]' -map '[v]' -map 2:a -map 3:s -map 4:s -map 5:s \
+    -filter_complex '[0:v][1:v]concat=n=2:v=1:a=0,setsar=4/3[v]' -map '[v]' -map 2:a -map 3:s -map 4:s -map 5:s -map 5:s \
     -c:v "$encoder" -g 8 -pix_fmt "$pixels" -colorspace "$matrix" -color_trc bt709 -color_primaries bt709 \
     -threads 1 -c:a pcm_s16le -c:s copy "$profile.mkv"
   shasum -a 256 "$profile.mkv" >> inputs.sha256

@@ -90,6 +90,38 @@ JNIEXPORT void JNICALL Java_dev_mediamanager_playback_DualSubtitleActivity_rende
             goto done;
         }
     }
+
+    // Two independently demuxed PGS streams have identical coordinates and
+    // palettes. Position changes alone must invalidate the cached overlay.
+    const char *pair[][3] = {
+        {"set", "sub-layout", "original"}, {"set", gpu ? "secondary-sid" : "sid", "3"},
+        {"seek", "0.125", "absolute+exact"},
+    };
+    for (size_t i = 0; i < sizeof(pair) / sizeof(*pair); ++i) {
+        if (!checked(env, mpv_command(player, (const char *[]){
+                pair[i][0], pair[i][1], pair[i][2], NULL }), pair[i][1])) goto done;
+    }
+    const struct { const char *mode; jint mask; } layouts[] = {
+        {NULL, 4}, {"auto", 5}, {"split", 6}, {"bar", 7}, {"auto", 5},
+    };
+    for (size_t i = 0; i < sizeof(layouts) / sizeof(*layouts); ++i) {
+        if (layouts[i].mode && !checked(env, mpv_command(player, (const char *[]){
+                "set", "sub-layout", layouts[i].mode, NULL }), layouts[i].mode)) goto done;
+        const char *overlap = layouts[i].mask == 4 ? "yes" : "no";
+        for (int n = 0; n < 300 && !matches(player, "sub-layout-collision", overlap); n++)
+            mpv_wait_event(player, 0.01);
+        (*env)->CallVoidMethod(env, activity, inspect, layouts[i].mask);
+        if ((*env)->ExceptionCheck(env)) goto done;
+        if (!matches(player, "current-vo", vo) || !matches(player, "pause", "yes") ||
+            !matches(player, "sid", gpu ? "2" : "3") || !matches(player, "secondary-sid", gpu ? "3" : "2") ||
+            !matches(player, "sub-layout-collision", overlap)) {
+            failure(env, "The selected PGS planes or collision status do not match the overlay");
+            goto done;
+        }
+    }
+    if (!checked(env, mpv_command(player, (const char *[]){
+            "set", "secondary-sid", "no", NULL }), "detach secondary")) goto done;
+    (*env)->CallVoidMethod(env, activity, inspect, 2);
 done:
     if (player) mpv_terminate_destroy(player);
     if (subtitles) (*env)->DeleteGlobalRef(env, subtitles);

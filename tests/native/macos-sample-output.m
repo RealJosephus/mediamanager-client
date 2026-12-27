@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdbool.h>
+#include <string.h>
 #include <mpv/client.h>
 
 static mpv_handle *player;
@@ -61,7 +62,58 @@ static void set(const char *name, const char *value)
     mpvOK(mpv_command(player, (const char *[]){ "set", name, value, NULL }), name);
 }
 
-enum Captions { ClearFrame, TextCaption, UpperVector, LowerGraphic, BothCaptions };
+enum Captions {
+    ClearFrame, TextCaption, UpperVector, LowerGraphic, BothCaptions,
+    OverlappingGraphics, StackedGraphics, SplitGraphics, GraphicsBar
+};
+
+static uint8_t isolated[108][192];
+
+static bool verify_graphics(const uint8_t luma[108][192], enum Captions captions)
+{
+    int rows[2], n = 0, first = 108, expected = 0, observed = 0;
+    bool previous = false;
+    for (int y = 0; y < 108; y++) {
+        bool covered = false;
+        for (int x = 0; x < 192; x++) {
+            if (isolated[y][x] > 210 && first == 108) first = y;
+            if (luma[y][x] <= 210) continue;
+            covered = true;
+            observed++;
+        }
+        if (covered && !previous) {
+            if (n == 2) return false;
+            rows[n++] = y;
+        }
+        previous = covered;
+    }
+    if (first == 108) return false;
+    if (captions == OverlappingGraphics)
+        return n == 1 && abs(rows[0] - first) <= 1;
+    if (n != 2) return false;
+    if (captions == GraphicsBar) {
+        // The underlay changes from lime to opaque black, so only compare
+        // the opaque part of the two rectangles in the reserved quarter.
+        return rows[0] >= 81 && rows[1] >= 94 && luma[4][4] < 30 &&
+            luma[100][4] < 30 && luma[40][96] > 75 &&
+            luma[88][96] > 220 && luma[101][96] > 220;
+    }
+    if (captions == StackedGraphics && rows[1] != first) return false;
+    if (captions == SplitGraphics && (rows[0] > 8 || rows[1] < 90)) return false;
+    // Both independently muxed PGS streams are copies of one display set.
+    // Reverse the translations on the displayed CoreVideo sample itself.
+    for (int y = first; y < 108; y++) {
+        for (int x = 0; x < 192; x++) {
+            if (isolated[y][x] <= 210) continue;
+            for (int k = 0; k < 2; k++) {
+                int dst = rows[k] + y - first;
+                if (dst >= 108 || abs(luma[dst][x] - isolated[y][x]) > 2) return false;
+                expected++;
+            }
+        }
+    }
+    return expected > 0 && observed == expected;
+}
 
 // Inspect the pixels returned by the real AVFoundation renderer after presentation.
 // The first two segments have opposite chroma and neither contains white pixels.
@@ -83,12 +135,14 @@ static bool inspect(CVPixelBufferRef image, const char *step, bool green, enum C
     size_t stride = bgra ? CVPixelBufferGetBytesPerRow(image) : CVPixelBufferGetBytesPerRowOfPlane(image, 0);
     bool color;
     if (bgra) {
-        int b = row[0], g = row[1], r = row[2], a = row[3];
+        const uint8_t *sample = row + (captions == GraphicsBar ? 96 * 4 : 0);
+        int b = sample[0], g = sample[1], r = sample[2], a = sample[3];
         color = abs(a - 128) <= 1 && (green
             ? abs(g - a) <= 2 && b < 3 && r < 3
             : abs(b - a) <= 2 && abs(r - a) <= 2 && g < 3);
     } else {
         const uint8_t *uv = CVPixelBufferGetBaseAddressOfPlane(image, 1);
+        if (captions == GraphicsBar) uv += 96 * (ten ? 2 : 1);
         int u = ten ? uv[1] : uv[0], v = ten ? uv[3] : uv[1];
         color = green ? u < 96 && v < 96 : u > 160 && v > 160;
     }
@@ -115,7 +169,9 @@ static bool inspect(CVPixelBufferRef image, const char *step, bool green, enum C
         unsigned lower = white - upper;
         if (captions == LowerGraphic ? upper != 0 : upper < 100) return false;
         if (captions == UpperVector ? lower != 0 : lower < 100) return false;
+        if (captions == LowerGraphic) memcpy(isolated, luma, sizeof(isolated));
     }
+    if (captions >= OverlappingGraphics && !verify_graphics(luma, captions)) return false;
     if (size.height <= 0 || fabs(size.width / size.height - 256.0 / 108.0) > 0.02) {
         fprintf(stderr, "Lost anamorphic pixel aspect ratio: %.2fx%.2f\n", size.width, size.height);
         exit(1);
@@ -218,7 +274,24 @@ int main(int argc, char **argv)
         expectFrame("secondary-only", 0.125, vectorSecond ? UpperVector : LowerGraphic);
         set("sub-visibility", "yes");
         expectFrame("pair-restored", 0.125, BothCaptions);
+        set("sub-layout", "original");
+        set(vectorSecond ? "secondary-sid" : "sid", "4");
+        mpvOK(mpv_command(player, (const char *[]){ "seek", "0.125", "absolute+exact", NULL }), "seek PGS pair");
+        waitFor("author overlap", ^bool { return [property("sub-layout-collision") isEqualToString:@"yes"]; });
+        expectFrame("pgs-overlap", 0.125, OverlappingGraphics);
+        set("sub-layout", "auto");
+        expectFrame("pgs-auto", 0.125, StackedGraphics);
+        if (![property("sub-layout-collision") isEqualToString:@"no"]) return 1;
+        set("sub-layout", "split");
+        expectFrame("pgs-split", 0.125, SplitGraphics);
+        set("sub-layout", "bar");
+        expectFrame("pgs-bar", 0.125, GraphicsBar);
+        set("sub-layout", "auto");
+        expectFrame("pgs-restored", 0.125, StackedGraphics);
+        if (property("sid").intValue != (vectorSecond ? 3 : 4) ||
+            property("secondary-sid").intValue != (vectorSecond ? 4 : 3)) return 1;
         set("secondary-sid", "no");
+        expectFrame("pgs-detached", 0.125, LowerGraphic);
         set("sid", "1");
         mpvOK(mpv_command(player, (const char *[]){ "seek", "8", "absolute+exact", NULL }), "seek");
         expectFrame("seek", 8, ClearFrame);
