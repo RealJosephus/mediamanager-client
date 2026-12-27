@@ -22,3 +22,69 @@ export function swapSubtitleLayout(layout: SubtitleLayout): SubtitleLayout {
   return { mode: layout.mode, primaryMargin: layout.secondaryMargin, secondaryMargin: layout.primaryMargin,
     lock: layout.lock === 'none' ? 'none' : layout.lock === 'primary' ? 'secondary' : 'primary' };
 }
+
+/** Indices belong to the negotiated source and edition, never to the renderer. */
+export interface SubtitlePair {
+  primary: number;
+  secondary: number;
+  primaryDelay: number;
+  secondaryDelay: number;
+  layout: SubtitleLayout;
+}
+
+export function checkedSubtitlePair(value: unknown): SubtitlePair | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { primary, secondary, primaryDelay, secondaryDelay, layout } = value as SubtitlePair;
+  if (!Number.isSafeInteger(primary) || primary < -1 || !Number.isSafeInteger(secondary) || secondary < 0 ||
+    primary === secondary || ![primaryDelay, secondaryDelay].every(n => Number.isInteger(n) && Math.abs(n) <= 100000) ||
+    !validSubtitleLayout(layout)) return;
+  const { mode, lock, primaryMargin, secondaryMargin } = layout;
+  return { primary, secondary, primaryDelay, secondaryDelay, layout: { mode, lock, primaryMargin, secondaryMargin } };
+}
+
+/** A playback URL, query string or arbitrary title must never become part
+ * of a stored preference. This non-secret checksum distinguishes catalog
+ * labels when a library rescan reuses a stream index for a different track. */
+function labelId(value: unknown) {
+  const name = JSON.stringify(value);
+  let hash = 2166136261;
+  for (let i = 0; i < name.length; i++) hash = Math.imul(hash ^ name.charCodeAt(i), 16777619);
+  return hash >>> 0;
+}
+
+type Edition = Pick<import('@mediamanager/plugin-sdk').SourcePreparedStream, 'externalSubtitles' | 'subtitleIndices' | 'subtitleTracks' |
+  'rewindSubtitles'>;
+export function subtitleCatalog(stream: Edition) {
+  const result = new Map<number, number>();
+  for (const index of new Set(stream.subtitleIndices)) {
+    const remote = stream.externalSubtitles.filter(track => track.index === index);
+    const named = stream.subtitleTracks?.filter(track => track.index === index) ?? [];
+    if (!Number.isSafeInteger(index) || index < 0 || stream.subtitleIndices.indexOf(index) !== stream.subtitleIndices.lastIndexOf(index)
+      || remote.length > 1 || named.length > 1) continue;
+    const external = remote[0];
+    result.set(index, labelId([named[0]?.title ?? external?.title, external?.language, external?.format, external?.vobSub?.track,
+      external?.isForced ?? stream.rewindSubtitles?.forcedIndices.includes(index)]));
+  }
+  return result;
+}
+
+export function subtitlePairStore(store: Pick<import('@mediamanager/plugin-sdk').ScopedStorage, 'get' | 'set' | 'delete'>,
+  account: readonly (string | undefined)[], catalog: Map<number, number>) {
+  // Scope is derived in the host from the active playback binding. Never
+  // accept an account, item, version or storage key supplied by a view.
+  const key = 'subtitle-pair.v1.' + encodeURIComponent(JSON.stringify(account));
+  const signature = (value: SubtitlePair) => [value.primary, value.secondary].map(index => index === -1 ? -1 : catalog.get(index));
+  return async (next?: SubtitlePair | null) => {
+    if (account.some(id => id && (id.length > 512 || /[?#]|:\/\/|(?:token|secret|api_key)=/i.test(id)))) return;
+    if (next === null) { await store.delete(key); return; }
+    const saved = next === undefined ? JSON.parse(await store.get(key) ?? 'null') : undefined;
+    const value = checkedSubtitlePair(next ?? saved?.value);
+    if (!value) return;
+    const ids = signature(value);
+    if (ids.includes(undefined)) return;
+    if (next === undefined) {
+      if (!ids.every((id, i) => id === saved?.ids?.[i])) return;
+    } else await store.set(key, JSON.stringify({ value, ids }));
+    return value;
+  };
+}

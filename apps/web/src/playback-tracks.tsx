@@ -79,9 +79,10 @@ export function AudioTracks({ audio, single, labels, select, delay, onDelay, mor
   </fieldset>;
 }
 
-export function SubtitleTracks({ captions, labels, select, delay, onDelay, temporary }: {
+export function SubtitleTracks({ captions, labels, select, delay, onDelay, onPairChange, temporary }: {
   labels?: ReadonlyMap<number, TrackLabel>;
   temporary?: boolean;
+  onPairChange?(): void;
   captions: NonNullable<FilePlayback['captions']>;
   select: SelectTrack;
   delay: number;
@@ -108,11 +109,11 @@ export function SubtitleTracks({ captions, labels, select, delay, onDelay, tempo
   return <fieldset className="audio-options track-group" aria-label={t('player:subtitles')}>
     <PlaybackTrackMenu kind="subtitle" value={first} tracks={tracks}
       onChange={next => select(next !== -1 && next === second ? swap : () => captions.select(next))} />
-    <TrackDelayField key={'main-' + first} subtitle value={primaryDelay} changed={onDelay} write={ms => captions.delay(ms)} />
+    <TrackDelayField key={'main-' + first} subtitle value={primaryDelay} changed={value => { onDelay(value); onPairChange?.(); }} write={ms => captions.delay(ms)} />
     {pair && <PlaybackTrackMenu kind="secondary" value={second} tracks={tracks}
       onChange={next => select(next !== -1 && next === first ? swap : () => secondary!.select(next))} />}
     {pair && second !== -1 && <>
-      <TrackDelayField key={'second-' + second} secondary value={secondaryDelay} write={ms => secondary!.delay(ms)} />
+      <TrackDelayField key={'second-' + second} secondary value={secondaryDelay} changed={onPairChange} write={ms => secondary!.delay(ms)} />
       {captions.layout && captions.setLayout && <SubtitleLayoutControls value={captions.layout()}
         swap={() => select(swap)} change={value => select(() => captions.setLayout!(value))} />}
       {captions.collision?.() && <p role="status">{t('player:subtitleCollision')}</p>}

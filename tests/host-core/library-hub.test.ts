@@ -1797,6 +1797,52 @@ test('library hub discovers plugins dynamically, enforces defaultEnabled=false, 
   await hub.signOut();
 });
 
+test('only the authorized edition restores a confirmed pair and no subtitle URLs enter storage', async () => {
+  const storageBackend = createMemoryBackend();
+  let label = 'English SDH', serial = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'subtitle-source', name: 'Movies', version: '1.0.0', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect(values) {
+      return {
+        serverId: 'film', serverName: 'Media', userId: String(values.address).slice(-1), playable: true, async signOut() {},
+        async prepare(_, _position, _supported, _decoder, options) {
+          return { id: String(++serial), url: 'https://movie.test/movie.mkv?api_key=temp', hasAudio: true,
+            mediaSourceId: options?.mediaSourceId, audioIndices: [1], audioTracks: [{ index: 1 }],
+            subtitleIndices: [2, 7], subtitleTracks: [{ index: 2, title: label }],
+            externalSubtitles: [{ index: 7, format: 'sup', language: 'ja', isDefault: false, isForced: false,
+              url: 'https://movie.test/track.sup?api_key=' + serial }], playMethod: 'DirectPlay', isHls: false,
+            qualities: [], selectedQualityId: 'auto' };
+        },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { storageBackend });
+  const account = (name: string) => hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test',
+    values: { address: 'https://movie.test/' + name } });
+  const a = await account('a'), b = await account('b');
+  const open = async (slotId: string, version = 'one', item = 'movie') => (await hub.prepare(item, 0, [], true, {
+    slotId, mediaSourceId: version, watchItem: { type: 'movie', duration: 30, played: false, providerIds: {} },
+  })).id;
+  const original = await open(a.slotId);
+  const pair = { primary: 2, secondary: 7, primaryDelay: 100, secondaryDelay: -350,
+    layout: { mode: 'auto' as const, lock: 'primary' as const, primaryMargin: 2, secondaryMargin: 4 } };
+  assert.equal(await hub.subtitlePair(original), undefined);
+  assert.deepEqual(await hub.subtitlePair(original, pair), pair);
+  assert.deepEqual(await hub.subtitlePair(await open(a.slotId)), pair);
+  assert.equal(await hub.subtitlePair(await open(b.slotId)), undefined);
+  assert.equal(await hub.subtitlePair(await open(a.slotId, 'two')), undefined);
+  assert.equal(await hub.subtitlePair(await open(a.slotId, 'one', 'other')), undefined);
+  label = 'Commentary';
+  assert.equal(await hub.subtitlePair(await open(a.slotId)), undefined);
+  for (const key of await storageBackend.keys('')) {
+    if (key.includes('subtitle-pair')) assert.doesNotMatch(key + await storageBackend.get(key), /temp|api_key|SDH|https?:/);
+  }
+  assert.equal(await hub.subtitlePair(original, { ...pair, secondary: 2 }), undefined);
+  await hub.subtitlePair(original, null);
+  assert.equal(await hub.subtitlePair(original), undefined);
+  await hub.close();
+});
+
 test('opening a discovery card searches only missing accounts even with a visible playable edition', async () => {
   const reads: string[] = [];
   function source(name: string, playable: boolean, visible: boolean, imdb = 'tt91'): SourcePlugin {

@@ -274,6 +274,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'prepare': return hub.withPlaybackTurn(previousPlayback, command.args[4]?.slotId, () => hub.prepare(...command.args));
     case 'refreshStream': return hub.refreshStream(...command.args);
     case 'renewMatroskaWindows': return hub.renewMatroskaWindows(...command.args);
+    case 'subtitlePair': return hub.subtitlePair(...command.args);
     case 'subtitleFonts': return hub.subtitleFonts(...command.args);
     case 'matroskaProxyBase': return hub.matroskaProxyBase(...command.args);
     case 'update': return hub.update(...command.args);
@@ -372,7 +373,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
   }
   const capture = data.method === 'prepareTrack' || data.method === 'prepareLiveChannel' || data.method === 'prepare'
     || data.method === 'saveOfflinePosition';
-  if (capture || data.method === 'update' || data.method === 'setReadingDirection' || data.method === 'saveLocalBook'
+  if (capture || data.method === 'subtitlePair' || data.method === 'update' || data.method === 'setReadingDirection' || data.method === 'saveLocalBook'
     || data.method === 'reportBookProgress' || data.method === 'release') {
     // Capture account-bound work now. The hub waits for the same predecessor
     // before starting it, including when the account was already locked.

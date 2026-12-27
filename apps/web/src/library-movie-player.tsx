@@ -764,8 +764,13 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (signal.aborted) return;
       }
       const initial = initialVideoTracks(stream, selection);
-      if (!restore && (initial.audio !== undefined || initial.subtitle !== undefined)) {
-        await restoreTracks(player, stream, { audio: initial.audio, subtitle: initial.subtitle }, delays.current, signal)
+      const saved = !live && !restore && !receiverVideo && !group && player.captions?.secondary
+        ? await source.call('subtitlePair', stream.id).catch(() => undefined) : undefined;
+      const pair = saved && (selection?.subtitle === undefined || saved.primary === selection.subtitle) ? saved : undefined;
+      if (!restore && (pair || initial.audio !== undefined || initial.subtitle !== undefined)) {
+        await restoreTracks(player, stream, { audio: initial.audio, subtitle: pair?.primary ?? initial.subtitle,
+          secondary: pair?.secondary, primaryDelay: pair?.primaryDelay, secondaryDelay: pair?.secondaryDelay, layout: pair?.layout },
+          delays.current, signal)
           .catch(() => { if (!signal.aborted) setError('library:trackError'); });
       }
       if (sound) await player.levels?.update(sound);
@@ -947,6 +952,14 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     void operation.then(() => active?.sample?.()).catch(() => { if (active === attempt.current) setError('library:playError'); });
   }
   function trackError() { if (active === attempt.current) setError('library:trackError'); }
+  function rememberPair() {
+    if (!player?.captions?.secondary || !stream || active !== attempt.current || live || receiverVideo || group) return;
+    const { subtitle, secondary, primaryDelay, secondaryDelay, layout } = localTracks(player, stream, active?.rewind);
+    if (subtitle === undefined || secondary === undefined || !layout) return;
+    void source.call('subtitlePair', stream.id, secondary === -1 ? null : {
+      primary: subtitle, secondary, primaryDelay: primaryDelay ?? 0, secondaryDelay: secondaryDelay ?? 0, layout,
+    }).catch(() => {});
+  }
   function changeTrack(change: () => Promise<void>) {
     if (!player) return;
     setError(undefined);
@@ -1158,7 +1171,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       <AudioTracks audio={audio} labels={audioLabels} select={changeTrack} delay={audioDelay} onDelay={setAudioDelay}
         single={player.captions && stream?.audioTracks.length === 1 ? stream.audioTracks[0] : undefined} />
       {player.captions && <SubtitleTracks captions={player.captions} labels={captionLabels} temporary={temporary !== undefined}
-        select={change => { active?.rewind?.cancel(); changeTrack(change); }} delay={subtitleDelay}
+        select={change => { active?.rewind?.cancel(); changeTrack(async () => { await change(); rememberPair(); }); }}
+        onPairChange={rememberPair} delay={subtitleDelay}
         onDelay={setSubtitleDelay} />}
     </>} />;
   const message = error ?? (player?.nativeDisplay?.headsetViewFailed ? 'diagnostics:immersiveFailed' : undefined);

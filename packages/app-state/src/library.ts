@@ -1,3 +1,4 @@
+import { subtitleCatalog, subtitlePairStore, type SubtitlePair } from './subtitle-layout.ts';
 import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
 import { newLibraryId } from './library-id.ts';
 import { checkedActionDraftKeys, copyAdminData } from './admin-draft.ts';
@@ -230,6 +231,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 };
 
 interface PlaybackBinding {
+  subtitles?: ReturnType<typeof subtitleCatalog>;
   access?: AbortController;
   lease?: { stream: SourcePreparedStream; selectedQualityId: string; preferredTier?: SourcePrepareOptions['preferredTier'];
     pending?: Promise<LibraryStream> };
@@ -1535,6 +1537,7 @@ export function createLibraryHub(
       const lease = stream.expiresAtMs !== undefined && session.refreshStream
         ? { stream, selectedQualityId: selected.selectedQualityId, preferredTier: options.music ? undefined : tier } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
+        subtitles: options.watchFor && !stream.isLive && !stream.protectedContent ? subtitleCatalog(stream) : undefined,
         access: new AbortController(),
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
       const published = publishedStream(selected, id, slotId, !!lease);
@@ -3286,6 +3289,20 @@ export function createLibraryHub(
       const descriptor = await withPersonalAccess(binding.slotId, 'online', async () => current()
         ? session.renewMatroskaWindows!(binding.sourceSessionId!, endpoint) : undefined);
       if (current()) return descriptor;
+    },
+
+    async subtitlePair(id: string, value?: SubtitlePair | null): Promise<SubtitlePair | undefined> {
+      const binding = playbackSessions.get(id);
+      if (!binding?.watch || !binding.subtitles || binding.stopping || binding.access?.signal.aborted) return;
+      const { slotId, subtitles, watch } = binding;
+      const { slot } = requirePlayable(slotId);
+      const storage = mediaStore?.scopedPluginStorage(slot.pluginId, slotId, true)
+        ?? createScopedStorage(storageBackend, slot.pluginId, slotId);
+      const persist = subtitlePairStore(storage, [slot.serverId, slot.userId, watch.itemId, watch.versionId], subtitles);
+      return withPersonalAccess(slotId, 'online', async () => {
+        if (playbackSessions.get(id) !== binding || binding.stopping) return;
+        return persist(value);
+      });
     },
 
     async matroskaProxyBase(slotId: string, value?: string | null) {
