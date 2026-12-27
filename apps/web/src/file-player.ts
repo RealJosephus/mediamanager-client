@@ -523,9 +523,17 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
   async function prepareDirect(Engine: EngineConstructor) {
     if (probed || typeof input !== 'string' || !matroska || media.playMethod !== 'DirectPlay' || media.cluster ||
       media.isLive || media.protectedContent || adaptive || !Engine.IOLoader?.CustomIOLoader || !Engine.IOLoader.FetchIOLoader) return;
-    probed = true;
-    direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback).catch(() => undefined);
+    // An unseekable source can still play sequentially. A stalled probe must
+    // release this session before the source offers another signed stream.
+    try {
+      direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback);
+    } catch (reason) {
+      signal.throwIfAborted();
+      if (reason instanceof MediaHttpError) throw reason;
+      throw Error('media-open');
+    }
     signal.throwIfAborted();
+    probed = true;
   }
   function started(session: FilePlayback): FilePlayback {
     ready = true;

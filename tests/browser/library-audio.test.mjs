@@ -32,15 +32,16 @@ async function tone(page, hz) {
   }, hz, { timeout: 10000 });
 }
 
-for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
+for (const mode of ['mp4', 'mkv', 'stalled', 'split']) test(mode === 'split'
   ? 'preencoded video switches preserve the PCM node, paused clock and source playback session'
+  : mode === 'stalled' ? 'a stalled Matroska probe renews the playback session before reading movie bytes'
   : mode + ' library playback maps HTTP sidecar tracks to audible PCM, seeks and reports the server index', { timeout: 90000 }, async t => {
-  const split = mode === 'split', container = split ? 'mp4' : mode;
+  const split = mode === 'split', stalled = mode === 'stalled', container = stalled || mode === 'mkv' ? 'mkv' : 'mp4';
   const dir = await mkdtemp(join(tmpdir(), 'mm-audio-browser-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const files = split ? { audio: join(dir, 'audio.flac'), high: join(dir, 'high.mp4'), low: join(dir, 'low.mp4') }
     : await makeLibraryAudioFixture(dir);
-  if (mode === 'mkv') {
+  if (container === 'mkv') {
     const movie = join(dir, 'Recital.mkv');
     execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', files.movie, '-map', '0', '-c', 'copy', movie]);
     files.movie = movie;
@@ -53,7 +54,7 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
       '-map', '0:v', ...encode, files.high, '-map', '1:v', ...encode, files.low, '-map', '2:a', '-c:a', 'flac', files.audio]);
   }
   const bytes = Object.fromEntries(await Promise.all(Object.entries(files).map(async ([name, path]) => [name, await readFile(path)])));
-  const types = { movie: mode === 'mkv' ? 'video/x-matroska' : 'video/mp4', high: 'video/mp4', low: 'video/mp4',
+  const types = { movie: container === 'mkv' ? 'video/x-matroska' : 'video/mp4', high: 'video/mp4', low: 'video/mp4',
     audio: 'audio/flac', mka: 'audio/x-matroska', flac: 'audio/flac', dts: 'audio/dts' };
   const user = 'a'.repeat(32), id = 'b'.repeat(32), token = 'fixture-token', session = 'f'.repeat(32);
   const movie = { Id: id, Type: 'Movie', Name: sidecarTitle, RunTimeTicks: 300000000 };
@@ -64,8 +65,9 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
       ({ Type: 'Audio', Index, Title, IsExternal: true, Codec: ext === 'dts' ? 'dts' : 'flac', Path: '/private/Recital.' + ext })),
     { Type: 'Audio', Index: 28, IsExternal: true, Codec: 'flac', Path: '/elsewhere/Recital.flac' },
   ];
-  const requests = [], reports = [];
-  let preparations = 0, movieProbes = 0;
+  const requests = [], reports = [], probes = [], readsBySession = new Set();
+  const renewed = 'e'.repeat(32);
+  let preparations = 0;
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   const app = server.listeners('request')[0];
   server.off('request', app);
@@ -106,7 +108,7 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
     if (path === '/source/Users/' + user + '/Items/' + id) return json(200, movie);
     if (path === '/source/Items/' + id + '/PlaybackInfo') {
       preparations++;
-      return json(200, { PlaySessionId: session, MediaSources: [{ Id: id, Protocol: 'File', IsRemote: false, Container: container,
+      return json(200, { PlaySessionId: preparations === 1 ? session : renewed, MediaSources: [{ Id: id, Protocol: 'File', IsRemote: false, Container: container,
         Path: '/private/Recital.' + container, SupportsDirectPlay: false, SupportsTranscoding: true,
         TranscodingUrl: '/Videos/' + id + '/master.m3u8?TranscodeReasons=AudioIsExternal', DefaultAudioStreamIndex: 11, MediaStreams: tracks }] });
     }
@@ -120,8 +122,12 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
     const key = split && path.startsWith('/source/split/') ? path.split('/').pop() : match?.[2] ?? (path === '/source/Videos/' + id + '/stream' ? 'movie' : '');
     if (split) requests.push(key);
     if (!bytes[key]) return json(404, {});
-    if (key === 'movie' && mode === 'mkv') {
-      if (req.method === 'HEAD') movieProbes++;
+    if (key === 'movie' && container === 'mkv') {
+      const current = url.searchParams.get('PlaySessionId');
+      if (req.method === 'HEAD') {
+        probes.push(current);
+        if (stalled && probes.length === 1) return;
+      } else readsBySession.add(current);
       res.setHeader('ETag', '"recital"');
     }
     if (match) {
@@ -151,6 +157,8 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await libraryCard(page, sidecarTitle).click();
+  const replacement = stalled && page.waitForRequest(request => request.method() === 'HEAD'
+    && new URL(request.url()).searchParams.get('PlaySessionId') === renewed);
   await page.getByRole('button', { name: 'Start playback', exact: true }).click();
   async function returnToDetails() {
     await videoBack(page).click();
@@ -215,7 +223,16 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
     assert.deepEqual(reports.at(-1), ['Stopped', 21]);
     return;
   }
+  if (replacement) await replacement;
   await tone(page, 960);
+  if (stalled) {
+    await returnToDetails();
+    assert.equal(preparations, 2);
+    assert.deepEqual(probes, [session, renewed]);
+    assert.deepEqual([...readsBySession], [renewed]);
+    assert.deepEqual(reports.at(-1), ['Stopped', 11]);
+    return;
+  }
   const menu = page.getByRole('group', { name: 'Audio tracks' });
   async function select(label, hz) {
     await openPanel(page, 'tracks');
@@ -238,7 +255,7 @@ for (const mode of ['mp4', 'mkv', 'split']) test(mode === 'split'
   await openPanel(page, 'tracks');
   await menu.getByLabel('Audio delay (ms)').fill('-80');
   await select('Embedded', 330);
-  if (mode === 'mkv') assert.equal(movieProbes, 1, 'Embedded audio must reuse the video file already open beside the sidecar');
+  if (mode === 'mkv') assert.deepEqual(probes, [session], 'Embedded audio must reuse the video file already open beside the sidecar');
   await select('Commentary', 960);
   await closePanel(page);
   await returnToDetails();
