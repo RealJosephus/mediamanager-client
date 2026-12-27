@@ -22,6 +22,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
     const upgrades = [], reads = [], heartbeats = [], registrations = [], details = [];
     let taskProgress = 12.5, activity = 'First device connected', match = 'Archived request';
+    let serverName = 'Household', configurationReads = 0;
     const activityReads = [];
     const installed = (hex, id, Name) => ({
       Id: hex.repeat(32), Name, Version: '1.0.0', CanUninstall: true, Status: 'Active',
@@ -55,7 +56,10 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
         details.push(pathname.split('/').at(-1));
         return json(404, {});
       }
-      if (pathname === '/media/System/Configuration') return json(200, { ServerName: 'Household' });
+      if (pathname === '/media/System/Configuration') {
+        configurationReads++;
+        return json(200, { ServerName: serverName });
+      }
       if (pathname === '/media/Plugins') {
         packageReads++;
         return json(200, packages);
@@ -167,6 +171,20 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     await librarySettings(monitor).click();
     await monitor.getByRole('button', { name: 'Server administration', exact: true }).click();
     const menu = monitor.getByRole('navigation', { name: 'Administration pages' });
+    if (mode === 'shared') {
+      const field = monitor.getByRole('textbox', { name: 'Server name', exact: true });
+      await field.fill('My draft');
+      const before = configurationReads;
+      serverName = 'Remote change';
+      upgrades[1].send(JSON.stringify({ MessageType: 'UserUpdated', Data: { Id: userId, Name: 'Private profile' } }));
+      await monitor.getByRole('alert').filter({ hasText: 'configuration changed' }).waitFor({ timeout: 8000 });
+      assert.ok(configurationReads > before);
+      assert.equal(await field.inputValue(), 'My draft');
+      assert.deepEqual(await monitor.locator('.admin-compare bdi').allTextContents(), ['Remote change', 'My draft']);
+      assert.equal(await monitor.getByText('Private profile').count(), 0);
+      await monitor.getByRole('button', { name: 'Discard all changes', exact: true }).click();
+      assert.equal(await field.inputValue(), 'Remote change');
+    }
     await menu.getByRole('button', { name: 'Activity', exact: true }).click();
     await monitor.getByText(activity, { exact: true }).waitFor();
     await until(() => heartbeats.includes('ActivityLogEntryStart'), 'Activity did not subscribe on the shared socket');
@@ -227,6 +245,10 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       packages.shift();
       const before = packageReads;
       upgrades[1].send(JSON.stringify({ MessageType: 'PackageUninstalled', Data: { Name: 'Reader' } }));
+      upgrades[1].send(JSON.stringify({ MessageType: 'UserPolicyUpdated', Data: {} }));
+      await sleep(350);
+      assert.equal(packageReads, before);
+      assert.equal(await confirmation.isVisible(), true);
       await confirmation.getByRole('button', { name: 'Cancel' }).click();
       await button('Art 1.0.0').waitFor({ state: 'detached', timeout: 8000 });
       assert.equal(packageReads, before + 1);

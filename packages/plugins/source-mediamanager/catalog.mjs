@@ -19,7 +19,8 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
-import { guideChannels, guidePrograms, recordingEvents } from '../library-programs.mjs';
+import { guideChannels, guidePrograms } from '../library-programs.mjs';
+import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { isManagementIdentity } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -314,9 +315,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
     ...(login.User.Policy?.IsAdministrator === true ? { adminFeeds } : {}),
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
-    invalidationTypes: { ...recordingEvents, LibraryChanged: 'catalog', UserDataChanged: 'user-state',
-      UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
-      ServerConfigurationUpdated: 'configuration-changed' },
+    invalidationTypes,
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';

@@ -47,6 +47,14 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
 }
 
 for (const profile of profiles) {
+  test(profile.name + ' treats profile and policy notices as authenticated settings invalidations', async () => {
+    const { session, requests } = await fixture(profile, () => assert.fail('Unexpected settings request'));
+    for (const name of ['UserUpdated', 'UserConfigurationUpdated', 'UserPolicyUpdated', 'ServerConfigurationUpdated']) {
+      assert.equal(session.realtime?.invalidationTypes[name], 'configuration-changed');
+    }
+    assert.equal(requests.length, 0);
+  });
+
   test(profile.name + ' scopes recorder notifications to the active guide without polling', async () => {
     const { session, requests } = await fixture(profile, () => assert.fail('Unexpected guide request'));
     for (const name of ['TimerCreated', 'TimerCancelled', 'SeriesTimerCreated', 'SeriesTimerCancelled']) {

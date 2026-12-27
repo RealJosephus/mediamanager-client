@@ -8,12 +8,6 @@ import { orders } from './presentation-settings.mjs';
 /** @typedef {Record<string, any>} Row */
 /** @typedef {(path: string, query: URLSearchParams) => Promise<{ Items: Row[], TotalRecordCount?: number }>} Read */
 
-// Depending on the recorder, a cancellation can carry a provider ID instead
-// of the public timer ID. The authenticated guide remains authoritative.
-export const recordingEvents = /** @type {const} */ ({
-  TimerCreated: 'recordings-changed', TimerCancelled: 'recordings-changed',
-  SeriesTimerCreated: 'recordings-changed', SeriesTimerCancelled: 'recordings-changed',
-});
 const categories = { movie: 'IsMovie', series: 'IsSeries', kids: 'IsKids', news: 'IsNews', sports: 'IsSports' };
 
 /**

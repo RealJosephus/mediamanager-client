@@ -10,7 +10,8 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
-import { guideChannels, guidePrograms, recordingEvents } from '../library-programs.mjs';
+import { guideChannels, guidePrograms } from '../library-programs.mjs';
+import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
@@ -317,9 +318,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     url: socketUrl.href,
     messageTypeField: 'MessageType',
     deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
-    invalidationTypes: { ...recordingEvents, LibraryChanged: 'catalog', UserDataChanged: 'user-state',
-      UserConfigurationUpdated: 'configuration-changed', UserPolicyUpdated: 'configuration-changed',
-      ServerConfigurationUpdated: 'configuration-changed' },
+    invalidationTypes,
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const userId = String(login.User.Id);

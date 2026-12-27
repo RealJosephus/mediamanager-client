@@ -170,15 +170,18 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   useEffect(() => {
-    if (observed.current === viewRevision || busy || operation.current || !view) return;
+    // Keep an outstanding confirmation bound to its original revision. A
+    // notification must also leave a one-time credential visible until dismissal.
+    if (observed.current === viewRevision || busy || operation.current || reviewing || disclosure || !view) return;
     observed.current = viewRevision;
     const token = lifetime.current;
     operation.current = true;
+    setPending(false);
     setBusy(true); setResult(undefined); setError(undefined);
     void reconcile(view, draft).finally(() => {
       if (token === lifetime.current) { operation.current = false; setBusy(false); }
     });
-  }, [viewRevision, view, draft, busy]);
+  }, [viewRevision, view, draft, busy, reviewing, disclosure]);
 
   function setValue(id: string, value: unknown) {
     if (view?.previewFields?.includes(id)) {
@@ -359,7 +362,7 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
     // The socket interest is withdrawn while a confirmation, input or
     // background view is active. Reconcile once if that same snapshot
     // becomes visible again. A successful action already supplied a new one.
-    if (liveTopic && view && suspendedView.current === view) invalidateLive();
+    if (liveTopic && view && suspendedView.current === view && !operation.current) invalidateLive();
     suspendedView.current = !liveTopic && view?.live ? view : undefined;
   }, [liveTopic, view, invalidateLive]);
   useEffect(() => {
