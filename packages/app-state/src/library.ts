@@ -162,6 +162,9 @@ export interface MergedSourceRef {
   restricted?: true;
 }
 
+export type VideoSelection = Pick<MergedSourceRef, 'slotId' | 'itemId' | 'pluginId' | 'catalogScope'>
+  & Pick<MergedCatalogEntry, 'domain' | 'providerIds'>;
+
 export interface MergedCatalogEntry {
   mediaCard?: SourceMediaCard;
   discoveryDetail?: SourceCatalogDetail;
@@ -665,7 +668,9 @@ export function createLibraryHub(
       || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw new Error('response');
   }
 
-  async function rememberVideos(runtime: SlotRuntime, domain: 'movie' | 'series', rows: SourceCatalogPage['entries'], cachedAt: number) {
+  type VideoIdentity = Pick<SourceMediaCard, 'id' | 'title' | 'providerIds' | 'episodeOrder'>;
+
+  async function rememberVideos(runtime: SlotRuntime, domain: 'movie' | 'series', rows: readonly VideoIdentity[], cachedAt: number) {
     if (!mediaStore || !rows.length || !isPersonalMediaSlot(runtime.slot) || runtime.session.playbackAllowed === false
       || runtimes.get(runtime.slot.slotId) !== runtime) return;
     // Keep only the identity and source layout. Artwork, playback state and search text stay out of the index.
@@ -673,6 +678,25 @@ export function createLibraryHub(
       ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
       providerIds: normalizeProviderIds(entry.providerIds) }));
     await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
+  }
+
+  function checkSelection(runtime: SlotRuntime, domain: VideoSelection['domain'], id: string, selection?: VideoSelection) {
+    if (selection && (selection.domain !== domain || selection.itemId !== id || selection.slotId !== runtime.slot.slotId
+      || selection.pluginId !== runtime.slot.pluginId
+      || selection.catalogScope !== undefined && selection.catalogScope !== runtime.session.catalogScope))
+      throw new Error('configuration-changed');
+  }
+
+  async function confirmVideo(runtime: SlotRuntime, selection: VideoSelection, detail: VideoIdentity, cachedAt: number) {
+    if (detail.id !== selection.itemId) throw new Error('response');
+    const expected = normalizeProviderIds(selection.providerIds), actual = normalizeProviderIds(detail.providerIds);
+    // A rescan can reassign an item between reading the card and opening its
+    // edition. Missing optional fields are not evidence of a reassignment.
+    if (!Object.keys(expected).some(key => actual[key as keyof ProviderIds]) || providerIdsCompatible(expected, actual)) return;
+    // Repair the short-lived lookup so reopening discovery can find another
+    // copy. Never attach the old selection's artwork or progress to this one.
+    await rememberVideos(runtime, selection.domain, [detail], cachedAt).catch(() => {});
+    throw new Error('configuration-changed');
   }
 
   async function readCards(runtime: SlotRuntime, read: () => Promise<SourceCardPage>) {
@@ -2961,11 +2985,14 @@ export function createLibraryHub(
       return catalogPage(runtime, 'series', search, offset);
     },
 
-    async seriesSeasons(seriesId: string, slotId?: string): Promise<LibrarySeries> {
+    async seriesSeasons(seriesId: string, slotId?: string, selection?: VideoSelection): Promise<LibrarySeries> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seriesSeasons) throw new Error('unsupported');
+      checkSelection(runtime, 'series', seriesId, selection);
+      const cachedAt = Date.now();
       const show = await withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.seriesSeasons!(seriesId));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      if (selection) await confirmVideo(runtime, selection, show, cachedAt);
       return { ...show, slotId: runtime.slot.slotId, ...!runtime.session.setPlayed && { canSetPlayed: false } };
     },
 
@@ -3011,11 +3038,14 @@ export function createLibraryHub(
 
     async closeFiles(slotId: string) { directories.revoke(slotId); },
 
-    async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false): Promise<LibraryMovie> {
+    async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false, selection?: VideoSelection): Promise<LibraryMovie> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.details) throw new Error('unsupported');
-      return withPersonalAccess(runtime.slot.slotId, 'online', async () => {
+      checkSelection(runtime, 'movie', id, selection);
+      const cachedAt = Date.now();
+      const movie = await withPersonalAccess(runtime.slot.slotId, 'online', async () => {
         const detail = await runtime.session.details!(id, selectedVersionId, revealSpoilers);
+        if (selection && (detail.type !== 'movie' || detail.id !== id)) throw new Error('response');
         const versions = await Promise.all(detail.versions.map(async version => {
           const saved = await mediaStore?.getWatchProgress(runtime.slot.slotId, id, version.id);
           if (!saved || saved.synced) return version;
@@ -3028,6 +3058,8 @@ export function createLibraryHub(
           ...(!runtime.session.setPlayed && { canSetPlayed: false }),
           ...(runtime.session.readDanmakuSidecar && detail.danmakuSidecars?.length !== 0 && { canReadDanmakuSidecar: true }) };
       });
+      if (selection) await confirmVideo(runtime, selection, movie, cachedAt);
+      return movie;
     },
 
     async readDanmakuSidecar(slotId: string, itemId: string, signal?: AbortSignal) {

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { WatchSyncEngine } from '../../packages/app-state/src/index.ts';
 import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
+import { videoSelection } from '../../packages/app-state/src/video.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { accessibleMediaSlots, buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
 import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
@@ -1936,6 +1937,58 @@ test('discovery reuses authorized identities across home, library and explicit s
   await connect('children', slotId);
   assert.deepEqual(await find('movie', '81'), []);
   assert.deepEqual(lookups, ['The lagoon', 'The lagoon']);
+});
+
+test('opening a merged edition checks its live identity and retires a reassigned movie or series from discovery', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const item = { id: 'item', title: 'The lagoon', overview: '', year: 2011, duration: 90, position: 0,
+    providerIds: { tmdb: '81', imdb: 'tt81' } };
+  let imdb = 'TT81', reads = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect({ label }) {
+      const name = String(label);
+      const browse = async (term: string) => ({ entries: term ? [] : [item], next: null });
+      return { serverId: name, serverName: name, userId: 'viewer', playable: true, catalogScope: 'allowed-' + name,
+        async signOut() {}, browseMovies: browse, browseSeries: browse,
+        async details(id, version) {
+          reads++;
+          return { ...item, id, type: 'movie', providerIds: { ...item.providerIds, imdb }, versionId: version ?? 'main',
+            chapters: [], versions: [] };
+        },
+        async seriesSeasons(id) {
+          reads++;
+          return { ...item, id, providerIds: { imdb }, seasons: [] };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  for (const label of ['first', 'second']) await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: { label } });
+  const [film] = (await hub.browseMerged('movie')).entries, [series] = (await hub.browseMerged('series')).entries;
+  assert.ok(film && series);
+  const [primary, alternate] = film.playableSources;
+  assert.ok(primary && alternate);
+  const { slotId } = alternate;
+  const choice = videoSelection(film, slotId, item.id), show = videoSelection(series, slotId, item.id);
+  assert.ok(choice && show);
+  assert.throws(() => videoSelection(film, slotId, 'absent'), /configuration-changed/);
+  for (const invalid of [show, { ...choice, catalogScope: 'other' }, { ...choice, pluginId: 'other' },
+    { ...choice, slotId: primary.slotId }, { ...choice, itemId: 'other' }]) {
+    await assert.rejects(hub.details(item.id, 'cut', slotId, false, invalid), /configuration-changed/);
+  }
+  assert.equal(reads, 0);
+  const openMovie = () => hub.details(item.id, 'cut', slotId, false, choice);
+  const openSeries = () => hub.seriesSeasons(item.id, slotId, show);
+  assert.equal((await openMovie()).versionId, 'cut');
+  assert.equal((await openSeries()).id, item.id);
+  imdb = 'tt999';
+  await assert.rejects(openMovie(), /configuration-changed/);
+  await assert.rejects(openSeries(), /configuration-changed/);
+  for (const domain of ['movie', 'series'] as const) {
+    const matches = await hub.resolvePlayableSources({ domain, title: item.title, providerIds: item.providerIds });
+    assert.deepEqual(matches.map(row => row.slotId), [primary.slotId]);
+  }
 });
 
 test('a localized discovery title resolves by provider ID, caching only a complete verified set of alternatives', async t => {

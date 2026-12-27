@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible, type ConnectionSlot } from '@mediamanager/host-core';
 import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
-import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef } from './library.ts';
+import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef, VideoSelection } from './library.ts';
 import { mediaFailureCode } from './playback-recovery.ts';
 import { sourceLabels } from './accounts.ts';
 
@@ -447,6 +447,16 @@ export function canPlayVideo(accessible: readonly ConnectionSlot[], slotId?: str
 
 // An open detail outlives policy changes. Re-evaluate the exact sources that
 // matched the item without treating a discovery account as a media server.
+/** Send only the selected binding across the worker boundary, never the full gallery card. */
+export function videoSelection(entry?: MergedCatalogEntry, slotId = entry?.targetSlotId, itemId = entry?.targetItemId): VideoSelection | undefined {
+  if (!entry) return;
+  const source = entry.allSources.find(row => row.slotId === slotId && row.itemId === itemId && (row.playable || row.restricted));
+  if (!source) throw new Error('configuration-changed');
+  return { domain: entry.domain, providerIds: normalizeProviderIds(entry.providerIds),
+    slotId: source.slotId, itemId: source.itemId, pluginId: source.pluginId,
+    ...source.catalogScope !== undefined && { catalogScope: source.catalogScope } };
+}
+
 export function currentVideoSources(entry: MergedCatalogEntry, accessible: readonly ConnectionSlot[]): MergedSourceRef[] {
   return accessible.flatMap(slot => slot.playbackAllowed === false ? [] : entry.allSources
     .filter(row => row.slotId === slot.slotId && (row.playable || row.restricted))
@@ -692,8 +702,8 @@ function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpis
 
 export async function resolveEpisodeSource(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
   movie: LibraryMovie, target: MergedSourceRef, originOrder?: LibrarySeries['episodeOrder'],
-  sources: readonly MergedSourceRef[] = []): Promise<EpisodeContext & { movie?: LibraryMovie }> {
-  const detail = await client.seriesSeasons(target.itemId, target.slotId);
+  sources: readonly MergedSourceRef[] = [], entry?: MergedCatalogEntry): Promise<EpisodeContext & { movie?: LibraryMovie }> {
+  const detail = await client.seriesSeasons(target.itemId, target.slotId, videoSelection(entry, target.slotId, target.itemId));
   if (detail.id !== target.itemId || detail.slotId && detail.slotId !== target.slotId) throw new Error('response');
   // The detail endpoint can omit a layout supplied on the original catalog card.
   const origin = catalogOrder(originOrder) ?? catalogOrder(sources.find(source =>

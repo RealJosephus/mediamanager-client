@@ -24,7 +24,7 @@ import { SourceSummary } from './source-summary';
 import { DevicePlayback } from './device-playback';
 import { preparePlaybackAudio } from './browser-levels';
 import { LibraryReceiver } from './library-receiver';
-import { formatEpisodeTag, mediaHeading, refreshEditedVideo, resumeAt, videoActions } from '@mediamanager/app-state/video';
+import { formatEpisodeTag, mediaHeading, refreshEditedVideo, resumeAt, videoActions, videoSelection } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -80,8 +80,8 @@ function browseResult<T extends { entries: readonly { id: string }[]; slotId?: s
   return { ...result, entries: appendEntries(current.entries, result.entries, rowId), pageCount: (current.pageCount ?? 1) + 1 };
 }
 
-async function readSeries(worker: Source, id: string, slot?: string, requested?: { id?: string; number?: number }) {
-  const show = await worker.call('seriesSeasons', id, slot);
+async function readSeries(worker: Source, id: string, slot?: string, requested?: { id?: string; number?: number }, entry?: MergedCatalogEntry) {
+  const show = await worker.call('seriesSeasons', id, slot, videoSelection(entry, slot, id));
   const flat = flatSeries(show);
   const all = flat ? await worker.call('seasonEpisodes', id, undefined, slot) : undefined;
   const seasons = detailSeasons(show, all);
@@ -816,8 +816,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     });
   }
 
-  function openSeries(id: string, slotId = activeSlotId, requested?: { id?: string; number?: number }) {
-    void run(active => readSeries(active, id, slotId, requested), ({ show, season, list }) => {
+  function openSeries(id: string, slotId = activeSlotId, requested?: { id?: string; number?: number }, entry?: MergedCatalogEntry) {
+    void run(active => readSeries(active, id, slotId, requested, entry), ({ show, season, list }) => {
+      setActiveMergedEntry(entry);
       setSeries(show); setSeasonId(season); setEpisodes(list);
     });
   }
@@ -831,10 +832,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         const primary = updatedEntry.playableSources[0];
         if (!primary) return { entry: updatedEntry, resolved: undefined };
         if (entry.domain === 'series') {
-          const detail = await readSeries(active, primary.itemId, primary.slotId);
+          const detail = await readSeries(active, primary.itemId, primary.slotId, undefined, updatedEntry);
           return { entry: updatedEntry, resolved: { kind: 'series' as const, ...detail } };
         }
-        const detail = await active.call('details', primary.itemId, undefined, primary.slotId);
+        const detail = await active.call('details', primary.itemId, undefined, primary.slotId, false, videoSelection(updatedEntry));
         return { entry: updatedEntry, resolved: { kind: 'movie' as const, detail } };
       }, ({ entry: nextEntry, resolved }) => {
         if (metadataOnlyItem && trigger) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);
@@ -850,12 +851,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       return;
     }
     if (entry.domain === 'series') {
-      setActiveMergedEntry(entry);
-      openSeries(entry.targetItemId, entry.targetSlotId);
+      openSeries(entry.targetItemId, entry.targetSlotId, undefined, entry);
       return;
     }
-    setActiveMergedEntry(entry);
-    void run(active => active.call('details', entry.targetItemId, undefined, entry.targetSlotId), setMovie);
+    void run(active => active.call('details', entry.targetItemId, undefined, entry.targetSlotId, false, videoSelection(entry)), detail => {
+      setActiveMergedEntry(entry); setMovie(detail);
+    });
   }
 
   function selectSeason(nextSeasonId: string) {
@@ -983,9 +984,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       return;
     }
     if (action === 'series' && card.seriesId || card.kind === 'series' || card.kind === 'season') {
-      setActiveMergedEntry(entry.merged);
       openSeries(card.seriesId ?? card.id, slotId, card.kind === 'season' || card.kind === 'episode'
-        ? { id: card.kind === 'season' ? card.id : card.seasonId, number: card.seasonNumber } : undefined);
+        ? { id: card.kind === 'season' ? card.id : card.seasonId, number: card.seasonNumber } : undefined, entry.merged);
     } else if (card.kind === 'book') {
       void run(active => active.call('bookManifest', card.id, slotId), setBook);
     } else if (['album', 'artist', 'track', 'audiobook'].includes(card.kind)) {
@@ -993,7 +993,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     } else if (['recording', 'channel', 'program'].includes(card.kind)) {
       setLiveTarget(entry); setLiveOpen(true);
     } else {
-      void run(active => active.call('details', card.id, card.versionId, slotId), detail => {
+      void run(active => active.call('details', card.id, card.versionId, slotId, false, videoSelection(entry.merged, slotId, card.id)), detail => {
         if (action === 'download') {
           const item = downloadableEdition(detail);
           if (!item) { setError('library:forbidden'); return; }
@@ -1090,10 +1090,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         })} onChange={value => {
           const target = menu.target(value);
           if (!target) return;
-          if (!movie) { openSeries(target.itemId, target.slotId); return; }
+          if (!movie) { openSeries(target.itemId, target.slotId, undefined, activeMergedEntry); return; }
           if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
             void run(async active => {
-              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder, sources);
+              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder, sources, activeMergedEntry);
               await release.current?.();
               return next;
             }, result => {
@@ -1105,7 +1105,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             return;
           }
           void run(async active => {
-            const next = await active.call('details', target.itemId, undefined, target.slotId);
+            const next = await active.call('details', target.itemId, undefined, target.slotId, false,
+              videoSelection(activeMergedEntry, target.slotId, target.itemId));
             await release.current?.();
             return next;
           }, value => { setAutoplay(false); setMovie(value); });
@@ -1129,7 +1130,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         if (nextVersionId === movie.versionId) return;
         void run(async active => {
           await release.current?.();
-          return active.call('details', movie.id, nextVersionId, movie.slotId);
+          return active.call('details', movie.id, nextVersionId, movie.slotId, false,
+            movie.type === 'movie' ? videoSelection(activeMergedEntry, movie.slotId, movie.id) : undefined);
         }, value => {
           if (playlist) setPlaylistPlayback({ movie: value, order: playlist });
           setAutoplay(retry && value.versionId === nextVersionId); setMovie(value);

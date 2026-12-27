@@ -13,7 +13,7 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { canPlayVideo, currentVideoSources, discoveryWork, firstSeasonId, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, videoSelection, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, refreshVisiblePages, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
@@ -529,8 +529,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         if (merged.metadataOnlyFallback) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
-      if (target.kind !== 'series') return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId), alternatives: target.merged };
-      const detail = await hub.seriesSeasons(target.id, target.slotId), seasonId = firstSeasonId(detail);
+      const selection = videoSelection(target.merged, target.slotId, target.id);
+      if (target.kind !== 'series') return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId, false, selection), alternatives: target.merged };
+      const detail = await hub.seriesSeasons(target.id, target.slotId, selection), seasonId = firstSeasonId(detail);
       return { series: { detail, seasonId, episodes: await hub.seasonEpisodes(detail.id, seasonId, target.slotId), alternatives: target.merged } };
     }, result => {
       if (options.related) setTrail(rows => [...rows, { movie, series, alternatives, discovery, selected: lastEpisode, work: options.visit }]);
@@ -926,11 +927,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!hub || operation.current) return;
     if (movie && movie.type === 'episode' && series?.alternatives) {
       const sources = currentVideoSources(series.alternatives, originSlots);
-      void run(() => resolveEpisodeSource(hub, movie, target, series.detail.episodeOrder, sources), result => {
+      void run(() => resolveEpisodeSource(hub, movie, target, series.detail.episodeOrder, sources, series.alternatives), result => {
         setSeries({ ...series, detail: result.detail, seasonId: result.seasonId, episodes: result.episodes });
         setMovie(result.movie); selectEpisode(result.movie?.id);
       });
-    } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId), setMovie);
+    } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId, false,
+      videoSelection(alternatives, target.slotId, target.itemId)), setMovie);
     else if (series) open({ key: series.alternatives?.key ?? target.itemId, id: target.itemId,
       slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives }, { explicitSource: true });
   }
@@ -1078,7 +1080,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     } else if (['program', 'channel', 'recording'].includes(item.kind)) {
       if (groupPlaying) { sync.resume(); return; }
       setTargetCard(entry); setLiveOpen(true);
-    } else void run(() => hub.details(item.id, item.versionId, slot.slotId), detail => {
+    } else void run(() => hub.details(item.id, item.versionId, slot.slotId, false, videoSelection(entry.merged, slot.slotId, item.id)), detail => {
       setMovie(detail); setAlternatives(entry.merged);
       if (action === 'play' && !group) queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
     });
@@ -1262,7 +1264,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         groupMember={!!group} groupBusy={syncState?.pending || !!syncState?.awaiting}
         watchTogether={!movie.missing && groupSlots.some(row => row.slotId === movie.slotId)
           ? () => group ? sync.enqueue(movie) : sync.open(movie.slotId!) : undefined}
-        changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId), setMovie)}
+        changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId, false,
+          movie.type === 'movie' ? videoSelection(alternatives, movie.slotId, movie.id) : undefined), setMovie)}
         showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
           seasonAction={seasonAction && { label: seasonAction.title, press: () => markSeriesPart(seasonAction.id, !seasonAction.played) }}
