@@ -547,7 +547,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     async function refresh() {
       if (!worker) return;
       if (showId) {
-        const { show, season, list } = await readSeries(worker, showId, scopedSlotId, seasonId ? { id: seasonId } : undefined);
+        const { show, season, list } = await readSeries(worker, showId, scopedSlotId, seasonId ? { id: seasonId } : undefined,
+          activeMergedEntry?.domain === 'series' ? activeMergedEntry : undefined);
         if (active) { setSeries(show); setSeasonId(season); setEpisodes(list); }
       } else if (mergedView) {
         const domain = section === 'shows' ? 'series' : 'movie';
@@ -590,7 +591,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }, 350);
     return () => { active = false; clearTimeout(timer); };
   }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, receiverId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
-    search, seriesSearch, bookSearch, visiblePages, loadedSources, mergedMode, activeSlotId, discoverySlotId]);
+    search, seriesSearch, bookSearch, visiblePages, loadedSources, mergedMode, activeSlotId, discoverySlotId, activeMergedEntry]);
 
 
   useEffect(() => {
@@ -1060,11 +1061,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       played: () => {
         if ('type' in item) void run(async active => {
           await active.call('setPlayed', slot, item.id, !item.played);
-          return active.call('details', item.id, item.versionId, slot);
+          return active.call('details', item.id, item.versionId, slot, false,
+            item.type === 'movie' ? videoSelection(activeMergedEntry, slot, item.id) : undefined);
         }, value => { setMovie(value); home.refresh(); });
         else void run(async active => {
           await active.call('setPlayed', slot, item.id, !item.played);
-          return readSeries(active, item.id, slot);
+          return readSeries(active, item.id, slot, undefined, activeMergedEntry);
         }, ({ show, season, list }) => { setSeries(show); setSeasonId(season); setEpisodes(list); home.refresh(); });
       },
     }, playing).map(action => <IconButton key={action.key} className="secondary detail-action"
@@ -1180,7 +1182,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       }
       if (series && level === 'series') return { show: series, season: undefined, list: episodes };
       return readSeries(active, seriesId, current.slotId, level === 'series' ? undefined :
-        { id: current.seasonId, number: current.seasonNumber });
+        { id: current.seasonId, number: current.seasonNumber }, activeMergedEntry?.domain === 'series' ? activeMergedEntry : undefined);
     };
     readDetail(async active => {
       const parent = await readParent(active);
@@ -1796,7 +1798,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             {seasonAction && <button className="detail-term episode-filter" type="button" disabled={busy}
               aria-pressed={seasonAction.played} aria-label={seasonAction.title} onClick={() => void run(async active => {
                 await active.call('setPlayed', seasonAction.slotId, seasonAction.id, !seasonAction.played);
-                return readSeries(active, series.id, seasonAction.slotId, { id: seasonAction.id });
+                return readSeries(active, series.id, seasonAction.slotId, { id: seasonAction.id }, activeMergedEntry);
               }, ({ show, season, list }) => { setSeries(show); setSeasonId(season); setEpisodes(list); home.refresh(); })}>
               <Icon name="check" size={16} />{seasonAction.label}
             </button>}
