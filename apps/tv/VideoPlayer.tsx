@@ -14,7 +14,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
   separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
-import { deviceTrack, receiverTrackOptions, sourceTracks, switchReceiverTrack } from './source-tracks';
+import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
 import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
 import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
@@ -338,10 +338,12 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           if (network.stream.audioIndex !== index) await network.switchStream?.({ audioIndex: index }, { ...delays }, levelState.current?.controller.saved());
           return;
         }
+        const handle = surface.current, turn = interruptions.current;
         const id = await nativeAudio.resolve(index, list);
-        if (!surface.current) throw new Error(t('player:stateUnavailable'));
-        await surface.current.selectPlaybackTrack(list.revision, false, id);
-        desiredAudio.current = index;
+        const current = () => handle === surface.current && turn === interruptions.current && trackRevision.current === list.revision;
+        if (!handle || !current()) throw new Error(t('player:stateUnavailable'));
+        await handle.selectPlaybackTrack(list.revision, false, id);
+        if (current()) desiredAudio.current = index;
       },
     };
   }, [network, nativeAudio, t, delays]);
@@ -534,11 +536,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
                   if (network.bindTransport) receiverTracks.current = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
-                  if (nativeAudio && desiredAudio.current !== undefined) {
-                    const id = await nativeAudio.resolve(desiredAudio.current, list);
-                    if (!current()) return;
-                    await handle.selectPlaybackTrack(list.revision, false, id);
-                  } else if (network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
+                  if (!nativeAudio && network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
                     && audio !== undefined && mapped.audio.selected !== audio) {
                     const id = mapped.audio.id(audio);
                     if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
@@ -554,6 +552,12 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                       if (!current()) return;
                       setCommandError(t('library:trackError'));
                     }
+                  }
+                  if (nativeAudio && desiredAudio.current !== undefined) {
+                    await restoreLibraryAudio(desiredAudio.current, list.revision, nativeAudio, current,
+                      async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks,
+                      id => handle.selectPlaybackTrack(list.revision, false, id));
+                    if (!current()) return;
                   }
                 }
                 if (current() && delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
@@ -836,7 +840,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     };
     return () => { receive.current = undefined; };
   });
-  const bindTransport = !group && state ? network?.bindTransport : undefined;
+  // An opening clock has no decoder yet. Retiring a provisional transport
+  // after the first real observation would withdraw newly advertised controls.
+  const bindTransport = !group && state?.trackRevision && (!network?.audioOnly || state.musicStreamId === network.stream.id)
+    ? network?.bindTransport : undefined;
   useLayoutEffect(() => bindTransport?.(request => receive.current?.(request)), [bindTransport, state?.trackRevision]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.

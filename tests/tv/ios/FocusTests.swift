@@ -410,11 +410,6 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
         selectButton(#"Queue \(2\)"#)
         XCTAssertTrue(app.buttons["Remove from queue"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        selectButton("Minimize player")
-        selectButton("Files")
-        selectButton("Media library")
-        selectButton(#"Queue \(2\)"#)
-        XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
         selectButton("Play", activate: false)
         cycleForeground()
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 10), app.debugDescription)
@@ -427,6 +422,26 @@ final class FocusTests: XCTestCase {
         remote.press(.menu)
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.staticTexts["0:25 / 2:00"].exists, app.debugDescription)
+        // Files closes the server session. Edit the persisted queue cue
+        // independently of the live gapless decoder exercised above.
+        selectButton("Minimize player")
+        selectButton("Files")
+        selectButton("Media library")
+        selectButton(#"Queue \(2\)"#)
+        XCTAssertTrue(app.staticTexts["0:25 / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Playback settings"].exists)
+        selectButton("Play", activate: false)
+        for forward in [true, false] {
+            let start = forward ? "0:25" : "0:30", target = forward ? "0:30" : "0:25"
+            remote.press(.up)
+            preview(start)
+            remote.press(forward ? .right : .left)
+            preview(target)
+            XCTAssertTrue(app.staticTexts[start + " / 2:00"].exists, app.debugDescription)
+            remote.press(.select)
+            XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(app.staticTexts[target + " / 2:00"].waitForExistence(timeout: 5), app.debugDescription)
+        }
         remote.press(.up)
         preview("0:25")
         remote.press(.up)

@@ -7,10 +7,10 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
 import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 'react-native';
-import { Modal } from './LocalizedModal';
+import { Modal, type FocusButton } from './LocalizedModal';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
 import { Action, NavigationAction } from './Action';
@@ -69,6 +69,14 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
   const label = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
   useBackAction('administration', exit.back, admin.trail.length + 1);
+  const reviewAction = useRef<FocusButton>(null);
+  useEffect(() => {
+    if (!admin.conflict || admin.conflict.unavailable || admin.busy) return;
+    // Saving disables the form. Android can leave focus in its clipped
+    // scroll view when the server returns a conflict instead of a success.
+    const frame = requestAnimationFrame(() => reviewAction.current?.requestTVFocus?.());
+    return () => cancelAnimationFrame(frame);
+  }, [admin.conflict, admin.busy]);
   return <ScopedTheme theme={light ? 'light' : 'dark'}><View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
     <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
       <NavigationAction light={light} label={admin.trail.length ? t('admin:back', { name: pageTitle(-2) ?? t('admin:root') }) : t('admin:library')}
@@ -128,11 +136,10 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
           </View>)}
         </ScrollView>
         <View className="flex-row gap-3">
-          {admin.conflict && !admin.conflict.unavailable && <Action light={light} primary disabled={admin.busy}
-            label={t('admin:confirmDraft')} press={admin.confirmDraft} />}
-          {!admin.conflict && section.fields.some(field => admin.view?.editableFields?.includes(field.id)) &&
-            <Action light={light} primary disabled={admin.busy || !changed.length} label={t('admin:apply')}
-            press={() => void admin.save(section)} />}
+          {(admin.conflict ? !admin.conflict.unavailable : section.fields.some(field => admin.view?.editableFields?.includes(field.id))) &&
+            <Action ref={reviewAction} light={light} primary preferred={!!admin.conflict} disabled={admin.busy || !admin.conflict && !changed.length}
+              label={t(admin.conflict ? 'admin:confirmDraft' : 'admin:apply')}
+              press={admin.conflict ? admin.confirmDraft : () => void admin.save(section)} />}
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>
       </View>}

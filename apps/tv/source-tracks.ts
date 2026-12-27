@@ -47,6 +47,25 @@ type AudioSelection = {
   select(index: number, list: PlaybackTracks): Promise<void>;
 };
 
+// Adding a subtitle to a paused movie restarts the decoder at its previous
+// picture. Resolve audio against the resulting list, after that restart, and
+// verify the source selection before publishing the replacement decoder.
+export async function restoreLibraryAudio(index: number, revision: number, audio: {
+  selected(list: PlaybackTracks): number | undefined; resolve(index: number, list: PlaybackTracks): Promise<number>;
+}, active: () => boolean, read: () => Promise<PlaybackTracks>, select: (id: number) => Promise<void>) {
+  for (let attempt = 0; attempt <= 2; attempt++) {
+    if (!active()) return;
+    const list = await read();
+    if (!active()) return;
+    if (list.revision !== revision) throw new Error('configuration-changed');
+    if (audio.selected(list) === index) return;
+    if (attempt === 2) throw new Error('track-unavailable');
+    const id = await audio.resolve(index, list);
+    if (!active()) return;
+    await select(id);
+  }
+}
+
 /** Do not advertise a reduced decoder list as a choice of all source tracks. */
 export function receiverTrackOptions(list: PlaybackTracks, stream: ReceiverStream, external: ReadonlyMap<number, number>,
   audio?: AudioSelection): ReceiverTracks {

@@ -8,14 +8,16 @@ import type { PlaybackController } from '@mediamanager/app-state/device-playback
 import { musicGainDb, musicProfiles, useMusicListening, useReceiverListening, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import type { ReceivedAudio } from '@mediamanager/app-state/playback-receiver';
 import type { ConnectionSlot } from '@mediamanager/host-core';
+import { skipSeconds } from '@mediamanager/host-core/player-osd';
 import { formatPlaybackTime } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
-import { useEffect, useMemo, useRef, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, Image, Pressable, ScrollView, TVFocusGuideView, View, type PressableInstance } from 'react-native';
-import { Action, BrowseSearch, CatalogTabs, LibraryHeading, NavigationAction, PageFooter, Reorder, RetryNotice } from './Action';
-import { Modal } from './LocalizedModal';
+import { Action, BrowseSearch, CatalogTabs, LibraryHeading, NavigationAction, PageFooter, Reorder, RetryNotice, useFocusTarget } from './Action';
+import { Modal, type FocusButton } from './LocalizedModal';
+import { TVTimeline } from './TVTimeline';
 import { TVPlaybackDevices } from './TVPlaybackDevices';
 import { styles } from './TVCard';
 import { Icon } from './Icon';
@@ -35,6 +37,33 @@ function useMusicNetwork(output?: MusicOutput, track?: ReceivedAudio['entry']['t
       output.observe(state);
     },
   }), [output, track, clip]);
+}
+
+// A restored queue has a saved cue but no decoder. Preview and commit changes
+// to that cue without negotiating a stream or starting playback.
+function SuspendedTrack({ library, expanded }: { library: ReturnType<typeof useMusicLibrary>; expanded: boolean }) {
+  const t = useMessages(), { current, controls, position } = library;
+  const play = useRef<FocusButton | null>(null);
+  const [down, attach] = useFocusTarget();
+  const [up, anchor] = useState<number>();
+  const attachPlay = useCallback((button: PressableInstance | null) => {
+    play.current = button;
+    attach(button);
+  }, [attach]);
+  const returnFocus = useCallback(() => requestAnimationFrame(() => play.current?.requestTVFocus?.()), []);
+  if (!current) return null;
+  const { duration, chapters } = current.track;
+  return <>
+    {expanded && <View className="flex-row items-center gap-3 ps-2 z-10">
+      {duration > 0 && Number.isFinite(duration) && <TVTimeline time={position} duration={duration} chapters={chapters}
+        audioOnly seekable back={skipSeconds} forward={skipSeconds} down={down} onAnchor={anchor}
+        seek={controls.seekWhileSuspended} returnFocus={returnFocus} />}
+      <Text className="text-osd text-lg px-2 py-1">{formatPlaybackTime(position)} / {formatPlaybackTime(duration || NaN)}</Text>
+    </View>}
+    <View className="flex-row items-center">
+      <Action ref={attachPlay} nextFocusUp={up} label={t('common:play')} press={() => controls.select(current.key)} />
+    </View>
+  </>;
 }
 
 export function TVReceivedMusic({ hub, clip, current, clear, insets, leave, status, retry }: {
@@ -136,10 +165,7 @@ export function MusicLibrary({ hub, lists, target, consumed, slots, currentSlot,
         audioContent={readingLyrics ? (time, seek) => <MusicLyrics lyrics={listening.lyrics} time={time} seek={seek} /> : undefined} />}
       {readingLyrics && !network && <MusicLyrics lyrics={listening.lyrics} time={library.position}
         seek={!library.attached ? library.controls.seekWhileSuspended : undefined} />}
-      {!library.attached && <View className="flex-row items-center gap-3">
-        <Action label={t('common:play')} press={() => library.controls.select(current.key)} />
-        {expanded && <Text className="text-osd text-lg">{formatPlaybackTime(library.position)} / {formatPlaybackTime(current.track.duration || NaN)}</Text>}
-      </View>}
+      {!library.attached && <SuspendedTrack key={current.key} library={library} expanded={expanded} />}
       {player.failed && <View className="flex-row items-center gap-3">
         <Text accessibilityRole="alert" className="text-osd">{t(player.failed === 'playback-limit' ? 'library:playbackLimit' : 'player:playbackFailed')}</Text>
         <Action label={t('common:retry')} press={player.retry} />

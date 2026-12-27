@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceTrack, receiverTrackOptions, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
+import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
@@ -145,6 +145,26 @@ const audioFiles = [
   { title: 'Spanish', format: 'mka', url: 'https://media.test/video.es.mka' },
   { title: 'Commentary', format: 'flac', url: 'https://media.test/video.flac' },
 ] as const;
+
+test('TV restoration verifies a companion track after a paused subtitle restart and never writes through a retired attachment', async () => {
+  const index = audioFileIndex(0, 0), writes: number[] = [];
+  let selected = 1, active = true;
+  const audio = nativeCompanionAudio(audioFiles, async () => '[8]');
+  const read = async () => ({ revision: 3, tracks: [track('audio', 1, selected === 1, 0), track('audio', 8, selected === 8)] });
+  const select = async (id: number) => {
+    writes.push(id);
+    if (writes.length > 1) selected = id;
+  };
+  await restoreLibraryAudio(index, 3, audio, () => active, read, select);
+  assert.deepEqual(writes, [8, 8]);
+  assert.equal(audio.selected(await read()), index);
+  await assert.rejects(restoreLibraryAudio(index, 2, audio, () => active, read, select), /configuration-changed/);
+  selected = 1;
+  const retired = nativeCompanionAudio(audioFiles, async () => { active = false; return '[9]'; });
+  await restoreLibraryAudio(index, 3, retired, () => active, read, select);
+  assert.deepEqual(writes, [8, 8]);
+  await assert.rejects(restoreLibraryAudio(index, 3, audio, () => true, read, async () => {}), /track-unavailable/);
+});
 
 test('indexed native audio rebinds by stream, shares pending files and drops obsolete decoder IDs', async () => {
   const files = [{ ...audioFiles[0], tracks: [{ index: 10 }, { index: 11 }] },

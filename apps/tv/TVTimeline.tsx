@@ -65,7 +65,7 @@ interface Props {
   nativePreview?: NativePreviewSource;
   back: number; forward: number; down?: number;
   onAnchor(handle?: number): void;
-  onFocusChange(focused: boolean): void;
+  onFocusChange?(focused: boolean): void;
   seek(position: number): void;
   returnFocus(): void;
 }
@@ -91,7 +91,7 @@ export function TVTimeline({ time, duration, seekable, audioOnly, peek, chapters
     stop();
     position.current = undefined;
     setDraft(undefined);
-    onFocusChange(false);
+    onFocusChange?.(false);
   }, [onFocusChange, stop]);
   const close = useCallback((commit: boolean) => {
     const target = position.current;
@@ -137,7 +137,7 @@ export function TVTimeline({ time, duration, seekable, audioOnly, peek, chapters
     return () => back.remove();
   }, [focused, close]);
   useEffect(() => { if (!active) blur(); }, [active, blur]);
-  useEffect(() => () => { stop(); onFocusChange(false); }, [stop, onFocusChange]);
+  useEffect(() => () => { stop(); onFocusChange?.(false); }, [stop, onFocusChange]);
   const current = Math.max(0, Math.min(duration, draft ?? time));
   const progress = (current / duration * 100 + '%') as `${number}%`;
   const target = draft ?? peek;
@@ -158,7 +158,7 @@ export function TVTimeline({ time, duration, seekable, audioOnly, peek, chapters
       onAccessibilityAction={event => {
         const action = event.nativeEvent.actionName;
         if (!active) return;
-        if (position.current === undefined) { position.current = current; onFocusChange(true); setDraft(current); }
+        if (position.current === undefined) { position.current = current; onFocusChange?.(true); setDraft(current); }
         if (action === 'activate') close(true);
         else move(action === 'increment' ? 1 : -1);
       }}
@@ -166,7 +166,7 @@ export function TVTimeline({ time, duration, seekable, audioOnly, peek, chapters
         if (!active) return;
         position.current = current;
         setDraft(current);
-        onFocusChange(true);
+        onFocusChange?.(true);
       }} onBlur={blur} onPress={() => close(true)} style={[styles.band, focused && styles.focus]}>
       <View style={[styles.rail, !focused && styles.idle, focused && audioOnly && styles.audioRail]}>
         <View style={[styles.fill, { width: progress }]} />
