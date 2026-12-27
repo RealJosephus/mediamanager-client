@@ -57,7 +57,14 @@ const nativeHost: LibraryHost = {
   },
   transfer: request => invoke('library_offline', { request }),
   storage: request => invoke('library_storage', { request }),
-  fetch: request => invoke('library_http', { request }),
+  async fetch(request, signal) {
+    signal.throwIfAborted();
+    const id = crypto.randomUUID();
+    const abort = () => { void invoke('cancel_library_http', { id }).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try { return await invoke<Awaited<ReturnType<LibraryHost['fetch']>>>('library_http', { id, request }); }
+    finally { signal.removeEventListener('abort', abort); }
+  },
   extractors: () => invoke<string[]>('library_extractor', { request: { operation: 'list' } }).catch(() => []),
   async extract(request, signal) {
     signal.throwIfAborted();

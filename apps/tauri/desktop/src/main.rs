@@ -613,9 +613,10 @@ async fn library_storage(
 #[tauri::command]
 async fn library_http(
     webview: tauri::Webview,
+    id: Option<String>,
     request: library_http::LibraryHttpRequest,
 ) -> Result<library_http::LibraryHttpReply, String> {
-    library_http::LibraryHttp::execute(webview, request).await
+    library_http::LibraryHttp::execute(webview, id, request).await
 }
 
 #[derive(serde::Deserialize)]
@@ -676,6 +677,7 @@ fn main() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .on_window_event(library_http::window_event)
         .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
         .manage(mediamanager_plugin_policy::extractor::Extractors::from_environment())
@@ -686,6 +688,7 @@ fn main() {
             offline::library_offline,
             open_downloaded,
             library_http,
+            library_http::cancel_library_http,
             library_http::certificate_prompts,
             library_http::certificate_decision,
             quality_network::quality_network,

@@ -5,13 +5,22 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, OnceLock},
-    time::Duration,
+    collections::{HashMap, VecDeque},
+    future::poll_fn,
+    pin::pin,
+    sync::{Arc, Mutex, OnceLock},
+    task::Poll,
+    time::{Duration, Instant},
 };
 use tauri::{Manager, Runtime, Webview};
+use tokio::sync::oneshot;
 
 #[path = "certificate.rs"]
 mod certificate;
+
+#[cfg(test)]
+#[path = "tests/library_http/cancellation.rs"]
+mod cancellation;
 
 const MAX_REPLY: usize = 32 * 1024 * 1024;
 const MAX_BODY: usize = 1024 * 1024;
@@ -45,6 +54,149 @@ pub struct LibraryHttpReply {
 pub struct LibraryHttp {
     clients: Clients,
     exceptions: certificate::Exceptions,
+    requests: Mutex<Requests>,
+}
+
+#[derive(Default)]
+struct Requests {
+    active: HashMap<String, Option<oneshot::Sender<()>>>,
+    // A synchronous cancel command can run before the asynchronous IPC
+    // handler is first polled. Retain only recent, unmatched UUIDs.
+    early: VecDeque<(String, Instant)>,
+    anonymous: u64,
+    closed: bool,
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+    if id.len() != 36
+        || !id.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+    {
+        return Err("Invalid library request ID".into());
+    }
+    Ok(())
+}
+
+struct Registration<'a> {
+    requests: &'a Mutex<Requests>,
+    id: String,
+    cancelled: oneshot::Receiver<()>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.active.remove(&self.id);
+        }
+    }
+}
+
+impl LibraryHttp {
+    fn register(&self, id: Option<String>) -> Result<Registration<'_>, String> {
+        let mut requests = self.requests.lock().map_err(|_| "Unavailable")?;
+        if requests.closed {
+            return Err("aborted".into());
+        }
+        let id = if let Some(id) = id {
+            validate_id(&id)?;
+            if requests.active.contains_key(&id) {
+                return Err("Duplicate library request ID".into());
+            }
+            if let Some(index) = requests.early.iter().position(|(key, _)| key == &id) {
+                requests.early.remove(index);
+                return Err("aborted".into());
+            }
+            id
+        } else {
+            // Older callers have no cancellation ID. Still release their
+            // transports when the player window is destroyed.
+            requests.anonymous += 1;
+            requests.anonymous.to_string()
+        };
+        let (sender, cancelled) = oneshot::channel();
+        requests.active.insert(id.clone(), Some(sender));
+        Ok(Registration {
+            requests: &self.requests,
+            id,
+            cancelled,
+        })
+    }
+
+    fn cancel(&self, id: String) -> Result<(), String> {
+        validate_id(&id)?;
+        let mut requests = self.requests.lock().map_err(|_| "Unavailable")?;
+        if requests.closed {
+            return Ok(());
+        }
+        if let Some(slot) = requests.active.get_mut(&id) {
+            // Keep the ID reserved until the owning future has dropped.
+            if let Some(cancel) = slot.take() {
+                let _ = cancel.send(());
+            }
+        } else {
+            // A cancellation can also race with a completed response. Bound
+            // these records without retaining any URL or request data.
+            while requests.early.len() >= 512
+                || requests
+                    .early
+                    .front()
+                    .is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(30))
+            {
+                requests.early.pop_front();
+            }
+            if !requests.early.iter().any(|(key, _)| key == &id) {
+                requests.early.push_back((id, Instant::now()));
+            }
+        }
+        Ok(())
+    }
+
+    fn close(&self) {
+        if let Ok(mut requests) = self.requests.lock() {
+            requests.closed = true;
+            requests.early.clear();
+            // Dropping the senders wakes every waiter, including requests
+            // currently waiting for a shared certificate decision.
+            requests.active.clear();
+        }
+    }
+
+    async fn cancellable<T>(
+        &self,
+        id: Option<String>,
+        operation: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
+        let mut registration = self.register(id)?;
+        let mut operation = pin!(operation);
+        // Poll cancellation first. Dropping this scoped future drops reqwest's
+        // connection attempt, response body or prompt waiter directly.
+        poll_fn(|cx| {
+            if std::pin::Pin::new(&mut registration.cancelled)
+                .poll(cx)
+                .is_ready()
+            {
+                return Poll::Ready(Err("aborted".into()));
+            }
+            operation.as_mut().poll(cx)
+        })
+        .await
+    }
+}
+
+pub(crate) fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    if window.label() == "player" && matches!(event, tauri::WindowEvent::Destroyed) {
+        window.state::<LibraryHttp>().close();
+    }
+}
+
+#[tauri::command]
+pub(crate) fn cancel_library_http(webview: Webview, id: String) -> Result<(), String> {
+    if webview.label() != "player" {
+        return Err("Invalid window".into());
+    }
+    webview.state::<LibraryHttp>().cancel(id)
 }
 
 #[tauri::command]
@@ -149,13 +301,14 @@ impl Clients {
 impl LibraryHttp {
     pub async fn execute<R: Runtime>(
         webview: Webview<R>,
+        id: Option<String>,
         request: LibraryHttpRequest,
     ) -> Result<LibraryHttpReply, String> {
         if webview.label() != "player" {
             return Err("The library transport requires the player window".into());
         }
         let transport = webview.state::<Self>();
-        transport.request(request).await
+        transport.cancellable(id, transport.request(request)).await
     }
 
     async fn request(&self, request: LibraryHttpRequest) -> Result<LibraryHttpReply, String> {

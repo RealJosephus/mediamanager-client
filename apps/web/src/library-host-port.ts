@@ -58,6 +58,7 @@ interface HttpReply {
 interface ExtractRequest { pluginId: string; base: string; url: string }
 type Network = import('@mediamanager/app-state/quality-preferences').QualityNetwork;
 type HostCommand = StorageCommand | { operation: 'transfer'; request: NativeTransferCommand } | { operation: 'qualityNetwork' } | { operation: 'fetch'; request: HttpRequest }
+  | { operation: 'cancelFetch'; id: number }
   | { operation: 'extractors' } | { operation: 'extract'; request: ExtractRequest } | { operation: 'cancelExtract'; id: number };
 type HostRequest = { id: number; command: HostCommand };
 type HostReply = { id: number } & ({ value: unknown } | { error: string });
@@ -65,7 +66,7 @@ export interface LibraryHost {
   transfer?(request: NativeTransferCommand): Promise<unknown>;
   qualityNetwork?(): Promise<Network | undefined>;
   storage(command: StorageCommand): Promise<unknown>;
-  fetch(request: HttpRequest): Promise<HttpReply>;
+  fetch(request: HttpRequest, signal: AbortSignal): Promise<HttpReply>;
   extractors?(): Promise<string[]>;
   extract?(request: ExtractRequest, signal: AbortSignal): Promise<Record<string, unknown>>;
 }
@@ -73,11 +74,19 @@ export interface LibraryHost {
 export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
   let closed = false;
   const extracting = new Map<number, AbortController>();
+  const fetching = new Map<number, AbortController>();
   async function handle({ id, command }: HostRequest) {
     switch (command.operation) {
       case 'transfer': return host.transfer?.(command.request);
       case 'qualityNetwork': return host.qualityNetwork?.();
-      case 'fetch': return host.fetch(command.request);
+      case 'cancelFetch': fetching.get(command.id)?.abort(); return;
+      case 'fetch': {
+        if (fetching.has(id)) throw Error('forbidden');
+        const controller = new AbortController();
+        fetching.set(id, controller);
+        try { return await host.fetch(command.request, controller.signal); }
+        finally { fetching.delete(id); }
+      }
       case 'extractors': return host.extractors?.() ?? [];
       case 'cancelExtract': extracting.get(command.id)?.abort(); return;
       case 'extract': {
@@ -101,6 +110,8 @@ export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
   };
   return () => {
     closed = true;
+    for (const controller of fetching.values()) controller.abort();
+    fetching.clear();
     for (const controller of extracting.values()) controller.abort();
     extracting.clear();
     port.close();
@@ -135,6 +146,7 @@ export function libraryServicesFromPort(port: MessagePort) {
       const id = ++serial;
       function abort() {
         pending.delete(id);
+        if (command.operation === 'fetch') void call({ operation: 'cancelFetch', id }).catch(() => {});
         if (command.operation === 'extract') void call({ operation: 'cancelExtract', id }).catch(() => {});
         reject(signal?.reason);
       }

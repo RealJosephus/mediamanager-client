@@ -54,6 +54,45 @@ test('native service calls preserve the plugin identity, text and exact binary b
   } finally { close(); port2.close(); }
 });
 
+test('native HTTP cancellation stops only the selected request, then closes outstanding work with the port', async () => {
+  const { port1, port2 } = new MessageChannel();
+  const base = 'https://service.example';
+  const started = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()];
+  const stopped = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let pending = 0;
+  const close = attachLibraryHost(port1, {
+    async storage() { throw Error('unexpected'); },
+    async fetch(request, signal) {
+      if (request.url === base + '/new') return { status: 200, headers: [], body: 'fresh', redirected: false };
+      const index = pending++;
+      started[index]!.resolve(signal);
+      return new Promise<never>((_, reject) => signal.addEventListener('abort', () => {
+        stopped[index]!.resolve();
+        reject(Error('aborted'));
+      }));
+    },
+  });
+  const transport = libraryServicesFromPort(port2).fetchSource(base, 'sample-media');
+  const first = new AbortController(), second = new AbortController();
+  try {
+    const interrupted = assert.rejects(transport(base + '/old', { signal: first.signal }), /superseded/);
+    await started[0]!.promise;
+    const retired = assert.rejects(transport(base + '/old', { signal: second.signal }), { name: 'AbortError' });
+    const other = await started[1]!.promise;
+    first.abort(Error('superseded'));
+    await interrupted;
+    await stopped[0]!.promise;
+    assert.equal(other.aborted, false);
+    assert.equal(await (await transport(base + '/new')).text(), 'fresh');
+    await assert.rejects(transport(base + '/old', { signal: first.signal }), /superseded/);
+    assert.equal(pending, 2);
+    close();
+    await stopped[1]!.promise;
+    second.abort();
+    await retired;
+  } finally { close(); port2.close(); }
+});
+
 test('desktop media extraction is scoped to an approved resolver and cancelled with its host port', async () => {
   const pkg = { id: 'media-resolver', name: 'Resolver', version: '1.0.0', slot: 'source', entry: 'index.mjs',
     requiredHostCapabilities: ['sidecarProcess'], sourceCapabilities: ['streamExtractor', 'playback'] };

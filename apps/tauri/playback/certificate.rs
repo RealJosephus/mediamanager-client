@@ -264,7 +264,7 @@ mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_rejected_handshake_can_be_reviewed_before_sending_a_post() {
+    fn a_cancelled_review_closes_its_prompt_and_a_new_request_can_review_before_posting() {
         use rustls::{
             ServerConfig, ServerConnection, StreamOwned,
             pki_types::{PrivateKeyDer, pem::PemObject},
@@ -315,7 +315,7 @@ mod tests {
         let address = socket.local_addr().unwrap();
         let server = thread::spawn(move || {
             let config = Arc::new(config);
-            for attempt in 0..3 {
+            for attempt in 0..4 {
                 let stream = socket.accept().unwrap().0;
                 stream
                     .set_read_timeout(Some(Duration::from_secs(8)))
@@ -324,7 +324,7 @@ mod tests {
                     StreamOwned::new(ServerConnection::new(config.clone()).unwrap(), stream);
                 let mut method = [0; 5];
                 let read = stream.read_exact(&mut method);
-                if attempt == 0 {
+                if attempt < 2 {
                     assert!(read.is_err());
                     continue;
                 }
@@ -342,22 +342,34 @@ mod tests {
                 stream.flush().unwrap();
             }
         });
+        const CANCELLED: &str = "64e7fa58-f417-46c5-a116-3c72a63c2931";
         let http = Arc::new(super::super::LibraryHttp::default());
         let (tx, rx) = std::sync::mpsc::channel();
         http.exceptions
             .register(Channel::new(move |message| {
                 if let tauri::ipc::InvokeResponseBody::Json(payload) = message {
                     let event: Value = serde_json::from_str(&payload).unwrap();
-                    if event.get("closed").is_none() {
-                        tx.send(event).unwrap();
-                    }
+                    let _ = tx.send(event);
                 }
                 Ok(())
             }))
             .unwrap();
         let responder = http.clone();
         let user = thread::spawn(move || {
+            let first = rx.recv_timeout(Duration::from_secs(15)).unwrap();
+            assert_eq!(first["host"], address.to_string());
+            responder.cancel(CANCELLED.into()).unwrap();
+            let closed = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert_eq!(closed["id"], first["id"]);
+            assert_eq!(closed["closed"], true);
+            assert!(
+                responder
+                    .exceptions
+                    .answer(first["id"].as_str().unwrap(), true)
+                    .is_err()
+            );
             let event = rx.recv_timeout(Duration::from_secs(15)).unwrap();
+            assert_ne!(event["id"], first["id"]);
             assert_eq!(event["host"], address.to_string());
             assert_eq!(event["fingerprint"].as_str().unwrap().len(), 95);
             assert!(!event.to_string().contains("secret"));
@@ -367,6 +379,14 @@ mod tests {
                 .unwrap();
         });
         tauri::async_runtime::block_on(async {
+            let request = http
+                .client()
+                .unwrap()
+                .post(format!("https://{address}/?secret"));
+            let cancelled = http
+                .cancellable(Some(CANCELLED.into()), http.send(request, false))
+                .await;
+            assert_eq!(cancelled.err().as_deref(), Some("aborted"));
             for streaming in [false, true] {
                 let request = http
                     .client()

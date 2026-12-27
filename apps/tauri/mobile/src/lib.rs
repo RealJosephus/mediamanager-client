@@ -551,9 +551,10 @@ async fn library_storage(
 #[tauri::command]
 async fn library_http(
     webview: Webview,
+    id: Option<String>,
     request: library_http::LibraryHttpRequest,
 ) -> Result<library_http::LibraryHttpReply, String> {
-    library_http::LibraryHttp::execute(webview, request).await
+    library_http::LibraryHttp::execute(webview, id, request).await
 }
 
 #[tauri::mobile_entry_point]
@@ -573,6 +574,7 @@ pub fn run() {
         })
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
+        .on_window_event(library_http::window_event)
         .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
         .plugin(playback)
@@ -586,6 +588,7 @@ pub fn run() {
             open_downloaded,
             quality_network,
             library_http,
+            library_http::cancel_library_http,
             library_http::certificate_prompts,
             library_http::certificate_decision,
             choose_file,

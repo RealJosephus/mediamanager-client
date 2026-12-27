@@ -112,12 +112,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
     hardwareAcceleration?: boolean; inlineVideo?: boolean; menuClip?: boolean; downloadFolder?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
-    fetchSource: (base: string, pluginId: string): SourceFetch => async input => {
+    fetchSource: (base: string, pluginId: string): SourceFetch => async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
       const origins = list().find(record => record.id === pluginId)?.manifest.networkOrigins;
       if (!origins?.includes(base) || !origins.includes(url.origin) || url.protocol !== 'https:' ||
         url.username || url.password || url.hash) throw Error('Undeclared workspace origin');
-      const reply = await host.fetch({ pluginId, base, url: url.href, method: 'GET', headers: [], follow: false, timeoutMs: 30000 });
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : new AbortController().signal);
+      const reply = await host.fetch({ pluginId, base, url: url.href, method: 'GET', headers: [], follow: false, timeoutMs: 30000 }, signal);
       if (reply.binary !== undefined || reply.redirected || !reply.body) throw Error('Expected a text resource');
       return new Response(reply.body, { status: reply.status });
     },
