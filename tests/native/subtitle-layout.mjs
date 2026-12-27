@@ -79,6 +79,18 @@ frame('full coverage has no solution', [cue([[0, 0, 1920, 1080]]), row], blocked
 const column = cue([[180, 0, 200, 300]], vertical);
 frame('vertical writing', [column, column], [0, 0, 0, -23, 0],
   { viewport: [200, 300, 0, 0, 200, 300] });
+const narrow = cue([[180, 0, 200, 300]], dialogue);
+const portrait = [200, 300, 0, 0, 200, 300];
+frame('horizontal translation alongside vertical text', [column, narrow], [0, 0, 0, -23, 0], { viewport: portrait });
+frame('long survivor keeps its axis across idle draws', [empty, narrow], [0, 0, 0, -23, 0],
+  { ...next(5500), viewport: portrait });
+frame('no clipping when a column exceeds safe margins', [column, empty], blocked,
+  { viewport: [200, 300, 0, 10, 200, 290] });
+frame('displaced subtitle', [row, row], [0, 0, 0, 0, -66]);
+frame('surviving line stays above the absent primary', [empty, row], [0, 0, 0, 0, -66], next(7200));
+frame('secondary clears while the primary remains', [row, empty], still, next(7500));
+frame('a new phrase after a long unilateral gap does not inherit stale displacement',
+  [row, cue([[0, 958, 100, 1010]], dialogue, 4)], still, next(11200));
 frame('touching edges have no overlap', [row, cue([[0, 0, 1920, 958]])], still);
 frame('two half screens can share an exact edge', [cue([[0, 540, 1920, 1080]]), cue([[0, 540, 1920, 1080]])],
   [0, 0, 0, 0, -540]);

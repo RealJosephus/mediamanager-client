@@ -8,6 +8,7 @@
 
 #include "common/common.h"
 #include "common/msg.h"
+#include "common/stats.h"
 #include "options/options.h"
 #include "sub/osd_state.h"
 #include "sub/dec_sub.h"
@@ -170,7 +171,7 @@ struct mm_osd_layout {
     struct mm_cue previous[2];
     struct mm_position displayed[2];
     bool collision;
-    uint64_t frames, solves, sampled;
+    uint64_t frames, solves, sampled, moved_bytes;
 };
 
 static bool visible(const struct sub_bitmap *b, const uint8_t *row, int x, bool a8)
@@ -272,9 +273,9 @@ void mm_layout_clear_locked(struct osd_state *osd)
 {
     struct mm_osd_layout *state = osd->subtitle_layout;
     if (!state) return;
-    MP_VERBOSE(osd, "Subtitle layout: frames=%llu solves=%llu source_pixels=%llu pixel_copies=0\n",
+    MP_VERBOSE(osd, "Subtitle layout: frames=%llu solves=%llu source_pixels=%llu descriptor_bytes=%llu\n",
                (unsigned long long)state->frames, (unsigned long long)state->solves,
-               (unsigned long long)state->sampled);
+               (unsigned long long)state->sampled, (unsigned long long)state->moved_bytes);
     for (int k = 0; k < 2; k++) osd->objs[OSDTYPE_SUB + k]->vo_change_id++;
     talloc_free(state);
     osd->subtitle_layout = NULL;
@@ -362,7 +363,12 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
         if (prime) img = previous[k];
         if (img) {
             if (prime || !m->valid || resized || m->id != img->change_id) {
+                if (!capture) stats_time_start(osd->stats, "layout-sampling");
                 sample_mask(state, k, img, width, height);
+                if (!capture) {
+                    stats_time_end(osd->stats, "layout-sampling");
+                    stats_event(osd->stats, "layout-masks");
+                }
                 dirty = true;
             }
             overflow |= m->overflow && !prime;
@@ -395,9 +401,16 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
         *layout = (struct mm_layout){0};
     } else if (dirty) {
         state->solves++;
+        if (!capture) stats_time_start(osd->stats, "layout-placement");
         state->collision = mm_solve(layout, state->scratch, &view, cues);
+        if (!capture) {
+            stats_time_end(osd->stats, "layout-placement");
+            stats_event(osd->stats, "layout-solves");
+        }
     } else {
         layout->screen.pts_ms = time;
+        for (int k = 0; k < 2; k++)
+            if (layout->visible & (1 << k)) layout->last_shown[k] = time;
     }
 
     for (int k = 0; k < 2; k++) {
@@ -414,6 +427,13 @@ void mm_layout_render_locked(struct osd_state *osd, struct sub_bitmap_list *list
             state->displayed[k] = delta;
             if (capture) osd->objs[OSDTYPE_SUB + k]->vo_change_id++;
         }
-        if (img) translate(img, delta, width, height);
+        if (img && (delta.x || delta.y)) {
+            state->moved_bytes += img->num_parts * sizeof(*img->parts);
+            translate(img, delta, width, height);
+        }
+    }
+    if (!capture) {
+        stats_value(osd->stats, "layout-source-pixels", state->sampled);
+        stats_size_value(osd->stats, "layout-descriptor-bytes", state->moved_bytes);
     }
 }

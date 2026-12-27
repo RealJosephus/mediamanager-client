@@ -29,7 +29,7 @@ struct mm_layout {
     struct mm_screen screen;
     struct mm_position delta[2];
     int cue[2], flags[2], margin[2], peak[2];
-    int64_t peak_pts[2], empty_since;
+    int64_t peak_pts[2], last_shown[2], empty_since;
     int valid, visible;
 };
 

@@ -186,7 +186,7 @@ index 9c22fdf..1e6a2a3 100644
                    p->rgba_overlay->stride[0], s_ptr, s_stride, dw, dh);
  
 diff --git a/sub/osd.c b/sub/osd.c
-index 0a073bd..92dc87c 100644
+index 0a073bd..4ca06ea 100644
 --- a/sub/osd.c
 +++ b/sub/osd.c
 @@ -37,6 +37,7 @@
@@ -261,10 +261,18 @@ index 0a073bd..92dc87c 100644
          if (imgs && imgs->num_parts > 0) {
              if (formats[imgs->format]) {
                  talloc_steal(list, imgs);
-@@ -418,6 +437,9 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
+@@ -418,6 +437,17 @@ struct sub_bitmap_list *osd_render(struct osd_state *osd, struct mp_osd_res res,
          talloc_free(imgs);
      }
  
++    if (subtitles && video_pts != MP_NOPTS_VALUE && !(draw_flags & OSD_DRAW_CAPTURE)) {
++        stats_event(osd->stats, "subtitle-frames");
++        if (!pair) {
++            stats_value(osd->stats, "layout-source-pixels", 0);
++            stats_size_value(osd->stats, "layout-descriptor-bytes", 0);
++        }
++    }
++
 +    if (pair && video_pts != MP_NOPTS_VALUE)
 +        mm_layout_render_locked(osd, list, video_pts, draw_flags, previous);
 +

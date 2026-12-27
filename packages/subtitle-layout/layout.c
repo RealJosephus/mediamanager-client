@@ -112,10 +112,18 @@ static int same_settings(const struct mm_layout *l, const struct mm_screen *v,
     if (!l->valid || p->width != v->width || p->height != v->height ||
         p->left != v->left || p->top != v->top || p->right != v->right ||
         p->bottom != v->bottom || p->mode != v->mode || p->gap != v->gap ||
-        v->pts_ms < p->pts_ms || v->pts_ms - p->pts_ms > MM_AHEAD_MS) return 0;
-    for (int k = 0; k < 2; k++)
+        v->pts_ms < p->pts_ms) return 0;
+    int survivor = 0;
+    for (int k = 0; k < 2; k++) {
         if (cues[k].margin != l->margin[k] || ((cues[k].flags ^ l->flags[k]) & MM_LOCK))
             return 0;
+        if ((l->visible & (1 << k)) && cues[k].count && cues[k].id == l->cue[k] &&
+            !(cues[k].flags & MM_HISTORY)) survivor = 1;
+    }
+    // A renderer may skip every overlay pass until the next cue boundary.
+    // A long sentence is not a timeline discontinuity. Explicit seeks reset
+    // the layout independently, even within a single sentence.
+    if (!survivor && v->pts_ms - p->pts_ms > MM_AHEAD_MS) return 0;
     return l->visible || v->pts_ms - l->empty_since < MM_GAP_MS;
 }
 
@@ -181,6 +189,10 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
                 (both & MM_DIALOGUE) && !(either & (MM_ANCHOR | MM_VERTICAL)) &&
                 cues[0].count > 0 && cues[1].count > 0;
     int horizontal = v->mode == MM_AUTO && (either & MM_VERTICAL);
+    for (int k = 0; k < 2; k++) {
+        if ((l->visible & (1 << k)) && cues[k].count && cues[k].id == l->cue[k] &&
+            l->delta[k].x && !(cues[k].flags & MM_HISTORY)) horizontal = 1;
+    }
     struct axis axis = horizontal ? (struct axis){v->width, v->height, v->left, v->right, 1}
                                   : (struct axis){v->height, v->width, v->top, v->bottom, 0};
     int gap = v->gap > 0 ? min_i(v->gap, axis.length) : max_i(1, (axis.length * 13 + 500) / 1000);
@@ -195,10 +207,17 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
         int raw = -clip(c->margin, -90, 90) * v->height;
         int margin = (raw + (raw < 0 ? -50 : 50)) / 100;
         int same = l->valid && c->id == l->cue[k] && (l->visible & (1 << k));
-        int carry = same || (l->valid && (l->flags[k] & c->flags & MM_DIALOGUE));
+        int carry = same || (l->valid && (l->flags[k] & c->flags & MM_DIALOGUE) &&
+                             v->pts_ms - l->last_shown[k] <= MM_AHEAD_MS);
         int last = horizontal ? l->delta[k].x : l->delta[k].y;
         if (horizontal) {
-            l->delta[k].y = clip(margin, v->top - b.x0, v->bottom - b.x1);
+            int top = v->top - b.x0, bottom = v->bottom - b.x1;
+            if (top > bottom) {
+                top = -b.x0;
+                bottom = v->height - b.x1;
+                collision = 1;
+            }
+            l->delta[k].y = clip(margin, top, bottom);
             b.x0 += l->delta[k].y;
             b.x1 += l->delta[k].y;
             margin = 0;
@@ -264,6 +283,7 @@ int mm_solve(struct mm_layout *l, struct mm_scratch *s,
             if (horizontal) l->delta[k].x = move[k];
             else l->delta[k].y = move[k];
             l->flags[k] = cues[k].flags & ~MM_HISTORY;
+            l->last_shown[k] = v->pts_ms;
         } else {
             l->flags[k] = (l->flags[k] & ~MM_LOCK) | (cues[k].flags & MM_LOCK);
         }

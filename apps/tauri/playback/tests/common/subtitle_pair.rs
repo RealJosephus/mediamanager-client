@@ -160,6 +160,7 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     println!("SRT and WebVTT followed unequal cue boundaries in both seek directions");
     collisions(surface, &player, &dir);
     gap_seek(surface, &player, &dir)?;
+    performance(surface, &player);
     Ok(())
 }
 
@@ -398,4 +399,68 @@ fn collisions(surface: &Surface, player: &Player, dir: &Path) {
         || collision("no") && ink(&frame(surface)[90 * 320 + 160]),
     );
     assert_eq!(player.get("pause").as_deref(), Some("yes"));
+}
+
+// Consume mpv's existing perf-info counters, including the cost of the
+// unmodified single-track renderer. A paused frame-step keeps movement and
+// media time deterministic even on a software GPU.
+fn performance(surface: &Surface, player: &Player) {
+    let time = || player.get("time-pos").and_then(|s| s.parse::<f64>().ok());
+    let stats = || {
+        let data = player.get("perf-info").expect("mpv perf-info unavailable");
+        let entries: Vec<serde_json::Value> = serde_json::from_str(&data).unwrap();
+        entries
+            .into_iter()
+            .filter_map(|item| Some((item["name"].as_str()?.to_owned(), item["value"].as_f64()?)))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    player.run(&["set", "secondary-sid", "no"]);
+    player.run(&["set", "sid", "4"]);
+    for (mode, secondary) in [("single", "no"), ("disjoint", "6"), ("overlap", "3")] {
+        player.run(&["set", "secondary-sid", secondary]);
+        let _ = stats();
+        player.run(&["seek", "2", "absolute+exact"]);
+        until("metrics fixture did not settle", || {
+            let pixels = frame(surface);
+            time().is_some_and(|t| (2.0 - t).abs() < 0.1)
+                && ink(&pixels[90 * 320 + 160])
+                && match mode {
+                    "single" => !pixels.iter().any(white),
+                    "disjoint" => white(&pixels[320 + 160]),
+                    _ => white(&pixels[70 * 320 + 160]),
+                }
+        });
+        let mut frames = 0.0;
+        let mut solves = 0.0;
+        let mut masks = 0.0;
+        let mut sampled = 0.0;
+        let mut moved = 0.0;
+        let mut decode_ms = 0.0;
+        let mut sample_ms = 0.0;
+        let mut solve_ms = 0.0;
+        for _ in 0..6 {
+            let before = time().unwrap();
+            player.run(&["frame-step"]);
+            until("subtitle frame-step did not finish", || {
+                time().is_some_and(|t| t > before + 0.03)
+                    && player.get("pause").as_deref() == Some("yes")
+            });
+            let data = stats();
+            let field = |key| data.get(key).copied().unwrap_or_default();
+            frames += field("osd/subtitle-frames");
+            solves += field("osd/layout-solves");
+            masks += field("osd/layout-masks");
+            sampled = field("osd/layout-source-pixels");
+            moved = field("osd/layout-descriptor-bytes");
+            decode_ms += field("osd/sub-render/time");
+            sample_ms += field("osd/layout-sampling/time");
+            solve_ms += field("osd/layout-placement/time");
+        }
+        println!(
+            "Layout {mode} frames={frames} solves={solves} masks={masks} sampled_pixels={sampled} moved_descriptor_bytes={moved} decode_ms={decode_ms} sample_ms={sample_ms} solve_ms={solve_ms}"
+        );
+        assert!(frames >= 3.0 && solves < frames && masks < frames * 2.0);
+        assert_eq!(sampled > 0.0, mode != "single");
+        assert_eq!(moved > 0.0, mode == "overlap");
+    }
 }
