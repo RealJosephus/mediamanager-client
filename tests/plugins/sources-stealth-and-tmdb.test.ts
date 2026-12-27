@@ -54,7 +54,7 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     const context = { storage, address, deviceId: 'desktop', appVersion: '1', locale: 'en-US',
       async fetch(input: Parameters<typeof fetch>[0], init?: RequestInit) {
         requests++;
-        assert.equal(String(input), address + (source === 'Emby' ? '/emby' : '') + '/Users/' + user);
+        assert.equal(String(input), address + (source === 'Emby' ? '/emby/Users/' + user : '/Users/Me'));
         assert.match(new Headers(init?.headers).get(source === 'Emby' ? 'X-Emby-Authorization' : 'Authorization') ?? '',
           /Token="credential"/);
         return response();

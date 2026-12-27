@@ -206,7 +206,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           requests.push({ route, body });
           if (route === '/Users/' + user + '/Items/' + music.main) return json(song);
           if (music.respond(route.slice(1), url.searchParams, req, res, body)) return;
-          if (route === '/Users/Me') return json({ Id: user, Policy: { SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
+          if (route === '/Users/Me') return json({ Id: user, ServerId: 'film-server',
+            Policy: { IsAdministrator: false, SyncPlayAccess: canCreate ? 'CreateAndJoinGroups' : 'JoinGroups' } });
           if (route === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Movie,Series,Episode') {
             if (url.searchParams.get('SearchTerm') === 'empty') return json({ Items: [], TotalRecordCount: 0 });
             if (++searchAttempts === 1) return json({}, 503);

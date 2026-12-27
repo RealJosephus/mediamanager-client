@@ -8,10 +8,10 @@ export const clientName = 'MediaManager';
  * @template {{ Id: string, Name?: string, Policy?: Record<string, any> }} T
  * @param {(path: string, init?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} request
  * @param {T} user @param {string | undefined} server
- * @param {AbortSignal} [signal]
+ * @param {string} [path] @param {AbortSignal} [signal]
  * @returns {Promise<T>}
  */
-export async function restoreUserAccess(request, user, server, signal) {
+export async function restoreUserAccess(request, user, server, path = 'Users/Me', signal) {
   if (isManagementIdentity(user.Id)) return user;
   const restricted = () => ({ ...user, Policy: {
     ...user.Policy, IsAdministrator: false, EnableSubtitleManagement: false,
@@ -21,7 +21,7 @@ export async function restoreUserAccess(request, user, server, signal) {
   if (!server) return restricted();
   let current;
   try {
-    current = await (await request('Users/' + encodeURIComponent(user.Id), {
+    current = await (await request(path, {
       timeoutMs: 5000, signal: signal && AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     })).json();
   } catch (reason) {
@@ -59,13 +59,14 @@ function grants(policy) {
  * @param {Parameters<typeof restoreUserAccess>[0]} request
  * @param {Parameters<typeof restoreUserAccess>[1]} user
  * @param {string | undefined} server
+ * @param {string} [path]
  * @returns {import('../plugin-sdk/src/index.ts').SourceSession['reviewAccess']}
  */
-export function accessReview(request, user, server) {
+export function accessReview(request, user, server, path) {
   if (!server || isManagementIdentity(user.Id)) return;
   const baseline = grants(user.Policy);
   return async signal => {
-    const current = await restoreUserAccess(request, user, server, signal);
+    const current = await restoreUserAccess(request, user, server, path, signal);
     return { reload: grants(current.Policy) !== baseline, username: current.Name };
   };
 }

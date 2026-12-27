@@ -309,7 +309,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
   if (typeof login.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken) ||
       typeof login.User?.Id !== 'string' || !isSafePathSegment(login.User.Id)) throw new Error('response');
   token = login.AccessToken;
-  if (restored) login = { ...login, User: await restoreUserAccess(request, login.User, login.ServerId || login.User.ServerId || login.SessionInfo?.ServerId) };
+  const accountPath = 'Users/' + encodeURIComponent(login.User.Id);
+  if (restored) login = { ...login, User: await restoreUserAccess(request, login.User,
+    login.ServerId || login.User.ServerId || login.SessionInfo?.ServerId, accountPath) };
   const socketUrl = new URL('../embywebsocket', root);
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   socketUrl.searchParams.set('api_key', token);
@@ -787,7 +789,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     }),
     admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
-    reviewAccess: accessReview(request, login.User, serverId),
+    reviewAccess: accessReview(request, login.User, serverId, accountPath),
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
       if (!isSafePathSegment(itemId)) throw new Error('response');

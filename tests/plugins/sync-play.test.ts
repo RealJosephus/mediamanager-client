@@ -42,7 +42,7 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
         if (path === 'SyncPlay/List') return Response.json([info]);
         if (path === 'SyncPlay/New' || path === 'SyncPlay/' + groupId) return Response.json(info);
         if (path === 'GetUtcTime') return Response.json({ RequestReceptionTime: stamp, ResponseTransmissionTime: stamp });
-        if (path === 'Users/Me') return Response.json({ Id: id, Policy: policy });
+        if (path === 'Users/Me') return Response.json({ Id: id, ServerId: 'server', Policy: { IsAdministrator: false, ...policy } });
         return new Response(null, { status: 204 });
       } };
     const session: SourceSession = await connect({ username: 'Alice', address: 'https://movie.test/my-server', password: '' }, ctx);
@@ -72,7 +72,7 @@ for (const [manifest, connect, restore] of [[managerManifest, manager, restoreMa
     const restored: SourceSession = await restore(ctx);
     assert.ok(restored.canCreateSyncGroup);
     assert.ok(restored.joinSyncGroup);
-    assert.deepEqual(calls.map(call => call.path), ['Users/AuthenticateByName']);
+    assert.deepEqual(calls.map(call => call.path), ['Users/AuthenticateByName', 'Users/Me']);
     assert.equal(await session.canCreateSyncGroup!(), false);
     await assert.rejects(restored.createSyncGroup!('Test'), /forbidden/);
     assert.ok(!calls.some(call => call.path === 'SyncPlay/New'));
