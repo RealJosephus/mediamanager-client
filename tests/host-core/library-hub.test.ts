@@ -1947,7 +1947,7 @@ test('superseded searches cannot populate discovery and account release cancels 
             await resume.promise;
           }
           return { entries: [{ id: query.text, title: 'Film', kind: 'movie' as const, playable: true,
-            providerIds: { tmdb: query.text === 'new' ? '51' : '52' } }], next: null };
+            overview: '', duration: 7200, position: 0, providerIds: { tmdb: query.text === 'new' ? '51' : '52' } }], next: null };
         } };
     },
   };
