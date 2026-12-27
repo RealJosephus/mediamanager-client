@@ -9,6 +9,8 @@ mod filters;
 mod find;
 mod fullscreen;
 mod headers;
+#[cfg(target_os = "linux")]
+mod input;
 mod inline;
 pub(super) use inline::{PageSource, Placement, site_request};
 mod menu;
@@ -24,6 +26,14 @@ use tauri::{Manager, Url, WebviewWindow};
 use wry::{WebContext, WebView, WebViewBuilder};
 
 type Reply = Result<Value, String>;
+
+fn evaluate_exchange(view: &WebView, text: &str, tx: data::Sender) -> Result<(), String> {
+    view.evaluate_script_with_callback(text, move |result| {
+        let message = serde_json::from_str::<String>(&result).ok();
+        let _ = tx.try_send(Ok(json!({"message":message})));
+    })
+    .map_err(error)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -331,6 +341,8 @@ struct Events {
 
 struct Tab {
     certificate: Rc<certificates::Gate>,
+    #[cfg(target_os = "linux")]
+    exchanges: Rc<input::Exchanges>,
     view: Rc<WebView>,
     accept_language: Option<String>,
     #[cfg(target_os = "macos")]
@@ -919,6 +931,8 @@ impl SystemWebViewBackend {
         certificates::attach(&view, &certificate)?;
         Ok(Tab {
             certificate,
+            #[cfg(target_os = "linux")]
+            exchanges: input::Exchanges::attach(&view),
             accept_language,
             #[cfg(target_os = "macos")]
             user_agent,
@@ -1345,12 +1359,10 @@ impl SystemWebViewBackend {
                 if tab.events.borrow().crashed || text.len() > 512 * 1024 {
                     return Err("Unavailable script channel".into());
                 }
-                tab.view
-                    .evaluate_script_with_callback(&text, move |result| {
-                        let message = serde_json::from_str::<String>(&result).ok();
-                        let _ = tx.try_send(Ok(json!({"message":message})));
-                    })
-                    .map_err(error)?;
+                #[cfg(target_os = "linux")]
+                tab.exchanges.submit(text, tx)?;
+                #[cfg(not(target_os = "linux"))]
+                evaluate_exchange(&tab.view, &text, tx)?;
             }
             Navigate { tab_id, url } => {
                 let url = permitted_url(&url).ok_or("Enter an HTTP or HTTPS address")?;

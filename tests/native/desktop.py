@@ -253,7 +253,13 @@ class Page(BaseHTTPRequestHandler):
                     } : {}
                 });
                 full.onmousedown = e => {
-                    if (e.isTrusted && e.button === 0) { press = state(); signal('pressed'); }
+                    if (e.isTrusted && e.button === 0) {
+                        press = state();
+                        // Keep the real X button down across a background script
+                        // poll in the stress run, with no synthetic click or retry.
+                        if (HOLD_PRESS) setTimeout(() => signal('pressed'), 550);
+                        else signal('pressed');
+                    }
                 };
                 full.onmouseup = e => { if (e.isTrusted && e.button === 0) signal('released'); };
                 document.addEventListener('onfullscreenchange' in document ? 'fullscreenchange' : 'webkitfullscreenchange', () => {
@@ -282,6 +288,7 @@ class Page(BaseHTTPRequestHandler):
             }
         }
         </script>""".replace("CHILD", json.dumps(child)).replace("FILTERED", json.dumps(self.server.filtered))
+        html = html.replace("HOLD_PRESS", json.dumps(os.getenv("TRACE_DESKTOP_SHUTDOWN") == "1"))
         html = html.replace("SERVER_AGENT", json.dumps(self.headers.get("User-Agent", ""))).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
