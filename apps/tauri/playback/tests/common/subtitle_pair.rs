@@ -1,0 +1,161 @@
+//! Check the decoder's two independent subtitle planes before any UI policy.
+//! Read the mapped X11 display, including positioned ASS drawings and bitmap cues.
+use super::{ImageFormat, Surface, until};
+use libmpv2_sys as mpv;
+use std::error::Error;
+use std::ffi::{CStr, CString};
+use std::path::{Path, PathBuf};
+use std::ptr::{self, NonNull};
+use x11rb::protocol::xproto::ConnectionExt;
+
+struct Player(NonNull<mpv::mpv_handle>);
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        unsafe { mpv::mpv_terminate_destroy(self.0.as_ptr()) };
+    }
+}
+
+fn success(result: i32) {
+    assert!(result >= 0, "libmpv: {}", mpv::mpv_error_str(result));
+}
+
+impl Player {
+    fn option(&self, key: &str, value: &str) {
+        let key = CString::new(key).unwrap();
+        let value = CString::new(value).unwrap();
+        success(unsafe {
+            mpv::mpv_set_option_string(self.0.as_ptr(), key.as_ptr(), value.as_ptr())
+        });
+    }
+
+    fn run(&self, args: &[&str]) {
+        let words: Vec<_> = args.iter().map(|arg| CString::new(*arg).unwrap()).collect();
+        let mut command: Vec<_> = words.iter().map(|word| word.as_ptr()).collect();
+        command.push(ptr::null());
+        success(unsafe { mpv::mpv_command(self.0.as_ptr(), command.as_mut_ptr()) });
+    }
+
+    fn get(&self, key: &str) -> Option<String> {
+        let key = CString::new(key).unwrap();
+        let raw =
+            NonNull::new(unsafe { mpv::mpv_get_property_string(self.0.as_ptr(), key.as_ptr()) })?;
+        let text = unsafe { CStr::from_ptr(raw.as_ptr()) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { mpv::mpv_free(raw.as_ptr().cast()) };
+        Some(text)
+    }
+
+    fn attach(&self, path: &Path) -> String {
+        let before = self.get("track-list/count").unwrap();
+        self.run(&["sub-add", path.to_str().unwrap(), "auto"]);
+        let key = format!("track-list/{before}");
+        assert_eq!(self.get(&format!("{key}/type")).as_deref(), Some("sub"));
+        self.get(&format!("{key}/id")).unwrap()
+    }
+}
+
+fn text_at(surface: &Surface, top: i16) -> usize {
+    let image = surface
+        .connection
+        .get_image(ImageFormat::Z_PIXMAP, surface.id, 0, top, 320, 80, u32::MAX)
+        .unwrap()
+        .reply()
+        .unwrap();
+    image
+        .data
+        .chunks_exact(4)
+        .filter(|pixel| pixel[..3].iter().all(|c| *c > 165))
+        .count()
+}
+
+pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
+    let movie = std::env::var("NATIVE_TRACK_FIXTURE")?;
+    let dir = PathBuf::from(std::env::var("NATIVE_TIMELINE_DIR")?);
+    let player = Player(NonNull::new(unsafe { mpv::mpv_create() }).ok_or("Cannot create libmpv")?);
+    player.option("wid", &surface.id.to_string());
+    for (name, value) in [
+        ("config", "no"),
+        ("vo", "gpu-next"),
+        ("gpu-sw", "yes"),
+        ("audio", "no"),
+        ("sub-auto", "no"),
+        ("pause", "yes"),
+        ("sid", "1"),
+        ("secondary-sid", "2"),
+        // The default secondary override strips ASS drawing instructions.
+        ("secondary-sub-ass-override", "no"),
+    ] {
+        player.option(name, value);
+    }
+    success(unsafe { mpv::mpv_initialize(player.0.as_ptr()) });
+    player.run(&["loadfile", &movie, "replace", "-1", "start=2"]);
+    let red = [0, 0, 255];
+    let blue = [255, 0, 0];
+    let green = [0, 255, 0];
+    let left = || surface.matches(40, 32, red);
+    let right = |color| surface.matches(240, 32, color);
+    until("missing simultaneous positioned ASS drawings", || {
+        left() && right(blue)
+    });
+    player.run(&["set", "secondary-sub-delay", "4"]);
+    player.run(&["seek", "2.25", "absolute+exact"]);
+    until("delaying the second ASS track affected the first", || {
+        left() && right(green)
+    });
+    player.run(&["seek", "6.25", "absolute+exact"]);
+    until("secondary ASS did not retain its offset after seek", || {
+        left() && right(blue) && surface.matches(240, 80, blue) && surface.matches(160, 128, green)
+    });
+    player.run(&["set", "secondary-sub-delay", "0"]);
+    until(
+        "restoring secondary ASS timing lost positioned cues",
+        || {
+            left()
+                && right(blue)
+                && surface.matches(240, 80, green)
+                && surface.matches(160, 128, [255, 0, 255])
+        },
+    );
+    println!("Two embedded ASS drawings survived independent delay and seek");
+
+    for name in ["en.sup", "film.idx"] {
+        player.run(&["set", "secondary-sid", "no"]);
+        let id = player.attach(&dir.join(name));
+        player.run(&["set", "secondary-sid", &id]);
+        player.run(&["seek", "2", "absolute+exact"]);
+        until(&format!("missing ASS plus {name}"), || {
+            left() && right(green) && surface.matches(160, 90, [255; 3])
+        });
+        player.run(&["set", "secondary-sid", "no"]);
+        until(
+            "closing the bitmap plane changed the primary drawing",
+            || left() && surface.matches(160, 90, green),
+        );
+        println!("ASS and {name} displayed together at 2 s");
+    }
+
+    let srt = dir.join("primary.srt");
+    let vtt = dir.join("secondary.vtt");
+    std::fs::write(&srt, "1\n00:00:01,000 --> 00:00:08,000\nPrimary line\n\n")?;
+    std::fs::write(
+        &vtt,
+        "WEBVTT\n\n00:00:02.500 --> 00:00:04.500\nSecond line\n\n",
+    )?;
+    let primary = player.attach(&srt);
+    let secondary = player.attach(&vtt);
+    player.run(&["set", "sid", &primary]);
+    player.run(&["set", "secondary-sub-ass-override", "strip"]);
+    player.run(&["set", "secondary-sid", &secondary]);
+    for (time, both) in [("3", true), ("5", false), ("3.5", true), ("1.5", false)] {
+        player.run(&["seek", time, "absolute+exact"]);
+        until(
+            "SRT and WebVTT did not follow their own cue boundaries",
+            || (text_at(surface, 0) > 10) == both && text_at(surface, 100) > 10,
+        );
+    }
+    assert_eq!(player.get("pause").as_deref(), Some("yes"));
+    println!("SRT and WebVTT followed unequal cue boundaries in both seek directions");
+    Ok(())
+}

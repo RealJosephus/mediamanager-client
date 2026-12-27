@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 
 mod common;
+#[path = "common/subtitle_pair.rs"]
+mod subtitle_pair;
 
 use mediamanager_native_playback::{NativePlayer, PlaybackOptions, PlaybackTracks, TrackKind};
 use raw_window_handle::{RawWindowHandle, WindowHandle, XcbWindowHandle};
@@ -947,5 +949,6 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     check_srgb_mapping(&surface, std::path::Path::new(&hdr))?;
     check_renditions(&surface)?;
     check_tracks(&surface)?;
+    subtitle_pair::check(&surface)?;
     Ok(())
 }
