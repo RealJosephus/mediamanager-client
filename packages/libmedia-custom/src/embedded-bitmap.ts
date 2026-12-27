@@ -1,3 +1,4 @@
+import { xsubTiming } from './xsub.ts';
 import { maxVobSubBytes } from './vobsub-index.ts';
 
 export interface BitmapPacket {
@@ -8,7 +9,7 @@ export interface BitmapPacket {
 
 export interface BitmapUpdate {
   generation: number;
-  format: 'pgs' | 'vobsub' | 'dvb';
+  format: 'pgs' | 'vobsub' | 'dvb' | 'xsub';
   header?: Uint8Array<ArrayBuffer>;
   packets: BitmapPacket[];
   ended: boolean;
@@ -120,6 +121,7 @@ export class BitmapTimeline {
       if (!Number.isSafeInteger(packet.time) || !Number.isSafeInteger(packet.duration) || packet.duration < 0 ||
         !packet.data.length || packet.data.length > 4 * 1024 * 1024) throw Error('Invalid bitmap packet');
       if (this.format === 'vobsub') this.add({ ...packet, epoch: true, clear: false });
+      else if (this.format === 'xsub') this.add({ ...packet, ...xsubTiming(packet.data), epoch: true, clear: false });
       else if (this.format === 'dvb') this.dvb(packet);
       else this.segments(packet);
     }

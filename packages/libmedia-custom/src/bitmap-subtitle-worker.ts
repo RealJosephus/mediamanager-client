@@ -1,3 +1,4 @@
+import { xsubFrame } from './xsub.ts';
 import { bitmapInk } from './subtitle-ink.ts';
 import { initWasm, DvbParser, PgsParser, VobSubParserLowLevel } from 'libbitsub';
 import { BitmapTimeline, dvbDisplay, pgsDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
@@ -25,6 +26,7 @@ function embeddedFrame(track: BitmapTimeline, index: number) {
   if (!cue || cue.clear) return { frame: undefined, end: 0 };
   const next = displays[index + 1]?.time ?? Infinity;
   const end = cue.duration ? Math.min(cue.time + cue.duration, next) : next;
+  if (track.format === 'xsub') return { frame: xsubFrame(track.header, cue.data), end };
   if (track.format === 'vobsub') {
     const dvd = new VobSubParserLowLevel();
     try {
