@@ -60,6 +60,7 @@ export const messageFields = {
   'catalog:currentOnly': ['name'],
   'catalog:cardMenuHint': ['action'],
   'catalog:browseTab': ['name'],
+  'catalog:clearHistoryConfirm': ['name'],
   'catalog:folderItems': ['count'],
   'catalog:shown': ["count"],
   'catalog:openIn': ["name"],
