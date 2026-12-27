@@ -1,4 +1,3 @@
-import { NetworkImage } from './network-image';
 import { chapterTitleAt, timelineChapters, useTimelineSheets, useNativePreview, type NativePreviewSource, type TimelineFrame } from '@mediamanager/app-state/timeline';
 import type { PadAction } from '@mediamanager/app-state/gamepad';
 import { formatPlaybackTime } from '@mediamanager/host-core/player-osd';
@@ -6,10 +5,12 @@ import type { useMessages } from '@mediamanager/i18n/react';
 import type { PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { watchMatroskaPreviews, MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { SourcePlaybackSettings, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ComponentType, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import { durationDisplay, skipSteps } from '@mediamanager/host-core/player-osd';
 import { seekPosition } from './transport-gestures';
 import { watchPlayedFrames } from './played-frames';
+
+type SheetImage = ComponentType<ComponentPropsWithRef<'img'>>;
 
 export interface TimelineProps {
   settings?: SourcePlaybackSettings;
@@ -18,6 +19,8 @@ export interface TimelineProps {
   video?: HTMLVideoElement;
   chapters?: readonly PlaybackChapter[];
   timelinePreview?: SourceTimelinePreview;
+  /** Only the enclosing application can supply a reader for a library sheet. */
+  sheetImage?: SheetImage;
   cuePreview?: MatroskaPreviewSource;
   nativePreview?: NativePreviewSource;
   previewLoader?: typeof watchMatroskaPreviews;
@@ -97,7 +100,9 @@ function buffered(video: HTMLVideoElement | undefined, seconds: number) {
   return false;
 }
 
-function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolean; sheets: ReturnType<typeof useTimelineSheets> }) {
+function Thumbnail({ tile, eager, sheets, Image }: {
+  tile: TimelineFrame; eager: boolean; sheets: ReturnType<typeof useTimelineSheets>; Image: SheetImage;
+}) {
   const [target, setTarget] = useState<string>();
   const [loaded, setLoaded] = useState<string>();
   const { url, columns, rows, column, row, aspectRatio } = tile;
@@ -121,7 +126,7 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   const ratio = aspectRatio > 0 && Number.isFinite(aspectRatio) ? aspectRatio : 16 / 9;
   return <span className="seek-preview-frame" hidden={loaded !== url}>
     <span className="seek-preview-tile" style={{ aspectRatio: ratio, width: Math.min(1, ratio * 9 / 16) * 100 + '%' }}>
-      <NetworkImage key={url} ref={image} crossOrigin="anonymous" src={url} alt="" referrerPolicy="no-referrer"
+      <Image key={url} ref={image} crossOrigin="anonymous" src={url} alt="" referrerPolicy="no-referrer"
         onLoad={() => {
           sheets.settle(url, true);
           setLoaded(url);
@@ -132,13 +137,13 @@ function Thumbnail({ tile, eager, sheets }: { tile: TimelineFrame; eager: boolea
   </span>;
 }
 
-export function useTimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, cuePreview, nativePreview, previewLoader,
+export function useTimelineScrubber({ state, settings, mediaId, video, chapters, timelinePreview, sheetImage, cuePreview, nativePreview, previewLoader,
   hidePreviews, onSeek, onSkipBack, swipeTime, bufferedUntil, liveLabel, t }:
   TimelineProps & { t: ReturnType<typeof useMessages>; swipeTime?: number }) {
   const frames = useRef<ReturnType<typeof watchPlayedFrames> | null>(null);
   const cues = useRef<ReturnType<typeof watchMatroskaPreviews> | undefined>(undefined);
   const source = mediaId ?? video;
-  const sheets = useTimelineSheets(hidePreviews ? undefined : timelinePreview, source);
+  const sheets = useTimelineSheets(hidePreviews || !sheetImage ? undefined : timelinePreview, source);
   const slider = useRef<HTMLInputElement>(null);
   const pending = useRef<number | undefined>(undefined);
   const pointer = useRef<{ id: number; source: Source; input: HTMLInputElement } | null>(null);
@@ -352,7 +357,7 @@ export function useTimelineScrubber({ state, settings, mediaId, video, chapters,
     </span>
     {visible && <div className="seek-preview" data-touch={visible.touch || undefined} aria-hidden="true"
       style={{ '--preview-x': visible.x + 'px' } as CSSProperties}>
-      {tile ? <Thumbnail key={tile.url} tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} /> :
+      {tile && sheetImage ? <Thumbnail key={tile.url} tile={tile} eager={buffered(video, visible.seconds)} sheets={sheets} Image={sheetImage} /> :
         image && !hidePreviews && <span className="seek-preview-frame"><img src={image} alt="" /></span>}
       {previewChapter && <span className="chapter" dir="auto">{previewChapter}</span>}
       <span className="time" dir="ltr">{formatPlaybackTime(visible.seconds)}</span>

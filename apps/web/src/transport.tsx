@@ -4,6 +4,7 @@ import { watchMatroskaPreviews } from '@mediamanager/libmedia-custom/matroska-pr
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import type { FilePlayback } from './file-player';
 import { CorePlayer, type TransportProps } from './core-player';
+import { NetworkImage } from './network-image';
 import { observeVideoCues } from './video-cues';
 import { isStationaryPointer } from './transport-gestures';
 import { brightnessControl } from './window-appearance';
@@ -132,5 +133,5 @@ export function Transport(props: TransportProps) {
   }, [props.video]);
   const brightness = useMemo(() => brightnessControl(), [source]);
   useLayoutEffect(() => () => brightness.release(), [brightness]);
-  return <CorePlayer {...props} t={t} brightness={brightness} previewLoader={watchMatroskaPreviews} />;
+  return <CorePlayer {...props} t={t} brightness={brightness} previewLoader={watchMatroskaPreviews} sheetImage={NetworkImage} />;
 }
