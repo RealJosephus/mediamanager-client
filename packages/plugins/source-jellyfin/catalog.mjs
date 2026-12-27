@@ -22,7 +22,7 @@ import { playbackTicks, reportablePosition, transferSampler, buildQualities, mat
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { isManagementIdentity, restoreUserAccess, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
+import { isManagementIdentity, restoreUserAccess, accessReview, authorizationHeader, authenticatePlayback, playbackAddress } from '../media-browser-auth.mjs';
 
 const androidClient = { name: 'Jellyfin for Android', version: '2.7.3', device: 'Android' };
 const splashscreen = { exposesLocation: (/** @type {unknown} */ version) => atLeast(version, '10.11') };
@@ -638,6 +638,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     userId,
     bookReader,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
+    reviewAccess: accessReview(request, login.User, serverId),
     /** @param {string} itemId @param {AbortSignal} [signal] */
     async readDanmakuSidecar(itemId, signal) {
       if (!guid.test(itemId)) throw new Error('response');
@@ -989,6 +990,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.admin,
     ...client.bookReader(context.storage),
     realtime: client.realtime,
+    reviewAccess: client.reviewAccess,
     ...client.devicePlayback,
     ...client.syncPlay,
     searchSyncItems: client.syncPlay ? client.searchSyncItems : undefined,

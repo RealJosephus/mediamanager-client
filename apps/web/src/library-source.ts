@@ -149,7 +149,7 @@ export function openLibrarySource(host?: LibraryHost) {
       const slotsChanged = method === 'connectSlot' || method === 'openDiscoveryCatalog' || (method === 'pollDeviceSignIn' && Boolean(value))
         || method === 'removeSlot' || method === 'signOut' || method === 'setPluginEnabled' || method === 'setProfileLock';
       if (slotsChanged || method === 'moveSlot' || method === 'setServerAlias' || method === 'setWatchSyncDestination') changes?.postMessage('changed');
-      if (slotsChanged || method === 'restorePersistedState' || method === 'unlockProfile'
+      if (slotsChanged || (method === 'refreshAccess' && value) || method === 'restorePersistedState' || method === 'unlockProfile'
         || method === 'lockProfiles' || method === 'selectSlot') updateRealtime();
     }
     return value;

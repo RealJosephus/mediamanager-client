@@ -262,6 +262,7 @@ export function createLibraryHub(
 
   const runtimes = new Map<string, SlotRuntime>();
   const locked = new Map<string, SlotRuntime>();
+  const accessReviews = new Map<string, { controller: AbortController; repeat: boolean; done: Promise<boolean> }>();
   const retiring = new WeakMap<SlotRuntime, Promise<void>>();
   const protectedSlots = new Set<string>();
   let lockRevision = 0;
@@ -315,9 +316,10 @@ export function createLibraryHub(
     },
   }, Date.now, createId);
 
-  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring = false) {
+  function contextFor(pluginId: string, slotId: string, deviceId: string, address?: string, restoring = false,
+    review?: AbortController) {
     if (closed) throw new Error('closed');
-    const controller = new AbortController();
+    const controller = review ?? new AbortController();
     const base = address || pluginMap.get(pluginId)?.manifest.networkOrigins?.[0];
     const persisted = mediaStore?.scopedPluginStorage(pluginId, slotId, true);
     const staging = !restoring && mediaStore?.scopedPluginStorage(pluginId, slotId);
@@ -339,7 +341,7 @@ export function createLibraryHub(
       signal: controller.signal, storage,
       fetch: base ? options.fetchSource?.(base, pluginId) : undefined,
     };
-    starting.set(slotId, { pluginId, controller });
+    if (!review) starting.set(slotId, { pluginId, controller });
     return context;
   }
 
@@ -484,6 +486,18 @@ export function createLibraryHub(
     collatorLocale = collator && collator !== 'follow-ui' ? collator : locale;
   }
 
+  function restoredSlot(slot: ConnectionSlot, plugin: SourcePlugin, session: SourceSession) {
+    if (session.serverId !== slot.serverId || session.userId !== slot.userId) return;
+    const admin = session.accountKind === 'admin-api-key' || session.isApiKeyAdmin === true;
+    if (admin !== slot.isApiKeyAdmin || (!admin && session.playable !== slot.playable)) return;
+    const capabilities = sessionCapabilities(plugin, session);
+    if (slot.capabilities.includes('profileLock') && !capabilities.includes('profileLock')) return;
+    const username = session.reviewAccess && typeof session.username === 'string' && session.username.trim()
+      ? session.username : slot.username;
+    return username === slot.username && capabilities.length === slot.capabilities.length
+      && capabilities.every(capability => slot.capabilities.includes(capability)) ? slot : { ...slot, username, capabilities };
+  }
+
   async function restorePersistedState() {
     if (!mediaStore) return;
     await refreshCatalogLocales();
@@ -526,15 +540,10 @@ export function createLibraryHub(
       try {
         const context = contextFor(slot.pluginId, slot.slotId, slot.deviceId, slot.address, true);
         session = await plugin.restore(context);
-        if (context.signal.aborted || session.serverId !== slot.serverId || session.userId !== slot.userId) continue;
-        const admin = session.accountKind === 'admin-api-key' || session.isApiKeyAdmin === true;
-        if (admin !== slot.isApiKeyAdmin || (!admin && session.playable !== slot.playable)) continue;
-        const capabilities = sessionCapabilities(plugin, session);
-        if (slot.capabilities.includes('profileLock') && !capabilities.includes('profileLock')) continue;
-        const restored = capabilities.length === slot.capabilities.length && capabilities.every(capability => slot.capabilities.includes(capability))
-          ? slot : { ...slot, capabilities };
+        const restored = restoredSlot(slot, plugin, session);
+        if (context.signal.aborted || !restored) continue;
         if (!await mediaStore.confirmConnection(restored, restored !== slot)) continue;
-        const protect = capabilities.includes('profileLock') && await session.profileLockEnabled!().catch(() => true);
+        const protect = restored.capabilities.includes('profileLock') && await session.profileLockEnabled!().catch(() => true);
         if (context.signal.aborted) continue;
         if (protect) protectedSlots.add(slot.slotId);
         let names = savedConnectionName(slot, session);
@@ -834,7 +843,8 @@ export function createLibraryHub(
     active?.controller.abort();
   }
 
-  function revokePersonalAccess(slotId: string) {
+  function revokePersonalAccess(slotId: string, keepReview = false) {
+    if (!keepReview) accessReviews.get(slotId)?.controller.abort();
     listDeletions.delete(slotId);
     revokeReader(slotId);
     transferTests.get(slotId)?.controller.abort();
@@ -1191,19 +1201,101 @@ export function createLibraryHub(
     await Promise.allSettled(Array.from(negotiating, ([pending, id]) => id === slotId ? pending : undefined));
   }
 
-  function retire(runtime: SlotRuntime) {
+  function retire(runtime: SlotRuntime, keepReview = false) {
     const pending = retiring.get(runtime);
     if (pending) return pending;
     const id = runtime.slot.slotId;
     catalogRevision++;
     runtime.grantEpoch = (runtime.grantEpoch ?? 0) + 1;
     revokeAdmin(id);
-    revokePersonalAccess(id);
+    revokePersonalAccess(id, keepReview);
     // Let late allocations return their tuner or session with the old credentials
     // before promoting a new login or tearing down the provider.
     const drained = Promise.all([stopPlayback(id), drainNegotiations(id)]).then(() => {});
     retiring.set(runtime, drained);
     return drained;
+  }
+
+  // Only the source can interpret its account policy. Never exchange active
+  // playback, a private editor or an unlocked profile for an unrelated notice.
+  async function reviewAccess(runtime: SlotRuntime, controller: AbortController): Promise<boolean> {
+    const { slotId, pluginId, address, deviceId } = runtime.slot;
+    const plugin = pluginMap.get(pluginId);
+    if (!plugin?.restore || !runtime.session.reviewAccess || runtime.session.accountKind !== 'user') return false;
+    const current = () => !controller.signal.aborted && !closed && runtimes.get(slotId) === runtime &&
+      !disconnecting.has(slotId) && !disabling.has(pluginId) && visibleSlot(runtime.slot);
+    if (!current() || retiring.has(runtime)) return false;
+    let next: SourceSession | undefined;
+    let slot: ConnectionSlot | undefined;
+    let replaced = false;
+    try {
+      try {
+        const review = await runtime.session.reviewAccess(controller.signal);
+        if (!current() || typeof review?.reload !== 'boolean') return false;
+        if (!review.reload) {
+          if (typeof review.username !== 'string' || !review.username.trim() || review.username === runtime.slot.username) return false;
+          const renamed = { ...runtime.slot, username: review.username };
+          if (mediaStore && !await mediaStore.confirmConnection(renamed, true)) return false;
+          if (!current()) return false;
+          runtime.slot = { ...runtime.slot, username: renamed.username };
+          return true;
+        }
+        // Once the source confirms a grant change, a failed restore must
+        // not leave the previous session available for another command.
+        replaced = true;
+        next = await plugin.restore(contextFor(pluginId, slotId, deviceId, address, true, controller));
+        if (!current()) return false;
+        slot = restoredSlot(runtime.slot, plugin, next);
+        if (next.accountKind !== 'user' || next.address !== address || !slot) throw Error('identity-mismatch');
+        if (slot.capabilities.includes('profileLock') && !protectedSlots.has(slotId) &&
+          await next.profileLockEnabled!().catch(() => true)) {
+          if (current()) await suspendProfile(runtime);
+          return true;
+        }
+      } catch (reason) {
+        if (!current() || !replaced && (!(reason instanceof Error) ||
+          !['unauthorized', 'forbidden', 'identity-mismatch'].includes(reason.message))) return false;
+        // Keep the saved slot for reauthentication. Do not send a logout
+        // with credentials that may belong to another window or server.
+        slot = undefined;
+      }
+      if (!current()) return false;
+      await retire(runtime, true);
+      try {
+        if (!current()) return false;
+        if (next && slot && (!mediaStore || await mediaStore.confirmConnection(slot, true).catch(() => false))) {
+          if (!current()) return false;
+          runtimes.set(slotId, { slot: { ...runtime.slot, username: slot.username, capabilities: slot.capabilities }, session: next });
+          next = undefined;
+        } else if (current()) removeRuntime(slotId, true);
+        else return false;
+        try { await runtime.session.dispose?.(); } catch { /* The old session has already been retired. */ }
+        return true;
+      } finally { retiring.delete(runtime); }
+    } finally { await next?.dispose?.(); }
+  }
+
+  function refreshAccess(slotId: string): Promise<boolean> {
+    const active = accessReviews.get(slotId);
+    if (active && !active.controller.signal.aborted) {
+      active.repeat = true;
+      return active.done;
+    }
+    const runtime = runtimes.get(slotId);
+    if (!runtime?.session.reviewAccess) return Promise.resolve(false);
+    const state = { controller: new AbortController(), repeat: false, done: Promise.resolve(false) };
+    accessReviews.set(slotId, state);
+    state.done = Promise.resolve().then(async () => {
+      let changed = false;
+      do {
+        state.repeat = false;
+        const current = runtimes.get(slotId);
+        if (!current || state.controller.signal.aborted) break;
+        changed = await reviewAccess(current, state.controller) || changed;
+      } while (state.repeat);
+      return changed;
+    }).finally(() => { if (accessReviews.get(slotId) === state) accessReviews.delete(slotId); });
+    return state.done;
   }
 
   function sidecarsBelongToStream(stream: SourcePreparedStream) {
@@ -1887,6 +1979,7 @@ export function createLibraryHub(
       }), { tier: 'Video' });
     },
     restorePersistedState,
+    refreshAccess,
     cancelDeviceSignIn,
     async setLocale(nextLocale: string): Promise<void> {
       if (typeof nextLocale === 'string' && nextLocale.trim()) {
@@ -2985,6 +3078,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
+      for (const review of accessReviews.values()) review.controller.abort();
       directories.clear();
       for (const id of adminAccess.keys()) revokeAdmin(id);
       for (const slotId of [...readingGrants.keys(), ...pendingWrites.keys(), ...transferTests.keys()]) revokePersonalAccess(slotId);

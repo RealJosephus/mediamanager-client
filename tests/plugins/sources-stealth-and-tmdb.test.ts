@@ -64,6 +64,11 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     assert.ok(promoted.realtime?.adminFeeds);
     assert.ok(promoted.loadAdminState);
     assert.ok(promoted.scheduleRecording);
+    const signal = new AbortController().signal;
+    response = () => Response.json({ ...current, Name: 'Renamed', Configuration: { ProfilePin: 'private' } });
+    assert.deepEqual(await promoted.reviewAccess!(signal), { username: 'Renamed', reload: false });
+    response = () => Response.json({ ...current, Policy: { ...current.Policy, EnableLiveTvAccess: false } });
+    assert.deepEqual(await promoted.reviewAccess!(signal), { username: 'New name', reload: true });
     login.User.Policy.IsAdministrator = true;
     await persist();
     for (response of [() => Response.json({ ...current, Policy: { IsAdministrator: false, EnableLiveTvAccess: false } }),
@@ -83,7 +88,7 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     response = () => new Response(null, { status: 401 });
     await assert.rejects(restore(context), /unauthorized/);
     await assert.rejects(restore({ ...context, address: address + '/unrelated' }), /forbidden/);
-    assert.equal(requests, 8);
+    assert.equal(requests, 10);
   });
 }
 

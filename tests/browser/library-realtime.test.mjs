@@ -22,7 +22,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
     let title = 'Initial movie', deviceId, signIns = 0, logouts = 0, peak = 0;
     const upgrades = [], reads = [], heartbeats = [], registrations = [], details = [];
     let taskProgress = 12.5, activity = 'First device connected', match = 'Archived request';
-    let serverName = 'Household', configurationReads = 0;
+    let serverName = 'Household', configurationReads = 0, administrator = true;
     const activityReads = [];
     const installed = (hex, id, Name) => ({
       Id: hex.repeat(32), Name, Version: '1.0.0', CanUninstall: true, Status: 'Active',
@@ -47,7 +47,7 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       }
       if (!authorization.includes('Token="' + token + '"')) return json(401, {});
       if (pathname === '/media/Users/' + userId) return json(200, {
-        Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: true },
+        Id: userId, Name: 'Viewer', ServerId: 'realtime-fixture', Policy: { IsAdministrator: administrator },
       });
       if (['/media/Sessions/Capabilities/Full', '/media/emby/Sessions/Capabilities/Full'].includes(pathname) && request.method === 'POST') {
         const parts = [];
@@ -256,6 +256,18 @@ for (const mode of ['shared', 'locked', 'mixed', 'lan-fallback', 'lan-mixed']) {
       await button('Art 1.0.0').waitFor({ state: 'detached', timeout: 8000 });
       assert.equal(packageReads, before + 1);
       assert.equal(await button('Reader 1.0.0').isVisible(), true);
+      // The socket payload deliberately contradicts the authenticated API.
+      // Revocation closes the editor. A subsequent grant restores the entry
+      // without changing the saved account or opening another socket.
+      administrator = false;
+      upgrades[1].send(JSON.stringify({ MessageType: 'UserUpdated', Data: { Policy: { IsAdministrator: true } } }));
+      await menu.waitFor({ state: 'detached', timeout: 8000 });
+      assert.equal(await button('Server administration').count(), 0);
+      administrator = true;
+      upgrades[1].send(JSON.stringify({ MessageType: 'UserPolicyUpdated', Data: { Policy: { IsAdministrator: false } } }));
+      await button('Server administration').click({ timeout: 8000 });
+      await menu.waitFor();
+      assert.equal(signIns, 1);
     }
     assert.equal(upgrades.length, 2);
     await monitor.getByRole('button', { name: 'Back to library', exact: true }).click();

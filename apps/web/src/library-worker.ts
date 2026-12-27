@@ -105,6 +105,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
   }
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
+    case 'refreshAccess': return hub.refreshAccess(...command.args);
     case 'release': native?.close(); await Promise.all([hub.release(), downloads?.close()]); return;
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);

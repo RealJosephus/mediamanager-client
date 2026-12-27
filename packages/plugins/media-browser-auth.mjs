@@ -8,9 +8,10 @@ export const clientName = 'MediaManager';
  * @template {{ Id: string, Name?: string, Policy?: Record<string, any> }} T
  * @param {(path: string, init?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} request
  * @param {T} user @param {string | undefined} server
+ * @param {AbortSignal} [signal]
  * @returns {Promise<T>}
  */
-export async function restoreUserAccess(request, user, server) {
+export async function restoreUserAccess(request, user, server, signal) {
   if (isManagementIdentity(user.Id)) return user;
   const restricted = () => ({ ...user, Policy: {
     ...user.Policy, IsAdministrator: false, EnableSubtitleManagement: false,
@@ -20,9 +21,11 @@ export async function restoreUserAccess(request, user, server) {
   if (!server) return restricted();
   let current;
   try {
-    current = await (await request('Users/' + encodeURIComponent(user.Id), { timeoutMs: 5000 })).json();
+    current = await (await request('Users/' + encodeURIComponent(user.Id), {
+      timeoutMs: 5000, signal: signal && AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    })).json();
   } catch (reason) {
-    if (reason instanceof Error && ['unauthorized', 'forbidden'].includes(reason.message)) throw reason;
+    if (signal || reason instanceof Error && ['unauthorized', 'forbidden'].includes(reason.message)) throw reason;
     // Keep an offline profile available without restoring privileged controls.
     return restricted();
   }
@@ -33,6 +36,38 @@ export async function restoreUserAccess(request, user, server) {
       Array.isArray(current.Policy) || typeof current.Policy.IsAdministrator !== 'boolean') return restricted();
   return { ...user, Name: typeof current.Name === 'string' && current.Name.trim() ? current.Name : user.Name,
     Policy: current.Policy };
+}
+
+// Only compare grants consumed by account-bound commands. Login timestamps,
+// artwork and unrelated user preferences must not replace a playing session.
+const policyFields = [
+  'IsAdministrator', 'EnableSubtitleManagement', 'EnableLyricManagement', 'EnableCollectionManagement',
+  'EnableLiveTvAccess', 'EnableLiveTvManagement', 'SyncPlayAccess', 'EnableUserPreferenceAccess',
+  'EnableContentDeletion', 'EnableContentDeletionFromFolders', 'EnableContentDownloading', 'EnableMediaPlayback',
+  'EnableAudioPlaybackTranscoding', 'EnablePlaybackRemuxing', 'EnableVideoPlaybackTranscoding',
+];
+
+/** @param {Record<string, any> | undefined} policy */
+function grants(policy) {
+  return JSON.stringify(policyFields.map(key => {
+    const value = policy?.[key];
+    return Array.isArray(value) ? [...value].sort() : value;
+  }));
+}
+
+/**
+ * @param {Parameters<typeof restoreUserAccess>[0]} request
+ * @param {Parameters<typeof restoreUserAccess>[1]} user
+ * @param {string | undefined} server
+ * @returns {import('../plugin-sdk/src/index.ts').SourceSession['reviewAccess']}
+ */
+export function accessReview(request, user, server) {
+  if (!server || isManagementIdentity(user.Id)) return;
+  const baseline = grants(user.Policy);
+  return async signal => {
+    const current = await restoreUserAccess(request, user, server, signal);
+    return { reload: grants(current.Policy) !== baseline, username: current.Name };
+  };
 }
 
 /** @param {string} deviceId @param {string} version @param {string} [deviceName] @param {string} [name] */

@@ -5,6 +5,7 @@ type SessionContract = {
   [K in Exclude<keyof SourceSession, 'dispose'>]-?: NonNullable<SourceSession[K]> extends (...args: never[]) => unknown ? 'method' : 'value';
 };
 export const sourceMembers = {
+  reviewAccess: 'method',
   discoverySettings: 'value', discoveryCredentialKey: 'value',
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   accountKind: 'value', isApiKeyAdmin: 'value', deliveryModes: 'value', websocketUrl: 'value', realtime: 'value', seriesTimeBasis: 'value',
@@ -55,6 +56,7 @@ type SignalArguments = {
   [K in keyof SourceSession as SignalPosition<SourceSession[K]> extends never ? never : K]-?: SignalPosition<SourceSession[K]>;
 };
 export const signalArguments: Readonly<Record<string, number | undefined>> = {
+  reviewAccess: 0,
   listDirectory: 1, selectVfsVideo: 1, sampleTransfer: 1,
   bookManifest: 1, readDanmakuSidecar: 1, reportBookProgress: 2, editPlaylist: 2, editCollection: 2,
   playlistSettings: 2, savePlaylistSettings: 2,

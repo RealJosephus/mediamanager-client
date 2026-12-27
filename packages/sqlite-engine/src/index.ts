@@ -200,8 +200,8 @@ export class ClientMediaStore {
       return written.length === Object.keys(credentials).length;
     }
     const rows = refreshCapabilities
-      ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?9 WHERE ${match} RETURNING slot_id`,
-        [...params, JSON.stringify(slot.capabilities)])
+      ? await this.#db.query(`UPDATE connection_slot SET capabilities_json = ?9, username = ?10 WHERE ${match} RETURNING slot_id`,
+        [...params, JSON.stringify(slot.capabilities), slot.username ?? null])
       : await this.#db.query(`SELECT slot_id FROM connection_slot WHERE ${match}`, params);
     return rows.length === 1;
   }

@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import type { SourcePlugin, SourceSession } from '../../packages/plugin-sdk/src/index.ts';
+import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
+import { libraryDatabase } from '../sqlite/library-database.ts';
+
+async function fixture(t: test.TestContext) {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  const events: string[] = [];
+  let username = 'Viewer', manager = false, protectedProfile = false, generation = 0;
+  let probe: ((signal: AbortSignal) => Promise<void>) | undefined;
+  let restore: (() => Promise<void>) | undefined;
+  function session(): SourceSession {
+    const elevated = manager, key = ++generation;
+    return {
+      address: 'https://account.test/base', serverId: 'home', userId: 'user', username,
+      serverName: 'Server', accountKind: 'user', playable: true,
+      realtime: { url: 'wss://account.test/socket', messageTypeField: 'type', invalidationTypes: {},
+        adminFeeds: { sessions: { start: 'start', stop: 'stop', event: 'update' } } },
+      async reviewAccess(signal) {
+        events.push('check:' + key);
+        await probe?.(signal);
+        return { reload: elevated !== manager, username };
+      },
+      ...elevated && { async loadAdminState() { throw Error('unused'); } },
+      async profileLockEnabled() { return protectedProfile; },
+      async setProfileLock(value) { protectedProfile = value; },
+      async verifyProfilePin(pin) { return pin === '1234' ? 'accepted' : 'rejected'; },
+      async prepare() { return { id: 'movie', url: 'https://account.test/video', audioIndices: [], subtitleIndices: [],
+        hasAudio: false, audioTracks: [], qualities: [], selectedQualityId: 'original',
+        externalSubtitles: [], isHls: false, playMethod: 'DirectPlay' }; },
+      async update(_, event) { events.push(event + ':' + key); },
+      async dispose() { events.push('dispose:' + key); },
+      async signOut() { events.push('logout:' + key); },
+    };
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1.0.0', slot: 'source',
+      sourceCapabilities: ['playback', 'declarativeAdmin', 'profileLock'] },
+    async connect() { return session(); },
+    async restore() { const fresh = session(); await restore?.(); return fresh; },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'test', values: {} });
+  return { hub, slotId, store, events, check: () => hub.refreshAccess(slotId),
+    rename(name: string) { username = name; },
+    elevate(value: boolean) { manager = value; },
+    onCheck(callback?: typeof probe) { probe = callback; },
+    onRestore(callback?: typeof restore) { restore = callback; } };
+}
+
+test('renaming the signed-in user retains playback, while new grants replace the old session without signing out', async t => {
+  const f = await fixture(t);
+  const { slotId, hub, events, check } = f;
+  await hub.setServerAlias(slotId, 'My alias');
+  await hub.prepare('film', 0, [], true, { slotId });
+  assert.equal(await check(), false);
+  f.rename('Current name');
+  assert.equal(await check(), true);
+  assert.deepEqual(events, ['check:1', 'check:1']);
+  assert.equal((await f.store.listConnectionSlots())[0]?.username, 'Current name');
+  assert.equal(hub.realtimeSlots()[0]?.adminFeeds, undefined);
+  f.elevate(true);
+  assert.equal(await check(), true);
+  assert.deepEqual(events.slice(-3), ['check:1', 'stop:1', 'dispose:1']);
+  assert.ok(hub.realtimeSlots()[0]?.adminFeeds);
+  assert.ok((await f.store.listConnectionSlots())[0]?.capabilities.includes('declarativeAdmin'));
+  f.elevate(false);
+  assert.equal(await check(), true);
+  assert.equal(hub.realtimeSlots()[0]?.adminFeeds, undefined);
+  const overview = await hub.connectionOverview();
+  assert.equal(overview.slots[0]?.serverName, 'My alias');
+  assert.equal(overview.slots[0]?.username, 'Current name');
+  assert.equal(overview.slots[0]?.capabilities.includes('declarativeAdmin'), false);
+  assert.equal(events.some(step => step.startsWith('logout:')), false);
+});
+
+test('a late review cannot republish grants across a profile lock, even after unlocking the same slot', async t => {
+  const f = await fixture(t);
+  const { hub, slotId } = f;
+  assert.equal(await hub.setProfileLock(slotId, '1234'), 'accepted');
+  const entered = Promise.withResolvers<AbortSignal>(), finish = Promise.withResolvers<void>();
+  f.onCheck(async signal => { entered.resolve(signal); await finish.promise; });
+  f.elevate(true);
+  const pending = f.check();
+  const signal = await entered.promise;
+  await hub.lockProfiles();
+  assert.equal(signal.aborted, true);
+  assert.equal(await f.check(), false);
+  assert.equal(await hub.unlockProfile(slotId, '1234'), 'accepted');
+  finish.resolve();
+  assert.equal(await pending, false);
+  assert.equal(hub.realtimeSlots()[0]?.adminFeeds, undefined);
+  f.onCheck();
+  assert.equal(await f.check(), true);
+  await hub.lockProfiles();
+  assert.deepEqual((await hub.connectionOverview()).locked, [slotId]);
+});
+
+test('logout wins against a delayed grant restore without recreating the SQLite account', async t => {
+  const f = await fixture(t);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  f.onRestore(async () => { entered.resolve(); await finish.promise; });
+  f.elevate(true);
+  const pending = f.check();
+  await entered.promise;
+  await f.hub.removeSlot(f.slotId);
+  finish.resolve();
+  assert.equal(await pending, false);
+  assert.deepEqual(await f.store.listConnectionSlots(), []);
+  assert.deepEqual(f.hub.realtimeSlots(), []);
+  assert.deepEqual(f.events, ['check:1', 'logout:1', 'dispose:1', 'dispose:2']);
+});
+
+test('overlapping notices coalesce and an expired account stays available only for reauthentication', async t => {
+  const f = await fixture(t);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  f.onCheck(async () => { entered.resolve(); await finish.promise; });
+  const first = f.check();
+  await entered.promise;
+  const more = [f.check(), f.check(), f.check()];
+  finish.resolve();
+  assert.deepEqual(await Promise.all([first, ...more]), [false, false, false, false]);
+  assert.deepEqual(f.events, ['check:1', 'check:1']);
+  f.onCheck(async () => { throw Error('request'); });
+  assert.equal(await f.check(), false);
+  assert.equal(f.hub.realtimeSlots().length, 1);
+  f.onCheck(async () => { throw Error('unauthorized'); });
+  assert.equal(await f.check(), true);
+  assert.deepEqual(f.hub.realtimeSlots(), []);
+  assert.deepEqual((await f.hub.connectionOverview()).unavailable, [f.slotId]);
+  assert.equal(f.events.at(-1), 'dispose:1');
+});
+
+test('a failed restore after confirmed revocation cannot retain the previous dashboard', async t => {
+  const f = await fixture(t);
+  f.elevate(true);
+  assert.equal(await f.check(), true);
+  assert.ok(f.hub.realtimeSlots()[0]?.adminFeeds);
+  f.elevate(false);
+  f.onRestore(async () => { throw Error('request'); });
+  assert.equal(await f.check(), true);
+  assert.deepEqual(f.hub.realtimeSlots(), []);
+  assert.deepEqual((await f.hub.connectionOverview()).unavailable, [f.slotId]);
+  assert.equal(f.events.at(-1), 'dispose:2');
+});

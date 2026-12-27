@@ -7,7 +7,7 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
 import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
 import type { UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 'react-native';
 import { Modal } from './LocalizedModal';
@@ -19,18 +19,17 @@ import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 
-export function LibraryAdmin({ hub, slot, entry, close, insets }: {
+export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
+  revision?: number;
   hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption & { account?: true }; close(removed?: string): void; insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
   const systemTheme = useColorScheme();
   const t = useMessages();
   const appearance = usePreference(hub, 'admin_theme', systemTheme === 'light' ? 'light' : 'dark');
   const light = appearance.value === 'light';
-  const [revision, setRevision] = useState(0);
   const admin = useLibraryAdmin(hub, slot.slotId, 'form', revision, entry, close);
   const sockets = useMemo(() => openSharedSockets(hub, notice => {
     if (notice.slotId !== slot.slotId) return;
-    if (notice.type === 'configuration-changed') setRevision(current => current + 1);
     if (notice.type === 'admin-update' || notice.type === 'connected') admin.invalidateLive();
   }), [hub, slot.slotId, admin.invalidateLive]);
   useEffect(() => () => sockets.replace([]), [sockets]);

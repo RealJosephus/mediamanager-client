@@ -183,6 +183,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [slots, setSlots] = useState<ConnectionSlot[]>([]);
   const events = useLibraryEvents(hub, slots);
   const [overview, setOverview] = useState<ConnectionOverview>();
+  useEffect(() => {
+    if (!hub || !events.accessRevision) return;
+    let active = true;
+    void hub.connectionOverview().then(saved => {
+      if (active) { setSlots(saved.slots); setOverview(saved); }
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [hub, events.accessRevision]);
   const [revision, setRevision] = useState(0);
   const [renewing, setRenewing] = useState<ProfileRenewal>();
   const [resetDiscovery, setResetDiscovery] = useState(false);
@@ -1100,6 +1108,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </View>
   </View>);
   const editor = adminSlot && hub && <LibraryAdmin key={adminKey} slot={adminSlot} entry={adminEntry} hub={hub} insets={insets}
+    revision={events.adminRevisions.get(adminSlot.slotId)}
     close={removed => {
       setAdminSlotId(undefined);
       if (!adminEntry) return;

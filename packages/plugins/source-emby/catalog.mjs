@@ -16,7 +16,7 @@ import { playbackTicks, reportablePosition, transferSampler, buildQualities, mat
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
 import { profileMatroskaProxy } from '../matroska-proxy.mjs';
-import { isManagementIdentity, restoreUserAccess, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
+import { isManagementIdentity, restoreUserAccess, accessReview, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant } from '../metadata-page.mjs';
@@ -787,6 +787,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     }),
     admin,
     name: typeof login.User.Name === 'string' ? login.User.Name : username,
+    reviewAccess: accessReview(request, login.User, serverId),
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
       if (!isSafePathSegment(itemId)) throw new Error('response');
@@ -1206,6 +1207,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.personal,
     ...client.admin,
     realtime: client.realtime,
+    reviewAccess: client.reviewAccess,
     ...client.devicePlayback,
     ...client.profileLock,
     ...client.liveTv,
