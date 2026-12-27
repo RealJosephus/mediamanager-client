@@ -348,7 +348,12 @@ impl<S> NativePlayer<S> {
         Ok(())
     }
 
-    #[cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))]
+    #[cfg(any(
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos"
+    ))]
     pub(super) fn bypass_filters(&self, video_only: bool) -> Result<(), String> {
         self.drain_events();
         self.clear_filter(FilterKind::Resample)?;
