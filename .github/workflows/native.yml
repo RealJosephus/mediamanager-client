@@ -21,6 +21,7 @@ on:
       - '!apps/tauri/playback/tests/win32.rs'
       - 'apps/web/**'
       - 'tests/native/desktop.py'
+      - 'tests/native/desktop_controls.py'
       - 'tests/native/desktop-shutdown.gdb'
       - 'tests/native/linux_core.py'
       - 'tests/native/android-host-core-test.py'
@@ -285,5 +286,6 @@ jobs:
             .test-output/openbox.log
             .test-output/xcompmgr.log
             .test-output/wayland-desktop.png
+            .test-output/wayland-before-pause.png
             .test-output/sway.log
           if-no-files-found: ignore

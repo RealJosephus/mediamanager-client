@@ -9,6 +9,8 @@ import time
 
 from PIL import Image
 
+from desktop_controls import wait_for_pause
+
 runtime = Path(os.environ["XDG_RUNTIME_DIR"])
 output = Path(".test-output")
 output.mkdir(exist_ok=True)
@@ -48,10 +50,21 @@ def window():
     return {}
 
 
-def click(frame, x, *, offset=36):
+def point(frame, x, offset, press):
     bounds = ipc("-t", "get_outputs")[0]["rect"]
-    pointer.stdin.write(f"{round(frame['x'] + x)} {frame['y'] + frame['height'] - offset} {bounds['width']} {bounds['height']}\n")
+    pointer.stdin.write(f"{round(frame['x'] + x)} {frame['y'] + frame['height'] - offset} "
+                        f"{bounds['width']} {bounds['height']} {int(press)}\n")
     pointer.stdin.flush()
+
+
+def click(frame, x, *, offset=36):
+    point(frame, x, offset, True)
+
+
+def capture_controls():
+    frame = window()["rect"]
+    data = subprocess.check_output(["grim", "-t", "png", "-"])
+    return Image.open(io.BytesIO(data)), frame["x"], frame["y"] + frame["height"]
 
 
 def color(magenta=False):
@@ -80,7 +93,9 @@ with (output / "sway.log").open("w") as log:
         initial = window()
         assert initial["shell"] == "xdg_shell" and initial["app_id"]
         green = wait("video through the GTK window", color)
-        click(initial["rect"], 80)
+        wait_for_pause(wait, capture_controls, lambda delta: point(window()["rect"], 80 + delta, 36, False),
+                       "wayland-before-pause.png")
+        click(window()["rect"], 80)
         wait("WebKit pause", lambda: "(Paused)" in (window().get("name") or ""))
         ipc(f"[con_id={initial['id']}] resize set width 660 px height 425 px")
         wait("resized surface", lambda: window()["rect"]["width"] == 660 and color())

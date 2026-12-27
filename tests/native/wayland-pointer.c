@@ -32,11 +32,12 @@ int main(void)
     if (wl_display_roundtrip(display) < 0 || !manager) return 1;
     struct zwlr_virtual_pointer_v1 *pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(manager, NULL);
     if (wl_display_roundtrip(display) < 0) return 1;
-    unsigned x, y, width, height;
-    while (scanf("%u %u %u %u", &x, &y, &width, &height) == 4) {
+    unsigned x, y, width, height, press;
+    while (scanf("%u %u %u %u %u", &x, &y, &width, &height, &press) == 5) {
         zwlr_virtual_pointer_v1_motion_absolute(pointer, now_ms(), x, y, width, height);
         zwlr_virtual_pointer_v1_frame(pointer);
         if (wl_display_roundtrip(display) < 0) return 1;
+        if (!press) continue;
         usleep(100000);
         zwlr_virtual_pointer_v1_button(pointer, now_ms(), BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
         zwlr_virtual_pointer_v1_frame(pointer);
