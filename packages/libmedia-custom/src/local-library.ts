@@ -6,7 +6,7 @@ export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv|ssif|wmv|3gp)$/i;
 const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus|alac|aiff?|ape|wma|wv|dff|dsf)$/i;
 const sidecar = /\.(?:mka|flac|dts)$/i;
-const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
+const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub|dvb|dvbsub)$/i;
 const xml = /\.xml$/i;
 export function localAudio(file: Pick<File, 'name' | 'type'>) {
   return audio.test(file.name) || !video.test(file.name) && file.type.startsWith('audio/');

@@ -127,7 +127,7 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
 export async function prepareSubtitleFiles(captions: readonly LocalCaption[], signal: AbortSignal) {
   const plain: LocalCaption[] = [], overlays: LocalCaption[] = [];
   for (const caption of captions) {
-    if (!/\.(?:ass|ssa|sup|mks|idx)$/i.test(caption.input.name)) { plain.push(caption); continue; }
+    if (!/\.(?:ass|ssa|sup|mks|idx|dvb|dvbsub)$/i.test(caption.input.name)) { plain.push(caption); continue; }
     if (/\.mks$/i.test(caption.input.name) && caption.input.size <= maxVobSubBytes) {
       const tracks = await inspectBitmapSidecar(caption.input, signal).catch(() => []);
       signal.throwIfAborted();
@@ -318,7 +318,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           overlay = await createAssOverlay({ ...(video ? { video } : { surface }), subtitles,
             loadFontAttachments, onInk, signal: request.signal });
         }
-      } else if (file && /\.(?:sup|mks|idx)$/i.test(file.input.name)) {
+      } else if (file && /\.(?:sup|mks|idx|dvb|dvbsub)$/i.test(file.input.name)) {
         const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
         overlay = await createBitmapOverlay({ ...surface, onInk, video, file: file.input, mksTrack: file.mksTrack, vobSubData: file.vobSubData, signal: request.signal,
           onError: () => { if (!request.signal.aborted) reportUnreadable(file.label); } });

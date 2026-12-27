@@ -73,6 +73,12 @@ test('reports ambiguous, orphaned and incomplete companions while retaining inde
   assert.equal(loose.unmatched[0]?.reason, 'audioNeedsFolder');
 });
 
+test('associates timestamped DVB dumps with the matching video and language only', () => {
+  const movie = file('Box/Film.mp4'), first = file('Box/Film.en.DVB'), second = file('Box/Film.es.dvbsub');
+  const [title] = groupLocalMedia([movie, first, second, file('Other/Film.de.dvb')], true);
+  assert.deepEqual(title?.captions.map(track => [track.input, track.language]), [[first, 'en'], [second, 'es']]);
+});
+
 test('requires a unique matching DVD index and data file in the same selection', () => {
   const movie = file('Box/Film.mp4'), idx = file('Box/Film.en.IDX'), sub = file('Box/Film.en.sub');
   const titles = groupLocalMedia([sub, file('Box/Film.ja.idx'), idx, movie, file('Other/Film.ja.sub')], true);

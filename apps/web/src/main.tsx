@@ -377,7 +377,7 @@ function PlayerApp() {
         }} />
     </header>
     {photos.controls}
-    <input ref={picker} type="file" multiple accept={readerExtensions + ',' + photoTypes + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.flac,.ac3,.eac3,.alac,.aiff,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.xml"} className="hidden"
+    <input ref={picker} type="file" multiple accept={readerExtensions + ',' + photoTypes + ",video/*,audio/*,.mkv,.mka,.avi,.flv,.m2ts,.ssif,.ts,.dts,.truehd,.aac,.flac,.ac3,.eac3,.alac,.aiff,.m4b,.oga,.ogg,.opus,.vtt,.srt,.ass,.ssa,.sup,.mks,.idx,.sub,.dvb,.dvbsub,.xml"} className="hidden"
       aria-label={t('player:mediaFiles')} onChange={e => { if (e.target.files) choose(e.target.files); e.target.value = ''; }} />
     <input type="file" ref={folder} multiple {...{ webkitdirectory: '' }} className="hidden" aria-label={t('player:mediaFolder')}
       onChange={e => { if (e.target.files) choose(e.target.files, true); e.target.value = ''; }} />

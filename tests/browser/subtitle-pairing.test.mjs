@@ -33,6 +33,23 @@ before(async () => {
     '-palette', dvdPalette, '-f', 'matroska', resolve(outDir, 'graphics.mks')]);
   execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', sup, '-map', '0:s:0', '-c:s', 'dvbsub',
     '-f', 'matroska', resolve(outDir, 'broadcast.mks')]);
+  // Keep the encoder's page, CLUT and object segments and their actual PTS.
+  const broadcast = resolve(outDir, 'broadcast.mks');
+  const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_packets', '-show_entries',
+    'packet=pts_time,size', '-select_streams', 's:0', '-of', 'json', broadcast], { encoding: 'utf8' }));
+  const payloads = execFileSync('ffmpeg', ['-v', 'error', '-i', broadcast, '-map', '0:s:0', '-c:s', 'copy', '-f', 'data', 'pipe:1']);
+  let at = 0;
+  const records = packets.map(({ pts_time, size }) => {
+    const header = Buffer.alloc(10);
+    header.write('DV');
+    header.writeUInt32BE(Math.round(Number(pts_time) * 90000), 2);
+    header.writeUInt32BE(Number(size), 6);
+    const data = payloads.subarray(at, at + Number(size));
+    at += Number(size);
+    return Buffer.concat([header, data]);
+  });
+  assert.equal(at, payloads.length);
+  await writeFile(resolve(outDir, 'broadcast.dvb'), Buffer.concat(records));
   for (const [name, position, path] of [
     ['drawing', '132,36', 'm 0 0 l 56 0 56 18 0 18'],
     ['frame', '110,20', 'm 0 0 l 100 0 100 50 0 50 m 10 8 l 10 42 90 42 90 8'],
@@ -165,7 +182,7 @@ for (const [dialogue, graphic] of [['ass', 'pgs'], ['srt', 'vobsub']]) {
 // Compare the actual final RGBA colours at device-pixel coordinates. An opaque
 // rectangle, a translucent ASS drawing and an empty centre all stress different
 // parts of mask extraction. Never read a worker canvas for the assertion.
-for (const second of ['twin', 'vobsub', 'dvb', 'drawing', 'frame']) {
+for (const second of ['twin', 'vobsub', 'dvb', 'broadcast', 'drawing', 'frame']) {
   test('PGS and ' + second + ' retain the exact visible pixels after placement', { timeout: 45000 }, async t => {
     const page = await browser.newPage({ viewport: { width: 320, height: 180 }, deviceScaleFactor: 1 });
     t.after(() => page.close());

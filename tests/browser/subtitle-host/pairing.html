@@ -81,7 +81,8 @@
       } else if (kind === 'srt') {
         output = await text();
       } else {
-        const name = kind === 'vobsub' ? 'graphics.mks' : kind === 'dvb' ? 'broadcast.mks' : 'graphics.sup';
+        const name = kind === 'vobsub' ? 'graphics.mks' : kind === 'dvb' ? 'broadcast.mks'
+          : kind === 'broadcast' ? 'broadcast.dvb' : 'graphics.sup';
         const file = new File([await bytes(name, signal)], name);
         output = await createBitmapOverlay({ container, video, frame, signal, file, onInk, onError: fail });
       }

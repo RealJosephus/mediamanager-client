@@ -22,7 +22,7 @@ export type BitmapReply =
     x: number; y: number; screenWidth: number; screenHeight: number;
   } };
 
-let parser: PgsParser | VobSubParserLowLevel;
+let parser: PgsParser | DvbParser | VobSubParserLowLevel;
 let timeOrigin = 0;
 let timeline: BitmapTimeline | undefined, generation = -1;
 
@@ -74,7 +74,7 @@ function embeddedFrame(track: BitmapTimeline, index: number) {
 function fileFrame(index: number) {
   const end = (parser.getCueMetadata(index)?.endTime ?? 0) + timeOrigin;
   const frame = parser.renderFrameDataAtIndex(index, { crop: 'bounds' });
-  const issue = !frame && parser instanceof VobSubParserLowLevel && parser.getLastRenderIssue();
+  const issue = !frame && !(parser instanceof PgsParser) && parser.getLastRenderIssue();
   if (issue) throw Error(issue);
   return { frame, end };
 }
@@ -131,9 +131,11 @@ function precedingDisplay(index: number): HistoryMask | undefined {
 async function load(file: File, vobSubData?: File) {
   timeOrigin = 0;
   await initWasm();
-  if (/\.sup$/i.test(file.name)) {
-    if (file.size > maxVobSubBytes) throw Error('The PGS subtitle input exceeds 256 MiB.');
-    const pgs = new PgsParser();
+  if (/\.(?:sup|dvb|dvbsub)$/i.test(file.name)) {
+    if (file.size > maxVobSubBytes) throw Error('The bitmap subtitle input exceeds 256 MiB.');
+    // DVB sidecars contain timestamped DV records or concatenated PES.
+    // Never assign display times based on file offsets or frame rate.
+    const stream = /\.sup$/i.test(file.name) ? new PgsParser() : new DvbParser();
     const reader = file.stream().getReader();
     let readBytes = 0;
     try {
@@ -141,12 +143,12 @@ async function load(file: File, vobSubData?: File) {
         const { done, value } = await reader.read();
         if (done) break;
         readBytes += value.byteLength;
-        if (readBytes > maxVobSubBytes) throw Error('The PGS subtitle input exceeds 256 MiB.');
-        pgs.feed(value);
+        if (readBytes > maxVobSubBytes) throw Error('The bitmap subtitle input exceeds 256 MiB.');
+        stream.feed(value);
       }
-      pgs.finishFeed();
+      stream.finishFeed();
     } finally { reader.releaseLock(); }
-    return pgs;
+    return stream;
   }
   if (file.size > maxVobSubBytes - (vobSubData?.size ?? 0)) throw Error('The VobSub input exceeds 256 MiB.');
   const vob = new VobSubParserLowLevel();
