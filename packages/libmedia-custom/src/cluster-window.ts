@@ -1,5 +1,5 @@
 import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
-  readMediaRange as readMatroskaRange, singleMediaBody, type MediaVersion } from './media-range.ts';
+  readMediaRange as readMatroskaRange, singleMediaBody, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';
@@ -134,23 +134,12 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
   const sizeProbe = 64 * 1024;
   async function fetchMedia<T>(url: URL, init: RequestInit, account: typeof received,
     consume: (response: Response, progress: typeof received, lifetime: AbortSignal) => Promise<T>) {
-    // A large Cluster can take minutes on a slow link. Bound the wait for
-    // headers and the first byte together, then each gap up to clean EOF.
-    const stalled = new AbortController();
-    const lifetime = AbortSignal.any([signal, stalled.signal, ...(init.signal ? [init.signal] : [])]);
-    const arm = () => setTimeout(() => stalled.abort(new DOMException('Media read stalled', 'TimeoutError')), 15000);
-    let timer = arm();
-    function progress(count: number) {
-      if (!count) return;
-      clearTimeout(timer);
-      timer = arm();
-      account(count);
-    }
-    try {
+    const owner = init.signal ? AbortSignal.any([signal, init.signal]) : signal;
+    return withMediaReadDeadline(owner, async (lifetime, progress) => {
       const response = await fetchMediaResponse(fetcher, url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
         ...(delegated ? { redirect: 'error' } : {}), signal: lifetime });
-      return await consume(response, progress, lifetime);
-    } finally { clearTimeout(timer); }
+      return consume(response, progress, lifetime);
+    }, account);
   }
   function received(count: number) { retainedBytes += count; }
   async function readRange(url: URL, start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal, account = received) {

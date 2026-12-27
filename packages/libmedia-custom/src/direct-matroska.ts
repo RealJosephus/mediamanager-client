@@ -167,7 +167,36 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
     }
     return result?.subarray(0, position - start);
   }
+  // Copy only initialized data before yielding. A decoder can retire or
+  // extend its window while the separate font request is in flight.
+  async function readAttachmentRange(start: number, end: number, cursor: AbortSignal) {
+    signal.throwIfAborted();
+    cursor.throwIfAborted();
+    if (!tracked || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
+      end < start || end >= size || end - start >= 8 * 1024 * 1024) throw Error('Invalid attachment range');
+    const parts = [...segments].filter(part => part.start <= end && part.end > start && part.end > part.start)
+      .sort((a, b) => a.start - b.start);
+    if (!parts.length) return tracked.attachmentRange(start, end, cursor);
+    const bytes = new Uint8Array(end - start + 1);
+    const gaps: [number, number][] = [];
+    let position = start;
+    for (const part of parts) {
+      const offset = Math.max(position, part.start), limit = Math.min(end + 1, part.end);
+      if (limit <= offset) continue;
+      if (position < offset) gaps.push([position, offset - 1]);
+      bytes.set(part.bytes.subarray(offset - part.start, limit - part.start), offset - start);
+      position = limit;
+    }
+    if (position <= end) gaps.push([position, end]);
+    for (const [first, last] of gaps) {
+      const part = await tracked.attachmentRange(first, last, cursor);
+      signal.throwIfAborted();
+      cursor.throwIfAborted();
+      bytes.set(part, first - start);
+    }
+    return bytes;
+  }
   return { createLoader: (Base: new () => object, failed?: (error: MediaHttpError) => void) =>
     createMatroskaLoader(Base, size, signal, readWindow, failed),
-    bufferedRange, previewRange: tracked?.previewRange, close };
+    bufferedRange, previewRange: tracked?.previewRange, readAttachmentRange: tracked ? readAttachmentRange : undefined, close };
 }

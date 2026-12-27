@@ -27,6 +27,25 @@ export async function fetchMediaResponse(fetcher: typeof fetch, url: URL | strin
   return awaitMedia(Promise.resolve(fetcher(url, init)), signal, discardMedia);
 }
 
+/** A large Cluster or attachment can take minutes on a slow link. Bound
+ * headers and the first byte together, then each gap up to clean EOF. */
+export async function withMediaReadDeadline<T>(owner: AbortSignal,
+  read: (signal: AbortSignal, progress: (count: number) => void) => Promise<T>, received?: (count: number) => void) {
+  owner.throwIfAborted();
+  const stalled = new AbortController();
+  const signal = AbortSignal.any([owner, stalled.signal]);
+  const arm = () => setTimeout(() => stalled.abort(new DOMException('Media read stalled', 'TimeoutError')), 15000);
+  let timer = arm();
+  function progress(count: number) {
+    if (!count) return;
+    clearTimeout(timer);
+    timer = arm();
+    received?.(count);
+  }
+  try { return await read(signal, progress); }
+  finally { clearTimeout(timer); }
+}
+
 /** Unsubscribe one cursor without cancelling an operation shared with another. */
 export function awaitMedia<T>(pending: Promise<T>, signal: AbortSignal, discard?: (result: T) => void): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -122,6 +141,25 @@ export async function readMediaRange(response: Response, start: number, end: num
   const bytes = await boundedBody(response, range.end - range.start + 1, received, signal);
   if (bytes.length !== range.end - range.start + 1) throw new Error('The media byte range was incomplete');
   return { ...range, etag, modified, bytes };
+}
+
+/** A direct font request may have a CORS-hidden Content-Range. A visible
+ * extent must be exact, including the total if playback already knows it. */
+export async function readAttachmentResponse(response: Response, start: number, end: number, signal: AbortSignal,
+  progress: (count: number) => void, expected?: MediaVersion) {
+  const headers = response.headers, extent = headers.get('Content-Range');
+  const range = parseContentRange(extent), length = headers.get('Content-Length');
+  const version = mediaVersion(range?.size ?? 0, headers);
+  if (response.status !== 206 || !originalMediaBytes(headers)
+    || (extent !== null && (range?.start !== start || range.end !== end))
+    || (length !== null && (!/^\d+$/.test(length) || Number(length) !== end - start + 1))
+    || expected && (expected.size !== version.size || !matchesMediaVersion(expected, headers.get('ETag'), headers.get('Last-Modified')))) {
+    discardMedia(response);
+    throw Error('Invalid font attachment range');
+  }
+  const bytes = await boundedBody(response, end - start + 1, progress, signal);
+  if (bytes.length !== end - start + 1) throw Error('Incomplete font attachment');
+  return { bytes, version };
 }
 
 export async function boundedBody(response: Response, maxBytes: number, received?: (bytes: number) => void, signal?: AbortSignal) {

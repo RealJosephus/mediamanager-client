@@ -346,9 +346,19 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await page.getByRole('button', { name: 'Enable for this account' }).waitFor();
     await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: 'Back', exact: true }).click();
     await libraryCard(page, movie.Name).click();
+    fontReads.length = 0;
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
     await outputTone(page, 480);
+    // The direct reader already loaded the attached face on its way to
+    // the first frame. Selecting ASS must use those same original bytes.
+    await openPanel(page, 'tracks');
+    await chooseTrack(page.getByRole('group', { name: 'Subtitles' }), 'Styled');
+    await page.waitForFunction(() => document.querySelector('canvas.JASSUB') &&
+      [...document.fonts].some(face => face.family.includes('Caption') && face.weight === '700' && face.status === 'loaded'),
+      undefined, { timeout: 8500 });
+    assert.deepEqual(fontReads, []);
+    await closePanel(page);
     assert.equal(issuerRequests, 3);
     assert.equal(profileChecks.length, 2);
     assert.equal(streamRequests, previousReads);

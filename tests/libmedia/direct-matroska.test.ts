@@ -71,6 +71,126 @@ test('direct previews take immutable contiguous bytes without moving the playbac
   assert.equal(source.bufferedRange(5 * MiB, 5 * MiB), undefined);
 });
 
+test('direct subtitle attachments copy initialized decoder windows and fetch only gaps without moving either cursor', async t => {
+  const { Input } = network();
+  const ranges: string[] = [];
+  const sample = (start: number, size: number) => Uint8Array.from({ length: size }, (_, i) => (start + i) % 251);
+  const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+    const range = new Headers(options?.headers).get('Range')!;
+    const [start, end] = range.slice(6).split('-').map(Number) as [number, number];
+    ranges.push(range);
+    const count = end + 1 - start > 4 * MiB ? 16 : end + 1 - start;
+    return new Response(sample(start, count), { status: 206, headers: {
+      ETag: '"movie"', 'Content-Range': 'bytes ' + start + '-' + (start + count - 1) + '/' + length,
+    } });
+  });
+  assert.ok(source?.readAttachmentRange);
+  const video = source.createLoader(class {}), audio = source.createLoader(class {});
+  const bytes = new Uint8Array(8);
+  assert.equal(await video.read(bytes), 8);
+  for (const offset of [MiB, 2 * MiB]) {
+    await audio.seek(BigInt(offset));
+    assert.equal(await audio.read(bytes), 8);
+  }
+  assert.equal(ranges.length, 3);
+  ranges.length = 0;
+  const font = await source.readAttachmentRange(4, 2 * MiB + 31, t.signal);
+  assert.deepEqual(font, sample(4, 2 * MiB + 28));
+  assert.deepEqual(ranges, ['bytes=16-1048575', 'bytes=1048592-2097151', 'bytes=2097168-2097183']);
+  font.fill(0);
+  assert.deepEqual(await source.readAttachmentRange(MiB, MiB + 15, t.signal), sample(MiB, 16));
+  assert.equal(await video.read(bytes), 8);
+  assert.deepEqual(bytes, sample(8, 8));
+  assert.equal(await audio.read(bytes), 8);
+  assert.deepEqual(bytes, sample(2 * MiB + 8, 8));
+  for (const [start, end] of [[-1, 1], [1, 0], [1.5, 2], [0, NaN], [0, 8 * MiB], [length, length]] as const) {
+    await assert.rejects(source.readAttachmentRange(start, end, t.signal), /Invalid attachment/);
+  }
+  assert.equal(ranges.length, 3);
+  source.close();
+  await assert.rejects(source.readAttachmentRange(0, 2, t.signal), { name: 'AbortError' });
+});
+
+test('a direct font must match the playing edition and its recovery cannot switch video or disable previews', async t => {
+  const { Input } = network(), backup = url + '?server';
+  const calls: string[] = [];
+  const date = 'Wed, 21 Oct 2015 07:28:00 GMT';
+  let fault = '', switched = 0;
+  const source = await openDirectMatroska(url, Input, t.signal, async (entry, init) => {
+    calls.push(String(entry));
+    const start = Number(/^bytes=(\d+)-/u.exec(new Headers(init?.headers).get('Range')!)![1]);
+    const primary = entry === url;
+    if (fault === 'denied' && primary) return new Response(null, { status: 403 });
+    if (fault && fault !== 'hidden-primary' && primary) throw Error('Temporary redirect unavailable');
+    const headers = new Headers({ ETag: fault === 'tag' ? '"other"' : '"movie"', 'Last-Modified': date,
+      'Content-Range': 'bytes ' + start + '-' + (start + 15) + '/' + (length + Number(fault === 'size')),
+    });
+    if (fault === 'date') headers.delete('Last-Modified');
+    if (fault.startsWith('hidden')) headers.delete('Content-Range');
+    if (fault === 'filtered') headers.set('X-Stream-Window-Layout', 'sparse');
+    return new Response(new Uint8Array(fault === 'short' ? 15 : 16).fill(primary ? 1 : 2), { status: 206, headers });
+  }, { url: backup, selected: () => { switched++; } });
+  assert.ok(source?.readAttachmentRange && source.previewRange);
+  const video = source.createLoader(class {});
+  assert.equal(await video.read(new Uint8Array(8)), 8);
+  assert.deepEqual(calls.splice(0), [url]);
+  const read = source.readAttachmentRange;
+  const font = () => read(MiB, MiB + 15, t.signal);
+  for (fault of ['tag', 'date', 'size', 'filtered', 'hidden-backup', 'short']) {
+    await assert.rejects(font(), /attachment/i);
+    assert.deepEqual(calls.splice(0), [url, backup]);
+  }
+  fault = 'denied';
+  await assert.rejects(font(), /media-http-403/);
+  assert.deepEqual(calls.splice(0), [url]);
+  fault = 'hidden-primary';
+  assert.deepEqual(await font(), new Uint8Array(16).fill(1));
+  assert.deepEqual(calls.splice(0), [url]);
+  fault = 'recover';
+  assert.deepEqual(await font(), new Uint8Array(16).fill(2));
+  assert.deepEqual(calls.splice(0), [url, backup]);
+  fault = '';
+  assert.equal((await source.previewRange(MiB, MiB + 15, t.signal)).bytes[0], 1);
+  assert.deepEqual(calls, [url]);
+  assert.equal(switched, 0);
+  source.close();
+});
+
+test('a stalled attachment releases its own request on timeout or track change while playback stays open',
+  { timeout: 5000 }, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const action of ['timeout', 'switch']) {
+      const { Input } = network();
+      const ready = Promise.withResolvers<void>(), font = new AbortController();
+      let releases = 0;
+      const source = await openDirectMatroska(url, Input, t.signal, async (_, init) => {
+        const start = Number(/^bytes=(\d+)-/u.exec(new Headers(init?.headers).get('Range')!)![1]);
+        const bytes = new Uint8Array(16).fill(42);
+        const body = start ? new ReadableStream<Uint8Array>({
+          start(controller) { controller.enqueue(bytes); },
+          pull() { ready.resolve(); },
+          cancel() { releases++; return new Promise<void>(() => {}); },
+        }, { highWaterMark: 0 }) : bytes;
+        return new Response(body, { status: 206, headers: { ETag: '"movie"',
+          'Content-Range': 'bytes ' + start + '-' + (start + 15) + '/' + length } });
+      });
+      assert.ok(source?.readAttachmentRange);
+      const video = source.createLoader(class {}), sample = new Uint8Array(8);
+      assert.equal(await video.read(sample), 8);
+      const pending = source.readAttachmentRange(MiB, MiB + 15, font.signal);
+      await ready.promise;
+      t.mock.timers.tick(14999);
+      assert.equal(releases, 0);
+      if (action === 'switch') font.abort();
+      else t.mock.timers.tick(1);
+      await assert.rejects(pending, { name: action === 'switch' ? 'AbortError' : 'TimeoutError' });
+      assert.equal(releases, 1);
+      assert.equal(await video.read(sample), 8);
+      assert.deepEqual(sample, new Uint8Array(8).fill(42));
+      source.close();
+    }
+  });
+
 test('indexed playback pins the first GET validators without another size probe or cursor movement', async t => {
   const { Input, ranges, reads, live } = network();
   const requests: string[] = [];
@@ -314,7 +434,10 @@ test('a rotated redirect resumes the missing suffix and shares the validated rou
   assert.equal(await b.read(sample), 8);
   assert.equal(sample[0], (8 * MiB) % 251);
   assert.equal((await source.previewRange(6 * MiB, 6 * MiB + 15, t.signal)).bytes.length, 16);
-  assert.deepEqual(calls, [[url, 0], [url, 5 * MiB], [backup, 8], [backup, 8 * MiB], [backup, 6 * MiB]]);
+  assert.ok(source.readAttachmentRange);
+  const font = await source.readAttachmentRange(7 * MiB, 7 * MiB + 15, t.signal);
+  assert.deepEqual(font, new Uint8Array(16).fill((7 * MiB) % 251));
+  assert.deepEqual(calls, [[url, 0], [url, 5 * MiB], [backup, 8], [backup, 8 * MiB], [backup, 6 * MiB], [backup, 7 * MiB]]);
   assert.equal(switched, 1);
   source.close();
 });

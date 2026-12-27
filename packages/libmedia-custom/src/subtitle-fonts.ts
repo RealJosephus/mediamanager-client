@@ -1,4 +1,4 @@
-import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, matchesMediaVersion, mediaVersion, originalMediaBytes, parseContentRange, type MediaVersion } from './media-range.ts';
+import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
 
 export interface SubtitleFontFace {
   names: string[];
@@ -233,25 +233,13 @@ export async function readSubtitleFonts(file: Blob, streams: FontStreams, signal
 
 function remoteRanges(url: string): ReadRange {
   let version: MediaVersion | undefined;
-  return async (start, end, signal) => {
+  return (start, end, owner) => withMediaReadDeadline(owner, async (signal, progress) => {
     const response = await fetchMediaResponse(fetch, url, { headers: { Range: `bytes=${start}-${end}` },
       credentials: 'omit', referrerPolicy: 'no-referrer', signal });
-    // A cross-origin server can hide Content-Range. Keep that case distinct
-    // from a visible range, and never join font chunks from different editions.
-    const headers = response.headers, extent = headers.get('Content-Range');
-    const range = parseContentRange(extent), length = headers.get('Content-Length');
-    const observed = mediaVersion(range?.size ?? 0, headers);
-    if (response.status !== 206 || !originalMediaBytes(headers)
-      || (extent !== null && (range?.start !== start || range.end !== end))
-      || (length !== null && (!/^\d+$/.test(length) || Number(length) !== end - start + 1))
-      || version && (version.size !== observed.size || !matchesMediaVersion(version, headers.get('ETag'), headers.get('Last-Modified')))) {
-      discardMedia(response);
-      throw Error('Invalid font attachment range');
-    }
-    const bytes = await boundedBody(response, end - start + 1, undefined, signal);
-    if (bytes.length === end - start + 1) version ??= observed;
-    return bytes;
-  };
+    const part = await readAttachmentResponse(response, start, end, signal, progress, version);
+    version ??= part.version;
+    return part.bytes;
+  });
 }
 
 export async function readRemoteSubtitleFonts(source: string | ReadRange, streams: FontStreams, signal: AbortSignal,

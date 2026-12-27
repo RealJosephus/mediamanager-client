@@ -1,4 +1,5 @@
-import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange, readMediaRange } from './media-range.ts';
+import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, originalMediaBytes, parseContentRange,
+  readAttachmentResponse, readMediaRange, withMediaReadDeadline } from './media-range.ts';
 
 function identity(headers: Headers) {
   // Compare the entire opaque tag. Dropping a long tag would let a capped
@@ -193,5 +194,38 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     if (blocked) throw Error('Changed Matroska preview source');
     return { status: response.status, bytes };
   }
-  return { stream, previewRange };
+  // A font is optional. Verify it against the movie's actual GET, without
+  // changing either the playback route or the timeline's origin policy.
+  async function attachmentRange(start: number, end: number, cursor: AbortSignal) {
+    const ownerSignal = AbortSignal.any([owner, cursor]);
+    ownerSignal.throwIfAborted();
+    const initial = active, expected = version;
+    if (!expected) throw Error('Unavailable Matroska attachment');
+    const matches = (current: ReturnType<typeof identity>) => current.etag === expected.etag && current.modified === expected.modified;
+    function read(entry: string) {
+      return withMediaReadDeadline(ownerSignal, async (signal, progress) => {
+        const response = await request(entry, start, end, signal);
+        checkMediaStatus(response);
+        const origin = storageOrigin(entry, response);
+        if (origin === undefined || origins.has(entry) && origins.get(entry) !== origin
+          || !matches(identity(response.headers))) {
+          discardMedia(response);
+          throw new InvalidRange('Matroska attachment source changed');
+        }
+        // A different route needs visible proof of the complete file length.
+        const hidden = entry === initial && !response.headers.has('Content-Range');
+        const part = await readAttachmentResponse(response, start, end, signal, progress, { size: hidden ? 0 : size });
+        signal.throwIfAborted();
+        if (!version || !matches(version)) throw new InvalidRange('Matroska attachment source changed');
+        return part.bytes;
+      });
+    }
+    try { return await read(initial); }
+    catch (error) {
+      ownerSignal.throwIfAborted();
+      if (!fallback || fallback.url === initial || error instanceof MediaHttpError && error.refused) throw error;
+      return read(fallback.url);
+    }
+  }
+  return { stream, previewRange, attachmentRange };
 }
