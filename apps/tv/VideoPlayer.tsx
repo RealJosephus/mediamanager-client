@@ -60,6 +60,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   loadRemoteSubtitle(revision: number, source: string, title: string, language: string): Promise<number>;
   playbackLevel(revision: number, key: keyof PlaybackLevels, value: number): Promise<void>;
   playbackState(includeStatistics: boolean): Promise<string>;
+  pictureInPicture?(revision: number, live: boolean, expiresAtMs: number): Promise<void>;
   setPaused(value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
   seekTrack(revision: number, seconds: number): Promise<boolean>;
@@ -71,6 +72,8 @@ export interface PlaybackState extends TransportState, StreamClock {
   videoMaskProviders?: string[];
   playbackFilters?: PlaybackFilterKind[];
   videoShaderAvailable?: boolean;
+  pictureInPictureAvailable?: boolean;
+  pictureInPictureActive?: boolean;
   videoShaderTier?: ShaderTier;
   error?: string;
   trackRevision?: number;
@@ -100,7 +103,11 @@ export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
   timelinePreview?: SourceTimelinePreview;
 }
 export const supportsVideo = requireOptionalNativeModule("TVPlayback") !== null;
-const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string; onSurfaceAttached(): void }>("TVPlayback") : null;
+interface PictureChange {
+  revision: number; active: boolean; closed: boolean; time: number; paused: boolean; ended: boolean;
+}
+const Surface = supportsVideo ? requireNativeView<ViewProps & { ref?: Ref<PlaybackHandle>; source?: string; onSurfaceAttached(): void;
+  onPictureInPictureChange?(event: { nativeEvent: PictureChange }): void }>("TVPlayback") : null;
 
 function foreground() {
   return !AppState.currentState || AppState.currentState === 'active';
@@ -214,6 +221,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const [surfaceAttached, setSurfaceAttached] = useState(false);
   const onSurfaceAttached = useCallback(() => setSurfaceAttached(true), []);
   const [state, setState] = useState<PlaybackState & { musicStreamId?: string }>();
+  const [picturePending, setPicturePending] = useState(false);
+  const pictureReport = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1] } | undefined>(undefined);
+  const pictureTracks = useRef<{ revision: number; audio?: number; subtitle?: number } | undefined>(undefined);
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
   const activeManifest = useRef<Renditions | undefined>(undefined);
   const playbackClock = useRef<PlaybackState | undefined>(undefined);
@@ -286,6 +296,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const rememberTrack = useCallback((list: PlaybackTracks, kind: TrackKind) => {
     if (list.revision !== trackRevision.current) return;
     const choice = network ? sourceTracks(list, network.stream, externalIds.current)[kind] : deviceTrack(list, kind);
+    if (pictureTracks.current?.revision === list.revision) pictureTracks.current[kind] = choice.selected;
     if (choice.selected === undefined) delete manualTracks.current[kind];
     else manualTracks.current[kind] = choice.selected;
   }, [network]);
@@ -558,15 +569,19 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                 if (list.revision !== observed.trackRevision) throw new Error(t('player:stateUnavailable'));
                 const mapped = sourceTracks(list, network.stream, externalIds.current);
-                return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
+                const tracks = { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
                   ? mapped.audio.selected : network.stream.audioIndex,
                   subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
+                if (list.revision === trackRevision.current) pictureTracks.current = { ...tracks, revision: list.revision };
+                return tracks;
               };
               const rendition = selectedRendition(activeManifest.current);
               if (snapshot) snapshot.current = { state: { ...observed, rendition }, tracks: readTracks, delays,
                 levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
-              network.observe({ ...observed, rendition, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
-                ? levelState.current?.controller.saved() : undefined }, readTracks);
+              const output = { ...observed, rendition, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
+                ? levelState.current?.controller.saved() : undefined };
+              pictureReport.current = { state: output, tracks: readTracks };
+              network.observe(output, readTracks);
             }
           }
         }
@@ -644,7 +659,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       if (nextState === 'active') { refreshClock.current?.(); return; }
       interruptions.current++;
       pendingSeek.current = null;
-      void surface.current?.setPaused(true).catch(() => {});
+      // tvOS pauses Metal in willResignActive, but its AVKit picture can
+      // continue to own the same playback session outside the application.
+      if (Platform.OS !== 'ios') void surface.current?.setPaused(true).catch(() => {});
     });
     return () => subscription.remove();
   }, []);
@@ -687,6 +704,41 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         if (handle === surface.current && turn === interruptions.current) setCommandError(playbackFailureText(reason, !!network));
       });
   }, [t, wake]);
+
+  function pictureChanged({ nativeEvent: event }: { nativeEvent: PictureChange }) {
+    if (event.revision !== trackRevision.current || network?.stream.accessSignal?.aborted) return;
+    if (!event.closed && foreground()) {
+      if (!event.active) refreshClock.current?.();
+      return;
+    }
+    // AppState suspends the normal polling loop. Continue reporting on the
+    // original stream, including the final position after AVKit dismisses it.
+    const report = pictureReport.current;
+    if (network && report?.state.trackRevision === event.revision) {
+      const { state, tracks } = report;
+      const output = { ...state, time: event.ended && state.duration > 0 ? state.duration : event.time,
+        paused: event.paused, ended: false, pictureInPictureActive: event.active };
+      if (snapshot?.current) snapshot.current.state = output;
+      const cached = pictureTracks.current;
+      network.observe(output, event.closed && cached?.revision === event.revision
+        ? async () => ({ audio: cached.audio, subtitle: cached.subtitle }) : tracks);
+    }
+    if (event.closed) close();
+  }
+
+  function togglePicture() {
+    if (!revision || picturePending) return;
+    command(async handle => {
+      if (!handle.pictureInPicture) return;
+      setPicturePending(true);
+      try {
+        const report = pictureReport.current;
+        if (!state?.pictureInPictureActive && report?.state.trackRevision === revision) await report.tracks();
+        if (handle === surface.current && foreground() && trackRevision.current === revision)
+          await handle.pictureInPicture(revision, !!network?.stream.isLive, network?.stream.expiresAtMs ?? 0);
+      } finally { setPicturePending(false); }
+    });
+  }
 
   // Gapless playback adopts the next stream on the same surface. Do not send
   // a seek using the previous song's clock while the new decoder is opening.
@@ -763,8 +815,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           attach: track => loadExternal(revision, track), manualSubtitle: () => rewindRef.current?.cancel(),
           select: (subtitle, id) => handle.selectPlaybackTrack(revision, subtitle, id),
         });
-        if (handle === surface.current && trackRevision.current === revision)
-          manualTracks.current[request.type === 'subtitle-track' ? 'subtitle' : 'audio'] = request.index;
+        if (handle === surface.current && trackRevision.current === revision) {
+          const kind = request.type === 'subtitle-track' ? 'subtitle' : 'audio';
+          manualTracks.current[kind] = request.index;
+          if (pictureTracks.current?.revision === revision) pictureTracks.current[kind] = request.index;
+        }
       }
       else if (request.type !== 'stop' && request.type !== 'next' && request.type !== 'previous' &&
           request.type !== 'repeat' && request.type !== 'shuffle') {
@@ -901,7 +956,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const heading = movie?.type === 'episode' ? episodeHeading(movie) : undefined;
   const logo = movie && playbackLogo(movie, seriesLogo);
   return <View className="flex-1 bg-black">
-    {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={device?.file} style={StyleSheet.absoluteFill} /> : null}
+    {Surface ? <Surface ref={surface} onSurfaceAttached={onSurfaceAttached} source={device?.file} style={StyleSheet.absoluteFill}
+      onPictureInPictureChange={Platform.OS === 'ios' ? pictureChanged : undefined} /> : null}
     <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity }]}>
       {!menuOpen && <VideoScrims />}
     </Animated.View>
@@ -929,6 +985,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         stream={network?.stream} edition={network?.edition} subtitleLabels={network?.subtitleLabels}
         attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined}>
         {actions => <PlayerOsd {...transport}
+          pip={Platform.OS === 'ios' && !group && !network?.stream.protectedContent && !!revision && state?.pictureInPictureAvailable
+            && typeof surface.current?.pictureInPicture === 'function' && <Action overlay iconOnly icon="pip" toggle
+              checked={!!state.pictureInPictureActive} primary={!!state.pictureInPictureActive} pending={picturePending}
+              focusable={!leavingTimeline} nextFocusUp={timeline} onFocus={keepOsd} label={t('player:pictureInPicture')} press={togglePicture} />}
           header={{
             bar: content => <TVFocusGuideView autoFocus={!inactive} focusable={!inactive} style={styles.headerRow}
               onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}>{content}</TVFocusGuideView>,
@@ -987,7 +1047,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           timeline={duration > 0 && <TVTimeline key={'timeline/' + item.uri} onAnchor={setTimelineAnchor}
             time={state?.ended ? duration : rawTime} duration={duration} seekable={canSeek}
             back={back} forward={forward} preview={network?.stream.protectedContent || network?.hideChapters ? undefined : network?.timelinePreview}
-            peek={previewTime} nativePreview={canSeek && !network?.hideChapters && !network?.stream.protectedContent
+            peek={previewTime} nativePreview={canSeek && !state?.pictureInPictureActive && !network?.hideChapters && !network?.stream.protectedContent
               && !network?.stream.isLive && state?.trackRevision ? { revision: state.trackRevision, open: openPreview } : undefined}
             chapters={network?.hideChapters ? undefined : network?.chapters?.length ? network.chapters : localChapters}
             down={transportAnchor} onFocusChange={setScrubbing} seek={seekTo} returnFocus={returnToPlay} />}

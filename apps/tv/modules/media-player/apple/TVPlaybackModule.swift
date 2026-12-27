@@ -1,3 +1,4 @@
+import AVKit
 import ExpoModulesCore
 import Metal
 import PlaybackBridge
@@ -15,7 +16,10 @@ private final class MetalPicture: UIView {
 
 final class TVPlaybackView: ExpoView {
     let onSurfaceAttached = EventDispatcher()
+    let onPictureInPictureChange = EventDispatcher()
     private let picture = MetalPicture()
+    private var pip: TVPictureInPicture?
+    private var pendingMetal = false
     private var player: OpaquePointer?
     private var source: String?
     private var networkSource = false
@@ -56,6 +60,7 @@ final class TVPlaybackView: ExpoView {
             DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
         }
         if let player { mm_ios_player_destroy(player) }
+        if let pip { DispatchQueue.main.async { pip.disconnect() } }
     }
 
     private func updateIdleTimer(playing: Bool) {
@@ -68,6 +73,7 @@ final class TVPlaybackView: ExpoView {
 
     private func handleWillResignActive() {
         updateIdleTimer(playing: false)
+        guard pip == nil else { return }
         resumePaused = true
         if let player {
             _ = mm_ios_player_set_paused(player, true)
@@ -77,7 +83,7 @@ final class TVPlaybackView: ExpoView {
     private func handleDidEnterBackground() {
         backgrounded = true
         updateIdleTimer(playing: false)
-        guard let current = player else { return }
+        guard pip == nil, let current = player else { return }
         // The last snapshot may both report a gapless transition and advance
         // the clock. A decoder error can also release the handle here.
         _ = try? snapshot(current, statistics: false)
@@ -89,6 +95,7 @@ final class TVPlaybackView: ExpoView {
 
     private func handleDidBecomeActive() {
         backgrounded = false
+        if let pip, pendingMetal { finishPicture(pip) }
         guard source != nil, window != nil, player == nil, failure == nil else { return }
         attempted = false
         setNeedsLayout()
@@ -101,6 +108,7 @@ final class TVPlaybackView: ExpoView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         picture.frame = bounds
+        pip?.layer.frame = picture.bounds
         picture.metal.contentsScale = screen.scale
         let size = CGSize(width: (bounds.width * screen.scale).rounded(), height: (bounds.height * screen.scale).rounded())
         if picture.metal.drawableSize != size { picture.metal.drawableSize = size }
@@ -150,9 +158,12 @@ final class TVPlaybackView: ExpoView {
 
     private func destroyDecoder() {
         queuedMusic = nil
-        guard let current = player else { return }
+        let current = player
         player = nil
-        mm_ios_player_destroy(current)
+        if let current { mm_ios_player_destroy(current) }
+        pip?.disconnect()
+        pip = nil
+        pendingMetal = false
     }
 
     private func releasePlayer() {
@@ -161,6 +172,81 @@ final class TVPlaybackView: ExpoView {
         resumedMusicFrom = nil
         failure = nil
         attempted = false
+    }
+
+    private func canPresentPicture(_ player: OpaquePointer, state: [String: Any]) -> Bool {
+        !protectedSource && state["ended"] as? Bool != true && (state["trackRevision"] as? Int ?? 0) > 0
+            && AVPictureInPictureController.isPictureInPictureSupported() && mm_ios_player_uses_videotoolbox(player)
+    }
+
+    func pictureInPicture(revision: Int, live: Bool, expiresAtMs: Double, promise: Promise) {
+        guard let player, !backgrounded, window != nil, UIApplication.shared.applicationState == .active,
+              expiresAtMs.isFinite, expiresAtMs == 0 || expiresAtMs > Date().timeIntervalSince1970 * 1000,
+              let state = try? snapshot(player, statistics: false), state["trackRevision"] as? Int == revision
+        else { promise.reject("ERR_TV_PIP", "The movie is no longer available"); return }
+        if let pip {
+            guard pip.started, pip.revision == revision else {
+                promise.reject("ERR_TV_PIP", "Picture in Picture is already starting")
+                return
+            }
+            pip.stop()
+            promise.resolve()
+            return
+        }
+        guard canPresentPicture(player, state: state) else {
+            promise.reject("ERR_TV_PIP", "Picture in Picture is unavailable for this movie")
+            return
+        }
+        let session = TVPictureInPicture(view: self, revision: revision, live: live, state: state, promise: promise)
+        pip = session
+        if !session.start(on: player, in: picture, expiresAtMs: expiresAtMs) {
+            pip = nil
+            session.disconnect()
+        }
+    }
+
+    private func pictureChange(_ session: TVPictureInPicture, active: Bool, closed: Bool, ended: Bool = false) {
+        onPictureInPictureChange(["revision": session.revision, "active": active, "closed": closed,
+                                  "time": resumePosition, "paused": closed || resumePaused, "ended": ended])
+    }
+
+    func refreshPicture(_ session: TVPictureInPicture) {
+        guard session === pip, let player else { return }
+        guard let state = try? snapshot(player, statistics: false), state["trackRevision"] as? Int == session.revision else {
+            finishPicture(session, close: true)
+            return
+        }
+        resumePaused = state["paused"] as? Bool != false
+        session.update(state)
+        let inactive = backgrounded || UIApplication.shared.applicationState != .active
+        if state["ended"] as? Bool == true { finishPicture(session, close: inactive, ended: true) }
+        else if inactive { pictureChange(session, active: true, closed: false) }
+    }
+
+    func finishPicture(_ session: TVPictureInPicture, close: Bool = false, ended: Bool = false) {
+        guard session === pip, let player else { return }
+        let inactive = backgrounded || UIApplication.shared.applicationState != .active
+        if !close, inactive, session.started {
+            // AVKit may finish restoring the window before didBecomeActive.
+            // Keep the sample renderer until Metal submissions are safe again.
+            pendingMetal = true
+            return
+        }
+        if let state = try? snapshot(player, statistics: false) { resumePaused = state["paused"] as? Bool != false }
+        guard session === pip else { return }
+        pendingMetal = false
+        pip = nil
+        if close {
+            source = nil
+            releasePlayer()
+        } else if inactive || !mm_ios_player_set_sample_output(player, nil) {
+            if inactive { resumePaused = true }
+            destroyDecoder()
+            attempted = false
+            if !inactive { openIfReady() }
+        }
+        session.disconnect()
+        pictureChange(session, active: false, closed: close, ended: ended)
     }
 
     private func openIfReady() {
@@ -212,6 +298,10 @@ final class TVPlaybackView: ExpoView {
             else { throw playbackError("Invalid playback state") }
         if let message = state["error"] as? String {
             failure = message
+            if let pip, backgrounded || UIApplication.shared.applicationState != .active {
+                pictureChange(pip, active: false, closed: true)
+                source = nil
+            }
             destroyDecoder()
             updateIdleTimer(playing: false)
             throw playbackError(message)
@@ -258,7 +348,9 @@ final class TVPlaybackView: ExpoView {
         var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false]
         if let player {
             state = try snapshot(player, statistics: false)
-            if protectedSource {
+            state["pictureInPictureAvailable"] = pip != nil || canPresentPicture(player, state: state)
+            state["pictureInPictureActive"] = pip?.started == true
+            if protectedSource || pip != nil {
                 state["playbackFilters"] = [String]()
                 state["videoShaderAvailable"] = false
                 state["videoMaskProviders"] = [String]()
@@ -278,7 +370,10 @@ final class TVPlaybackView: ExpoView {
     }
 
     func setPaused(_ value: Bool?) throws {
-        if value == true && backgrounded { resumePaused = true; return }
+        if pip == nil, backgrounded || UIApplication.shared.applicationState != .active {
+            resumePaused = true
+            return
+        }
         if player == nil && failure != nil && source != nil {
             failure = nil
             attempted = false
@@ -330,14 +425,14 @@ final class TVPlaybackView: ExpoView {
     }
 
     func updateForegroundMask(revision: Int, update: String) throws {
-        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+        guard !protectedSource, pip == nil, let player, let revision = UInt64(exactly: revision),
               mm_ios_player_update_foreground_mask(player, revision, update) else {
             throw playbackError("Foreground mask surface unavailable")
         }
     }
 
     func playbackFilter(revision: Int, request: String) throws -> String {
-        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+        guard !protectedSource, pip == nil, let player, let revision = UInt64(exactly: revision),
               let reply = mm_ios_playback_filter(player, revision, request) else {
             throw playbackError("Playback filter unavailable")
         }
@@ -346,14 +441,14 @@ final class TVPlaybackView: ExpoView {
     }
 
     func timelinePreview(revision: Int, request: String) -> String {
-        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+        guard !protectedSource, pip == nil, let player, let revision = UInt64(exactly: revision),
               let reply = mm_ios_timeline_preview(player, revision, request) else { return "empty" }
         defer { mm_ios_player_free_string(reply) }
         return String(cString: reply)
     }
 
     func setVideoShaders(revision: Int, selection: String) throws {
-        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+        guard !protectedSource, pip == nil, let player, let revision = UInt64(exactly: revision),
               mm_ios_player_set_video_shaders(player, revision, selection, NSTemporaryDirectory()) else {
             throw playbackError("Video shader surface unavailable")
         }
@@ -365,7 +460,7 @@ final class TVPlaybackView: ExpoView {
     }
 
     func queueMusic(revision: Int, url: String, gainDb: Double, sourcePluginId: String) throws {
-        guard !protectedSource, let player, let revision = UInt64(exactly: revision),
+        guard !protectedSource, pip == nil, let player, let revision = UInt64(exactly: revision),
               mm_ios_player_music_queue(player, revision, url, gainDb, sourcePluginId) else { throw playbackError("Music queue unavailable") }
         queuedMusic = url.isEmpty ? nil : (revision, url, sourcePluginId)
     }
@@ -426,7 +521,7 @@ public final class TVPlaybackModule: Module {
             return text
         }
         View(TVPlaybackView.self) {
-            Events("onSurfaceAttached")
+            Events("onSurfaceAttached", "onPictureInPictureChange")
             Prop("source") { (view: TVPlaybackView, value: String?) in view.setSource(value) }
             AsyncFunction("openNetwork") { (view: TVPlaybackView, url: String, _: String, position: Double, paused: Bool, protectedContent: Bool, options: [String: String]) in
                 try view.openNetwork(url, position: position, paused: paused, protectedContent: protectedContent,
@@ -446,6 +541,9 @@ public final class TVPlaybackModule: Module {
             }
             AsyncFunction("playbackState") { (view: TVPlaybackView, includeStatistics: Bool) in
                 try view.state(includeStatistics: includeStatistics)
+            }
+            AsyncFunction("pictureInPicture") { (view: TVPlaybackView, revision: Int, live: Bool, expiresAtMs: Double, promise: Promise) in
+                view.pictureInPicture(revision: revision, live: live, expiresAtMs: expiresAtMs, promise: promise)
             }
             AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool?) in try view.setPaused(value) }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }

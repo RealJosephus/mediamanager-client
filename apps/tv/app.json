@@ -11,6 +11,7 @@
     "ios": {
       "bundleIdentifier": "dev.mediamanager.tv",
       "infoPlist": {
+        "UIBackgroundModes": ["audio"],
         "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": false, "NSAllowsLocalNetworking": true },
         "NSLocalNetworkUsageDescription": "Connect to local media servers and transfer a rules file when you choose Import or Export on Apple TV."
       }

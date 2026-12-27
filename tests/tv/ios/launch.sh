@@ -35,6 +35,7 @@ PY
 xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \
   -destination "id=$device" -derivedDataPath "$out/build" CODE_SIGNING_ALLOWED=NO build > "$out/build.log" || { tail -n 100 "$out/build.log"; exit 1; }
 app="$out/build/Build/Products/Release-appletvsimulator/MediaManager.app"
+plutil -extract UIBackgroundModes json -o - "$app/Info.plist" | jq -e 'index("audio") != null'
 node tests/tv/verify-bytecode.mjs "$app/main.jsbundle"
 diff -r apps/tv/modules/media-player/apple/VideoMasks "$app/VideoMasks"
 cmp apps/tv/modules/rule-files/apple/Rules.html "$(find "$app" -path '*/TVRuleFiles.bundle/Rules.html' -print -quit)"

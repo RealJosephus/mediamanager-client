@@ -1,3 +1,4 @@
+import AVKit
 import CoreImage
 import XCTest
 
@@ -79,6 +80,52 @@ final class FocusTests: XCTestCase {
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.wait(for: .runningBackgroundSuspended, timeout: 5))
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
+    }
+
+    @MainActor
+    func exercisePictureInPicture(background: Bool) {
+        let remote = XCUIRemote.shared
+        let label = "Picture in picture"
+        let button = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        let metal = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gpu-next' AND label CONTAINS 'h264'")).firstMatch
+        let samples = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'avsamplebuffer' AND label CONTAINS 'h264'")).firstMatch
+        selectButton("Statistics")
+        XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
+        let decoder = metal.label.components(separatedBy: " · ")
+        if AVPictureInPictureController.isPictureInPictureSupported() && decoder.contains("videotoolbox") {
+            selectButton(label, type: .any)
+            XCTAssertTrue(samples.waitForExistence(timeout: 12), app.debugDescription)
+            let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let value = button.value as? String
+                return button.isEnabled && (value == "1" || value?.components(separatedBy: ", ").contains("checked") == true)
+            }, object: button)
+            XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 12), .completed, app.debugDescription)
+            let evidence = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            evidence.name = "VideoToolbox movie in system Picture in Picture"
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            if background {
+                remote.press(.playPause)
+                XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5), app.debugDescription)
+                remote.press(.home)
+                XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5), app.debugDescription)
+                RunLoop.current.run(until: Date().addingTimeInterval(2))
+                XCTAssertEqual(app.state, .runningBackground)
+                app.activate()
+                XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
+                XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5), app.debugDescription)
+                remote.press(.playPause)
+            }
+            XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
+            // tvOS can restore the inline renderer when the app is activated.
+            if samples.exists { selectButton(label, type: .any) }
+            XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertFalse(samples.exists, app.debugDescription)
+        } else {
+            XCTAssertFalse(button.exists, app.debugDescription)
+            print("Picture in Picture is unavailable on this device or decoder: \(metal.label)")
+        }
+        selectButton("Statistics")
     }
 
     @MainActor
@@ -172,6 +219,10 @@ final class FocusTests: XCTestCase {
         selectButton("Subtitle delay [(]ms[)] · -10 ms")
         remote.press(.menu)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        // The server log must still show one direct session, the same source
+        // tracks and an unchanged paused position at the quality handover.
+        exercisePictureInPicture(background: false)
+        _ = try pixel([255, 0, 254], name: "Original movie after picture restoration")
         selectButton("Playback settings")
         selectButton("Player volume −5%")
         XCTAssertTrue(app.staticTexts["95%"].waitForExistence(timeout: 5), app.debugDescription)
@@ -689,6 +740,8 @@ final class FocusTests: XCTestCase {
         remote.press(.menu)
         XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
         _ = try pixel([0, 0, 255], name: "French subtitles", x: 240 / 320, y: 32 / 180)
+        exercisePictureInPicture(background: true)
+        _ = try pixel([0, 0, 255], name: "French subtitles after picture restoration", x: 240 / 320, y: 32 / 180)
         cycleForeground()
         XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
         _ = try pixel([0, 0, 255], name: "Restored French subtitles", x: 240 / 320, y: 32 / 180)
