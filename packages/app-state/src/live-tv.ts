@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
-import type { SourceChannelEntry, SourceEpgProgram, SourceGuideRange, SourceGuideSettings, SourceMediaCard, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
+import type { SourceChannelEntry, SourceChannelTag, SourceEpgProgram, SourceGuideRange, SourceGuideSettings, SourceMediaCard, SourceProgramFilter, SourceSuggestedProgram, SourceRecordingDefaults,
   SourceRecordingEntry, SourceRecordingScheduleRequest, SourceRecordingTimer, SourceSeriesRecordingOptions } from '@mediamanager/plugin-sdk';
 import type { createLibraryHub } from './library.ts';
 
-export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
+export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'liveChannelTags' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
   | 'liveGuideRange' | 'liveProgram' | 'programTimer' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
@@ -89,8 +89,9 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const linkedStart = linked?.broadcast?.startIso, linkedEnd = linked?.broadcast?.endIso;
   const [section, changeSection] = useState<GuideSection>('onNow');
   const [features, setFeatures] = useState({ recordings: false, timers: false, options: false, programTimer: false, suggestions: false,
-    favorites: false, favoriteAction: false });
+    favorites: false, favoriteAction: false, tags: false });
   const [favorites, filterFavorites] = useState(false);
+  const [tags, filterTags] = useState<readonly SourceChannelTag[]>([]);
   const [favoriteBusy, setFavoriteBusy] = useState(false);
   const [favoriteError, setFavoriteError] = useState<'library:forbidden' | 'library:requestError'>();
   const [filter, changeFilter] = useState<SourceProgramFilter>({ when: 'now' });
@@ -277,12 +278,13 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       if (channel) entries = [channel];
       else if (retry?.length) entries = retry;
       else {
-        const page = await api.liveChannels(slotId, offset, favorites, { guideOrder, guideChannelStyle, showGuideChannelNumber });
+        const page = await api.liveChannels(slotId, offset, favorites, { guideOrder, guideChannelStyle, showGuideChannelNumber,
+          ...(tags.length ? { tagIds: tags.map(tag => tag.id) } : {}) });
         if (!active) return;
         setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable,
           programTimer: page.programTimerAvailable,
           options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable,
-          favorites: page.favoritesAvailable, favoriteAction: page.favoriteActionAvailable });
+          favorites: page.favoritesAvailable, favoriteAction: page.favoriteActionAvailable, tags: page.tagsAvailable });
         entries = page.entries;
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
@@ -307,7 +309,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     });
     return () => { active = false; };
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
-    favorites, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId, pageRefresh]);
+    favorites, tags, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId, pageRefresh]);
 
   // A single series edit may publish many individual recording events. Read
   // just the visible account and window. Keep the underlying page dirty while
@@ -348,12 +350,21 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     return () => { active = false; clearTimeout(handle); };
   }, [api, slotId, linkedId, recordingRevision, foreground, loading, saving, setup, timer, program, revision]);
 
-  function toggleFavorites() {
-    if (!features.favorites || channel || pendingWrite.current || isSuggestions || isRecordings || timersOpen) return;
+  function resetChannelPage() {
     retryChannels.current = undefined;
     setChannels([]); setPrograms([]); setNext(null); setChannelPages([0]);
     setLoading(true); setNotice(undefined); setError(undefined);
+  }
+  function toggleFavorites() {
+    if (!features.favorites || channel || pendingWrite.current || isSuggestions || isRecordings || timersOpen) return;
+    resetChannelPage();
     filterFavorites(value => !value);
+  }
+  function setTags(next: readonly SourceChannelTag[]) {
+    if (!features.tags || channel || pendingWrite.current || isSuggestions || isRecordings || timersOpen) return;
+    if (tags.length === next.length && next.every(tag => tags.some(current => current.id === tag.id))) return;
+    resetChannelPage();
+    filterTags(next);
   }
   async function toggleChannelFavorite() {
     if (!channel || typeof channel.favorite !== 'boolean' || !features.favoriteAction || pendingWrite.current) return;
@@ -518,6 +529,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   return {
     sections, section, setSection, recordings, isRecordings, suggestions, isSuggestions, filter, setFilter,
     favorites, toggleFavorites: features.favorites ? toggleFavorites : undefined, favoriteError, guideChannelStyle,
+    tagFilter: features.tags && !channel && !isSuggestions && !isRecordings && !timersOpen && !target
+      ? { api, slotId, selected: tags, apply: setTags } : undefined,
     toggleChannelFavorite: features.favoriteAction && typeof channel?.favorite === 'boolean' ? toggleChannelFavorite : undefined,
     channels, byChannel, channel, setChannel, program: timer ? undefined : program, chooseProgram, timers, timersOpen, timer, chooseTimer,
     timerFromProgram: !!(program && timer),
@@ -573,6 +586,42 @@ export function validTimerValue(value: string, minimum: number, original?: numbe
 }
 
 export type LiveGuide = ReturnType<typeof useLiveGuide>;
+
+export type ChannelTagFilter = NonNullable<LiveGuide['tagFilter']>;
+
+/** Mount only while the picker is open. Paging and search change the visible
+ * rows, never the draft. The guide keeps its applied selection on dismissal. */
+export function useChannelTagPicker({ api, slotId, selected, apply }: ChannelTagFilter) {
+  const [draft, setDraft] = useState(selected);
+  const [text, setText] = useState('');
+  const [request, setRequest] = useState({ query: '', offsets: [0] });
+  const [result, setResult] = useState<{ request: typeof request;
+    page?: Awaited<ReturnType<LiveTvLibrary['liveChannelTags']>>; error?: 'library:forbidden' | 'library:requestError' }>();
+  useEffect(() => {
+    let current = true;
+    void api.liveChannelTags(slotId, request.offsets.at(-1), request.query).then(page => {
+      if (current) setResult({ request, page });
+    }, reason => {
+      if (current) setResult({ request, error: reason instanceof Error && reason.message === 'forbidden'
+        ? 'library:forbidden' : 'library:requestError' });
+    });
+    return () => { current = false; };
+  }, [api, slotId, request]);
+  const active = result?.request === request ? result : undefined;
+  const next = active?.page?.next;
+  const has = (id: string) => draft.some(tag => tag.id === id);
+  const search = (value: string) => setRequest({ query: value.trim(), offsets: [0] });
+  return {
+    entries: active?.page?.entries ?? [], error: active?.error, loading: !active, draft,
+    text, setText, query: request.query, search, has,
+    toggle(tag: SourceChannelTag) {
+      setDraft(rows => rows.some(row => row.id === tag.id) ? rows.filter(row => row.id !== tag.id) : [...rows, tag]);
+    },
+    clear: () => setDraft([]), save: () => apply(draft), retry: () => setRequest({ ...request }),
+    previous: request.offsets.length > 1 ? () => setRequest({ ...request, offsets: request.offsets.slice(0, -1) }) : undefined,
+    next: next != null ? () => setRequest({ ...request, offsets: [...request.offsets, next] }) : undefined,
+  };
+}
 
 /** Place simultaneous listings on separate rows and clip broadcasts spanning the visible window. */
 export function positionPrograms(programs: readonly SourceEpgProgram[], startIso: string, endIso: string) {

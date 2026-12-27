@@ -11,6 +11,7 @@ import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { Confirmation, DiscardChanges, Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
+import { ChannelTags } from './live-channel-tags';
 import { bindRailDrag, CatalogTabs } from './catalog-rail';
 import { ChoiceMenu, MultiChoiceMenu, NumberStepper, SettingSwitch } from './selection-controls';
 import './library-live-tv.css';
@@ -34,6 +35,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const t = useMessages();
   const api = useMemo<LiveTvLibrary>(() => ({
     liveChannels: (...args) => source.call('liveChannels', ...args),
+    liveChannelTags: (...args) => source.call('liveChannelTags', ...args),
     setChannelFavorite: (...args) => source.call('setChannelFavorite', ...args),
     livePrograms: (...args) => source.call('livePrograms', ...args),
     liveProgram: (...args) => source.call('liveProgram', ...args),
@@ -129,6 +131,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
           {!detail && !target && <>
             {!channel && slots.length > 1 && <ChoiceMenu hideLabel label={t('library:activeSource')}
               value={slot.slotId} choices={accountChoices(slots, locale)} onChange={choose} />}
+            {guide.tagFilter && <ChannelTags filter={guide.tagFilter} />}
             {!channel && guide.toggleFavorites && !guide.isSuggestions && !guide.isRecordings && !guide.timersOpen &&
               <IconButton icon={guide.favorites ? 'heart-filled' : 'heart'} role="switch" aria-checked={guide.favorites}
                 label={t('library:favoriteChannelsOnly')} caption={t('library:favoriteChannelsOnly')}

@@ -805,7 +805,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         return fetch(input, init);
       } });
       try {
-        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels.admin);
+        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels);
         assert.deepEqual(assignments, ['c2', '', 'c1']);
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));

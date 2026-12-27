@@ -113,6 +113,8 @@
   "allProgramCategories": "كل الفئات",
   "noSuggestedPrograms": "لا توجد برامج تطابق عوامل التصفية هذه.",
   "favoriteChannelsOnly": "القنوات المفضلة فقط",
+  "channelTags": "وسوم القنوات",
+  "noChannelTags": "لا توجد وسوم للقنوات.",
   "noFavoriteChannels": "لا توجد قنوات مفضلة بعد.",
   "guideChannels": "القنوات",
   "recordings": "التسجيلات",

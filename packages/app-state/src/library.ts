@@ -33,7 +33,7 @@ import { checkPreference, type LibraryPersistence, type PreferenceName } from '@
 import { searchGroupStore } from './search-scope.ts';
 import type { SourceCollectionEdit, SourceItemRefreshRequest, SourcePlaylistEdit, SourcePlaylistSettingsChange, SourcePresentationRequest, SourceHomeView, SourceSearchRequest, SourcePresentationPatch, SourceHomeEdit, SourceLibraryRequest, SourceLibrarySort } from '@mediamanager/plugin-sdk';
 import { libraryOrders, type LibraryOrders, type OrderedPresentation } from './library-orders.ts';
-import type { SourceEpgProgram, SourceGuideSettings, SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
+import type { SourceChannelQuery, SourceEpgProgram, SourceProgramFilter, SourceRecordingEdit, SourceRecordingScheduleRequest, SourceRecordingTimer } from '@mediamanager/plugin-sdk';
 
 export interface RealtimeSlot extends SourceRealtimeConnection {
   slotId: string;
@@ -1923,15 +1923,31 @@ export function createLibraryHub(
       if (!session.hideFromResume) throw new Error('unsupported');
       await withPersonalAccess(slotId, 'online', () => session.hideFromResume!(itemId, hidden));
     },
-    async liveChannels(slotId: string, offset = 0, favorites = false, settings?: SourceGuideSettings) {
+    async liveChannelTags(slotId: string, offset = 0, search = '') {
+      const session = liveSession(slotId);
+      if (!session.listChannelTags) throw new Error('unsupported');
+      const limit = 20;
+      const rows = await withPersonalAccess(slotId, 'online', () => session.listChannelTags!(offset, limit + 1, search.trim()));
+      const ids = new Set<string>();
+      const entries = rows.slice(0, limit).map(row => {
+        if (typeof row?.id !== 'string' || !row.id || ids.has(row.id) || typeof row.name !== 'string' || !row.name.trim()) {
+          throw new Error('response');
+        }
+        ids.add(row.id);
+        return { id: row.id, name: row.name };
+      });
+      return { entries, next: rows.length > limit ? offset + limit : null };
+    },
+    async liveChannels(slotId: string, offset = 0, favorites = false, settings?: SourceChannelQuery) {
       const session = liveSession(slotId);
       const list = favorites ? session.listFavoriteChannels : session.listChannels;
-      if (!list) throw new Error('unsupported');
+      if (!list || settings?.tagIds?.length && !session.listChannelTags) throw new Error('unsupported');
       const limit = 12;
       const rows = await withPersonalAccess(slotId, 'online', () => list.call(session, offset, limit + 1, settings));
       const entries = rows.slice(0, limit).map(row => settings?.showGuideChannelNumber === false ? { ...row, number: undefined } : row);
       return { entries, next: rows.length > limit ? offset + limit : null,
         favoritesAvailable: !!session.listFavoriteChannels, favoriteActionAvailable: !!session.setFavorite,
+        tagsAvailable: !!session.listChannelTags,
         recordingsAvailable: !!session.listRecordings, timersAvailable: !!session.listRecordingTimers,
         programTimerAvailable: programTimerAccess(session),
         recordingOptionsAvailable: !!session.recordingDefaults, suggestionsAvailable: !!session.listSuggestedPrograms,

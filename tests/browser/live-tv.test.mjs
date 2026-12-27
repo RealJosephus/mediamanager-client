@@ -24,6 +24,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
   const requests = [];
+  const tagReads = [], filteredReads = [];
+  const tagRows = [{ Id: 'coast', Name: 'Coastal' },
+    ...Array.from({ length: 19 }, (_, i) => ({ Id: 'market-' + i, Name: 'Market ' + (i + 1) })),
+    { Id: 'region', Name: 'Regional' }];
   const failures = new Map();
   const favoritePath = 'UserFavoriteItems/' + channel;
   let favorite = false;
@@ -75,12 +79,26 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       favorite = req.method === 'POST';
       return res.writeHead(204).end();
     }
-    if (path === 'LiveTv/Channels') {
+    if (path === 'emby/LiveTv/ChannelTags') {
+      const { UserId, StartIndex, Limit, SearchTerm } = Object.fromEntries(url.searchParams);
+      assert.equal(UserId, user);
+      assert.equal(Limit, '21');
+      tagReads.push({ offset: Number(StartIndex), query: SearchTerm });
+      const rows = tagRows.filter(tag => !SearchTerm || tag.Name.includes(SearchTerm));
+      return json({ Items: rows.slice(+StartIndex, +StartIndex + +Limit), TotalRecordCount: rows.length });
+    }
+    if (path === 'LiveTv/Channels' || path === 'emby/LiveTv/Channels') {
+      const tags = url.searchParams.get('TagIds')?.split(',');
+      if (path.startsWith('emby/')) {
+        assert.ok(tags?.length);
+        filteredReads.push(Object.fromEntries(url.searchParams));
+      } else assert.equal(tags, undefined);
       const rows = [
         { Id: channel, Name: 'Studio TV', Number: '7', UserData: { IsFavorite: favorite }, ImageTags: { Primary: 'station' } },
         { Id: other, Name: 'Regional TV', Number: '8', UserData: { IsFavorite: false }, ImageTags: { Primary: 'missing' } },
       ];
-      const Items = rows.filter(row => url.searchParams.get('IsFavorite') !== 'true' || row.UserData.IsFavorite);
+      const Items = rows.filter(row => (!tags || tags.includes(row.Id === channel ? 'coast' : 'region')) &&
+        (url.searchParams.get('IsFavorite') !== 'true' || row.UserData.IsFavorite));
       return json({ Items, TotalRecordCount: Items.length });
     }
     if (path === 'LiveTv/GuideInfo') return json({
@@ -221,10 +239,60 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('7 · Studio TV').and(page.locator(':focus')).waitFor();
     await nowPlaying.waitFor();
     const favoritesOnly = page.getByRole('switch', { name: 'Favorite channels only' });
+    const channelTags = button('Channel tags');
+    const picker = page.getByRole('dialog', { name: 'Channel tags' });
+    const pick = name => picker.getByRole('button', { name, exact: true });
+    const coastal = picker.getByRole('checkbox', { name: 'Coastal' });
+    const regional = picker.getByRole('checkbox', { name: 'Regional' });
+    assert.equal(tagReads.length, 0);
+    failures.set('GET emby/LiveTv/ChannelTags', 503);
+    await channelTags.click();
+    await pick('Retry').waitFor();
+    failures.clear();
+    await pick('Retry').click();
+    await coastal.click();
+    assert.equal(await coastal.getAttribute('aria-checked'), 'true');
+    await page.keyboard.press('Escape');
+    await channelTags.and(page.locator(':focus')).waitFor();
+    assert.equal(filteredReads.length, 0);
+    await channelTags.click();
+    await coastal.waitFor();
+    assert.equal(await coastal.getAttribute('aria-checked'), 'false');
+    await coastal.click();
+    await pick('Next page').click();
+    await regional.click();
+    assert.equal(tagReads.at(-1).offset, 20);
+    await pick('Previous page').click();
+    await coastal.waitFor();
+    assert.equal(await coastal.getAttribute('aria-checked'), 'true');
+    const searchTags = picker.getByRole('searchbox', { name: 'Search' });
+    await searchTags.fill('Regional');
+    await searchTags.press('Enter');
+    await regional.waitFor();
+    assert.deepEqual(tagReads.at(-1), { offset: 0, query: 'Regional' });
+    assert.equal(await regional.getAttribute('aria-checked'), 'true');
+    assert.ok(await picker.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth &&
+      dialog.getBoundingClientRect().right <= innerWidth && dialog.getBoundingClientRect().left >= 0));
+    await regional.click();
+    await pick('Apply').click();
+    await button('8 · Regional TV').waitFor({ state: 'detached' });
+    await nowPlaying.waitFor();
+    assert.equal(filteredReads.at(-1).TagIds, 'coast');
+    assert.equal(await channelTags.getAttribute('aria-pressed'), 'true');
     await favoritesOnly.click();
     await page.getByText('No favorite channels yet.').waitFor();
+    assert.equal(filteredReads.at(-1).IsFavorite, 'true');
+    assert.equal(filteredReads.at(-1).TagIds, 'coast');
     assert.equal(await button('7 · Studio TV').count(), 0);
     await favoritesOnly.click();
+    await nowPlaying.waitFor();
+    await channelTags.click();
+    await coastal.waitFor();
+    assert.equal(await coastal.getAttribute('aria-checked'), 'true');
+    await pick('Clear all').click();
+    await pick('Apply').click();
+    await button('8 · Regional TV').waitFor();
+    assert.equal(await channelTags.getAttribute('aria-pressed'), 'false');
     await button('7 · Studio TV').click();
     failures.set('POST ' + favoritePath, 503);
     await button('Favorite').click();

@@ -144,6 +144,36 @@
   .live-cell-text { gap: 0; }
   .live-cell-text .live-tags { display: none; }
 }
+.live-filter-button[aria-pressed=true] { color: var(--mm-ink); background: var(--mm-surface-3); }
+.live-tag-picker[open] { display: flex; flex-direction: column; padding: clamp(12px, 4vw, 22px); }
+.live-tag-picker .live-tag-search { display: flex; gap: var(--mm-space-sm); }
+.live-tag-search > div { position: relative; flex: 1; min-width: 0; }
+.live-tag-search input { width: 100%; padding-inline-end: var(--tap-target); }
+.live-tag-search .search-clear { position: absolute; inset-inline-end: 0; inset-block: 0; width: var(--tap-target); }
+.live-tag-search input::-webkit-search-cancel-button { display: none; }
+.live-tag-results {
+  min-height: var(--tap-target); overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  margin-block: var(--mm-space-sm); scrollbar-gutter: stable;
+}
+.live-tag-results > button {
+  display: flex; align-items: center; gap: var(--mm-space-md); width: 100%; min-height: var(--tap-target);
+  text-align: start; padding: var(--mm-space-sm); border-radius: var(--control-radius);
+}
+.live-tag-results > button:is(:hover, :focus-visible) { background: var(--mm-surface-3); }
+.live-tag-results > button span { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px;
+  border: 1px solid var(--mm-ink-secondary); border-radius: 6px; }
+.live-tag-results > button[aria-checked=true] span { background: var(--mm-ink); color: var(--mm-canvas); }
+.live-tag-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--mm-space-sm); font-size: 14px; }
+.live-tag-summary span { flex: 1 1 9rem; }
+.live-tag-picker .dialog-actions nav { display: flex; margin-inline-end: auto; }
+@container (width < 820px) {
+  .live-guide .live-filter-button .mm-icon-caption { display: none; }
+}
+@media (max-height: 340px) {
+  .live-tag-picker[open] { padding-block: 8px; }
+  .live-tag-picker h2 { font-size: 16px; margin-block-end: 6px; }
+}
+
 .live-filters {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: var(--panel-gap); max-width: 42rem; margin-block: var(--panel-gap);

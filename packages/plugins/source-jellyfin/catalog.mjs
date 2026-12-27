@@ -1229,7 +1229,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     return result;
   };
 
-  const { listChannels, listFavoriteChannels } = guideChannels(read, userId, identifier, resolveUrl, false);
+  const { listChannels, listFavoriteChannels } = guideChannels(read, userId, identifier, resolveUrl);
   const { guideRange, epgGrid, programDetails, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, false);
 
   const { recordingDefaults, scheduleRecording, listRecordingTimers, recordingTimer, editRecordingTimer, cancelRecordingTimer } = recorderTimers({

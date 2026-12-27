@@ -113,6 +113,8 @@
   "allProgramCategories": "Alle Kategorien",
   "noSuggestedPrograms": "Für diese Filter wurden keine Sendungen gefunden.",
   "favoriteChannelsOnly": "Nur Lieblingssender",
+  "channelTags": "Sender-Tags",
+  "noChannelTags": "Keine Sender-Tags verfügbar.",
   "noFavoriteChannels": "Noch keine Lieblingssender.",
   "guideChannels": "Sender",
   "recordings": "Aufnahmen",

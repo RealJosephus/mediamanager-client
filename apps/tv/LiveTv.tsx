@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { ProgramGrid } from './ProgramGrid';
+import { ChannelTags } from './ChannelTags';
 import { TVChoices } from './PluginFields';
 import { Action, CatalogTabs, ConfirmationDialog, LibraryHeading, NavigationAction, actionListContent } from './Action';
 import type { openLibrary } from './library';
@@ -165,8 +166,11 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
           item.channelName, item.startIso && guide.formats.date.format(new Date(item.startIso)), programTime(guide, item, true)].filter(Boolean).join(' · ')}
           press={() => guide.chooseTimer(item)} /></View>} />}
     </> : <>
-      {!channel && guide.toggleFavorites && <View className="flex-row"><Action label={t('library:favoriteChannelsOnly')}
-        toggle checked={guide.favorites} press={guide.toggleFavorites} /></View>}
+      {!channel && (guide.toggleFavorites || guide.tagFilter) && <View className="flex-row flex-wrap gap-3">
+        {guide.toggleFavorites && <Action label={t('library:favoriteChannelsOnly')}
+          toggle checked={guide.favorites} press={guide.toggleFavorites} />}
+        {guide.tagFilter && <ChannelTags filter={guide.tagFilter} />}
+      </View>}
       {(channel || guide.section === 'grid') && <TVFocusGuideView autoFocus style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {guide.calendar && <TVChoices label={t('library:guideDate')} selected={[guide.calendar.value]} disabled={false}
           choices={guide.calendar.choices} choose={guide.selectDate} />}

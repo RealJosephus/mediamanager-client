@@ -173,6 +173,8 @@ assert.equal(spoken.at(-1).position, 700_000_000);
 assert.equal(spoken.at(-1).paused, true);
 
 const live = session('Studio TV');
+assert.ok(requests.some(r => r.path === 'emby/LiveTv/ChannelTags' && !r.status));
+assert.ok(requests.some(r => r.path === 'emby/LiveTv/Channels' && r.tags === 'coast'));
 assert.equal(live.at(-1).paused, true, 'Release the paused live channel');
 const open = requests.findIndex(r => r.path === 'LiveStreams/Open' && r.method === 'POST');
 const playlist = requests.findIndex(r => r.path === 'live/live.m3u8' && r.method === 'GET' && !r.status);

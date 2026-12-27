@@ -705,6 +705,10 @@ export interface SourceChannelEntry {
 }
 
 export type SourceGuideSettings = Pick<SourceDisplaySettings, 'guideOrder' | 'guideChannelStyle' | 'showGuideChannelNumber'>;
+export interface SourceChannelTag { id: string; name: string }
+/** Tag identities are scoped to this source account. Apply any selected tag
+ * together with the favorite filter before slicing the channel page. */
+export type SourceChannelQuery = SourceGuideSettings & { tagIds?: readonly string[] };
 
 export interface SourceEpgProgram {
   id: string;
@@ -1201,7 +1205,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   photo?(id: string): Promise<SourcePhotoEntry>;
   browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';
-  listChannels?(offset?: number, limit?: number, settings?: SourceGuideSettings): Promise<readonly SourceChannelEntry[]>;
+  listChannels?(offset?: number, limit?: number, settings?: SourceChannelQuery): Promise<readonly SourceChannelEntry[]>;
+  /** Offer only if both channel lists support tag filtering. Search is applied before paging. */
+  listChannelTags?(offset: number, limit: number, search: string): Promise<readonly SourceChannelTag[]>;
   /** Page the account's favorites at the source, before applying the page limit. */
   listFavoriteChannels?: SourceSession['listChannels'];
   epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;

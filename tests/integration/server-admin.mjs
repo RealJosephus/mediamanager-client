@@ -421,21 +421,22 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
 
 // Use future broadcasts so the real scheduler plans both episodes without
 // opening the placeholder stream or touching a recording library.
-function recordingListings() {
+function recordingListings(kids) {
+  const category = kids ? '<category>kids</category>' : '';
   const first = Math.floor(Date.now() / 3600000) * 3600000 + 36 * 3600000;
   const xmlDate = ms => new Date(ms).toISOString().replaceAll(/[-:T]/gu, '').slice(0, 14) + ' +0000';
   const listings = [first, first + 86400000].map((start, index) =>
     '<programme start="' + xmlDate(start) + '" stop="' + xmlDate(start + 3600000) + '" channel="c1">' +
     '<title>Studio reports</title><sub-title>Report ' + (index + 1) + '</sub-title>' +
-    '<episode-num system="xmltv_ns">0.' + index + '.0</episode-num>' +
+    category + '<episode-num system="xmltv_ns">0.' + index + '.0</episode-num>' +
     (index === 0 ? '<new />' : '<previously-shown />') + '</programme>');
   const now = Date.now();
   const current = '<programme start="' + xmlDate(now - 600000) + '" stop="' + xmlDate(now + 3600000) +
-    '" channel="c1"><title>Morning shuttle</title></programme>';
+    '" channel="c1"><title>Morning shuttle</title>' + category + '</programme>';
   return { first, xml: current + listings.join('') };
 }
 
-async function verifyRecorder(recorder, first) {
+async function verifyRecorder(recorder, first, secondGuide) {
   const start = new Date(first - 3600000).toISOString(), end = new Date(first + 26 * 3600000).toISOString();
   const deadline = Date.now() + 90000;
   let episodes = [];
@@ -462,10 +463,29 @@ async function verifyRecorder(recorder, first) {
   assert.ok(reports.entries.every(item => item.kind === 'program' && item.channelId === pilot.channelId && item.broadcast));
   assert.deepEqual((await search('No scheduled title')).entries, []);
   const savedChannels = async () => (await recorder.listFavoriteChannels(0, 13)).map(entry => entry.id);
+  let filter;
+  if (secondGuide) {
+    // Both independent source plugins read the guide assembled from the real
+    // playlist and XML listings. Favorites belong to the logged-in viewer.
+    const tags = await recorder.listChannelTags(0, 21, 'Ki');
+    assert.deepEqual(tags.map(row => row.name), ['Kids']);
+    assert.deepEqual(await secondGuide.listChannelTags(0, 21, ''), tags);
+    assert.deepEqual(await secondGuide.listChannelTags(0, 21, 'missing'), []);
+    filter = { tagIds: [tags[0].id] };
+    for (const guide of [recorder, secondGuide]) {
+      assert.deepEqual((await guide.listChannels(0, 13, filter)).map(row => row.id), [pilot.channelId]);
+      assert.deepEqual(await guide.listChannels(1, 13, filter), []);
+      assert.deepEqual(await guide.listFavoriteChannels(0, 13, filter), []);
+    }
+  } else assert.equal(recorder.listChannelTags, undefined);
   assert.ok(!(await savedChannels()).includes(pilot.channelId));
   await recorder.setFavorite(pilot.channelId, true);
   try {
     assert.ok((await savedChannels()).includes(pilot.channelId));
+    if (secondGuide) {
+      assert.deepEqual((await recorder.listFavoriteChannels(0, 13, filter)).map(row => row.id), [pilot.channelId]);
+      assert.deepEqual(await secondGuide.listFavoriteChannels(0, 13, filter), []);
+    }
     assert.equal((await recorder.listChannels()).find(row => row.id === pilot.channelId)?.favorite, true);
   } finally { await recorder.setFavorite(pilot.channelId, false); }
   assert.ok(!(await savedChannels()).includes(pilot.channelId));
@@ -570,7 +590,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.deepEqual(initial.TunerHosts, []);
   assert.deepEqual(initial.ListingProviders, []);
   await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
-  const listings = recordingListings();
+  const listings = recordingListings(kind === 'mediamanager');
   await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
     '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
   await verifyRecordingSettings(owner, read, initial);
@@ -618,7 +638,8 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(updated.EnableAllTuners, true);
   assert.equal(updated.Path, listing.Path);
   if (kind !== 'emby') {
-    await verifyRecorder(recorder, listings.first);
+    if (kind === 'mediamanager') assert.ok(embyChannels?.liveTv);
+    await verifyRecorder(recorder, listings.first, embyChannels?.liveTv);
     const sources = await owner.loadAdminState('live-sources');
     const channels = await owner.loadAdminState(sources.pages.find(page => page.value.startsWith('live-map:')).value);
     assert.ok(validateUiSchema(channels.schema).valid);
@@ -644,7 +665,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     assert.deepEqual((await read()).ListingProviders[0].ChannelMappings, []);
     assert.equal((await open()).values.guideChannel, 'auto');
   }
-  for (const manager of embyChannels ? [embyChannels, owner] : []) {
+  for (const manager of embyChannels ? [embyChannels.admin, owner] : []) {
     const sources = await manager.loadAdminState('live-sources');
     assert.ok(sources.pages.some(entry => entry.value === 'live-channels'));
     const inventory = await manager.loadAdminState('live-channels');

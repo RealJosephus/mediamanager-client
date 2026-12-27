@@ -500,6 +500,15 @@ const server = createServer(async (req, res) => {
       HasSegments: track === spoken, RunTimeTicks: track.RunTimeTicks,
       SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Index: 0, Codec: 'pcm_s16le' }] }] });
   }
+  if (path === 'emby/LiveTv/ChannelTags' && req.method === 'GET' && query.get('UserId') === userId) {
+    record();
+    return list([{ Id: 'coast', Name: 'Coastal stations' }]);
+  }
+  if (path === 'emby/LiveTv/Channels' && req.method === 'GET' && query.get('UserId') === userId) {
+    const tags = query.get('TagIds');
+    record({ tags });
+    return list(tags === 'coast' ? [channel] : []);
+  }
   if (path === 'LiveTv/Channels' && req.method === 'GET') { record(); return list([channel]); }
   if (path === 'LiveTv/GuideInfo' && req.method === 'GET') {
     record();

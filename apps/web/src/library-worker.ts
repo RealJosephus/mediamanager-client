@@ -186,6 +186,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'setCardFavorite': return hub.setCardFavorite(...command.args);
     case 'hideFromResume': return hub.hideFromResume(...command.args);
     case 'liveChannels': return hub.liveChannels(...command.args);
+    case 'liveChannelTags': return hub.liveChannelTags(...command.args);
     case 'setChannelFavorite': return hub.setChannelFavorite(...command.args);
     case 'livePrograms': return hub.livePrograms(...command.args);
     case 'liveProgram': return hub.liveProgram(...command.args);

@@ -12,15 +12,40 @@ const categories = { movie: 'IsMovie', series: 'IsSeries', kids: 'IsKids', news:
 
 /**
  * @param {Read} read @param {string} userId @param {(value: unknown) => string} identifier
- * @param {(path: string) => URL} resolveUrl @param {boolean} channelOrder
+ * @param {(path: string) => URL} resolveUrl
+ * @param {{ channelOrder?: boolean, tagRoot?: string }} [options]
  */
-export function guideChannels(read, userId, identifier, resolveUrl, channelOrder) {
+export function guideChannels(read, userId, identifier, resolveUrl, { channelOrder, tagRoot } = {}) {
+  /** @param {unknown} value */
+  function tagId(value) {
+    const id = identifier(value);
+    if (id.includes(',')) throw new Error('response');
+    return id;
+  }
+  /** @type {NonNullable<Session['listChannelTags']>} */
+  async function listChannelTags(offset, limit, search) {
+    if (!tagRoot || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 ||
+        typeof search !== 'string') throw new Error('request');
+    const query = new URLSearchParams({ UserId: userId, SortBy: 'SortName', SortOrder: 'Ascending',
+      EnableImages: 'false', EnableUserData: 'false', StartIndex: String(offset), Limit: String(limit) });
+    if (search.trim()) query.set('SearchTerm', search.trim());
+    const page = await read(tagRoot + 'ChannelTags', query);
+    return page.Items.map(tag => {
+      if (typeof tag?.Name !== 'string' || !tag.Name.trim()) throw new Error('response');
+      return { id: tagId(tag.Id), name: tag.Name };
+    });
+  }
   /** @param {boolean} favorites @returns {NonNullable<Session['listChannels']>} */
   const listing = favorites => async (offset = 0, limit = 40, settings = {}) => {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
     const query = new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true', EnableUserData: 'true',
       StartIndex: String(offset), Limit: String(limit) });
     if (favorites) query.set('IsFavorite', 'true');
+    const selected = settings.tagIds;
+    if (selected?.length) {
+      if (!tagRoot) throw new Error('unsupported');
+      query.set('TagIds', [...new Set(selected.map(tagId))].join(','));
+    }
     if (channelOrder && settings.guideOrder !== undefined) {
       if (!Object.prototype.hasOwnProperty.call(orders, settings.guideOrder)) throw new Error('request');
       query.set('SortBy', orders[settings.guideOrder]);
@@ -28,7 +53,7 @@ export function guideChannels(read, userId, identifier, resolveUrl, channelOrder
     } else query.set('EnableFavoriteSorting', 'true');
     if (settings.guideChannelStyle === 'name') query.set('EnableImages', 'false');
     else query.set('EnableImageTypes', 'Primary');
-    const page = await read('LiveTv/Channels', query);
+    const page = await read((selected?.length ? tagRoot : 'LiveTv/') + 'Channels', query);
     return page.Items.map(channel => {
       const favorite = channel.UserData?.IsFavorite;
       if (typeof channel.Name !== 'string' || (favorites && favorite !== true)) throw new Error('response');
@@ -40,7 +65,7 @@ export function guideChannels(read, userId, identifier, resolveUrl, channelOrder
         currentProgramTitle: channel.CurrentProgram?.Name };
     });
   };
-  return { listChannels: listing(false), listFavoriteChannels: listing(true) };
+  return { listChannels: listing(false), listFavoriteChannels: listing(true), ...(tagRoot ? { listChannelTags } : {}) };
 }
 
 /**

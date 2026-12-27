@@ -113,6 +113,8 @@
   "allProgramCategories": "All categories",
   "noSuggestedPrograms": "No programs match these filters.",
   "favoriteChannelsOnly": "Favorite channels only",
+  "channelTags": "Channel tags",
+  "noChannelTags": "No channel tags are available.",
   "noFavoriteChannels": "No favorite channels yet.",
   "guideChannels": "Channels",
   "recordings": "Recordings",

@@ -113,6 +113,8 @@
   "allProgramCategories": "Todas las categorías",
   "noSuggestedPrograms": "Ningún programa coincide con estos filtros.",
   "favoriteChannelsOnly": "Solo canales favoritos",
+  "channelTags": "Etiquetas de canales",
+  "noChannelTags": "No hay etiquetas de canales disponibles.",
   "noFavoriteChannels": "Aún no tienes canales favoritos.",
   "guideChannels": "Canales",
   "recordings": "Grabaciones",

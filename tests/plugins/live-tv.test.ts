@@ -47,6 +47,45 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
 }
 
 for (const profile of profiles) {
+  test(profile.name + ' scopes guide tags to the authenticated user and composes them with station filters', async () => {
+    const root = profile.name === 'MediaManager' ? 'emby/LiveTv/' : 'LiveTv/';
+    let rows: object[] = [{ Id: 'coast', Name: 'Coastal news' }];
+    const { session, requests } = await fixture(profile, ({ path, method, url }) => {
+      assert.equal(method, 'GET');
+      assert.equal(url.searchParams.get('UserId'), userId);
+      if (path === root + 'ChannelTags') return Response.json({ Items: rows, TotalRecordCount: 21 });
+      assert.equal(path, root + 'Channels');
+      return Response.json({ Items: [{ Id: channelId, Name: 'Studio', UserData: { IsFavorite: true } }] });
+    });
+    if (profile.name === 'Jellyfin') {
+      assert.equal(session.listChannelTags, undefined);
+      await assert.rejects(session.listChannels!(0, 13, { tagIds: ['coast'] }), /unsupported/);
+      assert.equal(requests.length, 0);
+      return;
+    }
+    assert.ok(session.listChannelTags);
+    assert.deepEqual(await session.listChannelTags(20, 21, ' News '), [{ id: 'coast', name: 'Coastal news' }]);
+    assert.deepEqual(Object.fromEntries(requests[0]!.url.searchParams), {
+      UserId: userId, StartIndex: '20', Limit: '21', SearchTerm: 'News', SortBy: 'SortName', SortOrder: 'Ascending',
+      EnableImages: 'false', EnableUserData: 'false',
+    });
+    const page = await session.listFavoriteChannels!(12, 13, { tagIds: ['coast', 'sports', 'coast'], guideOrder: 'number' });
+    assert.equal(page[0]?.id, channelId);
+    const query = requests[1]!.url.searchParams;
+    assert.equal(query.get('TagIds'), 'coast,sports');
+    assert.equal(query.get('IsFavorite'), 'true');
+    assert.equal(query.get('StartIndex'), '12');
+    assert.equal(query.get('Limit'), '13');
+    if (profile.name === 'Emby') assert.equal(query.get('SortBy'), 'ChannelNumber,SortName');
+    await assert.rejects(session.listChannels!(0, 13, { tagIds: ['coast,sports'] }), /response/);
+    await assert.rejects(session.listChannelTags(-1, 21, ''), /request/);
+    assert.equal(requests.length, 2);
+    for (const row of [{ Id: 'a', Name: ' ' }, { Name: 'Missing ID' }, { Id: 'a,b', Name: 'Ambiguous' }]) {
+      rows = [row];
+      await assert.rejects(session.listChannelTags(0, 21, ''), /response/);
+    }
+  });
+
   test(profile.name + ' treats profile and policy notices as authenticated settings invalidations', async () => {
     const { session, requests } = await fixture(profile, () => assert.fail('Unexpected settings request'));
     for (const name of ['UserUpdated', 'UserConfigurationUpdated', 'UserPolicyUpdated', 'ServerConfigurationUpdated']) {
@@ -692,6 +731,7 @@ test('live TV policy survives restore and the host rejects writes from a read-on
   assert.equal(denied.session.prepareLiveChannel, undefined);
   assert.equal(denied.session.listChannels, undefined);
   assert.equal(denied.session.listFavoriteChannels, undefined);
+  assert.equal(denied.session.listChannelTags, undefined);
 });
 
 test('guide favorites stay on their original slot, independently of active view and recorder access', async t => {
@@ -703,6 +743,11 @@ test('guide favorites stay on their original slot, independently of active view 
     const station = () => ({ name, id: channelId, number: '7', favorite });
     return { serverId: name, serverName: name, userId, playable: true, epgGrid: async () => [],
       listChannels: async () => [station()],
+      listChannelTags: async (offset, limit, search) => {
+        assert.deepEqual([limit, search], [21, 'Station']);
+        return Array.from({ length: Math.min(21 - offset, limit) },
+          (_, i) => ({ id: String(offset + i), name: name + ' Station ' + (offset + i) }));
+      },
       listFavoriteChannels: async (offset, limit, settings) => {
         assert.deepEqual([offset, limit, settings?.guideOrder], [0, 13, 'number']);
         return favorite ? [station()] : [];
@@ -716,10 +761,18 @@ test('guide favorites stay on their original slot, independently of active view 
   const a = await connect('a'), b = await connect('b');
   const favorites = (id: string) => hub.liveChannels(id, 0, true, { guideOrder: 'number', showGuideChannelNumber: false });
   await hub.selectSlot(b.slotId);
+  const tags = await hub.liveChannelTags(a.slotId, 0, '  Station  ');
+  assert.equal(tags.next, 20);
+  assert.equal(tags.entries.length, 20);
+  assert.equal(tags.entries[0]!.name, 'a Station 0');
+  assert.deepEqual(await hub.liveChannelTags(b.slotId, tags.next, 'Station'), {
+    entries: [{ id: '20', name: 'b Station 20' }], next: null,
+  });
   assert.ok(!(await favorites(a.slotId)).entries.length);
   await hub.setChannelFavorite(a.slotId, channelId, true);
   const page = await favorites(a.slotId);
   assert.equal(page.favoriteActionAvailable, true);
+  assert.equal(page.tagsAvailable, true);
   assert.equal(page.entries[0]?.number, undefined);
   assert.equal(page.entries[0]?.favorite, true);
   assert.deepEqual((await favorites(b.slotId)).entries, []);
@@ -729,6 +782,7 @@ test('guide favorites stay on their original slot, independently of active view 
   assert.equal((await favorites(a.slotId)).entries[0]?.favorite, true);
   await hub.removeSlot(a.slotId);
   await assert.rejects(hub.setChannelFavorite(a.slotId, channelId, false));
+  await assert.rejects(hub.liveChannelTags(a.slotId, 0, 'Station'));
   assert.deepEqual((await favorites(b.slotId)).entries, []);
   assert.deepEqual(updates, ['a:' + channelId + ':true']);
 });
