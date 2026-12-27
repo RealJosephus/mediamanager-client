@@ -956,7 +956,21 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const added = disabled.schema.sections.findIndex((_, i) => disabled.values['name:' + i] === 'Disabled');
       assert.ok(added >= 0);
       assert.doesNotMatch(JSON.stringify(disabled), /private-test-value/);
-      await act(disabled, 'repository:update:' + added, {
+      await act(disabled, 'repository:add', {
+        newName: 'Temporary', newUrl: 'https://disabled.invalid/index?token=other-secret', newEnabled: false, newPosition: 1,
+      });
+      const reordered = await view('repositories');
+      assert.equal(reordered.values['name:0'], 'Temporary');
+      assert.equal(reordered.values['name:' + (added + 1)], 'Disabled');
+      assert.doesNotMatch(JSON.stringify(reordered), /private-test-value|other-secret/);
+      await act(reordered, 'repository:update:0', {
+        'name:0': 'Temporary', 'enabled:0': false, 'position:0': added + 2,
+      });
+      const moved = await view('repositories');
+      assert.equal(moved.values['name:' + (added + 1)], 'Temporary');
+      assert.equal(moved.values['name:' + added], 'Disabled');
+      await act(moved, 'repository:remove:' + (added + 1));
+      await act(await view('repositories'), 'repository:update:' + added, {
         ['name:' + added]: 'Fixture', ['replacement:' + added]: url, ['enabled:' + added]: true,
       });
       const enabled = await view('repositories');
@@ -1141,7 +1155,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await act(current, 'repository:remove:' + index);
       const restored = await view('repositories');
       assert.deepEqual(restored.values, before.values);
-      assert.deepEqual(restored.actionDraftKeys, before.actionDraftKeys);
+      assert.deepEqual(Object.keys(restored.actionDraftKeys).sort(), Object.keys(before.actionDraftKeys).sort());
+      for (const [field, key] of Object.entries(before.actionDraftKeys)) {
+        if (field.startsWith('position:') || field === 'newPosition') assert.notEqual(restored.actionDraftKeys[field], key);
+        else assert.equal(restored.actionDraftKeys[field], key);
+      }
       // Local package review starts from the original release, independently of the catalog upgrade.
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       const local = (await view('plugins')).pages.find(entry => entry.value === 'local-packages');

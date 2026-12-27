@@ -590,7 +590,22 @@ test('upstream source plays real media and persists per-account sessions', { tim
         assert.equal(rotated.values['url:' + last], inputs.newUrl + '…');
         assert.doesNotMatch(JSON.stringify({ rotated, replacement }), /private-test-value/);
         assert.deepEqual(await (await admin('Repositories')).json(), [...original, { Name: 'Rotated', Url: signed, Enabled: false }]);
-        assert.equal((await account.performAdminAction('repository:remove:' + last, {}, rotated.baselineSnapshot)).outcome, 'completed');
+        const second = { Name: 'Temporary', Url: inputs.newUrl + '?token=second-private-value', Enabled: false };
+        assert.equal((await account.performAdminAction('repository:add', {
+          newName: second.Name, newUrl: second.Url, newEnabled: false, newPosition: 1,
+        }, rotated.baselineSnapshot)).outcome, 'completed');
+        const inserted = await account.loadAdminState('repositories');
+        const row = { Name: 'Rotated', Url: signed, Enabled: false };
+        assert.deepEqual(await (await admin('Repositories')).json(), [second, ...original, row]);
+        assert.doesNotMatch(JSON.stringify(inserted), /private-test-value|second-private-value/);
+        assert.equal((await account.performAdminAction('repository:update:0', {
+          'name:0': second.Name, 'enabled:0': false, 'position:0': last + 2,
+        }, inserted.baselineSnapshot)).outcome, 'completed');
+        assert.deepEqual(await (await admin('Repositories')).json(), [...original, row, second]);
+        for (const index of [last + 1, last]) {
+          const current = await account.loadAdminState('repositories');
+          assert.equal((await account.performAdminAction('repository:remove:' + index, {}, current.baselineSnapshot)).outcome, 'completed');
+        }
         assert.deepEqual(await (await admin('Repositories')).json(), original);
       } finally {
         await admin('Repositories', 'POST', original);

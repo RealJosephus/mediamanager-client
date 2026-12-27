@@ -269,6 +269,9 @@ export function useLibraryAdmin(host: AdminHost, slotId: string, presentation?: 
   }
 
   async function act(section: UiSchemaSection, actionId: string, attachment?: string) {
+    // The initial section is displayed without an explicit selection. Track
+    // its stable identity too, in case the action changes the row order.
+    if (section.fields.some(field => actionInput(field.id))) selectSection(section.id);
     const values = Object.fromEntries(section.fields.filter(field => isInputField(field) && isUiFieldVisible(field, draft) && isUiFieldEnabled(field, draft)
       && !view?.asymmetricProtectedFields?.includes(field.id))
       .map(field => [field.id, draft[field.id]]));

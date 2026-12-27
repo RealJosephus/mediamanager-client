@@ -1506,6 +1506,53 @@ test('repository changes require ordered readback of all private addresses, name
   }
 });
 
+test('repository order changes preserve private manifests, separate row drafts from ranks and reject stale moves', async () => {
+  const entry = (key: string) => ({ Name: 'Catalog', Url: 'https://repo.example/list?token=' + key, Enabled: true, Extra: { key } });
+  let rows = [entry('alpha'), entry('beta'), entry('gamma')];
+  let writes = 0;
+  const session = adminOperations(async (path, init) => {
+    assert.equal(path, 'Repositories');
+    if (init?.method === 'POST') {
+      rows = JSON.parse(String(init.body));
+      writes++;
+    }
+    return Response.json(rows);
+  }, address);
+  const view = await session.loadAdminState('repositories');
+  assert.ok(validateUiSchema(view.schema).valid);
+  assert.deepEqual(checkedActionDraftKeys(view, true), view.actionDraftKeys);
+  assert.deepEqual(view.schema.sections.map(row => row.title), ['1 · Catalog', '2 · Catalog', '3 · Catalog', 'Add repository']);
+  assert.doesNotMatch(JSON.stringify(view), /token=|alpha|beta|gamma/);
+  assert.equal(view.values.newPosition, 4);
+  const move = (position: unknown) => session.performAdminAction('repository:update:0',
+    { 'name:0': 'Renamed', 'enabled:0': false, 'position:0': position }, view.baselineSnapshot);
+  for (const invalid of [-1, 0, '2', null, 2.5, 4, Infinity]) await assert.rejects(move(invalid), /invalid-setting/);
+  await assert.rejects(session.performAdminAction('repository:update:0', { 'position:2': 1 }, view.baselineSnapshot), /forbidden/);
+  assert.equal(writes, 0);
+  assert.equal((await move(3)).outcome, 'completed');
+  const renamed = { ...entry('alpha'), Name: 'Renamed', Enabled: false };
+  assert.deepEqual(rows, [entry('beta'), entry('gamma'), renamed]);
+  const after = await session.loadAdminState('repositories');
+  const pending = refreshDraft(view, { ...view.values, 'name:2': 'Draft', 'position:2': 1, newPosition: 2 }, after);
+  assert.equal(pending.values['name:1'], 'Draft');
+  assert.equal(pending.values['position:1'], 2);
+  assert.equal(pending.values.newPosition, 4);
+  assert.deepEqual(pending.locked.sort(), ['newPosition', 'position:2']);
+  const unchanged = await session.loadAdminState('repositories');
+  assert.deepEqual(unchanged.actionDraftKeys, after.actionDraftKeys);
+  const add = (newPosition: number) => session.performAdminAction('repository:add', {
+    newName: 'Fourth', newUrl: 'https://four.example/manifest', newEnabled: false, newPosition,
+  }, unchanged.baselineSnapshot);
+  await assert.rejects(add(5), /invalid-setting/);
+  assert.equal((await add(2)).outcome, 'completed');
+  assert.deepEqual(rows, [entry('beta'), { Name: 'Fourth', Url: 'https://four.example/manifest', Enabled: false }, entry('gamma'), renamed]);
+  const reviewed = await session.loadAdminState('repositories');
+  rows.reverse();
+  await assert.rejects(session.performAdminAction('repository:update:2',
+    { 'name:2': 'Catalog', 'enabled:2': true, 'position:2': 1 }, reviewed.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 2);
+});
+
 test('repository drafts follow unique manifests after deletion without retaining credentials or reassigning edits', async () => {
   const entry = (key: string) => ({ Name: 'Catalog', Url: 'https://repo.example/list?token=' + key, Enabled: true });
   let rows = [entry('first'), entry('second'), entry('third')];

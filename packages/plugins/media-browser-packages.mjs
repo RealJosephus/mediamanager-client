@@ -273,9 +273,12 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   /** @type {Map<string, string>} */
   let repositoryKeys = new Map();
   let repositorySerial = 0;
+  let orderRevision = 0;
   /** @returns {Promise<State>} */
   async function sources() {
     const rows = await repositories();
+    const previous = [...repositoryKeys.keys()];
+    if (previous.length !== rows.length || rows.some((row, i) => row.Url !== previous[i])) orderRevision++;
     const seen = new Set(), duplicates = new Set();
     for (const { Url } of rows) {
       if (seen.has(Url)) duplicates.add(Url);
@@ -287,6 +290,18 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const actionDraftKeys = { newName: 'add:name', newEnabled: 'add:enabled' };
     /** @type {Record<string, unknown>} */
     const values = { newName: '', newUrl: '', newEnabled: true };
+    // A name can follow its manifest through a reorder. A position only
+    // makes sense in the exact ordered list the administrator saw.
+    /** @param {string} id @param {string} key @param {number} position @param {number} size
+     * @returns {import('../plugin-sdk/src/index.ts').UiSchemaField[]} */
+    function ordering(id, key, position, size) {
+      if (size < 2) return [];
+      actionDraftKeys[id] = key + ':position:' + orderRevision;
+      values[id] = position;
+      return [{ id, kind: 'number', label: tr('Position in repository list'), required: true,
+        min: 1, max: size, step: 1,
+        description: tr('Choose a position from 1 to {count}. Other repositories keep their relative order.', { count: tr.number(size) }) }];
+    }
     /** @type {Section[]} */
     const sections = rows.map((row, i) => {
       const unique = !duplicates.has(row.Url);
@@ -296,7 +311,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       actionDraftKeys['enabled:' + i] = key + ':enabled';
       const location = displayAddress(row.Url);
       const name = row.Name === row.Url ? '' : row.Name ?? '';
-      const title = text(name) || location;
+      const title = (rows.length > 1 ? tr.number(i + 1) + ' · ' : '') + (text(name) || location);
       values['url:' + i] = location;
       values['name:' + i] = name;
       values['enabled:' + i] = row.Enabled;
@@ -308,6 +323,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         ...(replaceable ? [{ id: 'replacement:' + i, kind: /** @type {const} */ ('secret'), label: tr('New manifest URL'),
           description: tr('Leave blank to keep the stored value.') + ' ' + tr('Only change this address if you trust the new repository. Check automatic updates after saving.') }] : []),
         { id: 'enabled:' + i, kind: 'switch', label: tr('Enabled') },
+        ...ordering('position:' + i, key, i + 1, rows.length),
         action('repository:update:' + i, tr('Update repository'), tr('Update {url}?', { url: location })),
         ...(row.Url === bundledRepository ? []
           : [action('repository:remove:' + i, tr('Remove repository'), tr('Remove {name} from this server?', { name: location }))]),
@@ -318,6 +334,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       { id: 'newUrl', kind: 'secret', label: tr('Manifest URL'), required: true,
         description: localRepositories ? tr('HTTP or HTTPS manifest, or a file URL for a directory on the server.') : tr('HTTP or HTTPS manifest.') },
       { id: 'newEnabled', kind: 'switch', label: tr('Enabled') },
+      ...ordering('newPosition', 'add', rows.length + 1, rows.length + 1),
       action('repository:add', tr('Add repository'), tr('Add this plugin repository to the server? Use only trusted sources.')),
     ] });
     repositoryKeys = next;
@@ -437,10 +454,17 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const review = await reviewConfiguration?.('Repositories');
     const rows = await repositories(review);
     if (JSON.stringify(rows) !== JSON.stringify(baseline.rows)) throw new Error('configuration-changed');
+    /** @param {unknown} position @param {number} size @param {number} fallback */
+    function destination(position, size, fallback) {
+      if (position === undefined) return fallback;
+      if (typeof position !== 'number' || !Number.isSafeInteger(position) || position < 1 || position > size)
+        throw new Error('invalid-setting');
+      return position - 1;
+    }
     if (verb === 'add') {
       const Name = text(inputs.newName), Url = manifestAddress(inputs.newUrl, rows), Enabled = inputs.newEnabled;
       if (!Name || typeof Enabled !== 'boolean') throw new Error('invalid-setting');
-      rows.push({ Name, Url, Enabled });
+      rows.splice(destination(inputs.newPosition, rows.length + 1, rows.length), 0, { Name, Url, Enabled });
     } else {
       const row = rows[i];
       if (!row) throw new Error('forbidden');
@@ -448,6 +472,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         if (row.Url === bundledRepository) throw new Error('forbidden');
         rows.splice(i, 1);
       } else {
+        const target = destination(inputs['position:' + i], rows.length, i);
         const name = inputs['name:' + i], enabled = inputs['enabled:' + i];
         if (typeof name !== 'string' || typeof enabled !== 'boolean') throw new Error('invalid-setting');
         const replacement = inputs['replacement:' + i];
@@ -460,6 +485,10 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         // the new repository, even when only the query string changed.
         if (row.Name !== row.Url || name.trim()) row.Name = name.trim() || null;
         row.Enabled = enabled;
+        if (target !== i) {
+          rows.splice(i, 1);
+          rows.splice(target, 0, row);
+        }
       }
     }
     consume();

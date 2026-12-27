@@ -1350,6 +1350,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const declaredId = 'b'.repeat(32);
   let declaredConfiguration = { Access: 'stored-access-code', Retained: 'internal-marker', Fetch: false, Limit: 2 };
   let declaredWrites = 0;
+  const signedManifest = name => ({ Name: name, Url: 'https://repo.example/list?token=hidden-' + name, Enabled: false });
+  let repositories = [signedManifest('Archive'), signedManifest('Mirror')], repositoryWrites = 0;
   const installing = Promise.withResolvers(), cancelled = Promise.withResolvers();
   let installationId;
   let pluginConfiguration = { title: 'First title', preserve: 1 };
@@ -1417,6 +1419,20 @@ test('administrator API keys manage backups, viewer templates and plugin release
       return json(200, { MovieCount: url.searchParams.has('IsFavorite') ? 42 : 201, EpisodeCount: 0 });
     }
     switch (req.url) {
+      case '/Repositories': {
+        const tag = '"' + String(repositoryWrites).padStart(64, '0') + '"';
+        if (req.method === 'GET') {
+          res.setHeader('ETag', tag);
+          return json(200, repositories);
+        }
+        assert.equal(req.method, 'POST');
+        assert.equal(req.headers['if-match'], tag);
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        repositories = JSON.parse(body);
+        repositoryWrites++;
+        return res.writeHead(204).end();
+      }
       case '/Packages': return json(200, [{ name: 'Fixture', guid: pluginId, versions: [{
         version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
       }] }]);
@@ -1730,6 +1746,23 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('button', { name: 'Back to server administration' }).click();
   await page.getByRole('button', { name: 'Server plugins' }).click();
   const adminButton = name => page.getByRole('button', { name, exact: true });
+  await adminButton('Plugin repositories').click();
+  const rank = page.getByRole('spinbutton', { name: 'Position in repository list' });
+  await page.getByRole('heading', { name: '1 · Archive' }).waitFor();
+  await rank.fill('2');
+  await adminButton('Update repository').click();
+  const confirmOrder = page.getByRole('alertdialog');
+  await confirmOrder.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(repositoryWrites, 0);
+  assert.equal(await rank.inputValue(), '2');
+  await adminButton('Update repository').click();
+  await confirmOrder.getByRole('button', { name: 'Update repository' }).click();
+  await page.getByRole('heading', { name: '2 · Archive' }).waitFor();
+  assert.equal(await rank.inputValue(), '2');
+  assert.equal(repositoryWrites, 1);
+  assert.deepEqual(repositories, [signedManifest('Mirror'), signedManifest('Archive')]);
+  assert.doesNotMatch(await page.locator('.admin-panel').innerText(), /hidden-Archive|hidden-Mirror/);
+  await adminButton('Back to Server plugins').click();
   await adminButton('Manage installed versions').click();
   await page.locator('.admin-panel').getByText('Configuration page', { exact: true }).waitFor();
   await adminButton('Artwork service 1.0.0').click();
