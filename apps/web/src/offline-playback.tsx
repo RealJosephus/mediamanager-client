@@ -20,7 +20,7 @@ import { StatisticsPanel } from './playback-statistics';
 import { DanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
 import { VideoShaderControls } from './video-shader-controls';
-import { AudioTracks, SubtitleTracks } from './playback-tracks';
+import { AudioTracks, SubtitleTracks, usePictureInPictureAvailable } from './playback-tracks';
 import { PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
 import { PlaybackStart } from './playback-buttons';
 import { PlaybackErrorCard } from './playback-error';
@@ -48,6 +48,7 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
   const [immersive, setImmersive] = useState(false);
   const [audioDelay, setAudioDelay] = useState(0), [subtitleDelay, setSubtitleDelay] = useState(0);
   const player = active.current?.player;
+  const pipAvailable = usePictureInPictureAvailable(player);
   const { stage, inactive, wake, hide } = useIdleControls(!state.paused && !state.ended && !error &&
     !player?.nativeDisplay?.buffering && !player?.nativeDisplay?.keepControlsVisible ? item.title : null);
   const prompt = useSegmentSkip(player, player ? item.segments : undefined, state, item.playbackSettings,
@@ -175,7 +176,7 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
       levels: player.levels, video: player.video, cuePreview: player.cuePreview, nativePreview: player.nativePreview,
       hidePreviews: item.spoilerHidden, immersive,
       pipActive: player.nativeDisplay?.pictureInPictureActive,
-      onPip: player.pictureInPicture ? () => void control(() => player.pictureInPicture?.(), 'library:outputError') : undefined,
+      onPip: pipAvailable ? () => void control(() => player.pictureInPicture?.(), 'library:outputError') : undefined,
       onToggle: () => void control(() => state.paused ? player.play() : player.pause()),
       onSeek: seconds => void control(() => player.seek(seconds)), onFull: full, onStop: back,
     }}

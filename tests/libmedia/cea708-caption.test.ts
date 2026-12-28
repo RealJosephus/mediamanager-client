@@ -19,6 +19,17 @@ class Inspect extends Cea708Timeline {
   }
 }
 
+test('redefining a hidden window keeps its text and pen unless it was explicitly cleared', () => {
+  const track = new Inspect();
+  track.receive(50, define(), text('AB'), 0x8a, 1);
+  track.receive(150, define(), text('CD'));
+  assert.equal(line(track.at(150)![0]!), 'ABCD');
+  track.receive(200, 0x88, 1, define(), text('EF'));
+  assert.equal(line(track.at(200)![0]!), 'EF');
+  track.receive(250, 0x8c, 1, define(), text('G'));
+  assert.equal(line(track.at(250)![0]!), 'G');
+});
+
 test('caption windows remain independent across priority changes, overwrites, masks and deletion', () => {
   const track = new Inspect();
   assert.deepEqual(track.receive(100, define(0, false), text('First')), []);

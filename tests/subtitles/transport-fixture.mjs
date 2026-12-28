@@ -166,7 +166,9 @@ export function closedCaptionProgram(lateOnly = false) {
   const north = analog([20, 32, 20, 104, 78, 79, 82, 84, 72, 32, 20, 47]);
   if (!lateOnly) {
     for (const frame of [1, 73]) {
-      const cc = digital(9, [...page, ...Buffer.from('South'), 0x8d, 25, 0x8a, 1]);
+      // DefineWindow updates a hidden window in place. Explicitly delete
+      // the old one before sending a fresh independent display set.
+      const cc = digital(9, [0x8c, 1, ...page, ...Buffer.from('South'), 0x8d, 25, 0x8a, 1]);
       events.set(frame, [...north, ...cc.slice(0, 9)]);
       events.set(frame + 1, cc.slice(9));
       events.set(frame + 48, analog([20, 44]));

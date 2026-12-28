@@ -21,7 +21,7 @@ import { preparePlaybackAudio } from './browser-levels';
 import { browserDecoderAvailable } from './playback-probe';
 import { Icon, PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
 import { StatisticsPanel } from './playback-statistics';
-import { AudioTracks, SubtitleTracks } from './playback-tracks';
+import { AudioTracks, SubtitleTracks, usePictureInPictureAvailable } from './playback-tracks';
 import { ChoiceMenu } from './selection-controls';
 import { DirectQuality } from './playback-quality';
 import { DanmakuPanel } from './danmaku-panel';
@@ -89,6 +89,7 @@ function PlayerApp() {
   const audio = session.current?.audio;
   const hasUnlistedAudio = session.current?.hasUnlistedAudioTracks?.();
   const captions = session.current?.captions;
+  const pipAvailable = usePictureInPictureAvailable(session.current);
   const photos = useLocalPhotos(setError, () => {
     cancelDrop(); explain([]);
     if (session.current || operation.current) void stop();
@@ -419,7 +420,7 @@ function PlayerApp() {
               onToggle: () => void toggle(), onFull: full, onStop: stop,
               onNext: file && titles[index + 1] ? () => select(index + 1, true) : undefined,
               nextLabel: audioOnly ? t('library:nextTrack') : undefined,
-              onPip: !audioOnly && session.current?.pictureInPicture ? () => {
+              onPip: !audioOnly && pipAvailable ? () => {
                 const owner = session.current;
                 void owner?.pictureInPicture?.().catch(() => {
                   if (owner === session.current) setError(t('library:outputError'));

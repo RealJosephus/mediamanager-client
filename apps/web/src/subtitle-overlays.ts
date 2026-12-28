@@ -202,7 +202,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const createState = (index: Slot) => ({
     index, selected: engine(index)?.selected() ?? -1, milliseconds: original?.delayMs?.(index) ?? 0,
     pending: Promise.resolve(), active: undefined as AbortController | undefined, target: undefined as number | undefined,
-    overlay: undefined as Overlay | undefined, ink: undefined as SubtitleInk | undefined,
+    overlay: undefined as Overlay | undefined, ink: undefined as SubtitleInk | undefined, adjusting: false,
   });
   const slots = [createState(0), createState(1)] as const;
   type State = typeof slots[number];
@@ -410,17 +410,27 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       select: id => select(index, id),
       async delay(value) {
         if (!Number.isFinite(value)) throw new RangeError(t('player:invalidSubtitleDelay'));
-        const state = stateFor(index), original = engine(index);
-        try {
-          await original?.delay(value);
-          await state.overlay?.delay(value);
-          state.milliseconds = value;
-          scene.reset();
-        } catch (reason) {
-          await Promise.allSettled([async () => original?.delay(state.milliseconds), async () => state.overlay?.delay(state.milliseconds)]
-            .map(reset => reset()));
-          throw reason;
-        }
+        const state = stateFor(index);
+        state.pending = state.pending.catch(() => {}).then(async () => {
+          if (closed || signal.aborted || state.milliseconds === value) return;
+          const source = engine(state.index), overlay = state.overlay;
+          state.adjusting = !!overlay?.hold && embedded.some(track => track.id === state.selected && track.bitmap);
+          if (state.adjusting) overlay?.hold?.(true);
+          try {
+            await source?.delay(value);
+            await overlay?.delay(value);
+            state.milliseconds = value;
+            scene.reset();
+          } catch (reason) {
+            await Promise.allSettled([async () => source?.delay(state.milliseconds), async () => overlay?.delay(state.milliseconds)]
+              .map(reset => reset()));
+            throw reason;
+          } finally {
+            if (state.adjusting && !seeking && !closed) overlay?.hold?.(false);
+            state.adjusting = false;
+          }
+        });
+        return state.pending;
       },
     };
   }
@@ -453,6 +463,9 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const secondary = dual ? bind(1) : undefined;
   const result: FilePlayback = { ...session,
     ...subtitleOutput(container, session, dual && documentOutput, loaders.signal, onError, () => paired, scene.reset),
+    // A listener for future services does not by itself make a single
+    // video element eligible for dual-subtitle document PiP.
+    canPictureInPicture: () => !!session.pictureInPicture || tracks.length > 1,
     async seek(seconds) {
       // Both workers have independent frame callbacks. Invalidate the pair
       // before advancing the player clock, including for a paused seek.
@@ -460,7 +473,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       scene.reset();
       try { await session.seek(seconds); }
       finally {
-        if (!--seeking && !closed) for (const slot of slots) slot.overlay?.hold?.(false);
+        if (!--seeking && !closed) for (const slot of slots) if (!slot.adjusting) slot.overlay?.hold?.(false);
         scene.reset();
       }
     },

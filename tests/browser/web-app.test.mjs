@@ -3140,7 +3140,7 @@ function changingPgsPalette(y) {
   return Buffer.concat(parts);
 }
 
-async function openBroadcast(t, source) {
+async function openBroadcast(t, source, initialTracks = true) {
   const directory = await mkdtemp(join(tmpdir(), 'mediamanager-broadcast-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const input = join(directory, 'Broadcast.ts');
@@ -3158,7 +3158,7 @@ async function openBroadcast(t, source) {
   await page.getByRole('button', { name: 'Start playback' }).click();
   await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) > 400);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
-  await openPanel(page, 'tracks');
+  if (initialTracks) await openPanel(page, 'tracks');
   const group = page.getByRole('group', { name: 'Subtitles' });
   const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
   const secondary = group.getByRole('spinbutton', { name: 'Secondary delay (ms)' });
@@ -3217,22 +3217,34 @@ test('video SEI paints independent CC1 and extended DTVCC services and restores 
 
 test('an undeclared DTVCC service appearing during playback updates the menu and wipes on the media clock',
   { timeout: 60000 }, async t => {
-    const { page, group, delay, errors, visible } = await openBroadcast(t, closedCaptionProgram(true));
+    const { page, group, delay, errors } = await openBroadcast(t, closedCaptionProgram(true), false);
+    // The slot marker belongs to the dual-subtitle layout. A lone service
+    // draws directly into its own overlay without entering that layout.
+    const visible = '.surface .bitmap-subtitles canvas:not([hidden])';
     assert.deepEqual(await page.evaluate(() => AVPlayer.Instances[0].getSubtitleStreams()), []);
-    await closePanel(page);
+    assert.equal(await page.locator(':is(.player-strip, .transport-menus) [data-panel="tracks"]').count(), 0);
     await page.getByRole('button', { name: 'Play', exact: true }).click();
+    // Wake the auto-hidden controls before the final two seconds. A click
+    // that only becomes actionable at EOF would start a second playback.
+    await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) > 9100);
+    await page.mouse.move(350, 290);
     await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) > 10100);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
     await openPanel(page, 'tracks');
     await chooseTrack(group, /SERVICE21 · SDH/);
+    await page.locator(visible).waitFor();
     const clock = await page.evaluate(() => Number(AVPlayer.Instances[0].currentTime));
+    assert.ok(clock > 10100 && clock < 12000);
     async function widthAt(time, min, max) {
       await delay.fill(String(clock - time));
       const handle = await page.waitForFunction(({ visible, min, max }) => {
         const canvas = document.querySelector(visible);
         return canvas && canvas.width >= min && canvas.width <= max && canvas.width;
       }, { visible, min, max });
-      return handle.jsonValue();
+      const width = await handle.jsonValue();
+      await handle.dispose();
+      return width;
     }
     const full = await widthAt(10400, 240, 250);
     const half = await widthAt(9750, 105, 130);

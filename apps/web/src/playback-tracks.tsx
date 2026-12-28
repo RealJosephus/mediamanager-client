@@ -81,6 +81,11 @@ export function AudioTracks({ audio, single, labels, select, delay, onDelay, mor
 
 const emptySubscription = () => () => {};
 
+export function usePictureInPictureAvailable(player?: Pick<FilePlayback, 'captions' | 'pictureInPicture' | 'canPictureInPicture'> | null) {
+  return useSyncExternalStore(player?.captions?.observeTracks ?? emptySubscription,
+    () => !!player?.pictureInPicture && (player.canPictureInPicture?.() ?? true));
+}
+
 export function SubtitleTracks({ captions, labels, select, delay, onDelay, onPairChange, temporary }: {
   labels?: ReadonlyMap<number, TrackLabel>;
   temporary?: boolean;

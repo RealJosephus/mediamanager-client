@@ -176,6 +176,7 @@ export interface FilePlayback {
   };
   systemFullscreen?(): Promise<boolean>;
   pictureInPicture?(): Promise<boolean>;
+  canPictureInPicture?(): boolean;
   audio?: {
     tracks: readonly AudioTrack[];
     selected(): number;
@@ -305,8 +306,9 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement, changes?: strin
       if (saved !== next) {
         player.setSubtitleDelay(next, index);
         try {
-          if (state.enabled && !subtitles.some(s => s.bitmapSubtitle && s.id === player.getSelectedSubtitleStreamId(index)))
-            await player.setSubtitleEnable(true, index);
+          // Changing the delay schedules a demux reposition. Wait for
+          // that work before the overlay asks for the new generation.
+          if (state.enabled) await player.setSubtitleEnable(true, index);
         } catch (reason) { player.setSubtitleDelay(saved, index); throw reason; }
       }
       state.delay = next;

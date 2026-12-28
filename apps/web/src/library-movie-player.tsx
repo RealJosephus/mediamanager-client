@@ -33,7 +33,7 @@ import { StatisticsPanel, type PlaybackStatistics } from './playback-statistics'
 import { DevicePanel, DevicePlayback } from './device-playback';
 import { LibraryHeading } from './library-heading';
 import { PlaybackErrorCard, playbackErrorText, type PlaybackProblem } from './playback-error';
-import { AudioTracks, SubtitleTracks } from './playback-tracks';
+import { AudioTracks, SubtitleTracks, usePictureInPictureAvailable } from './playback-tracks';
 import { PlaybackQuality } from './playback-quality';
 import { useDanmakuPanel } from './danmaku-panel';
 import { PlaybackFilterControls } from './playback-filter-controls';
@@ -922,6 +922,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     await start({ position: snapshot.time, paused: snapshot.paused, quality: next.quality, audioStreamIndex: audioIndex, restore }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
+  const pipAvailable = usePictureInPictureAvailable(player);
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
   useLayoutEffect(() => {
@@ -1138,7 +1139,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       onToggle: () => control(Promise.resolve(player.state().paused ? (controls ?? player).play() : (controls ?? player).pause())),
       onSeek: seek,
       pipActive: player.nativeDisplay?.pictureInPictureActive,
-      onPip: !group && player.pictureInPicture ? () => void player.pictureInPicture?.().catch(() => {
+      onPip: !group && pipAvailable ? () => void player.pictureInPicture?.().catch(() => {
         if (active === attempt.current) setError('library:outputError');
       }) : undefined,
       onFull: full, onStop: stopFromControls, onNext, nextLabel,
