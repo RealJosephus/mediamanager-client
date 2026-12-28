@@ -16,6 +16,11 @@ const limits = new Set(['SimultaneousStreamLimit', 'RemoteClientBitrateLimit']);
 /** @type {import('../media-browser-admin.mjs').InlineNetwork} */
 export const inlineNetwork = {
   keys: keySet,
+  // The Emby compatibility endpoint accepts but never returns this secret.
+  // An endpoint that does return it must still reflect the submitted change.
+  writeOnly(key, before, after) {
+    return key === 'CertificatePassword' && !before[key] && !after[key];
+  },
   read(document) {
     /** @type {Record<string, unknown>} */
     const record = {};

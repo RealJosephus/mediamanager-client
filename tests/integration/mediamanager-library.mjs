@@ -1432,7 +1432,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           const response = await fetch(address + networkPath, { headers });
           assert.equal(response.status, 200);
           return response.json();
-        }, original => provision(networkPath, original), 'emby', media);
+        }, original => provision(networkPath, original), 'emby', media, media, async (password, emby) => {
+          assert.equal(Object.hasOwn(emby, 'CertificatePassword'), false);
+          const native = await readConfiguration('/network');
+          assert.ok(native.CertificatePassword === password, 'The certificate secret was not committed to network settings.');
+        });
         const directory = join(media, 'transcode-check');
         await mkdir(directory);
         await verifyEmbyEncoding(owner, async () => {

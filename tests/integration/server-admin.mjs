@@ -289,7 +289,7 @@ async function createCertificate(folder, name, password) {
   } finally { await rm(temporary, { recursive: true, force: true }); }
 }
 
-export async function verifyNetworkSettings(owner, read, restore, kind, folder, visiblePath = folder) {
+export async function verifyNetworkSettings(owner, read, restore, kind, folder, visiblePath = folder, verifyCertificate) {
   const original = await read();
   const view = await owner.loadAdminState('network');
   assert.ok(validateUiSchema(view.schema).valid);
@@ -360,6 +360,7 @@ export async function verifyNetworkSettings(owner, read, restore, kind, folder, 
     const saved = await owner.saveAdminState({ ...changes, CertificatePath: path, CertificatePassword: password }, view.baselineSnapshot);
     const current = await read();
     assert.equal(current.CertificatePath, path);
+    if (verifyCertificate) await verifyCertificate(password, current);
     assert.equal(saved.values.CertificatePath, path);
     assert.equal(saved.values.CertificatePassword, '');
     assert.ok(!JSON.stringify(saved).includes(password));

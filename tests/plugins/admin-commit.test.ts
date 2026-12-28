@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { inlineNetwork } from '../../packages/plugins/source-emby/network-admin.mjs';
 import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
@@ -165,7 +166,8 @@ test('library receipts distinguish omitted overrides, ignored image rules and a 
     if (route.startsWith('Libraries/AvailableOptions?')) return Response.json({
       TypeOptions: [{ Type: 'Movie', SupportedImageTypes: ['Primary'] }],
     });
-    if (route.startsWith('Localization/')) return Response.json([]);
+    if (route === 'Localization/Cultures') return Response.json([{ TwoLetterISOLanguageName: 'en', ThreeLetterISOLanguageName: 'eng' }]);
+    if (route === 'Localization/Countries') return Response.json([{ TwoLetterISORegionName: 'US' }]);
     if (route === 'System/Configuration') return Response.json({ MinResumePct: 7 });
     assert.equal(route, root + '/LibraryOptions');
     assert.equal(init?.method, 'POST');
@@ -190,4 +192,38 @@ test('library receipts distinguish omitted overrides, ignored image rules and a 
   await assert.rejects(apply({ 'options.EnableRealtimeMonitor': true }), /configuration-unverified/);
   await assert.rejects(apply({ 'options.EnableRealtimeMonitor': true }), /configuration-unverified/);
   assert.equal(writes, 4);
+});
+
+test('automatic guide days may serialize as absent, but an explicit guide length must survive', async () => {
+  let days: number | undefined = 7;
+  const admin = adminOperations(async (route, init) => {
+    assert.equal(route.toLowerCase(), 'system/configuration/livetv');
+    if (init?.method !== 'POST') return Response.json({ GuideDays: days });
+    if (JSON.parse(String(init.body)).GuideDays === null) days = undefined;
+    return new Response(null, { status: 204 });
+  }, address);
+  const initial = await admin.loadAdminState('LiveTv');
+  const current = await admin.saveAdminState({ GuideDays: 'auto' }, initial.baselineSnapshot);
+  assert.equal(current.values.GuideDays, 'auto');
+  await assert.rejects(admin.saveAdminState({ GuideDays: '9' }, current.baselineSnapshot), /configuration-unverified/);
+});
+
+test('a write-only certificate does not hide a missing network edit or relax verification on readable endpoints', async () => {
+  let secret = '';
+  const config: Record<string, unknown> = { HttpServerPortNumber: 8096, EnableRemoteAccess: true };
+  const admin = adminOperations(async (route, init) => {
+    assert.equal(route, 'System/Configuration');
+    if (init?.method !== 'POST') return Response.json(config);
+    secret = JSON.parse(String(init.body)).CertificatePassword;
+    return new Response(null, { status: 204 });
+  }, address, { inlineNetwork });
+  const start = await admin.loadAdminState('network');
+  const next = await admin.saveAdminState({ CertificatePassword: 'new-private' }, start.baselineSnapshot);
+  assert.equal(secret, 'new-private');
+  assert.doesNotMatch(JSON.stringify(next), /private/);
+  await assert.rejects(admin.saveAdminState({ CertificatePassword: 'other-private', EnableRemoteAccess: false }, next.baselineSnapshot),
+    /configuration-unverified/);
+  config.CertificatePassword = 'previous-private';
+  const visible = await admin.loadAdminState('network');
+  await assert.rejects(admin.saveAdminState({ CertificatePassword: 'new-private' }, visible.baselineSnapshot), /configuration-unverified/);
 });

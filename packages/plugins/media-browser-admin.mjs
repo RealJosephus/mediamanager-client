@@ -39,6 +39,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {{
  * keys: ReadonlySet<string>,
  * read(document: Settings): Settings,
+ * writeOnly(key: string, before: Settings, after: Settings): boolean,
  * fields(fields: AdminField[], tr: Translate): AdminField[],
  * merge(document: Settings, settings: Settings, changed: readonly string[]): Settings
  * }} InlineNetwork */
@@ -922,7 +923,16 @@ export function adminOperations(request, root, options = {}) {
     async function confirmSettings(expected, fields) {
       const state = await loadPage(page, presentation);
       if (state.baselineSnapshot.selection !== baseline.selection) throw Error('configuration-unverified');
-      verifySettings(expected, settingsRecord(state.baselineSnapshot.record), fields);
+      const saved = settingsRecord(state.baselineSnapshot.record);
+      const comparable = fields.filter(key => {
+        if (page === 'network' && options.inlineNetwork?.writeOnly(key,
+          settingsRecord(latest.baselineSnapshot.document), settingsRecord(state.baselineSnapshot.document))) return false;
+        // Nullable named settings can disappear from the serialized response.
+        if (page === 'LiveTv' && key === 'GuideDays' && expected[key] === null && saved[key] == null) return false;
+        if (directorySettings.get(page)?.includes(key) && expected[key] === '' && saved[key] == null && state.values[key] === '') return false;
+        return true;
+      });
+      verifySettings(expected, saved, comparable);
       return state;
     }
     if (latest.document) {
