@@ -665,10 +665,29 @@ test('production setup from the client survives a stopped database export and a 
     }
   }
   const native = await guided('to-jellyfin', 'native');
+  // Inspect the persisted identity before a scan can replace the record.
+  // Its configuration moved with the instance. Its media did not move.
+  const collection = 'MediaBrowser.Controller.Entities.CollectionFolder';
+  const sqlite = new DatabaseSync(join(native, 'data/data/jellyfin.db'), { readOnly: true });
+  let archiveId;
+  try {
+    const records = sqlite.prepare('SELECT Id, Path FROM BaseItems WHERE Type=? AND Name=?').all(collection, 'Archive');
+    assert.equal(records.length, 1);
+    assert.equal(records[0].Path, join(native, 'data/root/default/Archive'));
+    archiveId = records[0].Id;
+    assert.ok(archiveId);
+  } finally { sqlite.close(); }
   const receiver = await receiverFixture(t, seed.serverId);
   await guided('to-jellyfin', 'ssh', undefined, receiver);
   const third = await guided('from-jellyfin', 'third', native);
   environment.MEDIAMANAGER_INSTANCE = third.instancePath;
   await assert.rejects(readFile(join(environment.MEDIAMANAGER_INSTANCE, 'data/data/jellyfin.db')), { code: 'ENOENT' });
+  const migrated = await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema: third.postgresSchema,
+    deferRuntimeSchemaInitialization: true });
+  try {
+    const folders = await migrated.rows('BaseItems', { where: { Type: collection }, columns: ['Id', 'Path'] });
+    const archive = folders.find(row => row.Id.toLowerCase() === archiveId.toLowerCase());
+    assert.equal(archive?.Path, join(third.instancePath, 'data/root/default/Archive'));
+  } finally { await migrated.close(); }
   await visit(third.postgresSchema, false);
 });
