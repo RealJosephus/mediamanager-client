@@ -169,7 +169,8 @@ export interface FilePlayback {
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: CaptionSlot & {
     tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean;
-      document?: 'ttml' | 'tx3g'; forced?: boolean; captionService?: string }[];
+      document?: 'ttml' | 'tx3g'; forced?: boolean; captionService?: string;
+      sami?: { index: number; channel: string | number } }[];
     secondary?: CaptionSlot;
     swap?(): Promise<void>;
     delayMs?(slot: 0 | 1): number;
@@ -555,7 +556,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
     index: entry.index, url: entry.url, format: entry.format, language: entry.language, vobSub: entry.vobSub,
-    label: mediaTrackLabel({ title: entry.title, language: entry.language }, position + 1),
+    label: mediaTrackLabel({ title: entry.title, language: entry.format === 'sami' ? undefined : entry.language }, position + 1),
   }));
   const list = movie.subtitleFonts;
   if (list) {

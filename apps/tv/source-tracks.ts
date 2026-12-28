@@ -26,7 +26,7 @@ export function sourceTracks(list: PlaybackTracks,
   const attached = new Set(external.values());
   const sidecars = new Set(stream.externalSubtitles.map(entry => entry.index));
   function map(kind: TrackKind, indices: readonly number[]) {
-    const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !attached.has(track.id)
+    const available = list.tracks.filter(track => track.kind === kind && (kind === 'audio' || !track.sami && !attached.has(track.id)
       && (!stream.decoderTracks || track.sourceIndex !== undefined)));
     // Segment indices belong to the outgoing stream.
     const byIndex = mapSourceTracks(available, stream.decoderTracks ? undefined : indices,

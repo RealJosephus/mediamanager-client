@@ -175,6 +175,14 @@ fn track_delay_seconds(milliseconds: f64) -> Result<f64, String> {
     Ok(milliseconds / 1000.0)
 }
 
+/// The first mpv ID groups a file's sibling channels within this revision.
+/// The filename can carry a signed grant and must not enter the track list.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct SamiChannel {
+    pub group: u32,
+    pub channel: u32,
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct PlaybackTrack {
     pub kind: TrackKind,
@@ -187,6 +195,8 @@ pub struct PlaybackTrack {
     pub forced: bool,
     #[serde(rename = "sourceIndex", skip_serializing_if = "Option::is_none")]
     pub source_index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sami: Option<SamiChannel>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -917,6 +927,7 @@ impl<S> NativePlayer<S> {
                 .property(c"current-tracks/audio/id")
                 .and_then(|v| v.parse::<u32>().ok());
             let [subtitle, secondary] = self.subtitle_pair().unwrap_or_default();
+            let mut documents = std::collections::HashMap::new();
             for index in 0..count {
                 let field = |key: &str| {
                     self.property(&CString::new(format!("track-list/{index}/{key}")).ok()?)
@@ -927,6 +938,23 @@ impl<S> NativePlayer<S> {
                     _ => continue,
                 };
                 if let Some(id) = field("id").and_then(|v| v.parse().ok()) {
+                    let external = field("external").as_deref() == Some("yes");
+                    let sami = if external
+                        && kind == TrackKind::Subtitle
+                        && field("codec").as_deref() == Some("sami")
+                    {
+                        field("external-filename").map(|name| {
+                            let next = documents.entry(name).or_insert(SamiChannel {
+                                group: id,
+                                channel: 0,
+                            });
+                            let row = *next;
+                            next.channel += 1;
+                            row
+                        })
+                    } else {
+                        None
+                    };
                     tracks.push(PlaybackTrack {
                         kind,
                         id,
@@ -935,7 +963,8 @@ impl<S> NativePlayer<S> {
                         selected: selected_id == Some(id),
                         selected_secondary: kind == TrackKind::Subtitle && secondary == id,
                         forced: field("forced").as_deref() == Some("yes"),
-                        source_index: (field("external").as_deref() != Some("yes"))
+                        sami,
+                        source_index: (!external)
                             .then(|| field("ff-index").and_then(|value| value.parse().ok()))
                             .flatten(),
                     });

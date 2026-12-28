@@ -390,7 +390,9 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: R
   };
 }
 
+type SamiChannel = NonNullable<LibraryPlayer['captions']>['tracks'][number]['sami'];
 type LocalTracks = ReturnType<typeof trackSelection> & {
+  samiPrimary?: SamiChannel; samiSecondary?: SamiChannel;
   secondary?: number; primaryDelay?: number; secondaryDelay?: number;
   layout?: import('@mediamanager/app-state/subtitle-layout').SubtitleLayout;
 };
@@ -400,7 +402,11 @@ type LocalTracks = ReturnType<typeof trackSelection> & {
 function localTracks(player: LibraryPlayer, stream: LibraryStream, rewind?: RewindSubtitles): LocalTracks {
   const menu = captionMenu(player, stream), secondaryId = menu?.menu.secondary?.selected();
   const secondary = secondaryId === -1 ? -1 : menu && [...menu.byIndex].find(([, id]) => id === secondaryId)?.[0];
-  return { ...trackSelection(player, stream, rewind), secondary, layout: menu?.menu.layout?.(),
+  const selection = trackSelection(player, stream, rewind);
+  const channel = (id?: number) => menu?.menu.tracks.find(track => track.id === id)?.sami;
+  return { ...selection, secondary, layout: menu?.menu.layout?.(),
+    samiPrimary: selection.subtitle === undefined ? channel(menu?.menu.selected()) : undefined,
+    samiSecondary: secondary === undefined ? channel(secondaryId) : undefined,
     primaryDelay: menu?.menu.delayMs?.(0), secondaryDelay: menu?.menu.delayMs?.(1) };
 }
 
@@ -412,20 +418,38 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
     const id = tracks.audio === -1 ? -1 : audioIds(audio, stream).get(tracks.audio);
     if (id !== undefined && audio.selected() !== id) await audio.select(id);
   }
-  const captions = captionMenu(player, stream);
-  if (!signal.aborted && captions && tracks.subtitle !== undefined && captions.selected !== tracks.subtitle) {
-    const id = tracks.subtitle === -1 ? -1 : captions.byIndex.get(tracks.subtitle);
-    if (id !== undefined) await captions.menu.select(id);
+  async function restoreCaption(index: number | undefined, sami: SamiChannel, second = false) {
+    const captions = captionMenu(player, stream);
+    if (signal.aborted || !captions) return;
+    const slot = second ? captions.menu.secondary : captions.menu;
+    if (!slot) return;
+    let id = index === undefined ? undefined : index === -1 ? -1 : captions.byIndex.get(index);
+    if (sami) {
+      if (!stream.externalSubtitles.some(file => file.index === sami.index && file.format === 'sami'))
+        throw Error(localText('player:subtitleUnavailable'));
+      // Selecting the granted file discovers its channels. Read the fresh
+      // menu after attachment because native IDs belong to one load only.
+      const channel = () => player.captions?.tracks.find(track => track.sami?.index === sami.index && track.sami.channel === sami.channel);
+      const owner = captions.byIndex.get(sami.index);
+      if (!channel() && owner !== undefined && (!second || captions.menu.selected() !== owner)) await slot.select(owner);
+      if (signal.aborted) return;
+      id = channel()?.id;
+      if (id === undefined) {
+        if (slot.selected() === owner) await slot.select(-1);
+        throw Error(localText('player:subtitleUnavailable'));
+      }
+    }
+    if (id !== undefined && id !== slot.selected() && (!second || id === -1 || captions.menu.selected() !== id))
+      await slot.select(id);
   }
+  await restoreCaption(tracks.subtitle, tracks.samiPrimary);
   if (!signal.aborted && delays.audio) await player.audio?.delay?.(delays.audio);
   const primaryDelay = tracks.primaryDelay ?? delays.subtitle;
   if (!signal.aborted && (primaryDelay || tracks.primaryDelay !== undefined)) await player.captions?.delay(primaryDelay);
-  if (!signal.aborted && captions?.menu.secondary && tracks.secondary !== undefined) {
-    const id = tracks.secondary === -1 ? -1 : captions.byIndex.get(tracks.secondary);
-    if (id !== undefined && id !== captions.menu.selected() && captions.menu.secondary.selected() !== id)
-      await captions.menu.secondary.select(id);
-    if (!signal.aborted && tracks.secondaryDelay !== undefined) await captions.menu.secondary.delay(tracks.secondaryDelay);
-    if (!signal.aborted && tracks.layout) await captions.menu.setLayout?.(tracks.layout);
+  if (!signal.aborted && player.captions?.secondary && (tracks.secondary !== undefined || tracks.samiSecondary)) {
+    await restoreCaption(tracks.secondary, tracks.samiSecondary, true);
+    if (!signal.aborted && tracks.secondaryDelay !== undefined) await player.captions.secondary.delay(tracks.secondaryDelay);
+    if (!signal.aborted && tracks.layout) await player.captions.setLayout?.(tracks.layout);
   }
 }
 

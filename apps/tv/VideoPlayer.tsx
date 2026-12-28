@@ -44,7 +44,7 @@ import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import { deviceVideoInput, type CachedMedia, type NetworkSurface } from "./media-files";
 import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { subtitleSource, type PlaybackTracks, type TrackKind } from '../tauri/playback/tracks';
+import { samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
@@ -311,6 +311,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     if (selected === undefined) delete manualTracks.current[kind];
     else manualTracks.current[kind] = selected;
     if (kind === 'subtitle') {
+      const current = list.tracks.find(track => track.kind === 'subtitle' && track.selected);
+      const second = list.tracks.find(track => track.kind === 'subtitle' && track.selectedSecondary);
+      delays.samiPrimary = samiChoice(list, externalIds.current, current?.id);
+      delays.samiSecondary = samiChoice(list, externalIds.current, second?.id);
       delays.secondaryIndex = choice.secondary;
       delays.subtitle = list.subtitleDelayMs ?? 0;
       delays.secondary = list.secondarySubtitleDelayMs ?? 0;
@@ -385,21 +389,25 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const groupPlayer = useMemo(() => group && observeGroupPlayer(group), [group]);
   useEffect(() => () => groupPlayer?.close(), [groupPlayer]);
 
-  const loadExternal = useCallback(async (revision: number, subtitle: SourceExternalSubtitle, secondary = false) => {
+  const loadExternal = useCallback(async (revision: number, subtitle: SourceExternalSubtitle, secondary = false, channel?: SamiChoice) => {
     const handle = surface.current;
     if (!handle) throw new Error(t('player:stateUnavailable'));
     const attached = externalIds.current;
     const known = attached.get(subtitle.index);
-    if (known !== undefined) {
+    if (known !== undefined && !channel) {
       if (secondary) await controlSubtitles(handle, revision, { action: 'select', id: known });
       else await handle.selectPlaybackTrack(revision, true, known);
       return known;
     }
-    const source = subtitleSource(subtitle), title = subtitle.title ?? '', language = subtitle.language ?? '';
+    const source = subtitleSource(subtitle, channel?.channel), title = subtitle.title ?? '', language = subtitle.language ?? '';
     const id = secondary ? await controlSubtitles(handle, revision, { action: 'load', source, title, language })
       : await handle.loadRemoteSubtitle(revision, source, title, language);
     if (id <= 0) throw new Error(t('library:trackError'));
-    attached.set(subtitle.index, id);
+    if (channel) {
+      const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
+      if (list.revision !== revision || attached !== externalIds.current) throw new Error(t('player:stateUnavailable'));
+      attached.set(subtitle.index, samiOwner(list, id, channel));
+    } else attached.set(subtitle.index, id);
     return id;
   }, [t]);
 
@@ -446,20 +454,22 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const initial = network && !network.audioOnly ? initialVideoTracks(network.stream,
       { audio: network.restoreAudio, subtitle: network.restoreSubtitle }) : undefined;
     const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle
-      || initial?.audio !== undefined || initial?.subtitle !== undefined || delays.secondaryIndex !== undefined;
+      || initial?.audio !== undefined || initial?.subtitle !== undefined || delays.secondaryIndex !== undefined
+      || !!delays.samiPrimary || !!delays.samiSecondary;
     async function restoreSecondary(handle: PlaybackHandle, revision: number, current: () => boolean) {
-      const index = delays.secondaryIndex;
+      const channel = delays.samiSecondary;
+      const index = channel?.index ?? delays.secondaryIndex;
       if (index === undefined || !current()) return;
       try {
         const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
         if (!current() || list.revision !== revision) return;
         const mapped = network ? sourceTracks(list, network.stream, externalIds.current).subtitle : deviceTrack(list, 'subtitle');
-        if (mapped.secondary !== index) {
-          if (index !== -1 && index === mapped.selected) throw Error('A subtitle track may only occupy one slot');
+        if (channel || mapped.secondary !== index) {
+          if (!channel && index !== -1 && index === mapped.selected) throw Error('A subtitle track may only occupy one slot');
           const external = network?.stream.externalSubtitles.find(track => track.index === index);
           const id = mapped.id(index);
-          if (external) await loadExternal(revision, external, true);
-          else if (id !== undefined) await controlSubtitles(handle, revision, { action: 'select', id });
+          if (external) await loadExternal(revision, external, true, channel);
+          else if (!channel && id !== undefined) await controlSubtitles(handle, revision, { action: 'select', id });
           else throw Error('Missing subtitle stream');
         }
         if (current()) await controlSubtitles(handle, revision, { action: 'delay', milliseconds: delays.secondary ?? 0 });
@@ -593,7 +603,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   if (!current()) return;
                 }
                 const audio = manualTracks.current.audio ?? initial?.audio;
-                const subtitle = manualTracks.current.subtitle ?? initial?.subtitle;
+                const subtitle = delays.samiPrimary?.index ?? manualTracks.current.subtitle ?? initial?.subtitle;
                 if (!network.audioOnly && (nativeAudio || audio !== undefined || subtitle !== undefined || network.bindTransport)) {
                   const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                   if (!current()) return;
@@ -610,7 +620,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                     const external = network.stream.externalSubtitles.find(track => track.index === subtitle);
                     const id = mapped.subtitle.id(subtitle);
                     try {
-                      if (external) await loadExternal(list.revision, external);
+                      if (external) await loadExternal(list.revision, external, false, delays.samiPrimary);
+                      else if (delays.samiPrimary) throw Error('Missing SAMI document');
                       else if (id !== undefined) await handle.selectPlaybackTrack(list.revision, true, id);
                     } catch {
                       if (!current()) return;

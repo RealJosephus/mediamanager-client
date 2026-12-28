@@ -9,16 +9,20 @@ const scenarios = {
   quest: 'the Quest library negotiates once, reports the immersive clock and restores the selected stream',
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
+  samiRenewal: 'a paused movie restores the second SAMI channel after opening a renewed stream with new decoder IDs',
+  samiSwapped: 'renewal discovers the SAMI file again when its alternate language is already primary',
   immersiveRenewal: 'the active headset renews both addresses without leaving its tracked screen or starting a new session',
   pairedTracks: 'Quest renews two independent subtitle grants, applies an immersive swap and reports only the returned primary index',
+  samiTracks: 'Quest restores a swapped SAMI pair from one renewed grant without reporting a local channel as a server index',
   lateTimers: 'an immersive clock sample renews a suspended panel before its timers can run',
   lateReturn: 'when a renewal races leaving the headset the replacement starts at the final decoder clock',
   phone: 'a native phone keeps the episode sheet through opening, scrolling and fullscreen, then closes it on Back',
 };
 for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
-  const renewal = scenario === 'renewal', phone = scenario === 'phone';
-  const pair = scenario === 'pairedTracks';
-  const lateTimers = scenario === 'lateTimers' || pair;
+  const swapped = scenario === 'samiSwapped';
+  const renewal = scenario === 'renewal' || scenario === 'samiRenewal' || swapped, phone = scenario === 'phone';
+  const sami = scenario === 'samiTracks' || scenario === 'samiRenewal' || swapped, pair = scenario === 'pairedTracks' || sami;
+  const lateTimers = scenario === 'lateTimers' || pair && !renewal;
   const renewInHeadset = lateTimers || scenario === 'immersiveRenewal' || scenario === 'lateReturn';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
   if (renewal || renewInHeadset) {
@@ -65,7 +69,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   } : {}) });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(({ phone, pair }) => {
+  await page.addInitScript(({ phone, pair, sami }) => {
     const user = 'a'.repeat(32), movie = 'b'.repeat(32), session = 'd'.repeat(32);
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
@@ -74,6 +78,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
     const slots = new Map(), kv = new Map(), linked = new Set();
     let activeSlot, revision = 0, externalId = 0, secondaryId = 0, loadedRevision = 0;
+    const channelId = source => 100 + 10 * loadedRevision + (JSON.parse(source).sami.channel ?? 0);
     fixture.controls = [];
     const defaultLayout = { mode: 'auto', primaryMargin: 0, secondaryMargin: 0, lock: 'none' };
     let layout = defaultLayout, firstMs = 0, secondMs = 0;
@@ -133,9 +138,9 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
             Video3DFormat: fixture.mode === 'stereo' ? 'FullTopAndBottom' : null,
             IsEncrypted: fixture.mode === 'secure',
             MediaStreams: [{ Type: 'Video', Codec: 'hevc', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 3 },
-              { Type: 'Subtitle', Codec: 'srt', Index: 7, IsExternal: true, DeliveryMethod: 'External',
-                DeliveryUrl: 'captions.srt?ApiKey=' + token, Title: 'Gallery captions' },
-              ...(pair ? [{ Type: 'Subtitle', Codec: 'ass', Index: 19, IsExternal: true, DeliveryMethod: 'External',
+              { Type: 'Subtitle', Codec: sami ? 'sami' : 'srt', Index: 7, IsExternal: true, DeliveryMethod: 'External',
+                DeliveryUrl: (sami ? 'captions.smi' : 'captions.srt') + '?ApiKey=' + token, Title: 'Gallery captions' },
+              ...(pair && !sami ? [{ Type: 'Subtitle', Codec: 'ass', Index: 19, IsExternal: true, DeliveryMethod: 'External',
                 DeliveryUrl: 'captions.ass?ApiKey=' + token, Title: 'Gallery notes' }] : [])] }] });
         }
         if (path.startsWith('Sessions/Playing')) { fixture.reports.push({ path, ...JSON.parse(r.body) }); return reply(null, 204); }
@@ -162,20 +167,26 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           loadedRevision = fixture.state.trackRevision;
           externalId = 0; secondaryId = 0; firstMs = 0; secondMs = 0; layout = defaultLayout;
         }
+        const group = 100 + 10 * loadedRevision;
+        const channels = sami && (externalId || secondaryId) ? ['EnglishVoice', 'FrenchVoice'].map((title, channel) => ({
+          id: group + channel, kind: 'subtitle', title, language: channel ? 'fr' : 'en', sami: { group, channel },
+          selected: group + channel === externalId, selectedSecondary: group + channel === secondaryId,
+        })) : [];
         return { revision: loadedRevision, subtitleDelayMs: firstMs, secondarySubtitleDelayMs: secondMs,
           ...(pair ? { subtitleLayout: layout } : {}), tracks: [{ id: 1, kind: 'audio', sourceIndex: 3, selected: true },
-            ...(externalId ? [{ id: externalId, kind: 'subtitle', selected: true, selectedSecondary: false }] : []),
-            ...(secondaryId ? [{ id: secondaryId, kind: 'subtitle', selected: false, selectedSecondary: true }] : [])] };
+            ...channels,
+            ...(!sami && externalId ? [{ id: externalId, kind: 'subtitle', selected: true, selectedSecondary: false }] : []),
+            ...(!sami && secondaryId ? [{ id: secondaryId, kind: 'subtitle', selected: false, selectedSecondary: true }] : [])] };
       } else if (method === 'load_remote_subtitle') {
         if (args.subtitle.revision !== loadedRevision) throw Error('Stale subtitle binding');
         fixture.captions.push(args.subtitle);
         fixture.state.hasSubtitles = true;
-        return externalId = 100 + args.subtitle.revision;
+        return externalId = sami ? channelId(args.subtitle.source) : 100 + args.subtitle.revision;
       } else if (method === 'subtitle_control' && pair) {
         const request = JSON.parse(args.request);
         if (args.revision !== loadedRevision) throw Error('Stale subtitle command');
         fixture.controls.push({ ...request, revision: loadedRevision });
-        if (request.action === 'load') return secondaryId = 200 + loadedRevision;
+        if (request.action === 'load') return secondaryId = sami ? channelId(request.source) : 200 + loadedRevision;
         if (request.action === 'layout') layout = request.layout;
         else if (request.action === 'delay') secondMs = request.milliseconds;
         else if (request.action === 'swap') {
@@ -209,7 +220,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       else if (method === 'playback_statistics') return { output: 'gpu-next' };
       else throw Error('Unexpected playback command ' + method);
     } };
-  }, { phone, pair });
+  }, { phone, pair, sami });
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin + (phone ? '/?native&mobile' : '/?native'));
   await page.waitForFunction(() => window.fixture.orphanStops === 1);
@@ -278,12 +289,17 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   await page.getByRole('option', { name: 'Gallery captions' }).click();
   if (pair) {
     await page.waitForFunction(() => window.fixture.captions.length === 1);
+    if (sami) await page.getByRole('button', { name: /^Subtitle track.*EnglishVoice/ }).waitFor();
     await page.getByRole('button', { name: /^Secondary subtitles/ }).click();
-    await page.getByRole('option', { name: 'Gallery notes' }).click();
+    await page.getByRole('option', { name: sami ? /FrenchVoice/ : 'Gallery notes' }).click();
     await page.getByRole('button', { name: 'Swap subtitles', exact: true }).waitFor();
     await page.getByRole('button', { name: /^Subtitle layout/ }).click();
     await page.getByRole('option', { name: 'Top and bottom' }).click();
     await page.waitForFunction(() => window.fixture.controls.some(item => item.layout?.mode === 'split'));
+    if (swapped) {
+      await page.getByRole('button', { name: 'Swap subtitles', exact: true }).click();
+      await page.getByRole('button', { name: /^Subtitle track.*FrenchVoice/ }).waitFor();
+    }
   }
   await closePanel(page);
   if (renewal) {
@@ -292,7 +308,8 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       Object.assign(window.fixture.state, { time: 12.375, paused: true });
       dispatchEvent(new Event('quest-playback-clock'));
     });
-    await page.waitForFunction(() => window.fixture.grants.length === 2 && window.fixture.captions.length === 2);
+    await page.waitForFunction(count => window.fixture.grants.length === 2 && window.fixture.captions.length === count, swapped ? 3 : 2);
+    if (sami) await page.waitForFunction(() => window.fixture.controls.some(item => item.revision === 2 && item.layout?.mode === 'split'));
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await play.waitFor();
     const result = await page.evaluate(() => window.fixture);
@@ -302,9 +319,18 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     assert.ok(second.headsetMovie.expiresAtMs > first.headsetMovie.expiresAtMs);
     assert.equal(second.seconds, 12.375);
     assert.equal(new URL(second.url).searchParams.get('lease'), 'second');
+    if (sami) {
+      const restored = result.controls.find(item => item.revision === 2 && item.action === 'load');
+      const channel = JSON.parse(restored.source);
+      const primary = JSON.parse(result.captions.at(-1).source);
+      assert.equal(channel.sami.channel ?? 0, swapped ? 0 : 1);
+      assert.equal(primary.sami.channel ?? 0, swapped ? 1 : 0);
+      assert.equal(channel.url, primary.url);
+      assert.equal(new URL(channel.url).searchParams.get('lease'), 'second');
+    }
     assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
       ['Sessions/Playing', 'Sessions/Playing/Stopped']);
-    assert.equal(result.reports.at(-1).SubtitleStreamIndex, 7);
+    assert.equal(result.reports.at(-1).SubtitleStreamIndex, swapped ? undefined : 7);
     assert.equal(result.reports.at(-1).PositionTicks, 123750000);
     assert.equal(result.reports.at(-1).IsPaused, true);
     assert.deepEqual(errors, []);
@@ -359,7 +385,11 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         const newSource = new URL(JSON.parse(current.renewals[0].secondarySubtitleSource).url);
         assert.equal(newSource.searchParams.get('lease'), 'second');
         assert.equal(newSource.pathname, new URL(JSON.parse(second[0].source).url).pathname);
-        assert.notEqual(newSource.pathname, new URL(JSON.parse(current.renewals[0].subtitleSource).url).pathname);
+        const first = JSON.parse(current.renewals[0].subtitleSource);
+        if (sami) {
+          assert.equal(newSource.href, first.url);
+          assert.deepEqual([first.sami.channel, JSON.parse(current.renewals[0].secondarySubtitleSource).sami.channel], [0, 1]);
+        } else assert.notEqual(newSource.pathname, new URL(first.url).pathname);
       }
       await page.evaluate(pair => {
         if (pair) window.fixture.state.headsetSubtitles = { primary: -3, secondary: -2, primaryDelay: 110, secondaryDelay: -540,
@@ -390,7 +420,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
       ['Sessions/Playing', 'Sessions/Playing/Stopped']);
     assert.equal(result.reports.at(-1).PositionTicks, 327_500_000);
-    assert.equal(result.reports.at(-1).SubtitleStreamIndex, pair ? 19 : 7);
+    assert.equal(result.reports.at(-1).SubtitleStreamIndex, sami ? undefined : pair ? 19 : 7);
     assert.equal(result.reports.at(-1).IsPaused, true);
     assert.deepEqual(errors, []);
     return;

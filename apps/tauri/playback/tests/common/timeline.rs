@@ -270,6 +270,46 @@ pub fn check<S>(player: &mut NativePlayer<S>) -> Result<(), Box<dyn Error>> {
             let last = player.load_subtitle(revision, &text.to_string(), "Text", "de")?;
             assert_eq!(added, last);
             assert!(selected(last, "de"));
+            let document = |choice: serde_json::Value| {
+                serde_json::json!({
+                    "url": format!("{url}/film.smi?grant=languages"), "sami": choice
+                })
+                .to_string()
+            };
+            let preferred = document(serde_json::json!({ "language": "fr-CA" }));
+            let french = player.load_subtitle(revision, &preferred, "File", "fr")?;
+            let english = player.load_subtitle_for(
+                revision,
+                &document(serde_json::json!({ "channel": 0 })),
+                "File",
+                "fr",
+                true,
+            )?;
+            assert!(selected(french, "fr") && secondary(english));
+            let list = player.tracks();
+            let channels: Vec<_> = list
+                .tracks
+                .iter()
+                .filter(|track| track.sami.is_some())
+                .collect();
+            assert_eq!(channels.len(), 2);
+            assert_eq!(channels[0].title.as_deref(), Some("Main"));
+            assert_eq!(channels[0].language.as_deref(), Some("en"));
+            assert_eq!(channels[1].title.as_deref(), Some("Reply"));
+            for (i, track) in channels.iter().enumerate() {
+                let channel = track.sami.unwrap();
+                assert_eq!(channel.group, english);
+                assert_eq!(channel.channel, i as u32);
+                assert!(!serde_json::to_string(track)?.contains("grant="));
+            }
+            for channel in [2, 64] {
+                let invalid = document(serde_json::json!({ "channel": channel }));
+                assert!(player.load_subtitle(revision, &invalid, "", "").is_err());
+                assert!(selected(french, "fr") && secondary(english));
+            }
+            player.swap_subtitles(revision)?;
+            assert!(selected(english, "en") && secondary(french));
+            player.select_track(revision, TrackKind::Secondary, 0)?;
             player.select_track(revision, TrackKind::Subtitle, 0)?;
             let attached: Vec<u32> = serde_json::from_str(
                 &player.load_library_audio(revision, &format!("{url}/film.mka?grant=audio"))?,

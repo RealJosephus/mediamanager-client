@@ -15,7 +15,7 @@ import type { ShaderTarget } from './video-shader-target';
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { nativeCompanionAudio, nativeLibraryAudio, type LibraryAudioBinding } from '../../tauri/playback/library-audio';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
-import { subtitleSource, type PlaybackTracks, type TrackKind } from '../../tauri/playback/tracks';
+import { samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../../tauri/playback/tracks';
 import { downloadKey } from './native-downloads';
 import type { DownloadKey } from './offline-media';
 import type { NetworkMovie } from './file-player';
@@ -160,7 +160,8 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     let clockChanged: (() => void) | undefined;
     let expiresAtMs = movie.expiresAtMs;
     let external = movie.externalSubtitles ?? [];
-    const externalByNativeId = new Map<number, number>();
+    const externalIds = new Map<number, number>();
+    const sourceIndex = (id: number, attached = externalIds) => [...attached].find(([, native]) => native === id)?.[0];
 
     async function readStatus() {
       const previous = status;
@@ -186,7 +187,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       }
       if (status.trackRevision && status.trackRevision !== tracks.revision) {
         const oldTracks = tracks;
-        const oldExternal = new Map(externalByNativeId);
+        const oldExternal = new Map(externalIds);
         tracks = await invoke<PlaybackTracks>('playback_tracks');
         if (!tracks.revision || tracks.revision !== status.trackRevision) { tracks = oldTracks; return; }
         rendition = tracks.manifest && nativeRenditions(tracks.manifest, tracks.revision, signal, async (revision, id) => {
@@ -200,7 +201,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
           const id = await libraryAudio.resolve(audioSelection, tracks);
           if (selected('audio') !== id) await setTrack('audio', id);
         }
-        externalByNativeId.clear();
+        externalIds.clear();
         if (oldTracks.revision && (oldTracks.tracks.some(item => item.kind === 'subtitle') || external.length)) {
           // A replacement surface owns fresh mpv ids. Resolve embedded streams by
           // source index, and fetch both external streams from the renewed grant.
@@ -220,13 +221,14 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
               ? slot ? track.selectedSecondary : track.selected
               : requested === -2 ? track.selected : requested === -3 ? track.selectedSecondary : track.id === requested));
             if (!old) continue;
-            const index = oldExternal.get(old.id);
+            const channel = samiChoice(oldTracks, oldExternal, old.id);
+            const index = channel?.index ?? sourceIndex(old.id, oldExternal);
             const ordinal = external.findIndex(track => track.index === index);
-            const embedded = tracks.tracks.find(track => track.kind === 'subtitle' && !externalByNativeId.has(track.id) &&
+            const embedded = tracks.tracks.find(track => track.kind === 'subtitle' && !track.sami && sourceIndex(track.id) === undefined &&
               (old.sourceIndex === undefined ? track.id === old.id : track.sourceIndex === old.sourceIndex));
             const id = index === undefined ? embedded?.id : ordinal < 0 ? undefined : -2 - ordinal;
             if (id === undefined) onTrackError?.('subtitle');
-            else await selectCaption(slot, id).catch(() => onTrackError?.('subtitle'));
+            else await selectCaption(slot, id, channel).catch(() => onTrackError?.('subtitle'));
           }
           if (delays.subtitle !== (tracks.subtitleDelayMs ?? 0))
             await invoke('playback_track_delay', { revision, kind: 'subtitle', milliseconds: delays.subtitle });
@@ -285,20 +287,24 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     }
     function selectedCaption(slot: 0 | 1) {
       const id = selected(slot ? 'secondary' : 'subtitle');
-      const index = externalByNativeId.get(id);
+      const index = sourceIndex(id);
       const ordinal = index === undefined ? -1 : external.findIndex(track => track.index === index);
       return ordinal < 0 ? id : -2 - ordinal;
     }
-    async function selectCaption(slot: 0 | 1, id: number) {
+    async function selectCaption(slot: 0 | 1, id: number, restored?: SamiChoice) {
       const revision = tracks.revision;
-      if (id < -1) {
-        const track = external[-2 - id];
+      const channel = restored ?? samiChoice(tracks, externalIds, id);
+      if (id < -1 || channel) {
+        const track = channel ? external.find(entry => entry.index === channel.index) : external[-2 - id];
         if (!track) throw new Error('Invalid subtitle track');
-        const request = { source: subtitleSource(track), title: track.title ?? '', language: track.language ?? '' };
+        const request = { source: subtitleSource(track, channel?.channel), title: track.title ?? '', language: track.language ?? '' };
         const nativeId = slot ? await controlSubtitles(revision, { action: 'load', ...request })
           : await invoke<number>('load_remote_subtitle', { subtitle: { revision, ...request } });
         if (!nativeId) throw new Error('Subtitle track unavailable');
-        externalByNativeId.set(nativeId, track.index);
+        await readTracks(revision);
+        if (selected(slot ? 'secondary' : 'subtitle') !== nativeId) throw new Error('Subtitle selection changed');
+        externalIds.set(track.index, channel ? samiOwner(tracks, nativeId, channel) : nativeId);
+        return;
       } else if (slot) await controlSubtitles(revision, { action: 'select', id: id === -1 ? 0 : id });
       else await invoke('select_playback_track', { revision, kind: 'subtitle', id: id === -1 ? 0 : id });
       await readTracks(revision);
@@ -406,13 +412,20 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
               next.protectedContent || next.sourcePluginId !== movie.sourcePluginId || next.mediaReferrer !== movie.mediaReferrer ||
               next.audioIndices.length !== movie.audioIndices.length ||
               next.audioIndices.some((index, i) => index !== movie.audioIndices[i])) return false;
-          const captions = (['subtitle', 'secondary'] as const).map(slot => externalByNativeId.get(selected(slot)));
-          const [caption, secondary] = captions.map(index => next.externalSubtitles.find(track => track.index === index));
-          if ((captions[0] !== undefined && !caption) || (captions[1] !== undefined && !secondary)) return false;
+          const captions = (['subtitle', 'secondary'] as const).map(slot => {
+            const id = selected(slot);
+            const channel = samiChoice(tracks, externalIds, id);
+            const index = channel?.index ?? sourceIndex(id);
+            if (index === undefined) return;
+            const entry = next.externalSubtitles.find(track => track.index === index);
+            if (!entry || channel && entry.format !== 'sami') return null;
+            return subtitleSource(entry, channel?.channel);
+          });
+          if (captions.includes(null)) return false;
           const result = await invoke<{ renewed: boolean }>('renew_headset_stream', {
             sessionId: grant.sessionId, previous, expiresAtMs: next.expiresAtMs, url: next.url,
-            subtitleSource: caption && subtitleSource(caption),
-            secondarySubtitleSource: secondary && subtitleSource(secondary),
+            subtitleSource: captions[0],
+            secondarySubtitleSource: captions[1],
           });
           if (!result.renewed || closed || signal.aborted) return false;
           expiresAtMs = next.expiresAtMs;
@@ -483,13 +496,23 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         };
       },
       get captions() {
-        const embedded = tracks.tracks.filter(track => track.kind === 'subtitle' && !externalByNativeId.has(track.id)
+        const embedded = tracks.tracks.filter(track => track.kind === 'subtitle' && !track.sami && sourceIndex(track.id) === undefined
           && (!movie.decoderTracks || track.sourceIndex !== undefined));
         if (!embedded.length && !external.length) return undefined;
         return {
           tracks: [...embedded.map((track, ordinal) => ({ id: track.id, index: track.sourceIndex, label: mediaTrackLabel(track, ordinal + 1) })),
-            ...external.map((track, ordinal) => ({ id: -2 - ordinal, index: track.index, external: true,
-              label: mediaTrackLabel(track, embedded.length + ordinal + 1) }))],
+            ...external.flatMap((track, ordinal): NonNullable<LibraryPlayer['captions']>['tracks'] => {
+              const owner = externalIds.get(track.index);
+              const group = tracks.tracks.find(row => row.kind === 'subtitle' && row.id === owner)?.sami?.group;
+              const file = { id: -2 - ordinal, index: track.index, external: true,
+                label: mediaTrackLabel(group === undefined ? track : { title: track.title }, embedded.length + ordinal + 1) };
+              if (group === undefined) return [file];
+              return tracks.tracks.filter(row => row.sami?.group === group).map(row => ({
+                id: row.id === owner ? file.id : row.id, index: row.id === owner ? track.index : undefined,
+                external: true, label: file.label + ' · ' + mediaTrackLabel(row, row.id), language: row.language ?? undefined,
+                sami: { index: track.index, channel: row.sami!.channel },
+              }));
+            })],
           ...captionSlot(0),
           secondary: captionSlot(1),
           delayMs: (slot: 0 | 1) => slot ? delays.secondary : delays.subtitle,

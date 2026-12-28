@@ -12,6 +12,10 @@ const external = [
   { Format: 'pgssub', Method: 'External' },
   { Format: 'sup', Method: 'External' },
   { Format: 'dvdsub', Method: 'External', Container: 'mks' },
+  { Format: 'ttml', Method: 'External' },
+  { Format: 'dfxp', Method: 'External' },
+  { Format: 'sami', Method: 'External' },
+  { Format: 'smi', Method: 'External' },
 ];
 const embedded = ['subrip', 'srt', 'ass', 'ssa', 'pgssub', 'dvdsub']
   .map(Format => ({ Format, Method: 'Embed', Container: 'mkv,matroska' }));

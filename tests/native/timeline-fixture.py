@@ -138,6 +138,10 @@ with tempfile.TemporaryDirectory() as work:
     movie = path.read_bytes()
     subprocess.run(["node", "tests/native/remote-subtitles.mjs", work], check=True)
     captions = {"/film.idx?grant=index": (root / "film.idx").read_bytes(),
+                "/film.smi?grant=languages": (
+                    b"<SAMI><HEAD><STYLE><!-- .en {Name: Main; lang: en} .fr {Name: Reply; lang: fr} -->"
+                    b"</STYLE></HEAD><BODY><SYNC Start=0><P Class=en>Here<P Class=fr>Ici"
+                    b"<SYNC Start=4000><P Class=en>&nbsp;<P Class=fr>&nbsp;</BODY></SAMI>"),
                 "/film.mka?grant=audio": (root / "film.mka").read_bytes(),
                 "/film.sub?grant=data,lang=all": (root / "film.sub").read_bytes(),
                 "/last.srt?grant=text": b"1\n00:00:00,000 --> 00:00:03,000\nText\n\n"}

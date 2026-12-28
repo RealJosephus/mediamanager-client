@@ -389,6 +389,8 @@ test('collects external subtitle deliveries under base paths and skips untrusted
             { Type: 'Subtitle', Index: 4, Codec: 'ass', IsExternal: true, Language: 'jpn', DisplayTitle: 'Japanese ASS', DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/4/0/Stream.ass?ApiKey=${token}` },
             { Type: 'Subtitle', Index: 5, Codec: 'vtt', IsExternal: true, DeliveryMethod: 'External', DeliveryUrl: 'https://evil.example/track.vtt' },
             { Type: 'Subtitle', Index: 6, Codec: 'dvdsub', IsExternal: true, Language: 'fra', DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/6/0/Stream.mks?ApiKey=${token}` },
+            { Type: 'Subtitle', Index: 7, Codec: 'sami', IsExternal: true, Language: 'fr', DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/7/0/Stream.smi?ApiKey=${token}` },
+            { Type: 'Subtitle', Index: 8, Codec: 'ttml', IsExternal: true, DeliveryMethod: 'External', DeliveryUrl: `/Videos/${itemId}/${itemId}/Subtitles/8/0/Stream.dfxp?ApiKey=${token}` },
           ],
         }],
       });
@@ -412,14 +414,18 @@ test('collects external subtitle deliveries under base paths and skips untrusted
     assert.ok(profiles.some(p => p.Method === 'Embed' && p.Format === 'ass'));
     assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'vtt'));
     assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'dvdsub' && p.Container === 'mks'));
+    for (const format of ['sami', 'smi', 'ttml', 'dfxp'])
+      assert.ok(profiles.some(p => p.Method === 'External' && p.Format === format));
     // Embedded MKV index 2 is handled by AVPlayer (not duplicated); cross-origin index 5 is rejected.
     assert.deepEqual(stream.externalSubtitles.map(s => [s.index, s.format, s.title, s.language]), [
       [3, 'srt', 'English SRT', 'eng'],
       [4, 'ass', 'Japanese ASS', 'jpn'],
       [6, 'mks', undefined, 'fra'],
+      [7, 'sami', undefined, 'fr'],
+      [8, 'ttml', undefined, undefined],
     ]);
     assert.ok(stream.externalSubtitles[0]?.url.startsWith(`http://127.0.0.1:${address.port}/sub/Videos/${itemId}/`));
-    assert.deepEqual(stream.subtitleIndices, [2, 3, 4, 6]);
+    assert.deepEqual(stream.subtitleIndices, [2, 3, 4, 6, 7, 8]);
   } finally {
     await catalog.signOut();
   }

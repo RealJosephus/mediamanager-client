@@ -53,12 +53,20 @@ impl<S> NativePlayer<S> {
                     && field("external-filename").as_deref() == Some(url)
                     && let Some(id) = field("id").and_then(|id| id.parse::<u32>().ok())
                 {
-                    ids.push(id);
+                    let tag = if item.sami.is_some() {
+                        if field("codec").as_deref() != Some("sami") {
+                            return Err("Expected a SAMI document");
+                        }
+                        field("lang")
+                    } else {
+                        None
+                    };
+                    ids.push((id, tag));
                 }
             }
-            ids
+            Ok(ids)
         };
-        let mut tracks = ids();
+        let mut tracks = ids()?;
         if tracks.is_empty() {
             if let Some(pair) = &item.vob_sub {
                 // mpv guesses the SUB by replacing the IDX suffix, preserving
@@ -73,13 +81,41 @@ impl<S> NativePlayer<S> {
             } else {
                 // 'cached' takes over sid before the caller can choose a
                 // slot. Register the source without disturbing either one.
-                self.command(&["sub-add", url, "auto", title, language])?;
+                // A file-level language is a preference, not an override
+                // for every channel the document declares.
+                let tag = if item.sami.is_some() { "" } else { language };
+                let title = if item.sami.is_some() && title.is_empty() {
+                    "SAMI"
+                } else {
+                    title
+                };
+                self.command(&["sub-add", url, "auto", title, tag])?;
             }
-            tracks = ids();
+            tracks = ids()?;
         }
+        let ordinal = if let Some(sami) = item.sami {
+            let base = |tag: &str| {
+                tag.split(['-', '_'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+            };
+            let preferred = base(sami.language.as_deref().unwrap_or(language));
+            sami.channel.map(usize::from).unwrap_or_else(|| {
+                tracks
+                    .iter()
+                    .position(|(_, tag)| {
+                        !preferred.is_empty()
+                            && tag.as_deref().is_some_and(|lang| base(lang) == preferred)
+                    })
+                    .unwrap_or(0)
+            })
+        } else {
+            item.vob_sub.map_or(0, |pair| usize::from(pair.track))
+        };
         let id = tracks
-            .get(item.vob_sub.map_or(0, |pair| usize::from(pair.track)))
-            .copied()
+            .get(ordinal)
+            .map(|&(id, _)| id)
             .ok_or("Subtitle track unavailable")?;
         self.select_track(
             revision,

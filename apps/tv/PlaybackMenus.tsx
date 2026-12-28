@@ -263,7 +263,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     }
     return (list?.tracks ?? []).map(track => {
       const row = (track.kind === 'audio' ? names : captions).get(track.id);
-      if (row) return { ...track, ...row, language: row.language ?? track.language, title: row.title ?? track.title };
+      if (row && !track.sami) return { ...track, ...row, language: row.language ?? track.language, title: row.title ?? track.title };
       let language = mediaLanguageName(track.language);
       if (language && language === track.language?.trim()) language = systemNames?.displayLanguage(language, locale) || language;
       return { ...track, label: mediaTrackLabel(track, track.id, language) };
@@ -274,7 +274,7 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
   // Keep the source labels until each selected track has a native binding.
   const attached = new Set(attachedSubtitles?.values());
   const subtitles = labelled.filter(track => track.kind === 'subtitle' &&
-    (!stream?.decoderTracks || track.sourceIndex !== undefined || attached.has(track.id)));
+    (!stream?.decoderTracks || track.sourceIndex !== undefined || track.sami || attached.has(track.id)));
   // Keep the focusable trigger when the decoder reopens this title. Only the new track IDs can be selected.
   const current = list?.revision === revision;
   const showTracks = !!expectTracks || !!libraryAudio || audio.length > 1 || !!delays && audio.length > 0 || subtitles.length > 0 || !!external?.length || !!stream?.subtitlePairLimit || Boolean(error);

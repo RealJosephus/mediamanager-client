@@ -333,12 +333,13 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
             binding.channel = chosen.channel;
             for (const [ordinal, track] of channels.entries()) {
               const own = track.channel === chosen.channel;
+              const sami = { index: remoteEntry.index, channel: track.channel };
               const language = track.language || remoteEntry.language;
               const label = track.title ? remoteEntry.label + ' · ' + mediaTrackLabel({ title: track.title, language }, ordinal + 1) : remoteEntry.label;
               if (own) {
-                Object.assign(remoteTracks[id - remoteFirst]!, { language, label });
+                Object.assign(remoteTracks[id - remoteFirst]!, { language, label, sami });
               } else {
-                remoteTracks.push({ id: remoteFirst + entries.length, external: true, language, label });
+                remoteTracks.push({ id: remoteFirst + entries.length, external: true, language, label, sami });
                 entries.push({ owner: binding.owner, entry: { ...remoteEntry, label, language }, channel: track.channel });
               }
             }

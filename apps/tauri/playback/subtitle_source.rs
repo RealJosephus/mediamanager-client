@@ -5,6 +5,14 @@ use super::Url;
 pub struct SubtitleSource {
     pub url: String,
     pub vob_sub: Option<SubtitlePair>,
+    pub sami: Option<SamiSelection>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SamiSelection {
+    pub channel: Option<u8>,
+    pub language: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -32,6 +40,16 @@ impl SubtitleSource {
     pub fn parse(source: &str, movie: Option<&Url>) -> Result<Self, String> {
         let mut item: Self = serde_json::from_str(source).map_err(|_| "Invalid subtitle source")?;
         let url = address(&item.url)?;
+        if let Some(sami) = &item.sami
+            && (item.vob_sub.is_some()
+                || sami.channel.is_some_and(|n| n >= 64)
+                || sami
+                    .language
+                    .as_ref()
+                    .is_some_and(|s| s.len() > 128 || s.chars().any(char::is_control)))
+        {
+            return Err("Invalid SAMI channel".into());
+        }
         if let Some(pair) = &mut item.vob_sub {
             let data = address(&pair.url)?;
             if pair.track >= 32

@@ -4,7 +4,7 @@ import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, s
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
-import { subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
+import { samiChoice, samiOwner, subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
 import { confirmedSubtitleChoice, openSubtitleChoice } from '../../apps/tv/subtitle-choice.ts';
 import type { TrackDelays } from '../../apps/tv/stream-playback.ts';
 import type { SubtitlePair } from '../../packages/app-state/src/subtitle-layout.ts';
@@ -16,6 +16,26 @@ const edition = {
   playMethod: 'DirectPlay' as const, audioIndices: [1, 2], subtitleIndices: [3, 5, 6],
   externalSubtitles: [{ index: 5, url: 'https://example.test/5.srt', format: 'srt' as const, isDefault: false, isForced: false }],
 };
+
+test('TV restores both SAMI channels by file and ordinal without publishing decoder IDs as provider streams', () => {
+  const file = { ...edition.externalSubtitles[0]!, format: 'sami' as const, language: 'fr', url: 'https://example.test/5.smi' };
+  const stream = { ...edition, subtitleIndices: [3, 5], externalSubtitles: [file] };
+  const list = (group: number) => ({ revision: group, tracks: [track('subtitle', 1, false),
+    { ...track('subtitle', group, true), sami: { group, channel: 0 } },
+    { ...track('subtitle', group + 1, false), selectedSecondary: true, sami: { group, channel: 1 } }] });
+  const first = list(8), attached = new Map([[5, 9]]);
+  const selection = sourceTracks(first, stream, attached).subtitle;
+  assert.equal(selection.id(3), 1);
+  assert.equal(selection.selected, undefined);
+  assert.equal(selection.secondary, 5);
+  assert.deepEqual(receiverTrackOptions(first, stream, attached).subtitle, [3, 5]);
+  const saved = samiChoice(first, attached, 8);
+  assert.deepEqual(saved, { index: 5, channel: 0, defaultChannel: 1 });
+  assert.deepEqual(JSON.parse(subtitleSource(file, saved.channel)), { url: file.url, sami: { language: 'fr', channel: 0 } });
+  assert.equal(samiOwner(list(12), 12, saved), 13);
+  assert.throws(() => samiOwner(list(12), 13, saved), /channel unavailable/);
+  assert.throws(() => subtitleSource(edition.externalSubtitles[0]!, saved.channel), /format changed/);
+});
 
 test('a recreated TV decoder finds local tracks by stream index and never guesses missing or duplicate indices', () => {
   const first = { revision: 1, tracks: [track('audio', 1, true, 0), track('subtitle', 2, true, 3)] };

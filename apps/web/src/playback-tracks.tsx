@@ -103,7 +103,7 @@ export function SubtitleTracks({ captions, labels, select, delay, onDelay, onPai
   </div>;
   const secondary = captions.secondary, first = captions.selected(), second = secondary?.selected() ?? -1;
   const tracks = captions.tracks.map(track => {
-    const row = labels?.get(track.id), language = row?.language ?? track.language;
+    const row = track.sami ? undefined : labels?.get(track.id), language = row?.language ?? track.language;
     const label = row?.label ?? mediaLanguageTitle(language, track.label) ?? track.label;
     return { ...row, value: track.id, language, title: row?.title ?? track.label,
       label: temporary && track.id === first ? t('player:rewoundSubtitle', { track: label }) : label };
