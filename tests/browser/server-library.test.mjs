@@ -2347,7 +2347,7 @@ test('switches between movie versions with independent resume positions and chap
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
-async function openAdaptiveFilm(t, protocol, source) {
+async function openAdaptiveFilm(t, protocol, source, captions = false) {
   const dash = protocol === 'DASH';
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-manifest-'));
@@ -2381,6 +2381,8 @@ async function openAdaptiveFilm(t, protocol, source) {
   const user = 'a'.repeat(32), token = 'b'.repeat(32), itemId = '7'.repeat(32);
   const requests = [];
   const fixture = { negotiations: 0, emptyLow: false, stoppedAt: 0, returnedAt: 0 };
+  const languages = () => fixture.negotiations > 2 ? ['fr', 'en'] : ['en', 'fr'];
+  const ticket = lang => lang + '-' + fixture.negotiations;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -2401,8 +2403,40 @@ async function openAdaptiveFilm(t, protocol, source) {
         .end(req.method === 'HEAD' ? undefined : directBytes.subarray(start, end + 1));
       return;
     }
+    const sub = /^\/media\/videos\/[^/]+\/captions\/(en|fr)\/(subtitles\.m3u8|[1-8]\.vtt)$/.exec(url.pathname);
+    if (captions && sub) {
+      const [, lang, part] = sub;
+      if (url.searchParams.get('ticket') !== ticket(lang)) { res.writeHead(403).end(); return; }
+      if (part === 'subtitles.m3u8') {
+        const lines = ['#EXTM3U', '#EXT-X-TARGETDURATION:3', '#EXT-X-VERSION:3', '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD'];
+        for (let i = 1; i <= 8; i++) {
+          if (lang === 'fr' && i === 5) lines.push('#EXT-X-DISCONTINUITY');
+          lines.push('#EXTINF:3,', i + '.vtt?ticket=' + ticket(lang));
+        }
+        res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' })
+          .end([...lines, '#EXT-X-ENDLIST', ''].join('\r\n'));
+        return;
+      }
+      const n = Number.parseInt(part, 10) - 1;
+      const stamp = second => '00:00:' + String(second).padStart(2, '0') + '.000';
+      // The English clock is absolute. Only the French HLS clock restarts
+      // at the discontinuity, with segment-local cue times.
+      const relative = !dash && lang === 'fr';
+      const start = relative ? 0 : n * 3;
+      const mapping = relative ? '\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:' + (n % 4) * 270000 : '';
+      res.writeHead(200, { 'Content-Type': 'text/vtt' }).end('WEBVTT' + mapping + '\n\n' +
+        stamp(start) + ' --> ' + stamp(start + 3) + '\n' + lang + ' cue ' + n + '\n\n');
+      return;
+    }
     if (dash && url.pathname === `/media/videos/${itemId}/master.mpd` && url.searchParams.get('ApiKey') === token) {
-      const xml = await readFile(join(directory, 'master.mpd'), 'utf8');
+      let xml = await readFile(join(directory, 'master.mpd'), 'utf8');
+      if (captions) {
+        const tracks = languages().map((lang, i) =>
+          `<AdaptationSet contentType="text" mimeType="text/vtt" lang="${lang}"><Representation id="${i + 5}" bandwidth="200">` +
+          `<SegmentTemplate startNumber="1" timescale="1" duration="3" media="captions/${lang}/$Number$.vtt?ticket=${ticket(lang)}"/>` +
+          '</Representation></AdaptationSet>').join('\n');
+        xml = xml.replace('</Period>', tracks + '</Period>');
+      }
       res.writeHead(200, { 'Content-Type': 'application/dash+xml' }).end(xml);
       return;
     }
@@ -2414,10 +2448,14 @@ async function openAdaptiveFilm(t, protocol, source) {
       return;
     }
     if (!dash && url.pathname === `/media/videos/${itemId}/master.m3u8` && url.searchParams.get('ApiKey') === token) {
+      const group = captions ? ',SUBTITLES="subs"' : '';
       const playlist = ['#EXTM3U', '#EXT-X-VERSION:7',
-        '#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=128x72,CODECS="avc1.42e01e,mp4a.40.2"',
+        ...captions ? languages().map((lang, i) =>
+          `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${lang === 'en' ? 'English' : 'French'}",LANGUAGE="${lang}",` +
+          `DEFAULT=${i ? 'NO' : 'YES'},AUTOSELECT=YES,URI="captions/${lang}/subtitles.m3u8?ticket=${ticket(lang)}"`) : [],
+        '#EXT-X-STREAM-INF:BANDWIDTH=720000,RESOLUTION=128x72,CODECS="avc1.42e01e,mp4a.40.2"' + group,
         `main.m3u8?ApiKey=${token}`,
-        '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=96x54,CODECS="avc1.42e01e,mp4a.40.2"',
+        '#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=96x54,CODECS="avc1.42e01e,mp4a.40.2"' + group,
         `low.m3u8?ApiKey=${token}`].join('\r\n') + '\r\n';
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }).end(playlist);
       return;
@@ -2522,6 +2560,64 @@ async function closeAdaptiveFilm(page, fixture) {
   const seconds = Math.floor(fixture.returnedAt / 1e7);
   assert.equal(await page.locator('.detail-start .start').innerText(), 'Resume at 0:' + String(seconds).padStart(2, '0'));
 }
+
+for (const protocol of ['HLS', 'DASH']) test(`two authorized ${protocol} subtitles follow the paused frame across a reordered quality switch`,
+  { timeout: 90000 }, async t => {
+    const { page, pause, play, quality, requests, fixture } = await openAdaptiveFilm(t, protocol, undefined, true);
+    await page.getByRole('button', { name: 'Start playback', exact: true }).click();
+    await pause.waitFor();
+    await openPanel(page, 'quality');
+    await chooseTrack(quality, '360p · 720 kbps');
+    await pause.waitFor();
+    await outputTone(page, 960);
+    await pause.click();
+    await play.waitFor();
+    const languages = () => page.evaluate(() => AVPlayer.Instances[0].getSubtitleStreams().map(track => track.language));
+    assert.deepEqual(await languages(), ['en', 'fr']);
+    await openPanel(page, 'tracks');
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    await chooseTrack(group, /English/);
+    await group.getByRole('button', { name: /^Subtitle track.*English/ }).waitFor();
+    await chooseTrack(group, /French|Français/, /^Secondary subtitles/);
+    const offset = group.getByRole('spinbutton', { name: 'Secondary delay (ms)' });
+    await offset.fill('250');
+    await group.locator('.track-delay[aria-busy="true"]').first().waitFor({ state: 'detached' });
+    await closePanel(page);
+    const seek = page.getByRole('slider', { name: 'Seek' }), box = await seek.boundingBox();
+    await seek.click({ position: { x: box.width * 13.5 / 24, y: box.height / 2 } });
+    const pair = () => page.waitForFunction(() => {
+      const current = AVPlayer.Instances[0];
+      if (!current || Number(current.currentTime) < 12500 || Number(current.currentTime) >= 15000) return false;
+      const lines = [0, 1].map(slot => document.querySelector(
+        '.subtitle-text-plane[data-subtitle-slot="' + slot + '"] .subtitle-lines:not(.preview) .subtitle-line'));
+      if (lines[0]?.textContent.trim() !== 'en cue 4' || lines[1]?.textContent.trim() !== 'fr cue 4') return false;
+      const [a, b] = lines.map(line => line.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return a.width > 0 && b.width > 0 && a.bottom <= b.top && current.getSubtitleDelay(1) === 250;
+    });
+    await pair();
+    assert.equal(fixture.negotiations, 2);
+    const before = await page.evaluate(() => Number(AVPlayer.Instances[0].currentTime));
+    await openPanel(page, 'quality');
+    await chooseTrack(quality, '480p · 1.5 Mbps');
+    await page.waitForFunction(() => window.AVPlayer?.Instances[0]?.getSubtitleStreams()?.[0]?.language === 'fr');
+    await play.waitFor();
+    await pair();
+    assert.deepEqual(await languages(), ['fr', 'en']);
+    assert.ok(Math.abs(await page.evaluate(() => Number(AVPlayer.Instances[0].currentTime)) - before) < 500);
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
+    assert.equal(fixture.negotiations, 3);
+    for (const n of [2, 3]) for (const lang of ['en', 'fr']) {
+      const ticket = lang + '-' + n;
+      const fetched = file => requests.some(({ url }) => url.pathname.endsWith('/captions/' + lang + '/' + file)
+        && url.searchParams.get('ticket') === ticket);
+      if (protocol === 'HLS') assert.ok(fetched('subtitles.m3u8'));
+      assert.ok(fetched('5.vtt'));
+    }
+    await closeAdaptiveFilm(page, fixture);
+    const reports = requests.filter(({ url }) => url.pathname.startsWith('/media/Sessions/Playing'));
+    assert.equal(reports.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 3);
+    assert.ok(reports.every(({ body }) => body.SubtitleStreamIndex == null || body.SubtitleStreamIndex === -1));
+  });
 
 for (const protocol of ['HLS', 'DASH']) test(`switches server quality and locks a local ${protocol} rendition without opening another encoding`, { timeout: 90000 }, async t => {
   const dash = protocol === 'DASH';
