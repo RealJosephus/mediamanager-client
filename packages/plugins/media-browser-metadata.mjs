@@ -2,7 +2,7 @@
 import { key, record } from './presentation-cards.mjs';
 import { atLeast } from './presentation.mjs';
 import { metadataPage, validMetadataId } from './metadata-page.mjs';
-import { readInt64Field, writeInt64Field } from './media-browser-configuration.mjs';
+import { readInt64Field, sameSetting, writeInt64Field } from './media-browser-configuration.mjs';
 import { metadataForm } from './metadata-form.mjs';
 import { metadataRefresh } from './metadata-refresh.mjs';
 import { folderContentType } from './metadata-content-type.mjs';
@@ -18,6 +18,17 @@ import { deletionEditor } from './metadata-deletion.mjs';
 /** @typedef {import('./media-browser-admin.mjs').ReviewConfiguration} Review */
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {Record<string, any>} Row */
+
+// The item endpoint can reorder these relations. Each credit is one unit:
+// a correct set of names with swapped roles is still a failed update.
+const unordered = new Set(['people', 'tags', 'genres', 'studios', 'fieldLocks', 'weekdays']);
+/** @param {string} id @param {unknown} value */
+function comparable(id, value) {
+  if (id === 'overview' && typeof value === 'string') return value.replaceAll('\r\n', '\n');
+  if (id.startsWith('provider:') && value === undefined) return '';
+  if (Array.isArray(value) && unordered.has(id)) return value.map(row => JSON.stringify(row)).sort();
+  return value;
+}
 
 /** @param {Translate} tr @param {Request} request
  * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, itemOnly?: boolean, selfPolicy?: boolean,
@@ -101,7 +112,7 @@ export function metadataEditor(tr, request, options) {
       actionDraftKeys: { ...refresh.actionDraftKeys, ...folder?.actionDraftKeys },
       baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,
         folder: folder?.signature, tag: review?.revisionTag ?? item.Etag ?? item.ETag } };
-    return { state, target, review, form, refresh, folder };
+    return { state, target, review, form, refresh, folder, item, info, profile };
   }
 
   /** @param {string} page */
@@ -113,16 +124,28 @@ export function metadataEditor(tr, request, options) {
 
   /** @param {string} page @param {AdminState['baselineSnapshot']} baseline
    * @param {Readonly<Record<string, unknown>>} changes */
-  async function save(page, baseline, changes) {
-    const { state, target, review, form } = await open(page);
-    if (baseline.page !== page || baseline.type !== state.baselineSnapshot.type ||
-        JSON.stringify(baseline.profile) !== JSON.stringify(state.baselineSnapshot.profile)) throw new Error('configuration-changed');
-    if (!Object.keys(changes).length) return state;
+  async function prepareSave(page, baseline, changes) {
+    const { item, info, profile, target, review, form } = await open(page);
+    if (baseline.page !== page || baseline.type !== item.Type || !sameSetting(baseline.profile, profile)) throw Error('configuration-changed');
     const payload = form.apply(record(baseline.fields), changes);
     const body = payload.RunTimeTicks != null ? writeInt64Field(payload, 'RunTimeTicks') : JSON.stringify(payload);
+    // Compare using the same conversion as a fresh item. This preserves
+    // decimal ticks and normalizes optional fields, dates and provider keys.
+    const expected = metadataForm(tr, { ...item, ...payload }, info, profile);
     await authorize();
-    await (review?.write ?? request)(target, { method: 'POST', body });
-    return load(page);
+    return {
+      send: () => (review?.write ?? request)(target, { method: 'POST', body }),
+      async confirm() {
+        const saved = await open(page, true);
+        if (saved.item.Type !== item.Type || !sameSetting(saved.profile, profile)) throw Error('configuration-unverified');
+        for (const id of Object.keys(changes)) {
+          if (!sameSetting(comparable(id, expected.values[id]), comparable(id, saved.form.values[id]))) {
+            throw Error('configuration-unverified');
+          }
+        }
+        return saved.state;
+      },
+    };
   }
 
   /** @param {string} page @param {string} id @param {Readonly<Record<string, unknown>>} values
@@ -151,5 +174,5 @@ export function metadataEditor(tr, request, options) {
     return typeof baseline.page === 'string' && identify?.owns(baseline.page)
       ? identify.read(baseline, field) : images.read(baseline, field);
   }
-  return { owns, load, save, act, readImage, authorize };
+  return { owns, load, prepareSave, act, readImage, authorize };
 }

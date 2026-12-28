@@ -893,9 +893,9 @@ export function adminOperations(request, root, options = {}) {
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
-    if (metadata.owns(page)) return publish(await metadata.save(page, baseline, changes));
-    if (defaults.owns(page) && Object.keys(changes).length) {
-      const prepared = await defaults.prepareSave(page, baseline, changes);
+    const editor = metadata.owns(page) ? metadata : defaults.owns(page) ? defaults : undefined;
+    if (editor && Object.keys(changes).length) {
+      const prepared = await editor.prepareSave(page, baseline, changes);
       return commitForm(page, baseline, prepared.send, prepared.confirm);
     }
     const original = settingsRecord(baseline.record);

@@ -26,12 +26,13 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
   const classifications: string[] = [];
   const refreshes: Array<Record<string, string>> = [];
   const afterRead: Array<() => void> = [];
-  let loseReply = false;
+  let loseReply = false, runtime = '9007199254740993';
+  const afterWrite: Array<() => void> = [];
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
     if (path === 'System/Info/Public') return Response.json({ Version: version });
     if (path === 'Users/' + user) return Response.json({ Id: user, Policy: { IsAdministrator: elevated } });
     if (path === 'Users/' + user + '/Items/' + id) {
-      const response = new Response(JSON.stringify(values).slice(0, -1) + ',"RunTimeTicks":9007199254740993}');
+      const response = new Response(JSON.stringify(values).slice(0, -1) + ',"RunTimeTicks":' + runtime + '}');
       afterRead.shift()?.();
       return response;
     }
@@ -63,14 +64,20 @@ function source(ids?: Readonly<Record<string, number>>, version?: string, linked
     assert.equal(init?.method, 'POST');
     assert.equal(match, version ? null : tag);
     posts.push(String(init.body));
-    Object.assign(values, JSON.parse(posts.at(-1)!));
+    const payload = JSON.parse(posts.at(-1)!);
+    if (Object.hasOwn(payload, 'RunTimeTicks')) {
+      runtime = /"RunTimeTicks":(\d+|null)/.exec(posts.at(-1)!)![1]!;
+      delete payload.RunTimeTicks;
+    }
+    Object.assign(values, payload);
+    afterWrite.shift()?.();
     return new Response(null, { status: 204 });
   };
   const editor = adminOperations(request, 'https://library.invalid', {
     currentUser: user, metadataFormat: linked ? 'linked' : 'item', metadataLockIds: ids,
     reviewConfiguration: version ? undefined : configurationEditor(request),
   });
-  return { ...editor, afterRead, identifiers, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
+  return { ...editor, afterRead, afterWrite, identifiers, posts, values, refreshes, content, classifications, lose() { loseReply = true; },
     revoke() { elevated = false; }, change(next = 'two') { tag = '"' + next + '"'; }, hideTag() { malformed = true; } };
 }
 
@@ -310,7 +317,8 @@ test('metadata snapshots stay inside the source and merge untouched fields witho
   assert.deepEqual(post.ProviderIds, { IMDB: 'tt4154796', Tmdb: '25', Independent: 'newer' });
   assert.equal(post.LockData, true);
   await assert.rejects(editor.saveAdminState({ title: 'Stale' }, original.baselineSnapshot), /configuration-changed/);
-  await editor.saveAdminState({ runtime: '01:02:03.1234567' }, next.baselineSnapshot);
+  const changed = await editor.saveAdminState({ runtime: '01:02:03.1234567' }, next.baselineSnapshot);
+  assert.equal(changed.values.runtime, '01:02:03.1234567');
   assert.match(editor.posts[1]!, /"RunTimeTicks":37231234567[,}]/);
 });
 
@@ -391,4 +399,30 @@ test('metadata rejects changed fields, malformed values, missing validators and 
   await assert.rejects(editor.saveAdminState({ overview: 'Lost access' }, baselineSnapshot), /forbidden/);
   await assert.rejects(editor.loadAdminState(page), /forbidden/);
   assert.deepEqual(editor.posts, []);
+});
+
+test('metadata confirms complete credits and exact values before issuing another editor revision', async () => {
+  const editor = source();
+  const view = await editor.loadAdminState(page);
+  const people = [{ name: 'Jamie', job: 'Actor', role: 'Narrator' }, { name: 'Jules', job: 'Actor', role: 'Guest' }];
+  editor.afterWrite.push(() => {
+    (editor.values.People as unknown[]).reverse();
+    editor.values.Overview = 'First\r\nSecond';
+    editor.values.CustomRating = 'Other device';
+  });
+  const saved = await editor.saveAdminState({ title: '  Crook  ', people, overview: 'First\nSecond' }, view.baselineSnapshot);
+  assert.equal(saved.values.title, 'Crook');
+  assert.deepEqual(saved.values.people, [...people].reverse());
+  editor.afterWrite.push(() => {
+    const submitted = editor.values.People as Array<{ Role: string }>;
+    [submitted[0]!.Role, submitted[1]!.Role] = [submitted[1]!.Role, submitted[0]!.Role];
+  });
+  const save = () => editor.saveAdminState({ people, title: 'Other' }, saved.baselineSnapshot);
+  await assert.rejects(save(), { message: 'configuration-unverified' });
+  await assert.rejects(save(), /configuration-changed/);
+  assert.equal(editor.posts.length, 2);
+  const fresh = await editor.loadAdminState(page);
+  editor.afterWrite.push(() => { editor.values.Name = 'Unchanged'; });
+  await assert.rejects(editor.saveAdminState({ title: 'New' }, fresh.baselineSnapshot), /configuration-unverified/);
+  assert.equal(editor.posts.length, 3);
 });
