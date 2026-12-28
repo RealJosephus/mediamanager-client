@@ -45,7 +45,7 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
         if (method === 'beginFlow' && provider.beginConnectionFlow) {
           flow = await provider.beginConnectionFlow(context);
           if (typeof flow.submit !== 'function') throw new Error('response');
-          return { page: flow.page, disposable: typeof flow.dispose === 'function' };
+          return { page: flow.page, disposable: typeof flow.dispose === 'function', canPoll: typeof flow.poll === 'function' };
         }
         if (method !== 'pair' || !provider.beginDeviceSignIn) throw new Error('unsupported');
         challenge = await provider.beginDeviceSignIn(values, context);
@@ -53,13 +53,14 @@ export function sourceEndpoint(provider, storage, takeOriginalBody, encode, sha2
         const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs } = challenge;
         return { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs, disposable: typeof challenge.dispose === 'function' };
       }
-      case 'poll': case 'invoke': case 'submitFlow': {
+      case 'poll': case 'invoke': case 'submitFlow': case 'pollFlow': {
         const [operation, name, packed] = args;
         const controller = operation ? new AbortController() : undefined;
         if (controller) controllers.set(operation, controller);
         let keep = false;
         try {
           if (method === 'submitFlow') return await flow.submit(packed, controller.signal);
+          if (method === 'pollFlow') return await flow.poll(controller.signal);
           if (method === 'poll') {
             const next = await challenge.poll(controller.signal);
             if (!next) return;

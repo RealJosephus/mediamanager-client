@@ -1415,7 +1415,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <View className="flex-row flex-wrap gap-2">
         {assistancePage?.submitLabel && <Action primary label={assistancePage.submitLabel}
           disabled={assistance.form.busy} press={() => assistance.submit()} />}
-        <Action label={t(assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
+        <Action label={t(assistancePage?.pollIntervalMs ? 'common:close' : assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
           preferred={!assistancePage?.submitLabel} press={assistance.cancel} />
       </View>
     </FormScroll> : challenge ? <View className="items-start gap-3">

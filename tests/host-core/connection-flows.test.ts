@@ -23,13 +23,18 @@ function provider(beginConnectionFlow: NonNullable<SourcePlugin['beginConnection
 test('standalone connection pages have separate volatile storage and consume each reviewed revision once', async () => {
   const backend = createMemoryBackend();
   const next = Promise.withResolvers<SourceConnectionPage>();
-  let closed = 0, disposed = 0, submitted = 0;
+  let closed = 0, disposed = 0, submitted = 0, refreshed = 0;
   const source = provider(async context => {
     assert.equal(context.address, 'https://sample.invalid/base');
     assert.equal(context.deviceId, request.deviceId);
     assert.equal(await context.storage.get('pending'), null);
     await context.storage.set('pending', 'private');
     return { page: { ...page, privateProof: 'private' }, dispose() { disposed++; },
+      async poll(signal) {
+        assert.ok(!signal.aborted);
+        refreshed++;
+        return { title: 'Done' };
+      },
       async submit(values) {
         submitted++;
         if (submitted === 1) {
@@ -38,7 +43,7 @@ test('standalone connection pages have separate volatile storage and consume eac
         }
         assert.deepEqual(values, {});
         assert.equal(await context.storage.get('pending'), 'private');
-        return { title: 'Done' };
+        return { title: 'Running', submitLabel: 'Refresh', pollIntervalMs: 2000 };
       } };
   });
   const module = isolatedSourceModule(manifest, (access, context) => {
@@ -64,8 +69,12 @@ test('standalone connection pages have separate volatile storage and consume eac
   next.resolve({ title: 'Review', submitLabel: 'Confirm' });
   assert.deepEqual(await pending, { title: 'Review', revision: 2, submitLabel: 'Confirm' });
   await assert.rejects(hub.submitConnectionFlow(request.id, 1, { user: 'two' }), /configuration-changed/);
-  assert.deepEqual(await hub.submitConnectionFlow(request.id, 2, { user: 'discarded' }), { title: 'Done', revision: 3 });
+  assert.deepEqual(await hub.submitConnectionFlow(request.id, 2, { user: 'discarded' }),
+    { title: 'Running', revision: 3, submitLabel: 'Refresh', pollIntervalMs: 2000 });
   await assert.rejects(hub.submitConnectionFlow(request.id, 2, {}), /configuration-changed/);
+  assert.deepEqual(await hub.submitConnectionFlow(request.id, 3, {}), { title: 'Done', revision: 4 });
+  await assert.rejects(hub.submitConnectionFlow(request.id, 3, {}), /configuration-changed/);
+  assert.equal(refreshed, 1);
   assert.equal(submitted, 2);
   assert.equal(disposed, 1);
   assert.equal(closed, 1);
@@ -183,6 +192,18 @@ test('a guide action can only use its current administrative slot and its own re
     assert.equal((await hub.beginConnectionFlow(input)).title, 'Reviewed');
     assert.equal(count, 1);
   } finally { await hub.close(); }
+});
+
+test('only bounded fieldless status pages with a separate reader can refresh automatically', async () => {
+  const status = { title: 'Working', submitLabel: 'Refresh', pollIntervalMs: 1500 };
+  for (const invalid of [{ ...status, schema: page.schema }, { ...status, externalUrl: 'https://sample.invalid' },
+    { ...status, submitLabel: undefined }, ...[999, 2000.5, 60001, NaN].map(pollIntervalMs => ({ ...status, pollIntervalMs })),
+    status]) {
+    const source = provider(async () => ({ page: invalid, async submit() { throw Error('Must never submit'); },
+      ...invalid !== status && { async poll() { throw Error('Unexpected refresh'); } } }));
+    const hub = createLibraryHub([source], '1');
+    try { await assert.rejects(hub.beginConnectionFlow(request), /response/); } finally { await hub.close(); }
+  }
 });
 
 test('connection milestones are bounded and owned by the displayed revision', async () => {

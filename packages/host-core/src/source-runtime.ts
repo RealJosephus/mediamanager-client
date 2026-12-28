@@ -134,7 +134,9 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
   }
   const submit = (values: SourcePluginFieldValues, signal: AbortSignal) => withSignal(signal,
     operation => instance.call<SourceConnectionPage>('submitFlow', operation, null, values));
-  return { session, submit, poll: (signal: AbortSignal) => withSignal(signal, async operation => {
+  const pollFlow = (signal: AbortSignal) => withSignal(signal,
+    operation => instance.call<SourceConnectionPage>('pollFlow', operation));
+  return { session, submit, pollFlow, poll: (signal: AbortSignal) => withSignal(signal, async operation => {
     const next = await instance.call<SessionDescription | undefined>('poll', operation);
     return next && session(next);
   }) };
@@ -168,8 +170,9 @@ export function isolatedSourceModule(manifest: PluginManifest,
       client.session(await vm.call('connect', values, info))),
     restoreSource: context => start({}, context, async (vm, client, info) => client.session(await vm.call('restore', {}, info))),
     beginConnectionFlow: context => start({}, context, async (vm, client, info) => {
-      const { page, disposable } = await vm.call<{ page: SourceConnectionPage; disposable: boolean }>('beginFlow', {}, info);
-      return { page, dispose: disposer(vm, disposable), submit: client.submit };
+      const { page, disposable, canPoll } = await vm.call<{
+        page: SourceConnectionPage; disposable: boolean; canPoll: boolean }>('beginFlow', {}, info);
+      return { page, dispose: disposer(vm, disposable), submit: client.submit, ...canPoll && { poll: client.pollFlow } };
     }),
     beginDeviceSignIn: (values, context) => start(values, context, async (vm, client, info) => {
       const { code, verificationUrl, qrUrl, expiresAtMs, pollIntervalMs, disposable } =

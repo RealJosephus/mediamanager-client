@@ -318,9 +318,13 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
 export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale: string }) {
   const t = useMessages(), form = useRef<HTMLFormElement>(null);
   const { page, busy, error, values, issue, externalImage } = flow.form!;
+  const watching = useRef(false);
   useConnectionFeedback(form, busy, issue, error && t(error));
   useLayoutEffect(() => {
     const owner = form.current;
+    const refreshing = watching.current && !!page?.pollIntervalMs;
+    watching.current = !!page?.pollIntervalMs;
+    if (refreshing) return;
     if (!owner || busy) return;
     owner.closest('.connection-body')?.scrollTo(0, 0);
     owner.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
@@ -361,7 +365,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
     <div className="login-actions">
       {page?.submitLabel && <button className="primary" type="submit" disabled={busy}>{page.submitLabel}</button>}
       <button className="secondary" type="button" onClick={flow.cancel}>
-        {t(busy || page?.submitLabel ? 'common:cancel' : 'common:done')}
+        {t(page?.pollIntervalMs ? 'common:close' : busy || page?.submitLabel ? 'common:cancel' : 'common:done')}
       </button>
     </div>
   </form>;

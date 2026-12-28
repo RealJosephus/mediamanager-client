@@ -42,6 +42,9 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
   let schema: UiSchemaDocument | undefined;
   let externalUrl: string | undefined;
   let progress: SourceConnectionPage['progress'];
+  const interval = page.pollIntervalMs;
+  if (interval !== undefined && (!Number.isInteger(interval) || interval < 1000 || interval > 60000 ||
+    !page.submitLabel || page.schema !== undefined || page.externalUrl !== undefined)) throw Error('response');
   if (page.progress !== undefined) {
     const { labels, current } = page.progress ?? {};
     if (!Array.isArray(labels) || !labels.length || labels.length > 8
@@ -71,7 +74,7 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
       || field.kind === 'secret' && field.defaultValue !== undefined)) throw Error('response');
   }
   return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
-    ...progress && { progress } };
+    ...progress && { progress }, ...interval && { pollIntervalMs: interval } };
 }
 
 function endpoint(input: string) {
@@ -106,6 +109,7 @@ export function connectionFlows(options: {
     await item.verify?.();
     ensureCurrent(id, item);
     const step = checkedPage(page, (item.page?.revision ?? 0) + 1);
+    if (step.pollIntervalMs && typeof item.flow?.poll !== 'function') throw Error('response');
     if (!step.submitLabel) await retire(id, item);
     else item.page = step;
     // Keep an independent schema for validation even on an in-process TV host.
@@ -147,7 +151,9 @@ export function connectionFlows(options: {
       try {
         await item.verify?.();
         ensureCurrent(id, item);
-        const page = await item.flow.submit(inputs, item.controller.signal);
+        const page = item.page.pollIntervalMs
+          ? await item.flow.poll!(item.controller.signal)
+          : await item.flow.submit(inputs, item.controller.signal);
         return await present(id, item, page);
       } catch (error) {
         // The server might already have accepted a write. The caller must start a fresh review.

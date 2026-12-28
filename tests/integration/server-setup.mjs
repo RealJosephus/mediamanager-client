@@ -296,9 +296,12 @@ test('production setup from the client survives a stopped database export and a 
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
     page.setDefaultTimeout(20000);
     const button = name => page.getByRole('button', { name, exact: true });
-    const requests = [];
+    const requests = [], operations = [];
     page.on('request', request => {
-      if (new URL(request.url()).pathname === '/System/Migrations') requests.push(request.url());
+      if (new URL(request.url()).pathname === '/System/Migrations' && request.method() === 'POST') {
+        requests.push(request.url());
+        operations.push(request.postDataJSON().action);
+      }
     });
     const steps = page.locator('.connection-steps');
     try {
@@ -349,13 +352,10 @@ test('production setup from the client survives a stopped database export and a 
       }
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
       await button('Start migration').click();
-      for (let count = 0; count < 60; count++) {
-        const status = steps.getByRole('heading');
-        await status.waitFor();
-        if (await status.innerText() !== 'Migration in progress') break;
-        await new Promise(resolve => setTimeout(resolve, 300));
-        await button('Check progress').click();
-      }
+      await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
+      assert.equal(operations.filter(action => action === 'execute').length, 1);
+      assert.ok(operations.slice(operations.indexOf('execute') + 1).includes('status'));
+      assert.ok(!operations.includes('activate'));
       assert.match(await steps.innerText(), /Verification complete/);
       assert.deepEqual([...new Set(requests)], [base + '/System/Migrations']);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));

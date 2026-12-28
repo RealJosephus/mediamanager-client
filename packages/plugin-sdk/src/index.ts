@@ -108,6 +108,8 @@ export interface SourcePluginConnectContext {
 /** A pre-sign-in step. Omit both submitLabel and schema on a terminal page. */
 export interface SourceConnectionPage {
   readonly title: string;
+  /** Fieldless status page. Refresh only through the flow's poll method. */
+  readonly pollIntervalMs?: number;
   /** Optional ordered milestones, with a zero-based current index. */
   readonly progress?: { readonly labels: readonly string[]; readonly current: number };
   readonly description?: string;
@@ -121,6 +123,8 @@ export interface SourceConnectionPage {
 export interface SourceConnectionFlow {
   readonly page: SourceConnectionPage;
   submit(values: SourcePluginFieldValues, signal: AbortSignal): Promise<SourceConnectionPage>;
+  /** Read progress without submitting or replaying an action. */
+  poll?(signal: AbortSignal): Promise<SourceConnectionPage>;
   dispose?(): void | Promise<void>;
 }
 

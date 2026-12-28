@@ -53,9 +53,9 @@ export function useConnectionForm() {
   }, []);
   useEffect(() => retire, [retire]);
 
-  async function advance(owner: Operation, run: () => Promise<ConnectionStep>) {
+  const advance = useCallback(async (owner: Operation, run: () => Promise<ConnectionStep>, refresh = false) => {
     owner.busy = true;
-    show({ busy: true, values: {} });
+    if (!refresh) show({ busy: true, values: {} });
     try {
       const page = await run();
       if (operation.current !== owner) return;
@@ -67,9 +67,19 @@ export function useConnectionForm() {
     } catch (reason) {
       if (operation.current !== owner) return;
       retire();
-      show({ busy: false, error: failure(reason, !!owner.step), values: {} });
+      show({ busy: false, error: failure(reason, !!owner.step && !owner.step.pollIntervalMs), values: {} });
     }
-  }
+  }, [retire]);
+
+  useEffect(() => {
+    const owner = operation.current, page = form?.page;
+    if (!owner || !page?.pollIntervalMs || owner.step !== page) return;
+    const timer = setTimeout(() => {
+      if (operation.current !== owner || owner.busy || owner.step !== page) return;
+      void advance(owner, () => owner.host.submitConnectionFlow(owner.id, page.revision, {}), true);
+    }, page.pollIntervalMs);
+    return () => clearTimeout(timer);
+  }, [advance, form?.page]);
 
   return {
     active: !!form, form, cancel, clearSecrets,

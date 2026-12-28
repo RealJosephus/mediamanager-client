@@ -1021,6 +1021,10 @@ export async function beginConnectionFlow(context) {
     },
   });
   return { page: setup.page, submit: (values, signal) => (migration ?? setup).submit(values, signal),
+    async poll(signal) {
+      if (!migration?.poll) throw Error('configuration-changed');
+      return migration.poll(signal);
+    },
     async dispose() {
       try { await migration?.dispose?.(); }
       finally {

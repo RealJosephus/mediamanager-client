@@ -83,7 +83,7 @@ export function migrationFlow(context, send, firstRun = false) {
   const labelsForSteps = ['Deployment', 'Folders', 'Review', 'Result'].map(label => tr(label));
   /** @type {Flow['submit']} */
   let submit = async () => { throw Error('configuration-changed'); };
-  let reviewed = '', running = '';
+  let reviewed = '', running = '', completed = '', checks = 0;
   /** @param {number} current @param {string} title @param {string[]} lines
    * @param {Field[]} [fields] @param {string} [next] @param {Flow['submit']} [action] @returns {Page} */
   function show(current, title, lines, fields, next, action) {
@@ -116,9 +116,7 @@ export function migrationFlow(context, send, firstRun = false) {
     }
     if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
     running = info.id;
-    if (info.state === 'done' && !info.activation || info.state === 'failed') {
-      await send({ action: 'acknowledge', id: running }, signal).catch(() => undefined);
-    }
+    if (info.state === 'done' && !info.activation || info.state === 'failed') completed = running;
     return info;
   }
   /** @param {string} problem */
@@ -139,9 +137,12 @@ export function migrationFlow(context, send, firstRun = false) {
   }
   /** @param {any} data @param {string} [problem] @returns {Page} */
   function outcome(data, problem = '') {
-    if (data.state === 'running') return show(4, 'Migration in progress',
-      [tr('MediaManager will be offline during conversion. Check progress again after it restarts.')], [], 'Check progress',
-      async (_, signal) => outcome(await status(signal)));
+    if (data.state === 'running') {
+      const pollIntervalMs = checks++ < 10 ? 1500 : checks < 40 ? 5000 : 15000;
+      return { ...show(4, 'Migration in progress',
+        [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
+        [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
+    }
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
     const emby = direction?.endsWith('-emby');
@@ -335,7 +336,13 @@ export function migrationFlow(context, send, firstRun = false) {
       const info = await status(signal);
       return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
     });
-  return { page, submit: (values, signal) => submit(values, signal), async dispose() {
+  /** @param {AbortSignal} signal @returns {Promise<Page>} */
+  async function poll(signal) {
+    if (!running || completed) throw Error('configuration-changed');
+    return outcome(await status(signal));
+  }
+  return { page, poll, submit: (values, signal) => submit(values, signal), async dispose() {
     if (reviewed && !running) await send({ action: 'cancel', id: reviewed }, AbortSignal.timeout(3000)).catch(() => undefined);
+    if (completed) await send({ action: 'acknowledge', id: completed }, AbortSignal.timeout(3000)).catch(() => undefined);
   } };
 }
