@@ -68,6 +68,12 @@ const scheduleTag = '"' + 'd'.repeat(64) + '"';
 const portrait = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const picturePath = 'Users/' + user + '/Images/Primary';
 let portraitPresent = false;
+let captionAccess = false;
+const captionSamples = [
+  ['euc-kr', 'c7d1b1db', '\ud55c\uae00'],
+  ['shift_jis', '93fa967b', '\u65e5\u672c'],
+  ['gb18030', 'd6d0cec4', '\u4e2d\u6587'],
+];
 const originalTriggers = '[{"Type":"IntervalTrigger","IntervalTicks":9223372036854775807,"MaxRuntimeTicks":-9223372036854775808}]';
 let triggers = originalTriggers;
 const binary = Uint8Array.from({ length: 192 * 1024 + 19 }, (_, i) => i % 251);
@@ -222,8 +228,26 @@ const server = createServer(async (req, res) => {
       .end('{' + execution + '"Id":"' + schedule + '","Name":"Refresh","State":"Idle","Triggers":' + triggers + '}');
   }
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
+  if (captionAccess && route === 'Users/' + user + '/Items/' + movie) return json({
+    Id: movie, Type: 'Movie', Name: 'Harbor', MediaSources: [{ Id: movie, MediaStreams: [] }],
+  });
+  if (captionAccess && route === 'Localization/Cultures') return json([
+    { ThreeLetterISOLanguageName: 'kor', TwoLetterISOLanguageName: 'ko', DisplayName: 'Korean' },
+  ]);
+  if (captionAccess && route === 'Items/' + movie + '/RemoteSearch/Subtitles/kor') {
+    return json(captionSamples.map(([name], i) => ({ Id: 'opaque-caption-' + i, Name: name, Format: 'smi' })));
+  }
+  if (captionAccess && route.startsWith('Providers/Subtitles/Subtitles/opaque-caption-')) {
+    assert.equal(req.method, 'GET');
+    assert.match(req.headers.authorization, /Token="viewer-token"/);
+    const [encoding, hex] = captionSamples[Number(route.split('-').at(-1))];
+    const bytes = Buffer.concat([Buffer.from('<SAMI><HEAD><meta charset="' + encoding + '"></HEAD>\r\n'),
+      Buffer.from('<BODY><SYNC Start=1000><P Class=CC>'), Buffer.from(hex, 'hex'), Buffer.from('</P></BODY></SAMI>')]);
+    return res.writeHead(200, { 'Content-Type': 'application/x-sami', 'Content-Length': bytes.length }).end(bytes);
+  }
   if (route === 'Users/' + user || route === 'Users/Me') return json({ ...login.User,
-    ServerId: login.ServerId, Policy: { ...login.User.Policy, IsAdministrator: false },
+    ServerId: login.ServerId, Policy: { ...login.User.Policy, IsAdministrator: false,
+      ...(captionAccess && { EnableSubtitleManagement: true }) },
     HasConfiguredPassword: true, Configuration: { ProfilePin: '0168' } });
   if (url.pathname === '/metadata/discover/movie') return json({ total_pages: 1, results: [{ id: 8, title: 'Metadata result' }] });
   if (url.pathname === '/metadata/movie/8') return json({ id: 8, title: 'Metadata result', overview: 'Unabridged discovery synopsis',
@@ -385,6 +409,29 @@ try {
   const restored = await api('source-mediamanager').restore(context('source-mediamanager', manager.slotId));
   assert.deepEqual(await restored.ingestCrossSourceWatchEvents([{ eventId: 'test-event' }]), { accepted: 1 });
   await restored.dispose();
+  captionAccess = true;
+  const captions = await api('source-jellyfin').restore(context('source-jellyfin', jelly.slotId));
+  try {
+    const open = () => captions.loadItemAdminState('metadata:subtitles:' + movie, 'form', 'en-US');
+    const act = (view, action) => captions.performAdminAction(action, {
+      queryLanguage: 'kor', exactMatch: false, queryForced: 'any', queryImpaired: 'any',
+    }, view.baselineSnapshot);
+    await act(await open(), 'searchSubtitles');
+    for (const [index, [, , expected]] of captionSamples.entries()) {
+      await act(await open(), 'previewSubtitle' + index);
+      const preview = await open();
+      const row = preview.schema.sections.flatMap(section => section.fields).find(field => field.id === 'line1');
+      assert.equal(row.description, '<BODY><SYNC Start=1000><P Class=CC>' + expected + '</P></BODY></SAMI>');
+      assert.doesNotMatch(JSON.stringify(preview), /opaque-caption-|viewer-token/);
+      await act(preview, 'subtitleResults');
+    }
+    const results = await open();
+    captionAccess = false;
+    await assert.rejects(act(results, 'previewSubtitle0'), /forbidden/);
+  } finally {
+    captionAccess = false;
+    await captions.dispose();
+  }
   for (const pluginId of ['source-mediamanager', 'source-jellyfin']) {
     const adminContext = context(pluginId, 'admin-key');
     const connected = await api(pluginId).connect({ address, loginMethod: 'api-key', apiKey: 'admin-test-key' }, adminContext);
