@@ -69,6 +69,67 @@ for (const shared of [true, false]) {
   });
 }
 
+test('MP2 keeps the tail of a frame crossing zero or an interior seek in the audio worklet', { timeout: 45000 }, async t => {
+  const page = await browser.newPage(), errors = [];
+  t.after(() => page.close());
+  page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    window.CHEAP_DISABLE_THREAD = true;
+    window.CHEAP_HEAP_INITIAL = 512;
+    window.clocks = [];
+    window.AudioContext = new Proxy(AudioContext, { construct(target, [options]) {
+      return Reflect.construct(target, [{ ...options, sampleRate: 48000 }]);
+    } });
+    window.AudioWorkletNode = new Proxy(AudioWorkletNode, { construct(target, args) {
+      const node = Reflect.construct(target, args);
+      if (args[1] === 'audio-source-processor') {
+        const spans = [];
+        clocks.push(spans);
+        node.port.addEventListener('message', ({ data }) => {
+          if (data.type !== 'notify' || data.data.method !== 'outputClock') return;
+          const { mediaTime, duration } = data.data.params;
+          if (duration > 0) spans.push([Math.round(mediaTime * 48000), Math.round(duration * 48000)]);
+        });
+      }
+      return node;
+    } });
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const file = await readFile(join(process.env.AUDIO_FIXTURE_DIR, 'mp2.mka'));
+  for (const start of [0, 1000]) {
+    const result = await page.evaluate(async ({ base64, start }) => {
+      const player = new AVPlayer({ container: document.querySelector('#player'), wasmBaseUrl: location.origin,
+        checkUseMSE: () => false, enableWebCodecs: false, enableAudioWorklet: true, enableWorker: false,
+        enableAudioOutputClock: true });
+      let timer;
+      try {
+        await player.load(new File([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], 'mp2.mka'));
+        if (start) await player.seek(BigInt(start));
+        const ended = new Promise((resolve, reject) => {
+          player.on(AVPlayer.Events.ENDED, resolve);
+          player.on(AVPlayer.Events.ERROR, () => reject(Error('MP2 playback failed')));
+          timer = setTimeout(() => reject(Error('MP2 did not reach EOF')), 15000);
+        });
+        await player.play({ video: false, audio: true, subtitle: false });
+        await ended;
+        return { frames: Number(player.getStats().audioFrameRenderCount), spans: clocks.at(-1) };
+      } finally {
+        clearTimeout(timer);
+        await player.destroy();
+      }
+    }, { start, base64: file.toString('base64') });
+    t.diagnostic(JSON.stringify({ start, result }));
+    assert.equal(result.frames, start ? 42 : 84);
+    let sample = start * 48;
+    for (const [first, count] of result.spans) {
+      assert.equal(first, sample);
+      sample += count;
+    }
+    assert.equal(sample, 84 * 1152 - 480);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('switches stereo to 5.1 and back through one six-channel Web Audio graph', { timeout: 45000 }, async t => {
   const page = await browser.newPage(), errors = [];
   t.after(() => page.close());
