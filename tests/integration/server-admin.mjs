@@ -980,6 +980,7 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   const audio = 'preferences.AudioLanguagePreference', subtitle = 'preferences.SubtitleLanguagePreference';
   const english = kind === 'emby' ? 'en' : 'eng', japanese = kind === 'emby' ? 'ja' : 'jpn';
   const ranked = kind === 'emby';
+  const rewind = ranked && version.localeCompare('4.11.0.5', 'en', { numeric: true }) >= 0;
   const codes = (...values) => ranked ? values : values[0] ?? '';
   for (const [key, code] of [[audio, english], [subtitle, japanese]]) {
     const option = preferences.schema.sections.flatMap(row => row.fields).find(row => row.id === key);
@@ -1001,10 +1002,13 @@ export async function verifyAccountOperations(session, address, connect, kind, v
       assert.deepEqual(model.settings.audioLanguageFallbacks, [japanese]);
       assert.deepEqual(model.settings.subtitleLanguageFallbacks, [english]);
       assert.ok(editor.subtitleModes.includes('HearingImpaired'));
+      assert.equal(typeof model.settings.showSubtitlesOnSkipBack, rewind ? 'boolean' : 'undefined');
+      if (!rewind) await assert.rejects(listener.updatePresentation(model.revision,
+        { settings: { showSubtitlesOnSkipBack: true } }), /unsupported/);
     }
     const changed = await listener.updatePresentation(model.revision, { settings: { audioLanguage: japanese, subtitleLanguage: english,
       ...ranked && { audioLanguageFallbacks: [english], subtitleLanguageFallbacks: [japanese],
-        showSubtitlesOnSkipBack: true, subtitleMode: 'HearingImpaired' } } });
+        ...rewind && { showSubtitlesOnSkipBack: true }, subtitleMode: 'HearingImpaired' } } });
     assert.equal(changed.settings.audioLanguage, japanese);
     assert.equal(changed.settings.subtitleLanguage, english);
   } finally { await listener.signOut(); }
@@ -1013,7 +1017,7 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   assert.deepEqual(reread.values[subtitle], codes(english, japanese));
   if (ranked) {
     assert.equal(reread.values['preferences.SubtitleMode'], 'HearingImpaired');
-    assert.equal(reread.values['preferences.ShowSubtitlesOnSkipBack'], true);
+    assert.equal(reread.values['preferences.ShowSubtitlesOnSkipBack'], rewind ? true : undefined);
   }
   const any = await session.saveAdminState({ [audio]: codes(), [subtitle]: codes() }, reread.baselineSnapshot);
   assert.deepEqual(any.values[audio], codes());

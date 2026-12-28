@@ -149,6 +149,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const live = policy.EnableLiveTvAccess !== false || admin;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);
+    if (variant && typeof config.ShowSubtitlesOnSkipBack !== 'boolean' && !atLeast(version, '4.11.0.5')) {
+      delete settings.showSubtitlesOnSkipBack;
+    }
     if (!accessibleCaptions && settings.subtitleMode === 'HearingImpaired') settings.subtitleMode = 'Default';
     if (nextUp) Object.assign(settings, nextUp);
     if (variant || deviceStorage) {

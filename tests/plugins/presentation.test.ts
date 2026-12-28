@@ -357,6 +357,25 @@ test('ranked language preferences require a capable source and an exact server r
   await assert.rejects(session.updatePresentation!(revision, { settings: { subtitleLanguageFallbacks: [] } }), /configuration-changed/);
 });
 
+test('rewind captions require the Emby preference or the release that introduced it', async () => {
+  for (const [version, initial, expected] of [
+    ['4.9.1.0', undefined, undefined], ['4.11.0.4', 'false', undefined],
+    ['4.11.0.5', undefined, false], ['4.9.5.0', false, false], ['4.9.5.0', true, true],
+  ] as const) {
+    const { session, calls } = await fixture(emby, { version, config: { ShowSubtitlesOnSkipBack: initial } });
+    const { revision, settings } = await session.presentation!({ television: false });
+    assert.equal(settings.showSubtitlesOnSkipBack, expected);
+    assert.equal(Object.hasOwn(settings, 'showSubtitlesOnSkipBack'), expected !== undefined);
+    const save = session.updatePresentation!(revision, { settings: { showSubtitlesOnSkipBack: !expected } });
+    if (expected !== undefined) {
+      assert.equal((await save).settings.showSubtitlesOnSkipBack, !expected);
+    } else {
+      await assert.rejects(save, /unsupported/);
+      assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
+    }
+  }
+});
+
 test('home settings can split merged views using the original libraries without losing inaccessible selections', async () => {
   for (const connect of [mediaManager, jellyfin]) {
     const groups = [{ Id: a, Name: 'Family movies', PrivatePath: 'server-only' }, { Id: b, Name: 'Cinema' }];

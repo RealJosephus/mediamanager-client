@@ -229,11 +229,13 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id, fontSettings }));
-  if (kind === 'emby') await t.test('a skipped-back viewer receives the English sidecar independently of forced-only selection', async child => {
+  if (kind === 'emby') await t.test('forced-only playback offers the English rewind sidecar on compatible Emby releases', async child => {
     const path = 'Users/' + reader.userId;
     const initial = (await (await admin(path)).json()).Configuration;
+    const rewind = info.Version.localeCompare('4.11.0.5', 'en', { numeric: true }) >= 0;
+    if (!rewind) assert.equal(initial.ShowSubtitlesOnSkipBack, undefined);
     const settings = { SubtitleLanguagePreference: 'ja,en', SubtitleMode: 'OnlyForced', RememberSubtitleSelections: false,
-      ShowSubtitlesOnSkipBack: true };
+      ...rewind && { ShowSubtitlesOnSkipBack: true } };
     try {
       await admin(path + '/Configuration/Partial', 'POST', settings);
       const current = (await (await admin(path)).json()).Configuration;
@@ -245,8 +247,12 @@ test('upstream source plays real media and persists per-account sessions', { tim
           external: tracks.map(track => ({ index: track.index, language: track.language, forced: track.isForced })) }));
         assert.equal(tracks.length, 1);
         assert.equal(tracks[0].language, 'en');
-        assert.equal(stream.rewindSubtitles?.fullIndex, tracks[0].index);
-        assert.deepEqual(stream.rewindSubtitles.forcedIndices, []);
+        if (rewind) {
+          assert.equal(stream.rewindSubtitles?.fullIndex, tracks[0].index);
+          assert.deepEqual(stream.rewindSubtitles.forcedIndices, []);
+        } else {
+          assert.equal(stream.rewindSubtitles, undefined);
+        }
         await verifyRange(root, stream, file);
       } finally { await reader.update(stream.id, 'stop', 135, true); }
     } finally {
