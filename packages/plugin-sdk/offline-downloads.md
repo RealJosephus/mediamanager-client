@@ -15,7 +15,9 @@ Return the original response with its HTTP status, headers and streaming body.
 Pass the abort signal through to the transport. When `request.resume` is set,
 send an open-ended range from `offset` and the supplied validator in
 `If-Range`. A server may cap each response. The host checks every interval
-against the file length and resumes at its exclusive end. A full 200 replaces
+against the file length and resumes at its exclusive end. The final block
+of each declared interval is checkpointed only after a clean end of body.
+A full 200 replaces
 the previous bytes. An unverifiable range can trigger one fresh request.
 
 For native transfers implement `downloadSource(itemId, versionId)`. Return a

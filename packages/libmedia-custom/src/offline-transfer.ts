@@ -111,8 +111,20 @@ export async function writeDownloadBody(response: DownloadBody, checkpoint: Byte
         const { done, value } = await reader.read();
         signal.throwIfAborted();
         if (done) break;
+        if (!value.byteLength) continue;
         bytes += value.byteLength;
         if (!Number.isSafeInteger(bytes) || (response.end !== null && bytes > response.end)) throw new Error('response');
+        // A capped response can still fail after its declared interval. Do
+        // not let a retry skip past the interval until EOF has been verified.
+        const final = bytes === response.end;
+        if (final) {
+          for (;;) {
+            const tail = await reader.read();
+            signal.throwIfAborted();
+            if (tail.done) break;
+            if (tail.value.byteLength) throw new Error('response');
+          }
+        }
         for (let offset = 0; offset < value.length;) {
           const take = Math.min(buffer.length - used, value.length - offset);
           buffer.set(value.subarray(offset, offset + take), used);
@@ -120,6 +132,7 @@ export async function writeDownloadBody(response: DownloadBody, checkpoint: Byte
           offset += take;
           if (first || used === buffer.length || (used >= 65536 && performance.now() - lastCommit >= 2000)) await flush();
         }
+        if (final) break;
       }
       if (response.end !== null && bytes !== response.end) throw new Error('response');
     } finally {

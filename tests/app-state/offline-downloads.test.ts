@@ -351,6 +351,41 @@ test('truncated or overlong ranges cannot publish an offline edition or request 
   }
 });
 
+test('a late error after the last byte of a capped response keeps the previous durable offset', async t => {
+  const { worker } = await fixture(t);
+  const downloads = worker();
+  for (const fault of ['surplus', 'disconnect']) {
+    const saved = full('abc');
+    saved.headers.set('Content-Length', '8');
+    await downloads.start(item, async () => saved, item);
+    let reads = 0;
+    await downloads.start(item, async ({ resume }) => {
+      assert.equal(resume?.offset, 3);
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (++reads === 1) controller.enqueue(new TextEncoder().encode('de'));
+          else if (reads === 2) controller.enqueue(new Uint8Array());
+          else if (fault === 'disconnect') controller.error(new Error('request'));
+          else { controller.enqueue(Uint8Array.of(0xff)); controller.close(); }
+        },
+      }, { highWaterMark: 0 }), { status: 206, headers: ranged('de', 3, 4, 8).headers });
+    });
+    assert.equal(reads, 3);
+    const [failed] = await downloads.list('alice');
+    assert.equal(failed?.bytes, 3);
+    assert.ok(failed?.error);
+    await assert.rejects(downloads.open(item), /missing/);
+    const offsets: number[] = [];
+    await downloads.start(item, async ({ resume }) => {
+      offsets.push(resume!.offset);
+      return resume!.offset === 3 ? ranged('de', 3, 4, 8) : ranged('fgh', 5, 7, 8);
+    });
+    assert.deepEqual(offsets, [3, 5]);
+    assert.equal(await (await downloads.open(item)).file.text(), 'abcdefgh');
+    await downloads.remove(item, (await downloads.list('alice'))[0]!.removalRevision);
+  }
+});
+
 test('cancellation stops a large network read between writes, including the last buffered block', async () => {
   for (const blockSize of [2, 5]) {
     const controller = new AbortController();

@@ -333,9 +333,22 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
             begun = true;
         }
         while let Some(bytes) = response.chunk().await.map_err(|_| "request")? {
+            if bytes.is_empty() {
+                continue;
+            }
             offset = offset.checked_add(bytes.len() as u64).ok_or("response")?;
             if end.is_some_and(|limit| offset > limit) {
                 return Err("response".into());
+            }
+            // A later transport error or surplus chunk must not leave the
+            // durable cursor at the start of the next range.
+            let at_end = end == Some(offset);
+            if at_end {
+                while let Some(tail) = response.chunk().await.map_err(|_| "request")? {
+                    if !tail.is_empty() {
+                        return Err("response".into());
+                    }
+                }
             }
             let mut input = bytes.as_ref();
             while !input.is_empty() {
@@ -354,6 +367,9 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
                     first = false;
                     last = Instant::now();
                 }
+            }
+            if at_end {
+                break;
             }
         }
         if end.is_some_and(|limit| offset != limit) {
