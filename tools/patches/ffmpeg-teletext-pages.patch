@@ -1,0 +1,95 @@
+diff --git a/libavformat/mpegts.c b/libavformat/mpegts.c
+--- a/libavformat/mpegts.c
++++ b/libavformat/mpegts.c
+@@ -909,6 +909,7 @@
+     { AC3_DESCRIPTOR,           AVMEDIA_TYPE_AUDIO,    AV_CODEC_ID_AC3          },
+     { ENHANCED_AC3_DESCRIPTOR,  AVMEDIA_TYPE_AUDIO,    AV_CODEC_ID_EAC3         },
+     { DTS_DESCRIPTOR,           AVMEDIA_TYPE_AUDIO,    AV_CODEC_ID_DTS          },
++    { VBI_TELETEXT_DESCRIPTOR,  AVMEDIA_TYPE_SUBTITLE, AV_CODEC_ID_DVB_TELETEXT },
+     { TELETEXT_DESCRIPTOR,      AVMEDIA_TYPE_SUBTITLE, AV_CODEC_ID_DVB_TELETEXT },
+     { SUBTITLING_DESCRIPTOR,    AVMEDIA_TYPE_SUBTITLE, AV_CODEC_ID_DVB_SUBTITLE },
+     { 0 },
+@@ -2100,6 +2101,7 @@
+             }
+         }
+         break;
++    case VBI_TELETEXT_DESCRIPTOR:
+     case TELETEXT_DESCRIPTOR:
+         {
+             uint8_t *extradata = NULL;
+@@ -2112,7 +2114,7 @@
+                 /* 4 bytes per language code (3 bytes) with comma or NUL byte should fit language buffer */
+                 av_assert0(language_count <= sizeof(language) / 4);
+ 
+-                if (st->codecpar->extradata == NULL) {
++                if (st->codecpar->extradata_size != language_count * 2) {
+                     ret = ff_alloc_extradata(st->codecpar, language_count * 2);
+                     if (ret < 0)
+                         return ret;
+@@ -2550,6 +2552,46 @@
+     }
+ }
+ 
++// A single private PES stream can advertise several Teletext descriptors.
++// Rebuild its aligned page/language table from this PMT only. Repeating the
++// PMT must not accumulate stale entries or overwrite earlier magazines.
++static void collect_teletext_pages(AVStream *st, const uint8_t *p, const uint8_t *end)
++{
++    uint8_t pages[2 * 800];
++    char langs[4 * 800];
++    int count = 0;
++    while (end - p >= 2) {
++        int tag = p[0], size = p[1];
++        p += 2;
++        if (end - p < size)
++            return;
++        if ((tag == TELETEXT_DESCRIPTOR || tag == VBI_TELETEXT_DESCRIPTOR) && !(size % 5)) {
++            for (int i = 0; i < size; i += 5) {
++                unsigned type = p[i + 3] >> 3, bcd = p[i + 4];
++                if ((type != 2 && type != 5) || (bcd & 15) > 9 || (bcd >> 4) > 9)
++                    continue;
++                int j = 0;
++                for (; j < count; j++)
++                    if ((pages[j * 2] & 7) == (p[i + 3] & 7) && pages[j * 2 + 1] == bcd)
++                        break;
++                if (j < count || count >= 800)
++                    continue;
++                memcpy(langs + count * 4, memchr(p + i, 0, 3) ? (const uint8_t *)"und" : p + i, 3);
++                langs[count * 4 + 3] = ',';
++                memcpy(pages + count * 2, p + i + 3, 2);
++                count++;
++            }
++        }
++        p += size;
++    }
++    if (!count || ff_alloc_extradata(st->codecpar, 2 * count) < 0)
++        return;
++    memcpy(st->codecpar->extradata, pages, 2 * count);
++    langs[count * 4 - 1] = 0;
++    av_dict_set(&st->metadata, "language", langs, 0);
++    ffstream(st)->need_context_update = 1;
++}
++
+ static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len)
+ {
+     MpegTSContext *ts = filter->u.section_filter.opaque;
+@@ -2760,6 +2802,8 @@
+                 pes->sub_st->codecpar->codec_tag = st->codecpar->codec_tag;
+             }
+         }
++        if (st->codecpar->codec_id == AV_CODEC_ID_DVB_TELETEXT)
++            collect_teletext_pages(st, desc_list_end - desc_list_len, desc_list_end);
+         p = desc_list_end;
+     }
+ 
+diff --git a/libavformat/mpegts.h b/libavformat/mpegts.h
+--- a/libavformat/mpegts.h
++++ b/libavformat/mpegts.h
+@@ -218,6 +218,7 @@
+ #define SERVICE_LIST_DESCRIPTOR      0x41
+ #define SERVICE_DESCRIPTOR           0x48
+ #define STREAM_IDENTIFIER_DESCRIPTOR 0x52
++#define VBI_TELETEXT_DESCRIPTOR      0x46
+ #define TELETEXT_DESCRIPTOR          0x56
+ #define SUBTITLING_DESCRIPTOR        0x59
+ #define AC3_DESCRIPTOR               0x6a /* AC-3_descriptor */

@@ -1,0 +1,146 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -1838,7 +1838,9 @@
+ minor = client_h_define.split('|')[1].strip('() ')
+ client_api_version = major + '.' + minor + '.0'
+ 
++subdir('sub/broadcast')
+ libmpv = library('mpv', sources, dependencies: dependencies, gnu_symbol_visibility: 'hidden',
++                 objects: vbi_lib.extract_all_objects(recursive: true),
+                  include_directories: incdir_public,
+                  link_args: cc.get_supported_link_arguments(['-Wl,-Bsymbolic']),
+                  version: client_api_version, install: get_option('libmpv'),
+diff --git a/demux/stheader.h b/demux/stheader.h
+--- a/demux/stheader.h
++++ b/demux/stheader.h
+@@ -54,6 +54,10 @@
+     int demuxer_id;
+     // FFmpeg stream index (AVFormatContext.streams[index]), or equivalent.
+     int ff_index;
++
++    // Additional selectable subtitle services carried by this stream.
++    struct sh_stream **mm_services;
++    int mm_num_services;
+ 
+     struct mp_codec_params *codec;
+ 
+@@ -147,6 +151,7 @@
+ 
+     // Timestamp granularity for converting double<->rational timestamps.
+     int native_tb_num, native_tb_den;
++    int mm_teletext_page;
+ 
+     // Used by an obscure bug workaround mechanism. As an exception to the usual
+     // rules, demuxers are allowed to set this after adding the sh_stream, but
+diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
+--- a/demux/demux_lavf.c
++++ b/demux/demux_lavf.c
+@@ -639,6 +639,8 @@
+     talloc_free(tmp);
+ }
+ 
++#include "sub/broadcast/teletext_lavf.inc"
++
+ static void select_tracks(struct demuxer *demuxer, int start)
+ {
+     lavf_priv_t *priv = demuxer->priv;
+@@ -647,6 +649,7 @@
+         AVStream *st = priv->avfc->streams[n];
+         bool selected = stream && demux_stream_is_selected(stream) &&
+                         !stream->attached_picture;
++        selected |= services_selected(stream);
+         if (!selected && priv->streams[n]->dovi_split) {
+             struct sh_stream *el =
+                 mp_dovi_split_el_stream(priv->streams[n]->dovi_split);
+@@ -838,6 +841,8 @@
+         break;
+     }
+     case AVMEDIA_TYPE_SUBTITLE: {
++        if (codec->codec_id == AV_CODEC_ID_DVB_TELETEXT && !teletext_has_subtitles(codec))
++            break;
+         sh = demux_alloc_sh_stream(STREAM_SUB);
+ 
+         if (codec->extradata_size) {
+@@ -926,7 +931,11 @@
+             MP_TARRAY_APPEND(sh, sh->program_ids, sh->num_program_ids, prog->id);
+         sh->missing_timestamps = !!(priv->avif_flags & AVFMT_NOTIMESTAMPS);
+         mp_tags_move_from_av_dictionary(sh->tags, &st->metadata);
++        if (codec->codec_id == AV_CODEC_ID_DVB_TELETEXT)
++            split_teletext(sh, codec);
+         demux_add_sh_stream(demuxer, sh);
++        for (int n = 0; n < sh->mm_num_services; n++)
++            demux_add_sh_stream(demuxer, sh->mm_services[n]);
+ 
+         // DVD routes the menu's button-graphics through an SPU
+         // substream lavf only discovers once the first SPU PES arrives
+@@ -1799,7 +1808,7 @@
+                                     ? mp_dovi_split_el_stream(info->dovi_split)
+                                     : NULL;
+     bool need_for_split = split_el && demux_stream_is_selected(split_el);
+-    if (!demux_stream_is_selected(stream) && !need_for_split) {
++    if (!demux_stream_is_selected(stream) && !need_for_split && !services_selected(stream)) {
+         av_packet_free(&pkt);
+         return true; // don't signal EOF if skipping a packet
+     }
+diff --git a/demux/demux.c b/demux/demux.c
+--- a/demux/demux.c
++++ b/demux/demux.c
+@@ -2440,7 +2440,21 @@
+ 
+     if (pkt) {
+         mp_assert(pkt->stream >= 0 && pkt->stream < in->num_streams);
+-        add_packet_locked(in->streams[pkt->stream], pkt);
++        // Preserve the transport's timestamps and packet references. Each
++        // selected service gets a separate queue and decoder state, including
++        // when only the second page of a PID is selected.
++        struct sh_stream *source = in->streams[pkt->stream];
++        for (int n = 0; n < source->mm_num_services; n++) {
++            struct sh_stream *service = source->mm_services[n];
++            if (service->ds->selected) {
++                struct demux_packet *copy = demux_copy_packet(in->d_thread->packet_pool, pkt);
++                if (copy) {
++                    copy->stream = service->index;
++                    add_packet_locked(service, copy);
++                }
++            }
++        }
++        add_packet_locked(source, pkt);
+     }
+ 
+     if (!in->seeking) {
+diff --git a/sub/dec_sub.c b/sub/dec_sub.c
+--- a/sub/dec_sub.c
++++ b/sub/dec_sub.c
+@@ -36,11 +36,13 @@
+ 
+ extern const struct sd_functions sd_ass;
+ extern const struct sd_functions sd_lavc;
++extern const struct sd_functions sd_broadcast;
+ #if HAVE_SUBRANDR
+ extern const struct sd_functions sd_sbr;
+ #endif
+ 
+ static const struct sd_functions *const sd_list[] = {
++    &sd_broadcast,
+     &sd_lavc,
+ #if HAVE_SUBRANDR
+     &sd_sbr,
+diff --git a/player/playloop.c b/player/playloop.c
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -363,6 +363,14 @@
+             double offset = 0;
+             if (!mpctx->tracks[n]->is_external)
+                 offset += get_track_seek_offset(mpctx, mpctx->tracks[n]);
++            // Stateful page updates often predate the seek keyframe.
++            // Reuse the same bounded high-resolution seek and its normal
++            // frame dropping. Leave other programmes and live streams alone.
++            struct track *track = mpctx->tracks[n];
++            if (play_dir > 0 && track->selected && !track->is_external &&
++                track->stream && track->stream->codec->mm_teletext_page &&
++                mpctx->demuxer->seekable)
++                offset -= MPMIN(20.0, MPMAX(0.0, demux_pts + offset));
+             hr_seek_offset = MPMAX(hr_seek_offset, -offset);
+         }
+         demux_pts -= hr_seek_offset * play_dir;

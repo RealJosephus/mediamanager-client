@@ -17,6 +17,7 @@ apply_patch() {
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-dash-seek.patch"
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-http-preview.patch"
 apply_patch "$work/ffmpeg" "$patches/ffmpeg-sup-seek.patch"
+apply_patch "$work/ffmpeg" "$patches/ffmpeg-teletext-pages.patch"
 (
   cd "$work/build-ffmpeg"
   "$work/ffmpeg/configure" --prefix="$prefix" --target-os=mingw32 --disable-static --enable-shared \
@@ -34,6 +35,8 @@ apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"
 apply_patch "$work/mpv" "$patches/mpv-foreground-mask.patch"
 apply_patch "$work/mpv" "$patches/mpv-timeline-preview.patch"
 apply_patch "$work/mpv" "$patches/mpv-subtitle-layout.patch"
+apply_patch "$work/mpv" "$patches/mpv-broadcast.patch"
+python3 "$(dirname "$patches")/../packages/broadcast-subtitles/prepare.py" "$work"
 cp "$(dirname "$patches")/../packages/subtitle-layout/"{layout.c,layout.h,mpv_layout.c,mpv_layout.h} "$work/mpv/sub/"
 cp "$(dirname "$patches")/../apps/tauri/playback/mask/"mask-{config.h,player.c,player.h,gpu.c,gpu.h,vo.c,vo.h} "$work/mpv/video/out/"
 cp "$(dirname "$patches")/../apps/tauri/playback/preview/"{mm-timeline.h,timeline-cache.inc} "$work/mpv/demux/"

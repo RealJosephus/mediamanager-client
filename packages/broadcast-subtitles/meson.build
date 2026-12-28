@@ -1,0 +1,19 @@
+# Run the pinned font generator with the build machine's C compiler, even
+# when the renderer is built for Android, iOS or tvOS.
+xbmfont = executable('mm-xbmfont', 'src/xbmfont.c', native: true, install: false)
+vbi_fonts = []
+foreach name : ['ccfont2', 'wstfont2']
+    vbi_fonts += custom_target(name, input: 'src/' + name + '.glyphs', output: name + '.xbm',
+                               command: [xbmfont], feed: true, capture: true)
+endforeach
+vbi_threads = host_machine.system() == 'windows' ? cc.find_library('winpthread') : dependency('threads')
+dependencies += vbi_threads
+vbi_lib = static_library('mm-vbi', vbi_fonts, files(
+    'teletext.c', 'src/cache.c', 'src/caption.c', 'src/event.c', 'src/exp-gfx.c',
+    'src/hamm.c', 'src/lang.c', 'src/misc.c', 'src/tables.c', 'src/teletext.c',
+    'src/trigger.c', 'src/vbi.c', 'src/vps.c', 'src/wss.c'),
+    include_directories: include_directories('src'),
+    dependencies: vbi_threads, pic: true, install: false,
+    gnu_symbol_visibility: 'hidden', override_options: ['c_std=gnu11', 'warning_level=0'],
+    c_args: ['-fno-strict-aliasing', '-D_GNU_SOURCE', '-DVERSION="0.2.47"', '-DPACKAGE="zvbi"'])
+sources += files('sd_broadcast.c')

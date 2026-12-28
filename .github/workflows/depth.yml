@@ -21,6 +21,7 @@ on:
       - 'tools/patches/ffmpeg-dash-seek.patch'
       - 'tools/patches/ffmpeg-http-preview.patch'
       - 'tools/patches/ffmpeg-sup-seek.patch'
+      - 'tools/patches/ffmpeg-teletext-pages.patch'
       - 'apps/tauri/native-sources.json'
       - 'apps/tauri/codec-dependencies.json'
       - 'tools/patches/ncnn-vulkan-secondary.patch'

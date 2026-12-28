@@ -40,12 +40,15 @@ on:
       - 'tools/patches/ffmpeg-dash-seek.patch'
       - 'tools/patches/ffmpeg-http-preview.patch'
       - 'tools/patches/ffmpeg-sup-seek.patch'
+      - 'tools/patches/ffmpeg-teletext-pages.patch'
       - 'tools/patches/mpv-paused-audio.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
       - 'tools/patches/mpv-timeline-preview.patch'
       - 'tools/patches/mpv-subtitle-layout.patch'
+      - 'tools/patches/mpv-broadcast.patch'
+      - 'packages/broadcast-subtitles/**'
       - 'packages/subtitle-layout/**'
       - 'tests/native/foreground-mask*'
       - 'tests/browser/fixtures/mask-*.png'
@@ -112,6 +115,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: zapping-vbi/zvbi
+          ref: ${{ steps.sources.outputs.zvbi }}
+          path: .test-input/native/zvbi
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           repository: haasn/libplacebo
           ref: ${{ steps.sources.outputs.libplacebo }}
           path: .test-input/native/libplacebo
@@ -133,7 +142,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/mpv-apple-sample-output.patch', 'apps/tauri/ios/vo_avsamplebuffer.m', 'apps/tauri/ios/ImageSample.h', 'apps/tauri/playback/apple/*', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/ffmpeg-dash-seek.patch', 'tools/patches/ffmpeg-http-preview.patch', 'tools/patches/ffmpeg-sup-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-paused-audio.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'tools/patches/mpv-timeline-preview.patch', 'tools/patches/mpv-subtitle-layout.patch', 'packages/subtitle-layout/*.c', 'packages/subtitle-layout/*.h', 'apps/tauri/playback/mask/*', 'apps/tauri/playback/preview/*', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
+          key: macos-native-${{ runner.arch }}-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-macos.sh', 'tools/patch-mpv-moltenvk.sh', 'tools/patches/mpv-moltenvk-resize.patch', 'tools/patches/mpv-apple-sample-output.patch', 'apps/tauri/ios/vo_avsamplebuffer.m', 'apps/tauri/ios/ImageSample.h', 'apps/tauri/playback/apple/*', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/ffmpeg-dash-seek.patch', 'tools/patches/ffmpeg-http-preview.patch', 'tools/patches/ffmpeg-sup-seek.patch', 'tools/patches/ffmpeg-teletext-pages.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-paused-audio.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'tools/patches/mpv-timeline-preview.patch', 'tools/patches/mpv-subtitle-layout.patch', 'tools/patches/mpv-broadcast.patch', 'packages/broadcast-subtitles/*', 'packages/subtitle-layout/*.c', 'packages/subtitle-layout/*.h', 'apps/tauri/playback/mask/*', 'apps/tauri/playback/preview/*', 'tools/patches/libplacebo-moltenvk-image-copy.patch') }}
       - name: Build patched GPL libmpv, FFmpeg and libplacebo with libdovi
         if: steps.native-cache.outputs.cache-hit != 'true'
         run: |

@@ -36,12 +36,15 @@ on:
       - 'tools/patches/ffmpeg-dash-seek.patch'
       - 'tools/patches/ffmpeg-http-preview.patch'
       - 'tools/patches/ffmpeg-sup-seek.patch'
+      - 'tools/patches/ffmpeg-teletext-pages.patch'
       - 'tools/patches/mpv-paused-audio.patch'
       - 'tools/patches/mpv-file-track-selection.patch'
       - 'tools/patches/mpv-playback-filter-probes.patch'
       - 'tools/patches/mpv-foreground-mask.patch'
       - 'tools/patches/mpv-timeline-preview.patch'
       - 'tools/patches/mpv-subtitle-layout.patch'
+      - 'tools/patches/mpv-broadcast.patch'
+      - 'packages/broadcast-subtitles/**'
       - 'packages/subtitle-layout/**'
       - 'tests/native/foreground-mask*'
       - 'tests/browser/fixtures/mask-*.png'
@@ -64,6 +67,7 @@ jobs:
           $pins = Get-Content apps/tauri/native-sources.json -Raw | ConvertFrom-Json
           "mpv=$($pins.mpv.commit)" >> $env:GITHUB_OUTPUT
           "ffmpeg=$($pins.ffmpeg.commit)" >> $env:GITHUB_OUTPUT
+          "zvbi=$($pins.zvbi.commit)" >> $env:GITHUB_OUTPUT
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: mpv-player/mpv
@@ -75,6 +79,12 @@ jobs:
           repository: FFmpeg/FFmpeg
           ref: ${{ steps.sources.outputs.ffmpeg }}
           path: .test-input/native/ffmpeg
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: zapping-vbi/zvbi
+          ref: ${{ steps.sources.outputs.zvbi }}
+          path: .test-input/native/zvbi
           persist-credentials: false
       - run: rustup target add x86_64-pc-windows-gnu
       - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
@@ -94,7 +104,7 @@ jobs:
         id: native-cache
         with:
           path: .test-input/native/install
-          key: windows-native-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-windows.sh', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/ffmpeg-dash-seek.patch', 'tools/patches/ffmpeg-http-preview.patch', 'tools/patches/ffmpeg-sup-seek.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-paused-audio.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'tools/patches/mpv-timeline-preview.patch', 'tools/patches/mpv-subtitle-layout.patch', 'packages/subtitle-layout/*.c', 'packages/subtitle-layout/*.h', 'apps/tauri/playback/mask/*', 'apps/tauri/playback/preview/*') }}
+          key: windows-native-${{ steps.system.outputs.digest }}-${{ hashFiles('apps/tauri/native-sources.json', 'tools/build-native-windows.sh', 'tools/patches/mpv-mkv-subtitle-seek.patch', 'tools/patches/ffmpeg-dash-seek.patch', 'tools/patches/ffmpeg-http-preview.patch', 'tools/patches/ffmpeg-sup-seek.patch', 'tools/patches/ffmpeg-teletext-pages.patch', 'tools/patches/mpv-file-track-selection.patch', 'tools/patches/mpv-paused-audio.patch', 'tools/patches/mpv-playback-filter-probes.patch', 'tools/patches/mpv-foreground-mask.patch', 'tools/patches/mpv-timeline-preview.patch', 'tools/patches/mpv-subtitle-layout.patch', 'tools/patches/mpv-broadcast.patch', 'packages/broadcast-subtitles/*', 'packages/subtitle-layout/*.c', 'packages/subtitle-layout/*.h', 'apps/tauri/playback/mask/*', 'apps/tauri/playback/preview/*') }}
       - name: Build GPL libmpv and FFmpeg for the Win32 host
         if: steps.native-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}

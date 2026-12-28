@@ -180,7 +180,74 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     collisions(surface, &player, &dir);
     gap_seek(surface, &player, &dir)?;
     performance(surface, &player);
+    teletext(surface, &player, Path::new(&movie));
     Ok(())
+}
+
+// Use the very same multiplex as the Web player. Page 888 is a double
+// height red subtitle, 234 is cyan SDH and 100 is a green programme guide.
+fn teletext(surface: &Surface, player: &Player, movie: &Path) {
+    let path = movie.with_file_name("teletext.ts");
+    player.run(&[
+        "loadfile",
+        path.to_str().unwrap(),
+        "replace",
+        "-1",
+        "pause=yes,start=1.5,sid=1,secondary-sid=2",
+    ]);
+    until("missing independently selectable Teletext pages", || {
+        player.get("track-list/2/title").as_deref() == Some("Teletext 234")
+    });
+    let property = |index: i32, name: &str| player.get(&format!("track-list/{index}/{name}"));
+    assert_eq!(player.get("track-list/count").as_deref(), Some("3"));
+    assert_eq!(property(1, "title").as_deref(), Some("Teletext 888"));
+    assert_eq!(property(1, "lang").as_deref(), Some("eng"));
+    assert_eq!(property(2, "lang").as_deref(), Some("fra"));
+    assert_eq!(property(2, "hearing-impaired").as_deref(), Some("yes"));
+    let pid_index = property(1, "ff-index").expect("original PID stream index");
+    assert_eq!(property(2, "ff-index").unwrap(), pid_index);
+    let inspect = |time: f64, red: bool, cyan: bool| {
+        let mut counts = [0; 3];
+        let context = format!("Teletext at {time}s red={red} cyan={cyan}");
+        until(&context, || {
+            counts = [0; 3];
+            for [b, g, r] in frame(surface) {
+                if r > 110 && g < 60 && b < 60 {
+                    counts[0] += 1;
+                }
+                if r < 60 && g > 110 && b > 110 {
+                    counts[1] += 1;
+                }
+                if r < 60 && g > 110 && b < 60 {
+                    counts[2] += 1;
+                }
+            }
+            player
+                .get("time-pos")
+                .and_then(|v| v.parse::<f64>().ok())
+                .is_some_and(|pts| (pts - time).abs() < 0.1)
+                && (if red { counts[0] > 28 } else { counts[0] == 0 })
+                && (if cyan { counts[1] > 14 } else { counts[1] == 0 })
+                && counts[2] == 0
+        });
+        println!("{context} {counts:?}");
+    };
+    inspect(1.5, true, true);
+    for (time, red, cyan) in [(5.0, false, false), (8.0, true, true), (3.8, true, false)] {
+        player.run(&["seek", &time.to_string(), "absolute+exact"]);
+        inspect(time, red, cyan);
+    }
+    player.run(&["set", "sid", "no"]);
+    player.run(&["seek", "1.5", "absolute+exact"]);
+    inspect(1.5, false, true);
+    player.run(&["set", "sid", "1"]);
+    player.run(&["set", "secondary-sub-delay", "3"]);
+    player.run(&["seek", "1.5", "absolute+exact"]);
+    inspect(1.5, true, false);
+    player.run(&["set", "secondary-sub-delay", "0"]);
+    player.run(&["seek", "7.5", "absolute+exact"]);
+    inspect(7.5, true, true);
+    assert_eq!(player.get("pause").as_deref(), Some("yes"));
 }
 
 fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dyn Error>> {

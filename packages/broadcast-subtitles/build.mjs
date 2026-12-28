@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('.', import.meta.url));
 const pins = JSON.parse(readFileSync(join(root, '../../tools/release/components.json'), 'utf8'));
 const pin = pins['web-ui'].zvbi;
+const native = JSON.parse(readFileSync(join(root, '../../apps/tauri/native-sources.json'), 'utf8')).zvbi;
+if (native.commit !== pin.commit || native.repository !== pin.repository) throw Error('Mismatched libzvbi sources');
 const cwd = mkdtempSync(join(tmpdir(), 'broadcast-teletext-'));
 const zig = process.env.ZIG || 'zig';
 const cc = (...args) => execFileSync(zig, ['cc', ...args], { cwd, stdio: 'inherit' });
