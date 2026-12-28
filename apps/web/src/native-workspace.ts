@@ -10,7 +10,7 @@ import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
 import type { ScopedStorage, SourceFetch, WebDataRemoval, WebViewportMatchRule, WorkspaceDownloadItem, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { ViewportPolicy } from '@mediamanager/host-core/web-viewport';
-import type { LibraryHost } from './library-host-port';
+import { hostPluginStorage, type LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
 import { nativeWebStage } from './native-stage';
 import { browserPerformance } from './browser-performance';
@@ -95,13 +95,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
 }
 
 function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): ScopedStorage {
-  const scope = { pluginId, slotId, requireConnection: false };
-  return {
-    get: key => host.storage({ operation: 'get', ...scope, key }) as Promise<string | null>,
-    async set(key, value) { await host.storage({ operation: 'set', ...scope, key, value, updatedAt: Date.now() }); },
-    async delete(key) { await host.storage({ operation: 'delete', ...scope, key }); },
-    listKeys: () => host.storage({ operation: 'listKeys', ...scope }) as Promise<string[]>,
-  };
+  return hostPluginStorage(command => host.storage(command)).scopedPluginStorage(pluginId, slotId);
 }
 
 export async function nativeWorkspaces(host: LibraryHost) {

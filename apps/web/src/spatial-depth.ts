@@ -1,6 +1,7 @@
 import type { SourcePluginFieldValues, SpatialDepthDescriptor, UiSchemaDocument } from '@mediamanager/plugin-sdk';
+import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
 
-import type { LibraryHost } from './library-host-port';
+import { hostPluginStorage, type LibraryHost } from './library-host-port';
 import { providerChannel } from './provider-channel';
 
 interface DepthScope { host?: LibraryHost; slotId?: string }
@@ -24,24 +25,21 @@ export async function queryDepth(request: DepthRequest, signal: AbortSignal, { h
     const worker = new Worker(new URL('./spatial-depth-worker.ts', import.meta.url), { type: 'module' });
     const { port1, port2 } = new MessageChannel();
     const services = new MessageChannel();
-    let linked: Promise<unknown> | undefined;
+    let closed = false;
+    const settings = host && request.pluginId && playbackPluginStorage(hostPluginStorage(async command => {
+      if (closed || signal.aborted) throw Error('closed');
+      return host.storage(command);
+    }), request.pluginId, slotId);
     const storage = providerChannel(services.port1, async (operation, [key, value]) => {
-      const pluginId = request.pluginId;
-      if (!host || !pluginId) throw Error('forbidden');
-      const requireConnection = slotId !== 'local';
-      if (requireConnection) {
-        linked ??= host.storage({ operation: 'linkPlaybackPlugin', pluginId, slotId });
-        if (await linked !== true || signal.aborted) throw Error('closed');
-      }
-      if (operation === 'listKeys') return host.storage({ operation, pluginId, slotId });
+      if (!settings) throw Error('forbidden');
+      if (operation === 'listKeys') return settings.listKeys();
       if (typeof key !== 'string') throw Error('forbidden');
-      if (operation === 'get' || operation === 'delete') return host.storage({ operation, pluginId, slotId, key });
-      if (operation === 'set' && typeof value === 'string') {
-        return host.storage({ operation, pluginId, slotId, key, value, requireConnection, updatedAt: Date.now() });
-      }
+      if (operation === 'get' || operation === 'delete') return settings[operation](key);
+      if (operation === 'set' && typeof value === 'string') return settings.set(key, value);
       throw Error('forbidden');
     }, failed);
     function close() {
+      closed = true;
       storage.close();
       clearTimeout(timer);
       signal.removeEventListener('abort', failed);

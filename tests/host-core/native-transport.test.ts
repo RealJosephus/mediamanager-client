@@ -3,7 +3,43 @@ import test from 'node:test';
 import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { requestBody } from '../../apps/web/src/request-body.ts';
-import { attachLibraryHost, libraryServicesFromPort } from '../../apps/web/src/library-host-port.ts';
+import { attachLibraryHost, hostPluginStorage, libraryServicesFromPort, type StorageCommand } from '../../apps/web/src/library-host-port.ts';
+import { playbackPluginStorage } from '../../packages/sqlite-engine/src/index.ts';
+
+test('all effect operations keep the account guard across the host bridge and leave local playback independent', async () => {
+  const calls: StorageCommand[] = [];
+  const store = hostPluginStorage(async command => {
+    calls.push(command);
+    if (command.operation === 'linkPlaybackPlugin') return command.slotId !== 'retired';
+    if (command.operation === 'listKeys') return ['delay'];
+    if (command.operation === 'get') return '2';
+  });
+  const pluginId = 'effect-fixture';
+  for (const slotId of ['local', 'library']) {
+    const settings = playbackPluginStorage(store, pluginId, slotId);
+    await settings.set('delay', '2');
+    assert.deepEqual(await settings.listKeys(), ['delay']);
+    assert.equal(await settings.get('delay'), '2');
+    await settings.delete('delay');
+    const requireConnection = slotId !== 'local';
+    if (requireConnection) assert.deepEqual(calls.shift(), { operation: 'linkPlaybackPlugin', pluginId, slotId });
+    assert.deepEqual(calls.map(c => c.operation), ['set', 'listKeys', 'get', 'delete']);
+    for (const command of calls.splice(0)) {
+      assert.ok('requireConnection' in command);
+      assert.equal(command.requireConnection, requireConnection);
+      assert.equal(command.slotId, slotId);
+      assert.equal(command.pluginId, pluginId);
+    }
+  }
+  const expired = playbackPluginStorage(store, pluginId, 'retired');
+  await assert.rejects(expired.get('delay'), /closed/);
+  await assert.rejects(expired.delete('delay'), /closed/);
+  assert.deepEqual(calls.splice(0), [{ operation: 'linkPlaybackPlugin', pluginId, slotId: 'retired' }]);
+  const login = store.scopedPluginStorage('source-fixture', 'library', true, 4294967297);
+  await login.listKeys();
+  assert.deepEqual(calls, [{ operation: 'listKeys', slotId: 'library', pluginId: 'source-fixture',
+    requireConnection: true, loginRevision: 4294967297 }]);
+});
 
 test('fetch implementations without Request.body preserve strings, raw bytes and no payload', async () => {
   for (const payload of ['hello 🎬', '', Uint8Array.of(0, 255), undefined]) {

@@ -73,6 +73,23 @@ export interface LibraryHost {
   extract?(request: ExtractRequest, signal: AbortSignal): Promise<Record<string, unknown>>;
 }
 
+export function hostPluginStorage(send: LibraryHost['storage']):
+  Pick<LibraryPersistence, 'scopedPluginStorage' | 'linkPlaybackPlugin'> {
+  return {
+    linkPlaybackPlugin: async (pluginId, slotId) =>
+      await send({ operation: 'linkPlaybackPlugin', pluginId, slotId }) === true,
+    scopedPluginStorage(pluginId, slotId, requireConnection = false, loginRevision) {
+      const scope = { pluginId, slotId, requireConnection, ...loginRevision !== undefined && { loginRevision } };
+      return {
+        get: key => send({ operation: 'get', ...scope, key }) as Promise<string | null>,
+        async set(key, value) { await send({ operation: 'set', ...scope, key, value, updatedAt: Date.now() }); },
+        async delete(key) { await send({ operation: 'delete', ...scope, key }); },
+        listKeys: () => send({ operation: 'listKeys', ...scope }) as Promise<string[]>,
+      };
+    },
+  };
+}
+
 export function attachLibraryHost(port: MessagePort, host: LibraryHost) {
   let closed = false;
   const extracting = new Map<number, AbortController>();
@@ -198,17 +215,8 @@ export function libraryServicesFromPort(port: MessagePort) {
     acknowledgeWatchEvents: (targetSlotId, eventIds) => call({ operation: 'acknowledgeWatchEvents', targetSlotId, eventIds }),
     watchSyncDestinations: () => call({ operation: 'watchSyncDestinations' }),
     setWatchSyncDestination: (originSlotId, targetSlotId) => call({ operation: 'setWatchSyncDestination', originSlotId, targetSlotId }),
-    linkPlaybackPlugin: (pluginId, slotId) => call<boolean>({ operation: 'linkPlaybackPlugin', pluginId, slotId }),
+    ...hostPluginStorage(call),
     clearPluginStorage: (pluginId, slotId) => call({ operation: 'clearScope', pluginId, slotId }),
-    scopedPluginStorage(pluginId, slotId, requireConnection = false, loginRevision) {
-      const scope = { pluginId, slotId, requireConnection, loginRevision };
-      return {
-        get: key => call({ operation: 'get', ...scope, key }),
-        set: (key, value) => call({ operation: 'set', ...scope, key, value, updatedAt: Date.now() }),
-        delete: key => call({ operation: 'delete', ...scope, key }),
-        listKeys: () => call({ operation: 'listKeys', ...scope }),
-      };
-    },
   };
   function fetchSource(base: string, pluginId: string): SourceFetch {
     return async (input, init) => {
