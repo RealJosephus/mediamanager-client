@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -55,6 +54,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const read = file => import(pathToFileURL(resolve(cwd, file)).href);
+  const { runEmby } = await read('tools/database/emby.ts');
   const { prepareInstance } = await read('tools/database/prepare-instance.ts');
   const { startProductionInstance } = await read('src/main.js');
   const { PostgresDatabase } = await read('src/database/postgres.js');
@@ -91,22 +91,6 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
   });
-  // Only inspect our two freshly created test users. Never publish account
-  // data, identifiers, native verifier values or policy contents.
-  const db = new DatabaseSync(join(original, 'data/users.db'), { readOnly: true });
-  try {
-    const rows = db.prepare('SELECT data FROM LocalUsersv2').all().map(row => JSON.parse(row.data));
-    const reader = rows.find(row => row.Name === 'Reader');
-    assert.ok(reader);
-    const verifier = reader.Password;
-    const format = !verifier ? 'absent' : /^\$PBKDF2(?:-SHA512)?\$/.test(verifier) ? 'pbkdf2'
-      : /^[a-f0-9]{40}$/i.test(verifier) ? 'hex40' : /^[a-f0-9]{64}$/i.test(verifier) ? 'hex64'
-        : /^[a-f0-9-]{59}$/i.test(verifier) ? 'separated' : 'other';
-    const policies = await readFile(join(original, 'config/users', reader.UsesIdForConfigurationPath
-      ? readerId.replaceAll('-', '').toLowerCase() : 'Reader', 'policy.xml'), 'utf8').catch(() => '');
-    t.diagnostic(JSON.stringify({ format, byId: !!reader.UsesIdForConfigurationPath, embedded: !!reader.Policy,
-      localPolicy: !!policies, booleanFields: [...policies.matchAll(/<([a-zA-Z]+)>(?:true|false)<\//g)].map(m => m[1]) }));
-  } finally { db.close(); }
   const sourceHashes = () => Promise.all(['library.db', 'users.db'].map(db => fileHash(join(original, 'data', db))));
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
@@ -223,8 +207,16 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
           selected.MEDIAMANAGER_INSTANCE);
       }
-      t.diagnostic(JSON.stringify({ direction, records: report.sourceRecords, changes: report.changes,
+      const fields = new Set(['type', 'system root', 'ParentId', 'identity', 'Data', 'Images', 'ProviderIds',
+        'LockedFields', 'user/key', 'PhysicalFolders', 'Chapters3.MarkerType', 'Chapters3.MarkerMetadata']);
+      const categories = [...new Set(report.issues.map(issue => fields.has(issue.field) ? issue.field : 'other'))];
+      t.diagnostic(JSON.stringify({ direction, categories, records: report.sourceRecords, changes: report.changes,
         issueCounts: report.issueCounts, loginReviews: report.loginReviews }));
+      if (!inbound) {
+        assert.equal(report.issues.length, 0, 'An empty media library must return without manual steps.');
+        assert.equal(page.title, 'Verification complete', page.description);
+        assert.match(page.description, /keep their Emby passwords and access rules/);
+      }
     } finally {
       await flow?.dispose?.();
       await server.close();
@@ -234,10 +226,13 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   const schema = environment.MEDIAMANAGER_POSTGRES_SCHEMA;
   assert.match(schema, /^media_[a-f0-9]{32}$/);
   t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema })));
-  const network = join(media, 'config/network.xml');
-  await writeFile(network, (await readFile(network, 'utf8')).replace('8096', '0').replace('</NetworkConfiguration>',
-    '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>'));
-  const server = await startProductionInstance({ environment });
+  async function startIsolated(selected) {
+    const network = join(selected.MEDIAMANAGER_INSTANCE, 'config/network.xml');
+    await writeFile(network, (await readFile(network, 'utf8')).replace('8096', '0').replace('</NetworkConfiguration>',
+      '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>'));
+    return startProductionInstance({ environment: selected });
+  }
+  const server = await startIsolated(environment);
   try {
     const url = 'http://127.0.0.1:' + server.networkHost.listeners.find(listener => listener.scheme === 'http').port;
     const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
@@ -279,5 +274,25 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
   });
+  // The same stopped source can also be imported directly by the operator.
+  // No new password, web session or setup administrator is supplied.
+  const cli = { ...environment, MEDIAMANAGER_INSTANCE: join(workspace, 'direct'),
+    MEDIAMANAGER_POSTGRES_SCHEMA: 'direct_' + randomUUID().replaceAll('-', '').slice(0, 20) };
+  const direct = await runEmby('import', ['--source', original, '--output', cli.MEDIAMANAGER_INSTANCE,
+    '--schema', cli.MEDIAMANAGER_POSTGRES_SCHEMA, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--admin-user', name], cli);
+  t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: cli.MEDIAMANAGER_POSTGRES,
+    schema: cli.MEDIAMANAGER_POSTGRES_SCHEMA })));
+  assert.equal(direct.loginReviews, 0);
+  const fromCli = await startIsolated(cli);
+  try {
+    const url = 'http://127.0.0.1:' + fromCli.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+    const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="direct", Version="1"' },
+      body: JSON.stringify({ Username: name, Pw: oldPassword }) });
+    assert.equal(login.status, 200);
+    const { User } = await login.json();
+    assert.equal(User.Id, account.Id);
+    assert.equal(User.Policy.IsAdministrator, true);
+  } finally { await fromCli.close(); }
   assert.deepEqual(await sourceHashes(), initial);
 });
