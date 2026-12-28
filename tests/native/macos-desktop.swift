@@ -150,6 +150,10 @@ let full: Window = try wait("fullscreen") {
     return Date().timeIntervalSince(start) >= 0.8 ? w : nil
 }
 _ = try waitColor(full.id, magenta: true)
+press(18)
+_ = try waitColor(full.id, after: "the first keyboard seek in fullscreen")
+press(26)
+_ = try waitColor(full.id, magenta: true, after: "the second keyboard seek in fullscreen")
 var lastEscape: Date?
 var restoredAt: Date?
 let restored: Window = try wait("exit fullscreen to \(resized.frame)") {
@@ -169,19 +173,19 @@ let restored: Window = try wait("exit fullscreen to \(resized.frame)") {
 }
 print("Restored WKWebView after Escape at \(restored.frame)")
 _ = try waitColor(restored.id, magenta: true)
+let _: Bool = try wait("keyboard focus after the fullscreen Space transition") {
+    guard application.isActive else { _ = application.activate(options: []); return nil }
+    return current()?.id == restored.id ? true : nil
+}
+// No mouse click may be needed to restore keyboard control, even without AVKit.
+press(18) // 1 seeks to green.
+_ = try waitColor(restored.id, after: "the first keyboard seek out of fullscreen")
+press(26) // 7 seeks to magenta.
+_ = try waitColor(restored.id, magenta: true, after: "the second keyboard seek out of fullscreen")
+guard let paused = current(), paused.title.contains("(Paused)") else {
+    throw TestFailure("The fullscreen transition or keyboard seek resumed the movie")
+}
 if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSupported() {
-    let _: Bool = try wait("keyboard focus after the fullscreen Space transition") {
-        guard application.isActive else { _ = application.activate(options: []); return nil }
-        return current()?.id == restored.id ? true : nil
-    }
-    // Verify that the player receives keys again before testing the AVKit handoff.
-    press(18) // 1 seeks to green.
-    _ = try waitColor(restored.id, after: "the first keyboard seek out of fullscreen")
-    press(26) // 7 seeks to magenta.
-    _ = try waitColor(restored.id, magenta: true, after: "the second keyboard seek out of fullscreen")
-    guard let paused = current(), paused.title.contains("(Paused)") else {
-        throw TestFailure("The fullscreen transition or keyboard seek resumed the movie")
-    }
     let before = pictureWindows()
     press(35) // P opens the system controller using the current paused frame.
     let picture: CGWindowID = try wait("magenta frame in a separate Picture in Picture window") {

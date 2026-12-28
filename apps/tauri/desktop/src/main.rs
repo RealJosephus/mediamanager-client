@@ -552,6 +552,10 @@ fn window_caption(
     match action.as_str() {
         "attach" => {
             window.set_decorations(false).map_err(|e| e.to_string())?;
+            #[cfg(target_os = "macos")]
+            AsRef::<tauri::Webview>::as_ref(&window)
+                .set_focus()
+                .map_err(|e| e.to_string())?;
             return Ok(serde_json::json!({
                 "platform": std::env::consts::OS, "maximized": maximized,
             }));
