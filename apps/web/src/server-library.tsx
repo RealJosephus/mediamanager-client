@@ -1396,6 +1396,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </VideoPreferences.Provider>;
     const editor = adminSlot && source.current && (<Suspense fallback={<p role="status">{t('library:loading')}</p>}>
       <LibraryAdmin revision={adminRevisions.get(adminSlot.slotId)} key={adminKey} slot={adminSlot} entry={adminEntry}
+        guide={enabledPlugins.find(plugin => plugin.id === adminSlot.pluginId)?.connectionGuide}
         source={source.current} locale={locale} close={removed => {
           setAdminSlotId(undefined);
           if (!adminEntry || adminEntry.account) return;

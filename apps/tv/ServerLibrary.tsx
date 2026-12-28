@@ -54,7 +54,8 @@ import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
 import { BookLibrary } from './reader/BookLibrary';
-import { PluginFields, TVChoices, TVStatusGroup } from './PluginFields';
+import { PluginFields, TVChoices } from './PluginFields';
+import { ConnectionGuide, guideBack, type GuidePosition } from './ConnectionGuide';
 import { FormScroll } from './FormScroll';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
@@ -212,11 +213,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata, openAccount } = useAdminTarget(slots, overview?.unavailable, overview?.locked);
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
-  const [reading, readGuide] = useState<{ topic?: string; step: number }>();
+  const [reading, readGuide] = useState<GuidePosition>();
   const guide = useMemo(() => login?.connectionGuide && localizeConnectionGuide(login.connectionGuide, locales.uiLocale),
     [login, locales.uiLocale]);
   const topic = guide?.topics.find(row => row.id === reading?.topic);
-  const instruction = reading && topic?.steps[reading.step];
   const [alias, setAlias] = useState('');
   const [editingAlias, setEditingAlias] = useState<string>();
   const [values, setValues] = useState<SourcePluginFieldValues>({});
@@ -1010,7 +1010,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
     else if (assistance.active) assistance.cancel();
-    else if (reading) readGuide(reading.topic ? { step: 0 } : undefined);
+    else if (reading) readGuide(guideBack(reading));
     else if (login) {
       deviceSignIn.cancel();
       if (!deviceSignIn.challenge) { setLogin(undefined); setRenewing(undefined); setValues({}); device.current = null; }
@@ -1188,6 +1188,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </View>
   </View>);
   const editor = adminSlot && hub && <LibraryAdmin key={adminKey} slot={adminSlot} entry={adminEntry} hub={hub} insets={insets}
+    guide={plugins.find(plugin => plugin.enabled && plugin.id === adminSlot.pluginId)?.connectionGuide}
     revision={events.adminRevisions.get(adminSlot.slotId)}
     close={removed => {
       setAdminSlotId(undefined);
@@ -1387,25 +1388,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </LibraryHeading>
     {visibleError}
     {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {reading && guide ? <FormScroll key={JSON.stringify(reading)}>
-      {topic && instruction ? <>
-        <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{reading.step + 1} / {topic.steps.length}</Text>
-        <TVStatusGroup>
-          <Text className="text-ink text-xl">{instruction.text}</Text>
-          {!!instruction.example && <Text className="text-secondary text-xl" style={{ writingDirection: 'ltr', textAlign: 'left' }}>
-            {instruction.example}
-          </Text>}
-        </TVStatusGroup>
-        <View className="flex-row flex-wrap gap-2">
-          {reading.step > 0 && <Action label={t('home:previous')} press={() => readGuide({ ...reading, step: reading.step - 1 })} />}
-          {reading.step + 1 < topic.steps.length && <Action preferred primary label={t('home:next')}
-            press={() => readGuide({ ...reading, step: reading.step + 1 })} />}
-          <Action label={t('admin:back', { name: guide.title })} press={() => readGuide({ step: 0 })} />
-        </View>
-      </> : guide.topics.map((row, index) => <Action key={row.id} label={row.title} preferred={index === 0}
-        press={() => readGuide({ topic: row.id, step: 0 })} />)}
-      <Action label={t('common:done')} preferred={!!topic && reading.step === topic.steps.length - 1} press={() => readGuide(undefined)} />
-    </FormScroll> : assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
+    {reading && guide ? <ConnectionGuide guide={guide} reading={reading} readGuide={readGuide} />
+      : assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
       {assistancePage?.progress && <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite"
         accessibilityValue={{ min: 1, now: assistancePage.progress.current + 1, max: assistancePage.progress.labels.length }}
         className="text-ink text-xl">{assistancePage.progress.current + 1} / {assistancePage.progress.labels.length}

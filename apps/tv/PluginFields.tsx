@@ -346,7 +346,9 @@ const rangeControls: FieldControls = {
   },
 };
 
-export const TVStatusGroup = controls.StatusGroup;
+export function TVStatusGroup({ light, children }: ComponentProps<typeof controls.StatusGroup> & { light?: boolean }) {
+  return <FormContext.Provider value={{ light }}><controls.StatusGroup>{children}</controls.StatusGroup></FormContext.Provider>;
+}
 
 export function PluginFields({ light, inputRef, lastInput, submit, endEditing, nativeCredentials, ranges, ...props }: SchemaFieldsProps & NativeForm & { ranges?: boolean }) {
   const lastButton = useRef<FocusTarget | null>(null);

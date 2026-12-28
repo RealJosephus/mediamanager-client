@@ -3,10 +3,11 @@ import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { Confirmation, Modal } from './modal';
 import { adminErrorKey, useLibraryAdmin, useAdminExit } from '@mediamanager/app-state/admin';
 import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
-import type { SourceAdminFormats, UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
+import { resolveSchemaText, type SourceAdminFormats, type SourceConnectionGuide, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage } from '@mediamanager/i18n';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { ConnectionGuide } from './connection-guide';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import { ChoiceMenu } from './selection-controls';
 import { PluginFields } from './plugin-fields';
@@ -16,7 +17,8 @@ import './library-admin.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
-export default function LibraryAdmin({ source, slot, locale, revision, entry, close }: {
+export default function LibraryAdmin({ source, slot, locale, revision, entry, guide, close }: {
+  guide?: SourceConnectionGuide;
   source: Source; slot: ConnectionSlot; locale: string; revision?: number; entry?: UiSchemaOption & { account?: true }; close(removed?: string): void;
 }) {
   const host = useMemo(() => ({
@@ -62,6 +64,8 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
   useWindowAppearance('canvas');
   const { selectedSection, selectSection: setSelectedSection } = admin;
   const exit = useAdminExit(admin, close, () => setSelectedSection(undefined));
+  const [reading, readGuide] = useState<{ topic?: string }>();
+  const leaveGuide = () => readGuide(reading?.topic ? {} : undefined);
   useBackAction('administration', exit.back, admin.trail.length + 1);
   useEffect(() => {
     if (!admin.dirty) return;
@@ -106,6 +110,11 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
     {admin.disclosure && <Modal title={adminActionMessage(admin.disclosure)} onCancel={admin.dismiss} navigation={{ icon: 'close' }}>
       <code className="admin-disclosure" dir="ltr">{admin.disclosure.secret}</code>
     </Modal>}
+    {reading && guide && <Modal title={slot.serverName} className="mm-connect-wizard" dismissOnBackdrop
+      navigation={{ icon: 'back' }} onCancel={leaveGuide}>
+      <div className="connection-body"><ConnectionGuide guide={guide} locale={locale} topicId={reading.topic}
+        select={topic => readGuide({ topic })} close={() => readGuide(undefined)} /></div>
+    </Modal>}
     {admin.busy && !admin.refreshing && <p role="status">{t('admin:loading')}</p>}
     <div className="admin-columns">
       <nav aria-label={t(entry?.account ? 'home:myAccount' : 'admin:pages')} className="admin-tree">
@@ -125,6 +134,9 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, cl
         </>}
         {admin.pages?.map(page => <button key={page.value} type="button" disabled={admin.busy} onClick={() => exit.open(page)}>
           {schemaText(schema, page.labelKey, page.label, locale)}</button>)}
+        {!entry && !admin.trail.length && guide && <button type="button" disabled={admin.busy}
+          onClick={event => { event.currentTarget.focus({ preventScroll: true }); readGuide({}); }}>
+          {resolveSchemaText(guide, 'title', guide.title, locale)}</button>}
       </nav>
       <div className="admin-body">
         {schema && section && (document

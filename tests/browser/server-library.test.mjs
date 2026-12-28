@@ -1793,6 +1793,15 @@ test('administrator API keys manage backups, viewer templates and plugin release
   }), ['light', '#f5f5f7']);
   assert.equal(await page.locator('meta[name=theme-color]').getAttribute('content'), '#F5F5F7');
   await page.setViewportSize({ width: 354, height: 720 });
+  const exportGuide = page.getByRole('button', { name: 'Create or migrate a server', exact: true });
+  await exportGuide.click();
+  const exportEmby = page.getByRole('button', { name: 'Export to Emby', exact: true });
+  await exportEmby.click();
+  await page.locator('.connection-guide code').filter({ hasText: 'emby:export' }).first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Export to Emby');
+  await page.locator('.connection-guide').getByRole('button', { name: 'Done' }).click();
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Create or migrate a server');
   await page.getByRole('button', { name: 'Settings section Server settings' }).click();
   await page.getByRole('option', { name: 'Storage', exact: true }).click();
   await page.getByText('Portable VFS mount contract', { exact: true }).waitFor();

@@ -6,11 +6,12 @@ import { usePreference } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import { adminActionMessage, i18n } from '@mediamanager/i18n';
 import { conflictSummary, schemaText, selectionSummary } from '@mediamanager/app-state/schema-fields';
-import type { UiSchemaField, UiSchemaOption } from '@mediamanager/plugin-sdk';
-import { useEffect, useMemo, useRef } from 'react';
+import { localizeConnectionGuide, type SourceConnectionGuide, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
 import { AppState, ScrollView, TVFocusGuideView, useColorScheme, View } from 'react-native';
-import { Modal, type FocusButton } from './LocalizedModal';
+import { LayeredModal, Modal, type FocusButton } from './LocalizedModal';
+import { ConnectionGuide, guideBack, type GuidePosition } from './ConnectionGuide';
 import { ScopedTheme } from 'uniwind';
 import { PluginFields } from './PluginFields';
 import { Action, NavigationAction } from './Action';
@@ -19,7 +20,8 @@ import type { openLibrary } from './library';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 
-export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
+export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide }: {
+  guide?: SourceConnectionGuide;
   revision?: number;
   hub: Hub; slot: ConnectionSlot; entry?: UiSchemaOption & { account?: true }; close(removed?: string): void; insets: { paddingHorizontal: number; paddingVertical: number };
 }) {
@@ -68,7 +70,11 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
   const privateValue = (field: UiSchemaField, value: unknown) => conflictSummary(field, value, schema, locale);
   const label = (field: UiSchemaField) => schemaText(schema, field.labelKey, field.label, locale, field.textParameters);
   const exit = useAdminExit(admin, close, () => selectSection(undefined));
-  useBackAction('administration', exit.back, admin.trail.length + 1);
+  const [reading, readGuide] = useState<GuidePosition>();
+  const guideButton = useRef<FocusButton>(null);
+  const instructions = useMemo(() => guide && localizeConnectionGuide(guide, locale), [guide, locale]);
+  const leaveGuide = () => readGuide(current => current && guideBack(current));
+  useBackAction('administration', reading ? leaveGuide : exit.back, admin.trail.length + 1);
   const reviewAction = useRef<FocusButton>(null);
   useEffect(() => {
     if (!admin.conflict || admin.conflict.unavailable || admin.busy) return;
@@ -96,7 +102,10 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
     <FormScroll>
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
-        label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}</View>
+        label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}
+        {!entry && !admin.trail.length && instructions && <Action ref={guideButton} light={light} label={instructions.title}
+          disabled={admin.busy} press={() => readGuide({ step: 0 })} />}
+      </View>
       {section && <>
       <View className="flex-row flex-wrap gap-2">{schema && schema.sections.length > 1 && schema.sections.map(group => <Action light={light} key={group.id}
         label={schemaText(schema, group.titleKey, group.title, locale)} checked={group.id === section.id}
@@ -143,6 +152,17 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision }: {
           <Action light={light} disabled={admin.busy} label={t('admin:discard')} press={admin.discard} />
         </View>
       </View>}
+    {instructions && <LayeredModal visible={!!reading} onRequestClose={leaveGuide} returnFocus={guideButton}>
+      {reading && <View className="flex-1 gap-4 bg-admin-canvas" style={insets}>
+        <TVFocusGuideView autoFocus style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <NavigationAction light={light} label={t('admin:back', { name: reading.topic ? instructions.title : t('admin:root') })} press={leaveGuide} />
+          <Text accessibilityRole="header" className="flex-1 text-admin-ink text-4xl font-semibold">
+            {instructions.topics.find(row => row.id === reading.topic)?.title ?? instructions.title}
+          </Text>
+        </TVFocusGuideView>
+        <ConnectionGuide light={light} guide={instructions} reading={reading} readGuide={readGuide} />
+      </View>}
+    </LayeredModal>}
     {(exit.active || admin.disclosure) && <Modal transparent onRequestClose={admin.disclosure ? admin.dismiss : exit.stay} visible>
       <View className="flex-1 items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.72)' }}>
         <TVFocusGuideView autoFocus trapFocusDown trapFocusUp trapFocusLeft trapFocusRight
