@@ -362,7 +362,7 @@ test('rewind captions require the Emby preference or the release that introduced
     ['4.9.1.0', undefined, undefined], ['4.11.0.4', 'false', undefined],
     ['4.11.0.5', undefined, false], ['4.9.5.0', false, false], ['4.9.5.0', true, true],
   ] as const) {
-    const { session, calls } = await fixture(emby, { version, config: { ShowSubtitlesOnSkipBack: initial } });
+    const { session, calls } = await fixture(emby, { version, sections: [], config: { ShowSubtitlesOnSkipBack: initial } });
     const { revision, settings } = await session.presentation!({ television: false });
     assert.equal(settings.showSubtitlesOnSkipBack, expected);
     assert.equal(Object.hasOwn(settings, 'showSubtitlesOnSkipBack'), expected !== undefined);
