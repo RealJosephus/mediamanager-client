@@ -430,11 +430,6 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .login-secret button:hover { color: var(--mm-ink); background: var(--mm-surface-3); }
 .mm-connect-wizard .plugin-panel { padding: 0; background: transparent; }
 .mm-connect-wizard .server-login, .mm-settings-modal .server-login { gap: var(--mm-space-md); min-width: 0; font-size: 14px; }
-.server-invitation p { margin: 0; line-height: 1.55; }
-.server-invitation bdi {
-  display: block; padding: 14px; background: var(--mm-surface-3); border-radius: 12px;
-  overflow-wrap: anywhere; font: 15px/1.5 ui-monospace, monospace; text-align: left; user-select: text;
-}
 
 .mm-connect-wizard .server-login {
   max-width: none;

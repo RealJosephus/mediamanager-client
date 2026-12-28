@@ -513,40 +513,6 @@ async function playIndexedMovie(t, scenario) {
   await stop.click();
   await page.locator('.detail-start .start:enabled:focus').waitFor();
 }
-test('a link to add a source never initiates traffic or offers a password before review', { timeout: 45000 }, async t => {
-  const player = await listen(t, await createPlayerServer());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
-  const remote = 'https://server.example:8443/' + 'a'.repeat(100);
-  const requests = [];
-  page.on('request', request => {
-    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== new URL(player).origin) requests.push(request.method());
-  });
-  const invite = address => player + '/#add-source=' + encodeURIComponent(address);
-  await page.goto(invite(remote));
-  const panel = page.locator('.server-invitation');
-  await panel.waitFor();
-  assert.equal(new URL(page.url()).hash, '');
-  assert.equal(await panel.locator('bdi').innerText(), remote);
-  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
-  assert.equal(await page.locator('.connection-form').count(), 0);
-  await panel.getByRole('button', { name: 'Cancel' }).click();
-  await panel.waitFor({ state: 'detached' });
-  await page.reload();
-  const library = page.getByRole('button', { name: 'Media library' });
-  await library.waitFor();
-  assert.equal(await panel.count(), 0);
-  for (const [index, address] of ['https://user:pass@server.example', remote + '?token=private',
-    remote + '#other', 'ftp://server.example', 'https://site.example/../aliased', 'https://site.example/%0a'].entries()) {
-    await page.goto(invite(address).replace('/#', '/?attempt=' + index + '#'));
-    await library.waitFor();
-    assert.equal(new URL(page.url()).hash, '');
-    assert.equal(await panel.count(), 0);
-  }
-  assert.deepEqual(requests, []);
-});
-
 test('the offline server guide covers creation and both migration directions without leaving the sign-in form', { timeout: 45000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const browser = await chromium.launch();

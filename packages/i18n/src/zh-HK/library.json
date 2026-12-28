@@ -323,8 +323,6 @@
   "addressError": "請輸入 HTTP 或 HTTPS 伺服器網址，包含基礎路徑。",
   "loginError": "伺服器未接受用户名或密碼。",
   "setupServer": "設定伺服器",
-  "invitation": "請確認這是你信任的網址。用戶端會檢查伺服器，不會傳送帳戶資料。",
-  "checkServer": "檢查伺服器",
   "setupNeeded": "這部伺服器尚未完成初始設定。請先檢查伺服器設定及媒體資料夾，再建立首個管理員帳戶。",
   "connectionFlow": "首次設定或復原帳戶",
   "connectionChanged": "伺服器或設定已更改，請重新開始並核對目前的值。",

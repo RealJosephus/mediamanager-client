@@ -323,8 +323,6 @@
   "addressError": "Enter an HTTP or HTTPS server URL, including its base path.",
   "loginError": "The server did not accept the username or password.",
   "setupServer": "Set up server",
-  "invitation": "Verify that you trust this address before continuing. The client will check the server without sending your account details.",
-  "checkServer": "Check server",
   "setupNeeded": "This server needs an administrator. Review its settings and media folders before creating the first account.",
   "connectionFlow": "Set up or recover access",
   "connectionChanged": "The server or its settings changed. Start again to review the current values.",

@@ -323,8 +323,6 @@
   "addressError": "Saisissez l’URL HTTP ou HTTPS du serveur, chemin de base compris.",
   "loginError": "Le serveur a refusé le nom d’utilisateur ou le mot de passe.",
   "setupServer": "Configurer le serveur",
-  "invitation": "Vérifiez que vous faites confiance à cette adresse. Le client vérifiera le serveur sans envoyer vos identifiants.",
-  "checkServer": "Vérifier le serveur",
   "setupNeeded": "Ce serveur doit être configuré. Vérifiez ses paramètres et dossiers multimédias avant de créer le premier compte administrateur.",
   "connectionFlow": "Configuration ou récupération du compte",
   "connectionChanged": "Le serveur ou ses paramètres ont changé. Recommencez pour vérifier les valeurs actuelles.",

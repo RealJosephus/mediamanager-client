@@ -1,5 +1,5 @@
 import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
-import { ConnectionSteps, ServerLogin, takeSourceInvitation } from './server-login';
+import { ConnectionSteps, hostedSource, ServerLogin } from './server-login';
 import { ConnectionGuide } from './connection-guide';
 import { useConnectionForm } from '@mediamanager/app-state/connection-form';
 import { pluginLabel } from '@mediamanager/i18n';
@@ -161,9 +161,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [visibilityRevision, invalidateVisibility] = useState(0);
   const [locks, setLocks] = useState<Pick<ConnectionOverview, 'locked' | 'protectedSlots' | 'accessFailures'>>({});
   // Another tab can connect or disconnect while this form still owns an unfinished draft.
-  const [connection, setConnection] = useState<{ adding: boolean; renewing?: ProfileRenewal; invitation?: string }>();
-  const invitation = useRef<string>(undefined);
-  useLayoutEffect(() => { invitation.current ??= takeSourceInvitation(); }, []);
+  const [connection, setConnection] = useState<{ adding: boolean; renewing?: ProfileRenewal; hosted?: string }>();
+  const hosted = useRef<string>(undefined);
+  useLayoutEffect(() => { hosted.current = hostedSource(); }, []);
   const connecting = !!connection;
   useEffect(() => {
     if (!foreground || !connecting) assistance.cancel();
@@ -277,9 +277,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     return () => window.removeEventListener('keydown', shortcut);
   }, [foreground, connected, connecting, canSearchHere, standaloneSearch]);
   useLayoutEffect(() => {
-    if (foreground && restored && invitation.current) {
-      setConnection({ adding: connected, invitation: invitation.current });
-      invitation.current = undefined;
+    if (foreground && restored && hosted.current) {
+      if (!connected) setConnection({ adding: false, hosted: hosted.current });
+      hosted.current = undefined;
     } else if (foreground && restored && connectOnEntry && !connected) setConnection({ adding: false });
     if (!foreground) {
       setAutoplay(false);
@@ -1319,7 +1319,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
   </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
     plugins={enabledPlugins} locale={locale} renewing={renewing} adding={!!connection?.adding} busy={busy}
-    invitation={connection?.invitation} dismiss={closeConnection}
+    hosted={connection?.hosted}
     openGuide={(id, button) => { guideTrigger.current = button; setGuide({ id }); }}
     challenge={assistance.active ? <ConnectionSteps flow={assistance} locale={locale} /> : codePanel}
     assist={input => {

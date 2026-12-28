@@ -26,23 +26,14 @@ function serverAddress(input: string) {
   } catch { /* Report the issue next to the address field. */ }
 }
 
-// An untrusted link can suggest only a public HTTP base. Strip it from the
-// current history entry before the app creates more entries for its dialogs.
-export function takeSourceInvitation() {
-  const marker = '#add-source=';
-  if ('__TAURI_INTERNALS__' in window || window !== window.top || !location.hash.startsWith(marker)) return;
-  const input = location.hash.slice(marker.length);
-  try {
-    history.replaceState(history.state, '', location.origin + location.pathname + location.search);
-    if (input.length > 8192) return;
-    const raw = decodeURIComponent(input);
-    if (encodeURIComponent(raw) !== input || !/^https?:\/\//.test(raw) || serverAddress(raw) !== raw) return;
-    const url = new URL(raw);
-    // Display exactly what will be contacted, including a non-default port
-    // and any reverse proxy prefix. Reject userinfo and noncanonical aliases.
-    const base = url.origin + (url.pathname === '/' ? '' : url.pathname);
-    if (raw === base && !/%(?:0[0-9a-f]|1[0-9a-f]|2f|5c|7f)/i.test(url.pathname)) return base;
-  } catch { /* Invalid and unsupported links leave the normal start screen intact. */ }
+// A Web client under /web/ follows the visible origin, including any
+// reverse proxy prefix. Neither links nor fragments select another host.
+export function hostedSource() {
+  if ('__TAURI_INTERNALS__' in window || window !== window.top || !/^https?:$/.test(location.protocol)
+    || !/\/web\/(?:index\.html)?$/i.test(location.pathname)) return;
+  const prefix = location.pathname.replace(/\/web\/(?:index\.html)?$/i, '');
+  if (prefix.includes('//') || /%(?:0[0-9a-f]|1[0-9a-f]|2f|5c|7f)/i.test(prefix)) return;
+  return serverAddress(location.origin + prefix);
 }
 
 function partition(schema: UiSchemaDocument, advanced: boolean) {
@@ -51,18 +42,17 @@ function partition(schema: UiSchemaDocument, advanced: boolean) {
   })).filter(section => section.fields.length) };
 }
 
-export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError, invitation, dismiss,
+export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError, hosted,
   detect, connect, assist, openGuide }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
   detect(address: string, signal: AbortSignal, pluginId?: string): Promise<ServerMatch | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
   assist(request: ConnectionFlowRequest): void;
-  invitation?: string; dismiss(): void;
+  hosted?: string;
   openGuide(id: string, button: HTMLButtonElement): void;
 }) {
   const t = useMessages(), id = useId();
   const automatic = plugins.find(plugin => plugin.serverProbe);
-  const [offered, offer] = useState(!renewing && automatic ? invitation : undefined);
   const [manual, select] = useState(renewing?.pluginId ?? (automatic ? undefined : plugins[0]!.id));
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
@@ -73,10 +63,12 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   const pending = useRef<{ address: string; controller: AbortController; request: Promise<ServerMatch | undefined> }>(undefined);
   const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
   const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
+    ...hosted && automatic && !renewing && { address: hosted },
     ...renewing?.address && { address: renewing.address }, ...renewing?.username && { username: renewing.username },
     ...renewing?.isApiKeyAdmin && { loginMethod: 'api-key' } }));
   const [alias, rename] = useState('');
   const device = useRef(renewing?.deviceId);
+  const firstHostedVisit = useRef(!!hosted);
   const form = useRef<HTMLFormElement>(null), address = useRef<HTMLInputElement>(null);
   const advanced = useRef<HTMLDetailsElement>(null);
   const locked = busy || waiting;
@@ -112,6 +104,8 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   useLayoutEffect(() => {
     const node = form.current;
     if (!node) return;
+    if (hosted && current === hosted && !renewing && !challenge && endpoint && canProbe)
+      void probe(hosted, manual, true);
     // Let the parent dialog acquire the top layer before choosing its initial field.
     const frame = requestAnimationFrame(() => {
       // WebKit can defer this frame until a background tab becomes visible.
@@ -123,7 +117,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
       } else if (matchMedia('(pointer: fine)').matches) address.current?.focus({ preventScroll: true });
     });
     return () => { cancelAnimationFrame(frame); pending.current?.controller.abort(); pending.current = undefined; };
-  }, [renewing, challenge != null, !!offered]);
+  }, [renewing, challenge != null]);
 
   useConnectionFeedback(form, locked, issue, failure);
 
@@ -146,7 +140,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     } });
     if (current && (!next || supportsSetup(target))) void probe(current, next || undefined);
   }
-  function probe(value: string, selected?: string) {
+  function probe(value: string, selected?: string, initial = false) {
     const url = serverAddress(value);
     if (!url) { invalidate(true); return; }
     if (pending.current?.address === url) return pending.current;
@@ -163,6 +157,14 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
       const setup = !!(source && supportsSetup(source) && found?.setupRequired);
       setSetupRequired(setup);
       if (setup) set(previous => withoutSecrets(source?.uiSchema, withoutSecrets(schema, previous)));
+      if (initial && firstHostedVisit.current) {
+        firstHostedVisit.current = false;
+        if (setup && source && found?.address === hosted && url === hosted) {
+          resetProbe();
+          assist({ id: createDeviceId(), address: url, pluginId: source.id, deviceId: device.current ??= createDeviceId() });
+          return;
+        }
+      }
       if (found && found.address !== url) {
         entry.address = found.address;
         change('address', found.address);
@@ -218,19 +220,6 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   }
 
   if (challenge) return challenge;
-  if (offered && endpoint) return <div className="server-login server-invitation">
-    <p>{t('library:invitation')}</p>
-    <strong>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</strong>
-    <bdi dir="ltr">{offered}</bdi>
-    <div className="login-actions">
-      <button type="button" className="secondary" onClick={dismiss}>{t('common:cancel')}</button>
-      <button type="button" className="primary" disabled={locked} onClick={() => {
-        offer(undefined);
-        change('address', offered);
-        void probe(offered);
-      }}>{t('library:checkServer')}</button>
-    </div>
-  </div>;
   const accessField = endpoint || schema?.sections.flatMap(section => section.fields).find(field => field.format === 'url');
   const props = { locale, busy: locked, values: inputs, change, validation: { issue },
     scope: endpoint ? 'server' : plugin.id };
