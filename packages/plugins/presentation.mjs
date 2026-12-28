@@ -2,8 +2,8 @@
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
-import { changes, completeSlots, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
-import { trackLanguages } from './media-browser-locales.mjs';
+import { changes, completeSlots, orderedSubtitleModes, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
+import { languageOrder, trackLanguages } from './media-browser-locales.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
 import { fetchLibrary, fetchLibraryFilters } from './library-query.mjs';
@@ -313,8 +313,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: state.server && sectionEditor ? sectionEditor.choices : homeChoices(variant),
       ...(state.server && sectionEditor ? { criteria: sectionEditor.criteria, lookups: sectionEditor.lookups,
         libraryParents: sectionEditor.libraryParents } : {}),
-      trackLanguages: { audioLanguage: languages.choices(state.settings.audioLanguage),
-        subtitleLanguage: languages.choices(state.settings.subtitleLanguage) },
+      ...(variant && { subtitleModes: orderedSubtitleModes }),
+      trackLanguages: {
+        audioLanguage: languages.choices([state.settings.audioLanguage, ...state.settings.audioLanguageFallbacks ?? []]),
+        subtitleLanguage: languages.choices([state.settings.subtitleLanguage, ...state.settings.subtitleLanguageFallbacks ?? []]),
+      },
       groupingOptions: groups?.map(row => ({ id: row.Id, name: row.Name, grouped: included(row, state.config.GroupedFolders) })) };
   };
 
@@ -409,16 +412,24 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const { account, display } = changes({ config: state.config, variant, settings: state.settings, patch: { ...patch, settings },
       sources: editor?.sources ?? state.sources, views: editor?.views ?? state.views });
     Object.assign(account, modes);
-    const languages = [account.AudioLanguagePreference, account.SubtitleLanguagePreference].filter(Boolean);
+    const fields = ['AudioLanguagePreference', 'SubtitleLanguagePreference'];
+    const languages = fields.flatMap(field => {
+      if (!account[field]) return [];
+      const before = variant ? languageOrder(state.config[field]) : [];
+      const after = variant ? languageOrder(account[field]) : [account[field]];
+      return after.map(code => ({ code, retained: before.includes(code) }));
+    });
     if (languages.length) {
       const current = editor;
       if (current?.revision !== revision) throw new Error('configuration-changed');
       const latest = trackLanguages(await get('Localization/Cultures', signal), variant);
       check(revision, signal);
-      for (const language of languages) {
-        const prior = current.languages.get(language);
-        if (!prior) throw new Error('request');
-        if (latest.labels.get(language) !== prior) throw new Error('configuration-changed');
+      for (const { code, retained } of languages) {
+        const prior = current.languages.get(code);
+        // Unknown legacy codes can be kept and moved, never copied
+        // between fields or introduced without an offered choice.
+        if (!prior && !retained) throw new Error('request');
+        if (latest.labels.get(code) !== prior) throw new Error('configuration-changed');
       }
     }
     if (patch.groupedViews !== undefined) {
@@ -462,7 +473,12 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (!Array.isArray(current) || current.length !== account.GroupedFolders.length ||
           account.GroupedFolders.some((/** @type {string} */ id) => !included({ Id: id }, current))) throw new Error('configuration-changed');
     }
-    if (Object.entries(patch.settings ?? {}).some(([id, value]) => /** @type {Row} */ (refreshed.settings)[id] !== value)) {
+    if (variant && fields.some(field => Object.hasOwn(account, field) &&
+        languageOrder(check(refreshed.revision).config[field]).join(',') !== account[field])) throw new Error('configuration-changed');
+    if (Object.entries(patch.settings ?? {}).some(([id, value]) => {
+      const stored = /** @type {Row} */ (refreshed.settings)[id];
+      return Array.isArray(value) ? JSON.stringify(value) !== JSON.stringify(stored) : stored !== value;
+    })) {
       throw new Error('configuration-changed');
     }
     return refreshed;

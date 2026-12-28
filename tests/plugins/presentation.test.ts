@@ -279,6 +279,76 @@ test('playback language menus use the native codes and keep legacy selections sc
   }
 });
 
+test('Emby ranked playback languages preserve the first preference, fallback order and legacy values', async () => {
+  const languages = [['fr', 'French'], ['pt', 'Portuguese'], ['es', 'Spanish']].map(([code, label]) => ({
+    TwoLetterISOLanguageName: code, DisplayName: label,
+  }));
+  const { session, calls, config } = await fixture(emby, { languages, config: {
+    AudioLanguagePreference: 'fr,old,es', SubtitleLanguagePreference: 'pt,fr',
+    SubtitleMode: 'HearingImpaired', ShowSubtitlesOnSkipBack: true,
+  } });
+  const first = await session.presentation!({ television: false });
+  assert.equal(first.settings.audioLanguage, 'fr');
+  assert.deepEqual(first.settings.audioLanguageFallbacks, ['old', 'es']);
+  assert.equal(first.settings.subtitleLanguage, 'pt');
+  assert.deepEqual(first.settings.subtitleLanguageFallbacks, ['fr']);
+  assert.equal(first.settings.subtitleMode, 'HearingImpaired');
+  const editor = await session.homeEditor!(first.revision);
+  assert.ok(editor.subtitleModes?.includes('HearingImpaired'));
+  assert.ok(editor.trackLanguages?.audioLanguage?.some(option => option.value === 'old'));
+  assert.ok(!editor.trackLanguages?.subtitleLanguage?.some(option => option.value === 'old'));
+  const save = (settings: Partial<typeof first.settings>) => session.updatePresentation!(first.revision, { settings });
+  for (const settings of [
+    { audioLanguageFallbacks: ['fr'] }, { subtitleLanguageFallbacks: ['es', 'es'] },
+    { audioLanguage: '', audioLanguageFallbacks: ['pt'] }, { subtitleLanguage: 'es,pt' },
+    { audioLanguageFallbacks: ['pt,es'] }, { subtitleLanguageFallbacks: ['old'] },
+    { subtitleLanguageFallbacks: [' fr'] }, { subtitleLanguageFallbacks: [''] },
+    { audioLanguageFallbacks: 'es' } as unknown as Partial<typeof first.settings>,
+  ]) await assert.rejects(save(settings), /request/);
+  const old = languages[2]!.DisplayName;
+  languages[2]!.DisplayName = 'Renamed';
+  await assert.rejects(save({ audioLanguage: 'pt' }), /configuration-changed/);
+  languages[2]!.DisplayName = old;
+  config.AudioLanguagePreference = 'fr,es';
+  await assert.rejects(save({ audioLanguageFallbacks: ['old'] }), /configuration-changed/);
+  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
+  config.AudioLanguagePreference = 'fr,old,es';
+  const next = await save({ audioLanguage: 'pt', audioLanguageFallbacks: ['es', 'old', 'fr'],
+    subtitleLanguageFallbacks: ['es', 'fr'], subtitleMode: 'Smart' });
+  assert.equal(config.AudioLanguagePreference, 'pt,es,old,fr');
+  assert.equal(config.SubtitleLanguagePreference, 'pt,es,fr');
+  assert.equal(config.ShowSubtitlesOnSkipBack, true);
+  assert.equal(next.settings.subtitleMode, 'Smart');
+  assert.deepEqual(next.settings.audioLanguageFallbacks, ['es', 'old', 'fr']);
+  const cleared = await session.updatePresentation!(next.revision, { settings: {
+    audioLanguage: '', subtitleLanguage: '', subtitleMode: 'HearingImpaired', showSubtitlesOnSkipBack: false,
+  } });
+  assert.equal(config.AudioLanguagePreference, '');
+  assert.equal(config.SubtitleLanguagePreference, '');
+  assert.equal(config.SubtitleMode, 'HearingImpaired');
+  assert.equal(config.ShowSubtitlesOnSkipBack, false);
+  assert.deepEqual(cleared.settings.audioLanguageFallbacks, []);
+});
+
+test('ranked language preferences require a capable source and an exact server readback', async () => {
+  for (const connect of [mediaManager, jellyfin]) {
+    const { session, calls } = await fixture(connect);
+    const { revision, settings } = await session.presentation!({ television: true });
+    assert.equal(settings.audioLanguageFallbacks, undefined);
+    assert.equal((await session.homeEditor!(revision)).subtitleModes, undefined);
+    await assert.rejects(session.updatePresentation!(revision, { settings: { audioLanguageFallbacks: ['eng'] } }), /unsupported/);
+    await assert.rejects(session.updatePresentation!(revision, { settings: { subtitleMode: 'HearingImpaired' } }), /request/);
+    assert.ok(!calls.some(call => call.method === 'POST'));
+  }
+  const { session } = await fixture(emby, {
+    config: { AudioLanguagePreference: 'en', SubtitleLanguagePreference: 'en,old' },
+    configurationWrite: () => new Response(null, { status: 204 }),
+  });
+  const { revision } = await session.presentation!({ television: true });
+  await session.homeEditor!(revision);
+  await assert.rejects(session.updatePresentation!(revision, { settings: { subtitleLanguageFallbacks: [] } }), /configuration-changed/);
+});
+
 test('home settings can split merged views using the original libraries without losing inaccessible selections', async () => {
   for (const connect of [mediaManager, jellyfin]) {
     const groups = [{ Id: a, Name: 'Family movies', PrivatePath: 'server-only' }, { Id: b, Name: 'Cinema' }];

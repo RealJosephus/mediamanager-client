@@ -38,6 +38,13 @@ export async function serverLanguages(request, settings) {
   return controls;
 }
 
+/** @param {unknown} raw */
+export function languageOrder(raw) {
+  if (raw == null) return [];
+  if (typeof raw !== 'string') throw Error('response');
+  return Array.from(new Set(raw.split(',').map(code => code.trim()).filter(Boolean)));
+}
+
 /** @param {unknown} raw @param {boolean} short */
 export function trackLanguages(raw, short) {
   if (!Array.isArray(raw)) throw Error('response');
@@ -60,10 +67,14 @@ export function trackLanguages(raw, short) {
     labels: new Map(options.map(row => [row.value, row.label])),
     /** @param {unknown} selected */
     choices(selected) {
-      if (selected != null && typeof selected !== 'string') throw Error('response');
-      if (!selected || aliases.has(selected)) return options;
-      const known = options.find(row => aliases.get(row.value)?.has(selected));
-      return [...options, { value: selected, label: known ? known.label + ' (' + selected + ')' : selected, keywords: known?.keywords ?? selected }];
+      const result = [...options];
+      for (const code of new Set(Array.isArray(selected) ? selected : [selected])) {
+        if (code != null && typeof code !== 'string') throw Error('response');
+        if (!code || aliases.has(code)) continue;
+        const known = options.find(row => aliases.get(row.value)?.has(code));
+        result.push({ value: code, label: known ? known.label + ' (' + code + ')' : code, keywords: known?.keywords ?? code });
+      }
+      return result;
     },
   };
 }

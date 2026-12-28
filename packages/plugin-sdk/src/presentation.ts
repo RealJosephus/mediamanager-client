@@ -177,6 +177,8 @@ export interface SourceHomeEditor {
   groupingOptions?: readonly { id: string; name: string; grouped: boolean }[];
   /** Available playback preferences by field. An empty selection means any language. */
   trackLanguages?: Partial<Record<'audioLanguage' | 'subtitleLanguage', readonly UiSchemaOption[]>>;
+  /** Omit to use the standard single-service subtitle modes. */
+  subtitleModes?: readonly NonNullable<SourceDisplaySettings['subtitleMode']>[];
   readOnly: boolean;
   resetsWhenEmpty: boolean;
 }
@@ -210,7 +212,11 @@ export interface SourceDisplaySettings extends SourcePlaybackSettings {
   guideOrder?: 'default' | 'number' | 'recent' | 'name' | 'favorites' | 'favorite-number' | 'favorite-name';
   audioLanguage?: string;
   subtitleLanguage?: string;
-  subtitleMode?: 'Default' | 'Always' | 'OnlyForced' | 'None' | 'Smart';
+  /** Each present list enables ordered alternatives after the corresponding
+   * primary language. An empty primary and empty list mean any language. */
+  audioLanguageFallbacks?: readonly string[];
+  subtitleLanguageFallbacks?: readonly string[];
+  subtitleMode?: 'Default' | 'Always' | 'OnlyForced' | 'None' | 'Smart' | 'HearingImpaired';
   playDefaultAudio?: boolean;
   rememberAudio?: boolean;
   rememberSubtitles?: boolean;

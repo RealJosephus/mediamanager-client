@@ -1,4 +1,5 @@
 // @ts-check
+import { languageOrder } from './media-browser-locales.mjs';
 import { included, tabName, validId } from './presentation-cards.mjs';
 import { fixedBlocks, homeChoices, storedType } from './home-layout.mjs';
 
@@ -18,7 +19,10 @@ export const orders = { default: 'DefaultChannelOrder', number: 'ChannelNumber,S
   name: 'SortName', favorites: 'IsFavorite,DefaultChannelOrder', 'favorite-number': 'IsFavorite,ChannelNumber,SortName',
   'favorite-name': 'IsFavorite,SortName' };
 const seriesModes = { episodes: 'episodes', 'single-season': 'episodessingleseason', seasons: 'seasons' };
-const subtitleModes = ['Default', 'Always', 'OnlyForced', 'None', 'Smart'];
+const commonModes = /** @type {const} */ (['Default', 'Always', 'OnlyForced', 'None', 'Smart']);
+export const orderedSubtitleModes = /** @type {const} */ ([...commonModes, 'HearingImpaired']);
+/** @param {boolean} variant @returns {readonly string[]} */
+const subtitleModes = variant => variant ? orderedSubtitleModes : commonModes;
 const rewind = [0, 5, 10, 15, 20];
 
 /** @typedef {import('../plugin-sdk/src/index.ts').ScopedStorage} Storage */
@@ -75,13 +79,19 @@ export function readSettings(config, prefs, variant, locale = 'en-US') {
     autoplayNext: flag(config.EnableNextEpisodeAutoPlay, true), hidePlayedInLatest: flag(config.HidePlayedInLatest, true),
     audioLanguage: typeof config.AudioLanguagePreference === 'string' ? config.AudioLanguagePreference : '',
     subtitleLanguage: typeof config.SubtitleLanguagePreference === 'string' ? config.SubtitleLanguagePreference : '',
-    subtitleMode: subtitleModes.includes(config.SubtitleMode) ? config.SubtitleMode : 'Default',
+    subtitleMode: subtitleModes(variant).includes(config.SubtitleMode) ? config.SubtitleMode : 'Default',
     playDefaultAudio: flag(config.PlayDefaultAudioTrack, true), rememberAudio: flag(config.RememberAudioSelections, true),
     rememberSubtitles: flag(config.RememberSubtitleSelections, true),
   };
   if (typeof config.DisplayMissingEpisodes === 'boolean') result.showMissingEpisodes = config.DisplayMissingEpisodes;
   if (variant && typeof config.DisplaySpecialsWithinSeasons === 'boolean') result.showSpecialsWithinSeasons = config.DisplaySpecialsWithinSeasons;
   if (variant) {
+    const [audio = '', ...alternates] = languageOrder(config.AudioLanguagePreference);
+    const [subtitle = '', ...translations] = languageOrder(config.SubtitleLanguagePreference);
+    result.audioLanguage = audio;
+    result.audioLanguageFallbacks = alternates;
+    result.subtitleLanguage = subtitle;
+    result.subtitleLanguageFallbacks = translations;
     result.seriesDisplay = prefs.seriesDisplay === 'seasons' ? 'seasons' : prefs.seriesDisplay === 'episodessingleseason' ? 'single-season' : 'episodes';
     result.logoAsTitle = flag(prefs.enableLogoAsTitle, locale.toLowerCase().startsWith('en'));
     result.hideSpoilers = flag(prefs.hideEpisodeSpoilerInfo, false);
@@ -110,18 +120,37 @@ function writeId(item, variant) {
   return variant && validId(item.Guid) ? item.Guid : item.Id;
 }
 
+/** @param {Settings} settings @param {Partial<Settings>} edits @param {Row} account */
+function orderedLanguages(settings, edits, account) {
+  for (const [name, fallback, field] of /** @type {const} */ ([
+    ['audioLanguage', 'audioLanguageFallbacks', 'AudioLanguagePreference'],
+    ['subtitleLanguage', 'subtitleLanguageFallbacks', 'SubtitleLanguagePreference'],
+  ])) {
+    if (!Object.hasOwn(edits, name) && !Object.hasOwn(edits, fallback)) continue;
+    const first = Object.hasOwn(edits, name) ? edits[name] : settings[name];
+    const others = Object.hasOwn(edits, fallback) ? edits[fallback] : first ? settings[fallback] : [];
+    if (typeof first !== 'string' || !Array.isArray(others) || !first && others.length) throw Error('request');
+    const order = first ? [first, ...others] : [];
+    if (order.some(code => typeof code !== 'string' || !code || code.trim() !== code || code.includes(',')) ||
+        new Set(order).size !== order.length) throw Error('request');
+    if (first !== settings[name] || JSON.stringify(others) !== JSON.stringify(settings[fallback])) account[field] = order.join(',');
+  }
+}
+
 /** @param {{variant: boolean; config: Row; settings: Settings; patch: Patch; sources: Row[]; views: View[]}} input */
 export function changes({ variant, config, settings, patch, sources, views }) {
   /** @type {Row} */
   const account = {};
   /** @type {Row} */
   const display = {};
+  if (variant) orderedLanguages(settings, patch.settings ?? {}, account);
   for (const [name, value] of Object.entries(patch.settings ?? {})) {
+    if (variant && ['audioLanguage', 'subtitleLanguage', 'audioLanguageFallbacks', 'subtitleLanguageFallbacks'].includes(name)) continue;
     const current = settings[/** @type {keyof Settings} */ (name)];
     if (!Object.hasOwn(settings, name) || current === undefined || typeof current !== typeof value) throw new Error('unsupported');
     if (value === current) continue;
     if (Object.hasOwn(accountKeys, name)) {
-      if (name === 'subtitleMode' && !subtitleModes.includes(String(value)) ||
+      if (name === 'subtitleMode' && !subtitleModes(variant).includes(String(value)) ||
           name === 'resumeRewindSeconds' && !rewind.includes(Number(value))) throw new Error('request');
       account[accountKeys[/** @type {keyof typeof accountKeys} */ (name)]] = value;
     } else {
