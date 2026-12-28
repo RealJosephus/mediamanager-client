@@ -307,6 +307,9 @@ importers:
       '@fontsource/noto-sans-sc':
         specifier: 5.3.2
         version: 5.3.2
+      '@mediamanager/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       aribb24.js:
         specifier: 2.0.37
         version: 2.0.37(patch_hash=69160003b580a7f643da131136d08ac7ccc279557d3a3cf4823ff58222263025)
@@ -329,9 +332,6 @@ importers:
         specifier: 6.0.0
         version: 6.0.0(patch_hash=6f488e7079b508fdc93945457d253e8b153203ea4f1c381d3ec495a7c73b50aa)
     devDependencies:
-      '@mediamanager/plugin-sdk':
-        specifier: workspace:*
-        version: link:../plugin-sdk
       '@types/css-tree':
         specifier: 3.2.0
         version: 3.2.0

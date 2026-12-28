@@ -9,6 +9,25 @@ const cluster = [0x1f, 0x43, 0xb6, 0x75];
 const source = { endpoint: 'https://library.example/media', windowParameter: 'extent',
   tracksParameter: 'retain', layoutParameter: 'layout' };
 
+test('a malformed window, fallback or renewed query cannot overwrite a source field', async t => {
+  let requests = 0;
+  const options = { rangeHeaders, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    async fetcher() { requests++; return new Response(null, { status: 403 }); } };
+  for (const invalid of [{ windowParameter: '' }, { tracksParameter: 'Extent' }, { layoutParameter: 'retain' },
+    { endpoint: source.endpoint + '?%65xtent=signed' }, { fallbackEndpoint: source.endpoint + '?LAYOUT=other' },
+    { endpoint: 'https://user@library.example/media' }, { endpoint: source.endpoint + '#private' }]) {
+    assert.equal(await openMatroskaWindows({ ...options, descriptor: { ...source, ...invalid } }), undefined);
+  }
+  const descriptor = { ...source, expiresAtMs: Date.now() + 120_000 };
+  for (const invalid of [{ endpoint: source.endpoint + '?Retain=secret' }, { layoutParameter: undefined },
+    { tracksParameter: 'changed' }, { expiresAtMs: Number.NaN }, { endpoint: source.endpoint + '/new' },
+    { endpoint: 'https://another.example/media' }]) {
+    await assert.rejects(openMatroskaWindows({ ...options, descriptor,
+      renew: async () => ({ ...descriptor, ...invalid }) }), /Window ticket unavailable/);
+  }
+  assert.equal(requests, 0);
+});
+
 test('a trailing SeekHead target never downloads an evicted video Cluster again', async t => {
   const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(...[1, 2, 2].map((type, i) =>
     ebmlElement([0xae], concat(ebmlElement([0xd7], ebmlUint(i + 1)), ebmlElement([0x83], ebmlUint(type)))))));
@@ -25,8 +44,12 @@ test('a trailing SeekHead target never downloads an evicted video Cluster again'
   const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
     concat(seek(start + media.length), tracks, media, cues)));
   const starts: number[] = [];
-  const windows = await openMatroskaWindows({ rangeHeaders, descriptor: source, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+  const signed = source.endpoint + '?name=A%20B&sig=~a%2fb&tag=1&tag=2';
+  const requests: string[] = [];
+  const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { ...source, endpoint: signed },
+    audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(input, init) {
+      requests.push(String(input));
       const url = new URL(String(input)), extent = url.searchParams.get('extent');
       const [lo, hi] = (extent ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
       const range = 'bytes ' + lo + '-' + Math.min(file.length - 1, hi) + '/' + file.length;
@@ -50,6 +73,7 @@ test('a trailing SeekHead target never downloads an evicted video Cluster again'
   assert.deepEqual(bytes.slice(0, cues.length), cues);
   assert.deepEqual(starts, parseMatroskaHeaderIndex(file)!.clusterOffsets);
   assert.equal(starts.length, 5);
+  assert.ok(requests.every(address => address === signed || address.startsWith(signed + '&extent=')));
   await io.stop();
 });
 

@@ -781,6 +781,9 @@ test('a source must bind unambiguous response fields before publishing a filtere
   const stopped: string[] = [];
   const expiry = Date.now() + 120_000;
   let renewFields: SourcePreparedStream['rangeHeaders'];
+  const ticket = { endpoint: 'https://media.test/windows?signature=first', expiresAtMs: expiry,
+    windowParameter: 'extent', tracksParameter: 'select' };
+  let replacement = { ...ticket };
   const fields = [undefined, { ...rangeHeaders, delivery: '' }, { ...rangeHeaders, delivery: 'x-\nvalue' },
     { ...rangeHeaders, sourceTag: rangeHeaders.rawBytes.toLowerCase() }, { ...rangeHeaders, windowRange: 'Content-Range' },
     { ...rangeHeaders, sourceModified: 'ETag' }, { ...rangeHeaders, tracks: 'bad header' }];
@@ -791,11 +794,15 @@ test('a source must bind unambiguous response fields before publishing a filtere
         async prepare(id) {
           if (id === 'plain') return authorizedStream(id);
           return { ...authorizedStream(id), expiresAtMs: expiry, rangeHeaders: id === 'valid' ? rangeHeaders : fields[Number(id)],
-            matroskaWindows: { endpoint: 'https://media.test/windows', windowParameter: 'extent', tracksParameter: 'select' } };
+            matroskaWindows: ticket };
+        },
+        async renewMatroskaWindows(_id, initial) {
+          assert.equal(initial, ticket.endpoint);
+          return replacement;
         },
         async refreshStream(id) {
           return { ...authorizedStream(id), expiresAtMs: expiry + 60_000, rangeHeaders: renewFields,
-            matroskaWindows: { endpoint: 'https://media.test/windows', windowParameter: 'extent', tracksParameter: 'select' } };
+            matroskaWindows: replacement };
         },
         async update(id, event) { if (event === 'stop') stopped.push(id); } };
     },
@@ -811,6 +818,14 @@ test('a source must bind unambiguous response fields before publishing a filtere
   renewFields = { ...rangeHeaders, sourceTag: 'Changed-Tag' };
   await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
   renewFields = { ...rangeHeaders, sourceTag: rangeHeaders.sourceTag.toUpperCase() };
+  replacement = { ...ticket, windowParameter: 'changed' };
+  assert.equal(await hub.renewMatroskaWindows(valid.id), undefined);
+  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  replacement = { ...ticket, endpoint: 'https://media.test/windows?%73elect=collision' };
+  assert.equal(await hub.renewMatroskaWindows(valid.id), undefined);
+  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  replacement = { ...ticket, endpoint: 'https://media.test/windows?signature=next', expiresAtMs: expiry + 60_000 };
+  assert.deepEqual(await hub.renewMatroskaWindows(valid.id), replacement);
   assert.deepEqual((await hub.refreshStream(valid.id, expiry)).rangeHeaders, renewFields);
   await hub.update(valid.id, 'stop', 0, true);
   const plain = await hub.prepare('plain', 0, [], true, { slotId });

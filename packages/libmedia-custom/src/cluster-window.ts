@@ -1,3 +1,4 @@
+import { validMatroskaWindows, type SourceMatroskaWindows } from '@mediamanager/plugin-sdk';
 import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
   readMediaRange as readMatroskaRange, singleMediaBody, storageOrigin, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from './media-range.ts';
 export { readMatroskaRange };
@@ -10,14 +11,7 @@ const zeros = new Uint8Array(64 * 1024);
 const maxClusterBytes = 8 * 1024 * 1024;
 const clusterHeaderProbe = 12;
 
-export interface MatroskaWindowEndpoint {
-  endpoint: string;
-  expiresAtMs?: number;
-  fallbackEndpoint?: string;
-  windowParameter: string;
-  tracksParameter: string;
-  layoutParameter?: string;
-}
+export type MatroskaWindowEndpoint = SourceMatroskaWindows;
 
 export type SeekableMatroskaInput = SeekableMediaInput;
 
@@ -85,7 +79,7 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
     || new Set(audioIndices).size !== audioIndices.length
     || Array.from(audioIndices).some(index => !Number.isSafeInteger(index) || index < 0)) return;
   const targetAudio = audioIndices.indexOf(selectedAudioIndex);
-  if (targetAudio < 0) return;
+  if (targetAudio < 0 || !validMatroskaWindows(descriptor)) return;
   const delegated = descriptor.expiresAtMs !== undefined;
   if (delegated && !renew) return;
   const initialUrl = mediaUrl(descriptor.endpoint);
@@ -106,10 +100,8 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
     const next = await (cursor ? awaitMedia(renewal, cursor) : renewal);
     signal.throwIfAborted();
     cursor?.throwIfAborted();
-    if (!next?.expiresAtMs || next.expiresAtMs <= Date.now() || retired) throw Error('Window ticket expired');
-    const address = mediaUrl(next.endpoint);
-    if (address.origin !== initialUrl.origin || address.pathname !== initialUrl.pathname) throw Error('Window endpoint changed');
-    return address;
+    if (retired || !validMatroskaWindows(next, descriptor)) throw Error('Window ticket unavailable');
+    return mediaUrl(next.endpoint);
   }
   function useOriginal() {
     signal.throwIfAborted();
@@ -302,11 +294,15 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
     for (const candidate of new Set([recover ? alternate : activeUrl, alternate])) {
       if (!candidate || retired) continue;
       try {
-        const url = new URL(candidate === initialUrl ? await endpoint(request) : candidate);
+        const base = candidate === initialUrl ? await endpoint(request) : candidate;
         request.throwIfAborted();
-        url.searchParams.set(descriptor.windowParameter, start + '-' + (end - 1));
-        url.searchParams.set(descriptor.tracksParameter, keep.join(','));
-        if (positions && descriptor.layoutParameter) url.searchParams.set(descriptor.layoutParameter, 'sparse');
+        // Mutating base.searchParams would re-encode the source's signed query.
+        const query = new URLSearchParams();
+        query.set(descriptor.windowParameter, start + '-' + (end - 1));
+        query.set(descriptor.tracksParameter, keep.join(','));
+        if (positions && descriptor.layoutParameter) query.set(descriptor.layoutParameter, 'sparse');
+        const separator = base.search ? '&' : base.href.endsWith('?') ? '' : '?';
+        const url = new URL(base.href + separator + query);
         const headers = validator ? { 'If-Range': validator } : undefined;
         const { response, encoded } = await fetchMedia(url, { headers, signal: request }, account, async (response, progress, lifetime) => {
           checkMediaStatus(response);

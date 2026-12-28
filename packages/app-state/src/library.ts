@@ -22,7 +22,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  isMediaAddress, scopedMediaLink, validMediaRangeHeaders, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  isMediaAddress, scopedMediaLink, validMatroskaWindows, validMediaRangeHeaders, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -237,7 +237,7 @@ interface PlaybackBinding {
   expiresAtMs?: number;
   lease?: { stream: SourcePreparedStream; selectedQualityId: string; preferredTier?: SourcePrepareOptions['preferredTier'];
     pending?: Promise<LibraryStream> };
-  windowEndpoint?: string;
+  windowTicket?: SourcePreparedStream['matroskaWindows'];
   slotId: string;
   sourceSessionId?: string;
   position: number;
@@ -1591,13 +1591,17 @@ export function createLibraryHub(
     return output;
   }
 
-  function sameRangeHeaders(previous: SourcePreparedStream, next: SourcePreparedStream) {
+  function sameRangeContract(previous: SourcePreparedStream, next: SourcePreparedStream) {
+    const before = previous.matroskaWindows, after = next.matroskaWindows;
+    if (before?.windowParameter !== after?.windowParameter || before?.tracksParameter !== after?.tracksParameter
+      || before?.layoutParameter !== after?.layoutParameter || !!before?.expiresAtMs !== !!after?.expiresAtMs) return false;
     const fields = previous.rangeHeaders, renewed = next.rangeHeaders;
     if (!fields || !renewed) return fields === renewed;
     return (Object.keys(fields) as (keyof typeof fields)[]).every(key => fields[key].toLowerCase() === renewed[key].toLowerCase());
   }
 
   function currentStream(stream: SourcePreparedStream) {
+    if (stream.matroskaWindows !== undefined && !validMatroskaWindows(stream.matroskaWindows)) return false;
     if ((stream.matroskaWindows !== undefined || stream.rangeHeaders !== undefined) && !validMediaRangeHeaders(stream.rangeHeaders)) return false;
     if (stream.timelineStartMs !== undefined && !playbackMilliseconds(stream.timelineStartMs)) return false;
     if (stream.segments !== undefined && (!Array.isArray(stream.segments) || !stream.segments.every(segment =>
@@ -1668,7 +1672,7 @@ export function createLibraryHub(
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
         subtitles: options.watchFor && !stream.isLive && !stream.protectedContent ? subtitleCatalog(stream) : undefined,
         access: new AbortController(), expiresAtMs: stream.expiresAtMs,
-        windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
+        windowTicket: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows : undefined });
       const published = publishedStream(selected, id, slotId, !!lease);
       return !options.music && tier ? { ...published, preferredTier: tier } : published;
     })();
@@ -3429,7 +3433,7 @@ export function createLibraryHub(
         if (!current()) throw new Error('request');
         await grant.verify();
         if (!current() || next.id !== binding.sourceSessionId || !currentStream(next) || !sameDecoderFiles(previous, next)
-          || !sameRangeHeaders(previous, next)
+          || !sameRangeContract(previous, next)
           || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
           || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
           || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod
@@ -3439,7 +3443,7 @@ export function createLibraryHub(
           throw new Error('request');
         lease.stream = { ...next, isLive: previous.isLive };
         binding.expiresAtMs = next.expiresAtMs;
-        binding.windowEndpoint = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows.endpoint : undefined;
+        binding.windowTicket = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows : undefined;
         const renewed = publishedStream({ ...lease.stream, selectedQualityId: lease.selectedQualityId }, id, slotId, true);
         return lease.preferredTier ? { ...renewed, preferredTier: lease.preferredTier } : renewed;
       })();
@@ -3478,14 +3482,14 @@ export function createLibraryHub(
 
     async renewMatroskaWindows(id: string) {
       const binding = playbackSessions.get(id);
-      if (!binding?.sourceSessionId || !binding.windowEndpoint || closed || binding.stopping || disconnecting.has(binding.slotId)) return;
+      if (!binding?.sourceSessionId || !binding.windowTicket || closed || binding.stopping || disconnecting.has(binding.slotId)) return;
       const session = runtimes.get(binding.slotId)?.session;
       if (!session?.renewMatroskaWindows) return;
-      const endpoint = binding.windowEndpoint;
-      const current = () => !binding.stopping && binding.windowEndpoint === endpoint && playbackSessions.get(id) === binding;
+      const ticket = binding.windowTicket;
+      const current = () => !binding.stopping && binding.windowTicket === ticket && playbackSessions.get(id) === binding;
       const descriptor = await withPersonalAccess(binding.slotId, 'online', async () => current()
-        ? session.renewMatroskaWindows!(binding.sourceSessionId!, endpoint) : undefined);
-      if (current()) return descriptor;
+        ? session.renewMatroskaWindows!(binding.sourceSessionId!, ticket.endpoint) : undefined);
+      if (current() && validMatroskaWindows(descriptor, ticket)) return descriptor;
     },
 
     async subtitlePair(id: string, value?: SubtitlePair | null): Promise<SubtitlePair | undefined> {

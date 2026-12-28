@@ -474,11 +474,39 @@ export interface SourceMatroskaWindows {
   /** Expiration of a renewable window ticket. The ordinary stream URL stays source-authorized. */
   expiresAtMs?: number;
   fallbackEndpoint?: string;
-  /** Query keys for the inclusive byte window and the comma-separated EBML track numbers. */
+  /** Distinct, unused query keys for the inclusive byte window and the
+   * comma-separated EBML track numbers. Keep the keys stable across renewals. */
   windowParameter: string;
   tracksParameter: string;
   /** Query key accepting "sparse" for windows with indexed relative block offsets. */
   layoutParameter?: string;
+}
+
+export function validMatroskaWindows(value: unknown, ticket?: SourceMatroskaWindows): value is SourceMatroskaWindows {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const route = value as SourceMatroskaWindows;
+  const names = [route.windowParameter, route.tracksParameter];
+  if (route.layoutParameter !== undefined) names.push(route.layoutParameter);
+  if (names.some(name => typeof name !== 'string' || !/^[\w.~-]+$/u.test(name))) return false;
+  const keys = new Set(names.map(name => name.toLowerCase()));
+  if (keys.size !== names.length || (route.expiresAtMs !== undefined
+    && (!Number.isSafeInteger(route.expiresAtMs) || route.expiresAtMs <= 0))) return false;
+  try {
+    const addresses = [route.endpoint];
+    if (route.fallbackEndpoint !== undefined) addresses.push(route.fallbackEndpoint);
+    for (const address of addresses) {
+      if (typeof address !== 'string' || address.includes('#')) return false;
+      const url = new URL(address);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return false;
+      for (const name of url.searchParams.keys()) if (keys.has(name.toLowerCase())) return false;
+    }
+    if (!ticket) return true;
+    const before = new URL(ticket.endpoint), after = new URL(route.endpoint);
+    return route.expiresAtMs !== undefined && route.expiresAtMs > Date.now()
+      && before.origin === after.origin && before.pathname === after.pathname
+      && ticket.windowParameter === route.windowParameter && ticket.tracksParameter === route.tracksParameter
+      && ticket.layoutParameter === route.layoutParameter;
+  } catch { return false; }
 }
 
 /** A video-only representation synchronized with the audio resource of a prepared stream. */
