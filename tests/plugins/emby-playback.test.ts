@@ -121,6 +121,13 @@ test('Emby recognizes original container routes without changing signed bytes or
 });
 
 test('Emby ignores undelivered source indices and limits rewind captions to the chosen stream', async () => {
+  const sparse = await fixture([{ Id: file.Id, SupportsDirectPlay: true, FullSubtitleStreamIndex: 4, MediaStreams: [
+    { Type: 'Subtitle', Index: 3, IsForced: true }, { Type: 'Subtitle', Index: 4, Language: 'fra' },
+  ] }]);
+  // A URL with no track-capable decoder or sidecars must not enable rewind captions.
+  const system = await sparse.client.prepare(movie, 0, [], false);
+  assert.deepEqual(system.subtitleIndices, []);
+  assert.equal(system.rewindSubtitles, undefined);
   const media = { ...file, FullSubtitleStreamIndex: 5, MediaStreams: [...file.MediaStreams,
     { Type: 'Subtitle', Codec: 'srt', Index: 5, DeliveryMethod: 'Embed' },
     { Type: 'Subtitle', Codec: 'pgssub', Index: 8, DeliveryMethod: 'Embed', IsForced: true },

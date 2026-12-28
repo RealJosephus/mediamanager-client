@@ -370,8 +370,9 @@ test('source-emby authenticates API calls with headers and redirected direct pla
     if (url.pathname === `/emby/Items/${movieId}/PlaybackInfo`) {
       json(200, {
         PlaySessionId: 'sess-emby-1',
-        MediaSources: [{ Id: 'src-1', SupportsDirectPlay: true, FullSubtitleStreamIndex: 4, MediaStreams: [
-          { Type: 'Subtitle', Index: 3, IsForced: true }, { Type: 'Subtitle', Index: 4, Language: 'fra' },
+        MediaSources: [{ Id: 'src-1', Container: 'mkv', SupportsDirectPlay: true, FullSubtitleStreamIndex: 4, MediaStreams: [
+          { Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac' },
+          { Type: 'Subtitle', Index: 3, Codec: 'ass', IsForced: true }, { Type: 'Subtitle', Index: 4, Codec: 'srt', Language: 'fra' },
         ] }],
       });
       return;
@@ -390,7 +391,9 @@ test('source-emby authenticates API calls with headers and redirected direct pla
   try {
     const page = await emby.browse('Movie', '', 0);
     assert.equal(page.entries[0]?.title, 'Emby Cut');
-    const stream = await emby.prepare(movieId, 0, embyTypes, false);
+    const stream = await emby.prepare(movieId, 0, embyTypes, true);
+    assert.equal(stream.extension, 'mkv');
+    assert.deepEqual(stream.subtitleIndices, [3, 4]);
     const response = await fetch(stream.url, { headers: { Range: 'bytes=0-3' } });
     assert.equal(response.status, 206);
     assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [0x1a, 0x45, 0xdf, 0xa3]);
