@@ -4554,6 +4554,28 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       else return res.writeHead(405).end();
       return res.writeHead(204).end();
     }
+    if (editor?.subtitles?.provider && (path.includes('/RemoteSearch/Subtitles/') || path.startsWith('/Providers/Subtitles/'))) {
+      if (!editor.allowed || !req.headers.authorization?.includes('Token="login"')) return res.writeHead(403).end();
+      const { provider, tracks, writes } = editor.subtitles;
+      const remote = '/Items/' + film.Id + '/RemoteSearch/Subtitles/';
+      if (path === remote + 'eng' && req.method === 'GET') return json([
+        { Id: 'unmarked', Name: 'Unknown status', Format: 'srt' },
+        { Id: 'dialogue', Name: 'Dialogue only', Format: 'srt', HearingImpaired: false },
+        { Id: 'private-provider-id', Name: 'Harbor SDH', Format: 'srt', HearingImpaired: true },
+      ]);
+      if (path === '/Providers/Subtitles/Subtitles/private-provider-id' && req.method === 'GET') {
+        provider.previews++;
+        return res.writeHead(200, { 'Content-Type': 'application/x-subrip' }).end(provider.text);
+      }
+      if (path === remote + 'private-provider-id' && req.method === 'POST' && req.headers['if-match'] === '"edit-' + version + '"') {
+        writes.push({ tag: req.headers['if-match'], download: true });
+        tracks.push({ Type: 'Subtitle', Index: 3, IsExternal: true, Path: '/private/movie.eng.sdh.srt',
+          Language: 'eng', Codec: 'srt', IsHearingImpaired: true });
+        version++;
+        return res.writeHead(204).end();
+      }
+      return res.writeHead(404).end();
+    }
     if (editor?.subtitles && path.startsWith('/Videos/' + film.Id + '/Subtitles')) {
       if (!editor.allowed || !req.headers.authorization?.includes('Token="login"')) return res.writeHead(403).end();
       const tag = req.headers['if-match'];
@@ -4941,6 +4963,48 @@ test('a narrow item editor confirms the path before removing media and retires t
   await panel.waitFor({ state: 'hidden' });
   await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).waitFor();
   assert.deepEqual(removal, { reads: 2, writes: 1, checked: 1 });
+});
+
+test('a narrow provider editor filters SDH tracks and pages through inert subtitle text before confirming a download', { timeout: 90000 }, async t => {
+  const provider = { previews: 0, text: Array.from({ length: 9 }, (_, i) =>
+    [i + 1, '00:00:0' + i + ',000 --> 00:00:0' + (i + 1) + ',000', '<i>Harbor bell ' + i + '</i>', ''].join('\n')).join('\n') };
+  const subtitles = { writes: [], tracks: [], provider };
+  const { page, button } = await openSearchCatalog(t, { editor: { allowed: true, subtitles } });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  await page.getByRole('searchbox').fill('Avery');
+  await page.getByRole('searchbox').press('Enter');
+  await page.locator('.catalog-grid:visible article[data-kind=movie] .card-actions').click();
+  await button('Edit metadata').click();
+  const panel = page.locator('.admin-panel'), dialog = page.getByRole('alertdialog');
+  await panel.getByRole('button', { name: 'Manage subtitles', exact: true }).click();
+  await panel.getByText('No subtitles found.').waitFor();
+  await panel.locator('.admin-picker button').click();
+  await page.getByRole('option', { name: 'Search subtitles', exact: true }).click();
+  await button('Hearing impaired Any status').click();
+  await page.getByRole('option', { name: 'Yes', exact: true }).click();
+  const perform = async (label, confirm = true) => {
+    await panel.locator('.admin-fields').getByRole('button', { name: label, exact: true }).click();
+    await dialog.getByRole('button', { name: confirm ? label : 'Cancel', exact: true }).click();
+  };
+  await perform('Search subtitles');
+  await panel.getByText(/Harbor SDH/).first().waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Unknown status|Dialogue only/);
+  await perform('Preview subtitle 1');
+  await panel.getByText('<i>Harbor bell 0</i>', { exact: true }).waitFor();
+  assert.equal(await panel.locator('i').filter({ hasText: 'Harbor bell' }).count(), 0);
+  await checkAdminWidth(panel);
+  await perform('Next page');
+  await panel.getByText('<i>Harbor bell 8</i>', { exact: true }).waitFor();
+  assert.doesNotMatch(await panel.innerHTML(), /private-provider-id/);
+  await checkAdminWidth(panel);
+  assert.equal(provider.previews, 1);
+  await perform('Download subtitle 1', false);
+  assert.deepEqual(subtitles.writes, []);
+  await perform('Download subtitle 1');
+  await panel.getByText(/Download requested/).waitFor();
+  assert.deepEqual(subtitles.writes, [{ tag: '"edit-1"', download: true }]);
+  assert.equal(provider.previews, 1);
 });
 
 test('a narrow subtitle editor confirms file bytes and deletes only the reviewed external track', { timeout: 90000 }, async t => {
