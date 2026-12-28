@@ -141,9 +141,21 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
   const grant = access => [{ id: memberId, access }];
   const recipient = settings => settings.recipients?.find(row => row.id === memberId);
   const old = kind === 'jellyfin' && version.startsWith('10.9.');
+  // The 10.9 background scan can republish the item tag after a membership
+  // update or a rename. Never accept a change to the actual settings.
+  const settled = async snapshot => {
+    if (!old) return snapshot;
+    let previous;
+    return waitForProjection(() => owner.playlistSettings(revision, id), current => {
+      assert.deepEqual({ ...current, revision: snapshot.revision }, snapshot);
+      const stable = previous && previous.revision === current.revision;
+      previous = current;
+      return stable;
+    });
+  };
   const before = await owner.mediaList(revision, id, 0);
   assert.equal(before.canEditSettings, true);
-  const original = await owner.playlistSettings(revision, id);
+  const original = await settled(await owner.playlistSettings(revision, id));
   assert.equal(original.public, old ? undefined : false);
   assert.deepEqual(recipient(original), { id: memberId, name: memberName, access: 'none' });
   if (kind === 'mediamanager') assert.match(original.revision, /^"[0-9a-f]{64}"$/);
@@ -155,12 +167,24 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
   await assert.rejects(owner.savePlaylistSettings(revision, { expected: original, name: 'Stale' }), /configuration-changed/);
   const guest = (await member.presentation({ television: false })).revision;
   const list = () => member.mediaList(guest, id, 0);
-  const readOnly = await list();
+  // The first user-scoped item read can still return 404 on 10.9 after the
+  // owner sees the new share. Only poll that read while the full ACL agrees.
+  let misses = 0;
+  const readOnly = !old ? await list() : await waitForProjection(async () => {
+    try { return await list(); }
+    catch (error) {
+      if (error.status !== 404) throw error;
+      const snapshot = await owner.playlistSettings(revision, id);
+      assert.deepEqual({ ...snapshot, revision: shared.revision }, shared);
+      if (!misses++) t.diagnostic('Waiting for the recipient to see the confirmed 10.9 playlist share');
+      return undefined;
+    }
+  }, Boolean);
   assert.equal(readOnly.title, name);
   assert.equal(readOnly.editable, false);
   assert.ok(!readOnly.canEditSettings);
   await assert.rejects(member.playlistSettings(guest, id), /forbidden/);
-  const editable = await owner.savePlaylistSettings(revision, { expected: shared, permissions: grant('edit') });
+  const editable = await owner.savePlaylistSettings(revision, { expected: await settled(shared), permissions: grant('edit') });
   assert.equal(recipient(editable).access, 'edit');
   const editorView = await list();
   assert.equal(editorView.canEditSettings, true);
@@ -177,16 +201,7 @@ export async function verifyPlaylistSettings(t, { owner, revision, id, member, m
   let reviewed = current;
   if (old) {
     await assert.rejects(owner.savePlaylistSettings(revision, { expected: current, public: true }), /forbidden/);
-    // The 10.9 scan can publish an updated item tag after the editor rename.
-    // Review the full grant list after the denied action before revoking it.
-    // Only the native item tag may change while this projection settles.
-    let previous;
-    reviewed = await waitForProjection(() => owner.playlistSettings(revision, id), snapshot => {
-      assert.deepEqual({ ...snapshot, revision: current.revision }, current);
-      const stable = previous && previous.revision === snapshot.revision;
-      previous = snapshot;
-      return stable;
-    });
+    reviewed = await settled(current);
   }
   const removed = await owner.savePlaylistSettings(revision, { expected: reviewed,
     permissions: grant('none'), ...(old ? {} : { public: true }) });
