@@ -1,5 +1,6 @@
 import {
-  ARIBB24Parser, ARIBB24ParserOption, type ARIBB24ParsedToken, type ARIBB24ParserState, type CaptionAssociationInformation,
+  ARIBB24BitmapParsedToken, ARIBB24Parser, ARIBB24ParserOption,
+  type ARIBB24ParsedToken, type ARIBB24ParserState, type CaptionAssociationInformation,
 } from 'aribb24.js/broadcast';
 
 type Point = [number, number];
@@ -127,7 +128,11 @@ export class AribLayout {
       for (let i = 0; i < count; i++) {
         const before = i === 0 ? state : parser.currentState();
         if (this.vertical && !before.position && printable) advance(before, 0, 0);
-        for (const mark of parser.parseToken(control)) {
+        // The text parser does not emit bitmap units. Their explicit screen
+        // origin is independent of the text cursor, including in vertical mode.
+        const output = control.tag === 'Bitmap' ? [ARIBB24BitmapParsedToken.from(control, before, options)]
+          : parser.parseToken(control);
+        for (const mark of output) {
           const at = start + Math.round(mark.state.elapsed_time * 1000);
           if (at !== time) { commit(); time = at; }
           changed = true;

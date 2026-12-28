@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { captionGroup, downloadedGlyphs } from '../../packages/libmedia-custom/src/arib-data.ts';
 import { AribTimeline } from '../../packages/libmedia-custom/src/arib-caption.ts';
-import { b24Group, b24Statement, management } from '../subtitles/transport-fixture.mjs';
+import { b24Group, b24Statement, bitmap, management } from '../subtitles/transport-fixture.mjs';
 
 const header = (tag: number, profile = 0) => Uint8Array.from([tag, profile, ...management]);
 const packet = (time: number, data: Uint8Array<ArrayBuffer>) => ({ time, duration: 0, data });
@@ -25,6 +25,25 @@ test('reassembles management DRCS across links and rejects bad checksums and uni
   assert.throws(() => captionGroup(corrupt));
   assert.throws(() => captionGroup(b24Group(4, [0x3f, 0, 0, 5, 0x1f, 0x20, 0, 0, 1])));
   assert.throws(() => new AribTimeline(header(2)));
+});
+
+test('indexed graphics have a screen origin independent of the text cursor and survive repeated management', () => {
+  const timeline = new Inspect(header(0));
+  const digits = b24Statement(0, [0x0c, 0x1c, 0x42, 0x43], [bitmap()]);
+  assert.deepEqual([...timeline.push(update(packet(100, digits)), 150)], [100]);
+  assert.equal(timeline.unchangedBefore, 100);
+  const mark = timeline.screen(150)!.marks[0]!;
+  assert.equal(mark.tag, 'Bitmap');
+  assert.deepEqual([mark.x_position, mark.y_position], [440, 452]);
+  const view = new DataView(mark.binary);
+  assert.deepEqual([view.getUint32(16), view.getUint32(20)], [28, 16]);
+  timeline.push(update(packet(200, management)), 200);
+  assert.equal(timeline.unchangedBefore, Infinity);
+  assert.equal(timeline.screen(200)!.marks[0], mark);
+  timeline.push(update(packet(300, b24Statement(0, [0x0c]))), 250);
+  assert.equal(timeline.unchangedBefore, 300);
+  assert.equal(timeline.screen(299)!.marks[0], mark);
+  assert.equal(timeline.screen(300), undefined);
 });
 
 test('one-seg uses G0 downloaded glyphs while full-seg designates them explicitly', () => {

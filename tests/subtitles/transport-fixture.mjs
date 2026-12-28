@@ -23,7 +23,7 @@ export const b24Statement = (tag, data, images = []) => {
 
 // A broadcast colour-indexed PNG has no PLTE. Its red and transparent
 // entries come from the B24 palette, not a local browser colour table.
-function bitmap() {
+export function bitmap() {
   const chunk = (name, data) => {
     const bytes = Buffer.from([...Buffer.from(name), ...data]);
     return [...u32(data.length), ...bytes, ...u32(crc32(bytes))];

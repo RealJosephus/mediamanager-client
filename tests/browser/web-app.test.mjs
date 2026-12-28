@@ -3260,6 +3260,12 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
       return colours;
     };
     const first = await expectPair();
+    const pair = await page.evaluateHandle(selector => [...document.querySelectorAll(selector)], visible);
+    await chooseTrack(group, /Japanese/);
+    await chooseTrack(group, /Portuguese/, /^Secondary subtitles/);
+    assert.deepEqual(await expectPair(), first);
+    assert.ok(await pair.evaluate(canvases => canvases.length === 2 && canvases.every(canvas => canvas.isConnected && !canvas.hidden)));
+    await pair.dispose();
     assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
     // Advance the UCS track through its scheduled clear while the JIS
     // picture stays active. Swap the slots with their different offsets.
