@@ -171,8 +171,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (problem === 'source') return tr('Choose one source under the workspace or set it on the server.');
     return tr('Check the server permissions, space and original files before retrying.');
   }
-  /** @param {any} data @param {string} [problem] @returns {Page} */
-  function outcome(data, problem = '') {
+  /** @param {any} data @param {string} [problem] @param {boolean} [awaitingConsent] @returns {Page} */
+  function outcome(data, problem = '', awaitingConsent = false) {
     if (data.state === 'running') {
       const pollIntervalMs = checks++ < 10 ? 1500 : checks < 40 ? 5000 : 15000;
       return { ...show(4, 'Migration in progress',
@@ -218,7 +218,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||
           checked.receipt?.ready !== true || checked.receipt.output !== result.output ||
           checked.receipt.schema !== result.schema || !checked.receipt.storage) throw Error('response');
-        completed = checked.activation ? '' : running;
+        // A setup ticket only lives for this flow, including after a successful recheck.
+        completed = checked.activation && !firstRun ? '' : running;
         return outcome(checked);
       });
     }
@@ -257,7 +258,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         (target.baseUrl ? '\n' + clean(target.baseUrl) : ''),
       tr('Previous server settings') + '\n' + clean(target.previous)];
     const change = { ...toggle('switchServer', 'Restart with the imported server and sign in again'),
-      defaultValue: !!problem };
+      defaultValue: awaitingConsent };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
       visibleWhen: { fieldId: 'switchServer', equals: true } };
     const heading = followUps ? result.loginReviews ? 'Account review required' : 'Check playback details' : 'Verification complete';
@@ -273,16 +274,16 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const decision = show(4, heading, [problem, playback, ...details, ...lines], choices,
       'Continue', async (values, signal) => {
         if (firstRun && values.decision !== 'switch' && values.decision !== 'stay') throw Error('invalid-setting');
-        if (firstRun ? values.decision === 'stay' : !values.switchServer) {
+        if (firstRun ? values.decision === 'stay' : values.switchServer !== true) {
           await send({ action: 'acknowledge', id: running }, signal);
           completed = '';
           return show(4, heading, [tr('The current server is unchanged.'), ...lines]);
         }
-        if (!firstRun && target.remote && !values.remote)
-          return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'));
+        if (!firstRun && target.remote && values.remote !== true)
+          return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'), true);
         if (typeof target.serverId !== 'string' || !target.serverId) throw Error('response');
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
-          confirm: true, remote: firstRun ? target.remote === true : values.remote === true }, signal);
+          confirm: true, remote: target.remote === true && (firstRun || values.remote === true) }, signal);
         if (reply.problem === 'mounts')
           return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
         if (reply.id !== running || reply.state !== 'switching') return outcome(data, reason(reply.problem));

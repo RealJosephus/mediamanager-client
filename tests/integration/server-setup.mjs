@@ -337,6 +337,64 @@ test('a late mount can be rechecked without a new import or an automatic switch'
   }
 });
 
+test('remote activation consent expires after a refused switch, including during setup', async () => {
+  const signal = new AbortController().signal;
+  for (const firstRun of [false, true]) {
+    const direction = 'from-jellyfin', id = randomUUID(), serverId = randomUUID(), sent = [];
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (body.action === 'status') return { id, direction, state: 'done',
+        receipt: { output: '/new', schema: 'imported', serverId, verified: true, ready: true, storage: '/new.storage.json' },
+        activation: { serverId, remote: true, serverName: 'Imported', httpPort: 8096, previous: '/previous' } };
+      if (body.action === 'activate') {
+        assert.deepEqual(body, { action: 'activate', id, serverId, confirm: true, remote: true });
+        return { problem: 'changed' };
+      }
+      assert.deepEqual(body, { action: 'acknowledge', id });
+      return { state: 'idle' };
+    }, firstRun);
+    const initial = await flow.submit({ location: 'local' }, signal);
+    const safe = firstRun ? { decision: 'stay' } : { switchServer: false, remote: false };
+    assert.deepEqual(defaultValuesForSchema(initial.schema), safe);
+    if (!firstRun) {
+      const approval = await flow.submit({ switchServer: true }, signal);
+      assert.match(approval.description, /Approve remote access/);
+      assert.deepEqual(defaultValuesForSchema(approval.schema), { switchServer: true, remote: false });
+      assert.deepEqual(sent, ['status']);
+    }
+    const rejected = await flow.submit(firstRun ? { decision: 'switch' } : { switchServer: true, remote: true }, signal);
+    assert.match(rejected.description, /source or plan changed/);
+    const defaults = defaultValuesForSchema(rejected.schema);
+    assert.deepEqual(defaults, safe);
+    const kept = await flow.submit(defaults, signal);
+    assert.match(kept.description, /current server is unchanged/);
+    await flow.dispose();
+    assert.deepEqual(sent, ['status', 'activate', 'acknowledge']);
+  }
+});
+
+test('closing setup after restoring mounts releases the import owned by its temporary ticket', async () => {
+  const signal = new AbortController().signal;
+  const direction = 'from-jellyfin', id = randomUUID(), serverId = randomUUID(), sent = [];
+  const receipt = { output: '/new', schema: 'imported', verified: true, serverId };
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    sent.push(body.action);
+    if (body.action === 'status') return { id, direction, state: 'done',
+      receipt: { ...receipt, ready: false, mediaReview: ['/mount/movies'] } };
+    if (body.action === 'recheck') return { id, direction, state: 'done',
+      receipt: { ...receipt, ready: true, storage: '/new.storage.json' },
+      activation: { serverId, serverName: 'Imported', httpPort: 8096, previous: '/previous' } };
+    assert.deepEqual(body, { action: 'acknowledge', id });
+    return { state: 'idle' };
+  }, true);
+  const review = await flow.submit({ location: 'local', storage: 'mount' }, signal);
+  assert.equal(review.submitLabel, 'Recheck media folders');
+  const result = await flow.submit({}, signal);
+  assert.equal(defaultValuesForSchema(result.schema).decision, 'stay');
+  await flow.dispose();
+  assert.deepEqual(sent, ['status', 'recheck', 'acknowledge']);
+});
+
 test('a failed switch keeps the verified import location out of the retry path', async () => {
   const direction = 'from-emby', id = randomUUID();
   const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
