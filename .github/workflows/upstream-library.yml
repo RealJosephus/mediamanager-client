@@ -37,6 +37,7 @@ on:
       - 'tests/integration/account-copy.mjs'
       - 'tests/integration/account-notifications.mjs'
       - 'tests/integration/video-versions.mjs'
+      - 'tests/integration/video-parts.mjs'
       - 'packages/plugins/account-copy*.mjs'
       - 'tests/integration/artwork.mjs'
       - 'tests/integration/subtitles.mjs'

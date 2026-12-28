@@ -30,6 +30,7 @@ import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyOriginals, verifyVersions } from './video-versions.mjs';
+import { makeMovieParts, verifyMovieParts } from './video-parts.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyShelfEditing } from './books.mjs';
 import { verifySamiDocument, verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
@@ -89,6 +90,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
   const sidecars = await makeLibraryAudioFixture(media);
+  const parts = await makeMovieParts(media);
   const dvdPackets = await makeLibraryVobSub(root, sidecars.movie);
   const stereo = [
     { title: 'Mountain viewpoint', suffix: 'mk3d', extension: 'mkv' },
@@ -384,6 +386,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     // Exercise the real plugin contracts against a single scan. A server may offer
     // both a progressive copy and an HLS fallback in the same PlaybackInfo.
     for (const [name, connect] of [['MediaManager', connectCatalog], ['Jellyfin', connectJellyfin], ['Emby', connectEmby]]) {
+      await t.test(name + ' plays and resumes the correct file of a scanned two-part movie', async child => {
+        const viewer = await createViewer(name + ' parts', 'eng', fetch, connect);
+        try { await verifyMovieParts(child, viewer, parts, playbackTypes, new URL(address).origin); }
+        finally { await viewer.signOut(); }
+      });
       await t.test(name + ' retains a pinned MKV and second audio through playback recovery', async () => {
         const viewer = await createViewer(name + ' recovery', 'fra', fetch, connect);
         const emby = name === 'Emby';

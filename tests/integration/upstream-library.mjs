@@ -29,6 +29,7 @@ import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
 import { verifyVersions } from './video-versions.mjs';
+import { makeMovieParts, verifyMovieParts } from './video-parts.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifyLinkedSubtitleGrants, verifySamiDocument, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
@@ -62,6 +63,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const panoramas = await makeHeadsetMovies(media);
   const headset = observeHeadset();
   await makeLibraryAudioFixture(media);
+  const parts = await makeMovieParts(media);
   const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC, true);
   const lyricsFile = kind === 'emby' && songFile && songFile.replace(/\.flac$/iu, '.lrc');
   if (lyricsFile) await writeFile(lyricsFile, '[00:00.50]Evening begins\r\n[00:02.30]The train is here\r\n', { flag: 'wx' });
@@ -231,6 +233,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id, fontSettings }));
+  await t.test('two-part movies retain separate playback and resume state', child =>
+    verifyMovieParts(child, reader, parts, plugin.playbackTypes, root.origin));
   if (kind === 'emby') await t.test('forced-only playback offers the English rewind sidecar on compatible Emby releases', async child => {
     const path = 'Users/' + reader.userId;
     const initial = (await (await admin(path)).json()).Configuration;
