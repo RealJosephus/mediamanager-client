@@ -9,7 +9,7 @@ import { chapterName, resumeChapterIndex } from '@mediamanager/app-state/timelin
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
-  useCredits, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
+  trailerLinks, useCredits, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
@@ -502,28 +502,12 @@ export function CastList({ people, select }: { people?: readonly Person[]; selec
 
 export function TrailerLinks({ trailers }: { trailers: SourceCatalogDetail['remoteTrailers'] }) {
   const t = useMessages();
-  const seen = new Set<string>();
-  const links = trailers?.filter(entry => {
-    try {
-      const url = new URL(entry.url);
-      if (url.protocol !== 'https:' || url.username || url.password) return false;
-      const key = url.toString();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    } catch { return false; }
-  });
-  if (!links?.length) return null;
-  const untitledCount = links.filter(entry => !entry.title?.trim()).length;
-  let untitledIndex = 0;
+  const links = trailerLinks(trailers, t('library:externalTrailer'));
+  if (!links.length) return null;
   return <section className="trailer-links">
     <h2>{t('library:trailers')}</h2>
-    {links.map((entry, index) => {
-      const custom = entry.title?.trim();
-      const label = custom || (untitledCount > 1 ? `${t('library:externalTrailer')} ${++untitledIndex}` : t('library:externalTrailer'));
-      return <a key={index} target="_blank" rel="noopener noreferrer" href={entry.url}>
-        <Icon name="external" size={15} /><bdi>{label}</bdi></a>;
-    })}
+    {links.map(entry => <a key={entry.url} target="_blank" rel="noopener noreferrer" href={entry.url}>
+      <Icon name="external" size={15} /><bdi>{entry.title}</bdi></a>)}
   </section>;
 }
 
@@ -926,8 +910,8 @@ export function WorksDialog({ source, slotId, itemId, visit, open, discovery, na
   </Modal>;
 }
 
-function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
-  source: Source; slotId: string; id: string; kind: SourceVideoExtra; open: Open; title: string; optional?: boolean;
+function MoreVideos({ source, slotId, id, kind, open, title, optional, empty }: {
+  source: Source; slotId: string; id: string; kind: SourceVideoExtra; open: Open; title: string; optional?: boolean; empty?: ReactNode;
 }) {
   const t = useMessages(), rows = useContext(WorkNavigation)?.rows;
   const page = useExtra(source.video, slotId, id, kind, true, undefined, rows?.get(kind));
@@ -935,7 +919,8 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
   useLayoutEffect(() => {
     if (page.snapshot) rows?.set(kind, page.snapshot);
   }, [rows, kind, page.snapshot]);
-  if (!page.entries.length && (optional || !page.failed && !page.busy)) return null;
+  if (!page.entries.length && !page.failed && !page.busy) return empty ?? null;
+  if (!page.entries.length && optional) return null;
   return <section className="extra-row" data-detail-row={kind}>
       <div className="extra-heading">
         <h2>{title}</h2>
@@ -943,7 +928,6 @@ function MoreVideos({ source, slotId, id, kind, open, title, optional }: {
         {page.more && <button className="secondary" onClick={page.load}>{t(page.failed ? 'common:retry' : 'home:more')}</button>}
       </div>
       {page.failed && <p role="alert">{t('library:requestError')}</p>}
-      {!page.entries.length && !page.busy && !page.failed && page.total === 0 && <p>{t('home:noResults')}</p>}
       {!!page.entries.length && <CatalogRail count={page.entries.length}>
         {page.entries.map((entry, i) => {
           const info = entry.kind === 'episode' ? [entry.seriesName, formatEpisodeTag(entry)].filter(Boolean).join(' · ') : entry.year;
@@ -965,12 +949,13 @@ export function Related({ source, item, open, enabled }: {
   const works = useContext(WorkNavigation);
   const discovery = 'discovery' in item ? item.discovery : undefined;
   const slotId = item.slotId, t = useMessages();
-  if (!slotId && !discovery) return null;
+  if (item.spoilerHidden || !slotId && !discovery) return null;
   const props = slotId && !discovery ? { source, slotId, id: item.id, open } : undefined;
   const edition = 'versions' in item ? editionFor(item) : undefined;
   return <>
     {props && edition && (edition.partCount ?? 0) > 1 && <MoreVideos {...props} id={edition.id} kind="parts" title={t('library:parts')} />}
-    {props && item.trailerCount ? <MoreVideos {...props} kind="trailers" title={t('library:trailers')} />
+    {props && item.trailerCount ? <MoreVideos {...props} kind="trailers" title={t('library:trailers')}
+      empty={<TrailerLinks trailers={item.remoteTrailers} />} />
       : <TrailerLinks trailers={item.remoteTrailers} />}
     {props && !!item.featureCount && <MoreVideos {...props} kind="features" title={t('library:extras')} />}
     {props && enabled && <MoreVideos {...props} kind="themes" optional title={t('library:themes')} />}

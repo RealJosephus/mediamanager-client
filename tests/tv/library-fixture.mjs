@@ -291,6 +291,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(204).end();
   }
   const movie = { Id: movieId, Type: 'Movie', Name: title, LockData: lockMetadata, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
+    LocalTrailerCount: 1, RemoteTrailers: [{ Url: 'https://example.invalid/preview', Name: 'Festival preview' }],
     GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };
   if (path === 'Sessions' && query.has('controllableByUserId')) {
@@ -442,6 +443,7 @@ const server = createServer(async (req, res) => {
     return list([receiver.resume(movie)]);
   }
   if (path === 'Items/' + movieId + '/ThemeMedia') return json(200, {});
+  if (path === `Users/${userId}/Items/${movieId}/LocalTrailers`) { record(); return json(200, []); }
   if (path === 'Items/' + movieId + '/Similar') return list([]);
   if (path === 'Artists' && req.method === 'GET') { record(); return list([artist]); }
   if (path === 'MusicGenres' && req.method === 'GET' && query.get('UserId') === userId && query.get('IncludeItemTypes') === 'Audio') {

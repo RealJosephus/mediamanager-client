@@ -9,7 +9,7 @@ import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
 import { chapterOption, resumeChapterIndex } from '@mediamanager/app-state/timeline';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra,
-  seasonHeading, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
+  seasonHeading, trailerLinks, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
@@ -157,9 +157,10 @@ function Thumb({ url, name, subtitle, person, poster, preferred, disabled, open 
   </Pressable>;
 }
 
-function Extra({ hub, id, slot, kind, title, open, optional }: { hub: Hub; id: string; slot: string; kind: SourceVideoExtra;
-  title: string; open: Open; optional?: boolean }) {
+function Extra({ hub, id, slot, kind, title, open, optional, empty }: { hub: Hub; id: string; slot: string; kind: SourceVideoExtra;
+  title: string; open: Open; optional?: boolean; empty?: ReactNode }) {
   const page = useExtra(hub, slot, id, kind);
+  if (!page.entries.length && !page.failed && !page.busy) return empty ?? null;
   return <ExtraRow page={page} title={title} open={open} optional={optional} />;
 }
 
@@ -184,13 +185,11 @@ function ExtraRow({ page, title, open, optional, poster, target }: {
 
 function RemoteTrailers({ item }: { item: Item | SourceCatalogDetail }) {
   const t = useMessages(), [failed, fail] = useState(false);
-  const videos = item.remoteTrailers?.filter(row => {
-    try { const url = new URL(row.url); return url.protocol === 'https:' && !url.username && !url.password; }
-    catch { return false; }
-  });
-  if (!videos?.length) return null;
+  const videos = trailerLinks(item.remoteTrailers, t('library:externalTrailer'));
+  if (!videos.length) return null;
   return <View className="gap-2 items-start">
-    {videos.map((row, i) => <Action key={i} label={row.title || t('library:externalTrailer')}
+    <Text accessibilityRole="header" className="text-ink text-2xl font-semibold">{t('library:trailers')}</Text>
+    {videos.map(row => <Action key={row.url} label={row.title}
       press={() => { fail(false); void Linking.openURL(row.url).catch(() => fail(true)); }} />)}
     {failed && <Text accessibilityRole="alert" className="text-red-200 text-lg">{t('library:unavailableExternal')}</Text>}
   </View>;
@@ -245,8 +244,8 @@ function Related({ hub, item, open, enabled, select }: {
   const edition = 'versions' in item ? editionFor(item) : undefined;
   return <View className="gap-5">
     {edition && (edition.partCount ?? 0) > 1 && <Extra {...shared} id={edition.id} kind="parts" title={t('library:parts')} />}
-    {!!item.trailerCount && <Extra {...shared} kind="trailers" title={t('library:trailers')} />}
-    {!item.trailerCount && <RemoteTrailers item={item} />}
+    {item.trailerCount ? <Extra {...shared} kind="trailers" title={t('library:trailers')} empty={<RemoteTrailers item={item} />} />
+      : <RemoteTrailers item={item} />}
     {!!item.featureCount && <Extra {...shared} kind="features" title={t('library:extras')} />}
     {enabled && <Extra {...shared} kind="themes" optional title={t('library:themes')} />}
     {!!item.people?.length && <View className="gap-2">

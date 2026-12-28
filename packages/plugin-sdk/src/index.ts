@@ -346,6 +346,8 @@ export interface SourceSpatialVideo {
 }
 
 export interface SourceVideoDetail extends SourceVideoMetadata {
+  /** Trailers and other supplementary clips play without a cinema pre-roll. */
+  isSupplement?: boolean;
   /** Opaque account-local choices for readDanmakuSidecar. Empty means this
    * edition has no XML. Omit for a server lookup by catalog item ID. */
   danmakuSidecars?: readonly { id: string; name: string }[];

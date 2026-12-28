@@ -1323,7 +1323,8 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
       if (path.endsWith('/' + set)) return new Response(null, { status: 404 });
       const video = { Type: 'Video', Id: song, Name: 'Second' };
       if (path === 'Videos/' + b + '/AdditionalParts' || path.endsWith('/Intros')) return Response.json({ Items: [video] });
-      if (path.endsWith('/SpecialFeatures') || path.endsWith('/LocalTrailers')) return Response.json([video]);
+      if (path.endsWith('/SpecialFeatures') || path.endsWith('/LocalTrailers'))
+        return Response.json([{ ...video, Id: episode, PlayAccess: 'None' }, video]);
       if (path.endsWith('/ThemeMedia')) {
         assert.equal(query.get('InheritFromParent'), 'true');
         return Response.json({ ThemeVideosResult: { Items: [video] } });
@@ -1354,6 +1355,19 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     await assert.rejects(session.details!(a, episode), /version-unavailable/);
   });
 }
+
+test('supplementary video details keep trailers and features out of the cinema pre-roll', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const { session } = await fixture(connect, { pager(path) {
+      if (path.endsWith('/' + a)) return Response.json({ Type: 'Trailer', Id: a, Name: 'Preview' });
+      if (path.endsWith('/' + b)) return Response.json({ Type: 'Video', ExtraType: 'BehindTheScenes', Id: b, Name: 'On set' });
+      if (path.endsWith('/' + song)) return Response.json({ Type: 'Video', Id: song, Name: 'Film' });
+      throw Error('Unexpected request');
+    } });
+    for (const id of [a, b]) assert.equal((await session.details!(id)).isSupplement, true);
+    assert.equal((await session.details!(song)).isSupplement, undefined);
+  }
+});
 
 test('unsupported sources omit device options and only account-owned episodes settings can be edited', async () => {
   for (const connect of [jellyfin, emby]) {

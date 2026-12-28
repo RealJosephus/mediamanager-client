@@ -271,6 +271,7 @@ final class FocusTests: XCTestCase {
         selectButton("Harbor Films")
         selectButton("Harbor lights", type: .any, activate: false)
         remote.press(.menu)
+        selectButton("Festival preview", activate: false)
         selectButton("Resume playback · 0:32")
         XCTAssertTrue(app.staticTexts["The media request failed (HTTP 403)."].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertFalse(app.buttons["Try server transcode"].exists)

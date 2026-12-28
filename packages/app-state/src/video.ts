@@ -10,6 +10,23 @@ import { sourceLabels } from './accounts.ts';
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
 
+export function trailerLinks(entries: SourceCatalogDetail['remoteTrailers'], untitled: string) {
+  const seen = new Set<string>();
+  const links: { url: string; title: string }[] = [];
+  for (const entry of entries ?? []) {
+    try {
+      const url = new URL(entry.url);
+      if (url.protocol !== 'https:' || url.username || url.password || seen.has(url.href)) continue;
+      seen.add(url.href);
+      links.push({ url: url.href, title: entry.title?.trim() || '' });
+    } catch { /* A malformed reference must not hide the other trailers. */ }
+  }
+  const numbered = links.filter(link => !link.title).length > 1;
+  let index = 0;
+  for (const link of links) if (!link.title) link.title = numbered ? `${untitled} ${++index}` : untitled;
+  return links;
+}
+
 /** Source indices are specific to this negotiated edition. An explicit off
  * choice and a previously selected track both outrank the account default. */
 export function initialVideoTracks(stream: Pick<import('@mediamanager/plugin-sdk').SourcePreparedStream,
@@ -602,7 +619,7 @@ export async function videoPlan(client: VideoClient, movie: LibraryMovie, positi
     plan.push(...entries.map(row => ({ role: 'part' as const, id: row.id, version: row.versionId, position: 0 })));
   }
   plan.unshift(main);
-  if (cinema && position === 0) {
+  if (cinema && position === 0 && !movie.isSupplement) {
     const { entries } = await client.videoExtras(movie.slotId, movie.id, 'intros').catch(rethrow('intros'));
     plan.unshift(...entries.filter(row => row.playable && row.id !== movie.id).map(row =>
       ({ role: 'intro' as const, id: row.id, version: row.versionId, position: 0 })));

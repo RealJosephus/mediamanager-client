@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { accountChoices, sourceAlias, sourceBadge, sourceLabels, sourceNames, sourceRemovalReview } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { searchChoices, trackMenuOptions } from '../../packages/app-state/src/choice-search.ts';
-import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, watchHistoryTarget, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, watchHistoryTarget, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, trailerLinks, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
 import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDetail } from '../../packages/app-state/src/playlists.ts';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
@@ -346,6 +346,18 @@ test('subtitle titles follow the edition and the exact available stream indices'
   assert.equal(other.get(6)!.label, 'Team C');
 });
 
+test('external trailers have distinct actions and only accept credential-free HTTPS URLs', () => {
+  assert.deepEqual(trailerLinks([
+    { url: 'https://Example.test:443/one' }, { url: 'https://example.test/one' },
+    { url: 'https://example.test/two', title: '   ' }, { url: 'https://example.test/three', title: ' Full preview ' },
+    { url: 'http://example.test/unsafe' }, { url: 'https://name:secret@example.test/private' }, { url: '/unresolved' },
+  ], 'Preview'), [
+    { url: 'https://example.test/one', title: 'Preview 1' }, { url: 'https://example.test/two', title: 'Preview 2' },
+    { url: 'https://example.test/three', title: 'Full preview' },
+  ]);
+  assert.deepEqual(trailerLinks([{ url: 'https://example.test' }], 'Preview'), [{ url: 'https://example.test/', title: 'Preview' }]);
+});
+
 test('cinema planning requests only continuation metadata and resolves each step on its own turn', async () => {
   const calls: string[] = [];
   const client: VideoClient = {
@@ -364,6 +376,9 @@ test('cinema planning requests only continuation metadata and resolves each step
   const resume = await videoPlan(client, feature, 38, true);
   assert.deepEqual(resume.map(step => step.position), [38, 0, 0]);
   assert.deepEqual(calls.slice(3), ['owner/edition/parts']);
+  const clip = await videoPlan(client, { ...feature, isSupplement: true }, 0, true);
+  assert.deepEqual(clip.map(step => step.id), ['film', 'second', 'third']);
+  assert.deepEqual(calls.slice(4), ['owner/edition/parts']);
   assert.deepEqual(mediaBadges(feature.versions[0]), ['4K', 'HDR10']);
 });
 

@@ -4256,6 +4256,7 @@ async function playFromLibrary(t, engine, format) {
   let saved = 125000000, negotiations = 0, allowOriginal = true, stalledRead;
   const resumedStop = Promise.withResolvers();
   const nextPage = Promise.withResolvers();
+  const trailers = Promise.withResolvers();
   let failNextPage = format === mkv;
   const itemId = movies[40].Id;
   const api = await listen(t, createServer(async (req, res) => {
@@ -4311,9 +4312,13 @@ async function playFromLibrary(t, engine, format) {
       json(200, { Items: entries, TotalRecordCount: entries.length });
     } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId) {
       json(200, { ...movies[40], Overview: 'The final film in the library.', RunTimeTicks: 300000000,
+        LocalTrailerCount: 1, RemoteTrailers: [{ Url: 'https://example.invalid/preview', Name: 'Festival preview' }],
         Chapters: [{ StartPositionTicks: '200000000', Name: 'Finale' }, { StartPositionTicks: 0, Name: 'Opening' },
           { Name: 'No start' }, { StartPositionTicks: -1 }, { StartPositionTicks: 310000000 }],
         UserData: { PlaybackPositionTicks: saved } });
+    } else if (url.pathname === '/media/Users/' + user + '/Items/' + itemId + '/LocalTrailers') {
+      await trailers.promise;
+      json(200, []);
     } else if (url.pathname === '/media/Items/' + itemId + '/PlaybackInfo') {
       negotiations++;
       json(200, { PlaySessionId: negotiations.toString().padStart(32, 'f'), MediaSources: [{
@@ -4422,6 +4427,13 @@ async function playFromLibrary(t, engine, format) {
   }
   await last.click();
   await page.getByText('The final film in the library.').waitFor();
+  const preview = page.getByRole('link', { name: 'Festival preview' });
+  await page.locator('[data-detail-row="trailers"] [role="status"]').waitFor();
+  assert.equal(await preview.count(), 0);
+  trailers.resolve();
+  await preview.waitFor();
+  assert.equal(await preview.getAttribute('href'), 'https://example.invalid/preview');
+  assert.equal(await preview.getAttribute('rel'), 'noopener noreferrer');
   assert.equal(requests.filter(r => r.url.pathname.endsWith('/Items'))[1].url.searchParams.get('StartIndex'), '40');
   await page.locator('.detail-facts').getByText('0:30', { exact: true }).waitFor();
   await page.locator('.detail-progress').getByText('0:18 remaining', { exact: true }).waitFor();

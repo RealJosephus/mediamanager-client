@@ -386,6 +386,7 @@ export function videoLibrary(options) {
     } else if (!value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
+      ...((value.kind === 'trailer' || value.kind === 'video' && item.ExtraType != null) && { isSupplement: true }),
       ...(row && source !== main && { versionItemId: row.Id }),
       ...(unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
       chapters, segments, timelinePreview, playbackSettings: playbackSettings(model?.settings), versions: candidates.map(entry => entry === active && segments
@@ -467,7 +468,7 @@ export function videoLibrary(options) {
     if (offset > 0) throw new Error('unsupported');
     const entries = data.flatMap(row => {
       const value = card(row);
-      return value && (kind === 'similar' || value.playable) ? [value] : [];
+      return value && (kind === 'similar' || value.playable && row.PlayAccess !== 'None') ? [value] : [];
     });
     if (kind === 'parts' && (entries.length !== data.length || !entries.length)) throw new Error('parts-incomplete');
     return { entries, next: null, total: entries.length };
