@@ -2,12 +2,12 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { artwork, cardIcon } from '@mediamanager/app-state/home';
-import { receiverPreviewLayout } from '@mediamanager/app-state/video';
+import { receiverPreviewLayout, resolveVideoStep, videoPlan, type VideoStep } from '@mediamanager/app-state/video';
 import type { ReceiverPreview } from '@mediamanager/app-state/playback-receiver';
 import { MediaImage } from './media-image';
 import { Icon } from './icon';
 import { newLibraryId } from '@mediamanager/app-state/library';
-import { changeReceiverQueue, ReceivedAudio, ReceiverClip, isReceiverQueueCommand, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { changeReceiverQueue, ReceivedAudio, ReceiverClip, isReceiverQueueCommand, receiverHasNext, receiverVideoQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import { useReceiverListening } from '@mediamanager/app-state/music-playback';
 import { LibraryMusicPlayer } from './library-music-player';
 import { useWebMusic } from './web-music';
@@ -25,10 +25,18 @@ export class ReceivedVideo extends ReceiverClip {
   readonly generation = newLibraryId();
   readonly release = { current: null as null | (() => Promise<boolean>) };
   readonly movie: LibraryMovie;
-  constructor(movie: LibraryMovie, queue: ReceiverQueue, receiver: Receiver, failed: () => void) {
+  readonly main: LibraryMovie;
+  readonly steps: readonly VideoStep[];
+  readonly index: number;
+  constructor(movie: LibraryMovie, queue: ReceiverQueue, receiver: Receiver, failed: () => void,
+    steps: readonly VideoStep[], index = 0, main = movie) {
     super(queue, receiver, failed);
     this.movie = movie;
+    this.steps = steps;
+    this.index = index;
+    this.main = main;
   }
+  get reportQueue() { return receiverVideoQueue(this.queue, this.movie.id); }
   protected async finish() { await this.release.current?.(); }
 }
 
@@ -138,12 +146,17 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
           media.movie.slotId !== slotId || media.movie.missing || entry.versionId && media.movie.versionId !== entry.versionId)) {
         throw Error('unavailable');
       }
+      // Validate the selected edition's complete part list before retiring
+      // the active decoder. Each part still needs fresh details at its turn.
+      const replacement = media.kind === 'audio' ? new ReceivedAudio(media, position, queue, remote, failed)
+        : new ReceivedVideo({ ...media.movie, position }, queue, remote, failed,
+          await videoPlan(source.video, media.movie, position, false));
+      if (!valid() || !active || playing.current !== previous) return;
       if (previous) {
         try { await previous.stop(); }
         finally { if (playing.current === previous) show(); }
       }
-      if (valid() && active) show(media.kind === 'audio' ? new ReceivedAudio(media, position, queue, remote, failed)
-        : new ReceivedVideo({ ...media.movie, position }, queue, remote, failed));
+      if (valid() && active) show(replacement);
     }, showMessage, { idle: () => active && !playing.current, show: showPreview });
     receiver.current = remote;
     const visibility = () => remote.enable(document.visibilityState === 'visible');
@@ -159,6 +172,34 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
       if (previous) source.retainPlaybackStop(previous.stop());
     };
   }, [source, slotId]);
+
+  function stopped(video: ReceivedVideo, completed: boolean) {
+    const current = () => playing.current === video;
+    const clear = () => {
+      if (!current()) return;
+      playing.current = undefined;
+      setClip(undefined);
+    };
+    const remote = receiver.current;
+    if (!completed || !current() || !remote) { clear(); return; }
+    const index = video.index + 1, step = video.steps[index];
+    if (step) {
+      void remote.transition(current, async valid => {
+        const target = await resolveVideoStep(source.video, video.main, step);
+        if (!valid() || !current()) return;
+        await video.stop();
+        if (!valid() || !current()) return;
+        const next = new ReceivedVideo(target, video.queue, remote, () => {
+          if (playing.current === next) setState('command-failed');
+        }, video.steps, index, video.main);
+        playing.current = next;
+        setClip(next);
+      }).finally(clear);
+    } else if (receiverHasNext(video.queue)) {
+      // The end listener can predate an insertion. Re-read the current queue.
+      void remote.advance(current).finally(clear);
+    } else clear();
+  }
 
   const entry = clip?.queue.entries[clip.queue.index];
   const next = clip && receiverHasNext(clip.queue) ? () =>
@@ -182,19 +223,8 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
         setClip(undefined);
       }} />}
     {clip?.kind === 'video' && entry && <LibraryMoviePlayer key={clip.generation} source={source} movie={clip.movie} receiverVideo={clip}
-      playback={playback} disabled={false} release={clip.release} autoplay selection={entry}
-      onNext={next} nextLabel={t('library:castNextItem')} onStopped={completed => {
-        const clear = () => {
-          if (clip !== playing.current) return;
-          playing.current = undefined;
-          setClip(undefined);
-        };
-        // The end listener can predate an insertion. Re-read the current
-        // queue and close this occurrence if advancing is no longer possible.
-        if (completed && receiverHasNext(clip.queue)) {
-          void clip.receiver.advance(() => playing.current === clip).finally(clear);
-        } else clear();
-      }} />}
+      playback={playback} disabled={false} release={clip.release} autoplay selection={clip.index === 0 ? entry : undefined}
+      onNext={next} nextLabel={t('library:castNextItem')} onStopped={completed => stopped(clip, completed)} />}
     {message && <ServerMessage message={message} server={name} />}
   </section>;
 }

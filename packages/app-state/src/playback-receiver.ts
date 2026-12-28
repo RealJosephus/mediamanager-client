@@ -215,6 +215,14 @@ export function receiverHasNext(queue?: ReceiverQueue) {
   return !!queue && (queue.index + 1 < queue.entries.length || queue.repeat === 'one' || queue.repeat === 'all');
 }
 
+/** A continuation plays inside the same occurrence. Report its own item ID
+ * while retaining the main item for replay, edits and repeat-one. */
+export function receiverVideoQueue(queue: ReceiverQueue, playingId: string): SourcePlaybackQueue {
+  const { index, repeat, shuffled } = queue;
+  return { index, repeat, shuffled, entries: queue.entries.map(({ itemId, queueId }, i) =>
+    ({ itemId: i === index ? playingId : itemId, queueId })) };
+}
+
 function shuffleQueue(current: ReceiverQueue, enabled: boolean): ReceiverQueue {
   if (typeof enabled !== 'boolean') throw Error('queue');
   if (enabled === !!current.shuffled) return current;
@@ -435,21 +443,24 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     if (!ready) state('connecting');
     sockets.replace([connection]);
   }
+  // EOF, continuation opens and local Next share the same ordered lane as
+  // socket commands. An authenticated Stop or Play can invalidate a slow read.
+  function transition(stillPlaying: () => boolean, open: (current: () => boolean) => Promise<void>) {
+    const session = generation, sequence = playback;
+    const current = () => ready && session === generation && sequence === playback && active && !closed;
+    pending = pending.then(async () => {
+      if (!current() || !stillPlaying()) return;
+      try {
+        await open(current);
+        if (current()) state('listening');
+      } catch { if (current()) state('command-failed'); }
+    });
+    return pending;
+  }
   return {
-    enable,
-    // EOF and local Next share the same ordered lane as socket commands.
-    // A replacement may win while an automatic transition resolves details.
+    enable, transition,
     advance(stillPlaying: () => boolean, direction: 'next' | 'previous' = 'next') {
-      const session = generation, sequence = playback;
-      const current = () => ready && session === generation && sequence === playback && active && !closed;
-      pending = pending.then(async () => {
-        if (!current() || !stillPlaying()) return;
-        try {
-          await deliver({ type: direction }, current);
-          if (current()) state('listening');
-        } catch { if (current()) state('command-failed'); }
-      });
-      return pending;
+      return transition(stillPlaying, current => deliver({ type: direction }, current));
     },
     savedSound() { return sound && { ...sound }; },
     output(output?: SourcePlaybackOutput, available?: ReceiverTracks) {

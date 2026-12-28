@@ -153,6 +153,10 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
   const video = await readFile(path);
   const [user, item, groupId, occurrence, token] = ['a', 'b', 'c', 'd', 'e'].map(c => c.repeat(32));
   const movie = { Id: item, Name: 'The group film', Type: 'Movie', RunTimeTicks: 400000000 };
+  const stacked = { ...movie, Id: '1c'.repeat(16), Name: 'Two reels', PartCount: 2 };
+  const continuation = { ...movie, Id: '1d'.repeat(16), Name: 'Second reel', Type: 'Video', MediaType: 'Video' };
+  const films = [movie, stacked, continuation];
+  let partsAvailable = true;
   const music = createMusicFixture(user, token);
   const song = { Id: music.main, Name: 'Finale', Type: 'Audio', Artists: ['The Quartet'], RunTimeTicks: 200000000 };
   const show = { Id: '7'.repeat(32), Name: 'Film school', Type: 'Series' };
@@ -193,7 +197,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           if (route === '/Users/AuthenticateByName') return json({ ServerId: 'film-server', AccessToken: token,
             User: { Id: user, Name: 'Alice', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } } });
           if (route === '/Audio/' + music.main + '/stream') return music.respond(route.slice(1), url.searchParams, req, res);
-          if (route === '/Videos/' + item + '/stream' && url.searchParams.get('ApiKey') === token) {
+          if (films.some(film => route === '/Videos/' + film.Id + '/stream') && url.searchParams.get('ApiKey') === token) {
             const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
             const start = range ? Number(range[1]) : 0, end = range?.[2] ? Math.min(Number(range[2]), video.length - 1) : video.length - 1;
             return res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/webm', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start,
@@ -219,10 +223,14 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
           }
           if (route === '/Users/' + user + '/Items/' + episode.Id) return json(episode);
           if (route === '/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
-          if (route === '/Users/' + user + '/Items/' + item) return json(movie);
-          if (route === '/Items/' + item + '/PlaybackInfo') return json(unavailable ? { MediaSources: [] } : {
+          const detail = films.find(film => route === '/Users/' + user + '/Items/' + film.Id);
+          if (detail) return json(detail);
+          if (route === '/Videos/' + stacked.Id + '/AdditionalParts') return json({
+            Items: partsAvailable ? [continuation] : [], TotalRecordCount: 1, StartIndex: 0 });
+          const selected = films.find(film => route === '/Items/' + film.Id + '/PlaybackInfo');
+          if (selected) return json(unavailable ? { MediaSources: [] } : {
             PlaySessionId: (++serial).toString().padStart(32, 'a'),
-            MediaSources: [{ Id: item, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8', Index: 0 }] }] });
+            MediaSources: [{ Id: selected.Id, Container: 'webm', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Codec: 'vp8', Index: 0 }] }] });
           if (route === '/GetUtcTime') {
             const now = new Date().toISOString();
             return json({ RequestReceptionTime: now, ResponseTransmissionTime: now });
@@ -744,6 +752,51 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await audio.waitFor({ state: 'detached' });
       await surface.getByText('On the same account, choose Play on another device.').waitFor();
       assert.equal(await surface.locator('.music-player.compact').count(), 0);
+      // The selected occurrence comprises both files. EOF advances within
+      // the movie before RepeatOne, while NextTrack skips the whole movie.
+      play('PlayNow', { ItemIds: [stacked.Id, item] });
+      await until(() => started().length === 12);
+      const reel = started()[11];
+      assert.equal(reel.ItemId, stacked.Id);
+      assert.deepEqual(reel.NowPlayingQueue.map(row => row.Id), [stacked.Id, item]);
+      assert.ok(!requests.some(row => row.route === '/Users/' + user + '/Items/' + continuation.Id));
+      mode('SetRepeatMode', { RepeatMode: 'RepeatOne' });
+      await until(() => last()?.PlaySessionId === reel.PlaySessionId && last()?.RepeatMode === 'RepeatOne');
+      send('Seek', { SeekPositionTicks: 390000000 });
+      await until(() => started().length === 13);
+      const second = started()[12];
+      assert.equal(second.ItemId, continuation.Id);
+      assert.equal(second.PlaylistItemId, reel.PlaylistItemId);
+      assert.equal(second.RepeatMode, 'RepeatOne');
+      assert.deepEqual(second.NowPlayingQueue, [{ ...reel.NowPlayingQueue[0], Id: continuation.Id }, reel.NowPlayingQueue[1]]);
+      assert.ok(requests.findIndex(row => row.route === '/Users/' + user + '/Items/' + continuation.Id)
+        > requests.findIndex(row => row.route === '/Sessions/Playing/Stopped' && row.body.PlaySessionId === reel.PlaySessionId));
+      await surface.waitForFunction(() => {
+        const video = document.querySelector('.receiver-page .surface video');
+        return video?.readyState >= 2 && video.videoWidth === 128 && video.currentTime > 0;
+      });
+      send('Seek', { SeekPositionTicks: 390000000 });
+      await until(() => started().length === 14);
+      const repeated = started()[13];
+      assert.equal(repeated.ItemId, stacked.Id);
+      assert.equal(repeated.PlaylistItemId, reel.PlaylistItemId);
+      assert.deepEqual(repeated.NowPlayingQueue, reel.NowPlayingQueue);
+      mode('SetRepeatMode', { RepeatMode: 'RepeatNone' });
+      await until(() => last()?.PlaySessionId === repeated.PlaySessionId && last()?.RepeatMode === 'RepeatNone');
+      send('NextTrack');
+      await until(() => started().length === 15);
+      assert.equal(started()[14].ItemId, item);
+      assert.equal(started()[14].PlaylistItemId, reel.NowPlayingQueue[1].PlaylistItemId);
+      partsAvailable = false;
+      play('PlayNow', { ItemIds: [stacked.Id] });
+      await until(() => requests.filter(row => row.route === '/Videos/' + stacked.Id + '/AdditionalParts').length === 3);
+      send('Pause');
+      await until(() => last()?.PlaySessionId === started()[14].PlaySessionId && last()?.IsPaused);
+      assert.equal(ended().length, 14);
+      send('Stop');
+      await until(() => ended().length === 15);
+      assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));
+      await surface.locator('.receiver-page .stage').waitFor({ state: 'detached' });
       await surface.getByRole('button', { name: 'Stop receiving', exact: true }).click();
       await until(() => requests.slice(offset).some(row => row.route === '/Sessions/Capabilities/Full' && !row.body.SupportsMediaControl));
     } finally { await surface.close(); }

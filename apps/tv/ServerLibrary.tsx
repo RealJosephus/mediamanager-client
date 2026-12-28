@@ -5,7 +5,7 @@ import { backStack } from '@mediamanager/app-state/back-stack';
 import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
 import { openTvGroup } from './group-connection';
 import { useLibraryEvents } from './library-realtime';
-import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, ReceivedAudio, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
+import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, ReceivedAudio, receiverHasNext, receiverVideoQueue, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import type { ReceiverPreview } from '@mediamanager/app-state/playback-receiver';
 import { TVReceiverMessage, TVReceiverPreview } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
@@ -581,11 +581,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     readTracks = session.readTracks) {
     const previous = session.running;
     const queue = session.queue.receiver;
-    // A multi-part film has one queue occurrence. Report the actual playing
-    // part as its current source without replacing the main item for replay.
-    const output = queue ? { ...state.levels, queue: { index: queue.index, repeat: queue.repeat, shuffled: queue.shuffled,
-      entries: queue.entries.map(({ itemId, queueId }, i) =>
-      ({ itemId: i === queue.index ? session.movie.id : itemId, queueId })) } } : state.levels;
+    const output = queue ? { ...state.levels, queue: receiverVideoQueue(queue, session.movie.id) } : state.levels;
     session.running = previous.catch(() => undefined).then(async () => {
       const tracks = await readTracks?.().catch(() => undefined) ?? session.lastTracks;
       if (tracks) session.lastTracks = tracks;
@@ -671,11 +667,36 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const next = completed && queue.index + 1 < queue.steps.length;
     const previous = skipItem === 'previous';
     const canStep = previous ? !!queue.receiver?.index : receiverHasNext(queue.receiver);
-    if (receiver && remote.current && !next && (completed || skipItem) && canStep) {
+    if (receiver && remote.current && (next || (completed || skipItem) && canStep)) {
       if (session.advancing) return;
       session.advancing = true;
       const current = () => playerRef.current === session && !session.stopped && mounted.current;
-      void remote.current.advance(current, skipItem).finally(() => {
+      const endpoint = remote.current;
+      const transition = next ? endpoint.transition(current, async valid => {
+        session.stopped = true;
+        endpoint.output();
+        const state = session.seen ?? { time: session.movie.duration, duration: session.movie.duration, paused: true, ended: true };
+        try { await report(hub, session, 'stop', state); }
+        finally {
+          if (playerRef.current === session) {
+            playerRef.current = null;
+            if (mounted.current) setPlayer(undefined);
+          }
+        }
+        changed.current = true;
+        const active = () => valid() && !session.cancelled && mounted.current && remote.current === endpoint;
+        if (!active()) return;
+        const index = queue.index + 1;
+        const target = await resolveVideoStep(hub, queue.main, queue.steps[index]!);
+        if (!active()) return;
+        const preference = preferredTracks(editionFor(target)?.tracks, localePrefs.values);
+        const opened = await openSession(hub, { ...queue, index }, target, target.position, {
+          audioStreamIndex: preference.audio, subtitleStreamIndex: preference.subtitle, levels: endpoint.savedSound(),
+        }, new PlaybackRecovery(), active);
+        if (active()) activate(opened);
+        else await hub.update(opened.stream.id, 'stop', target.position, true);
+      }) : endpoint.advance(current, skipItem);
+      void transition.finally(() => {
         session.advancing = false;
         if (completed && current()) stopPlayback();
       });

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
 import type { SourceMediaCard, SourceReceiverEvent } from '../../packages/plugin-sdk/src/index.ts';
-import { openPlaybackReceiver, type ReceiverMessage, type ReceiverPreview } from '../../packages/app-state/src/playback-receiver.ts';
+import { openPlaybackReceiver, receiverVideoQueue, type ReceiverMessage, type ReceiverPreview } from '../../packages/app-state/src/playback-receiver.ts';
 
 test('only the latest idle preview can finish and neither dismissal nor playback waits for a lookup', async t => {
   const reads: { id: string; signal: AbortSignal; result: ReturnType<typeof Promise.withResolvers<SourceMediaCard>> }[] = [];
@@ -90,6 +90,54 @@ test('only the latest idle preview can finish and neither dismissal nor playback
   finish(3);
   await tick();
   assert.equal(shown.at(-1), undefined);
+});
+
+test('continuations report only the current occurrence and keep replay and track choices private', () => {
+  const entries = [{ itemId: 'film', queueId: 'a', versionId: 'cut', audio: 7 }, { itemId: 'film', queueId: 'b', subtitle: 4 }];
+  const queue = { entries, original: [...entries].reverse(), index: 1, shuffled: true, repeat: 'one' as const };
+  assert.deepEqual(receiverVideoQueue(queue, 'second-file'), {
+    entries: [{ itemId: 'film', queueId: 'a' }, { itemId: 'second-file', queueId: 'b' }],
+    index: 1, shuffled: true, repeat: 'one',
+  });
+  assert.equal(queue.entries[1]?.itemId, 'film');
+  assert.equal(queue.original[0]?.subtitle, 4);
+});
+
+test('a late continuation cannot start after an authorized replacement, stop or receiver withdrawal', async () => {
+  for (const action of ['play', 'stop', 'withdraw', 'pause'] as const) {
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let send!: (command: SourceReceiverEvent) => void;
+    const log: string[] = [];
+    const receiver = openPlaybackReceiver({
+      realtimeSlots: () => [{ slotId: 'slot', url: 'wss://source.invalid/', messageTypeField: 'type',
+        deviceMessageTypes: ['device'], invalidationTypes: {} }],
+      setPlaybackReceiver: async () => {},
+      decodeDeviceCommand: async (_id, message) => message as SourceReceiverEvent,
+    }, 'slot', () => {}, async command => { log.push(command.type); }, (notify, receive) => {
+      send = command => receive('slot', command);
+      return { close: async () => {}, replace: slots => {
+        if (slots.length) notify({ type: 'connected', slotId: 'slot' });
+      } };
+    });
+    receiver.enable(true);
+    await tick();
+    const part = receiver.transition(() => true, async active => {
+      entered.resolve();
+      await finish.promise;
+      if (active()) log.push('second');
+    });
+    await entered.promise;
+    if (action === 'withdraw') receiver.enable(false);
+    else if (action === 'play') send({ type: 'play', itemId: 'other', position: 0 });
+    else send({ type: action });
+    await tick();
+    assert.deepEqual(log, []);
+    finish.resolve();
+    await part;
+    await tick();
+    await receiver.close();
+    assert.deepEqual(log, action === 'withdraw' ? [] : action === 'pause' ? ['second', 'pause'] : [action]);
+  }
 });
 
 test('receiver sound survives silent items without leaking across sessions', async () => {

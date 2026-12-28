@@ -517,7 +517,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     attempt.current = null;
     if (!active) return Promise.resolve(false);
     const snapshot = active.player?.state() ?? active.resume?.clock;
-    const output = receiverVideo && { ...(active.player?.levels?.saved() ?? active.resume?.levels), queue: receiverVideo.queue };
+    const output = receiverVideo && { ...(active.player?.levels?.saved() ?? active.resume?.levels), queue: receiverVideo.reportQueue };
     // Both the media element and the decoder release their clocks during teardown.
     const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume && {
       audio: active.resume.tracks.audio, subtitle: active.resume.tracks.subtitle,
@@ -713,7 +713,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           if (active.stoppedSessionId !== prepared.id) {
             active.stoppedSessionId = prepared.id;
             await source.call('update', prepared.id, 'stop', startPosition, true, undefined, false, undefined,
-              receiverVideo && { queue: receiverVideo.queue }).catch(() => {});
+              receiverVideo && { queue: receiverVideo.reportQueue }).catch(() => {});
           }
           return;
         }
@@ -836,7 +836,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       setState(previous);
       active.lastClock = previous;
       let output = player.levels?.saved();
-      const reportOutput = () => receiverVideo ? { ...output, queue: receiverVideo.queue } : output;
+      const reportOutput = () => receiverVideo ? { ...output, queue: receiverVideo.reportQueue } : output;
       const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused,
         trackSelection(player, stream), false, live ? undefined : previous.duration, reportOutput());
       active.reported = true;
