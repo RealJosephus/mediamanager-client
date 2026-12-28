@@ -7,7 +7,10 @@ foreach name : ['ccfont2', 'wstfont2']
                                command: [xbmfont], feed: true, capture: true)
 endforeach
 vbi_threads = host_machine.system() == 'windows' ? cc.find_library('winpthread') : dependency('threads')
-dependencies += [vbi_threads, cc.find_library('z')]
+# Darwin SDKs provide a linker stub in the target sysroot. A static archive
+# search can miss the stub or pick up the build machine's zlib instead.
+caption_zlib = host_machine.system() == 'darwin' ? declare_dependency(link_args: ['-lz']) : cc.find_library('z')
+dependencies += [vbi_threads, caption_zlib]
 vbi_lib = static_library('mm-vbi', vbi_fonts, files(
     'teletext.c', 'src/cache.c', 'src/caption.c', 'src/event.c', 'src/exp-gfx.c',
     'src/hamm.c', 'src/lang.c', 'src/misc.c', 'src/tables.c', 'src/teletext.c',
