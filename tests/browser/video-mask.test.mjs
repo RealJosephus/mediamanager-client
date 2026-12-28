@@ -127,6 +127,36 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
   const page = await context.newPage(), requests = [], errors = [];
   context.on('request', r => requests.push([r.method(), r.url()]));
   page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => {
+    const records = window.maskStages = [];
+    window.Worker = class extends Worker {
+      constructor(url, options) {
+        super(url, options);
+        const role = /\/(danmaku-render|video-mask)-worker-/.exec(String(url))?.[1];
+        if (!role) return;
+        const record = this.record = { role, created: Math.round(performance.now()), incoming: {}, outgoing: {} };
+        records.push(record);
+        this.addEventListener('message', ({ data }) => {
+          const type = typeof data === 'string' ? data : data?.type ?? (data?.maskAvailable ? 'gpu' : 'other');
+          record.incoming[type] = (record.incoming[type] ?? 0) + 1;
+        });
+        this.addEventListener('error', () => { record.error = true; });
+        this.addEventListener('messageerror', () => { record.messageError = true; });
+      }
+      postMessage(...args) {
+        if (this.record) {
+          const type = args[0]?.type ?? 'other';
+          const counts = this.record.outgoing;
+          counts[type] = (counts[type] ?? 0) + 1;
+        }
+        return super.postMessage(...args);
+      }
+      terminate() {
+        if (this.record) this.record.terminated = Math.round(performance.now());
+        return super.terminate();
+      }
+    };
+  });
   await page.goto(origin);
   const xml = '<i>' + Array.from({ length: 10 }, (_, i) =>
     '<d p="0,5,25,16711935,0,0,user,' + i + '">' + '█'.repeat(70) + '</d>').join('') + '</i>';
@@ -227,7 +257,8 @@ test('the packaged player masks only foreground glyphs with the local GPU model 
       if (after.foreground < original.foreground * 0.25 && after.background > original.background * 0.9) return;
       await delay(80);
     }
-    assert.fail(JSON.stringify({ original, after, mirrored, errors, status: await panel.textContent() }));
+    assert.fail(JSON.stringify({ engine: engine.name(), original, after, mirrored, errors,
+      workers: await page.evaluate(() => window.maskStages), status: await panel.textContent() }));
   }
   async function seek(time) {
     await stage.locator('video').first().evaluate((video, seconds) => new Promise(resolve => {
