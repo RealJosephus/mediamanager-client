@@ -189,16 +189,20 @@ jobs:
             echo 'SOURCE_EMBY_TEST_PLUGIN=1' >> "$GITHUB_ENV"
           fi
           mkdir "$RUNNER_TEMP/media" "$RUNNER_TEMP/books" "$RUNNER_TEMP/music" "$RUNNER_TEMP/photos" "$RUNNER_TEMP/series"
-          # Only the disposable removal tree and Emby's subtitle fixture are writable.
+          # Only the disposable removal tree and Emby's caption and lyric
+          # fixtures are writable. The rest of the media stays read-only.
           mkdir "$RUNNER_TEMP/media/Removal"
           caption_mount=()
           if [[ "${{ matrix.kind }}" == emby ]]; then
             film="The Observatory (2026)"
+            album="Test Orchestra/Live"
+            mkdir -p "$RUNNER_TEMP/music/$album"
             mkdir "$RUNNER_TEMP/media/$film" "$RUNNER_TEMP/transcode-check"
             mkdir "$RUNNER_TEMP/transcode-check/temporary"
             caption_mount+=(--mount "type=bind,source=$RUNNER_TEMP/transcode-check,target=/transcode-check")
             caption_mount+=(--env "UID=$(id -u)" --env "GID=$(id -g)"
-              --mount "type=bind,source=$RUNNER_TEMP/media/$film,target=/media/$film")
+              --mount "type=bind,source=$RUNNER_TEMP/media/$film,target=/media/$film"
+              --mount "type=bind,source=$RUNNER_TEMP/music/$album,target=/music/$album")
           fi
           # Keep the same loopback origin when testing a stored session after restart.
           docker run -d --name upstream -p 127.0.0.1:18096:8096 "${plugin_mount[@]}" \

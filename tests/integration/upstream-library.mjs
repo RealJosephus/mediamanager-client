@@ -1074,12 +1074,12 @@ async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, adm
   assert.equal(stream.playMethod, 'DirectPlay');
   if (kind === 'jellyfin') await t.test('viewer reads only enabled fonts for the current video', child =>
     verifyFallbackFonts(child, { source: reader, stream, ...fontSettings }));
-  else assert.equal(reader.subtitleFonts, undefined);
+  else assert.deepEqual(await reader.subtitleFonts(stream.id), [], 'The MP4 has no embedded fonts');
   await verifyRange(root, stream, file);
   await reader.update(stream.id, 'start', 0, false);
   await reader.update(stream.id, 'progress', 99, false);
   await reader.update(stream.id, 'stop', 135, true);
-  if (kind === 'jellyfin') assert.deepEqual(await reader.subtitleFonts(stream.id), []);
+  assert.deepEqual(await reader.subtitleFonts(stream.id), [], 'Stopped sessions must not retain font access');
   try {
     await eventually('server-side resume', async () => (await reader.details(id)).position === 135);
   } catch (error) {
