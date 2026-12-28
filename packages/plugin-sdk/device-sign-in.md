@@ -11,12 +11,12 @@ Declare `deviceSignIn` and implement `beginDeviceSignIn(values, context)`. Retur
 Source manifests can declare an optional `serverProbe.info.setupComplete` response field name. Only a public, unambiguous product match with a literal boolean `false` suggests initial setup. Declare `connectionFlow` and implement `beginConnectionFlow` to handle the request. Recheck server identity and current setup state in the flow before making any change. An optional `progress` on a connection page carries up to eight translated `labels` and the zero-based `current` index. Subpages can share a milestone.
 
 An optional guide topic `action` declares a translated `label` (key
-`action.<topic-id>`) and an `address` of the form `http://127.0.0.1:PORT`
-with port 1024 through 65535. It requires the standard `connectionFlow`
-capability. Reading the guide does not activate the plugin or contact that
-address. Only pressing the action starts a new isolated flow with the
-matching `guideTopic`. The plugin must authenticate its helper before sending
-private input. Never pass account credentials or existing session tokens.
+`action.<topic-id>`). Reading a guide stays offline. A user can invoke its
+action from an authenticated `declarativeAdmin` view. The host checks the
+view revision, plugin, slot and login, then starts an isolated
+`connectionFlow` with that slot's own address, device ID, read-only plugin
+storage and the matching `guideTopic`. The manifest cannot supply an
+endpoint. Never place credentials or session tokens in returned pages.
 
 A source may also publish a static `connectionGuide` for readers who have no server address yet. The host can render this example offline.
 

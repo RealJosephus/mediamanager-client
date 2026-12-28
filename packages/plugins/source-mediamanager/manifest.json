@@ -27,6 +27,7 @@
         "id": "create",
         "title": "Create a MediaManager server",
         "steps": [
+          "manage",
           "host",
           "build",
           "fresh",
@@ -37,14 +38,14 @@
           "setup"
         ],
         "action": {
-          "label": "Open setup assistant",
-          "address": "http://127.0.0.1:17747"
+          "label": "Open setup assistant"
         }
       },
       {
         "id": "from-jellyfin",
         "title": "Import from Jellyfin",
         "steps": [
+          "manage",
           "host",
           "build",
           "backup",
@@ -58,14 +59,14 @@
           "check"
         ],
         "action": {
-          "label": "Open migration assistant",
-          "address": "http://127.0.0.1:17747"
+          "label": "Open migration assistant"
         }
       },
       {
         "id": "from-emby",
         "title": "Import from Emby",
         "steps": [
+          "manage",
           "host",
           "build",
           "backup",
@@ -80,14 +81,14 @@
           "check"
         ],
         "action": {
-          "label": "Open migration assistant",
-          "address": "http://127.0.0.1:17747"
+          "label": "Open migration assistant"
         }
       },
       {
         "id": "to-jellyfin",
         "title": "Export to Jellyfin",
         "steps": [
+          "manage",
           "host",
           "build",
           "backup",
@@ -97,14 +98,14 @@
           "check"
         ],
         "action": {
-          "label": "Open migration assistant",
-          "address": "http://127.0.0.1:17747"
+          "label": "Open migration assistant"
         }
       },
       {
         "id": "to-emby",
         "title": "Export to Emby",
         "steps": [
+          "manage",
           "host",
           "build",
           "backup",
@@ -117,8 +118,7 @@
           "check"
         ],
         "action": {
-          "label": "Open migration assistant",
-          "address": "http://127.0.0.1:17747"
+          "label": "Open migration assistant"
         }
       }
     ],
@@ -185,7 +185,7 @@
         "example": "npm run db:export -- --output D:/exchange/returned.db --postgres-url-env MEDIAMANAGER_POSTGRES --schema media"
       },
       "restore": {
-        "text": "In a stopped Jellyfin copy, replace data/data/jellyfin.db with returned.db. Clear stale -wal, -shm and -journal files for that database. Restore matching configuration, metadata and sidecars."
+        "text": "Use returned.db as data/data/jellyfin.db in a new, empty data tree for the matching Jellyfin version. Restore matching configuration, metadata and sidecars. Never overwrite the original database or reuse journal files."
       },
       "return-em": {
         "text": "Choose one export. To return to the original Emby instance after an import, use this command and skip the template steps.",
@@ -209,6 +209,9 @@
       "accounts": {
         "example": "npm run emby:inspect -- --source D:/exchange/emby-template --accounts list --compare-instance D:/exchange/media --postgres-url-env MEDIAMANAGER_POSTGRES --schema media",
         "text": "For a first export, initialize the target Emby version and create its accounts. Stop it and copy its program data to D:/exchange/emby-template. Compare both account lists in a private terminal."
+      },
+      "manage": {
+        "text": "Sign in as an administrator on the server you want to use. In Manage server, choose Create or migrate a server and select this operation. The server checks its own files. The commands below are for manual operation."
       }
     },
     "i18n": {
@@ -237,7 +240,7 @@
         "step.exchange": "检查交换报告中的冲突和跳过项。发布中断时保留 .mm-exchange-* 和关联的 .sqlite 锁文件，用完全相同的路径和参数重试。",
         "step.source": "确认 D:/exchange/media 与架构 media 属于同一个已停服实例。使用该实例现有的数据库，并确保输出路径未被占用。",
         "step.export-jf": "本命令只导出数据库。替换文件前，确认回执中 verified=true。",
-        "step.restore": "在已停服的 Jellyfin 副本中，用 returned.db 替换 data/data/jellyfin.db。清除该库遗留的 -wal、-shm 和 -journal 文件，配齐同一时间备份的配置、元数据与旁文件。",
+        "step.restore": "在匹配版本的 Jellyfin 全新空目录中，将 returned.db 放到 data/data/jellyfin.db。还原对应配置、元数据和外挂文件。不要覆盖原库或混用日志文件。",
         "step.return-em": "两种导出方式只选一种。如果之前从 Emby 导入，现在要交还原实例，使用以下命令并跳过后面的模板步骤。",
         "step.map": "在 D:/exchange/users.json 中，将 sourceGUID 换成 managerAccounts 中的 id，将 targetGUID 换成 embyAccounts 中对应的 id。逐一配对，即使同名也要核对账号归属。",
         "step.export-em": "首次导出时同时指定模板和映射。核对交换报告后，才可将新输出目录用作 Emby 程序数据目录。",
@@ -248,7 +251,8 @@
         "action.from-jellyfin": "使用迁移助手",
         "action.from-emby": "使用迁移助手",
         "action.to-jellyfin": "使用迁移助手",
-        "action.to-emby": "使用迁移助手"
+        "action.to-emby": "使用迁移助手",
+        "step.manage": "使用管理员账号登录要操作的服务器，打开“管理服务器”里的“创建或迁移服务器”，选择此项。服务器会检查它能访问的文件。下面的命令供手动操作。"
       },
       "zh-TW": {
         "title": "建立或遷移伺服器",
@@ -275,7 +279,7 @@
         "step.exchange": "檢查交換報告中的衝突和略過項目。發佈中斷時保留 .mm-exchange-* 和相關的 .sqlite 鎖定檔，使用完全相同的路徑和參數重試。",
         "step.source": "確認 D:/exchange/media 與結構描述 media 屬於同一個已停止的執行個體。使用該執行個體現有的資料庫，並確保輸出路徑尚未使用。",
         "step.export-jf": "本指令只匯出資料庫。取代檔案前，確認結果中 verified=true。",
-        "step.restore": "在已停止的 Jellyfin 副本中，用 returned.db 取代 data/data/jellyfin.db。清除該資料庫遺留的 -wal、-shm 和 -journal 檔案，配齊同一時間備份的設定、中繼資料與附屬檔案。",
+        "step.restore": "在相符版本的 Jellyfin 全新空目錄中，將 returned.db 放到 data/data/jellyfin.db。還原對應設定、中繼資料與附屬檔案。請勿覆寫原資料庫或混用日誌檔。",
         "step.return-em": "兩種匯出方式只選一種。如果之前從 Emby 匯入，現在要交還原執行個體，使用以下指令並略過後面的範本步驟。",
         "step.map": "在 D:/exchange/users.json 中，將 sourceGUID 換成 managerAccounts 中的 id，將 targetGUID 換成 embyAccounts 中對應的 id。逐一配對，即使同名也要核對帳號歸屬。",
         "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式資料目錄。",
@@ -286,7 +290,8 @@
         "action.from-jellyfin": "使用移轉助手",
         "action.from-emby": "使用移轉助手",
         "action.to-jellyfin": "使用移轉助手",
-        "action.to-emby": "使用移轉助手"
+        "action.to-emby": "使用移轉助手",
+        "step.manage": "使用管理員帳號登入要操作的伺服器，在「管理伺服器」中選擇「建立或遷移伺服器」及此項操作。伺服器會檢查可存取的檔案。以下指令供手動操作。"
       },
       "zh-HK": {
         "title": "建立或遷移伺服器",
@@ -313,7 +318,7 @@
         "step.exchange": "檢查交換報告中的衝突和略過項目。發佈中斷時保留 .mm-exchange-* 和相關的 .sqlite 鎖定檔，使用完全相同的路徑和參數重試。",
         "step.source": "確認 D:/exchange/media 與架構 media 屬於同一個已停止的實例。使用該實例現有的數據庫，並確保輸出路徑尚未使用。",
         "step.export-jf": "本指令只匯出數據庫。取代檔案前，確認結果中 verified=true。",
-        "step.restore": "在已停止的 Jellyfin 副本中，用 returned.db 取代 data/data/jellyfin.db。清除該數據庫遺留的 -wal、-shm 和 -journal 檔案，配齊同一時間備份的設定、元數據與附屬檔案。",
+        "step.restore": "在相符版本的 Jellyfin 全新空目錄中，將 returned.db 放到 data/data/jellyfin.db。還原對應設定、中繼資料與附屬檔案。請勿覆寫原資料庫或混用日誌檔。",
         "step.return-em": "兩種匯出方式只選一種。如果之前從 Emby 匯入，現在要交還原實例，使用以下指令並略過後面的範本步驟。",
         "step.map": "在 D:/exchange/users.json 中，以 managerAccounts 中的 id 取代 sourceGUID，以 embyAccounts 中對應的 id 取代 targetGUID。逐一配對，即使同名也要核對帳戶持有人。",
         "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式數據目錄。",
@@ -324,7 +329,8 @@
         "action.from-jellyfin": "使用移轉助手",
         "action.from-emby": "使用移轉助手",
         "action.to-jellyfin": "使用移轉助手",
-        "action.to-emby": "使用移轉助手"
+        "action.to-emby": "使用移轉助手",
+        "step.manage": "使用管理員帳號登入要操作的伺服器，在「管理伺服器」中選擇「建立或遷移伺服器」及此項操作。伺服器會檢查可存取的檔案。以下指令供手動操作。"
       },
       "ja-JP": {
         "title": "サーバーの作成と移行",
@@ -351,7 +357,7 @@
         "step.exchange": "交換レポートで競合とスキップされた項目を確認します。公開が中断した場合は .mm-exchange-* と .sqlite ロックファイルを残し、同じパスと引数で再試行します。",
         "step.source": "D:/exchange/media とスキーマ media が同じ停止済みインスタンスに属することを確認します。既存のデータベースと未使用の出力先を指定します。",
         "step.export-jf": "データベースのみをエクスポートします。置き換える前に verified=true を確認します。",
-        "step.restore": "停止済みの Jellyfin のコピーで data/data/jellyfin.db を returned.db に置き換えます。古い -wal、-shm、-journal を取り除き、同じ時点の設定、メタデータ、付随ファイルを復元します。",
+        "step.restore": "対応する Jellyfin の新規ディレクトリで returned.db を data/data/jellyfin.db に置き、設定とメタデータ、関連ファイルを復元します。元の DB を上書きせず、ジャーナルを流用しないでください。",
         "step.return-em": "どちらか一方を選びます。インポート元の Emby に戻す場合は以下を実行し、テンプレートの手順を飛ばします。",
         "step.map": "D:/exchange/users.json で sourceGUID を managerAccounts の id に、targetGUID を対応する embyAccounts の id に置き換えます。各ユーザーを一対一で対応付け、同名でも所有者を確認します。",
         "step.export-em": "初回はテンプレートと対応表を一緒に指定します。レポートを確認した後に、新しい出力先を Emby のプログラムデータとして使用します。",
@@ -362,7 +368,8 @@
         "action.from-jellyfin": "移行アシスタントを開く",
         "action.from-emby": "移行アシスタントを開く",
         "action.to-jellyfin": "移行アシスタントを開く",
-        "action.to-emby": "移行アシスタントを開く"
+        "action.to-emby": "移行アシスタントを開く",
+        "step.manage": "対象サーバーに管理者でログインし、サーバー管理から作成または移行を選びます。サーバー側のファイルを確認します。以下は手動操作用です。"
       },
       "de-DE": {
         "title": "Server erstellen oder umziehen",
@@ -389,7 +396,7 @@
         "step.exchange": "Prüfe den Bericht auf Konflikte und übersprungene Daten. Behalte bei einem Abbruch der Veröffentlichung .mm-exchange-* und die zugehörige .sqlite-Sperrdatei. Wiederhole den Vorgang mit exakt denselben Pfaden und Optionen.",
         "step.source": "Prüfe, ob D:/exchange/media und das Schema media zur selben gestoppten Instanz gehören. Verwende die bestehende Datenbank und einen freien Ausgabepfad.",
         "step.export-jf": "Der Befehl exportiert nur die Datenbank. Prüfe vor dem Ersetzen verified=true.",
-        "step.restore": "Ersetze in der gestoppten Jellyfin-Kopie data/data/jellyfin.db durch returned.db. Entferne veraltete -wal-, -shm- und -journal-Dateien dieser Datenbank. Stelle Konfiguration, Metadaten und Begleitdateien vom selben Stand wieder her.",
+        "step.restore": "In einem neuen leeren Ordner der passenden Jellyfin-Version returned.db als data/data/jellyfin.db ablegen. Einstellungen, Metadaten und Begleitdateien wiederherstellen. Originaldatenbank nie überschreiben oder Journale übernehmen.",
         "step.return-em": "Wähle genau einen Export. Für die Rückgabe an die ursprüngliche Emby-Instanz nach einem Import führe diesen Befehl aus und überspringe die Schritte zur Vorlage.",
         "step.map": "Ersetze in D:/exchange/users.json sourceGUID durch die id aus managerAccounts und targetGUID durch die passende id aus embyAccounts. Ordne jedes Konto genau einmal zu. Prüfe auch bei gleichen Namen, wem das Konto gehört.",
         "step.export-em": "Verwende beim ersten Export die Vorlage zusammen mit der Zuordnung. Prüfe den Bericht, bevor du die Ausgabe als Emby-Programmdaten öffnest.",
@@ -400,7 +407,8 @@
         "action.from-jellyfin": "Migrationsassistent öffnen",
         "action.from-emby": "Migrationsassistent öffnen",
         "action.to-jellyfin": "Migrationsassistent öffnen",
-        "action.to-emby": "Migrationsassistent öffnen"
+        "action.to-emby": "Migrationsassistent öffnen",
+        "step.manage": "Als Administrator anmelden. Unter Server verwalten die Erstellung oder Migration wählen. Der Server prüft seine Dateien. Die folgenden Befehle sind für die manuelle Ausführung gedacht."
       },
       "es-ES": {
         "title": "Crear o migrar un servidor",
@@ -427,7 +435,7 @@
         "step.exchange": "Revisa los conflictos y datos omitidos en el informe. Si se interrumpe la publicación, conserva .mm-exchange-* y su bloqueo .sqlite. Reintenta con las mismas rutas y opciones.",
         "step.source": "Verifica que D:/exchange/media y el esquema media pertenecen a la misma instancia detenida. Usa la base existente y una ruta de salida libre.",
         "step.export-jf": "Solo se exporta la base de datos. Comprueba verified=true antes de reemplazar archivos.",
-        "step.restore": "En una copia detenida de Jellyfin, sustituye data/data/jellyfin.db por returned.db. Retira los antiguos archivos -wal, -shm y -journal de esa base. Restaura la configuración, los metadatos y los archivos auxiliares de la misma copia.",
+        "step.restore": "Coloca returned.db como data/data/jellyfin.db en una carpeta nueva y vacía de una versión compatible de Jellyfin. Restaura la configuración, los metadatos y archivos adjuntos. No sobrescribas la base original ni reutilices diarios.",
         "step.return-em": "Elige una sola modalidad. Para volver a la instancia de Emby original tras una importación, ejecuta este comando y omite los pasos de la plantilla.",
         "step.map": "En D:/exchange/users.json sustituye sourceGUID por el id de managerAccounts y targetGUID por el id correspondiente de embyAccounts. Asigna cada usuario una sola vez. Comprueba el titular aunque los nombres coincidan.",
         "step.export-em": "En la primera exportación, indica la plantilla y las correspondencias juntas. Revisa el informe antes de usar la salida como directorio de datos de Emby.",
@@ -438,7 +446,8 @@
         "action.from-jellyfin": "Abrir asistente de migración",
         "action.from-emby": "Abrir asistente de migración",
         "action.to-jellyfin": "Abrir asistente de migración",
-        "action.to-emby": "Abrir asistente de migración"
+        "action.to-emby": "Abrir asistente de migración",
+        "step.manage": "Entra como administrador. En Administrar servidor, elige crear o migrar. El servidor comprueba sus archivos. Los comandos siguientes permiten hacerlo manualmente."
       },
       "fr-FR": {
         "title": "Créer ou migrer un serveur",
@@ -465,7 +474,7 @@
         "step.exchange": "Vérifiez les conflits et les éléments ignorés dans le rapport. Si la publication est interrompue, gardez .mm-exchange-* et son verrou .sqlite. Relancez avec exactement les mêmes chemins et options.",
         "step.source": "Vérifiez que D:/exchange/media et le schéma media correspondent à la même instance arrêtée. Utilisez la base existante et une destination libre.",
         "step.export-jf": "Seule la base de données est exportée. Vérifiez verified=true avant tout remplacement.",
-        "step.restore": "Dans une copie de Jellyfin à l’arrêt, remplacez data/data/jellyfin.db par returned.db. Supprimez les anciens fichiers -wal, -shm et -journal de cette base. Restaurez la configuration, les métadonnées et les fichiers associés de la même sauvegarde.",
+        "step.restore": "Dans un nouveau dossier vide de la version compatible de Jellyfin, placez returned.db sous data/data/jellyfin.db. Restaurez configuration, métadonnées et fichiers associés. Ne remplacez jamais la base initiale et ne réutilisez aucun journal.",
         "step.return-em": "Choisissez une seule méthode. Pour revenir à l’instance Emby d’origine après importation, exécutez cette commande et ignorez les étapes du modèle.",
         "step.map": "Dans D:/exchange/users.json, remplacez sourceGUID par l’id de managerAccounts et targetGUID par l’id correspondant dans embyAccounts. Associez chaque compte une seule fois et vérifiez son titulaire même si les noms correspondent.",
         "step.export-em": "Pour le premier export, fournissez le modèle et la table de correspondance ensemble. Vérifiez le rapport avant d’utiliser la sortie comme dossier de données Emby.",
@@ -476,7 +485,8 @@
         "action.from-jellyfin": "Ouvrir l’assistant de migration",
         "action.from-emby": "Ouvrir l’assistant de migration",
         "action.to-jellyfin": "Ouvrir l’assistant de migration",
-        "action.to-emby": "Ouvrir l’assistant de migration"
+        "action.to-emby": "Ouvrir l’assistant de migration",
+        "step.manage": "Connectez-vous comme administrateur. Dans la gestion du serveur, choisissez la création ou la migration. Le serveur vérifie ses fichiers. Les commandes suivantes sont facultatives."
       },
       "ko-KR": {
         "title": "서버 만들기 또는 이전",
@@ -503,7 +513,7 @@
         "step.exchange": "교환 보고서의 충돌과 건너뛴 항목을 확인하세요. 게시가 중단되면 .mm-exchange-*와 관련 .sqlite 잠금 파일을 보관하고 같은 경로와 옵션으로 다시 시도하세요.",
         "step.source": "D:/exchange/media와 스키마 media가 동일한 중지된 인스턴스에 속하는지 확인하세요. 기존 데이터베이스와 사용하지 않은 출력 경로를 지정하세요.",
         "step.export-jf": "데이터베이스만 내보냅니다. 교체 전에 verified=true를 확인하세요.",
-        "step.restore": "중지된 Jellyfin 복사본의 data/data/jellyfin.db를 returned.db로 교체하세요. 해당 데이터베이스에 남은 -wal, -shm, -journal 파일을 지우고 같은 시점의 설정, 메타데이터와 부가 파일을 복원하세요.",
+        "step.restore": "호환되는 Jellyfin의 새 빈 폴더에 returned.db를 data/data/jellyfin.db로 놓고 설정, 메타데이터와 관련 파일을 복원하세요. 원본 DB를 덮어쓰거나 저널을 재사용하지 마세요.",
         "step.return-em": "두 방식 중 하나를 선택하세요. 이전에 가져온 원래 Emby로 되돌릴 때는 이 명령을 실행하고 템플릿 단계를 건너뛰세요.",
         "step.map": "D:/exchange/users.json에서 sourceGUID를 managerAccounts의 id로, targetGUID를 해당 embyAccounts의 id로 바꾸세요. 사용자를 일대일로 연결하고 이름이 같아도 계정 소유자를 확인하세요.",
         "step.export-em": "처음 내보낼 때 템플릿과 매핑을 함께 지정하세요. 보고서를 확인한 후 새 출력 디렉터리를 Emby 프로그램 데이터로 사용하세요.",
@@ -514,7 +524,8 @@
         "action.from-jellyfin": "이전 도우미 열기",
         "action.from-emby": "이전 도우미 열기",
         "action.to-jellyfin": "이전 도우미 열기",
-        "action.to-emby": "이전 도우미 열기"
+        "action.to-emby": "이전 도우미 열기",
+        "step.manage": "관리자로 로그인하세요. 서버 관리에서 서버 만들기 또는 이전을 선택하세요. 서버가 자체 파일을 확인합니다. 아래 명령은 수동 작업용입니다."
       },
       "he-IL": {
         "title": "יצירה או העברה של שרת",
@@ -541,7 +552,7 @@
         "step.exchange": "בדקו בדוח ההעברה אם יש התנגשויות או פריטים שדולגו. אם הפרסום נקטע שמרו את .mm-exchange-* ואת קובץ הנעילה .sqlite ונסו שוב עם אותם נתיבים ואפשרויות בדיוק.",
         "step.source": "ודאו כי D:/exchange/media והסכמה media שייכים לאותו מופע שהופסק. השתמשו במסד הנתונים הקיים ובנתיב פלט פנוי.",
         "step.export-jf": "הפקודה מייצאת רק את מסד הנתונים. ודאו שהתקבל verified=true לפני החלפת קבצים.",
-        "step.restore": "בעותק מושבת של Jellyfin יש להחליף את data/data/jellyfin.db בקובץ returned.db. הסירו קובצי -wal, -shm ו־-journal ישנים של מסד זה ושחזרו את ההגדרות, המטא־נתונים והקבצים הנלווים מאותו גיבוי.",
+        "step.restore": "הניחו את returned.db בתור data/data/jellyfin.db בתיקייה ריקה של גרסת Jellyfin מתאימה. שחזרו הגדרות, מטא־נתונים וקבצים נלווים. אל תחליפו את המקור ואל תשתמשו שוב ביומני מסד הנתונים.",
         "step.return-em": "בחרו שיטת ייצוא אחת. לחזרה למופע Emby המקורי לאחר ייבוא יש להריץ פקודה זו ולדלג על שלבי התבנית.",
         "step.map": "בקובץ D:/exchange/users.json יש להחליף את sourceGUID בערך id מתוך managerAccounts ואת targetGUID בערך id התואם מתוך embyAccounts. יש למפות כל חשבון פעם אחת ולוודא למי הוא שייך גם אם השמות זהים.",
         "step.export-em": "בייצוא הראשון יש לציין יחד את התבנית ואת קובץ המיפוי. בדקו את הדוח לפני השימוש בתיקיית הפלט החדשה כתיקיית הנתונים של Emby.",
@@ -552,7 +563,8 @@
         "action.from-jellyfin": "פתיחת אשף ההעברה",
         "action.from-emby": "פתיחת אשף ההעברה",
         "action.to-jellyfin": "פתיחת אשף ההעברה",
-        "action.to-emby": "פתיחת אשף ההעברה"
+        "action.to-emby": "פתיחת אשף ההעברה",
+        "step.manage": "היכנסו כמנהלי השרת ובחרו יצירה או העברה דרך ניהול השרת. השרת בודק את הקבצים שלו. הפקודות הבאות מיועדות לביצוע ידני."
       },
       "ar-EG": {
         "title": "إنشاء خادم أو ترحيله",
@@ -579,7 +591,7 @@
         "step.exchange": "راجع تقرير التبادل بحثًا عن التعارضات والبيانات المتخطاة. عند توقف النشر احتفظ بمجلد .mm-exchange-* وملف القفل .sqlite وأعِد المحاولة بالمسارات والخيارات نفسها تمامًا.",
         "step.source": "تأكد من أن D:/exchange/media والمخطط media يتبعان المثيل المتوقف نفسه. استخدم قاعدة البيانات الحالية ومسار إخراج غير مستخدم.",
         "step.export-jf": "يُصدّر هذا الأمر قاعدة البيانات فقط. تحقق من verified=true قبل استبدال أي ملف.",
-        "step.restore": "في نسخة متوقفة من Jellyfin استبدل data/data/jellyfin.db بالملف returned.db. أزل ملفات -wal و-shm و-journal القديمة الخاصة بقاعدة البيانات هذه. استعد الإعدادات والبيانات الوصفية والملفات المرافقة من النسخة نفسها.",
+        "step.restore": "ضع returned.db باسم data/data/jellyfin.db في مجلد جديد فارغ لإصدار Jellyfin المتوافق. استعد الإعدادات والبيانات الوصفية والملفات المصاحبة. لا تستبدل القاعدة الأصلية ولا تستخدم سجلاتها.",
         "step.return-em": "اختر طريقة واحدة للتصدير. للعودة إلى مثيل Emby الأصلي بعد الاستيراد شغّل هذا الأمر وتخطَّ خطوات القالب.",
         "step.map": "في D:/exchange/users.json استبدل sourceGUID بقيمة id من managerAccounts واستبدل targetGUID بقيمة id المطابقة من embyAccounts. اربط كل مستخدم مرة واحدة وتحقق من مالك الحساب حتى لو تطابقت الأسماء.",
         "step.export-em": "في التصدير الأول استخدم القالب وملف الربط معًا. راجع التقرير قبل استخدام مجلد الإخراج الجديد لبيانات برنامج Emby.",
@@ -590,7 +602,8 @@
         "action.from-jellyfin": "فتح مساعد الترحيل",
         "action.from-emby": "فتح مساعد الترحيل",
         "action.to-jellyfin": "فتح مساعد الترحيل",
-        "action.to-emby": "فتح مساعد الترحيل"
+        "action.to-emby": "فتح مساعد الترحيل",
+        "step.manage": "سجّل الدخول كمسؤول واختر إنشاء خادم أو نقله من إدارة الخادم. يفحص الخادم ملفاته. الأوامر التالية للتنفيذ اليدوي."
       }
     }
   },

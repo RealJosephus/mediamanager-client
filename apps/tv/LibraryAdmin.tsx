@@ -161,7 +161,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
           </Text>
         </TVFocusGuideView>
         <ConnectionGuide light={light} guide={instructions} reading={reading} readGuide={readGuide}
-          hub={hub} pluginId={slot.pluginId} locale={locale} />
+          hub={hub} pluginId={slot.pluginId} slot={slot} revision={admin.view?.revision} locale={locale} />
       </View>}
     </LayeredModal>}
     {(exit.active || admin.disclosure) && <Modal transparent onRequestClose={admin.disclosure ? admin.dismiss : exit.stay} visible>

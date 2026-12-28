@@ -15,7 +15,8 @@ export function guideBack(reading: GuidePosition) {
   return reading.topic ? { step: 0, previous: reading.topic } : undefined;
 }
 
-export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginId, locale }: {
+export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginId, locale, slot, revision }: {
+  slot?: { address?: string; deviceId: string; slotId: string }; revision?: string;
   hub?: Awaited<ReturnType<typeof openLibrary>> | null; pluginId?: string; locale: string;
   light?: boolean; guide: ReturnType<typeof localizeConnectionGuide>; reading: GuidePosition;
   readGuide(next?: GuidePosition): void;
@@ -47,9 +48,9 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
   }
   return <FormScroll key={JSON.stringify(reading)}>
     {topic && instruction ? <>
-      {topic.action && pluginId && hub && !reading.step && <Action primary light={light} label={topic.action.label}
-        press={() => flow.begin(hub, { pluginId, guideTopic: topic.id, address: topic.action!.address,
-          id: createLibraryDeviceId(), deviceId: createLibraryDeviceId() })} />}
+      {topic.action && pluginId && hub && slot?.address && revision && !reading.step && <Action primary light={light} label={topic.action.label}
+        press={() => flow.begin(hub, { pluginId, guideTopic: topic.id, address: slot.address!,
+          id: createLibraryDeviceId(), deviceId: slot.deviceId, admin: { slotId: slot.slotId, revision } })} />}
       <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
         {reading.step + 1} / {topic.steps.length}
       </Text>

@@ -1,11 +1,12 @@
 import {
   createMemoryBackend, createScopedStorage, pluginInputValues, validateUiSchema,
   type SourceConnectionFlow, type SourceConnectionPage, type SourceFetch, type SourcePlugin,
-  type SourcePluginFieldValues, type UiSchemaDocument,
+  type SourcePluginFieldValues, type UiSchemaDocument, type ScopedStorage,
 } from '@mediamanager/plugin-sdk';
 
 export interface ConnectionFlowRequest {
   guideTopic?: string;
+  admin?: { slotId: string; revision: string };
   id: string;
   pluginId: string;
   address: string;
@@ -23,6 +24,7 @@ export interface ConnectionFlowHost {
 }
 
 interface Pending {
+  verify?(): Promise<void>;
   pluginId: string;
   controller: AbortController;
   flow?: SourceConnectionFlow;
@@ -82,6 +84,9 @@ function endpoint(input: string) {
 }
 
 export function connectionFlows(options: {
+  admin?(pluginId: string, slotId: string, revision: string): {
+    storage: ScopedStorage; address: string; deviceId: string; verify(): Promise<void>;
+  };
   resolve(pluginId: string): SourcePlugin | undefined;
   version: string;
   locale(): string;
@@ -98,6 +103,7 @@ export function connectionFlows(options: {
     if (item.controller.signal.aborted || pending.get(id) !== item || !options.resolve(item.pluginId)) throw Error('closed');
   }
   async function present(id: string, item: Pending, page: SourceConnectionPage) {
+    await item.verify?.();
     ensureCurrent(id, item);
     const step = checkedPage(page, (item.page?.revision ?? 0) + 1);
     if (!step.submitLabel) await retire(id, item);
@@ -106,22 +112,26 @@ export function connectionFlows(options: {
     return JSON.parse(JSON.stringify(step)) as ConnectionStep;
   }
   const host: ConnectionFlowHost = {
-    async beginConnectionFlow({ id, pluginId, address: input, deviceId, guideTopic }) {
+    async beginConnectionFlow({ id, pluginId, address: input, deviceId, guideTopic, admin }) {
       const plugin = options.resolve(pluginId);
       if (!plugin) throw Error('forbidden');
       if (!plugin.manifest.sourceCapabilities?.includes('connectionFlow') || !plugin.beginConnectionFlow) throw Error('unsupported');
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || pending.has(id) || !deviceId || deviceId.length > 256) throw Error('request');
       const address = endpoint(input);
-      if (guideTopic !== undefined && (!guideTopic ||
-        plugin.manifest.connectionGuide?.topics.find(topic => topic.id === guideTopic)?.action?.address !== address))
+      if (guideTopic === undefined && admin !== undefined) throw Error('forbidden');
+      const grant = guideTopic && admin && options.admin?.(pluginId, admin.slotId, admin.revision);
+      if (guideTopic !== undefined && (!grant || !plugin.manifest.connectionGuide?.topics.find(topic => topic.id === guideTopic)?.action ||
+        endpoint(grant.address) !== address || grant.deviceId !== deviceId))
         throw Error('forbidden');
-      const item: Pending = { pluginId, controller: new AbortController() };
+      const item: Pending = { pluginId, controller: new AbortController(), verify: grant ? grant.verify : undefined };
       pending.set(id, item);
       try {
+        await item.verify?.();
+        ensureCurrent(id, item);
         item.flow = await plugin.beginConnectionFlow({
           address, deviceId, appVersion: options.version, locale: options.locale(), ...guideTopic && { guideTopic },
           nativeApi: options.nativeTransport === true && !!plugin.manifest.nativeApiUserAgent,
-          signal: item.controller.signal, storage: createScopedStorage(createMemoryBackend(), pluginId, id),
+          signal: item.controller.signal, storage: grant ? grant.storage : createScopedStorage(createMemoryBackend(), pluginId, id),
           fetch: options.fetchSource?.(address, pluginId),
         });
         if (typeof item.flow?.submit !== 'function') throw Error('response');
@@ -135,6 +145,8 @@ export function connectionFlows(options: {
       const inputs = pluginInputValues(item.page.schema, values);
       item.submitting = true;
       try {
+        await item.verify?.();
+        ensureCurrent(id, item);
         const page = await item.flow.submit(inputs, item.controller.signal);
         return await present(id, item, page);
       } catch (error) {

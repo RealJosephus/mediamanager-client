@@ -1986,7 +1986,7 @@ export interface UiSchemaDocument {
 export interface SourceConnectionGuide {
   readonly title: string;
   readonly topics: readonly { readonly id: string; readonly title: string; readonly steps: readonly string[];
-    readonly action?: { readonly label: string; readonly address: string } }[];
+    readonly action?: { readonly label: string } }[];
   readonly steps: Readonly<Record<string, { readonly text: string; readonly example?: string }>>;
   /** Translation keys are title, topic.<id>, action.<id> and step.<id>. */
   readonly i18n?: UiSchemaDocument['i18n'];
@@ -1997,7 +1997,7 @@ export function localizeConnectionGuide(guide: SourceConnectionGuide, locale: st
     title: resolveSchemaText(guide, 'title', guide.title, locale),
     topics: guide.topics.map(topic => ({
       id: topic.id, title: resolveSchemaText(guide, 'topic.' + topic.id, topic.title, locale),
-      ...topic.action && { action: { address: topic.action.address,
+      ...topic.action && { action: {
         label: resolveSchemaText(guide, 'action.' + topic.id, topic.action.label, locale) } },
       steps: topic.steps.map(id => {
         const { text, example } = guide.steps[id]!;
@@ -2289,9 +2289,7 @@ function validConnectionGuide(guide: unknown) {
     keys.set('topic.' + topic.id, 160);
     if (topic.action !== undefined) {
       const action = topic.action;
-      if (!only(action, ['label', 'address']) || !text(action.label, 128)
-        || typeof action.address !== 'string' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(action.address)
-        || Number(action.address.split(':')[2]) < 1024 || Number(action.address.split(':')[2]) > 65535) return false;
+      if (!only(action, ['label']) || !text(action.label, 128)) return false;
       keys.set('action.' + topic.id, 128);
     }
     for (const id of topic.steps) {
@@ -2406,7 +2404,8 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   }
   if (raw.connectionGuide !== undefined && (raw.slot !== 'source' || !validConnectionGuide(raw.connectionGuide)
     || (raw.connectionGuide as SourceConnectionGuide).topics.some(topic => topic.action) &&
-      (!Array.isArray(raw.sourceCapabilities) || !raw.sourceCapabilities.includes('connectionFlow')))) {
+      (!Array.isArray(raw.sourceCapabilities) || !raw.sourceCapabilities.includes('connectionFlow')
+        || !raw.sourceCapabilities.includes('declarativeAdmin')))) {
     errors.push('Invalid source connection guide.');
   }
   if (raw.serverProbe !== undefined) {

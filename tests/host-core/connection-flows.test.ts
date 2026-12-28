@@ -141,30 +141,40 @@ test('reading a source guide needs no address, session, network or plugin code',
   assert.equal(validatePluginManifest({ ...plugin, sourceCapabilities: undefined, slot: 'workspace' }).valid, false);
 });
 
-test('a guide action is bound to the declared local endpoint and one explicit topic', async () => {
-  const topic = { id: 'connect', title: 'Connect locally', steps: ['start'] };
-  const attach = (address: string) => ({ ...manifest, connectionGuide: { title: 'Help',
-    topics: [{ ...topic, action: { label: 'Open', address } }], steps: { start: { text: 'Start on this machine' } } } });
-  const address = 'http://127.0.0.1:18500';
-  const plugin = attach(address);
+test('a guide action can only use its current administrative slot and its own read-only session', async () => {
+  const topic = { id: 'connect', title: 'Manage this server', steps: ['start'], action: { label: 'Open' } };
+  const plugin: SourcePlugin['manifest'] = { ...manifest, sourceCapabilities: ['connectionFlow', 'declarativeAdmin'],
+    connectionGuide: { title: 'Help', topics: [topic], steps: { start: { text: 'Start on this server' } } } };
   assert.equal(validatePluginManifest(plugin).valid, true);
-  for (const bad of [address + '/other', address + '?query', 'http://localhost:18500', 'http://127.0.0.1:99999',
-    'http://127.0.0.1:1023', 'http://user@127.0.0.1:18500', 'https://other.invalid']) {
-    assert.equal(validatePluginManifest(attach(bad)).valid, false);
-  }
-  assert.equal(validatePluginManifest({ ...plugin, sourceCapabilities: ['playback'] }).valid, false);
+  assert.equal(validatePluginManifest({ ...plugin, connectionGuide: { ...plugin.connectionGuide,
+    topics: [{ ...topic, action: { label: 'Open', address: 'http://127.0.0.1:18500' } }] } }).valid, false);
+  assert.equal(validatePluginManifest({ ...plugin, sourceCapabilities: ['connectionFlow'] }).valid, false);
   let count = 0;
-  const source = provider(async context => {
-    count++;
-    assert.equal(context.guideTopic, topic.id);
-    return { page: { title: 'Reviewed' }, async submit() { throw Error('unexpected'); } };
-  });
-  const hub = createLibraryHub([{ ...source, manifest: plugin }], '1');
+  const source: SourcePlugin = { manifest: plugin,
+    async connect(_values, context) {
+      await context.storage.set('private', 'session');
+      return { serverId: 'home', serverName: 'Server', address: request.address, userId: 'admin', playable: true,
+        async signOut() {}, async loadAdminState() { return { schema: page.schema!, values: {}, baselineSnapshot: {} }; } };
+    },
+    async beginConnectionFlow(context) {
+      count++;
+      assert.equal(context.guideTopic, topic.id);
+      assert.equal(context.address, 'https://sample.invalid/base');
+      assert.equal(await context.storage.get('private'), 'session');
+      await assert.rejects(context.storage.set('private', 'no'), /forbidden/);
+      return { page: { title: 'Reviewed' }, async submit() { throw Error('unexpected'); } };
+    } };
+  const hub = createLibraryHub([source], '1');
   try {
-    await assert.rejects(hub.beginConnectionFlow({ ...request, guideTopic: topic.id }), /forbidden/);
-    await assert.rejects(hub.beginConnectionFlow({ ...request, address, guideTopic: 'unknown' }), /forbidden/);
+    const slot = await hub.connectSlot({ pluginId: plugin.id, deviceId: request.deviceId, values: { address: request.address } });
+    const view = await hub.loadAdminView(slot.slotId);
+    const input = { ...request, guideTopic: topic.id, admin: { slotId: slot.slotId, revision: view.revision } };
+    await assert.rejects(hub.beginConnectionFlow({ ...input, admin: undefined }), /forbidden/);
+    await assert.rejects(hub.beginConnectionFlow({ ...input, guideTopic: 'unknown' }), /forbidden/);
+    await assert.rejects(hub.beginConnectionFlow({ ...input, address: 'https://other.invalid' }), /forbidden/);
+    await assert.rejects(hub.beginConnectionFlow({ ...input, deviceId: 'other' }), /forbidden/);
     assert.equal(count, 0);
-    assert.equal((await hub.beginConnectionFlow({ ...request, address, guideTopic: topic.id })).title, 'Reviewed');
+    assert.equal((await hub.beginConnectionFlow(input)).title, 'Reviewed');
     assert.equal(count, 1);
   } finally { await hub.close(); }
 });

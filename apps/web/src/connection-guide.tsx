@@ -32,7 +32,8 @@ function Example({ text }: { text: string }) {
   </div>;
 }
 
-export function ConnectionGuide({ guide, locale, topicId, select, close, source, pluginId }: {
+export function ConnectionGuide({ guide, locale, topicId, select, close, source, pluginId, slot, revision }: {
+  slot?: { address?: string; deviceId: string; slotId: string }; revision?: string;
   source?: ReturnType<typeof openLibrarySource>; pluginId: string;
   guide: SourceConnectionGuide; locale: string; topicId?: string; select(id?: string): void; close(): void;
 }) {
@@ -57,11 +58,12 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
   if (flow.active) return <ConnectionSteps flow={flow} locale={locale} />;
   return <section className="connection-guide" ref={panel}>
     <h3 tabIndex={-1} dir="auto">{topic?.title ?? title}</h3>
-    {topic?.action && source && <button className="primary" type="button" onClick={() => flow.begin({
+    {topic?.action && source && slot?.address && revision && <button className="primary" type="button" onClick={() => flow.begin({
       beginConnectionFlow: request => source.call('beginConnectionFlow', request),
       submitConnectionFlow: (id, revision, values) => source.call('submitConnectionFlow', id, revision, values),
       cancelConnectionFlow: id => source.call('cancelConnectionFlow', id),
-    }, { id: createDeviceId(), deviceId: createDeviceId(), address: topic.action!.address, pluginId, guideTopic: topic.id })}>
+    }, { id: createDeviceId(), deviceId: slot.deviceId, address: slot.address!, pluginId, guideTopic: topic.id,
+      admin: { slotId: slot.slotId, revision } })}>
       {topic.action.label}</button>}
     {topic ? <ol key={topic.id}>
       {topic.steps.map((step, index) => <li key={step.id}>

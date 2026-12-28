@@ -9,6 +9,8 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
+import { migrationServer } from './migration-server.mjs';
+import { librarySettings } from '../browser/library-controls.mjs';
 import { localizeConnectionGuide, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationRoute } from '../../packages/plugins/source-mediamanager/migration-route.mjs';
 
@@ -47,7 +49,7 @@ test('all guide translations cover the same offline instructions and command exa
     for (const [i, topic] of translated.topics.entries()) {
       assert.notEqual(topic.title, original.topics[i].title);
       assert.notEqual(topic.action.label, original.topics[i].action.label);
-      assert.equal(topic.action.address, 'http://127.0.0.1:17747');
+      assert.deepEqual(Object.keys(topic.action), ['label']);
       for (const [j, step] of topic.steps.entries()) {
         assert.notEqual(step.text, original.topics[i].steps[j].text);
         assert.equal(step.example, original.topics[i].steps[j].example);
@@ -66,7 +68,6 @@ test('production setup from the client survives a stopped database export and a 
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const server = file => import(pathToFileURL(resolve(cwd, file)).href);
   const { startProductionInstance } = await server('src/main.js');
-  const { startAssistant } = await server('tools/database/assistant.ts');
   const { PostgresDatabase } = await server('src/database/postgres.js');
   const { dropPostgresTestDatabase } = await server('tests/database/postgres-fixture.ts');
   const work = await realpath(await mkdtemp(join(tmpdir(), 'mm setup-')));
@@ -203,33 +204,40 @@ test('production setup from the client survives a stopped database export and a 
   await visit(second, false);
 
   async function guided(topic, name, extra, db) {
-    const { server: helper, code } = await startAssistant(['--workspace', work, '--client-origin', player, ...extra],
-      { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: db }, 17747,
-      error => t.diagnostic('Assistant rejected migration: ' + error.name));
+    const { base, close } = await migrationServer(t, { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: second,
+      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra });
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
     page.setDefaultTimeout(20000);
     const button = name => page.getByRole('button', { name, exact: true });
     const requests = [];
     page.on('request', request => {
-      if (request.url().startsWith('http://127.0.0.1:17747/')) requests.push(request.url());
+      if (new URL(request.url()).pathname === '/System/Migrations') requests.push(request.url());
     });
     const steps = page.locator('.connection-steps');
     try {
-      await page.goto(player);
-      await button('Media library').click();
-      await page.getByRole('button', { name: /Create or migrate a server/ }).click();
+      if (topic === 'to-jellyfin') {
+        await page.goto(player);
+        await button('Media library').click();
+        await page.getByLabel('Server URL').fill(base);
+        await page.getByLabel('Server URL').press('Tab');
+      } else await page.goto(base);
+      await page.locator('.server-name').getByText('Studio').waitFor();
+      await page.getByLabel('Username', { exact: true }).fill(owner);
+      await page.getByLabel('Password', { exact: true }).fill(password);
+      await button('Sign in').click();
+      await librarySettings(page, 1).click();
+      await button('Manage server').click();
+      await button('Create or migrate a server').click();
       await page.locator('[data-topic="' + topic + '"]').click();
+      assert.deepEqual(requests, []);
       await button('Open migration assistant').click();
       await button('Continue').click();
-      const field = steps.getByLabel('Pairing code', { exact: true });
-      await field.waitFor();
-      assert.equal(await field.getAttribute('type'), 'password');
-      assert.deepEqual(requests, []);
-      await field.fill(code);
-      await button('Pair').click();
       await steps.getByLabel('New folder', { exact: true }).fill(name);
-      if (topic === 'from-jellyfin') await steps.getByRole('switch', { name: /Reserve the stopped/ }).click();
-      await steps.getByRole('switch', { name: 'Both services are stopped' }).click();
+      if (topic === 'from-jellyfin') {
+        await steps.getByLabel('New PostgreSQL schema').fill(db);
+        await steps.getByRole('switch', { name: /Reserve the stopped/ }).click();
+      }
+      await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
       await button('Review').click();
       if (topic === 'from-jellyfin') {
         await steps.getByRole('heading', { name: 'Media folders' }).waitFor();
@@ -238,9 +246,10 @@ test('production setup from the client survives a stopped database export and a 
       }
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.ok((await steps.innerText()).includes(seed.serverId));
-      assert.ok(!(await steps.innerText()).includes(code));
+      assert.ok(!(await steps.innerText()).includes(environment.MEDIAMANAGER_POSTGRES));
       await assert.rejects(readFile(join(work, name, 'instance/config/system.xml')), { code: 'ENOENT' });
       await steps.getByRole('switch', { name: /I checked the paths/ }).click();
+      await steps.getByRole('switch', { name: /I approve a temporary/ }).click();
       await button('Start migration').click();
       for (let count = 0; count < 60; count++) {
         const status = steps.getByRole('heading');
@@ -250,20 +259,19 @@ test('production setup from the client survives a stopped database export and a 
         await button('Check progress').click();
       }
       assert.match(await steps.innerText(), /Verification complete/);
-      assert.deepEqual([...new Set(requests)], ['http://127.0.0.1:17747/v1/migration']);
+      assert.deepEqual([...new Set(requests)], [base + '/System/Migrations']);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
       await button('Done').click();
       await button('Open migration assistant').waitFor();
       return join(work, name, 'instance');
     } finally {
       await page.close();
-      helper.closeAllConnections();
-      await new Promise(resolve => helper.close(resolve));
+      await close();
     }
   }
-  const native = await guided('to-jellyfin', 'native', ['--instance', root], second);
+  const native = await guided('to-jellyfin', 'native', undefined, second);
   const third = schema();
-  environment.MEDIAMANAGER_INSTANCE = await guided('from-jellyfin', 'third', ['--jellyfin', native], third);
+  environment.MEDIAMANAGER_INSTANCE = await guided('from-jellyfin', 'third', native, third);
   schemas.push(third);
   await assert.rejects(readFile(join(environment.MEDIAMANAGER_INSTANCE, 'data/data/jellyfin.db')), { code: 'ENOENT' });
   await visit(third, false);

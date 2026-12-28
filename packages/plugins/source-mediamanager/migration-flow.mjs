@@ -22,11 +22,11 @@ function clean(value) {
 /** @param {string} bytes */
 function capacity(bytes) { return (Number(bytes) / 1073741824).toFixed(2) + ' GiB'; }
 
-/** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context @returns {Flow} */
-export function migrationAssistant(context) {
-  const endpoint = 'http://127.0.0.1:17747';
+/** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
+ * @param {(body:object, signal:AbortSignal) => Promise<any>} send @returns {Flow} */
+export function migrationFlow(context, send) {
   const direction = context.guideTopic;
-  if (!direction || context.address !== endpoint) throw Error('address');
+  if (!direction || !context.address) throw Error('address');
   const translate = localize({ ...labels, ...access, ...messages }, context.locale);
   /** @param {string} key */
   const tr = key => {
@@ -34,17 +34,17 @@ export function migrationAssistant(context) {
     return text === key && Object.hasOwn(messages, key) ? messages[key][0] : text;
   };
   const fresh = direction === 'create';
-  const labelsForSteps = ['Deployment', 'Pair', 'Folders', 'Review', 'Result'].map(label => tr(label));
+  const labelsForSteps = ['Deployment', 'Folders', 'Review', 'Result'].map(label => tr(label));
   /** @type {Flow['submit']} */
   let submit = async () => { throw Error('configuration-changed'); };
-  let secret = '', proof = '';
+  let reviewed = '', running = '';
   /** @param {number} current @param {string} title @param {string[]} lines
    * @param {Field[]} [fields] @param {string} [next] @param {Flow['submit']} [action] @returns {Page} */
   function show(current, title, lines, fields, next, action) {
     if (action) submit = action;
     const description = lines.filter(Boolean).join('\n\n');
     if (description.length > 8150) return { title: tr('Review on the server'), description: tr('Use the manual inventory for this large plan.') };
-    return { title: tr(title), description, progress: { labels: labelsForSteps, current },
+    return { title: tr(title), description, progress: { labels: labelsForSteps, current: current > 0 ? current - 1 : current },
       ...next && { submitLabel: tr(next) },
       ...fields?.length && { schema: { version: 1, sections: [{ id: 'migrate', title: tr(title), fields }] } } };
   }
@@ -55,36 +55,41 @@ export function migrationAssistant(context) {
   }
   /** @param {string} id @param {string} label @returns {Field} */
   function toggle(id, label) { return { id, label: tr(label), kind: 'switch', defaultValue: false }; }
-  /** @param {object} body @param {AbortSignal} signal */
-  async function send(body, signal) {
-    const response = await (context.fetch ?? fetch)(endpoint + '/v1/migration', {
-      method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
-      headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    });
-    if (response.status === 403 || response.redirected) throw Error('address');
-    const data = await response.json();
-    if (!data || !response.ok && !data.problem) throw Error('response');
-    return data;
-  }
   /** @param {AbortSignal} signal */
   async function status(signal) {
-    const info = await send({ action: 'status' }, signal);
-    if (!proof || info.proof !== proof) throw Error('address');
+    let info;
+    try { info = await send({ action: 'status' }, signal); }
+    catch (error) {
+      if (!running || signal.aborted || error instanceof Error && ['unauthorized', 'forbidden'].includes(error.message)) throw error;
+      return { id: running, state: 'running' };
+    }
+    if (info.problem && !info.state) return { state: 'failed', problem: info.problem };
+    if (info.state === 'idle') {
+      if (running) return { state: 'failed', problem: 'changed' };
+      return info;
+    }
+    if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
+    running = info.id;
+    if (info.state === 'done' || info.state === 'failed') {
+      await send({ action: 'acknowledge', id: running }, signal).catch(() => undefined);
+    }
     return info;
   }
   /** @param {string} problem */
   function reason(problem) {
-    if (problem === 'stopped' || problem === 'confirm') return tr('Stop both services and confirm before continuing.');
+    if (problem === 'active') return tr('Another migration is active. Check its result first.');
+    if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
+    if (problem === 'stopped' || problem === 'confirm') return tr('Stop the other server and confirm before continuing.');
     if (problem === 'exists' || problem === 'name' || problem === 'overlap') return tr('Choose an unused folder name outside the source.');
     if (problem === 'template' || problem === 'accounts') return tr('Provide a stopped Emby template with matching accounts.');
     if (problem === 'changed') return tr('The source or plan changed. Review it again.');
     if (problem === 'source') return tr('Choose one source under the workspace or set it on the server.');
-    return tr('Check the assistant terminal and the original files before retrying.');
+    return tr('Check the server permissions, space and original files before retrying.');
   }
   /** @param {any} data @returns {Page} */
   function outcome(data) {
     if (data.state === 'running') return show(4, 'Migration in progress',
-      [tr('Keep the assistant open. Reconnect with the same code to check the result.')], [], 'Check progress',
+      [tr('MediaManager will be offline during conversion. Check progress again after it restarts.')], [], 'Check progress',
       async (_, signal) => outcome(await status(signal)));
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
@@ -103,6 +108,7 @@ export function migrationAssistant(context) {
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
   function mapFolders(route, id, plan, problem = '') {
+    reviewed = id;
     const folders = plan.storage?.folders ?? [];
     if (!route.inbound || !folders.length) return review(route, id, plan);
     if (folders.length > 120 || folders.some(f => clean(f.root) !== f.root || f.identityRoot.length > 220))
@@ -141,6 +147,7 @@ export function migrationAssistant(context) {
     users.forEach((user, i) => fields.push(person('user' + i, clean(user.name) + ' · ' + clean(user.id) + ' → Emby')));
     const reused = plan.metadataMode === 'reuse';
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
+    fields.push(toggle('maintenance', 'I approve a temporary interruption of this server for conversion.'));
     fields.push(toggle('confirm', 'I checked the paths and approve writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(f => clean(f.identityRoot) + ' → ' + clean(f.root) + ' · ' +
       tr(f.status) + (f.rcloneMount ? ' · rclone ' + clean(f.rcloneMount) : '') +
@@ -154,15 +161,24 @@ export function migrationAssistant(context) {
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
-      tr('Keep the assistant open. Reconnect with the same code to check the result.'),
+      tr('MediaManager will be offline during conversion. Check progress again after it restarts.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
-      if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
+      if (!values.confirm || !values.maintenance || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
       if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'));
       const pairs = users.map((user, i) => [user.id, values['user' + i]]);
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length) return review(route, id, plan, reason('accounts'));
-      const started = await send({ action: 'execute', id, confirm: true, stopped: true, exclusive: reused,
-        owner: values.owner, password: values.password, repeat: values.repeat, users: Object.fromEntries(pairs) }, signal);
-      return outcome(started);
+      running = id;
+      reviewed = '';
+      try {
+        const started = await send({ action: 'execute', id, confirm: true, stopped: true, maintenance: true, exclusive: reused,
+          owner: values.owner, password: values.password, repeat: values.repeat, users: Object.fromEntries(pairs) }, signal);
+        if (started.problem) return outcome(started);
+        if (started.id !== id || started.direction !== direction) throw Error('response');
+        return outcome(started);
+      } catch (error) {
+        if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
+        return outcome(await status(signal));
+      }
     });
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {{schema:string,workspace:string}} settings
@@ -170,19 +186,19 @@ export function migrationAssistant(context) {
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
     const fields = [];
-    if (!fresh) fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
-      defaultValue: String(prior.source ?? ''), description: tr('Leave blank to use the installation detected by the assistant.') });
+    if (route.inbound) fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
+      defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
     fields.push({ id: 'name', kind: 'text', label: tr('New folder'), required: true,
-      defaultValue: String(prior.name ?? route.targetName + '-new') },
-    { id: 'schema', kind: 'text', label: route.inbound || fresh ? tr('New PostgreSQL schema') : tr('Existing PostgreSQL schema'),
-      required: true, defaultValue: String(prior.schema ?? settings.schema) });
+      defaultValue: String(prior.name ?? route.targetName + '-new') });
+    if (route.inbound || fresh) fields.push({ id: 'schema', kind: 'text', label: tr('New PostgreSQL schema'),
+      required: true, defaultValue: String(prior.schema ?? settings.schema.slice(0, 36) + '_new') });
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
     if (route.canCompact) fields.push(toggle('compact', 'Reserve the stopped local SQLite database to save space'));
-    if (route.canReuse) fields.push(toggle('reuse', 'Reuse the original metadata folder'));
-    if (!fresh) fields.push(toggle('stopped', 'Both services are stopped'));
+    if (route.inbound && route.canReuse) fields.push(toggle('reuse', 'Reuse the original metadata folder'));
+    if (!fresh) fields.push(toggle('stopped', 'The other server is stopped'));
     return show(2, 'Folders', [problem, clean(settings.workspace), ...tips], fields, 'Review', async (values, signal) => {
       if (!fresh && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
-      const data = await send({ ...values, action: 'review', direction }, signal);
+      const data = await send({ ...values, schema: values.schema ?? settings.schema, action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), values);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       return mapFolders(route, data.id, data.plan);
@@ -192,28 +208,24 @@ export function migrationAssistant(context) {
   const fields = [select('location', 'Access', fresh ? ['local', 'ssh'] : ['local', 'ssh', 'transfer', 'account'])];
   if (!fresh) fields.push(select('source', 'Source', ['host', 'docker']));
   fields.push(select('target', 'Destination', ['host', 'docker']), select('storage', 'Media folders', ['disk', 'mount']));
-  const page = show(0, 'Deployment', [tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue',
-    async values => {
+  const page = show(0, 'Deployment', [clean(context.address), tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue',
+    async (values, signal) => {
       const route = migrationRoute(direction, { source: String(values.source ?? 'host'), target: String(values.target),
         storage: String(values.storage), location: String(values.location) });
       const heading = [route.sourceName, route.targetName].filter(Boolean).join(' → ');
       if (route.account) return show(0, 'Administrator', [heading,
         tr('Use the admin dashboard to review users, libraries and available backups. A full conversion needs permission to the stopped files.')]);
       const tips = [heading,
-        route.readVolume ? tr('Stop the source container. Use its persistent data volume, including separate configuration mounts.') : '',
+        route.inbound && route.readVolume ? tr('Stop the source container. Use its persistent data volume, including separate configuration mounts.') : '',
         route.writeVolume ? tr('Bind the new folder to the destination container. Keep its old volume disconnected.') : '',
         values.location === 'transfer' ? tr('Stage a stopped copy on the receiving host. A database-only transfer can read PostgreSQL there.') : '',
         route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : ''].filter(Boolean);
-      return show(1, 'Pair', [...tips, tr('Start the assistant in MediaManager on the server. Enter its private code.'),
-        'npm run instance:assistant', route.remote ? tr('Verify the SSH host key first. Forward only to your own computer.') + '\n' +
-        'ssh -a -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:17747:127.0.0.1:17747 operator@media-host' : ''],
-      [{ id: 'code', kind: 'secret', label: tr('Pairing code'), required: true }], 'Pair', async (input, signal) => {
-        const code = String(input.code ?? '').trim();
-        if (!/^[\w-]{32}\.[\w-]{22}$/u.test(code)) throw Error('address');
-        [secret, proof] = code.split('.');
-        const info = await status(signal);
-        return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
-      });
+      if (values.location === 'ssh') tips.push(tr('Verify the SSH host key first. Forward only to your own computer.') +
+        '\nssh -a -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18096:127.0.0.1:8096 operator@media-host');
+      const info = await status(signal);
+      return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
     });
-  return { page, submit: (values, signal) => submit(values, signal), dispose() { secret = ''; proof = ''; } };
+  return { page, submit: (values, signal) => submit(values, signal), async dispose() {
+    if (reviewed && !running) await send({ action: 'cancel', id: reviewed }, AbortSignal.timeout(3000)).catch(() => undefined);
+  } };
 }

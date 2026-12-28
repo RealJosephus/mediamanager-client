@@ -4,7 +4,7 @@ import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
-import { migrationAssistant } from './migration-assistant.mjs';
+import { migrationFlow } from './migration-flow.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminFeeds, adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
@@ -981,8 +981,22 @@ async function openAdminKey(address, token, context, storedServerId) {
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */
 export async function beginConnectionFlow(context) {
-  if (context.guideTopic) return migrationAssistant(context);
   const root = serverRoot(context.address ?? '');
+  if (context.guideTopic) {
+    const saved = await context.storage.get('admin-key') || await context.storage.get('session');
+    if (!saved) throw Error('unauthorized');
+    const credentials = JSON.parse(saved);
+    if (typeof credentials?.address !== 'string' || serverRoot(credentials.address) !== root) throw Error('forbidden');
+    const token = credentials.login?.AccessToken ?? credentials.token;
+    if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw Error('unauthorized');
+    const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, () => token);
+    return migrationFlow(context, async (input, signal) => {
+      const response = await request('System/Migrations', { method: 'POST', body: JSON.stringify(input),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) });
+      if (response.redirected) throw Error('address');
+      return response.json();
+    });
+  }
   const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch);
   return connectionFlow(request, context, 'mediamanager');
 }

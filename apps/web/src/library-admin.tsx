@@ -113,7 +113,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
     {reading && guide && <Modal title={slot.serverName} className="mm-connect-wizard" dismissOnBackdrop
       navigation={{ icon: 'back' }} onCancel={leaveGuide}>
       <div className="connection-body"><ConnectionGuide guide={guide} locale={locale} topicId={reading.topic}
-        pluginId={slot.pluginId} source={source}
+        pluginId={slot.pluginId} source={source} slot={slot} revision={admin.view?.revision}
         select={topic => readGuide({ topic })} close={() => readGuide(undefined)} /></div>
     </Modal>}
     {admin.busy && !admin.refreshing && <p role="status">{t('admin:loading')}</p>}

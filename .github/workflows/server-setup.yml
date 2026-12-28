@@ -15,6 +15,7 @@ on:
       - 'packages/plugins/source-mediamanager/migration-*.mjs'
       - 'tests/integration/server-setup.mjs'
       - 'tests/integration/emby-migration.mjs'
+      - 'tests/integration/migration-server.mjs'
   workflow_dispatch:
 
 permissions:

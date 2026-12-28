@@ -9,7 +9,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
-import { migrationAssistant } from '../../packages/plugins/source-mediamanager/migration-assistant.mjs';
+import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { migrationServer } from './migration-server.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
@@ -47,13 +48,13 @@ async function withEmby(folder, run) {
   } finally { docker('stop', '--time', '60', name); }
 }
 
-test('the client assistant imports stopped Emby data and returns it to a new official container', {
+test('the selected server imports stopped Emby data and returns it to a new official container', {
   timeout: 300000,
 }, async t => {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const read = file => import(pathToFileURL(resolve(cwd, file)).href);
-  const { startAssistant } = await read('tools/database/assistant.ts');
+  const { prepareInstance } = await read('tools/database/prepare-instance.ts');
   const { startProductionInstance } = await read('src/main.js');
   const { PostgresDatabase } = await read('src/database/postgres.js');
   const { dropPostgresTestDatabase } = await read('tests/database/postgres-fixture.ts');
@@ -81,28 +82,52 @@ test('the client assistant imports stopped Emby data and returns it to a new off
     MEDIAMANAGER_POSTGRES_SCHEMA: schema, MEDIAMANAGER_INSTANCE: media };
   async function perform(direction, folder) {
     const inbound = direction === 'from-emby';
-    const { server, code } = await startAssistant(['--workspace', workspace, '--emby', original, '--instance', media],
-      environment, 17747, e => t.diagnostic('Assistant failure ' + e.name));
-    const flow = migrationAssistant({ address: 'http://127.0.0.1:17747', guideTopic: direction, deviceId: randomUUID(),
-      appVersion: '1.0', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'temporary', randomUUID()) });
-    let page = flow.page;
-    async function submit(input) {
-      assert.ok(page.submitLabel);
-      if (page.schema) assert.ok(validateUiSchema(page.schema).valid, 'Invalid ' + page.title + ' schema');
-      const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
-      page = await flow.submit(values, AbortSignal.timeout(40000));
-      const serialized = JSON.stringify(page);
-      for (const secret of [newPassword, oldPassword, code, environment.MEDIAMANAGER_POSTGRES]) assert.ok(!serialized.includes(secret));
+    const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
+      MEDIAMANAGER_MIGRATION_EMBY: original };
+    if (inbound) {
+      selected.MEDIAMANAGER_INSTANCE = join(workspace, 'setup');
+      selected.MEDIAMANAGER_POSTGRES_SCHEMA = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
+      await prepareInstance(['--new', selected.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES',
+        '--schema', selected.MEDIAMANAGER_POSTGRES_SCHEMA], selected);
+      t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: selected.MEDIAMANAGER_POSTGRES,
+        schema: selected.MEDIAMANAGER_POSTGRES_SCHEMA })));
     }
+    const server = await migrationServer(t, selected);
+    const deviceId = randomUUID();
+    async function performRequest(path, body) {
+      const result = await fetch(server.base + '/' + path, { method: body ? 'POST' : 'GET', signal: t.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="CI", Device="Mobile", DeviceId="' + deviceId + '", Version="1"' },
+        body: JSON.stringify(body) });
+      assert.ok(result.ok, path + ' ' + result.status);
+      return result;
+    }
+    let flow;
     try {
+      if (inbound) {
+        await performRequest('Startup/User');
+        await performRequest('Startup/User', { Name: name, Password: newPassword });
+        await performRequest('Startup/Complete', {});
+      }
+      const login = await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: newPassword })).json();
+      const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
+      await storage.set('session', JSON.stringify({ address: server.base, login }));
+      flow = await beginConnectionFlow({ address: server.base, guideTopic: direction, deviceId, appVersion: '1.0', locale: 'en-US', storage });
+      let page = flow.page;
+      async function submit(input) {
+        assert.ok(page.submitLabel);
+        if (page.schema) assert.ok(validateUiSchema(page.schema).valid, 'Invalid ' + page.title + ' schema');
+        const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
+        page = await flow.submit(values, AbortSignal.timeout(40000));
+        const serialized = JSON.stringify(page);
+        for (const secret of [newPassword, oldPassword, login.AccessToken, environment.MEDIAMANAGER_POSTGRES]) assert.ok(!serialized.includes(secret));
+      }
       await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
-      await submit({ code });
-      await submit({ name: folder, stopped: true });
+      await submit({ name: folder, schema, stopped: true });
       if (page.title === 'Media folders') await submit({});
       assert.equal(page.title, 'Review migration', page.description);
       const owner = page.schema.sections[0].fields.find(f => f.id === 'owner');
       if (inbound) assert.ok(owner);
-      await submit({ confirm: true, ...inbound && { owner: owner.options.find(o => o.label.startsWith(name + ' · ')).value,
+      await submit({ confirm: true, maintenance: true, ...inbound && { owner: owner.options.find(o => o.label.startsWith(name + ' · ')).value,
         password: newPassword, repeat: newPassword } });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
         await sleep(250);
@@ -113,9 +138,8 @@ test('the client assistant imports stopped Emby data and returns it to a new off
       t.diagnostic(JSON.stringify({ direction, records: report.sourceRecords, changes: report.changes,
         issues: report.issues.length, conflicts: report.issues.filter(row => row.status === 'conflict').length }));
     } finally {
-      await flow.dispose?.();
-      server.closeAllConnections();
-      await new Promise(resolve => server.close(resolve));
+      await flow?.dispose?.();
+      await server.close();
     }
   }
   await perform('from-emby', 'media');

@@ -323,6 +323,26 @@ export function createLibraryHub(
   let catalogRevision = 0;
   let closed = false;
   const assistance = connectionFlows({
+    admin(pluginId, slotId, revision) {
+      const slot = runtimes.get(slotId)?.slot;
+      if (!slot?.address || slot.pluginId !== pluginId || !slot.capabilities.includes('declarativeAdmin')
+        || adminSnapshot(slotId, revision).account) throw Error('forbidden');
+      const session = requireAdmin(slotId);
+      if (!session.loadAdminState) throw Error('forbidden');
+      const grant = adminGrant(slotId, session, false);
+      const storage = mediaStore?.scopedPluginStorage(pluginId, slotId, true, slot.loginRevision ?? 0)
+        ?? createScopedStorage(storageBackend, pluginId, slotId);
+      async function verify() {
+        if (mediaStore) await grant.verify();
+        grant.check();
+      }
+      const deny = async () => { throw Error('forbidden'); };
+      return { address: slot.address, deviceId: slot.deviceId, verify, storage: {
+        async get(key) { await verify(); return storage.get(key); },
+        async listKeys() { await verify(); return storage.listKeys(); },
+        set: deny, delete: deny,
+      } };
+    },
     resolve: id => !closed && enabledPlugins.has(id) && !disabling.has(id) ? pluginMap.get(id) : undefined,
     version, locale: () => locale, nativeTransport: options.nativeTransport, fetchSource: options.fetchSource,
   });
