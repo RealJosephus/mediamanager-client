@@ -411,6 +411,31 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         let state = player.status();
         state.paused && state.position.is_some_and(|p| (p - 0.125).abs() < 0.01)
     });
+    for (cue, rate) in [(2.25, 1.5), (1.0, 0.75), (0.125, 1.0)] {
+        assert!(player.seek_on_track(next.track_revision, cue)?);
+        until("the paused song did not reach the lyric", || {
+            let state = player.status();
+            state.paused
+                && !state.buffering
+                && state.position.is_some_and(|p| (p - cue).abs() < 0.01)
+        });
+        player.set_playback_level(next.track_revision, "rate", rate)?;
+        until("the paused speed change did not settle", || {
+            let state = player.status();
+            !state.buffering && state.levels.rate == Some(rate)
+        });
+        // Observe multiple output periods, past mpv's provisional seek time.
+        for _ in 0..8 {
+            sleep(Duration::from_millis(50));
+            let state = player.status();
+            assert_eq!(state.track_revision, next.track_revision);
+            assert!(
+                state.paused && state.position.is_some_and(|p| (p - cue).abs() < 0.01),
+                "lyric at {cue} moved to {:?} at speed {rate}",
+                state.position
+            );
+        }
+    }
     player.queue_music(next.track_revision, "", 0.0, "")?;
     player.stop()?;
     until("music output did not close", || player.status().idle);

@@ -73,10 +73,34 @@ impl<S> NativePlayer<S> {
         if revision == 0 || self.track_revision.get() != revision {
             return Err("The selected media has changed".into());
         }
-        if self.playback_levels().value(key).is_none() {
+        let Some(previous) = self.playback_levels().value(key) else {
             return Err("Playback setting unavailable on this output".into());
-        }
+        };
+        // The audio clock subtracts speed * output delay from the written
+        // timestamp. A paused queue still holds samples at the old speed.
+        // Refill it at the same lyric instead of retiming those samples.
+        let anchor = if key == "rate"
+            && previous != value
+            && self.property(c"current-tracks/video/id").is_none()
+        {
+            self.paused_anchor()
+        } else {
+            None
+        };
         self.command(&["set", name, &setting])?;
+        if let Some(position) = anchor {
+            match self.seek_on_track(revision, position) {
+                Ok(true) => {}
+                Ok(false) => return Err("The selected media has changed".into()),
+                Err(error) => {
+                    self.drain_events();
+                    if self.track_revision.get() == revision {
+                        let _ = self.command(&["set", name, &previous.to_string()]);
+                    }
+                    return Err(error);
+                }
+            }
+        }
         if !self
             .playback_levels()
             .value(key)

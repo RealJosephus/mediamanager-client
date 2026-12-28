@@ -28,6 +28,7 @@ apply_patch "$work/ffmpeg" "$patches/ffmpeg-sup-seek.patch"
   make install
 )
 apply_patch "$work/mpv" "$patches/mpv-mkv-subtitle-seek.patch"
+apply_patch "$work/mpv" "$patches/mpv-paused-audio.patch"
 apply_patch "$work/mpv" "$patches/mpv-file-track-selection.patch"
 apply_patch "$work/mpv" "$patches/mpv-playback-filter-probes.patch"
 apply_patch "$work/mpv" "$patches/mpv-foreground-mask.patch"
