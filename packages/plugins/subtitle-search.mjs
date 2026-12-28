@@ -2,13 +2,15 @@
 
 import { action } from './media-browser-controls.mjs';
 import { records } from './metadata-values.mjs';
+import { previewRows, subtitlePreview } from './subtitle-preview.mjs';
 
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {import('./media-browser-admin.mjs').AdminField} Field */
 /** @typedef {'any' | 'yes' | 'no' | 'unknown'} Filter */
-/** @typedef {{language: string, perfect: boolean, forced: Filter, impaired: Filter, start: number}} Search */
-/** @typedef {{id: string, label: string, details: string, identity: string}} Candidate */
+/** @typedef {{candidate: Candidate, index: number, page: number, data: Awaited<ReturnType<typeof subtitlePreview>>}} Preview */
+/** @typedef {{language: string, perfect: boolean, forced: Filter, impaired: Filter, start: number, preview?: Preview}} Search */
+/** @typedef {{id: string, label: string, details: string, identity: string, text: boolean}} Candidate */
 
 const pageSize = 12;
 
@@ -64,7 +66,8 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
         .filter(value => typeof value === 'string' && value).join(' · ');
       const identity = JSON.stringify([id, label, row.Author, row.Comment, row.DateCreated, row.IsHashMatch, row.Forced, row.IsForced,
         row.HearingImpaired, row.IsHearingImpaired, row.FrameRate, row.AiTranslated, row.MachineTranslated]);
-      return [{ id, label, details, identity }];
+      const text = /^(?:srt|subrip|vtt|webvtt|ssa|ass|sami|smi|ttml|dfxp)$/i.test(row.Format);
+      return [{ id, label, details, identity, text }];
     });
   }
 
@@ -84,9 +87,33 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
   ];
   /** @type {Map<string, Candidate>} */
   const downloads = new Map();
+  /** @type {Map<string, {candidate: Candidate, index: number}>} */
+  const previews = new Map();
   /** @type {Map<string, number>} */
   const pages = new Map();
-  if (search) {
+  /** @param {Candidate} candidate @param {number} index */
+  function offer(candidate, index) {
+    const number = tr.number(index + 1), name = [number, candidate.label].filter(Boolean).join(' · ');
+    fields.push({ id: 'match' + index, label: name, description: candidate.details, kind: 'status-card' });
+    if (candidate.text && !search?.preview) {
+      const label = tr('Preview subtitle {index}', { index: number });
+      fields.push(action('previewSubtitle' + index, label, label));
+      previews.set('previewSubtitle' + index, { candidate, index });
+    }
+    const id = 'downloadSubtitle' + index;
+    fields.push(action(id, tr('Download subtitle {index}', { index: number }),
+      tr('Download {track} for {title}?', { track: name, title })));
+    downloads.set(id, candidate);
+  }
+  if (search?.preview) {
+    const { candidate, index, page, data } = search.preview;
+    offer(candidate, index);
+    fields.push(action('subtitleResults', tr('Back to results'), tr('Back to results')));
+    if (page) fields.push(action('previousPreview', tr('Previous page'), tr('Previous page')));
+    for (const row of previewRows(data, page)) fields.push({ id: 'line' + row.index, kind: 'status-card',
+      label: tr.number(row.index + 1), description: row.line });
+    if (page + 1 < data.offsets.length) fields.push(action('nextPreview', tr('Next page'), tr('Next page')));
+  } else if (search) {
     const rows = await find(search);
     const start = Math.min(search.start, Math.max(0, Math.floor((rows.length - 1) / pageSize) * pageSize));
     if (!rows.length) fields.push({ id: 'emptyResults', label: tr('Subtitles'), description: tr('No subtitles found.'), kind: 'status-card' });
@@ -94,14 +121,7 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
       pages.set('previousSubtitles', start - pageSize);
       fields.push(action('previousSubtitles', tr('Previous subtitles'), tr('Show previous subtitles?')));
     }
-    for (const [i, candidate] of rows.slice(start, start + pageSize).entries()) {
-      const id = 'downloadSubtitle' + (i + start);
-      const name = [tr.number(start + i + 1), candidate.label].filter(Boolean).join(' · ');
-      fields.push({ id: 'match' + (i + start), label: name, description: candidate.details, kind: 'status-card' },
-        action(id, tr('Download subtitle {index}', { index: tr.number(start + i + 1) }),
-          tr('Download {track} for {title}?', { track: name, title })));
-      downloads.set(id, candidate);
-    }
+    for (const [i, candidate] of rows.slice(start, start + pageSize).entries()) offer(candidate, start + i);
     if (rows.length > start + pageSize) {
       pages.set('nextSubtitles', start + pageSize);
       fields.push(action('nextSubtitles', tr('Next subtitles'), tr('Show next subtitles?')));
@@ -109,7 +129,7 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
   }
 
   /** @param {string} id @param {Readonly<Record<string, unknown>>} draft */
-  function command(id, draft) {
+  async function command(id, draft) {
     const { queryLanguage, exactMatch, queryForced, queryImpaired } = draft;
     if (Object.keys(draft).length !== 4 || !isFilter(queryForced) || !isFilter(queryImpaired)
       || typeof exactMatch !== 'boolean' || typeof queryLanguage !== 'string'
@@ -118,6 +138,20 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
       forced: queryForced, impaired: queryImpaired, start: 0 } };
     if (!search || queryLanguage !== search.language || exactMatch !== search.perfect
       || queryForced !== search.forced || queryImpaired !== search.impaired) throw new Error('invalid-setting');
+    const selected = previews.get(id);
+    if (selected) {
+      await verify(selected.candidate);
+      const response = await request('Providers/Subtitles/Subtitles/' + encodeURIComponent(selected.candidate.id), { timeoutMs: 120000 });
+      const data = await subtitlePreview(response);
+      return { search: { ...search, preview: { ...selected, data, page: 0 } } };
+    }
+    if (search.preview) {
+      if (id === 'subtitleResults') return { search: { ...search, preview: undefined } };
+      const page = search.preview.page + (id === 'nextPreview' ? 1 : id === 'previousPreview' ? -1 : 0);
+      if (page !== search.preview.page && page >= 0 && page < search.preview.data.offsets.length) {
+        return { search: { ...search, preview: { ...search.preview, page } } };
+      }
+    }
     const start = pages.get(id);
     if (start !== undefined) return { search: { ...search, start } };
     const candidate = downloads.get(id);

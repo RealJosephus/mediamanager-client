@@ -5,6 +5,7 @@ import { adminOperations, itemOperations } from '../../packages/plugins/media-br
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 import { itemEditor } from '../../packages/plugins/metadata-page.mjs';
 import { restoreUserAccess } from '../../packages/plugins/media-browser-auth.mjs';
+import { previewRows, subtitlePreview } from '../../packages/plugins/subtitle-preview.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
 const page = 'metadata:subtitles:' + id, remote = 'Items/' + id + '/RemoteSearch/Subtitles/';
@@ -21,11 +22,16 @@ function setup(kind: 'item' | 'linked' | 'manager', selectedSource = id) {
     ProviderName: 'Provider A', Forced: true, IsHashMatch: true, Language: 'zh-tw', Format: 'srt', DownloadCount: 34,
     HearingImpaired: undefined as boolean | undefined, IsHearingImpaired: undefined as boolean | undefined }));
   const writes: { path: string; method: string; body: unknown }[] = [];
-  let searches = 0, tag = '"one"', networkError = false;
+  let searches = 0, previews = 0, tag = '"one"', networkError = false;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
     const validator = new Headers(init?.headers).get('if-match');
     if (path === 'Users/' + user) return Response.json(account);
     if (path === item) return Response.json({ Name: 'Short film', Id: id, Type: 'Movie', MediaSources: sources });
+    if (path === 'Providers/Subtitles/Subtitles/private%2Bkey%2613') {
+      assert.equal(init?.method ?? 'GET', 'GET');
+      previews++;
+      return new Response(Array.from({ length: 49 }, (_, i) => '<i>Caption ' + i + '</i>').join('\r\n'));
+    }
     if (path === 'Items/' + id + '/MetadataEditor') {
       if (validator) assert.equal(validator, tag);
       return Response.json({ Cultures: [
@@ -47,8 +53,31 @@ function setup(kind: 'item' | 'linked' | 'manager', selectedSource = id) {
   };
   return { ...adminOperations(request, 'https://library.invalid', { currentUser: user, metadataFormat: kind === 'linked' ? 'linked' : 'item',
     reviewConfiguration: kind === 'manager' ? configurationEditor(request) : undefined }),
-    account, sources, tracks, results, writes, searches: () => searches, change: () => { tag = '"two"'; }, lose: () => { networkError = true; } };
+    account, sources, tracks, results, writes, searches: () => searches, previews: () => previews,
+    change: () => { tag = '"two"'; }, lose: () => { networkError = true; } };
 }
+
+test('provider previews preserve declared text and never present binary, login or credential responses', async () => {
+  const text = '<SAMI><HEAD><meta charset="windows-1252"></HEAD>\r\n<SYNC Start=1>D\u00e9but';
+  const document = await subtitlePreview(new Response(Buffer.from(text, 'latin1')));
+  assert.equal(previewRows(document, 0)[1]!.line, '<SYNC Start=1>D\u00e9but');
+  const long = 'a'.repeat(2047) + '\u{1f316}' + 'b'.repeat(100000);
+  const full = await subtitlePreview(new Response(Buffer.from('\uFEFF' + long, 'utf16le')));
+  const rows = full.offsets.flatMap((_, page) => previewRows(full, page));
+  assert.equal(rows.map(row => row.line).join(''), long);
+  assert.ok(rows.every((row, i) => row.index === i && row.line.isWellFormed()));
+  for (const body of [new Response('<!doctype html><title>Login</title>'), new Response('foo\0bar'),
+    new Response('truncated', { headers: { 'Content-Length': '40' } }),
+    new Response('https://subtitle.invalid/?api_key=private'), new Response('caption', { status: 206 }),
+    new Response('too large', { headers: { 'Content-Length': String(16 * 1024 * 1024 + 1) } })]) {
+    await assert.rejects(subtitlePreview(body), /response/);
+  }
+  let cancelled = false;
+  const chunk = new Uint8Array(1024 * 1024);
+  const streamed = new Response(new ReadableStream({ pull(controller) { controller.enqueue(chunk); }, cancel() { cancelled = true; } }));
+  await assert.rejects(subtitlePreview(streamed), /response/);
+  assert.ok(cancelled);
+});
 
 test('uploads are scoped to one reviewed video and one confirmed file', async () => {
   const editor = setup('manager');
@@ -168,6 +197,49 @@ test('linked sources retain opaque media identifiers for all subtitle actions', 
 });
 
 for (const kind of ['linked', 'item', 'manager'] as const) {
+  test(kind + ' previews one verified provider response, pages offline and returns to the selected results', async () => {
+    const editor = setup(kind);
+    const open = async () => {
+      const state = await editor.loadAdminState(page);
+      assert.ok(validateUiSchema(state.schema).valid);
+      assert.doesNotMatch(JSON.stringify(state), /private/);
+      const fields = state.schema.sections.flatMap(section => section.fields);
+      return { find: (name: string) => fields.find(field => field.id === name),
+        act: (name: string) => editor.performAdminAction(name, draft, state.baselineSnapshot) };
+    };
+    editor.results[0]!.Format = 'sup';
+    await (await open()).act('searchSubtitles');
+    const list = await open();
+    assert.ok(!list.find('previewSubtitle0'));
+    await assert.rejects(list.act('previewSubtitle13'), /forbidden/);
+    await list.act('nextSubtitles');
+    const second = await open();
+    editor.results[13]!.Name = 'Replaced';
+    await assert.rejects(second.act('previewSubtitle13'), /configuration-changed/);
+    assert.equal(editor.previews(), 0);
+    editor.results[13]!.Name = 'Film 13';
+    await second.act('previewSubtitle13');
+    const first = await open();
+    assert.equal(first.find('line0')?.description, '<i>Caption 0</i>');
+    assert.ok(!first.find('line24'));
+    await first.act('nextPreview');
+    await (await open()).act('nextPreview');
+    const last = await open();
+    assert.equal(last.find('line48')?.description, '<i>Caption 48</i>');
+    await assert.rejects(last.act('nextPreview'), /forbidden/);
+    await last.act('previousPreview');
+    const middle = await open();
+    assert.equal(middle.find('line24')?.description, '<i>Caption 24</i>');
+    await middle.act('subtitleResults');
+    const back = await open();
+    assert.ok(back.find('previewSubtitle13'));
+    assert.equal(editor.previews(), 1);
+    assert.deepEqual(editor.writes, []);
+    await back.act('previewSubtitle13');
+    editor.tracks[0]!.Path = '/private/replaced.srt';
+    await assert.rejects(open(), /configuration-changed/);
+  });
+
   test(kind + ' exposes only one reviewed removal per shared file and names every affected language', async () => {
     const editor = setup(kind);
     const original = editor.tracks[0]!;

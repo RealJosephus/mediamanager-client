@@ -1,6 +1,7 @@
 // Columns follow the language order in localize.mjs.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Preview subtitle {index}": ["Preview subtitle {index}", "预览字幕 {index}", "預覽字幕 {index}", "預覽字幕 {index}", "字幕 {index} をプレビュー", "자막 {index} 미리 보기", "Untertitel {index} ansehen", "Aperçu du sous-titre {index}", "Vista previa del subtítulo {index}", "معاينة الترجمة {index}", "תצוגה מקדימה של כתוביות {index}"],
   "Any status": ["Any status", "不限", "不限", "不限", "すべて", "모두", "Beliebig", "Tous", "Cualquiera", "أي حالة", "כל מצב"],
   "Yes": ["Yes", "是", "是", "是", "はい", "예", "Ja", "Oui", "Sí", "نعم", "כן"],
   "No": ["No", "否", "否", "否", "いいえ", "아니요", "Nein", "Non", "No", "لا", "לא"],

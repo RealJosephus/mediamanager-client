@@ -47,7 +47,7 @@ function trackTitle(tr, track) {
 export function subtitleEditor(tr, request, authorize, linked, reviewConfiguration, limited = false) {
   /** @type {WeakMap<Values, Awaited<ReturnType<typeof open>>>} */
   const revisions = new WeakMap();
-  /** @type {{page: string, search: Search} | undefined} */
+  /** @type {{page: string, version: string, search: Search} | undefined} */
   let next;
   /** @param {string} page */
   const owns = page => page.startsWith(prefix);
@@ -96,9 +96,11 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
   async function open(page) {
     const id = page.slice(prefix.length);
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
-    const search = next?.page === page ? next.search : undefined;
+    const pending = next?.page === page ? next : undefined;
     next = undefined;
     const { title, type, target, version, choices, sourceId, tracks, download, remove } = await inspect(id);
+    if (pending && (pending.version !== version || !download)) throw new Error('configuration-changed');
+    const search = pending?.search;
     /** @type {Section[]} */
     const sections = [];
     /** @type {Record<string, string | boolean>} */
@@ -192,10 +194,10 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
       message = tr('Subtitle uploaded. Reload after the library refresh.');
     } else {
       if (!view.online) throw new Error('forbidden');
-      const command = view.online.command(actionId, values);
+      const command = await view.online.command(actionId, values);
       if (command.search) {
         if (view.used) throw new Error('configuration-changed');
-        next = { page: view.page, search: command.search };
+        next = { page: view.page, version: view.version, search: command.search };
         view.used = true;
         return { outcome: 'completed', message: tr('Subtitle search updated.') };
       }

@@ -230,10 +230,18 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
   assert.equal(downloads, 1);
   await verify(manager, 'fra', /At the pier/);
   for (const client of [manager, emby]) {
-    assert.equal((await download(client)).outcome, 'completed');
+    const found = await search(client);
+    await action(client, found, 'previewSubtitle0');
+    const preview = await client.loadAdminState(page, 'form');
+    assert.ok(validateUiSchema(preview.schema).valid);
+    const rows = preview.schema.sections.flatMap(section => section.fields);
+    assert.equal(rows.find(field => field.id === 'line2').description, 'At the observatory');
+    assert.doesNotMatch(JSON.stringify(preview), /_evening|evening\.srt/);
+    await externalTracks(read, id, 0);
+    assert.equal((await action(client, preview, 'downloadSubtitle0')).outcome, 'completed');
     await verify(client, 'jpn', /At the observatory/);
   }
-  assert.equal(downloads, 3);
+  assert.equal(downloads, 5);
   await runtime.plugins.setEnabled(name, false);
   const disabled = await search(manager);
   assert.ok(disabled.schema.sections.some(section => section.fields.some(field => field.id === 'emptyResults')));
