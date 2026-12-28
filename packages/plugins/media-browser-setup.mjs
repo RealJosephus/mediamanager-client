@@ -41,8 +41,15 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     if (!data || typeof data !== 'object' || Array.isArray(data) || own && (!tag || !/^"[^"]+"$/.test(tag))) throw Error('response');
     return { data, tag: own ? tag : null };
   }
-  const [before, languages, cultures, countries] = await Promise.all([configuration(signal), read('Localization/Options', signal),
-    read('Localization/Cultures', signal), read('Localization/Countries', signal)]);
+  const pending = configuration(signal);
+  // Some Emby setups only accept the interface language. Older ones
+  // expose library defaults here as well. Follow the actual response.
+  /** @param {string} key @param {string} route */
+  const choices = (key, route) => emby
+    ? pending.then(({ data }) => Object.hasOwn(data, key) ? read(route, signal) : undefined)
+    : read(route, signal);
+  const [before, languages, cultures, countries] = await Promise.all([pending, read('Localization/Options', signal),
+    choices('PreferredMetadataLanguage', 'Localization/Cultures'), choices('MetadataCountryCode', 'Localization/Countries')]);
   const original = before.data;
   /** @type {Field[]} */
   const fields = [];
@@ -56,6 +63,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     ['PreferredMetadataLanguage', 'Metadata language', cultures, 'TwoLetterISOLanguageName', 'DisplayName', 'en'],
     ['MetadataCountryCode', 'Metadata country', countries, 'TwoLetterISORegionName', 'DisplayName', 'US'],
   ]) {
+    if (emby && id !== 'UICulture' && !Object.hasOwn(original, id)) continue;
     const options = localeChoices(rows, key, display, original[id]);
     fields.push({ id, label: tr(label), kind: 'select', options, required: true,
       defaultValue: options.find(option => option.value === (original[id] || fallback))?.value ?? options[0]?.value });

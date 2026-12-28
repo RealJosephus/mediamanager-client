@@ -54,16 +54,16 @@ function driver(flow: SourceConnectionFlow) {
   } };
 }
 
-for (const [family, begin, version] of [
-  ['MediaManager', manager, '13.0.0'], ['Jellyfin', jellyfin, '10.9.11'], ['Jellyfin', jellyfin, '10.11.11'],
-  ['Emby', emby, '4.9.1.0'],
-] as const) test(family + ' ' + version + ' reviews multiple libraries, credentials and supported settings before writing', async () => {
+for (const [family, begin, version, minimal] of [
+  ['MediaManager', manager, '13.0.0', false], ['Jellyfin', jellyfin, '10.9.11', false], ['Jellyfin', jellyfin, '10.11.11', false],
+  ['Emby', emby, '4.9.1.0', false], ['Emby', emby, '4.9.1.0', true],
+] as const) test(family + ' ' + version + (minimal ? ' language-only' : '') + ' reviews multiple libraries, credentials and supported settings before writing', async () => {
   const older = version === '10.9.11', foreign = family === 'Emby';
   let complete = false, firstName = 'Initial';
   const base = foreign ? '/mounted/emby/' : '/mounted/';
   const writes: string[] = [], paths: string[] = [];
   const settings = { ...!older && !foreign && { ServerName: 'Initial' }, UICulture: 'en-US',
-    PreferredMetadataLanguage: 'en', MetadataCountryCode: 'US', Future: { Preserve: true } };
+    ...!minimal && { PreferredMetadataLanguage: 'en', MetadataCountryCode: 'US' }, Future: { Preserve: true } };
   const ctx = context(async (input, init) => {
     const url = new URL(String(input)), headers = new Headers(init?.headers);
     assert.ok(url.pathname.startsWith(base));
@@ -76,6 +76,7 @@ for (const [family, begin, version] of [
     const path = url.pathname.slice(base.length);
     if (path === 'System/Info/Public') return Response.json({ ProductName: family, Id: 'one', Version: version,
       ServerName: 'Private server', StartupWizardCompleted: complete });
+    if (minimal) assert.ok(!['Localization/Countries', 'Localization/Cultures'].includes(path));
     if (path === 'Localization/Countries') return Response.json([{ DisplayName: 'Canada', TwoLetterISORegionName: 'CA' }]);
     if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'French', TwoLetterISOLanguageName: 'fr' }]);
     if (path === 'Localization/Options') return Response.json([{ Name: 'English', Value: 'en-US' }]);
@@ -100,7 +101,7 @@ for (const [family, begin, version] of [
       assert.deepEqual(body, { Name: 'Owner', Password: 'a + b' });
       firstName = body.Name;
     } else if (path === 'Startup/Configuration') {
-      assert.deepEqual(body, { ...settings, PreferredMetadataLanguage: 'fr', MetadataCountryCode: 'CA' });
+      assert.deepEqual(body, { ...settings, ...!minimal && { PreferredMetadataLanguage: 'fr', MetadataCountryCode: 'CA' } });
       assert.equal(headers.get('if-match'), family === 'MediaManager' ? '"review"' : null);
     } else if (path === 'Library/VirtualFolders') {
       assert.equal(url.searchParams.get('refreshLibrary'), 'false');
@@ -115,6 +116,7 @@ for (const [family, begin, version] of [
   const session = driver(await begin(ctx));
   const initial = session.inputs();
   assert.equal(Object.hasOwn(initial, 'ServerName'), !older && !foreign);
+  for (const key of ['PreferredMetadataLanguage', 'MetadataCountryCode']) assert.equal(Object.hasOwn(initial, key), !minimal);
   assert.equal(Object.hasOwn(initial, 'mapping'), older || foreign);
   if (foreign) assert.match((await session.submit()).description!, /accept the terms/);
   await session.submit({ network: true, remote: true, terms: true, PreferredMetadataLanguage: 'fr', MetadataCountryCode: 'CA' });
