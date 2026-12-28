@@ -225,6 +225,12 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   await store.setPluginEnabled(slotB.pluginId, false);
   await store.setPluginEnabled(slotB.pluginId, true, true);
   assert.deepEqual(await store.listPluginEnabledStates(), new Map([[slotB.pluginId, false]]));
+  const disabled = playbackPluginStorage(store, 'sample-effect', slotB.slotId);
+  await assert.rejects(disabled.set('token', 'rejected'), /closed/);
+  assert.deepEqual(await store.scopedPluginStorage('sample-effect', slotB.slotId).listKeys(), []);
+  await store.setPluginEnabled(slotB.pluginId, true);
+  assert.deepEqual(await store.listPluginEnabledStates(), new Map([[slotB.pluginId, true]]));
+  await assert.rejects(disabled.get('token'), /closed/);
 
   // Scoped storage isolates plugin settings and credentials per (pluginId, instanceSlotId).
   const storageA = store.scopedPluginStorage('source-plugin-b', 'slot-remote');
