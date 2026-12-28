@@ -16,6 +16,7 @@ on:
       - 'tests/integration/server-setup.mjs'
       - 'tests/integration/emby-migration.mjs'
       - 'tests/integration/migration-server.mjs'
+      - 'tests/integration/ssh-receiver.mjs'
   workflow_dispatch:
 
 permissions:
@@ -48,7 +49,7 @@ jobs:
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
       - run: bash tools/ci/install-ubuntu.sh --playwright chromium
-      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg openssh-client openssh-server
       - run: pnpm --filter @mediamanager/web build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

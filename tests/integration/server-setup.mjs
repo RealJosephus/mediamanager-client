@@ -5,11 +5,13 @@ import { once } from 'node:events';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
+import { receiverFixture } from './ssh-receiver.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { localizeConnectionGuide, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationRoute } from '../../packages/plugins/source-mediamanager/migration-route.mjs';
@@ -248,8 +250,8 @@ test('production setup from the client survives a stopped database export and a 
   assert.equal(restored.serverId, seed.serverId);
   await visit(second, false);
 
-  async function guided(topic, name, extra, db) {
-    const { base, close } = await migrationServer(t, { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: second,
+  async function guided(topic, name, extra, db, receiver) {
+    const { base, close } = await migrationServer(t, { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: second,
       MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra }, topic === 'from-jellyfin' ? work : undefined);
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
     page.setDefaultTimeout(20000);
@@ -276,8 +278,17 @@ test('production setup from the client survives a stopped database export and a 
       await page.locator('[data-topic="' + topic + '"]').click();
       assert.deepEqual(requests, []);
       await button('Review on this server').click();
+      if (receiver) {
+        await steps.getByRole('button', { name: /Access.*On the selected server/ }).click();
+        await page.getByRole('option', { name: 'Between computers' }).click();
+      }
       await button('Continue').click();
-      await steps.getByLabel('New folder', { exact: true }).fill(name);
+      if (receiver) {
+        const remote = steps.getByRole('switch', { name: /Build the database on the SSH receiver/ });
+        assert.equal(await remote.getAttribute('aria-checked'), 'false');
+        await remote.click();
+        assert.equal(await steps.getByLabel('New folder', { exact: true }).count(), 0);
+      } else await steps.getByLabel('New folder', { exact: true }).fill(name);
       if (topic === 'from-jellyfin') {
         await steps.getByLabel('New PostgreSQL schema').fill(db);
         await steps.getByRole('switch', { name: /Reserve the stopped/ }).click();
@@ -293,6 +304,12 @@ test('production setup from the client survives a stopped database export and a 
       assert.ok((await steps.innerText()).includes(seed.serverId));
       assert.ok(!(await steps.innerText()).includes(environment.MEDIAMANAGER_POSTGRES));
       await assert.rejects(readFile(join(work, name, 'instance/config/system.xml')), { code: 'ENOENT' });
+      if (receiver) {
+        const plan = await steps.innerText();
+        assert.ok(plan.includes('isolated-receiver') && plan.includes(receiver.output));
+        await assert.rejects(readFile(receiver.output), { code: 'ENOENT' });
+        await steps.getByRole('switch', { name: /I approve sending/ }).click();
+      }
       await steps.getByRole('switch', { name: /I checked the paths/ }).click();
       await steps.getByRole('switch', { name: /I approve a temporary/ }).click();
       await button('Start migration').click();
@@ -306,6 +323,16 @@ test('production setup from the client survives a stopped database export and a 
       assert.match(await steps.innerText(), /Verification complete/);
       assert.deepEqual([...new Set(requests)], [base + '/System/Migrations']);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      if (receiver) {
+        assert.match(await steps.innerText(), /SHA-256 · [0-9a-f]{64}/);
+        const db = new DatabaseSync(receiver.output, { readOnly: true });
+        try {
+          assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+          const user = db.prepare('SELECT Id FROM Users WHERE Username = ?').get(owner);
+          assert.equal(user.Id.replaceAll('-', '').toLowerCase(), userId.replaceAll('-', '').toLowerCase());
+        } finally { db.close(); }
+        return receiver.output;
+      }
       if (topic === 'from-jellyfin') {
         const selected = async () => JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
         assert.equal((await selected()).postgresSchema, second);
@@ -330,6 +357,8 @@ test('production setup from the client survives a stopped database export and a 
     }
   }
   const native = await guided('to-jellyfin', 'native', undefined, second);
+  const receiver = await receiverFixture(t, seed.serverId);
+  await guided('to-jellyfin', 'ssh', undefined, second, receiver);
   const third = schema();
   environment.MEDIAMANAGER_INSTANCE = await guided('from-jellyfin', 'third', native, third);
   schemas.push(third);
