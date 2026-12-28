@@ -120,7 +120,22 @@ test('retains DVB composition and ancillary pages, timeouts, clear events and 90
 
 test('coverage preserves holes and translucent strokes and bounds excessive fragmentation', () => {
   const pixels = Uint8ClampedArray.from([0, 1, 255, 0, 4, 0, 0, 0, 0, 1].flatMap(a => [220, 220, 220, a]));
-  assert.deepEqual(bitmapInk(pixels, 5, 2), Int32Array.of(1, 0, 3, 1, 4, 0, 5, 1, 4, 1, 5, 2));
+  assert.deepEqual(bitmapInk(pixels, 5, 2), Int32Array.of(1, 0, 3, 1, 4, 0, 5, 2));
+  const mask = ['.##.#', '....#', '.##..', '.#..#', '.#..#'];
+  const rgba = Uint8ClampedArray.from([...mask.join('')].flatMap(c => [0, 0, 0, c === '#' ? 1 : 0]));
+  const runs = bitmapInk(rgba, 5, 5);
+  // Only identical spans on consecutive rows may coalesce. Verify exact
+  // single coverage, including the gap and the change in span width.
+  const covered = new Uint8Array(25);
+  for (let i = 0; i < runs.length; i += 4) {
+    for (let y = runs[i + 1]!; y < runs[i + 3]!; y++) {
+      for (let x = runs[i]!; x < runs[i + 2]!; x++) {
+        const index = y * 5 + x;
+        covered[index] = covered[index]! + 1;
+      }
+    }
+  }
+  assert.deepEqual(covered, Uint8Array.from([...mask.join('')], c => Number(c === '#')));
   const large = new Uint8ClampedArray(512 * 512 * 4);
   large.fill(255);
   assert.deepEqual(bitmapInk(large, 512, 512), Int32Array.of(0, 0, 512, 512));
