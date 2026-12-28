@@ -38,6 +38,17 @@ type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 
 type EngineInput = File | string | SeekableMatroskaInput;
 type HybridFactory = Parameters<typeof openHybridPlayback<EngineInput>>[0]['createPlayer'];
+interface EngineSubtitleTrack {
+  id: number;
+  index: number;
+  title?: string;
+  language?: string;
+  styledSubtitle?: boolean;
+  bitmapSubtitle?: boolean;
+  subtitleSupported?: boolean;
+  teletextPage?: number;
+  hearingImpaired?: boolean;
+}
 interface EnginePlayer extends ReturnType<HybridFactory> {
   load(input: EngineInput, options?: MediaLoadOptions & { externalSubtitles?: { source: File; title: string; lang: string }[] }): Promise<void>;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<void>;
@@ -60,8 +71,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getHybridAudioStreamId(preferIndependent?: boolean): number;
   readonly currentTime: bigint;
   on(event: string, handler: () => void): void;
-  getSubtitleStreams?(): { id: number; index: number; title?: string; language?: string; styledSubtitle?: boolean;
-    bitmapSubtitle?: boolean; subtitleSupported?: boolean; teletextPage?: number; hearingImpaired?: boolean }[];
+  getSubtitleStreams?(): EngineSubtitleTrack[];
   getSelectedSubtitleStreamId(slot?: 0 | 1): number;
   isSubtitleEnabled?(slot?: 0 | 1): boolean;
   selectSubtitle(id: number, slot?: 0 | 1, signal?: AbortSignal): Promise<unknown>;
@@ -257,8 +267,10 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
 }
 
 function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['captions'] {
-  const subtitles = player.getSubtitleStreams?.() ?? player.getStreams().filter(s => s.mediaType === 'Subtitle')
+  const subtitles: EngineSubtitleTrack[] = player.getSubtitleStreams?.() ?? player.getStreams().filter(s => s.mediaType === 'Subtitle')
     .map(s => ({ ...s, language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined,
+      teletextPage: typeof s.metadata.teletextPage === 'number' ? s.metadata.teletextPage : undefined,
+      hearingImpaired: s.metadata.hearingImpaired === true,
       title: s.metadata.title ? String(s.metadata.title) : undefined }));
   if (!subtitles.length) return;
   const states = ([0, 1] as const).map(slot => ({
