@@ -1397,6 +1397,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   let installationId;
   let pluginConfiguration = { title: 'First title', preserve: 1 };
   let configuration = { PlayDefaultAudioTrack: true, AudioLanguagePreference: 'eng' };
+  let subtitlePermissions = { EnableEmbySubtitleDownloading: false, EnableEmbySubtitleDeletion: false };
   let viewerPolicy = { IsAdministrator: false, IsDisabled: false, EnableMediaPlayback: true, EnableLyricManagement: false,
     MaxParentalRating: null, MaxParentalSubRating: null, AuthenticationProviderId: 'native.auth', PasswordResetProviderId: 'native.reset',
     EnableAllDevices: true, EnabledDevices: [], EnableContentDeletion: false, EnableContentDeletionFromFolders: [],
@@ -1593,17 +1594,25 @@ test('administrator API keys manage backups, viewer templates and plugin release
       ]);
       case '/Auth/Providers': return json(200, [{ Name: 'Default', Id: 'native.auth' }, { Name: 'Directory', Id: 'directory.auth' }]);
       case '/Auth/PasswordResetProviders': return json(200, [{ Name: 'Local PIN', Id: 'native.reset' }]);
+      case '/Users/' + accountId + '?includeSubtitlePermissions=true':
+        res.setHeader('ETag', '"account-permissions"');
+        return json(200, {
+          Id: accountId, Name: 'Library viewer', Configuration: configuration, PrimaryImageTag: profilePicture ? 'current' : null,
+          Policy: { ...viewerPolicy, ...subtitlePermissions },
+        });
       case '/Users/' + accountId:
         res.setHeader('ETag', profilePicture ? '"account-photo"' : '"account"');
         return json(200, {
         Id: accountId, Name: 'Library viewer', Configuration: configuration, PrimaryImageTag: profilePicture ? 'current' : null,
         Policy: viewerPolicy });
-      case '/Users/' + accountId + '/Policy': {
+      case '/Users/' + accountId + '/Policy?includeSubtitlePermissions=true': {
         assert.equal(req.method, 'POST');
-        assert.equal(req.headers['if-match'], '"account"');
+        assert.equal(req.headers['if-match'], '"account-permissions"');
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
-        viewerPolicy = JSON.parse(Buffer.concat(chunks).toString());
+        const { EnableEmbySubtitleDownloading, EnableEmbySubtitleDeletion, ...policy } = JSON.parse(Buffer.concat(chunks).toString());
+        subtitlePermissions = { EnableEmbySubtitleDownloading, EnableEmbySubtitleDeletion };
+        viewerPolicy = policy;
         return res.writeHead(204).end();
       }
       case '/Users/' + accountId + '/Configuration': {
@@ -1761,6 +1770,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const accountAction = name => page.getByRole('button', { name, exact: true });
   await accountAction('Library viewer').click();
   await accountAction('Account permissions').click();
+  await page.getByRole('switch', { name: 'Allow subtitle downloads through Emby' }).click();
+  assert.equal(await page.getByRole('switch', { name: 'Allow subtitle deletion through Emby' }).getAttribute('aria-checked'), 'false');
   await page.getByRole('button', { name: /Maximum parental rating.*No rating limit/ }).click();
   await page.getByRole('option', { name: '12A', exact: true }).click();
   await page.getByRole('button', { name: /Sign-in provider.*Default provider/ }).click();
@@ -1798,6 +1809,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
     { DayOfWeek: 'Friday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' },
   ]);
   assert.deepEqual(viewerPolicy.BlockedTags, ['Restricted']);
+  assert.deepEqual(subtitlePermissions, { EnableEmbySubtitleDownloading: true, EnableEmbySubtitleDeletion: false });
   assert.equal(viewerPolicy.MaxParentalRating, 12);
   assert.equal(viewerPolicy.MaxParentalSubRating, 2);
   assert.equal(viewerPolicy.AuthenticationProviderId, 'directory.auth');
