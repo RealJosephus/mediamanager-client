@@ -11,7 +11,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
-/** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
+/** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,metadata?:string,metadataMode:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
@@ -93,7 +93,11 @@ export function migrationFlow(context, send, firstRun = false) {
     }
     return location + (f.rcloneMount ? '\n' + tr('Keep this mount available to the destination service.') : '');
   }
-  const signIn = direction === 'to-emby'
+  /** @param {string | undefined} previous */
+  const signIn = previous => previous && direction === 'from-emby'
+    ? tr('This restores your previous MediaManager accounts. Sign in with your previous MediaManager password after switching.') +
+      '\nMediaManager · ' + clean(previous)
+    : direction === 'to-emby'
     ? tr('Existing Emby accounts keep their Emby passwords and access rules. Password changes in MediaManager stay here.')
     : direction === 'from-jellyfin' ? tr('After switching, sign in with a Jellyfin account from the imported server.') : '';
   /** @param {number | undefined} count */
@@ -217,7 +221,7 @@ export function migrationFlow(context, send, firstRun = false) {
     }
     const lines = [
       actions,
-      signIn,
+      signIn(result.restoredServerId),
       pendingLogins(result.pendingLogins),
       tr('New folder') + '\n' + clean(result.output),
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
@@ -254,7 +258,8 @@ export function migrationFlow(context, send, firstRun = false) {
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
           confirm: true, remote: values.remote === true }, signal);
         if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);
-        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), signIn, actions, ...details]);
+        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
+          signIn(result.restoredServerId), actions, ...details]);
       });
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
@@ -286,6 +291,7 @@ export function migrationFlow(context, send, firstRun = false) {
    * @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function review(route, id, plan, problem = '', prior = {}) {
     const { embyAccounts: accounts, managerAccounts: users, storage } = plan;
+    if (plan.restoredServerId && (direction !== 'from-emby' || accounts.length || users.length)) throw Error('response');
     if (users.length > 110 || accounts.length > 1000)
       return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     /** @type {Field[]} */
@@ -343,7 +349,7 @@ export function migrationFlow(context, send, firstRun = false) {
       plan.metadata ? tr('Metadata') + '\n' + clean(plan.metadata) + '\n' + tr(reused ? 'Reuse the original metadata folder'
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
-      signIn,
+      signIn(plan.restoredServerId),
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
@@ -366,7 +372,8 @@ export function migrationFlow(context, send, firstRun = false) {
         const started = await send({ action: 'execute', id, confirm: true, maintenance: true, exclusive: reused,
           ...remote && { transfer: true },
           ...empty && { allowEmpty: true },
-          ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } : {
+          ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } :
+            direction === 'from-emby' && accounts.length > 0 && {
             owner: values.owner, password: values.password, repeat: values.repeat },
           users: Object.fromEntries(pairs) }, signal);
         if (['owner', 'password', 'accounts'].includes(started.problem)) {

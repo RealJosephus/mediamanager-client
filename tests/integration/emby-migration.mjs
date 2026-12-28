@@ -237,8 +237,10 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema })));
   async function startIsolated(selected) {
     const network = join(selected.MEDIAMANAGER_INSTANCE, 'config/network.xml');
-    await writeFile(network, (await readFile(network, 'utf8')).replace('8096', '0').replace('</NetworkConfiguration>',
-      '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>'));
+    let xml = (await readFile(network, 'utf8')).replace(/<InternalHttpPort>\d+<\/InternalHttpPort>/, '<InternalHttpPort>0</InternalHttpPort>');
+    if (!xml.includes('<LocalNetworkAddresses>')) xml = xml.replace('</NetworkConfiguration>',
+      '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>');
+    await writeFile(network, xml);
     return startProductionInstance({ environment: selected });
   }
   const server = await startIsolated(environment);
@@ -283,25 +285,31 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
   });
-  // The same stopped source can also be imported directly by the operator.
-  // No new password, web session or setup administrator is supplied.
-  const cli = { ...environment, MEDIAMANAGER_INSTANCE: join(workspace, 'direct'),
-    MEDIAMANAGER_POSTGRES_SCHEMA: 'direct_' + randomUUID().replaceAll('-', '').slice(0, 20) };
-  const direct = await runEmby('import', ['--source', original, '--output', cli.MEDIAMANAGER_INSTANCE,
-    '--schema', cli.MEDIAMANAGER_POSTGRES_SCHEMA, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--admin-user', name], cli);
-  t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: cli.MEDIAMANAGER_POSTGRES,
-    schema: cli.MEDIAMANAGER_POSTGRES_SCHEMA })));
-  assert.equal(direct.loginReviews, 0);
-  const fromCli = await startIsolated(cli);
-  try {
-    const url = 'http://127.0.0.1:' + fromCli.networkHost.listeners.find(listener => listener.scheme === 'http').port;
-    const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
-      headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="direct", Version="1"' },
-      body: JSON.stringify({ Username: name, Pw: oldPassword }) });
-    assert.equal(login.status, 200);
-    const { User } = await login.json();
-    assert.equal(User.Id, account.Id);
-    assert.equal(User.Policy.IsAdministrator, true);
-  } finally { await fromCli.close(); }
+  // First import can use Emby's original local login. A later return to
+  // MediaManager uses the previous MediaManager password and server ID.
+  for (const [source, folder, credential] of [[original, 'direct', oldPassword], [returned, 'again', newPassword]]) {
+    const cli = { ...environment, MEDIAMANAGER_INSTANCE: join(workspace, folder),
+      MEDIAMANAGER_POSTGRES_SCHEMA: 'direct_' + randomUUID().replaceAll('-', '').slice(0, 20) };
+    const accounts = await runEmby('inspect', ['--source', source, '--accounts', 'list'], cli);
+    assert.equal(!!accounts.restoredServerId, source === returned);
+    const direct = await runEmby('import', ['--source', source, '--output', cli.MEDIAMANAGER_INSTANCE,
+      '--schema', cli.MEDIAMANAGER_POSTGRES_SCHEMA, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES',
+      ...accounts.restoredServerId ? [] : ['--admin-user', name]], cli);
+    t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: cli.MEDIAMANAGER_POSTGRES,
+      schema: cli.MEDIAMANAGER_POSTGRES_SCHEMA })));
+    assert.equal(direct.loginReviews, 0);
+    const fromCli = await startIsolated(cli);
+    try {
+      const url = 'http://127.0.0.1:' + fromCli.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+      const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="direct", Version="1"' },
+        body: JSON.stringify({ Username: name, Pw: credential }) });
+      assert.equal(login.status, 200);
+      const { User } = await login.json();
+      assert.equal(User.Id, account.Id);
+      assert.equal(User.Policy.IsAdministrator, true);
+      if (source === returned) assert.equal(User.ServerId, accounts.restoredServerId);
+    } finally { await fromCli.close(); }
+  }
   assert.deepEqual(await sourceHashes(), initial);
 });

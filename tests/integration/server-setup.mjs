@@ -169,7 +169,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
   const child = { name: 'Child', id: randomUUID() }, owner = { name: 'Owner', id: randomUUID(), administrator: true };
   const other = { name: 'Other', id: randomUUID(), administrator: true };
   const signal = new AbortController().signal;
-  const form = async (direction, embyAccounts, managerAccounts = [], currentOwner, firstRun = true) => {
+  const form = async (direction, embyAccounts, managerAccounts = [], currentOwner, firstRun = true, restoredServerId) => {
     const sent = [];
     const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
       if (body.action === 'status') return { state: 'idle', workspace: '/local', template: true };
@@ -179,7 +179,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
       }
       assert.equal(body.action, 'review');
       return { id: randomUUID(), plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
-        availableBytes: '1024', managerAccounts, embyAccounts, currentOwner } };
+        availableBytes: '1024', managerAccounts, embyAccounts, currentOwner, restoredServerId } };
     }, firstRun);
     await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
     const page = await flow.submit({ stopped: true, name: 'new' }, signal);
@@ -189,6 +189,15 @@ test('Emby account choices use confirmed roles and identities, never the first a
   const single = await form('from-emby', [child, owner], [], child.id);
   assert.equal(single.values.owner, owner.id);
   assert.equal(single.values.ownerLogin, undefined);
+  const previous = randomUUID();
+  const restored = await form('from-emby', [], [], undefined, true, previous);
+  assert.deepEqual(restored.values, { confirm: false });
+  assert.ok(restored.page.description.includes(previous));
+  assert.match(restored.page.description, /previous MediaManager password/);
+  await restored.flow.submit({ confirm: true, owner: 'stale', password: 'stale', repeat: 'stale' }, signal);
+  assert.equal(restored.sent.length, 1);
+  for (const key of ['owner', 'password', 'repeat', 'useEmbyLogin', 'keepOwner'])
+    assert.ok(!Object.hasOwn(restored.sent[0], key));
   const eligible = { ...owner, canKeepPassword: true };
   for (const firstRun of [false, true]) {
     const choice = await form('from-emby', [{ ...child, canKeepPassword: true }, eligible], [], owner.id, firstRun);
