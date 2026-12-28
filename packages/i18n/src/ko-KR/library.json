@@ -323,6 +323,8 @@
   "addressError": "기본 경로를 포함한 HTTP 또는 HTTPS 서버 URL을 입력하세요.",
   "loginError": "서버가 사용자 이름이나 비밀번호를 거부했습니다.",
   "setupServer": "서버 설정",
+  "invitation": "신뢰할 수 있는 주소인지 확인하세요. 계정 정보를 보내지 않고 서버를 확인합니다.",
+  "checkServer": "서버 확인",
   "setupNeeded": "서버 초기 설정이 필요합니다. 첫 관리자 계정을 만들기 전에 설정과 미디어 폴더를 확인하세요.",
   "connectionFlow": "초기 설정 또는 계정 복구",
   "connectionChanged": "서버 또는 설정이 변경되었습니다. 다시 시작하여 현재 값을 확인하세요.",

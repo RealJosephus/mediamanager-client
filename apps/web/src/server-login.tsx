@@ -26,22 +26,43 @@ function serverAddress(input: string) {
   } catch { /* Report the issue next to the address field. */ }
 }
 
+// An untrusted link can suggest only a public HTTP base. Strip it from the
+// current history entry before the app creates more entries for its dialogs.
+export function takeSourceInvitation() {
+  const marker = '#add-source=';
+  if ('__TAURI_INTERNALS__' in window || window !== window.top || !location.hash.startsWith(marker)) return;
+  const input = location.hash.slice(marker.length);
+  try {
+    history.replaceState(history.state, '', location.origin + location.pathname + location.search);
+    if (input.length > 8192) return;
+    const raw = decodeURIComponent(input);
+    if (encodeURIComponent(raw) !== input || !/^https?:\/\//.test(raw) || serverAddress(raw) !== raw) return;
+    const url = new URL(raw);
+    // Display exactly what will be contacted, including a non-default port
+    // and any reverse proxy prefix. Reject userinfo and noncanonical aliases.
+    const base = url.origin + (url.pathname === '/' ? '' : url.pathname);
+    if (raw === base && !/%(?:0[0-9a-f]|1[0-9a-f]|2f|5c|7f)/i.test(url.pathname)) return base;
+  } catch { /* Invalid and unsupported links leave the normal start screen intact. */ }
+}
+
 function partition(schema: UiSchemaDocument, advanced: boolean) {
   return { ...schema, sections: schema.sections.map(section => ({ ...section,
     fields: section.fields.filter(field => field.id !== 'address' && (field.kind !== 'secret' && !field.autocomplete) === advanced),
   })).filter(section => section.fields.length) };
 }
 
-export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError,
+export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError, invitation, dismiss,
   detect, connect, assist, openGuide }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
   detect(address: string, signal: AbortSignal, pluginId?: string): Promise<ServerMatch | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
   assist(request: ConnectionFlowRequest): void;
+  invitation?: string; dismiss(): void;
   openGuide(id: string, button: HTMLButtonElement): void;
 }) {
   const t = useMessages(), id = useId();
   const automatic = plugins.find(plugin => plugin.serverProbe);
+  const [offered, offer] = useState(!renewing && automatic ? invitation : undefined);
   const [manual, select] = useState(renewing?.pluginId ?? (automatic ? undefined : plugins[0]!.id));
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
@@ -102,7 +123,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
       } else if (matchMedia('(pointer: fine)').matches) address.current?.focus({ preventScroll: true });
     });
     return () => { cancelAnimationFrame(frame); pending.current?.controller.abort(); pending.current = undefined; };
-  }, [renewing, challenge != null]);
+  }, [renewing, challenge != null, !!offered]);
 
   useConnectionFeedback(form, locked, issue, failure);
 
@@ -194,6 +215,19 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   }
 
   if (challenge) return challenge;
+  if (offered && endpoint) return <div className="server-login server-invitation">
+    <p>{t('library:invitation')}</p>
+    <strong>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</strong>
+    <bdi dir="ltr">{offered}</bdi>
+    <div className="login-actions">
+      <button type="button" className="secondary" onClick={dismiss}>{t('common:cancel')}</button>
+      <button type="button" className="primary" disabled={locked} onClick={() => {
+        offer(undefined);
+        change('address', offered);
+        void probe(offered);
+      }}>{t('library:checkServer')}</button>
+    </div>
+  </div>;
   const accessField = endpoint || schema?.sections.flatMap(section => section.fields).find(field => field.format === 'url');
   const props = { locale, busy: locked, values: inputs, change, validation: { issue },
     scope: endpoint ? 'server' : plugin.id };

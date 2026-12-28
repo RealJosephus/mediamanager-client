@@ -323,6 +323,8 @@
   "addressError": "Gib die HTTP- oder HTTPS-URL des Servers einschließlich Basispfad ein.",
   "loginError": "Der Server hat Benutzername oder Passwort abgelehnt.",
   "setupServer": "Server einrichten",
+  "invitation": "Prüfe, ob du dieser Adresse vertraust. Der Client überprüft den Server, ohne deine Kontodaten zu senden.",
+  "checkServer": "Server prüfen",
   "setupNeeded": "Dieser Server muss eingerichtet werden. Prüfe die Einstellungen und Medienordner, bevor du das erste Administratorkonto erstellst.",
   "connectionFlow": "Einrichten oder Konto wiederherstellen",
   "connectionChanged": "Der Server oder seine Einstellungen haben sich geändert. Beginne erneut und prüfe die aktuellen Werte.",

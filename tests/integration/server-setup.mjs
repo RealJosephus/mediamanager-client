@@ -99,7 +99,8 @@ test('production setup from the client survives a stopped database export and a 
   const owner = 'Operator', password = randomUUID();
   let userId;
   async function visit(name, setup) {
-    const runtime = await startProductionInstance({ environment: { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: name } });
+    const runtime = await startProductionInstance({ environment: { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: name,
+      MEDIAMANAGER_WEB_CLIENT_URL: setup ? player + '/#add-source' : undefined } });
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
     const errors = [], writes = [];
     page.on('pageerror', value => errors.push(value.name));
@@ -109,16 +110,31 @@ test('production setup from the client survives a stopped database export and a 
     page.setDefaultTimeout(15000);
     try {
       const base = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(row => row.scheme === 'http').port;
-      await page.goto(base + '/');
+      await page.goto(base + (setup ? '/web/?unused=discard#ignore' : '/'));
       const url = await page.locator('#server').inputValue();
       assert.equal(url, base);
       assert.equal(await page.locator('main').getAttribute('data-state'), setup ? 'setup' : 'ready');
-      await page.goto(player);
       const button = name => page.getByRole('button', { name, exact: true });
       const field = name => page.getByLabel(name, { exact: true });
-      await button('Media library').click();
-      await field('Server URL').fill(url);
-      await field('Server URL').press('Tab');
+      if (setup) {
+        const probes = [];
+        page.on('request', request => {
+          const target = new URL(request.url());
+          if (target.origin === base && target.pathname !== '/favicon.ico') probes.push(target.pathname);
+        });
+        await page.getByRole('link', { name: 'Open web client' }).click();
+        await page.locator('.server-invitation').getByText(base, { exact: true }).waitFor();
+        assert.equal(page.url(), player + '/');
+        assert.equal(await page.evaluate(() => document.referrer), '');
+        assert.equal(await page.locator('input[type=password]').count(), 0);
+        assert.deepEqual(probes, []);
+        await button('Check server').click();
+      } else {
+        await page.goto(player);
+        await button('Media library').click();
+        await field('Server URL').fill(url);
+        await field('Server URL').press('Tab');
+      }
       if (setup) {
         await button('Set up server').click();
         await field('Server name').fill('Studio');

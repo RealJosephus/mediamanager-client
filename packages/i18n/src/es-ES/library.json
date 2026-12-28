@@ -323,6 +323,8 @@
   "addressError": "Introduce la URL HTTP o HTTPS del servidor con su ruta base.",
   "loginError": "El servidor no aceptó el usuario o la contraseña.",
   "setupServer": "Configurar servidor",
+  "invitation": "Comprueba que confías en esta dirección. El cliente verificará el servidor sin enviar los datos de tu cuenta.",
+  "checkServer": "Verificar servidor",
   "setupNeeded": "Este servidor requiere configuración. Revisa los ajustes y las carpetas multimedia antes de crear la primera cuenta de administrador.",
   "connectionFlow": "Configurar o recuperar el acceso",
   "connectionChanged": "El servidor o su configuración han cambiado. Vuelve a empezar para revisar los valores actuales.",

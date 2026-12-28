@@ -323,6 +323,8 @@
   "addressError": "请输入 HTTP 或 HTTPS 服务器网址，包含基础路径。",
   "loginError": "服务器未接受用户名或密码。",
   "setupServer": "设置服务器",
+  "invitation": "请确认这是你信任的地址。客户端会检查服务器，不会发送账号信息。",
+  "checkServer": "检查服务器",
   "setupNeeded": "这台服务器尚未完成初始设置。先检查服务器设置和媒体文件夹，再创建首个管理员账号。",
   "connectionFlow": "首次设置或恢复账号",
   "connectionChanged": "服务器或设置已变更，请重新开始并核对当前值。",
