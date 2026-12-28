@@ -43,11 +43,18 @@ const japanese = b24Statement(0, [0x0c, 0x1c, 0x47, 0x48, 0x82, 0x1b, 0x28, 0x20
 const clear = b24Statement(0, [0x0c]);
 const portuguese = b24Statement(3, Buffer.from('\f\x1c\x47\x48\u0086Ol\u00e1\u009d \x54\f'));
 
-function insertStream(packet, descriptors) {
+function insertStream(packet, descriptors, video = false) {
   const start = 5 + packet[4];
   assert.equal(packet[start], 2);
   const length = packet.readUInt16BE(start + 1) & 4095;
-  const stream = Buffer.from([6, 0xe1, 0x20, 0xf0, descriptors.length, ...descriptors]);
+  const stream = Buffer.from(video ? descriptors : [6, 0xe1, 0x20, 0xf0, descriptors.length, ...descriptors]);
+  if (video) {
+    const entry = start + 12 + (packet.readUInt16BE(start + 10) & 4095);
+    assert.equal(packet[entry], 0x1b);
+    const previous = packet.readUInt16BE(entry + 3) & 4095;
+    assert.equal(entry + 5 + previous, start + length - 1);
+    packet.writeUInt16BE(0xf000 | (previous + stream.length), entry + 3);
+  }
   const end = start + length - 1 + stream.length;
   assert.ok(end + 4 <= packet.length);
   stream.copy(packet, start + length - 1);
@@ -145,7 +152,7 @@ export function teletextProgram() {
 
 // Line-21 pairs and DTVCC service blocks are carried inside H.264. The
 // resulting TS contains one video PID and no elementary subtitle stream.
-export function closedCaptionProgram(lateOnly = false) {
+export function closedCaptionProgram(lateOnly = false, advertise = false) {
   const events = new Map();
   const parity = value => value | ((value.toString(2).split('1').length & 1) << 7);
   const analog = bytes => {
@@ -195,6 +202,14 @@ export function closedCaptionProgram(lateOnly = false) {
     chunks.push(Buffer.from([...sei, 128]));
   }
   assert.equal(frame, 144);
-  return execFileSync('ffmpeg', ['-loglevel', 'error', '-r', '12', '-f', 'h264', '-i', 'pipe:0', '-c:v', 'copy',
+  const program = execFileSync('ffmpeg', ['-loglevel', 'error', '-r', '12', '-f', 'h264', '-i', 'pipe:0', '-c:v', 'copy',
     '-muxdelay', '0', '-f', 'mpegts', 'pipe:1'], { input: Buffer.concat([...chunks, source.subarray(start)]) });
+  if (advertise) {
+    for (let at = 0; at < program.length; at += 188) {
+      const packet = program.subarray(at, at + 188);
+      if ((packet.readUInt16BE(1) & 8191) === 0x1000)
+        insertStream(packet, [0x86, 7, 0xe1, ...Buffer.from('spa'), 0xc9, 0x7f, 0xff], true);
+    }
+  }
+  return program;
 }

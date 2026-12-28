@@ -16,4 +16,5 @@ vbi_lib = static_library('mm-vbi', vbi_fonts, files(
     dependencies: vbi_threads, pic: true, install: false,
     gnu_symbol_visibility: 'hidden', override_options: ['c_std=gnu11', 'warning_level=0'],
     c_args: ['-fno-strict-aliasing', '-D_GNU_SOURCE', '-DVERSION="0.2.47"', '-DPACKAGE="zvbi"'])
-sources += files('sd_broadcast.c')
+sources += files('sd_broadcast.c', 'cc_sample.c', 'cc_transport.c',
+                 'cc_708.c', 'caption_paint.c', 'sd_cea708.c')

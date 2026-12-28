@@ -26,7 +26,7 @@ diff --git a/libavformat/mpegts.c b/libavformat/mpegts.c
                      ret = ff_alloc_extradata(st->codecpar, language_count * 2);
                      if (ret < 0)
                          return ret;
-@@ -2550,6 +2552,46 @@
+@@ -2550,6 +2552,71 @@
      }
  }
  
@@ -70,13 +70,59 @@ diff --git a/libavformat/mpegts.c b/libavformat/mpegts.c
 +    ffstream(st)->need_context_update = 1;
 +}
 +
++// ATSC A/65 caption_service_descriptor. A digital service has a
++// language and a stable service number. Analog channel numbers are only
++// known once the field control pairs arrive in presentation order.
++static void collect_caption_services(AVStream *st, const uint8_t *p, const uint8_t *end)
++{
++    while (end - p >= 2 && p[1] <= end - p - 2) {
++        const uint8_t *next = p + 2 + p[1];
++        if (p[0] == 0x86 && p[1] && p[1] == 1 + (p[2] & 31) * 6) {
++            for (const uint8_t *entry = p + 3; entry < next; entry += 6) {
++                unsigned service = entry[3] & 63;
++                char key[32], language[4] = {entry[0], entry[1], entry[2], 0};
++                if (!(entry[3] & 128) || !service)
++                    continue;
++                snprintf(key, sizeof(key), "mm_cc_%u", 4 + service);
++                av_dict_set(&st->metadata, key, language, 0);
++                snprintf(key, sizeof(key), "mm_cc_%u_wide", 4 + service);
++                av_dict_set_int(&st->metadata, key, !!(entry[4] & 64), 0);
++                snprintf(key, sizeof(key), "mm_cc_%u_easy", 4 + service);
++                av_dict_set_int(&st->metadata, key, !!(entry[4] & 128), 0);
++            }
++        }
++        p = next;
++    }
++}
++
  static void pmt_cb(MpegTSFilter *filter, const uint8_t *section, int section_len)
  {
      MpegTSContext *ts = filter->u.section_filter.opaque;
-@@ -2760,6 +2802,8 @@
+@@ -2559,6 +2626,7 @@
+     PESContext *pes;
+     AVStream *st;
+     const uint8_t *p, *p_end, *desc_list_end;
++    const uint8_t *program_descriptors, *program_end;
+     int program_info_length, pcr_pid, pid, stream_type;
+     int desc_list_len;
+     uint32_t prog_reg_desc = 0; /* registration descriptor */
+@@ -2618,6 +2686,8 @@
+     if (program_info_length < 0 || (program_info_length & 0xFFF) > p_end - p)
+         return;
+     program_info_length &= 0xfff;
++    program_descriptors = p;
++    program_end = p + program_info_length;
+     while (program_info_length >= 2) {
+         uint8_t tag, len;
+         tag = get8(&p, p_end);
+@@ -2760,6 +2830,12 @@
                  pes->sub_st->codecpar->codec_tag = st->codecpar->codec_tag;
              }
          }
++        if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
++            collect_caption_services(st, program_descriptors, program_end);
++            collect_caption_services(st, desc_list_end - desc_list_len, desc_list_end);
++        }
 +        if (st->codecpar->codec_id == AV_CODEC_ID_DVB_TELETEXT)
 +            collect_teletext_pages(st, desc_list_end - desc_list_len, desc_list_end);
          p = desc_list_end;
@@ -93,3 +139,182 @@ diff --git a/libavformat/mpegts.h b/libavformat/mpegts.h
  #define TELETEXT_DESCRIPTOR          0x56
  #define SUBTITLING_DESCRIPTOR        0x59
  #define AC3_DESCRIPTOR               0x6a /* AC-3_descriptor */
+diff --git a/libavformat/hls.c b/libavformat/hls.c
+--- a/libavformat/hls.c
++++ b/libavformat/hls.c
+@@ -187,6 +187,7 @@
+     enum AVMediaType type;
+     struct playlist *playlist;
+     char group_id[MAX_FIELD_LEN];
++    char instream_id[MAX_FIELD_LEN];
+     char language[MAX_FIELD_LEN];
+     char name[MAX_FIELD_LEN];
+     int disposition;
+@@ -202,6 +203,7 @@
+     char audio_group[MAX_FIELD_LEN];
+     char video_group[MAX_FIELD_LEN];
+     char subtitles_group[MAX_FIELD_LEN];
++    char captions_group[MAX_FIELD_LEN];
+ };
+ 
+ typedef struct HLSContext {
+@@ -348,6 +350,7 @@
+     char audio[MAX_FIELD_LEN];
+     char video[MAX_FIELD_LEN];
+     char subtitles[MAX_FIELD_LEN];
++    char captions[MAX_FIELD_LEN];
+ };
+ 
+ static struct variant *new_variant(HLSContext *c, struct variant_info *info,
+@@ -369,6 +372,7 @@
+         strcpy(var->audio_group, info->audio);
+         strcpy(var->video_group, info->video);
+         strcpy(var->subtitles_group, info->subtitles);
++        strcpy(var->captions_group, info->captions);
+     }
+ 
+     dynarray_add(&c->variants, &c->n_variants, var);
+@@ -392,6 +396,9 @@
+     } else if (!strncmp(key, "SUBTITLES=", key_len)) {
+         *dest     =        info->subtitles;
+         *dest_len = sizeof(info->subtitles);
++    } else if (!strncmp(key, "CLOSED-CAPTIONS=", key_len)) {
++        *dest     =        info->captions;
++        *dest_len = sizeof(info->captions);
+     }
+ }
+ 
+@@ -488,6 +495,7 @@
+     char type[16];
+     char uri[MAX_URL_SIZE];
+     char group_id[MAX_FIELD_LEN];
++    char instream_id[MAX_FIELD_LEN];
+     char language[MAX_FIELD_LEN];
+     char assoc_language[MAX_FIELD_LEN];
+     char name[MAX_FIELD_LEN];
+@@ -512,9 +520,12 @@
+     else if (!strcmp(info->type, "SUBTITLES"))
+         type = AVMEDIA_TYPE_SUBTITLE;
+     else if (!strcmp(info->type, "CLOSED-CAPTIONS"))
+-        /* CLOSED-CAPTIONS is ignored since we do not support CEA-608 CC in
+-         * AVC SEI RBSP anyway */
+-        return NULL;
++    {
++        // In-band captions do not open an external Media Playlist.
++        if (info->uri[0] || !info->instream_id[0])
++            return NULL;
++        type = AVMEDIA_TYPE_DATA;
++    }
+ 
+     if (type == AVMEDIA_TYPE_UNKNOWN) {
+         av_log(c->ctx, AV_LOG_WARNING, "Can't support the type: %s\n", info->type);
+@@ -535,6 +546,7 @@
+ 
+     rend->type = type;
+     strcpy(rend->group_id, info->group_id);
++    strcpy(rend->instream_id, info->instream_id);
+     strcpy(rend->language, info->language);
+     strcpy(rend->name, info->name);
+ 
+@@ -597,6 +609,9 @@
+     } else if (!strncmp(key, "GROUP-ID=", key_len)) {
+         *dest     =        info->group_id;
+         *dest_len = sizeof(info->group_id);
++    } else if (!strncmp(key, "INSTREAM-ID=", key_len)) {
++        *dest     =        info->instream_id;
++        *dest_len = sizeof(info->instream_id);
+     } else if (!strncmp(key, "LANGUAGE=", key_len)) {
+         *dest     =        info->language;
+         *dest_len = sizeof(info->language);
+@@ -619,7 +634,6 @@
+     /*
+      * ignored:
+      * - AUTOSELECT: client may autoselect based on e.g. system language
+-     * - INSTREAM-ID: EIA-608 closed caption number ("CC1".."CC4")
+      */
+ }
+ 
+@@ -2067,6 +2081,37 @@
+     return pls->start_seq_no;
+ }
+ 
++static void add_inband_captions(HLSContext *c, struct variant *v, AVStream *stream)
++{
++    if (!v->captions_group[0] || !strcmp(v->captions_group, "NONE"))
++        return;
++    for (int i = 0; i < c->n_renditions; i++) {
++        const struct rendition *r = c->renditions[i];
++        const char *number;
++        int digital, service;
++        char key[32];
++        if (r->type != AVMEDIA_TYPE_DATA || strcmp(r->group_id, v->captions_group))
++            continue;
++        digital = av_strstart(r->instream_id, "SERVICE", &number);
++        if (!digital && !av_strstart(r->instream_id, "CC", &number))
++            continue;
++        if (number[0] < '1' || number[0] > '9' || strlen(number) > 2 ||
++            (number[1] && (number[1] < '0' || number[1] > '9')))
++            continue;
++        service = atoi(number);
++        if (service > (digital ? 63 : 4))
++            continue;
++        if (digital)
++            service += 4;
++        snprintf(key, sizeof(key), "mm_cc_%d", service);
++        av_dict_set(&stream->metadata, key, r->language, 0);
++        snprintf(key, sizeof(key), "mm_cc_%d_name", service);
++        av_dict_set(&stream->metadata, key, r->name, 0);
++        snprintf(key, sizeof(key), "mm_cc_%d_default", service);
++        av_dict_set_int(&stream->metadata, key, !!(r->disposition & AV_DISPOSITION_DEFAULT), 0);
++    }
++}
++
+ static void add_stream_to_programs(AVFormatContext *s, struct playlist *pls, AVStream *stream)
+ {
+     HLSContext *c = s->priv_data;
+@@ -2081,6 +2126,8 @@
+                 continue;
+ 
+             av_program_add_stream_index(s, i, stream->index);
++            if (!j && stream->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
++                add_inband_captions(c, v, stream);
+ 
+             if (bandwidth < 0)
+                 bandwidth = v->bandwidth;
+@@ -2132,11 +2179,10 @@
+         st->id = pls->index;
+         dynarray_add(&pls->main_streams, &pls->n_main_streams, st);
+ 
+-        add_stream_to_programs(s, pls, st);
+-
+         err = set_stream_info_from_input_stream(st, pls, ist);
+         if (err < 0)
+             return err;
++        add_stream_to_programs(s, pls, st);
+     }
+ 
+     return 0;
+diff --git a/libavformat/isom.c b/libavformat/isom.c
+--- a/libavformat/isom.c
++++ b/libavformat/isom.c
+@@ -76,6 +76,7 @@
+     { AV_CODEC_ID_MOV_TEXT, MKTAG('t', 'e', 'x', 't') },
+     { AV_CODEC_ID_MOV_TEXT, MKTAG('t', 'x', '3', 'g') },
+     { AV_CODEC_ID_EIA_608,  MKTAG('c', '6', '0', '8') },
++    { AV_CODEC_ID_EIA_608,  MKTAG('c', '7', '0', '8') },
+     { AV_CODEC_ID_NONE, 0 },
+ };
+ 
+diff --git a/libavformat/mov.c b/libavformat/mov.c
+--- a/libavformat/mov.c
++++ b/libavformat/mov.c
+@@ -11565,7 +11565,8 @@
+             goto retry;
+         }
+ 
+-        if (st->codecpar->codec_id == AV_CODEC_ID_EIA_608 && sample->size > 8)
++        if (st->codecpar->codec_id == AV_CODEC_ID_EIA_608 && sample->size > 8 &&
++            st->codecpar->codec_tag != MKTAG('c', '7', '0', '8'))
+             ret = get_eia608_packet(sc->pb, pkt, sample->size);
+ #if CONFIG_IAMFDEC
+         else if (sc->iamf) {

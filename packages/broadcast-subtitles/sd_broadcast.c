@@ -14,6 +14,7 @@
 #include "sub/sd.h"
 #include "video/mp_image.h"
 #include "mm_vbi.h"
+#include "cc_transport.h"
 
 enum { QUEUE = 8 };
 
@@ -32,7 +33,8 @@ struct cue {
 struct broadcast {
     struct mm_vbi *decoder;
     uint8_t *line;
-    int page, region, w, h;
+    int page, region, channel, w, h;
+    bool ready;
     struct cue queue[QUEUE];
     int count;
     unsigned serial, drawn;
@@ -70,7 +72,12 @@ static void reset(struct sd *sd)
 {
     struct broadcast *b = sd->priv;
     clear(b);
-    b->line = mm_vbi_open_page(b->decoder, b->page, b->region);
+    if (b->channel) {
+        b->ready = mm_vbi_open_channel(b->decoder, b->channel);
+    } else {
+        b->line = mm_vbi_open_page(b->decoder, b->page, b->region);
+        b->ready = b->line != NULL;
+    }
 }
 
 static void uninit(struct sd *sd)
@@ -83,18 +90,20 @@ static void uninit(struct sd *sd)
 
 static int init(struct sd *sd)
 {
-    if (!sd->codec->mm_teletext_page)
+    int channel = sd->codec->mm_cc_service;
+    if (!sd->codec->mm_teletext_page && !(channel >= 1 && channel <= MM_CC_DIGITAL))
         return -1;
     struct broadcast *b = sd->priv = talloc_zero(sd, struct broadcast);
     b->page = sd->codec->mm_teletext_page;
     b->region = default_region(sd->lang);
-    b->w = 480;
-    b->h = 250;
+    b->channel = channel;
+    b->w = channel ? 544 : 480;
+    b->h = channel ? 390 : 250;
     b->decoder = mm_vbi_new();
     if (!b->decoder)
         return -1;
     reset(sd);
-    if (!b->line) {
+    if (!b->ready) {
         uninit(sd);
         return -1;
     }
@@ -158,16 +167,12 @@ static bool accepts_packet(struct sd *sd, double pts)
     return b->count < QUEUE || (pts != MP_NOPTS_VALUE && b->queue[1].start <= pts);
 }
 
-static void decode(struct sd *sd, struct demux_packet *packet)
+static int page_update(struct broadcast *b, struct demux_packet *packet)
 {
-    struct broadcast *b = sd->priv;
-    double pts = MP_PTS_OR_DEF(packet->pts, packet->dts);
-    if (!b->line || pts == MP_NOPTS_VALUE || packet->len < 3)
-        return;
     const uint8_t *data = packet->buffer;
-    if (!((data[0] >= 0x10 && data[0] <= 0x1f) ||
+    if (packet->len < 3 || !((data[0] >= 0x10 && data[0] <= 0x1f) ||
           (data[0] >= 0x99 && data[0] <= 0x9b)))
-        return;
+        return 0;
     for (int i = 1; i <= packet->len - 2; ) {
         int type = data[i++], len = data[i++];
         if (len > packet->len - i)
@@ -178,7 +183,23 @@ static void decode(struct sd *sd, struct demux_packet *packet)
         }
         i += len;
     }
-    int status = mm_vbi_finish_page(b->decoder);
+    return mm_vbi_finish_page(b->decoder);
+}
+
+static void decode(struct sd *sd, struct demux_packet *packet)
+{
+    struct broadcast *b = sd->priv;
+    double pts = MP_PTS_OR_DEF(packet->pts, packet->dts);
+    if (!b->ready || pts == MP_NOPTS_VALUE)
+        return;
+    int status;
+    if (b->channel) {
+        for (int i = 0; i + 1 < packet->len; i += 2)
+            mm_vbi_put_pair(b->decoder, packet->buffer[i], packet->buffer[i + 1], pts * 1000);
+        status = mm_vbi_finish_channel(b->decoder);
+    } else {
+        status = page_update(b, packet);
+    }
     if (!status)
         return;
     struct cue cue = {.start = pts, .serial = ++b->serial, .flashing = status == 2};

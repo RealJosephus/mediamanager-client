@@ -181,6 +181,7 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     gap_seek(surface, &player, &dir)?;
     performance(surface, &player);
     teletext(surface, &player, Path::new(&movie));
+    closed_captions(surface, &player, Path::new(&movie));
     Ok(())
 }
 
@@ -248,6 +249,89 @@ fn teletext(surface: &Surface, player: &Player, movie: &Path) {
     player.run(&["seek", "7.5", "absolute+exact"]);
     inspect(7.5, true, true);
     assert_eq!(player.get("pause").as_deref(), Some("yes"));
+}
+
+// Read ATSC T.35 from the video packets in both Annex B and avcC. The TS
+// announces SERVICE9 in its PMT, whereas MP4 must discover both channels.
+fn closed_captions(surface: &Surface, player: &Player, movie: &Path) {
+    for name in ["cc.ts", "cc.mp4"] {
+        let path = movie.with_file_name(name);
+        let path = path.to_str().unwrap();
+        player.run(&[
+            "loadfile",
+            path,
+            "replace",
+            "-1",
+            "pause=yes,start=0.4,sid=no,secondary-sid=no",
+        ]);
+        let prop = |n: usize, k: &str| player.get(&format!("track-list/{n}/{k}"));
+        let find = |name: &str| {
+            let count = player.get("track-list/count")?.parse::<usize>().ok()?;
+            (0..count).find(|&n| prop(n, "title").as_deref() == Some(name))
+        };
+        until(&format!("missing caption tracks in {name}"), || {
+            player.get("path").as_deref() == Some(path)
+                && find("CC1").is_some()
+                && find("SERVICE9").is_some()
+                && (name != "cc.mp4" || prop(find("SERVICE9").unwrap(), "lang").is_none())
+        });
+        let first = prop(find("CC1").unwrap(), "id").unwrap();
+        let second = prop(find("SERVICE9").unwrap(), "id").unwrap();
+        assert_ne!(first, second);
+        if name == "cc.ts" {
+            assert_eq!(
+                prop(find("SERVICE9").unwrap(), "lang").as_deref(),
+                Some("spa")
+            );
+        }
+        let seek = |time: f64, red: bool, cyan: bool| {
+            let description = format!("{name} at {time}s CC1={red} SERVICE9={cyan}");
+            player.run(&["seek", &time.to_string(), "absolute+exact"]);
+            let mut counts = [0; 2];
+            until(&description, || {
+                counts = [0; 2];
+                for [b, g, r] in frame(surface) {
+                    if r > 110 && g < 60 && b < 60 {
+                        counts[0] += 1;
+                    }
+                    if r < 60 && g > 110 && b > 110 {
+                        counts[1] += 1;
+                    }
+                }
+                player
+                    .get("time-pos")
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .is_some_and(|pts| (pts - time).abs() < 0.1)
+                    && (if red { counts[0] > 28 } else { counts[0] == 0 })
+                    && (if cyan { counts[1] > 14 } else { counts[1] == 0 })
+            });
+            println!("{description} {counts:?}");
+        };
+        player.run(&["set", "sid", &first]);
+        player.run(&["set", "secondary-sid", &second]);
+        seek(1.5, true, true);
+        seek(3.2, true, false);
+        seek(5.0, false, false);
+        seek(8.0, true, true);
+        player.run(&["set", "sid", "no"]);
+        seek(1.5, false, true);
+        player.run(&["set", "secondary-sid", &first]);
+        player.run(&["set", "sid", &second]);
+        seek(7.5, true, true);
+        player.run(&["set", "sub-delay", "3"]);
+        seek(1.5, true, false);
+        player.run(&["set", "sub-delay", "0"]);
+        seek(10.5, false, false);
+        until("undeclared digital service was not discovered", || {
+            find("SERVICE21").is_some()
+        });
+        let late = prop(find("SERVICE21").unwrap(), "id").unwrap();
+        player.run(&["set", "secondary-sid", "no"]);
+        player.run(&["set", "sid", &late]);
+        seek(10.5, true, false);
+        assert_eq!(player.get("track-list/count").as_deref(), Some("4"));
+        assert_eq!(player.get("pause").as_deref(), Some("yes"));
+    }
 }
 
 fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dyn Error>> {

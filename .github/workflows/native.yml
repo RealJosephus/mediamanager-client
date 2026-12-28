@@ -36,6 +36,7 @@ on:
       - 'tests/subtitles/bitmap-fixture.mjs'
       - 'tests/subtitles/transport-fixture.mjs'
       - 'tests/native/broadcast-fixtures.mjs'
+      - 'tests/native/broadcast.c'
       - 'tests/native/remote-subtitles.mjs'
       - 'tests/native/subtitle-layout.*'
       - 'tests/native/timeline-block.c'
@@ -120,6 +121,11 @@ jobs:
           ref: ${{ steps.sources.outputs.libdovi }}
           path: .test-input/native/libdovi
           persist-credentials: false
+      - name: Check in-band caption transport and digital windows
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/broadcast-subtitles \
+            packages/broadcast-subtitles/cc_{sample,transport,708}.c tests/native/broadcast.c -lm -o "$RUNNER_TEMP/broadcast"
+          "$RUNNER_TEMP/broadcast"
       - name: Install native build and X11 test dependencies
         run: |
           bash tools/ci/install-ubuntu.sh meson ninja-build pkg-config nasm cargo-c python3-jinja2 python3-venv libass-dev libdav1d-dev libgnutls28-dev \
