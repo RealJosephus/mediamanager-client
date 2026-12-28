@@ -211,6 +211,52 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testServerFilesCancelAndReapplyAfterNetworkConflict() {
+        continueAfterFailure = false
+        let remote = XCUIRemote.shared
+        func selectFocused(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(focused(label).waitForExistence(timeout: 10), app.debugDescription, file: file, line: line)
+            remote.press(.select)
+        }
+        func browse() {
+            selectFocused("Open directory · Choose")
+            selectFocused("Key store")
+            selectButton("Choose file · Choose")
+            XCTAssertTrue(focused("Television certificate").waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Archives'")).firstMatch.exists)
+        }
+        openLibrary()
+        selectButton("Sources")
+        selectButton("Manage server")
+        selectButton("Network", type: .any)
+        selectButton("Browse files")
+        browse()
+        remote.press(.menu)
+        XCTAssertTrue(focused("Choose file · Choose").waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.menu)
+        XCTAssertTrue(focused("Browse files").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["No file selected."].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["Apply changes"].exists)
+        remote.press(.select)
+        browse()
+        remote.press(.select)
+        XCTAssertTrue(focused("Browse files").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Review changes"].waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Apply changes")
+        selectFocused("Keep my edits")
+        XCTAssertTrue(focused("Apply changes").waitForExistence(timeout: 10), app.debugDescription)
+        let file = app.staticTexts["/keys/TV & cinema.pfx"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 5), app.debugDescription)
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["Changes saved."].waitForExistence(timeout: 10), app.debugDescription)
+        selectButton("Browse files", activate: false)
+        XCTAssertTrue(file.exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["Clear file selection"].exists)
+        XCTAssertFalse(app.debugDescription.contains("server-private"))
+        app.terminate()
+    }
+
+    @MainActor
     func testNativeServerLibraryRestoresAndResumes() throws {
         continueAfterFailure = false
         let remote = XCUIRemote.shared
