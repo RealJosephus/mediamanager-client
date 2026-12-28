@@ -1864,7 +1864,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
         scenario.after(() => emby.signOut());
         await verifySubtitleProvider(scenario, { runtime, root, id: movie.id, read, request: requestSubtitle,
-          provision, manager, emby: emby.admin });
+          provision, manager, emby: emby.admin, address, connectLinked, restoreLinked });
       });
       await child.test('timed lyrics round trip through a scanned track and an independent provider', async scenario => {
         const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });

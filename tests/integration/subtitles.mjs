@@ -211,7 +211,8 @@ async function externalTracks(read, sourceId, count) {
   assert.fail('Expected ' + count + ' external subtitle tracks after refresh');
 }
 
-export async function verifySubtitleProvider(t, { runtime, root, id, read, request, provision, manager, emby }) {
+export async function verifySubtitleProvider(t, { runtime, root, id, read, request, provision, manager, emby,
+  address, connectLinked, restoreLinked }) {
   const directory = join(root, 'caption-provider'), name = 'observatory-captions';
   const page = 'metadata:subtitles:' + id, query = { queryLanguage: 'jpn', exactMatch: true, queryForced: 'no', queryImpaired: 'yes' };
   const bytes = Buffer.from(subtitleSample);
@@ -306,6 +307,56 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
     await verify(client, 'jpn', /At the observatory/);
   }
   assert.equal(downloads, 5);
+  await t.test('a delegated Emby account can preview and download, then remove only after a policy change', async child => {
+    const username = 'Subtitle delegate', password = randomUUID();
+    const user = await (await provision('/emby/Users/New', { Name: username, Password: password })).json();
+    const grant = (download, remove) => provision('/emby/Users/' + user.Id + '/Policy', {
+      ...user.Policy, IsAdministrator: false, EnableAllFolders: true, EnableContentDeletion: false,
+      EnableSubtitleDownloading: download, EnableSubtitleManagement: remove,
+    });
+    await grant(true, false);
+    const context = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+      storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'provider-delegate'),
+      async fetch(url, init) {
+        assert.ok(!new URL(url).pathname.endsWith('/MetadataEditor'));
+        return fetch(url, init);
+      } };
+    await connectLinked({ address, username, password }, context);
+    const session = await restoreLinked(context);
+    child.after(() => session.signOut());
+    assert.equal(session.loadAdminState, undefined);
+    const open = () => session.loadItemAdminState(page, 'form');
+    const fields = view => view.schema.sections.flatMap(section => section.fields);
+    const initial = await open();
+    assert.ok(!fields(initial).some(field => field.id === 'uploadSubtitle'));
+    await action(session, initial, 'searchSubtitles');
+    await action(session, await open(), 'previewSubtitle0');
+    const preview = await open();
+    assert.equal(fields(preview).find(field => field.id === 'line2').description, 'At the observatory');
+    await externalTracks(read, id, 0);
+    await action(session, preview, 'downloadSubtitle0');
+    const [track] = await externalTracks(read, id, 1);
+    assert.equal(track.Language, 'jpn');
+    const file = 'Videos/' + id + '/' + id + '/Subtitles/' + track.Index + '/Stream.srt';
+    assert.match(await (await request(file)).text(), /At the observatory/);
+    const downloaded = await open();
+    const remove = 'removeTrack' + track.Index;
+    assert.ok(!fields(downloaded).some(field => field.id === remove));
+    await grant(false, true);
+    await assert.rejects(action(session, downloaded, 'searchSubtitles'), /forbidden/);
+    const removal = await open();
+    assert.ok(fields(removal).some(field => field.id === remove));
+    assert.ok(!fields(removal).some(field => field.id === 'searchSubtitles'));
+    await grant(false, false);
+    await assert.rejects(action(session, removal, remove, {}), /forbidden/);
+    assert.match(await (await request(file)).text(), /At the observatory/);
+    await grant(false, true);
+    assert.equal((await action(session, await open(), remove, {})).outcome, 'completed');
+    await externalTracks(read, id, 0);
+    await grant(false, false);
+    await assert.rejects(open(), /forbidden/);
+    assert.equal(downloads, 7);
+  });
   await runtime.plugins.setEnabled(name, false);
   const disabled = await search(manager);
   assert.ok(disabled.schema.sections.some(section => section.fields.some(field => field.id === 'emptyResults')));
