@@ -227,3 +227,41 @@ test('a write-only certificate does not hide a missing network edit or relax ver
   const visible = await admin.loadAdminState('network');
   await assert.rejects(admin.saveAdminState({ CertificatePassword: 'new-private' }, visible.baselineSnapshot), /configuration-unverified/);
 });
+
+test('server provider lists require the requested order and cannot submit after the template owner is replaced', async () => {
+  const page = 'provider-defaults', path = 'System/Configuration';
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const defaults = { DisabledMetadataSavers: [], LocalMetadataReaderOrder: [], DisabledMetadataFetchers: [],
+    MetadataFetcherOrder: ['First', 'Second'], DisabledImageFetchers: [], ImageFetcherOrder: [] };
+  const doc = { MetadataOptions: [{ ItemType: 'Movie', ...defaults, Token: 'private-original' }] };
+  let writes = 0;
+  const admin = adminOperations(async (route, init) => {
+    if (route.startsWith('Libraries/AvailableOptions?')) return Response.json({
+      TypeOptions: [{ Type: 'Movie', MetadataFetchers: [{ Name: 'First' }, { Name: 'Second' }] }],
+    });
+    if (route === path + '/MetadataOptions/Default') {
+      entered.resolve();
+      await finish.promise;
+      return Response.json({ ...defaults, Token: 'private-template' });
+    }
+    assert.equal(route, path);
+    if (init?.method !== 'POST') return Response.json(doc);
+    writes++;
+    return new Response(null, { status: 204 });
+  }, address);
+  const initial = await admin.loadAdminState(page);
+  const add = { types: [{ row: 't.0', type: 'Movie' }, { row: '', type: 'Book' }] };
+  const pending = assert.rejects(admin.saveAdminState(add, initial.baselineSnapshot), /configuration-changed/);
+  await entered.promise;
+  const detail = await admin.loadAdminState(page + ':Movie');
+  finish.resolve();
+  await pending;
+  assert.equal(writes, 0);
+  assert.doesNotMatch(JSON.stringify(detail), /private-/);
+  const edits = { MetadataFetcherOrder: [{ name: 'Second' }, { name: 'First' }] };
+  await assert.rejects(admin.saveAdminState(edits, detail.baselineSnapshot), /configuration-unverified/);
+  await assert.rejects(admin.saveAdminState(edits, detail.baselineSnapshot), /configuration-changed/);
+  const fresh = await admin.loadAdminState(page);
+  await assert.rejects(admin.saveAdminState(add, fresh.baselineSnapshot), /configuration-unverified/);
+  assert.equal(writes, 2);
+});

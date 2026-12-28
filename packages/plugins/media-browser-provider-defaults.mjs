@@ -1,6 +1,6 @@
 // @ts-check
 import { isRecordList } from '../plugin-sdk/src/ui-values.ts';
-import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
+import { readConfiguration, verifySettings, writeConfiguration } from './media-browser-configuration.mjs';
 import { providerTypeLabel } from './media-browser-library-options.mjs';
 import { libraryForm, providers } from './media-browser-library-providers.mjs';
 import { record } from './presentation-cards.mjs';
@@ -133,21 +133,24 @@ export function providerDefaults(request, tr, review) {
     list(form, tr, entry, match && catalog.MetadataReaders, null, 'LocalMetadataReaderOrder', tr('Local metadata readers'));
     return { title: tr('Server defaults for {type}', { type: providerTypeLabel(tr, type) }), editor: form.editor, target: entry, pages: undefined };
   }
-  /** @param {string} page @returns {Promise<State>} */
-  async function load(page) {
-    const { editor: fields, title, pages } = await editor(page, record(await readConfiguration(path, await request(path))));
-    return { schema: { version: 1, sections: [{ id: root, title, fields: fields.fields }] },
+  /** @param {string} page */
+  async function read(page) {
+    const { editor: fields, title, pages, target } = await editor(page, record(await readConfiguration(path, await request(path))));
+    /** @type {State} */
+    const state = { schema: { version: 1, sections: [{ id: root, title, fields: fields.fields }] },
       editableFields: fields.fields.filter(field => field.kind !== 'status-card').map(field => field.id), pages, values: fields.values,
       baselineSnapshot: { page, checks: fields.checks } };
+    return { state, target };
   }
   return {
     /** @param {string} page */
     owns: page => page === root || page.startsWith(root + ':'),
     /** @param {Settings} document */
     link: document => Array.isArray(document.MetadataOptions) ? { value: root, label: tr('Server metadata defaults') } : undefined,
-    load,
+    /** @param {string} page */
+    async load(page) { return (await read(page)).state; },
     /** @param {string} page @param {Readonly<Settings>} baseline @param {Readonly<Settings>} changes */
-    async save(page, baseline, changes) {
+    async prepareSave(page, baseline, changes) {
       const revision = await review?.(path);
       const document = record(revision ? revision.document : await readConfiguration(path, await request(path)));
       const { editor: fields, target } = await editor(page, document);
@@ -158,24 +161,29 @@ export function providerDefaults(request, tr, review) {
         if (checks[id] !== fields.checks?.[id]) throw Error('configuration-changed');
         if (!fields.fields.some(field => field.id === id && field.kind !== 'status-card')) throw Error('forbidden');
       }
-      if (keys.length) {
-        const existing = new Set(records(document.MetadataOptions));
-        fields.merge(target, fields.values, changes);
-        if (page === root) {
-          const entries = records(document.MetadataOptions);
-          if (entries.some(entry => !existing.has(entry))) {
-            const template = record(await (await request(path + '/MetadataOptions/Default')).json());
-            for (const name of names) {
-              if (!Array.isArray(template[name])) throw Error('response');
-              strings(template[name]);
-            }
-            document.MetadataOptions = entries.map(entry => existing.has(entry) ? entry : { ...template, ItemType: entry.ItemType });
+      const existing = new Set(records(document.MetadataOptions));
+      fields.merge(target, fields.values, changes);
+      if (page === root) {
+        const entries = records(document.MetadataOptions);
+        if (entries.some(entry => !existing.has(entry))) {
+          const template = record(await (await request(path + '/MetadataOptions/Default')).json());
+          for (const name of names) {
+            if (!Array.isArray(template[name])) throw Error('response');
+            strings(template[name]);
           }
+          document.MetadataOptions = entries.map(entry => existing.has(entry) ? entry : { ...template, ItemType: entry.ItemType });
         }
-        if (revision) await revision.commit(document);
-        else await request(path, { method: 'POST', body: writeConfiguration(path, document) });
       }
-      return load(page);
+      return {
+        send: () => revision ? revision.commit(document) : request(path, { method: 'POST', body: writeConfiguration(path, document) }),
+        async confirm() {
+          const saved = await read(page);
+          // The type list owns its order and template. A single type owns
+          // only its edited lists, regardless of parallel edits to siblings.
+          verifySettings(target, saved.target, page === root ? ['MetadataOptions'] : keys);
+          return saved.state;
+        },
+      };
     },
   };
 }

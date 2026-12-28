@@ -894,7 +894,10 @@ export function adminOperations(request, root, options = {}) {
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
     if (metadata.owns(page)) return publish(await metadata.save(page, baseline, changes));
-    if (defaults.owns(page)) return publish(await defaults.save(page, baseline, changes));
+    if (defaults.owns(page) && Object.keys(changes).length) {
+      const prepared = await defaults.prepareSave(page, baseline, changes);
+      return commitForm(page, baseline, prepared.send, prepared.confirm);
+    }
     const original = settingsRecord(baseline.record);
     const [type, id] = page.split(':');
     const resource = configurationPages.has(page) || page === 'trickplay' ? settingsPath(page)
