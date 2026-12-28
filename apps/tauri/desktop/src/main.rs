@@ -33,13 +33,15 @@ pub(crate) async fn refresh_web_proxy(_: &tauri::Webview) -> Result<(), String> 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), String> {
     let (send, receive) = tokio::sync::oneshot::channel();
-    webview.run_on_main_thread(move || {
-        #[cfg(target_os = "linux")]
-        let updated = web_engine::refresh_linux_proxy();
-        #[cfg(target_os = "macos")]
-        let updated = web_engine::refresh_apple_proxy();
-        let _ = send.send(updated);
-    }).map_err(|_| "Cannot update browser proxy")?;
+    webview
+        .run_on_main_thread(move || {
+            #[cfg(target_os = "linux")]
+            let updated = web_engine::refresh_linux_proxy();
+            #[cfg(target_os = "macos")]
+            let updated = web_engine::refresh_apple_proxy();
+            let _ = send.send(updated);
+        })
+        .map_err(|_| "Cannot update browser proxy")?;
     receive.await.map_err(|_| "Cannot update browser proxy")?
 }
 

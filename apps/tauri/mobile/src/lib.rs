@@ -27,19 +27,28 @@ tauri::ios_plugin_binding!(init_plugin_mediamanager_playback);
 
 #[cfg(target_os = "ios")]
 pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), String> {
-    unsafe extern "C" { fn mm_ios_refresh_web_proxy() -> bool; }
+    unsafe extern "C" {
+        fn mm_ios_refresh_web_proxy() -> bool;
+    }
     let (send, receive) = tokio::sync::oneshot::channel();
-    webview.run_on_main_thread(move || {
-        let _ = send.send(unsafe { mm_ios_refresh_web_proxy() });
-    }).map_err(|_| "Cannot update browser proxy")?;
-    if receive.await.unwrap_or(false) { Ok(()) }
-    else { Err("Cannot update browser proxy".into()) }
+    webview
+        .run_on_main_thread(move || {
+            let _ = send.send(unsafe { mm_ios_refresh_web_proxy() });
+        })
+        .map_err(|_| "Cannot update browser proxy")?;
+    if receive.await.unwrap_or(false) {
+        Ok(())
+    } else {
+        Err("Cannot update browser proxy".into())
+    }
 }
 
 #[cfg(target_os = "android")]
 pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), String> {
-    call(webview.clone(), "refreshWebProxy", json!({})).await
-        .map(|_| ()).map_err(|_| "Cannot update browser proxy".into())
+    call(webview.clone(), "refreshWebProxy", json!({}))
+        .await
+        .map(|_| ())
+        .map_err(|_| "Cannot update browser proxy".into())
 }
 
 async fn call(webview: Webview, name: &str, args: Value) -> Result<Value, String> {

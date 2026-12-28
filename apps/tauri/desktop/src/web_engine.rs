@@ -545,8 +545,12 @@ pub(super) fn refresh_linux_proxy() -> Result<(), String> {
     ENGINE.with(|state| {
         let views = {
             let engine = state.try_borrow().map_err(|_| "Browser unavailable")?;
-            engine.tabs.values().chain(engine.maintenance.iter())
-                .map(|tab| tab.view.clone()).collect::<Vec<_>>()
+            engine
+                .tabs
+                .values()
+                .chain(engine.maintenance.iter())
+                .map(|tab| tab.view.clone())
+                .collect::<Vec<_>>()
         };
         proxy::refresh(&views)
     })
