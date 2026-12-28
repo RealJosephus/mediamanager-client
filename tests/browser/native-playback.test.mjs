@@ -200,26 +200,43 @@ for (const engine of engines) {
       recovered.audio, recovered.playing, recovered.attached], [128, 72, 1, 1.25, 'disabled', true, true, true]);
     await page.evaluate(async () => { window.held = await window.open({ startTime: 2.4 }); });
     await page.waitForFunction(() => held.video.ended);
-    assert.deepEqual(await page.evaluate(async () => {
+    await page.evaluate(() => { window.traceReplay = video => {
+      const start = performance.now(), trace = [];
+      const record = name => trace.push([name, Math.round(performance.now() - start),
+        video.paused, video.ended, video.seeking, video.readyState]);
+      record('eof');
+      for (const name of ['play', 'playing', 'waiting', 'pause', 'ended', 'emptied', 'seeking', 'seeked']) {
+        video.addEventListener(name, () => record(name));
+      }
+      const load = video.load.bind(video);
+      video.load = () => { record('reload'); load(); };
+      return { trace, record };
+    }; });
+    const pausedReplay = await page.evaluate(async () => {
       const { video } = held;
       let loads = 0;
+      const { trace, record } = window.traceReplay(video);
       video.addEventListener('emptied', () => loads++);
       Object.defineProperty(video, 'currentTime', { configurable: true, value: 0 });
       const playing = new Promise(resolve => video.addEventListener('playing', resolve, { once: true }));
       const replay = held.play();
       await playing;
+      record('user-pause');
       video.pause();
       await replay;
       await new Promise(resolve => setTimeout(resolve, 1700));
-      const result = [loads, video.paused];
+      const result = { loads, paused: video.paused, trace: [...trace] };
       held.destroy();
       return result;
-    }), [0, true]);
+    });
+    assert.deepEqual([pausedReplay.loads, pausedReplay.paused], [0, true], JSON.stringify(pausedReplay.trace));
+    assert.equal(pausedReplay.trace.some(([name]) => name === 'reload'), false, JSON.stringify(pausedReplay.trace));
     await page.evaluate(async () => { window.buffering = await window.open({ startTime: 2.4 }); });
     await page.waitForFunction(() => buffering.video.ended);
     const interrupted = await page.evaluate(async () => {
       const { video } = buffering;
       let loads = 0;
+      const { trace, record } = window.traceReplay(video);
       video.addEventListener('emptied', () => loads++);
       Object.defineProperty(video, 'currentTime', { configurable: true, value: 0 });
       const playing = new Promise(resolve => video.addEventListener('playing', resolve, { once: true }));
@@ -233,13 +250,16 @@ for (const engine of engines) {
       await new Promise(resolve => setTimeout(resolve, 1100));
       video.dispatchEvent(new Event('playing'));
       await new Promise(resolve => setTimeout(resolve, 150));
+      record('user-pause');
       video.pause();
       await replay;
-      const result = { loads, paused: video.paused, ended: video.ended };
+      const result = { loads, paused: video.paused, ended: video.ended, trace: [...trace] };
       buffering.destroy();
       return result;
     });
-    assert.deepEqual(interrupted, { loads: 0, paused: true, ended: false });
+    const { trace, ...state } = interrupted;
+    assert.deepEqual(state, { loads: 0, paused: true, ended: false }, JSON.stringify(trace));
+    assert.equal(trace.some(([name]) => name === 'reload'), false, JSON.stringify(trace));
     if (apple) {
       // Force one stationary, buffered clock while switching. The native file,
       // second decode, track identities, subtitles and playback rate are real.

@@ -99,6 +99,10 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
   function play() {
     if (signal.aborted) return Promise.reject(signal.reason);
     const replay = allowReload && video.ended && Number.isFinite(video.duration) && video.duration > 0;
+    // At EOF the clock can reach duration before WebKit has transitioned
+    // to paused. Calling play() while still unpaused can settle its promise
+    // without dispatching 'playing', losing the UI's first chance to pause.
+    if (replay && !video.paused) video.pause();
     // Keep the initiating play call in the user's activation. A simultaneous
     // explicit seek can stall WebKit's automatic rewind at natural end.
     const started = video.play();
@@ -107,7 +111,7 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
     return new Promise<void>((resolve, reject) => {
       const watch = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
-      let active = false;
+      let active = false, waiting = false;
       function checkClock() {
         stop();
         // A fully buffered replay can report 'playing' with a stationary
@@ -129,7 +133,7 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
             video.ownerDocument.hidden || video.playbackRate <= 0) return suspend();
         timer ??= setTimeout(checkClock, 1500);
       }
-      function running() { active = true; observe(); }
+      function running() { waiting = false; active = true; observe(); }
       function stop() {
         suspend();
         clearTimeout(deadline);
@@ -141,14 +145,20 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
       // interval after the start, and let a pause cancel pending recovery.
       const deadline = setTimeout(finish, 10000);
       const options = { signal: watch.signal };
-      for (const event of ['pause', 'ended', 'emptied', 'error']) video.addEventListener(event, finish, options);
-      video.addEventListener('waiting', () => { active = false; suspend(); }, options);
+      // Events queued at the preceding EOF can arrive after this replay
+      // has started. Only a stop that still applies cancels the watchdog.
+      video.addEventListener('pause', () => { if (video.paused) finish(); }, options);
+      video.addEventListener('ended', () => { if (video.ended) finish(); }, options);
+      for (const event of ['emptied', 'error']) video.addEventListener(event, finish, options);
+      video.addEventListener('waiting', () => { waiting = true; active = false; suspend(); }, options);
       video.addEventListener('seeking', suspend, options);
       video.addEventListener('playing', running, options);
       for (const event of ['seeked', 'timeupdate', 'canplay', 'ratechange']) video.addEventListener(event, observe, options);
       video.ownerDocument.addEventListener('visibilitychange', observe, options);
       signal.addEventListener('abort', () => { stop(); reject(signal.reason); }, options);
-      started.then(running, error => { if (!watch.signal.aborted) { stop(); reject(error); } });
+      started.then(() => { if (!waiting) running(); }, error => {
+        if (!watch.signal.aborted) { stop(); reject(error); }
+      });
     });
   }
   const audio = {
