@@ -536,6 +536,21 @@ fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dy
     player.run(&["set", "sub-fix-timing", "no"]);
     player.run(&["set", "sid", &a]);
     player.run(&["set", "secondary-sid", &b]);
+    // Both new tracks can redraw at the previous 2 s pause before mpv
+    // presents the requested frame. That stacked image also has white
+    // pixels below row 110, so it cannot serve as the single-line baseline.
+    let seek = |time: &str| {
+        let target = time.parse::<f64>().unwrap();
+        player.run(&["seek", time, "absolute+exact"]);
+        until(&format!("gap seek did not settle at {time}"), || {
+            player
+                .get("time-pos")
+                .and_then(|v| v.parse::<f64>().ok())
+                .is_some_and(|pts| (pts - target).abs() < 0.045)
+                && player.get("seeking").as_deref() == Some("no")
+                && player.get("pause").as_deref() == Some("yes")
+        });
+    };
     let shape = || {
         let pixels = frame(surface);
         (
@@ -543,7 +558,7 @@ fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dy
             pixels.iter().filter(|p| white(p)).count(),
         )
     };
-    player.run(&["seek", "3", "absolute+exact"]);
+    seek("3");
     until("missing single line after the gap", || {
         let (y, count) = shape();
         y.is_some_and(|y| y > 110) && count > 20
@@ -551,7 +566,7 @@ fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dy
     let alone = shape();
     let alone_rows = player.rows();
     assert_ne!(alone_rows, 0);
-    player.run(&["seek", "2", "absolute+exact"]);
+    seek("2");
     until("the two plain lines were not stacked", || {
         let (y, count) = shape();
         y.is_some() && y < alone.0 && count > alone.1 * 3 / 2
@@ -561,7 +576,7 @@ fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dy
     assert_eq!(stacked_rows & alone_rows, alone_rows);
     assert_ne!(stacked_rows, alone_rows);
     for (time, y) in [("2.25", stacked.0), ("2.5", alone.0), ("2.25", stacked.0)] {
-        player.run(&["seek", time, "absolute+exact"]);
+        seek(time);
         until(&format!("incorrect caption reservation at {time}"), || {
             let (top, count) = shape();
             let rows = player.rows();
