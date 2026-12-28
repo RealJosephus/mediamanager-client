@@ -26,7 +26,7 @@ export function subtitleProfiles(decodeEmbedded) {
 }
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceExternalSubtitle} ExternalSubtitle */
-/** @param {string} pathname @param {string | undefined} codec @returns {ExternalSubtitle['format'] | undefined} */
+/** @param {string} pathname @param {string} [codec] @returns {ExternalSubtitle['format'] | undefined} */
 function subtitleFormat(pathname, codec) {
   const raw = (/\.([a-z0-9]+)$/i.exec(pathname)?.[1] ?? codec ?? '').toLowerCase();
   if (raw === 'vtt' || raw === 'webvtt') return 'vtt';

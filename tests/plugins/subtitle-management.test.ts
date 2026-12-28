@@ -93,7 +93,7 @@ test('uploads are scoped to one reviewed video and one confirmed file', async ()
   }
   editor.change();
   await assert.rejects(editor.performAdminAction('uploadSubtitle', upload, first.baselineSnapshot), /configuration-changed/);
-  assert.deepEqual(editor.writes, []);
+  assert.equal(editor.writes.length, 0);
   const next = await editor.loadAdminState(page);
   await editor.performAdminAction('uploadSubtitle', upload, next.baselineSnapshot);
   await assert.rejects(editor.performAdminAction('uploadSubtitle', upload, next.baselineSnapshot), /configuration-changed/);
@@ -234,7 +234,7 @@ for (const kind of ['linked', 'item', 'manager'] as const) {
     const back = await open();
     assert.ok(back.find('previewSubtitle13'));
     assert.equal(editor.previews(), 1);
-    assert.deepEqual(editor.writes, []);
+    assert.equal(editor.writes.length, 0);
     await back.act('previewSubtitle13');
     editor.tracks[0]!.Path = '/private/replaced.srt';
     await assert.rejects(open(), /configuration-changed/);
@@ -257,7 +257,7 @@ for (const kind of ['linked', 'item', 'manager'] as const) {
     await assert.rejects(editor.performAdminAction('removeTrack3', {}, first.baselineSnapshot), /invalid-setting|forbidden/);
     french.Path = '/private/other.idx';
     await assert.rejects(editor.performAdminAction('removeTrack4', {}, first.baselineSnapshot), /configuration-changed/);
-    assert.deepEqual(editor.writes, []);
+    assert.equal(editor.writes.length, 0);
     french.Path = original.Path;
     await editor.performAdminAction('removeTrack4', {}, (await open()).baselineSnapshot);
     assert.deepEqual(editor.writes.map(row => row.path), ['Videos/' + id + '/Subtitles/4' +
@@ -285,7 +285,7 @@ for (const kind of ['linked', 'item', 'manager'] as const) {
       found.baselineSnapshot), /invalid-setting/);
     row[flag] = undefined;
     await assert.rejects(editor.performAdminAction('downloadSubtitle0', filter, found.baselineSnapshot), /configuration-changed/);
-    assert.deepEqual(editor.writes, []);
+    assert.equal(editor.writes.length, 0);
     row[flag] = false;
     await editor.performAdminAction('downloadSubtitle0', filter, found.baselineSnapshot);
     assert.ok(editor.writes[0]!.path.startsWith(remote + 'private%2Bkey%2613'));
