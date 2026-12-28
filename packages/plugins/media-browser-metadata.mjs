@@ -1,7 +1,7 @@
 // @ts-check
 import { key, record } from './presentation-cards.mjs';
 import { atLeast } from './presentation.mjs';
-import { metadataPage, validMetadataId } from './metadata-page.mjs';
+import { metadataPage, subtitleGrants, validMetadataId } from './metadata-page.mjs';
 import { readInt64Field, sameSetting, writeInt64Field } from './media-browser-configuration.mjs';
 import { metadataForm } from './metadata-form.mjs';
 import { metadataRefresh } from './metadata-refresh.mjs';
@@ -34,7 +34,7 @@ function comparable(id, value) {
  * @param {{ currentUser?: string, metadataFormat?: 'item' | 'linked', reviewConfiguration?: Review, itemOnly?: boolean, selfPolicy?: boolean,
  *   metadataLockIds?: Readonly<Record<string, number>>, reviewDeletion?: Review }} options */
 export function metadataEditor(tr, request, options) {
-  const { currentUser, metadataFormat, reviewConfiguration } = options;
+  const { currentUser = '', metadataFormat, reviewConfiguration } = options;
   const linked = metadataFormat === 'linked';
   const submitted = new WeakSet();
   /** @param {string} page */
@@ -42,26 +42,34 @@ export function metadataEditor(tr, request, options) {
 
   /** @param {string} path */
   const read = async path => record(await (await request(path)).json());
-  /** @param {'EnableSubtitleManagement' | 'EnableLyricManagement'} [permission] */
-  async function authorize(permission) {
+  async function currentPolicy() {
     if (!validMetadataId(currentUser)) throw new Error('forbidden');
     const account = await read(options.selfPolicy ? 'Users/Me' : 'Users/' + currentUser);
-    if (key(account.Id) !== key(currentUser) || account.Policy?.IsDisabled ||
-        !(account.Policy?.IsAdministrator === true || options.itemOnly && permission && account.Policy?.[permission] === true)) {
-      throw new Error('forbidden');
-    }
+    if (key(account.Id) !== key(currentUser) || account.Policy?.IsDisabled) throw new Error('forbidden');
+    return record(account.Policy);
+  }
+  /** @param {'EnableLyricManagement'} [permission] */
+  async function authorize(permission) {
+    const policy = await currentPolicy();
+    if (!(policy.IsAdministrator === true || options.itemOnly && permission && policy[permission] === true)) throw new Error('forbidden');
     return currentUser;
   }
 
   const images = imageEditor(tr, request, authorize, linked, reviewConfiguration);
-  const subtitles = subtitleEditor(tr, request, () => authorize('EnableSubtitleManagement'), linked, reviewConfiguration, options.itemOnly);
+  const subtitles = subtitleEditor(tr, request, async () => {
+    const policy = await currentPolicy();
+    const grants = subtitleGrants(policy, linked);
+    if (!options.itemOnly && policy.IsAdministrator !== true || !grants.download && !grants.remove) throw new Error('forbidden');
+    return { user: currentUser, download: grants.download, remove: grants.remove && (linked || !options.itemOnly) };
+  }, linked, reviewConfiguration, options.itemOnly);
   const lyrics = linked ? undefined : lyricEditor(tr, request, () => authorize('EnableLyricManagement'), reviewConfiguration, options.selfPolicy);
   const identify = options.itemOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
   const versions = options.itemOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
-  const removal = deletionEditor(tr, request, options, (item, policy) => linked ? [] : [
-    ...(policy.EnableSubtitleManagement === true ? subtitles.links(item) : []),
-    ...(policy.EnableLyricManagement === true ? lyrics?.links(item) ?? [] : []),
-  ]);
+  const removal = deletionEditor(tr, request, options, (item, policy) => {
+    const grants = subtitleGrants(policy, linked);
+    return [...(grants.download || grants.remove ? subtitles.links(item) : []),
+      ...(policy.EnableLyricManagement === true ? lyrics?.links(item) ?? [] : [])];
+  });
   const editors = [images, subtitles, lyrics, identify, versions];
 
   /** @param {string} id @param {boolean} initial */

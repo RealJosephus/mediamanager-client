@@ -14,7 +14,7 @@ export const clientName = 'MediaManager';
 export async function restoreUserAccess(request, user, server, path = 'Users/Me', signal) {
   if (isManagementIdentity(user.Id)) return user;
   const restricted = () => ({ ...user, Policy: {
-    ...user.Policy, IsAdministrator: false, EnableSubtitleManagement: false,
+    ...user.Policy, IsAdministrator: false, EnableSubtitleManagement: false, EnableSubtitleDownloading: false,
     EnableLyricManagement: undefined, EnableContentDeletion: false, EnableContentDeletionFromFolders: [],
     EnableLiveTvManagement: false, SyncPlayAccess: 'None',
   } });
@@ -41,7 +41,7 @@ export async function restoreUserAccess(request, user, server, path = 'Users/Me'
 // Only compare grants consumed by account-bound commands. Login timestamps,
 // artwork and unrelated user preferences must not replace a playing session.
 const policyFields = [
-  'IsAdministrator', 'EnableSubtitleManagement', 'EnableLyricManagement', 'EnableCollectionManagement',
+  'IsAdministrator', 'EnableSubtitleManagement', 'EnableSubtitleDownloading', 'EnableLyricManagement', 'EnableCollectionManagement',
   'EnableLiveTvAccess', 'EnableLiveTvManagement', 'SyncPlayAccess', 'EnableUserPreferenceAccess',
   'EnableContentDeletion', 'EnableContentDeletionFromFolders', 'EnableContentDownloading', 'EnableMediaPlayback',
   'EnableAudioPlaybackTranscoding', 'EnablePlaybackRemuxing', 'EnableVideoPlaybackTranscoding',

@@ -3,6 +3,8 @@ import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { adminOperations, itemOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+import { itemEditor } from '../../packages/plugins/metadata-page.mjs';
+import { restoreUserAccess } from '../../packages/plugins/media-browser-auth.mjs';
 
 const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
 const page = 'metadata:subtitles:' + id, remote = 'Items/' + id + '/RemoteSearch/Subtitles/';
@@ -100,6 +102,54 @@ test('a subtitle-only grant permits downloads while isolating the settings root,
   account.Policy.EnableSubtitleManagement = account.Policy.IsDisabled = true;
   await assert.rejects(open(), /forbidden/);
   assert.deepEqual(writes, [remote + 'result']);
+});
+
+test('linked download and removal grants are independent, revocable and excluded from offline restoration', async () => {
+  const policy = { IsAdministrator: false, EnableSubtitleDownloading: true, EnableSubtitleManagement: false };
+  const account = { Id: user, Policy: policy };
+  const movie = { Id: id, Type: 'Movie', Name: 'Film', MediaSources: [{ Id: 'mediasource_12', ItemId: id,
+    MediaStreams: [{ Type: 'Subtitle', IsExternal: true, Index: 3, Path: '/private/sub.srt' }] }] };
+  const writes: string[] = [];
+  const editor = itemOperations(async (path, init) => {
+    if (path === 'Users/' + user) return Response.json(account);
+    if (path === item) return Response.json(movie);
+    if (path === 'Localization/Cultures') return Response.json([{ TwoLetterISOLanguageName: 'zh-tw' }]);
+    if (path === remote + 'zh-tw?IsPerfectMatch=true&MediaSourceId=mediasource_12') {
+      return Response.json([{ Id: 'track', Name: 'Selected language' }]);
+    }
+    if (init?.method !== 'POST') throw new Error('Unexpected request');
+    writes.push(path);
+    return new Response(null, { status: 204 });
+  }, 'https://library.invalid', user, false, { linked: true });
+  const open = () => editor.loadItemAdminState(page);
+  const search = async () => {
+    const view = await open();
+    assert.ok(!view.schema.sections.some(section => section.id === 'subtitleFile'
+      || section.fields.some(field => field.id.startsWith('removeTrack'))));
+    await editor.performAdminAction('searchSubtitles', draft, view.baselineSnapshot);
+    return (await open()).baselineSnapshot;
+  };
+  assert.equal(itemEditor(movie, policy, true).metadataPage, page);
+  assert.equal(itemEditor(movie, policy, false).metadataPage, undefined);
+  const offline = await restoreUserAccess(async () => { throw Error('offline'); }, account, 'server');
+  assert.equal(itemEditor(movie, offline.Policy, true).metadataPage, undefined);
+  for (const otherPage of ['users', 'metadata:' + id, 'metadata:lyrics:' + id, 'metadata:delete:' + id]) {
+    await assert.rejects(editor.loadItemAdminState(otherPage), /forbidden/);
+  }
+  await editor.performAdminAction('downloadSubtitle0', draft, await search());
+  const before = await search();
+  policy.EnableSubtitleDownloading = false;
+  policy.EnableSubtitleManagement = true;
+  await assert.rejects(editor.performAdminAction('downloadSubtitle0', draft, before), /forbidden/);
+  const remove = await open();
+  assert.ok(!remove.schema.sections.some(section => section.id === 'subtitleSearch'));
+  await assert.rejects(editor.performAdminAction('searchSubtitles', draft, remove.baselineSnapshot), /forbidden/);
+  await editor.performAdminAction('removeTrack3', {}, remove.baselineSnapshot);
+  const stale = await open();
+  policy.EnableSubtitleManagement = false;
+  await assert.rejects(editor.performAdminAction('removeTrack3', {}, stale.baselineSnapshot), /forbidden/);
+  assert.equal(itemEditor(movie, policy, true).metadataPage, undefined);
+  assert.deepEqual(writes, [remote + 'track?MediaSourceId=mediasource_12', 'Videos/' + id + '/Subtitles/3/Delete?MediaSourceId=mediasource_12']);
 });
 
 test('linked sources retain opaque media identifiers for all subtitle actions', async () => {

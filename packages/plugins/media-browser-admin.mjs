@@ -1257,7 +1257,7 @@ export function itemOperations(request, root, currentUser, selfPolicy = false, o
     itemOnly: true, selfPolicy, reviewDeletion: options.reviewDeletion });
   /** @param {unknown} page */
   const supported = page => typeof page === 'string' && (page.startsWith(managePrefix) || page.startsWith(deletePrefix)
-    || !options.linked && (page.startsWith(subtitlePrefix) || page.startsWith(lyricPrefix)));
+    || page.startsWith(subtitlePrefix) || !options.linked && page.startsWith(lyricPrefix));
   return {
     async loadItemAdminState(page, presentation, locale, formats) {
       if (!supported(page)) throw new Error('forbidden');

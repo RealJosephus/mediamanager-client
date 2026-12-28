@@ -16,7 +16,7 @@ import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyDirectoryAccount } from './directory-account.mjs';
 import { verifyWideTracks } from './wide-track-numbers.mjs';
 import { provisionProxies, verifyStorageConnections } from './storage-connections.mjs';
-import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectEmby, connectSource as connectLinked, restoreSource as restoreLinked } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -1859,7 +1859,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         verifySamiDocument(scenario, { editor: manager, viewer: catalog, types: playbackTypes, id: movie.id, read, extension }));
       await child.test('a restored subtitle manager loses write access after revocation', scenario =>
         verifySubtitleGrant(scenario, { kind: 'mediamanager', plugin: { connectSource, restoreSource }, address,
-          provision, account: manager, id: movie.id, read }));
+          linked: { connectSource: connectLinked, restoreSource: restoreLinked }, provision, account: manager, id: movie.id, read }));
       await child.test('an independent subtitle provider serves both clients and respects concurrent edits', async scenario => {
         const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
         scenario.after(() => emby.signOut());

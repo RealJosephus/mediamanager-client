@@ -39,6 +39,17 @@ export function subtitlePage(row) {
     ? subtitlePrefix + row.Id : undefined;
 }
 
+/** Linked servers publish separate search/download and file removal grants.
+ * The administrator fallback only applies to an absent flag.
+ * @param {Record<string, any> | undefined} policy @param {boolean} linked */
+export function subtitleGrants(policy, linked) {
+  const admin = policy?.IsAdministrator === true;
+  const download = linked ? (policy?.EnableSubtitleDownloading ?? admin) === true
+    : admin || policy?.EnableSubtitleManagement === true;
+  const remove = linked ? (policy?.EnableSubtitleManagement ?? admin) === true : admin;
+  return { download, remove };
+}
+
 /** @param {Record<string, any>} row @param {Record<string, any>} policy @param {boolean} linked
  * @param {string} [locale] @returns {Pick<import('../plugin-sdk/src/index.ts').SourceMediaCard, 'metadataPage' | 'metadataPageLabel'>} */
 export function itemEditor(row, policy, linked, locale) {
@@ -47,12 +58,12 @@ export function itemEditor(row, policy, linked, locale) {
   if (deletionGrant(policy) && row.CanDelete !== false && mediaDeletionPage(row)) {
     return { metadataPage: managePrefix + row.Id, metadataPageLabel: localize(deletionLabels, locale ?? 'en-US')('Manage item') };
   }
-  if (linked) return {};
-  if (policy.EnableLyricManagement === true) {
+  if (!linked && policy.EnableLyricManagement === true) {
     const lyrics = lyricPage(row);
     if (lyrics) return { metadataPage: lyrics, metadataPageLabel: localize(lyricLabels, locale ?? 'en-US')('Manage lyrics') };
   }
-  if (policy.EnableSubtitleManagement !== true) return {};
+  const grants = subtitleGrants(policy, linked);
+  if (!grants.download && !grants.remove) return {};
   const page = subtitlePage(row);
   return page ? { metadataPage: page, metadataPageLabel: localize(subtitleLabels, locale ?? 'en-US')('Manage subtitles') } : {};
 }

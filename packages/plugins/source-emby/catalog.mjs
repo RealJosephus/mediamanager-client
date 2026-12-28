@@ -20,7 +20,7 @@ import { profileMatroskaProxy } from '../matroska-proxy.mjs';
 import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope, authorizationHeader, authenticatePlayback, playbackAddress, clientName } from '../media-browser-auth.mjs';
 import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
-import { deletionGrant } from '../metadata-page.mjs';
+import { deletionGrant, subtitleGrants } from '../metadata-page.mjs';
 import { sectionEditor } from './home-sections.mjs';
 
 const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
@@ -359,9 +359,10 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return request(path, options);
   }
   const administrator = !!serverId && policy?.IsAdministrator === true;
+  const captions = subtitleGrants(policy, true);
   const admin = administrator
     ? embyAdmin(authorized, userId, serverId, locale, root, deviceId)
-    : serverId && !isManagementIdentity(userId) && deletionGrant(policy)
+    : serverId && !isManagementIdentity(userId) && (deletionGrant(policy) || captions.download || captions.remove)
       ? itemOperations(authorized, root, userId, false, { linked: true }) : undefined;
   const proxy = proxyStorage && profileMatroskaProxy({ source: root, userId, deviceId, storage: proxyStorage, token: () => token, transport });
   /** @type {boolean | undefined} */

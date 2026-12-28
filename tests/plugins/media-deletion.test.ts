@@ -52,7 +52,7 @@ for (const kind of ['item', 'linked', 'manager'] as const) {
     assert.equal(itemEditor(row, policy, kind === 'linked', 'zh-CN').metadataPageLabel, '管理条目');
     const entry = await load(manage);
     assert.ok(validateUiSchema(entry.schema).valid);
-    assert.deepEqual(entry.pages?.map(link => link.value), kind === 'linked' ? [page] : ['metadata:subtitles:' + id, page]);
+    assert.deepEqual(entry.pages?.map(link => link.value), ['metadata:subtitles:' + id, page]);
     assert.ok(!calls.some(path => path.includes('DeleteInfo')));
     await assert.rejects(submit(entry), /forbidden/);
     for (const invalid of ['users', 'metadata:' + id, 'metadata:images:' + id, page + '/other']) {

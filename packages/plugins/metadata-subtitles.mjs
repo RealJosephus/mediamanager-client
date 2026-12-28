@@ -42,7 +42,7 @@ function trackTitle(tr, track) {
     track.IsForced && tr('Forced subtitles'), track.IsHearingImpaired && tr('Hearing impaired')].filter(Boolean).join(' · ');
 }
 
-/** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize
+/** @param {Translate} tr @param {Request} request @param {() => Promise<{user: string, download: boolean, remove: boolean}>} authorize
  * @param {boolean} linked @param {Review} [reviewConfiguration] @param {boolean} [limited] */
 export function subtitleEditor(tr, request, authorize, linked, reviewConfiguration, limited = false) {
   /** @type {WeakMap<Values, Awaited<ReturnType<typeof open>>>} */
@@ -59,7 +59,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
 
   /** @param {string} id */
   async function inspect(id) {
-    const user = await authorize();
+    const { user, download, remove } = await authorize();
     const target = 'Items/' + id, path = target + '/MetadataEditor';
     // The metadata editor and subtitle removal require elevation. A subtitle
     // manager can read the public language list and their own visible item.
@@ -89,7 +89,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     const version = JSON.stringify([item.Name, item.Type, item.Path, sourceId, source?.Path, review?.revisionTag,
       tracks.map(row => [row.Index, row.Path, row.Codec, row.Title, row.DisplayTitle, row.Language,
         row.IsExternal, row.IsForced, row.IsHearingImpaired, row.IsExternalUrl])]);
-    return { title: String(item.Name ?? id), type: item.Type, target, version, choices, sourceId, tracks, review };
+    return { title: String(item.Name ?? id), type: item.Type, target, version, choices, sourceId, tracks, review, download, remove };
   }
 
   /** @param {string} page */
@@ -98,7 +98,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
     const search = next?.page === page ? next.search : undefined;
     next = undefined;
-    const { title, type, target, version, choices, sourceId, tracks } = await inspect(id);
+    const { title, type, target, version, choices, sourceId, tracks, download, remove } = await inspect(id);
     /** @type {Section[]} */
     const sections = [];
     /** @type {Record<string, string | boolean>} */
@@ -115,7 +115,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     /** @type {Map<string | number, Row[]>} */
     const files = new Map();
     for (const track of tracks) {
-      if (limited || track.IsExternal !== true || track.IsExternalUrl || /^[a-z][\w+.-]*:\/\//i.test(track.Path ?? '')) continue;
+      if (!remove || track.IsExternal !== true || track.IsExternalUrl || /^[a-z][\w+.-]*:\/\//i.test(track.Path ?? '')) continue;
       const file = track.Path || track.Index;
       const group = files.get(file) ?? [];
       group.push(track);
@@ -149,7 +149,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
           attachment: 'file', extensions: formats },
       ] });
     }
-    const online = type === 'Movie' || type === 'Episode' ? await subtitleSearch(tr, request, target, title, choices,
+    const online = download && (type === 'Movie' || type === 'Episode') ? await subtitleSearch(tr, request, target, title, choices,
       linked ? sourceId : undefined, search) : undefined;
     if (online) {
       sections.push(online.section);
@@ -172,8 +172,9 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
   async function act(actionId, values, baseline) {
     const view = revisions.get(baseline);
     if (!view || view.page !== baseline.page || view.used) throw new Error('configuration-changed');
-    await authorize();
     let route = view.removals.get(actionId);
+    const permission = route ? 'remove' : 'download';
+    if (!(await authorize())[permission]) throw new Error('forbidden');
     /** @type {import('../plugin-sdk/src/index.ts').SourceRequestInit} */
     const init = { method: 'POST', timeoutMs: 120000 };
     let message;
@@ -204,7 +205,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     const latest = await inspect(view.id);
     if (latest.version !== view.version || actionId === 'uploadSubtitle'
       && !latest.choices.some(option => option.value === values.subtitleLanguage)) throw new Error('configuration-changed');
-    await authorize();
+    if (!(await authorize())[permission]) throw new Error('forbidden');
     if (view.used) throw new Error('configuration-changed');
     view.used = true;
     await (latest.review?.write ?? request)(route, init);

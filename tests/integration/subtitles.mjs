@@ -49,7 +49,7 @@ export async function verifySamiDocument(t, { editor, viewer, id, read, types, e
   }
 }
 
-export async function verifySubtitleGrant(t, { kind, plugin, address, provision, account, id, read }) {
+export async function verifySubtitleGrant(t, { kind, plugin, linked, address, provision, account, id, read }) {
   const username = 'Caption editor', password = randomUUID();
   const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
   const grant = enabled => provision('/Users/' + user.Id + '/Policy', { ...user.Policy, IsAdministrator: false,
@@ -61,7 +61,7 @@ export async function verifySubtitleGrant(t, { kind, plugin, address, provision,
     storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'captions'),
     async fetch(input, init) {
       const path = new URL(input).pathname;
-      if (path.endsWith('/MetadataEditor') || path.startsWith('/System/Configuration')) privileged.push(path);
+      if (path.endsWith('/MetadataEditor') || path.includes('/System/Configuration')) privileged.push(path);
       if (path.includes('/Subtitles') && init?.method !== 'GET' && init?.method) writes.push([init.method, path]);
       return fetch(input, init);
     },
@@ -94,7 +94,36 @@ export async function verifySubtitleGrant(t, { kind, plugin, address, provision,
   assert.ok(fields.some(field => field.id === 'track' + track.Index));
   assert.ok(!fields.some(field => field.id.startsWith('removeTrack')));
   await assert.rejects(session.performAdminAction('removeTrack' + track.Index, {}, updated.baselineSnapshot));
+  let checkRevoked;
+  if (linked) {
+    const otherContext = { ...context, deviceId: randomUUID(), storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'captions') };
+    await linked.connectSource({ address, username, password }, otherContext);
+    const other = await linked.restoreSource(otherContext);
+    t.after(() => other.signOut());
+    assert.equal(other.loadAdminState, undefined);
+    await other.presentation({ television: false, locale: 'zh-CN' });
+    assert.equal((await other.details(id)).metadataPage, page);
+    const openLinked = () => other.loadItemAdminState(page, 'form', 'zh-CN');
+    const view = await openLinked();
+    assert.ok(validateUiSchema(view.schema).valid);
+    const ids = view.schema.sections.flatMap(section => section.fields.map(field => field.id));
+    assert.ok(ids.includes('track' + track.Index) && ids.includes('searchSubtitles'));
+    assert.ok(!ids.includes('uploadSubtitle') && !ids.some(key => key.startsWith('removeTrack')));
+    const search = state => other.performAdminAction('searchSubtitles', {
+      queryLanguage: 'eng', exactMatch: false, queryForced: 'yes', queryImpaired: 'any',
+    }, state.baselineSnapshot);
+    assert.equal((await search(view)).outcome, 'completed');
+    const results = await openLinked();
+    assert.ok(results.schema.sections.some(section => section.fields.some(field => field.id === 'emptyResults')));
+    checkRevoked = async () => {
+      await assert.rejects(search(results), /forbidden/);
+      await assert.rejects(openLinked(), /forbidden/);
+      await other.presentation({ television: false });
+      assert.equal((await other.details(id)).metadataPage, undefined);
+    };
+  }
   await grant(false);
+  await checkRevoked?.();
   await assert.rejects(session.performAdminAction('uploadSubtitle', payload, updated.baselineSnapshot), /forbidden/);
   await assert.rejects(open(), /forbidden/);
   await session.presentation({ television: false });
