@@ -35,8 +35,8 @@ const reviewActions = {
 };
 const accountAdvice = 'Set passwords and check library access before enabling these accounts.';
 
-/** @param {any} result @param {(key:string)=>string} tr */
-function exchangeReview(result, tr) {
+/** @param {any} result @param {(key:string)=>string} tr @param {boolean} toEmby */
+function exchangeReview(result, tr, toEmby) {
   const counts = result.issueCounts;
   const notes = result.playbackNotes ?? 0;
   const entries = Object.entries(reviewActions);
@@ -46,7 +46,9 @@ function exchangeReview(result, tr) {
     counts.conflict !== result.conflicts || !Number.isSafeInteger(result.loginReviews) ||
     result.loginReviews < 0 || result.loginReviews > counts['requires-action'] ||
     !Number.isSafeInteger(notes) || notes < 0 || notes > counts['origin-only'] + counts.inferred + counts.retained) throw Error('response');
-  const rows = result.loginReviews ? [result.loginReviews + ' · ' + tr(accountAdvice)] : [];
+  const rows = result.loginReviews ? [result.loginReviews + ' · ' + tr(toEmby
+    ? 'These users have no previous Emby login. In Emby, set a password and check library access before enabling each account.'
+    : accountAdvice)] : [];
   for (const [key, message] of entries) {
     const count = counts[key] - (key === 'requires-action' ? result.loginReviews : 0);
     if (count) rows.push(count + ' · ' + tr(message));
@@ -182,7 +184,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
     const result = data.receipt;
     const mounts = returning && result.returnFolders ? result.returnFolders.map(mediaPath).join('\n\n') : '';
     const emby = direction?.endsWith('-emby');
-    let actions = emby ? exchangeReview(result, tr) : '';
+    let actions = emby ? exchangeReview(result, tr, direction === 'to-emby') : '';
     const okay = result.verified === true && result.ready !== false && !actions;
     if (result.databaseOnly) {
       if (!okay || direction !== 'to-jellyfin' || !result.receiver || !/^[0-9a-f]{64}$/.test(result.streamSha256))
@@ -219,8 +221,10 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
     const notes = result.playbackNotes ?? 0;
     const followUps = direction === 'from-emby' && result.issues > 0 && result.loginReviews + notes === result.issues &&
       result.ready === true && target?.disabledAccounts === result.loginReviews;
-    if (followUps && result.loginReviews) {
-      const names = target.loginNames;
+    const newLogins = direction === 'to-emby' && result.loginReviews > 0;
+    const loginOnly = newLogins && result.ready === true && result.issues === result.loginReviews;
+    if (followUps && result.loginReviews || newLogins && result.loginNames !== undefined) {
+      const names = newLogins ? result.loginNames : target.loginNames;
       if (!Array.isArray(names) || names.length !== result.loginReviews ||
         names.some(name => typeof name !== 'string' || !name.trim()) || new Set(names).size !== names.length) throw Error('response');
       const affected = names.map(name => '• ' + clean(name)).join('\n');
@@ -236,11 +240,12 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
       mounts,
-      target || !okay && !followUps ? '' : returning ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
+      target || !okay && !followUps && !loginOnly ? '' : returning ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
-      !okay && !followUps && (!mounts || actions) ? tr('Resolve all issues and mount original paths before scanning.') : '',
+      !okay && !followUps && !loginOnly && (!mounts || actions) ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
     ];
+    if (loginOnly) return show(4, 'Account review required', lines);
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
     const details = [clean(target.serverName) + ' · ' + clean(target.serverId),

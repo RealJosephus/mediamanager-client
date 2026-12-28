@@ -383,6 +383,31 @@ test('return instructions keep the current mount and the required native path di
   }
 });
 
+test('returning to Emby distinguishes new accounts from problems that prevent starting the server', async () => {
+  const direction = 'to-emby', id = randomUUID();
+  const show = async (ready, missing, loginNames) => {
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      assert.equal(body.action, 'status');
+      return { id, direction, state: 'done', receipt: { ready, verified: false, output: '/returned',
+        issues: 1 + missing, conflicts: 0, loginReviews: 1, loginNames, issueCounts: {
+          conflict: 0, missing, external: 0, 'origin-only': 0, 'requires-action': 1, retained: 0, inferred: 0,
+        } } };
+    });
+    return flow.submit({ location: 'local' }, new AbortController().signal);
+  };
+  const login = await show(true, 0, ['New member']);
+  assert.equal(login.title, 'Account review required');
+  assert.match(login.description, /no previous Emby login.*• New member/s);
+  assert.match(login.description, /Use the new folder as Emby program data/);
+  assert.doesNotMatch(login.description, /Resolve all issues/);
+  assert.equal(login.submitLabel, undefined);
+  for (const blocked of [await show(false, 0), await show(true, 1, ['New member'])]) {
+    assert.equal(blocked.title, 'Review on the server');
+    assert.doesNotMatch(blocked.description, /Use the new folder as Emby program data/);
+  }
+  await assert.rejects(show(true, 0, ['one', 'two']), /response/);
+});
+
 test('database-only SSH delivery is opt-in and bound to the receiver advertised by the server', async () => {
   const receiver = 'remote-library', output = '/private/returned.db', id = randomUUID(), serverId = randomUUID();
   const signal = new AbortController().signal;
