@@ -331,6 +331,14 @@ test('Emby ranked playback languages preserve the first preference, fallback ord
 });
 
 test('ranked language preferences require a capable source and an exact server readback', async () => {
+  for (const [version, supported] of [['4.8.0.66', false], ['4.8.0.67', true]] as const) {
+    const { session } = await fixture(emby, { version });
+    const { revision } = await session.presentation!({ television: false });
+    assert.equal(!!(await session.homeEditor!(revision)).subtitleModes?.includes('HearingImpaired'), supported);
+    const save = session.updatePresentation!(revision, { settings: { subtitleMode: 'HearingImpaired' } });
+    if (supported) assert.equal((await save).settings.subtitleMode, 'HearingImpaired');
+    else await assert.rejects(save, /unsupported/);
+  }
   for (const connect of [mediaManager, jellyfin]) {
     const { session, calls } = await fixture(connect);
     const { revision, settings } = await session.presentation!({ television: true });

@@ -382,6 +382,7 @@ function taskStatus(id, record, values, tr) {
  *   policy?: Pick<import('./media-browser-policy.mjs').PolicyOptions, 'unrated' | 'dayGroups'> & Parameters<typeof policyChoices>[4],
  *   access?: Pick<import('./media-browser-policy-access.mjs').AccessOptions, 'subfolders' | 'reportedIds'>,
  *   libraryEditor?: import('./media-browser-libraries.mjs').LibraryEditor, shortLibraryLanguages?: boolean,
+ *   accessibleCaptions?: () => Promise<boolean>,
  *   validateDirectory?: ReturnType<typeof directoryValidator>, paths?: ReturnType<typeof serverPaths>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
  *   networkEditor?: { page: string, label: string, load(tr: Translate): Promise<AdminState>,
@@ -786,7 +787,7 @@ export function adminOperations(request, root, options = {}) {
       }
       const [choices, languages] = await Promise.all([
         policyChoices(request, settingsRecord(record.Policy), values, tr, options.policy),
-        accountLanguages(request, settingsRecord(record.Configuration), options.shortLibraryLanguages === true),
+        accountLanguages(request, settingsRecord(record.Configuration), options.shortLibraryLanguages === true, options.accessibleCaptions),
       ]);
       policyBindings = choices.bindings;
       languageBindings = languages;

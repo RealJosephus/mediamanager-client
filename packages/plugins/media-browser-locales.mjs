@@ -83,12 +83,12 @@ export function trackLanguages(raw, short) {
 }
 
 /** @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {Record<string, unknown>} configuration @param {boolean} short */
-export async function accountLanguages(request, configuration, short) {
+ * @param {Record<string, unknown>} configuration @param {boolean} short @param {() => Promise<boolean>} [accessibleCaptions] */
+export async function accountLanguages(request, configuration, short, accessibleCaptions) {
   /** @type {import('./media-browser-admin.mjs').PolicyControls} */
   const controls = new Map();
   const fields = ['AudioLanguagePreference', 'SubtitleLanguagePreference'];
-  if (short && Object.hasOwn(configuration, 'SubtitleMode')) {
+  if (short && Object.hasOwn(configuration, 'SubtitleMode') && (!accessibleCaptions || await accessibleCaptions())) {
     controls.set('SubtitleMode', { kind: 'select', required: true,
       options: orderedSubtitleModes.map(value => ({ value, label: value, labelKey: 'server:choice_' + value })) });
   }

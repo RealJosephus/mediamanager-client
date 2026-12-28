@@ -130,6 +130,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     ]);
     if (epoch !== generation) throw new Error('configuration-changed');
     const dictionary = variant && atLeast(version, '4.9.0.23');
+    const accessibleCaptions = variant && atLeast(version, '4.8.0.67');
     const server = !!sectionEditor && atLeast(version, '4.10.0.4');
     const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
     const modernFilters = native || !variant && atLeast(version, '10.12');
@@ -148,6 +149,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const live = policy.EnableLiveTvAccess !== false || admin;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);
+    if (!accessibleCaptions && settings.subtitleMode === 'HearingImpaired') settings.subtitleMode = 'Default';
     if (nextUp) Object.assign(settings, nextUp);
     if (variant || deviceStorage) {
       Object.assign(settings, await readActions(config, variant, deviceStorage));
@@ -179,7 +181,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       return card;
     }
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
-      modernFilters, supportsNextUpOptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
+      modernFilters, supportsNextUpOptions, accessibleCaptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
   }
   /** @param {string} revision @param {AbortSignal} [signal] */
   function check(revision, signal) {
@@ -313,7 +315,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return { revision, views, blocks, readOnly, resetsWhenEmpty: state.server, choices: state.server && sectionEditor ? sectionEditor.choices : homeChoices(variant),
       ...(state.server && sectionEditor ? { criteria: sectionEditor.criteria, lookups: sectionEditor.lookups,
         libraryParents: sectionEditor.libraryParents } : {}),
-      ...(variant && { subtitleModes: orderedSubtitleModes }),
+      ...(state.accessibleCaptions && { subtitleModes: orderedSubtitleModes }),
       trackLanguages: {
         audioLanguage: languages.choices([state.settings.audioLanguage, ...state.settings.audioLanguageFallbacks ?? []]),
         subtitleLanguage: languages.choices([state.settings.subtitleLanguage, ...state.settings.subtitleLanguageFallbacks ?? []]),
@@ -405,6 +407,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const updatePresentation = async (revision, patch, signal) => {
     const state = check(revision, signal);
     const settings = { ...patch.settings };
+    if (variant && !state.accessibleCaptions && settings.subtitleMode === 'HearingImpaired') throw Error('unsupported');
     /** @type {Row} */
     const modes = {};
     const device = actionChanges(state.settings, settings, modes);
