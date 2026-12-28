@@ -193,6 +193,9 @@ export async function verifyLinkedSubtitleGrants(t, { admin, plugin, address, id
   await assert.rejects(open(), /forbidden/);
   await session.presentation({ television: false });
   assert.equal((await session.details(id)).metadataPage, undefined);
+  const restricted = await plugin.restoreSource(context);
+  assert.equal(restricted.loadItemAdminState, undefined);
+  assert.equal(restricted.performAdminAction, undefined);
   assert.deepEqual(writes, []);
 }
 

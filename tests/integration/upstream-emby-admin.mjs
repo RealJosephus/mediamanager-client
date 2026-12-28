@@ -42,11 +42,25 @@ export async function verifyEmbyAdmin(t, { root, admin, eventually, username, pa
     return { opened, restored: await restoreSource(ctx) };
   }
   const ordinary = await connect('reader', guest, '');
+  const { Policy } = await (await admin('Users/' + ordinary.opened.userId)).json();
+  assert.equal(Policy.IsAdministrator, false);
+  // Some releases grant subtitle downloads to newly created viewers.
+  // This only permits the item editor, including after session recovery.
+  const itemGrant = Policy.EnableSubtitleDownloading === true || Policy.EnableSubtitleManagement === true ||
+    Policy.EnableContentDeletion === true || !!Policy.EnableContentDeletionFromFolders?.length;
   for (const session of [ordinary.opened, ordinary.restored]) {
     assert.equal(session.realtime.adminFeeds, undefined);
     assert.equal(session.loadAdminState, undefined);
     assert.equal(session.saveAdminState, undefined);
-    assert.equal(session.performAdminAction, undefined);
+    if (itemGrant) {
+      assert.equal(typeof session.loadItemAdminState, 'function');
+      assert.equal(typeof session.performAdminAction, 'function');
+      await assert.rejects(session.loadItemAdminState('encoding', 'form'), /forbidden/);
+      await assert.rejects(session.performAdminAction('@defaults', {}, { page: 'encoding' }), /forbidden/);
+    } else {
+      assert.equal(session.loadItemAdminState, undefined);
+      assert.equal(session.performAdminAction, undefined);
+    }
     assert.equal(session.browseAdminDirectory, undefined);
   }
   const { opened, restored: owner } = await connect('owner', username, password);
