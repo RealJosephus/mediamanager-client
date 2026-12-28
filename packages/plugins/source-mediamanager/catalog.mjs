@@ -4,7 +4,7 @@ import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
-import { migrationFlow } from './migration-flow.mjs';
+import { migrationFlow, importChoice } from './migration-flow.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminFeeds, adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
@@ -982,23 +982,53 @@ async function openAdminKey(address, token, context, storedServerId) {
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */
 export async function beginConnectionFlow(context) {
   const root = serverRoot(context.address ?? '');
-  if (context.guideTopic) {
-    const saved = await context.storage.get('admin-key') || await context.storage.get('session');
-    if (!saved) throw Error('unauthorized');
-    const credentials = JSON.parse(saved);
-    if (typeof credentials?.address !== 'string' || serverRoot(credentials.address) !== root) throw Error('forbidden');
-    const token = credentials.login?.AccessToken ?? credentials.token;
-    if (typeof token !== 'string' || !/^[\w.-]+$/.test(token)) throw Error('unauthorized');
-    const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch, () => token);
-    return migrationFlow(context, async (input, signal) => {
+  const headers = authorizationHeader(context.deviceId, context.appVersion);
+  let token = '';
+  const request = createRequest(root, headers, context.fetch ?? fetch, () => token);
+  /** @param {string} direction */
+  function start(direction) {
+    if (!/^[\w.-]+$/.test(token)) throw Error('unauthorized');
+    return migrationFlow({ ...context, guideTopic: direction }, async (input, signal) => {
       const response = await request('System/Migrations', { method: 'POST', body: JSON.stringify(input),
         signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) });
       if (response.redirected) throw Error('address');
       return response.json();
     });
   }
-  const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch);
-  return connectionFlow(request, context, 'mediamanager');
+  if (context.guideTopic) {
+    const saved = await context.storage.get('admin-key') || await context.storage.get('session');
+    if (!saved) throw Error('unauthorized');
+    const credentials = JSON.parse(saved);
+    if (typeof credentials?.address !== 'string' || serverRoot(credentials.address) !== root) throw Error('forbidden');
+    token = credentials.login?.AccessToken ?? credentials.token;
+    if (typeof token !== 'string') throw Error('unauthorized');
+    return start(context.guideTopic);
+  }
+  /** @type {ReturnType<typeof migrationFlow> | undefined} */
+  let migration;
+  const setup = await connectionFlow(request, context, 'mediamanager', {
+    ...importChoice(context.locale),
+    async start(direction, serverId, username, password, signal) {
+      // Only a completed setup with a newly confirmed administrator can
+      // authorize an import. Never persist this temporary login.
+      const login = await (await request('Users/AuthenticateByName', { method: 'POST', signal,
+        body: JSON.stringify({ Username: username, Pw: password }) })).json();
+      if (typeof login?.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken)) throw Error('unauthorized');
+      token = login.AccessToken;
+      if (login.ServerId !== serverId || login.User?.Policy?.IsAdministrator !== true) throw Error('forbidden');
+      migration = start(direction);
+      return migration.page;
+    },
+  });
+  return { page: setup.page, submit: (values, signal) => (migration ?? setup).submit(values, signal),
+    async dispose() {
+      try { await migration?.dispose?.(); }
+      finally {
+        if (token) await request('Sessions/Logout', { method: 'POST', signal: AbortSignal.timeout(4000) }).catch(() => undefined);
+        token = '';
+      }
+    },
+  };
 }
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginDeviceSignIn']>} */

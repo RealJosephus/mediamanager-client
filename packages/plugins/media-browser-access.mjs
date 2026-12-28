@@ -28,8 +28,9 @@ function responseStatus(reason) {
   return /** @type {{status?: number}} */ (reason)?.status;
 }
 
-/** @param {Request} send @param {Context} context @param {Family} family @returns {Promise<Flow>} */
-export async function connectionFlow(send, context, family) {
+/** @param {Request} send @param {Context} context @param {Family} family
+ * @param {import('./media-browser-setup.mjs').ImportChoice} [imports] @returns {Promise<Flow>} */
+export async function connectionFlow(send, context, family, imports) {
   /** @type {Request} */
   const request = (path, init) => {
     if (init?.signal?.aborted) throw Error('aborted');
@@ -116,7 +117,7 @@ export async function connectionFlow(send, context, family) {
     });
   }
   const setup = (/** @type {AbortSignal | undefined} */ signal) =>
-    setupServer({ request, info, family, tr, target, step, choice, form, verify }, signal);
+    setupServer({ request, info, family, tr, target, step, choice, form, verify, imports }, signal);
   const page = info.StartupWizardCompleted === true ? recover()
     : info.StartupWizardCompleted === false ? await setup(context.signal)
     : step(form(tr('Server access'), target, tr('Continue'), [

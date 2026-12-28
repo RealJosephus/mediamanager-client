@@ -8,7 +8,10 @@ import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 /** @typedef {import('./media-browser-access.mjs').Info} Info */
 /** @typedef {import('./media-browser-access.mjs').Flow['submit']} Submit */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
+/** @typedef {{ field: Field, approval: string, start(direction:string, serverId:string, username:string,
+ *   password:string, signal:AbortSignal):Promise<Page> }} ImportChoice */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
+ *   imports?: ImportChoice,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
  *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
@@ -17,7 +20,7 @@ import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
 
 /** @param {Setup} setup @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
-export async function setupServer({ request, info, family, tr, target, step, choice, form, verify }, signal) {
+export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, imports }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const configPath = 'Startup/Configuration', libraries = 'Library/VirtualFolders';
@@ -42,6 +45,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const original = before.data;
   /** @type {Field[]} */
   const fields = [];
+  if (own && imports) fields.push(imports.field);
   if (own || Object.hasOwn(original, 'ServerName') || family === 'jellyfin' && atLeast(info.Version, '10.11')) {
     fields.push({ id: 'ServerName', kind: 'text', label: tr('Server name'),
     required: true, defaultValue: original.ServerName || info.ServerName || '' });
@@ -68,6 +72,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   let existing = [];
   /** @type {Values} */
   let settings = {};
+  const importing = () => imports && typeof settings.initialLibrary === 'string' &&
+    settings.initialLibrary !== 'empty' && imports.field.options?.some(o => o.value === settings.initialLibrary);
   /** @param {AbortSignal} signal */
   async function list(signal) {
     const data = await read(libraries + (emby ? '/Query' : ''), signal);
@@ -82,6 +88,13 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
       existing = await list(signal);
+      if (importing()) {
+        if (existing.length || additions.length) return preferences(tr('Back to libraries'));
+        await verify(signal);
+        const user = await read('Startup/User', signal);
+        if (typeof user?.Name !== 'string') throw Error('response');
+        return review(user.Name);
+      }
       if (own && !existing.length && !additions.length) {
         const roots = await read(drives, signal);
         if (!Array.isArray(roots)) throw Error('response');
@@ -173,11 +186,12 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     });
     const when = { fieldId: 'action', equals: 'finish' };
     const description = [message, target, ...details, summary(), configured && originalName,
+      !configured && importing() && imports?.approval,
       tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n');
     return stage(2)(form(tr('Review server setup'), description, tr('Continue'), [
       choice(tr('Action'), 'finish', [
         { value: 'finish', label: configured ? tr('Keep the existing administrator and finish') : tr('Create administrator and finish') },
-        { value: 'back', label: tr('Back to libraries') },
+        { value: 'back', label: tr(importing() ? 'Server settings' : 'Back to libraries') },
       ]),
       ...configured ? [] : /** @type {Field[]} */ ([
         { id: 'username', kind: 'text', label: tr('Username'), required: true, defaultValue: originalName, visibleWhen: when },
@@ -185,7 +199,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         { id: 'confirm', kind: 'secret', label: tr('Repeat new password'), required: true, visibleWhen: when },
       ]),
     ]), async (values, signal) => {
-      if (values.action === 'back') return libraryPage();
+      if (values.action === 'back') return importing() ? preferences() : libraryPage();
       if (values.action !== 'finish') throw Error('invalid-setting');
       if (!configured && (typeof values.password !== 'string' || !values.password.trim() || values.password !== values.confirm)) {
         return review(originalName, tr('Enter the same non-empty password twice.'));
@@ -193,6 +207,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       await verify(signal);
       const [current, user, rows] = await Promise.all([configuration(signal), read('Startup/User', signal), list(signal)]);
       if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName
+        || importing() && rows.length
         || additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase()))) throw Error('configuration-changed');
       if (!configured) {
         if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
@@ -207,7 +222,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         }
       }
       const updated = { ...current.data };
-      for (const field of fields) if (field.kind !== 'switch') updated[field.id] = settings[field.id];
+      for (const field of fields) if (field.kind !== 'switch' && field.id !== 'initialLibrary') updated[field.id] = settings[field.id];
       await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
         ...current.tag && { headers: { 'If-Match': current.tag } } });
       for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
@@ -218,6 +233,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       const result = await read('System/Info/Public', signal);
       if (result?.Id !== info.Id || (result?.StartupWizardCompleted !== true && !(emby && result?.StartupWizardCompleted == null))) {
         throw Error('response');
+      }
+      if (!configured && importing() && imports) {
+        return imports.start(String(settings.initialLibrary), info.Id, String(values.username).trim(), String(values.password), signal);
       }
       return { title: tr('Server setup complete'), description: tr('Sign in with the administrator account.') };
     });

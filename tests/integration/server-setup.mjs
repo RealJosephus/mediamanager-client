@@ -230,7 +230,7 @@ test('production setup from the client survives a stopped database export and a 
       await button('Create or migrate a server').click();
       await page.locator('[data-topic="' + topic + '"]').click();
       assert.deepEqual(requests, []);
-      await button('Open migration assistant').click();
+      await button('Review on this server').click();
       await button('Continue').click();
       await steps.getByLabel('New folder', { exact: true }).fill(name);
       if (topic === 'from-jellyfin') {
@@ -262,7 +262,7 @@ test('production setup from the client survives a stopped database export and a 
       assert.deepEqual([...new Set(requests)], [base + '/System/Migrations']);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
       await button('Done').click();
-      await button('Open migration assistant').waitFor();
+      await button('Review on this server').waitFor();
       return join(work, name, 'instance');
     } finally {
       await page.close();

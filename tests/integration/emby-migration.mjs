@@ -103,15 +103,11 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     }
     let flow;
     try {
-      if (inbound) {
-        await performRequest('Startup/User');
-        await performRequest('Startup/User', { Name: name, Password: newPassword });
-        await performRequest('Startup/Complete', {});
-      }
-      const login = await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: newPassword })).json();
+      const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: newPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
-      await storage.set('session', JSON.stringify({ address: server.base, login }));
-      flow = await beginConnectionFlow({ address: server.base, guideTopic: direction, deviceId, appVersion: '1.0', locale: 'en-US', storage });
+      if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
+      flow = await beginConnectionFlow({ address: server.base, ...!inbound && { guideTopic: direction },
+        deviceId, appVersion: '1.0', locale: 'en-US', storage });
       let page = flow.page;
       async function submit(input) {
         assert.ok(page.submitLabel);
@@ -119,7 +115,16 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
         page = await flow.submit(values, AbortSignal.timeout(40000));
         const serialized = JSON.stringify(page);
-        for (const secret of [newPassword, oldPassword, login.AccessToken, environment.MEDIAMANAGER_POSTGRES]) assert.ok(!serialized.includes(secret));
+        for (const secret of [newPassword, oldPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
+          if (secret) assert.ok(!serialized.includes(secret));
+      }
+      if (inbound) {
+        assert.equal(page.title, 'Set up server');
+        await submit({ initialLibrary: direction });
+        assert.equal(page.title, 'Review server setup');
+        await submit({ username: name, password: newPassword, confirm: newPassword });
+        assert.equal(page.title, 'Deployment');
+        assert.equal(await storage.get('session'), null);
       }
       await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
       await submit({ name: folder, schema, stopped: true });
