@@ -65,6 +65,11 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), newPassword = randomUUID(), readerPassword = randomUUID();
+  const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
+    PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' };
+  function checkServerSettings(config) {
+    for (const [key, value] of Object.entries(serverSettings)) assert.equal(config[key], value, key);
+  }
   const choices = { AudioLanguagePreference: 'fr', SubtitleLanguagePreference: 'ja', SubtitleMode: 'Smart',
     PlayDefaultAudioTrack: false, RememberSubtitleSelections: false, EnableNextEpisodeAutoPlay: false };
   function checkPlayback(user) {
@@ -77,11 +82,15 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     await request('Startup/User');
     await request('Startup/User', { Name: name, Password: oldPassword });
     await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
-    await request('Startup/Configuration', { ServerName: 'Cinema & TV', UICulture: 'de-DE',
-      PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' });
+    await request('Startup/Configuration', { UICulture: serverSettings.UICulture });
     await request('Startup/Complete', {});
     account = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
     assert.ok(account.Policy.IsAdministrator);
+    // Startup settings cover only a subset of the full dashboard settings.
+    // Read back the source before stopping it so we compare persisted values.
+    const config = await (await request('System/Configuration')).json();
+    await request('System/Configuration', { ...config, ...serverSettings });
+    checkServerSettings(await (await request('System/Configuration')).json());
     const reader = await (await request('Users/New', { Name: 'Reader' })).json();
     readerId = reader.Id;
     await request('Users/' + reader.Id + '/Password', { NewPw: readerPassword });
@@ -245,8 +254,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       assert.equal(auth.User.Policy[key], account.Policy[key], key);
     const config = await fetch(url + '/Startup/Configuration', { signal: t.signal, headers: {
       Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
-    assert.deepEqual(await config.json(), { ServerName: 'Cinema & TV', UICulture: 'de-DE',
-      PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' });
+    assert.deepEqual(await config.json(), serverSettings);
     const accounts = await fetch(url + '/Users', { signal: t.signal, headers: {
       Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
     assert.equal(accounts.status, 200);
@@ -266,6 +274,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   await withEmby(returned, async (request, info) => {
     assert.equal(info.Id, originalId);
     const user = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
+    checkServerSettings(await (await request('System/Configuration')).json());
     assert.equal(user.Id, account.Id);
     assert.equal(user.Policy.IsAdministrator, true);
     assert.ok((await (await request('Users')).json()).some(row => row.Name === 'Reader' && !row.Policy.IsAdministrator));
