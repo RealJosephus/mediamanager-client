@@ -594,11 +594,22 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     search, seriesSearch, bookSearch, visiblePages, loadedSources, mergedMode, activeSlotId, discoverySlotId, activeMergedEntry]);
 
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (document.activeElement?.hasAttribute('data-detail-entry')) return;
     if (movie || metadataOnlyItem) title.current?.focus();
     else if (series) seriesTitle.current?.focus();
-    else if (!creditSlot && libraryOpener.current) (libraryOpener.current.isConnected ? libraryOpener.current : listHeading.current)?.focus();
+    else if (!creditSlot && libraryOpener.current) {
+      // The refresh that removed a finished title also closes its modal.
+      // Restore focus in that commit, before the empty grid is painted.
+      const opener = libraryOpener.current;
+      const restore = () => (opener.isConnected && !opener.disabled && opener.getClientRects().length
+        ? opener : listHeading.current)?.focus();
+      restore();
+      const next = requestAnimationFrame(() => {
+        if (document.activeElement === document.body && libraryOpener.current === opener && !document.querySelector('dialog[open]')) restore();
+      });
+      return () => cancelAnimationFrame(next);
+    }
   }, [movie?.id, movie?.slotId, metadataOnlyItem, showId, series?.slotId, book, creditSlot?.slotId]);
 
   function reauthenticate(slot: ProfileRenewal) {
