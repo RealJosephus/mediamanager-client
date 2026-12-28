@@ -978,7 +978,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('edit images from the source plugin with decoded PNG and JPEG readback', scenario =>
       verifyArtwork(scenario, account, kind, indexed.Id));
     if (kind === 'emby') await child.test('a restored delegate honors independent download and removal grants', scenario =>
-      verifyLinkedSubtitleGrants(scenario, { admin, plugin, address, id: indexed.Id }));
+      verifyLinkedSubtitleGrants(scenario, { admin, owner: account, plugin, address, id: indexed.Id }));
     await child.test('subtitle management reads the actual source, streams the sidecar and verifies removal', async scenario => {
       const before = await readFile(file);
       if (kind === 'emby') assert.equal(await readFile(sidecar, 'utf8'), subtitleSample);

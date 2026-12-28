@@ -1,6 +1,9 @@
 // Columns follow the language order in localize.mjs.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Allow subtitle uploads and downloads": ["Allow subtitle uploads and downloads", "允许上传和下载字幕", "允許上傳和下載字幕", "允許上載及下載字幕", "字幕のアップロードとダウンロードを許可", "자막 업로드 및 다운로드 허용", "Hoch- und Herunterladen von Untertiteln erlauben", "Autoriser l’envoi et le téléchargement de sous-titres", "Permitir subir y descargar subtítulos", "السماح برفع الترجمة وتنزيلها", "אישור העלאה והורדה של כתוביות"],
+  "Allow subtitle downloads": ["Allow subtitle downloads", "允许下载字幕", "允許下載字幕", "允許下載字幕", "字幕のダウンロードを許可", "자막 다운로드 허용", "Herunterladen von Untertiteln erlauben", "Autoriser le téléchargement de sous-titres", "Permitir descargar subtítulos", "السماح بتنزيل الترجمة", "אישור הורדת כתוביות"],
+  "Allow subtitle deletion": ["Allow subtitle deletion", "允许删除字幕", "允許刪除字幕", "允許刪除字幕", "字幕の削除を許可", "자막 삭제 허용", "Löschen von Untertiteln erlauben", "Autoriser la suppression de sous-titres", "Permitir eliminar subtítulos", "السماح بحذف الترجمة", "אישור מחיקת כתוביות"],
   "Preview subtitle {index}": ["Preview subtitle {index}", "预览字幕 {index}", "預覽字幕 {index}", "預覽字幕 {index}", "字幕 {index} をプレビュー", "자막 {index} 미리 보기", "Untertitel {index} ansehen", "Aperçu du sous-titre {index}", "Vista previa del subtítulo {index}", "معاينة الترجمة {index}", "תצוגה מקדימה של כתוביות {index}"],
   "Any status": ["Any status", "不限", "不限", "不限", "すべて", "모두", "Beliebig", "Tous", "Cualquiera", "أي حالة", "כל מצב"],
   "Yes": ["Yes", "是", "是", "是", "はい", "예", "Ja", "Oui", "Sí", "نعم", "כן"],

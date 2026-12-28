@@ -3,7 +3,7 @@ import { fieldValueIssue, isRecordList } from '../plugin-sdk/src/ui-values.ts';
 
 /** @typedef {import('./media-browser-admin.mjs').AdminField} Field */
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
-/** @typedef {{dayGroups?: boolean, unrated?: readonly string[], locale: string, hourCycle?: 'auto' | 'h12' | 'h23' }} PolicyOptions */
+/** @typedef {{dayGroups?: boolean, unrated?: readonly string[], separateSubtitleGrants?: boolean, locale: string, hourCycle?: 'auto' | 'h12' | 'h23' }} PolicyOptions */
 /** @typedef {{ DayOfWeek: string, StartHour: number, EndHour: number }} Schedule */
 
 const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -51,6 +51,12 @@ function validSchedule(value) {
 /** @param {string} id @param {unknown} value @param {string} label @param {Translate} tr @param {PolicyOptions} preferences
  * @returns {{field: Field, value: unknown} | undefined} */
 export function policyInput(id, value, label, tr, preferences) {
+  if (id === 'policy.EnableSubtitleManagement' || id === 'policy.EnableSubtitleDownloading' && preferences.separateSubtitleGrants) {
+    if (typeof value !== 'boolean') throw Error('response');
+    const permission = !preferences.separateSubtitleGrants ? tr('Allow subtitle uploads and downloads')
+      : id === 'policy.EnableSubtitleDownloading' ? tr('Allow subtitle downloads') : tr('Allow subtitle deletion');
+    return { field: { id, label: permission, kind: 'switch' }, value };
+  }
   const field = { id, label, labelKey: 'server:setting_' + id.slice('policy.'.length) };
   const existing = value ?? [];
   if (id === 'policy.BlockedTags' || id === 'policy.AllowedTags') {

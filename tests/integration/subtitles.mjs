@@ -135,7 +135,28 @@ export async function verifySubtitleGrant(t, { kind, plugin, linked, address, pr
   await externalTracks(read, id, 0);
 }
 
-export async function verifyLinkedSubtitleGrants(t, { admin, plugin, address, id }) {
+async function editSubtitlePermissions(owner, userId, download, remove) {
+  const page = 'user:' + userId;
+  const capture = () => owner.loadAdminState(page, 'form', 'en-US');
+  const state = await capture();
+  const fields = state.schema.sections.find(group => group.id === 'policy.').fields;
+  const read = 'policy.EnableSubtitleDownloading', erase = 'policy.EnableSubtitleManagement';
+  for (const [id, label] of [[read, 'Allow subtitle downloads'], [erase, 'Allow subtitle deletion']]) {
+    const field = fields.find(entry => entry.id === id);
+    assert.equal(field.kind, 'switch');
+    assert.equal(field.label, label);
+    assert.equal(field.labelKey, undefined);
+  }
+  const edits = { [read]: download, [erase]: remove };
+  const lyric = 'policy.EnableLyricManagement';
+  if (state.values[lyric] === 'choose') edits[lyric] = 'deny';
+  const saved = await owner.saveAdminState(edits, state.baselineSnapshot);
+  for (const value of [saved.values, (await capture()).values]) {
+    assert.deepEqual([value[read], value[erase], value['policy.IsAdministrator']], [download, remove, false]);
+  }
+}
+
+export async function verifyLinkedSubtitleGrants(t, { admin, owner, plugin, address, id }) {
   const username = 'Caption delegate';
   const user = await (await admin('Users/New', 'POST', { Name: username })).json();
   const path = 'Users/' + user.Id, page = 'metadata:subtitles:' + id;
@@ -154,12 +175,13 @@ export async function verifyLinkedSubtitleGrants(t, { admin, plugin, address, id
     },
   };
   async function grant(download, remove) {
-    const current = await (await admin(path)).json();
-    await admin(path + '/Policy', 'POST', { ...current.Policy, IsAdministrator: false, EnableAllFolders: true,
-      EnableContentDeletion: false, EnableContentDeletionFromFolders: [], EnableSubtitleDownloading: download, EnableSubtitleManagement: remove });
+    await editSubtitlePermissions(owner, user.Id, download, remove);
     const { Policy } = await (await admin(path)).json();
     assert.deepEqual([Policy.IsAdministrator, Policy.EnableSubtitleDownloading, Policy.EnableSubtitleManagement], [false, download, remove]);
   }
+  const current = await (await admin(path)).json();
+  await admin(path + '/Policy', 'POST', { ...current.Policy, IsAdministrator: false, EnableAllFolders: true,
+    EnableContentDeletion: false, EnableContentDeletionFromFolders: [], EnableSubtitleDownloading: false, EnableSubtitleManagement: false });
   await grant(true, false);
   await plugin.connectSource({ address, username, password: '' }, context);
   const session = await plugin.restoreSource(context);
@@ -310,10 +332,11 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
   await t.test('a delegated Emby account can preview and download, then remove only after a policy change', async child => {
     const username = 'Subtitle delegate', password = randomUUID();
     const user = await (await provision('/emby/Users/New', { Name: username, Password: password })).json();
-    const grant = (download, remove) => provision('/emby/Users/' + user.Id + '/Policy', {
+    await provision('/emby/Users/' + user.Id + '/Policy', {
       ...user.Policy, IsAdministrator: false, EnableAllFolders: true, EnableContentDeletion: false,
-      EnableSubtitleDownloading: download, EnableSubtitleManagement: remove,
+      EnableSubtitleDownloading: false, EnableSubtitleManagement: false,
     });
+    const grant = (download, remove) => editSubtitlePermissions(emby, user.Id, download, remove);
     await grant(true, false);
     const context = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
       storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'provider-delegate'),

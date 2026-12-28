@@ -1022,11 +1022,18 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   const any = await session.saveAdminState({ [audio]: codes(), [subtitle]: codes() }, reread.baselineSnapshot);
   assert.deepEqual(any.values[audio], codes());
   assert.deepEqual(any.values[subtitle], codes());
-  const policy = await view(added.value);
+  const policy = await session.loadAdminState(added.value, 'form', 'en-US');
+  assert.ok(validateUiSchema(policy.schema).valid);
   const schedule = 'policy.AccessSchedules', tags = 'policy.BlockedTags', unrated = 'policy.BlockUnratedItems';
   const lyric = 'policy.EnableLyricManagement';
   const permissions = policy.values[lyric] === 'choose' ? { [lyric]: 'deny' } : {};
   const fields = policy.schema.sections.find(group => group.id === 'policy.').fields;
+  const subtitles = fields.find(field => field.id === 'policy.EnableSubtitleManagement');
+  if (kind !== 'emby' && subtitles) {
+    assert.equal(subtitles.kind, 'switch');
+    assert.equal(subtitles.label, 'Allow subtitle uploads and downloads');
+    assert.equal(subtitles.labelKey, undefined);
+  }
   assert.equal(fields.find(field => field.id === schedule).kind, 'record-list');
   assert.equal(fields.find(field => field.id === tags).kind, 'record-list');
   assert.equal(fields.find(field => field.id === unrated).kind, 'multiselect');
