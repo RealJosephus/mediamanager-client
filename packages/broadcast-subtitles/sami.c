@@ -5,7 +5,6 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include <libxml/HTMLparser.h>
 #include <libxml/hash.h>
 
 #define EQ(a, b) (!strcmp((a), (b)))
@@ -81,8 +80,22 @@ static char *find_close(char *s, const char *what)
     return s;
 }
 
+struct entity {
+    const char *name;
+    unsigned code;
+};
+
+static int compare_name(const void *key, const void *value)
+{
+    const struct entity *entity = value;
+    return strcmp(key, entity->name);
+}
+
 static char *entities(char *text)
 {
+    static const struct entity named[] = {
+#include "sami_entities.h"
+    };
     char *result = text, *out = text;
     while (*text) {
         if (*text == '&') {
@@ -100,11 +113,10 @@ static char *entities(char *text)
                     if (!*end && num <= 0x10ffff)
                         code = num;
                 } else {
-                    const htmlEntityDesc *entity = htmlEntityLookup(BAD_CAST (text + 1));
+                    const struct entity *entity = bsearch(text + 1, named, sizeof(named) / sizeof(*named),
+                                                          sizeof(*named), compare_name);
                     if (entity)
-                        code = entity->value;
-                    else if (EQ(text + 1, "apos"))
-                        code = '\'';
+                        code = entity->code;
                 }
                 text[n] = saved;
                 char bytes[4];

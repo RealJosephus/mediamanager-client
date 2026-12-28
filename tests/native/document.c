@@ -102,6 +102,10 @@ static void sami(void)
     mm_doc_present(d, b->channel, 8100, &f);
     assert(!f.count);
     mm_doc_free(d);
+    const char *entities = "<sami><body><sync start=0><p>&apos;&eacute;&Alpha;&alpha;&zz;&#xD800;</body></sami>";
+    d = mm_sami((const uint8_t *)entities, strlen(entities));
+    assert(d && !strcmp(d->first->first->text, "'\xc3\xa9\xce\x91\xce\xb1&zz;&#xD800;"));
+    mm_doc_free(d);
     const char *bad = "<sami><body><sync start=2>late<sync start=1>early</body></sami>";
     assert(!mm_sami((const uint8_t *)bad, strlen(bad)));
 }
@@ -155,6 +159,26 @@ static void timed_text(void)
     sample[25] = 2;
     sample[8] = 0;
     assert(!mm_tx3g(header, sizeof(header), sample, sizeof(sample), layout, 2000));
+
+    uint8_t ordinary[30] = {0, 0, 0, 0, 1, 0xff, 0, 0, 0, 0xff};
+    const uint8_t line[] = {0, 2, 'H', 'i'};
+    layout.left = layout.top = 0;
+    d = mm_tx3g(ordinary, sizeof(ordinary), line, sizeof(line), layout, 2000);
+    assert(d && !d->first->box.fill && !d->first->box.positioned);
+    assert(d->first->first->font.background == 0xff000000);
+    mm_doc_free(d);
+    ordinary[15] = 40;
+    ordinary[17] = 90;
+    d = mm_tx3g(ordinary, sizeof(ordinary), line, sizeof(line), layout, 2000);
+    assert(d && d->first->box.fill == 0xff000000 && d->first->box.positioned);
+    assert(!d->first->first->font.background);
+    mm_doc_free(d);
+    ordinary[1] = 4;
+    d = mm_tx3g(ordinary, sizeof(ordinary), line, sizeof(line), layout, 2000);
+    assert(d && d->count == 2 && d->first->box.fill == 0xff000000);
+    assert(d->first->box.w == layout.width && d->first->box.h == layout.height);
+    assert(!d->first->next->box.fill && !d->first->next->first->font.background);
+    mm_doc_free(d);
 }
 
 int main(void)

@@ -3582,8 +3582,16 @@ test('MP4 text samples use both track descriptions, style runs, seek clocks and 
     await openPanel(page, 'tracks');
     await group.getByRole('spinbutton', { name: 'Secondary delay (ms)' }).fill('0');
     await check(['Here NOW', 'Ici']);
+    await closePanel(page);
+    await seek.click({ position: { x: box.width * 7.6 / 12, y: box.height / 2 } });
+    await check(['Forward', 'Encore']);
+    await openPanel(page, 'tracks');
+    await group.getByRole('spinbutton', { name: 'Secondary delay (ms)' }).fill('4500');
+    await check(['Here NOW', 'Encore']);
+    await group.getByRole('spinbutton', { name: 'Secondary delay (ms)' }).fill('0');
+    await check(['Forward', 'Encore']);
     await chooseTrack(group, 'Off');
-    await check(['Here NOW']);
+    await check(['Forward']);
     assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
     assert.deepEqual(errors, []);
   } catch (error) {

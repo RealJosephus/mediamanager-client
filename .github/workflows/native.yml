@@ -142,7 +142,8 @@ jobs:
             libwayland-dev wayland-protocols sway grim wtype libpulse-dev pulseaudio pulseaudio-utils
       - name: Check timed document clocks, styles and regions
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/broadcast-subtitles \
+          python3 packages/broadcast-subtitles/prepare.py --sami-entities "$RUNNER_TEMP"
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/broadcast-subtitles -I"$RUNNER_TEMP" \
             packages/broadcast-subtitles/{document,ttml,sami,tx3g}.c tests/native/document.c \
             $(pkg-config --cflags --libs libxml-2.0) -lm -o "$RUNNER_TEMP/document"
           "$RUNNER_TEMP/document"

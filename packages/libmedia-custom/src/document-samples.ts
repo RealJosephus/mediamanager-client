@@ -90,14 +90,15 @@ export function documentSamples(read: ReadDocuments, signal: AbortSignal, invali
         throw Error('Invalid document sample');
       }
       const at = documentCueAt(times, packet.time);
+      const sample = { ...packet, id: ++sequence };
       if (times[at] === packet.time) {
         bytes -= samples[at]!.data.length;
-        times.splice(at, 1);
-        samples.splice(at, 1);
+        samples[at] = sample;
+      } else {
+        times.splice(at + 1, 0, packet.time);
+        samples.splice(at + 1, 0, sample);
       }
       bytes += packet.data.length;
-      times.splice(at + 1, 0, packet.time);
-      samples.splice(at + 1, 0, { ...packet, id: ++sequence });
       while (times.length > 1 && times[1]! <= time && (bytes > 32 * 1024 * 1024 || times.length > 512)) drop();
       if (bytes > 64 * 1024 * 1024 || samples.length > 2048) throw Error('Excessive document lookahead');
     }

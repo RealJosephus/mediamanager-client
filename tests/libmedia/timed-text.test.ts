@@ -72,7 +72,14 @@ test('future samples, repeated clears and a backwards seek use only their own de
   const first = stream.current(0)!;
   assert.equal(first.origin, 0);
   assert.equal(first.doc, stream.current(999)!.doc);
-  assert.equal(stream.current(1000), undefined);
+  // The replay and live queues can both supply the same timestamp. A
+  // replacement must not move this packet beyond its already queued successor.
+  batch = { format: 'tx3g', generation: 1, invalid: false, ended: true,
+    packets: [{ time: 0, duration: 1500, data: sample('replacement') }] };
+  const replacement = stream.current(1000)!;
+  assert.equal(replacement.origin, 0);
+  assert.notEqual(replacement.id, first.id);
+  assert.equal(stream.current(1500), undefined);
   assert.equal(stream.current(3200)!.origin, 3000);
   batch = { format: 'tx3g', generation: 2, invalid: false, header, layout, ended: true,
     packets: [{ time: 0, duration: 1000, data: sample('new') }] };

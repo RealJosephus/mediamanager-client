@@ -83,7 +83,7 @@ struct sample {
     struct rect box;
     const char **fonts[256];
     struct mm_doc_karaoke *k;
-    bool wrap, custom_box;
+    bool wrap;
 };
 
 static int64_t timecode(struct sample *s, struct input *src)
@@ -131,7 +131,6 @@ static bool boxes(struct sample *s, struct input *src, bool header)
             s->k->color = rgba(&in);
         } else if (!memcmp(name, "tbox", 4)) {
             s->box = region(&in);
-            s->custom_box = true;
         } else if (!memcmp(name, "twrp", 4)) {
             s->wrap = get(&in, 1) == 1;
         } else if (!memcmp(name, "dlay", 4)) {
@@ -258,13 +257,17 @@ static bool decode(struct sample *s, struct input header, struct input packet,
     box.wrap = s->wrap;
     box.text = vertical ? y : x;
     box.block = vertical ? (x == MM_CENTER ? x : x == MM_START ? MM_END : MM_START) : y;
-    box.x = layout.left + s->box.left;
-    box.y = layout.top + s->box.top;
-    box.w = s->box.right > s->box.left ? s->box.right - s->box.left : w;
-    box.h = s->box.bottom > s->box.top ? s->box.bottom - s->box.top : h;
-    box.positioned = vertical || s->custom_box || s->box.top || s->box.left || layout.left || layout.top;
+    bool explicit_box = s->box.right > s->box.left && s->box.bottom > s->box.top;
+    box.x = layout.left + (explicit_box ? s->box.left : 0);
+    box.y = layout.top + (explicit_box ? s->box.top : 0);
+    box.w = explicit_box ? s->box.right - s->box.left : w;
+    box.h = explicit_box ? s->box.bottom - s->box.top : h;
+    box.positioned = vertical || explicit_box || layout.left || layout.top;
     box.clip = true;
-    box.fill = s->flags & 0x40000 ? 0 : s->k->background;
+    // A missing text box uses the picture for alignment, not as a solid
+    // backdrop. Only the explicit track-fill flag paints the whole region.
+    uint32_t background = s->flags & 0x40000 ? 0 : s->k->background;
+    box.fill = explicit_box ? background : 0;
     struct mm_doc_block *b = mm_doc_paragraph(d, box, 0, s->duration);
     if (!b) return false;
     b->karaoke = s->k;
@@ -285,6 +288,8 @@ static bool decode(struct sample *s, struct input header, struct input packet,
         face.underline = f.flags & 4;
         face.blink = p->blink;
         face.color = f.color;
+        if (!explicit_box)
+            face.background = background;
         if (f.size || def.size)
             face.size = f.size ? f.size : def.size;
         if (p->highlight) {

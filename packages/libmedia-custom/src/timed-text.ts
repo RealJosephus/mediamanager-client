@@ -164,12 +164,15 @@ export function openTx3g(data: Uint8Array, description: Description, layout: Tim
       const regionWidth = (layout.width || natural.width) * sx, regionHeight = (layout.height || natural.height) * sy;
       const { left, top, right, bottom } = sample.box;
       const positioned = right > left && bottom > top;
+      // FFmpeg normally writes a zero-sized default text box with an opaque
+      // background. Use the picture for alignment, but paint only the text.
+      const boxColor = flags & 0x40000 ? 'transparent' : background;
       Object.assign(region.style, {
         position: 'absolute', overflow: 'hidden', left: layout.left * sx + 'px', top: layout.top * sy + 'px',
         width: regionWidth + 'px', height: regionHeight + 'px', backgroundColor: flags & 0x40000 ? background : 'transparent',
       });
       Object.assign(window.style, {
-        position: 'absolute', display: 'flex', overflow: 'hidden', backgroundColor: flags & 0x40000 ? 'transparent' : background,
+        position: 'absolute', display: 'flex', overflow: 'hidden', backgroundColor: positioned ? boxColor : 'transparent',
         left: (positioned ? left * sx : 0) + 'px', top: (positioned ? top * sy : 0) + 'px',
         width: (positioned ? (right - left) * sx : regionWidth) + 'px',
         height: (positioned ? (bottom - top) * sy : regionHeight) + 'px',
@@ -177,6 +180,7 @@ export function openTx3g(data: Uint8Array, description: Description, layout: Tim
       });
       const align = verticalText ? vertical : horizontal;
       Object.assign(lines.style, {
+        backgroundColor: positioned ? 'transparent' : boxColor,
         flex: 'none', whiteSpace: sample.wrap ? 'pre-wrap' : 'pre',
         textAlign: align < 0 ? 'end' : align === 1 ? 'center' : 'start',
         writingMode: verticalText ? 'vertical-rl' : 'horizontal-tb', textOrientation: 'upright',

@@ -1,10 +1,19 @@
 """Prepare libzvbi's caption decoder for the pinned mpv source tree."""
 
+from html.entities import name2codepoint
 import json
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+
+def sami_entities(folder: Path):
+    # SAMI uses the HTML 4 named references plus XML's apostrophe. Keep
+    # decoding independent of the target libxml2 HTML parser and version.
+    with (folder / "sami_entities.h").open("w", encoding="ascii", newline="\n") as out:
+        for name, code in sorted({**name2codepoint, "apos": 39}.items()):
+            out.write(f'    {{"{name}", {code}}},\n')
 
 
 def korean_table(folder: Path):
@@ -82,6 +91,7 @@ def prepare(work: Path):
     graphics.write_text(text[:text.index("/*\n *  Shared export options")], encoding="latin1")
     korean_table(folder)
     japanese_tables(folder)
+    sami_entities(folder)
     for name in ("teletext.c", "mm_vbi.h", "meson.build", "sd_broadcast.c", "teletext_lavf.inc",
                  "cc_sample.c", "cc_sample.h", "cc_transport.c", "cc_transport.h", "cc_lavf.inc",
                  "cc_708.c", "cc_708.h", "sd_cea708.c", "caption_paint.c", "caption_paint.h",
@@ -94,4 +104,7 @@ def prepare(work: Path):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve())
+    if sys.argv[1] == "--sami-entities":
+        sami_entities(Path(sys.argv[2]))
+    else:
+        prepare(Path(sys.argv[1]).resolve())

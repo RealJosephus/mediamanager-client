@@ -275,6 +275,11 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
   color: white; font: normal 1em/normal sans-serif; text-align: start; letter-spacing: normal;
 }
 .document-subtitles p { margin: 0; }
+/* IMSC writes both dimensions as HTML attributes. Keep the region's
+   aspect ratio even when it differs from the bitmap's natural ratio. */
+@layer base {
+  .document-subtitles img { max-width: none; height: revert-layer; }
+}
 .document-subtitles .sami-lines {
   position: absolute; inset: auto 5% 6%; text-align: center; overflow-wrap: anywhere;
   line-height: 1.24; text-shadow: 0 1px 2px #000;
