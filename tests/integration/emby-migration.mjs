@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -63,8 +64,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   await mkdir(original);
-  const name = 'Owner', oldPassword = randomUUID(), newPassword = randomUUID();
-  let originalId, account;
+  const name = 'Owner', oldPassword = randomUUID(), newPassword = randomUUID(), readerPassword = randomUUID();
+  let originalId, account, readerId;
   await withEmby(original, async (request, info) => {
     originalId = info.Id;
     assert.ok(originalId);
@@ -73,8 +74,29 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     await request('Startup/Complete', {});
     account = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
     assert.ok(account.Policy.IsAdministrator);
-    await request('Users/New', { Name: 'Reader' });
+    const reader = await (await request('Users/New', { Name: 'Reader' })).json();
+    readerId = reader.Id;
+    await request('Users/' + reader.Id + '/Password', { NewPw: readerPassword });
+    const signedIn = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
+    assert.equal(signedIn.Id, reader.Id);
+    assert.equal(signedIn.Policy.IsAdministrator, false);
   });
+  // Only inspect our two freshly created test users. Never publish account
+  // data, identifiers, native verifier values or policy contents.
+  const db = new DatabaseSync(join(original, 'data/users.db'), { readOnly: true });
+  try {
+    const rows = db.prepare('SELECT data FROM LocalUsersv2').all().map(row => JSON.parse(row.data));
+    const reader = rows.find(row => row.Name === 'Reader');
+    assert.ok(reader);
+    const verifier = reader.Password;
+    const format = !verifier ? 'absent' : /^\$PBKDF2(?:-SHA512)?\$/.test(verifier) ? 'pbkdf2'
+      : /^[a-f0-9]{40}$/i.test(verifier) ? 'hex40' : /^[a-f0-9]{64}$/i.test(verifier) ? 'hex64'
+        : /^[a-f0-9-]{59}$/i.test(verifier) ? 'separated' : 'other';
+    const policies = await readFile(join(original, 'config/users', reader.UsesIdForConfigurationPath
+      ? readerId.replaceAll('-', '').toLowerCase() : 'Reader', 'policy.xml'), 'utf8').catch(() => '');
+    t.diagnostic(JSON.stringify({ format, byId: !!reader.UsesIdForConfigurationPath, embedded: !!reader.Policy,
+      localPolicy: !!policies, booleanFields: [...policies.matchAll(/<([a-zA-Z]+)>(?:true|false)<\//g)].map(m => m[1]) }));
+  } finally { db.close(); }
   const sourceHashes = () => Promise.all(['library.db', 'users.db'].map(db => fileHash(join(original, 'data', db))));
   const initial = await sourceHashes();
   const schema = 'emby_' + randomUUID().replaceAll('-', '').slice(0, 20);
@@ -200,6 +222,9 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.equal(user.Id, account.Id);
     assert.equal(user.Policy.IsAdministrator, true);
     assert.ok((await (await request('Users')).json()).some(row => row.Name === 'Reader' && !row.Policy.IsAdministrator));
+    const reader = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
+    assert.equal(reader.Id, readerId);
+    assert.equal(reader.Policy.IsAdministrator, false);
   });
   assert.deepEqual(await sourceHashes(), initial);
 });
