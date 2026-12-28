@@ -601,12 +601,24 @@ final class FocusTests: XCTestCase {
             app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
         }
         XCTAssertTrue(row("Clear search").waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(row("Director 12").exists, app.debugDescription)
-        XCTAssertFalse(row("Director 5").exists, app.debugDescription)
-        XCTAssertFalse(row("Off").exists, app.debugDescription)
+        // The second slot has its own search field and still offers Off
+        // and Director 5. Check every choice in the filtered slot only.
+        let upper = row("Search · Subtitle track").frame.maxY
+        let lower = row("Search · Secondary subtitles").frame.minY
+        XCTAssertLessThan(upper, lower, app.debugDescription)
+        let choices = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@ OR label BEGINSWITH 'Director '",
+                                  ["Off", "Left · English", "Right · French"]))
+            .allElementsBoundByIndex
+        XCTAssertEqual(choices.filter { $0.frame.midY > upper && $0.frame.midY < lower }.map { $0.label },
+                       ["Director 12"], app.debugDescription)
+        XCTAssertTrue(choices.contains { $0.label == "Off" && $0.frame.minY > lower }, app.debugDescription)
         remote.press(.menu)
         selectButton("Audio and subtitles")
-        XCTAssertTrue(row("Off").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(row("Search · Subtitle track").waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertGreaterThan(row("Off").frame.midY, row("Search · Subtitle track").frame.maxY, app.debugDescription)
+        XCTAssertLessThan(row("Off").frame.midY, row("Left · English").frame.minY, app.debugDescription)
+        XCTAssertLessThan(row("Director 5").frame.midY, row("Search · Secondary subtitles").frame.minY, app.debugDescription)
         remote.press(.menu)
         selectButton("Quality")
         selectButton("360p · 720 kbps", type: .any)

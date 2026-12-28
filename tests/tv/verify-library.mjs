@@ -138,7 +138,9 @@ assert.ok(sharing[grant].sharing && sharing.slice(grant + 1).filter(r => r.metho
   'Confirm the change and load the saved list after leaving the settings screen');
 const programme = requests.filter(r => r.path === 'emby/Playlists/' + 'af'.repeat(16) + '/Items');
 assert.deepEqual(programme.map(r => r.offset), [0, 0, 0], 'Recheck the read-only playlist separately for remote and local playback');
-const remote = requests.filter(r => r.cast && r.index !== null);
+// Slot commands address a PlaylistItemId and never have a startIndex.
+// Only a Play request can start a new programme at a numbered occurrence.
+const remote = requests.filter(r => r.path === 'Sessions/lounge/Playing' && r.index !== null);
 assert.equal(remote.length, 1);
 assert.equal(remote[0].ids, ['d1'.repeat(16), 'd2'.repeat(16)].join(','));
 assert.equal(remote[0].index, '1');
