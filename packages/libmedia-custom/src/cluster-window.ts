@@ -324,7 +324,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
           const declared = response.headers.get('Content-Length');
           if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
-            || declared !== null && (!/^\d+$/.test(declared) || Number(declared) > encodedLimit)
+            || declared !== null && (!/^\d+$/.test(declared) || Number(declared) < 7 || Number(declared) > encodedLimit)
             || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
             || response.headers.has('Accept-Ranges') || !singleMediaBody(response.headers)
             || ['X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes'].some(name => response.headers.has(name))
@@ -336,7 +336,7 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
             discardMedia(response);
             throw Error('Invalid Cluster response');
           }
-          const encoded = await boundedBody(response, encodedLimit, progress, lifetime);
+          const encoded = await boundedBody(response, declared === null ? encodedLimit : Number(declared), progress, lifetime);
           if (declared !== null && Number(declared) !== encoded.length) throw Error('Incomplete Cluster response');
           return { response, encoded };
         });

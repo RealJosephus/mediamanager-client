@@ -118,8 +118,10 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
   const padding = ebmlElement([0xec], new Uint8Array(removed.length - 4));
   assert.equal(removed.length, padding.length);
   const expected = concat(cluster.subarray(0, headerSize), timestamp, padding, video, padding, subtitle);
-  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'wrong-time', 'invalid-header', 'lace']) {
-    let filtered = 0, raw = 0;
+  for (const fault of ['', 'missing-layout', 'short', 'misplaced', 'oversize', 'truncated', 'track', 'wrong-time', 'invalid-header', 'lace',
+    'gap-limit', 'relay-cutoff', 'small-declaration', 'excess-body']) {
+    let filtered = 0, raw = 0, pulls = 0, cancelled = 0;
+    const validators: (string | null)[] = [];
     const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
@@ -128,6 +130,7 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
         const window = url.searchParams.get('extent');
         if (!window) {
           raw++;
+          validators.push(request.get('If-Range'));
           const [lo, hi] = request.get('Range')!.slice(6).split('-').map(Number) as [number, number];
           return new Response(file.slice(lo, hi + 1), { status: 206, headers: {
             'Content-Range': 'bytes ' + lo + '-' + hi + '/' + file.length, ETag: '"mkv"' } });
@@ -145,10 +148,28 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
         if (fault === 'lace') sample[5] = 0x84;
         if (fault === 'wrong-time') sample[4] = 1;
         const delta = fault === 'misplaced' ? 1 : 0;
-        const first = gap(fault === 'oversize' ? 0xffffffff : removed.length - delta);
+        let first = gap(fault === 'oversize' ? 0xffffffff : removed.length - delta);
+        if (fault === 'gap-limit') {
+          // Exactly the right source extent and cue positions, one record
+          // over the limit when the second audio block is included.
+          const records = new Uint8Array(16384 * 6);
+          for (let i = 0; i < 16383; i++) records.set(gap(2), i * 6);
+          records.set(gap(removed.length - 16383 * 2), 16383 * 6);
+          first = records;
+        }
         if (fault === 'invalid-header') first[1] = 0xff;
         const result = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), timestamp, first, sample,
           gap(removed.length + delta - (fault === 'short' ? 1 : 0)), subtitle);
+        if (['relay-cutoff', 'small-declaration', 'excess-body'].includes(fault)) {
+          if (fault !== 'relay-cutoff') headers.set('Content-Length', fault === 'small-declaration' ? '6' : String(result.length - 1));
+          return new Response(new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (++pulls === 1) controller.enqueue(fault === 'relay-cutoff' ? result.subarray(0, -1) : result);
+              else controller.error(Error('Relay ended mid-window'));
+            },
+            cancel() { cancelled++; },
+          }, { highWaterMark: 0 }), { headers });
+        }
         return new Response(result.slice(0, fault === 'truncated' ? -1 : result.length), { headers });
       } });
     assert.ok(stream);
@@ -167,6 +188,10 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
       assert.deepEqual(data, reference.slice(offset, offset + length), fault);
     }
     assert.equal(filtered, 1, fault);
+    assert.deepEqual(validators, [null, ...Array(raw - 1).fill('"mkv"')], fault);
+    if (fault === 'small-declaration') assert.deepEqual([pulls, cancelled], [0, 1]);
+    if (fault === 'excess-body') assert.deepEqual([pulls, cancelled], [1, 1]);
+    if (fault === 'relay-cutoff') assert.equal(pulls, 2);
     if (!fault) {
       assert.deepEqual(stream.bufferedRange(start, file.length - 1), expected);
       assert.equal(raw, 2, 'The prefix and Cluster header are the only raw reads');
@@ -189,7 +214,8 @@ test('sparse transport growth is bounded by the number and minimum size of omitt
   for (let offset = timestamp.length; offset < encoded.length; offset += pair.length) encoded.set(pair, offset);
   assert.equal(compactLimit, 12 + sourceSize);
   assert.equal(maxEncodedClusterBytes(sourceSize, true), encoded.length + 12);
-  assert.equal(maxEncodedClusterBytes(15, true), 12 + 15 + 7 * 4);
+  assert.equal(maxEncodedClusterBytes(15, true), 12 + 15 + 6 * 4);
+  assert.equal(maxEncodedClusterBytes(2, true), 14);
   assert.equal(validateClusterPayload(encoded, sourceSize, new Map(), new Set([1])).length, count);
   assert.throws(() => validateClusterPayload(concat(encoded, pair), sourceSize + 2 + frame.length, new Map(), new Set([1])),
     /Invalid sparse Cluster gap/);

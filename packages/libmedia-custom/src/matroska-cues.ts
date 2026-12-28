@@ -377,9 +377,10 @@ const maxSparseGaps = 16384;
 
 // Each six-byte sparse map entry replaces at least a two-byte source
 // element. Short Voids can make a valid encoded window larger than its
-// source, even when the Cluster header uses the same width.
+// source, even when the Cluster header uses the same width. At least
+// two bytes belong to the mandatory Timestamp, never to a gap.
 export function maxEncodedClusterBytes(payloadSize: number, sparse: boolean) {
-  const gaps = sparse ? Math.min(maxSparseGaps, Math.floor(payloadSize / 2)) : 0;
+  const gaps = sparse ? Math.min(maxSparseGaps, Math.floor(Math.max(0, payloadSize - 2) / 2)) : 0;
   return 12 + payloadSize + gaps * 4;
 }
 
