@@ -135,7 +135,7 @@ export default function LibraryAdmin({ source, slot, locale, revision, entry, gu
         </>}
         {admin.pages?.map(page => <button key={page.value} type="button" disabled={admin.busy} onClick={() => exit.open(page)}>
           {schemaText(schema, page.labelKey, page.label, locale)}</button>)}
-        {!entry && !admin.trail.length && guide && <button type="button" disabled={admin.busy}
+        {!entry && !admin.trail.length && admin.view && guide && <button type="button" disabled={admin.busy}
           onClick={event => { event.currentTarget.focus({ preventScroll: true }); readGuide({}); }}>
           {resolveSchemaText(guide, 'title', guide.title, locale)}</button>}
       </nav>

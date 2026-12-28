@@ -103,7 +103,7 @@ export function LibraryAdmin({ hub, slot, entry, close, insets, revision, guide 
       {admin.error && (!admin.view || admin.conflict?.unavailable) && <Action light={light} label={t('common:retry')} press={admin.retryLoad} />}
       <View className="flex-row flex-wrap gap-2">{admin.pages?.map(page => <Action light={light} key={page.value} disabled={admin.busy}
         label={schemaText(schema, page.labelKey, page.label, locale)} press={() => exit.open(page)} />)}
-        {!entry && !admin.trail.length && instructions && <Action ref={guideButton} light={light} label={instructions.title}
+        {!entry && !admin.trail.length && admin.view && instructions && <Action ref={guideButton} light={light} label={instructions.title}
           disabled={admin.busy} press={() => readGuide({ step: 0 })} />}
       </View>
       {section && <>
