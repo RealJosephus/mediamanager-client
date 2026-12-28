@@ -1,7 +1,7 @@
 import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
   readMediaRange as readMatroskaRange, singleMediaBody, storageOrigin, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
 export { readMatroskaRange };
-import { CLUSTER_ID, matroskaElementHeader, maxEncodedClusterBytes, parseMatroskaCues, parseMatroskaHeaderIndex, validateClusterPayload,
+import { CLUSTER_ID, matroskaElementHeader, maxEncodedClusterBytes, parseMatroskaCues, parseMatroskaHeaderIndex, readMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';
 
 const readAheadBytes = 256 * 1024;
@@ -208,7 +208,11 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
     const bytes = new Uint8Array(prefix.bytes.length + extended.bytes.length);
     bytes.set(prefix.bytes); bytes.set(extended.bytes, prefix.bytes.length);
     prefix = { ...prefix, end: extended.end, bytes };
-    header = parseMatroskaHeaderIndex(bytes, prefix.size);
+    header = await readMatroskaHeaderIndex(bytes, prefix.size, async (start, end) => (await raw(start, end, prefix)).bytes);
+  } else if (header && !header.clusterOffsets.length && prefix.size > prefix.bytes.length) {
+    // A front SeekHead may point to Cues past a large font or cover. The
+    // Segment Info carrying a non-default timestamp scale can follow it.
+    header = await readMatroskaHeaderIndex(prefix.bytes, prefix.size, async (start, end) => (await raw(start, end, prefix)).bytes);
   }
   if (!header?.tracks?.length || header.cuesOffset === undefined) return;
   const tracks = header.tracks;

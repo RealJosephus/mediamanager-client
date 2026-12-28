@@ -99,9 +99,36 @@ export function matroskaElementHeader(bytes: Uint8Array) {
  * TimestampScale, and the Cues element offset (via SeekHead or inline Cues).
  */
 export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number): MatroskaHeaderIndex | undefined {
-  if (fileSize !== undefined && (!Number.isSafeInteger(fileSize) || fileSize < header.length)) return;
+  const parsed = inspectHeader(header, fileSize, false).next();
+  return parsed.done ? parsed.value : undefined;
+}
+
+interface HeaderRead { start: number; end: number }
+
+/** Continue at declared Segment child boundaries when a large attachment or
+ * padding separates the track table, time base and index. No payload search. */
+export async function readMatroskaHeaderIndex(prefix: Uint8Array, fileSize: number,
+  read: (start: number, end: number) => Promise<Uint8Array>) {
+  const plan = inspectHeader(prefix, fileSize, true);
+  let step = plan.next();
+  let bytesLeft = 1024 * 1024, readsLeft = 16;
+  while (!step.done) {
+    const { start, end } = step.value;
+    const length = end - start + 1;
+    if (--readsLeft < 0 || length <= 0 || length > bytesLeft) return;
+    bytesLeft -= length;
+    const bytes = await read(start, end);
+    if (bytes.length !== length) return;
+    step = plan.next(bytes);
+  }
+  return step.value;
+}
+
+function* inspectHeader(prefix: Uint8Array, fileSize: number | undefined, extend: boolean):
+  Generator<HeaderRead, MatroskaHeaderIndex | undefined, Uint8Array> {
+  if (fileSize !== undefined && (!Number.isSafeInteger(fileSize) || fileSize < prefix.length)) return;
   let sawEbml = false;
-  for (const root of ebmlElements(header)) {
+  for (const root of ebmlElements(prefix)) {
     if (root.id === EBML_HEADER_ID) { sawEbml = true; continue; }
     if (root.id !== SEGMENT_ID || !sawEbml) continue;
     let timestampScaleNs = 1_000_000;
@@ -115,14 +142,40 @@ export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number):
       if (!Number.isSafeInteger(segmentEnd) || fileSize !== undefined && segmentEnd > fileSize) return;
       boundaries.add(segmentEnd);
     }
-    let scanned = root.start;
+    let scanned = root.start, base = 0, header = prefix;
     let scaleSeen = false;
-    for (const child of ebmlElements(header, root)) {
+    while (scanned < (segmentEnd ?? root.end)) {
+      const canRead = extend && segmentEnd !== undefined && !clusterOffsets.length;
+      const local = scanned - base;
+      const available = Math.min(header.length, (segmentEnd ?? root.end) - base);
+      let child = ebmlElements(header, { start: local, end: available }).next().value;
+      if (!child) {
+        if (!canRead) break;
+        // A maximum-width ID and size occupy twelve bytes. More data cannot
+        // repair a malformed header or a truncated last child.
+        if (available - local >= 12 || base + available >= segmentEnd) return;
+        base = scanned;
+        header = yield { start: base, end: base + Math.min(12, segmentEnd - base) - 1 };
+        continue;
+      }
+      const offset = scanned;
       if (child.id === SEGMENT_ID || child.id === EBML_HEADER_ID) return;
+      const next = base + child.start + child.size;
       if (child.size === Infinity ? child.id !== CLUSTER_ID
-        : !Number.isSafeInteger(child.start + child.size) || segmentEnd !== undefined && child.start + child.size > segmentEnd) return;
-      scanned = child.end;
-      if (segmentElements.has(child.id)) boundaries.add(child.offset);
+        : !Number.isSafeInteger(next) || segmentEnd !== undefined && next > segmentEnd) return;
+      if (canRead && !child.complete && (child.id === TRACKS_ID || child.id === INFO_ID || child.id === SEEK_HEAD_ID)) {
+        // The probe may overlap the prefix. Retain the proven element header
+        // and request only the missing part, under the same media validator.
+        const partial = header.subarray(child.offset, child.end);
+        const tail = yield { start: base + child.end, end: next - 1 };
+        header = new Uint8Array(partial.length + tail.length);
+        header.set(partial);
+        header.set(tail, partial.length);
+        base = offset;
+        child = { ...child, offset: 0, start: child.start - child.offset, end: header.length, complete: true };
+      }
+      scanned = canRead && !child.complete && child.id !== CLUSTER_ID ? next : base + child.end;
+      if (segmentElements.has(child.id)) boundaries.add(offset);
       if (child.id === INFO_ID && child.complete) {
         let end = child.start;
         for (const field of ebmlElements(header, child)) {
@@ -167,8 +220,8 @@ export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number):
         }
         if (end !== child.end) return;
       } else if (child.id === CUES_ID) {
-        if (cuesOffset !== undefined && cuesOffset !== child.offset) return;
-        cuesOffset = child.offset;
+        if (cuesOffset !== undefined && cuesOffset !== offset) return;
+        cuesOffset = offset;
         if (child.complete) cuesInline = header.subarray(child.start, child.end);
       } else if (child.id === TRACKS_ID && child.complete) {
         if (tracks) return;
@@ -210,10 +263,11 @@ export function parseMatroskaHeaderIndex(header: Uint8Array, fileSize?: number):
         }
         if (trackEnd !== child.end) return;
       } else if (child.id === CLUSTER_ID) {
-        clusterOffsets.push(child.offset);
+        clusterOffsets.push(offset);
       }
+      if (!child.complete && scanned !== next) break;
     }
-    if ((root.complete || fileSize === header.length) && scanned !== root.end) return;
+    if ((root.complete || fileSize === prefix.length) && scanned !== root.end) return;
     return { segmentDataOffset: root.start, ...(segmentEnd === undefined ? {} : { segmentEnd }),
       timestampScaleNs, cuesOffset, cuesInline, boundaries: [...boundaries].sort((a, b) => a - b),
       ...(tracks?.length ? { tracks } : {}), clusterOffsets, ...(clusterOffsets.length ? { firstCluster: clusterOffsets[0] } : {}) };
