@@ -2,6 +2,7 @@ import { message as localText } from '@mediamanager/i18n';
 import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { manifestSubtitle, resolveManifestSubtitle, type ManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { PlayerPanels } from './player-panels';
+import { playbackProgress } from './playback-progress';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import { applySoundCommand, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { canSeekMedia, canTogglePlayback } from '@mediamanager/app-state/player-controls';
@@ -80,6 +81,7 @@ interface Attempt {
   opening?: Promise<LibraryPlayer>;
   player?: LibraryPlayer;
   sample?: () => void;
+  progress?: ReturnType<typeof playbackProgress>;
   stoppedSessionId?: string;
   retiring?: Promise<void>;
   resume?: NonNullable<StartOptions['restore']> & { clock: TransportState };
@@ -520,15 +522,18 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume && {
       audio: active.resume.tracks.audio, subtitle: active.resume.tracks.subtitle,
     };
+    const progress = active.progress?.finish();
     active.controller.abort();
     const shouldReport = active.stream && active.stoppedSessionId !== active.stream.id;
     if (shouldReport && active.stream) active.stoppedSessionId = active.stream.id;
     const cleanup = () => active.retiring ?? active.player?.destroy() ?? active.opening?.then(player => player.destroy(), () => {});
     const stream = active.stream;
-    const report = (clock = snapshot) => shouldReport && stream
-      ? source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks,
-        completed || finalPosition === undefined && clock?.ended === true, live ? undefined : clock?.duration, output)
-      : Promise.resolve();
+    const report = async (clock = snapshot) => {
+      if (!shouldReport || !stream) return;
+      if (progress) await progress;
+      await source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks,
+        completed || finalPosition === undefined && clock?.ended === true, live ? undefined : clock?.duration, output);
+    };
     if (active.retiring && active.resume) {
       // Stop can land while the immersive process is relinquishing its decoder.
       // Its final clock can include a last seek that never reached the panel.
@@ -835,20 +840,20 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       const started = source.call('update', stream.id, active.reported ? 'progress' : 'start', previous.time, previous.paused,
         trackSelection(player, stream), false, live ? undefined : previous.duration, reportOutput());
       active.reported = true;
-      let lastCheck = performance.now(), sending = false, changed = false;
+      const reports = active.progress = playbackProgress(signal, () => setError('library:reportError'));
+      let lastCheck = performance.now();
       function progress(immediate: boolean) {
-        if (signal.aborted) return;
-        if (sending) { changed ||= immediate; return; }
+        if (signal.aborted || !immediate && reports.busy) return;
         const next = player.levels?.saved();
         const outputChanged = output?.muted !== next?.muted || output?.volume !== next?.volume;
         if (!immediate && (!outputChanged ? (!live && previous.paused) || performance.now() - lastCheck < (receiverVideo ? 3000 : 10000)
           : performance.now() - lastCheck < 500)) return;
         output = next;
-        sending = true; changed = false; lastCheck = performance.now();
-        void source.call('update', stream.id, 'progress', previous.time, previous.paused, trackSelection(player, stream),
-          false, live ? undefined : previous.duration, reportOutput())
-          .catch(() => { if (!signal.aborted) setError('library:reportError'); })
-          .finally(() => { sending = false; if (changed) progress(true); });
+        lastCheck = performance.now();
+        const { time, paused, duration } = previous, id = stream.id;
+        const tracks = trackSelection(player, stream), levels = reportOutput();
+        reports.submit(paused, () => source.call('update', id, 'progress', time, paused, tracks, false,
+          live ? undefined : duration, levels));
       }
       function complete() {
         if (signal.aborted) return;
