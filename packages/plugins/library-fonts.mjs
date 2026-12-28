@@ -12,18 +12,20 @@ import { key } from './presentation-cards.mjs';
  * @param {string} sourceId
  * @param {string} root
  * @param {string} token
- * @param {(target: string, root: string) => URL} resolve */
-export function editionFonts(entries, itemId, sourceId, root, token, resolve) {
+ * @param {(target: string, root: string) => URL} resolve
+ * @param {boolean} [linked] */
+export function editionFonts(entries, itemId, sourceId, root, token, resolve, linked = false) {
   /** @type {SubtitleFont[]} */
   const files = [];
   if (!Array.isArray(entries)) return files;
   const prefix = new URL(root).pathname;
   const seen = new Set();
   for (const entry of entries) {
+    if (linked && (entry?.Type !== 'Attachment' || entry.IsExternalUrl || entry.IsExternal)) continue;
     const index = entry?.Index;
     if (!Number.isSafeInteger(index) || index < 0 || seen.has(index) || typeof entry.DeliveryUrl !== 'string') continue;
     const mime = typeof entry.MimeType === 'string' ? entry.MimeType.replace(/;.*/, '').trim().toLowerCase() : '';
-    const name = entry.FileName ?? entry.Filename;
+    const name = entry.FileName ?? entry.Filename ?? (linked ? entry.DisplayTitle : undefined);
     const fileName = typeof name === 'string' && name.length <= 512 && !/[/\\\u0000-\u001f\u007f]/u.test(name) ? name : undefined;
     const font = /^font\/(?:otf|ttf|collection|woff2?)$/.test(mime)
       || /^application\/(?:vnd\.ms-opentype|(?:x-)?(?:truetype|opentype)-font|(?:x-)?font-(?:ttf|otf|ttc|truetype|opentype|sfnt|woff2?))$/.test(mime);
@@ -31,10 +33,16 @@ export function editionFonts(entries, itemId, sourceId, root, token, resolve) {
       || /^(?:ttf|otf)$/i.test(entry.Codec)))) continue;
     try {
       const target = resolve(entry.DeliveryUrl, root);
+      if (target.origin !== new URL(root).origin || !target.pathname.startsWith(prefix)) continue;
       const route = /^Videos\/([^/]+)\/([^/]+)\/Attachments\/(\d+)$/i.exec(target.pathname.slice(prefix.length));
       if (!route?.[1] || !route[2] || route[3] !== String(index) || key(decodeURIComponent(route[1])) !== key(itemId)
         || key(decodeURIComponent(route[2])) !== key(sourceId)) continue;
-      const url = authenticatePlayback(target, root, 'ApiKey', token).href;
+      if ([...target.searchParams].some(([name, value]) => {
+        if (/^(?:itemId|videoId)$/i.test(name)) return key(value) !== key(itemId);
+        if (/^mediaSourceId$/i.test(name)) return key(value) !== key(sourceId);
+        return /^(?:index|attachmentIndex)$/i.test(name) && value !== String(index);
+      })) continue;
+      const url = authenticatePlayback(target, root, linked ? 'api_key' : 'ApiKey', token).href;
       files.push({ url, attachment: true, ...(fileName && { fileName }) });
       seen.add(index);
     } catch { /* A missing or malformed optional font must not reject playback. */ }

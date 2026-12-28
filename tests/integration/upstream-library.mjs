@@ -90,8 +90,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
     '-f', 'srt', '-i', 'pipe:0', '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s',
-    '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', 'srt', '-cluster_time_limit', '300',
-    ...(kind === 'jellyfin' ? editionFontArgs : []), mkv],
+    '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', kind === 'emby' ? 'ass' : 'srt', '-cluster_time_limit', '300',
+    ...editionFontArgs, mkv],
     { input: '1\n00:00:00,000 --> 00:00:03,000\nMountain opening\n\n2\n00:00:03,000 --> 00:00:06,000\nMountain ending\n' });
   await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year>' + filmClassification + '<lockdata>true</lockdata></movie>');
 
@@ -188,7 +188,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
       if (path.endsWith('/PlaybackInfo') && response.ok) {
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
-        if (kind === 'jellyfin') fonts.observe(options, { MediaSources, PlaySessionId });
+        fonts.observe(options, { MediaSources, PlaySessionId });
         headset.observe(options, MediaSources);
         t.diagnostic(JSON.stringify({ operation: 'PlaybackInfo', status: response.status,
           isPlayback: url.searchParams.get('IsPlayback'), directPlay: url.searchParams.get('EnableDirectPlay'),
@@ -1009,8 +1009,15 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('group two library records, select each edition and restore both records', scenario =>
       verifyVersions(scenario, account, indexed.Id, mkvTitle, async id =>
         (await admin('Users/' + account.userId + '/Items/' + id)).json(),
-        kind === 'jellyfin' ? editions => scenario.test('viewer reads font attachments only from the selected edition', subtest =>
-        fonts.verify(subtest, { ...editions, source: reader, types: plugin.playbackTypes, settings: fontSettings })) : undefined));
+        editions => scenario.test('viewer reads font attachments only from the selected edition', async subtest => {
+          const selection = { ...editions, source: reader, types: plugin.playbackTypes };
+          if (kind === 'jellyfin') return fonts.verify(subtest, { ...selection, settings: fontSettings });
+          const original = await fontSettings.read();
+          const enable = original.EnableOnTheFlyAttachmentExtraction === false;
+          if (enable) await fontSettings.write({ ...original, EnableOnTheFlyAttachmentExtraction: true });
+          try { await fonts.verifyLinked(subtest, { ...selection, origin: root.origin }); }
+          finally { if (enable) await fontSettings.write(original); }
+        })));
     await child.test('review and delete a disposable movie with the native media action', async () => {
       const target = (await account.browseMovies(discard, 0)).entries.find(item => item.title === discard);
       assert.ok(target);

@@ -22,6 +22,7 @@ import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant, subtitleGrants } from '../metadata-page.mjs';
 import { lyricEvents } from '../lyric-events.mjs';
+import { editionFonts } from '../library-fonts.mjs';
 import { sectionEditor } from './home-sections.mjs';
 
 const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
@@ -347,7 +348,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return info;
   }
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -746,6 +747,11 @@ export async function connectEmby({ address, username, password, deviceId, versi
         throw error;
       }
     },
+    /** @param {string} id */
+    async subtitleFonts(id) {
+      if (!token || !playback || playback.id !== id) return [];
+      return playback.fontAttachments?.map(file => ({ ...file })) ?? [];
+    },
     prepareTrack, prepareNextTrack,
     realtime: administrator ? { ...realtime, adminFeeds: embyAdminFeeds } : realtime,
     profileLock,
@@ -875,6 +881,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const { result, source, profile, streamUrl, playlist, stream, original, transcode, subtitles, primary } = plan;
         const { subtitleIndices, externalSubtitles, burned } = subtitles;
         const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } = profile;
+        const fontAttachments = editionFonts(streams, itemId, source.Id, root, token, resolveEmbyUrl, true);
         const metadata = videoMetadata(source);
         /** @param {'DirectPlay' | 'DirectStream' | 'Transcode'} method @param {URL} url */
         function recovery(method, url) {
@@ -925,7 +932,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
           // Keep local track selection and authorized MKV windows for the
           // same file, whether Emby or the plugin assembled the endpoint.
           const originalFile = source.SupportsDirectPlay === true && !streamUrl && original;
-          playback = { id: result.PlaySessionId, itemId, burned, sourceId: source.Id,
+          playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id,
             playMethod: streamUrl ? 'Transcode' : directStream ? 'DirectStream' : 'DirectPlay',
             activeEncoding: !!streamUrl || playlist, started: false, position, paused: false, tracks: { audio: audioIndex } };
           return {
@@ -958,7 +965,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, videoStream);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        playback = { id: result.PlaySessionId, itemId, burned, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
+        playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
           ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
@@ -1191,6 +1198,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     albumTracks: client.albumTracks,
     instantMix: client.instantMix,
     lyrics: client.lyrics,
+    subtitleFonts: client.subtitleFonts,
     prepareTrack: client.prepareTrack, prepareNextTrack: client.prepareNextTrack,
     photo: client.photo, browsePhotos: client.browsePhotos,
     /** @param {string} itemId @param {number} position @param {readonly string[]} supported @param {boolean} [useDecoder] @param {import('../../plugin-sdk/src/index.ts').SourcePrepareOptions} [options] */

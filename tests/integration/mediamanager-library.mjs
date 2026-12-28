@@ -16,7 +16,7 @@ import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyDirectoryAccount } from './directory-account.mjs';
 import { verifyWideTracks } from './wide-track-numbers.mjs';
 import { provisionProxies, verifyStorageConnections } from './storage-connections.mjs';
-import { connectEmby, connectSource as connectLinked, restoreSource as restoreLinked } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectEmby, connectSource as connectLinked, restoreSource as restoreLinked, playbackTypes as linkedTypes } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -1880,8 +1880,20 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           });
           assert.equal(response.status, 200);
           return response.json();
-        }, editions => scenario.test('viewer reads font attachments only from the selected edition', subtest =>
-          fonts.verify(subtest, { ...editions, source: catalog, types: playbackTypes, settings: fontSettings }))));
+        }, async editions => {
+          await scenario.test('viewer reads font attachments only from the selected edition', subtest =>
+            fonts.verify(subtest, { ...editions, source: catalog, types: playbackTypes, settings: fontSettings }));
+          await scenario.test('an Emby viewer loads the attached font through the negotiated video stream', async subtest => {
+            const linked = observeEditionFonts();
+            const viewer = await createViewer('Attachment viewer', 'eng', async (input, init) => {
+              const response = await fetch(input, init);
+              if (response.ok && new URL(input).pathname.endsWith('/PlaybackInfo')) linked.observe(init, await response.clone().json());
+              return response;
+            }, connectEmby);
+            subtest.after(() => viewer.signOut());
+            await linked.verifyLinked(subtest, { ...editions, source: viewer, types: linkedTypes, origin: new URL(address).origin });
+          });
+        }));
       await child.test('an independent metadata provider identifies the selected film and refreshes the persistent record', scenario =>
         verifyIdentification(scenario, manager, mkv.id, { runtime, root, read: async () => {
           const response = await fetch(address + '/Users/' + user.Id + '/Items/' + mkv.id, {

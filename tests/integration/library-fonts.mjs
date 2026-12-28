@@ -15,6 +15,38 @@ export function observeEditionFonts() {
     observe(request, { PlaySessionId, MediaSources }) {
       latest = { id: PlaySessionId, sources: MediaSources, authorization: new Headers(request.headers).get('Authorization') };
     },
+    async verifyLinked(t, { source, types, itemId, sourceIds: [plainId, attachedId], origin }) {
+      const expected = await readFile(fontPath);
+      for (const mediaSourceId of [attachedId, plainId]) {
+        const stream = await source.prepare(itemId, 0, types, true, { mediaSourceId });
+        try {
+          assert.equal(stream.mediaSourceId, mediaSourceId);
+          assert.equal(latest.id, stream.id);
+          const selected = latest.sources.find(row => row.Id === mediaSourceId);
+          const tracks = selected.MediaStreams.filter(row => row.Type === 'Attachment');
+          t.diagnostic(JSON.stringify({ fonts: tracks.map(row => ({ index: row.Index, codec: row.Codec,
+            external: row.IsExternal, path: row.DeliveryUrl && new URL(row.DeliveryUrl, origin).pathname })) }));
+          const fonts = await source.subtitleFonts(stream.id);
+          if (mediaSourceId === plainId) {
+            assert.deepEqual(tracks, []);
+            assert.deepEqual(fonts, []);
+            continue;
+          }
+          assert.equal(tracks.length, 1);
+          assert.equal(tracks[0].Index, 4);
+          assert.equal(fonts.length, 1);
+          assert.equal(fonts[0].attachment, true);
+          const url = new URL(fonts[0].url);
+          assert.equal(url.origin, origin);
+          assert.ok(!url.username && !url.password);
+          const files = await readFallbackSubtitleFonts([], async () => fonts, t.signal);
+          assert.equal(files.length, 1);
+          assert.equal(Buffer.compare(expected, files[0]), 0);
+          assert.ok(readSubtitleFontFaces(files[0])[0].names.includes('DejaVu Serif'));
+        } finally { await source.update(stream.id, 'stop', 0, true); }
+        assert.deepEqual(await source.subtitleFonts(stream.id), []);
+      }
+    },
     async verify(t, { source, types, settings, itemId, sourceIds: [plainId, attachedId] }) {
       const prepare = async mediaSourceId => {
         const stream = await source.prepare(itemId, 0, types, true, { mediaSourceId });

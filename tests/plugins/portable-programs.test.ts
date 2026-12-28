@@ -62,7 +62,13 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
                   DeliveryUrl: '/media' + fontPath + '7?sig=a%20b%2Bc' },
               ],
               Bitrate: 66000000, MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0, Width: 3840, Height: 2160,
-                VideoRangeType: 'HDR10', AverageFrameRate: 59.94 }, { Type: 'Audio', Codec: 'aac', Index: 1, IsDefault: true }] }] });
+                VideoRangeType: 'HDR10', AverageFrameRate: 59.94 }, { Type: 'Audio', Codec: 'aac', Index: 1, IsDefault: true },
+                { Type: 'Attachment', Index: 5, Codec: 'ttf', DisplayTitle: 'Other.ttf', DeliveryUrl: 'https://other.invalid' + fontPath + '5' },
+                { Type: 'Attachment', Index: 6, Codec: 'ttf', DisplayTitle: 'Other.ttf', DeliveryUrl: fontPath + '6?MediaSourceId=another' },
+                { Type: 'Attachment', Index: 8, Codec: 'ttf', DisplayTitle: 'Linked.ttf', DeliveryUrl: fontPath + '8' },
+                { Type: 'Attachment', Index: 9, DisplayTitle: 'Signed.otf', DeliveryUrl: '/emby' + fontPath + '9?sig=a%20b%2Bc' },
+                { Type: 'Attachment', Index: 10, Codec: 'mjpeg', DisplayTitle: 'cover.jpg', DeliveryUrl: fontPath + '10' },
+              ] }] });
         }
         if (target.pathname === '/media/System/Configuration/encoding') {
           if (++listing === 1) { checking.resolve(); await finish.promise; }
@@ -105,6 +111,13 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
         { url: 'https://test.invalid/media' + fontPath + '3?ApiKey=approved', fileName: 'Edition.otf', attachment: true },
         { url: 'https://test.invalid/media' + fontPath + '7?sig=a%20b%2Bc', fileName: 'Résumé.ttc', attachment: true },
       ]);
+    } else {
+      assert.deepEqual(await restored.subtitleFonts('unrelated'), []);
+      assert.deepEqual(await restored.subtitleFonts(transcode.id), [
+        { url: 'https://test.invalid/media/emby' + fontPath + '8?api_key=approved', fileName: 'Linked.ttf', attachment: true },
+        { url: 'https://test.invalid/media/emby' + fontPath + '9?sig=a%20b%2Bc', fileName: 'Signed.otf', attachment: true },
+      ]);
+      assert.equal(listing, 0);
     }
     assert.equal((await select(restored, 'auto')).selectedQualityId, 'auto');
     await assert.rejects(select(restored, 'bitrate:Infinity'), /unsupported/);
