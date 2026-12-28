@@ -182,6 +182,30 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testOutboundProxySurvivesProcessRestart() {
+        func checkMode(_ label: String) {
+            let choice = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue((choice.value as? String)?.components(separatedBy: ", ").contains("checked") == true, app.debugDescription)
+        }
+        for (current, next) in [("Use system proxy", "Direct connection"), ("Direct connection", "Use system proxy")] {
+            openLibrary()
+            selectButton("Customize home")
+            selectButton("Outbound proxy", type: .any)
+            checkMode(current)
+            selectButton(next, type: .any)
+            selectButton("Save")
+            XCTAssertTrue(app.staticTexts["Proxy settings saved."].waitForExistence(timeout: 10), app.debugDescription)
+            app.terminate()
+        }
+        openLibrary()
+        selectButton("Customize home")
+        selectButton("Outbound proxy", type: .any)
+        checkMode("Use system proxy")
+        app.terminate()
+    }
+
+    @MainActor
     func testBooksRenderTurnAndResumeOnAppleTV() throws {
         try exerciseBooks()
     }

@@ -1,9 +1,11 @@
 import ExpoModulesCore
 import Foundation
+import OSLog
 import PlaybackBridge
 import Security
 
 private enum NetworkPreferences {
+    private static let log = Logger(subsystem: "dev.mediamanager.tv", category: "NetworkPreferences")
     private static let key: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "dev.mediamanager.tv.outbound",
@@ -23,7 +25,8 @@ private enum NetworkPreferences {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return #"{"mode":"system","url":"","bypass":""}"# }
-        guard status == errSecSuccess, let bytes = item as? Data, let value = String(data: bytes, encoding: .utf8)
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        guard let bytes = item as? Data, let value = String(data: bytes, encoding: .utf8)
         else { throw URLError(.cannotOpenFile) }
         return value
     }
@@ -37,7 +40,7 @@ private enum NetworkPreferences {
         if status == errSecItemNotFound {
             status = SecItemAdd(key.merging(changes) { _, value in value } as CFDictionary, nil)
         }
-        guard status == errSecSuccess else { throw URLError(.cannotWriteToFile) }
+        guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
     private static func activate(_ value: String) throws -> TVHTTPRoute {
@@ -61,6 +64,10 @@ private enum NetworkPreferences {
             TVHTTPRoute.replace(route)
             return true
         } catch {
+            // An error description or a rejected URL could contain proxy credentials.
+            let failure = error as NSError
+            let operation = value == nil ? "restore" : "save"
+            log.error("Network preferences \(operation, privacy: .public) failed \(failure.domain, privacy: .public) \(failure.code, privacy: .public)")
             if let selected, let previous = try? activate(selected) { TVHTTPRoute.replace(previous) }
             return false
         }

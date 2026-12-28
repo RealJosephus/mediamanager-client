@@ -8,6 +8,8 @@ type=$(xcrun simctl list devicetypes -j | jq -er '[.devicetypes[] | select(.name
 device=$(xcrun simctl create "MediaManager Television" "$type" "$runtime")
 xcrun simctl bootstatus "$device" -b
 cleanup() {
+  xcrun simctl spawn "$device" log show --style compact --last 1h \
+    --predicate 'subsystem == "dev.mediamanager.tv" AND category == "NetworkPreferences"' || true
   for pid in "${browser_pid:-}" "${fixture_pid:-}" "${cache_pid:-}"; do
     if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
@@ -32,9 +34,12 @@ assert set(app["ARCHS"].split()) == set(flags["ARCHS[sdk=appletvsimulator*]"].sp
 assert "-lmediamanager_ios" in shlex.split(app["OTHER_LDFLAGS"]), app["OTHER_LDFLAGS"]
 print("Release app sees the playback module and native architectures", app["ARCHS"])
 PY
+# Use the simulator's ad hoc identity so the app has its own default
+# Keychain access group when it restores network preferences on launch.
 xcodebuild -workspace apps/tv/ios/MediaManager.xcworkspace -scheme MediaManager -configuration Release \
-  -destination "id=$device" -derivedDataPath "$out/build" CODE_SIGNING_ALLOWED=NO build > "$out/build.log" || { tail -n 100 "$out/build.log"; exit 1; }
+  -destination "id=$device" -derivedDataPath "$out/build" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build > "$out/build.log" || { tail -n 100 "$out/build.log"; exit 1; }
 app="$out/build/Build/Products/Release-appletvsimulator/MediaManager.app"
+codesign --verify "$app"
 plutil -extract UIBackgroundModes json -o - "$app/Info.plist" | jq -e 'index("audio") != null'
 node tests/tv/verify-bytecode.mjs "$app/main.jsbundle"
 diff -r apps/tv/modules/media-player/apple/VideoMasks "$app/VideoMasks"
