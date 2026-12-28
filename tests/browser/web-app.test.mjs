@@ -16,7 +16,7 @@ import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json'
 import arabicPlayer from '../../packages/i18n/src/ar-EG/player.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
-import { aribProgram, teletextProgram } from '../subtitles/transport-fixture.mjs';
+import { aribProgram, closedCaptionProgram, teletextProgram } from '../subtitles/transport-fixture.mjs';
 import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 test('changes interface language offline, mirrors the live settings panel and restores the selection', async t => {
@@ -3165,6 +3165,83 @@ async function openBroadcast(t, source) {
   const visible = '.surface .bitmap-subtitles canvas[data-subtitle-slot]:not([hidden])';
   return { page, group, delay, secondary, errors, visible };
 }
+
+test('video SEI paints independent CC1 and extended DTVCC services and restores both before a keyframe',
+  { timeout: 90000 }, async t => {
+    const { page, group, secondary, errors, visible } = await openBroadcast(t, closedCaptionProgram());
+    const tracks = await page.evaluate(() => AVPlayer.Instances[0].getSubtitleStreams());
+    assert.deepEqual(tracks.map(track => track.captionService).sort(), ['CC1', 'SERVICE9']);
+    assert.ok(tracks.every(track => track.hearingImpaired && track.bitmapSubtitle));
+    await chooseTrack(group, /CC1 · SDH/);
+    await chooseTrack(group, /SERVICE9 · SDH/, /^Secondary subtitles/);
+    async function check(analog, digital) {
+      const match = await page.waitForFunction(({ visible, analog, digital }) => {
+        const list = [...document.querySelectorAll(visible)];
+        if (list.length !== Number(analog) + Number(digital)) return;
+        const counts = list.map(canvas => {
+          const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+          let red = 0, cyan = 0, box = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] < 200) continue;
+            if (data[i] === 255 && !data[i + 1] && !data[i + 2]) red++;
+            if (!data[i] && data[i + 1] > 220 && data[i + 2] > 220) cyan++;
+            if (!data[i] && !data[i + 1] && !data[i + 2]) box++;
+          }
+          return { red, cyan, box };
+        });
+        if (analog && !counts.some(c => c.red === 396 && c.box === 2516 && !c.cyan)) return;
+        if (digital && !counts.some(c => !c.red && c.cyan > 80)) return;
+        return counts;
+      }, { visible, analog, digital });
+      const values = await match.jsonValue();
+      await match.dispose();
+      return values.sort((a, b) => a.red - b.red);
+    }
+    const first = await check(true, true);
+    await secondary.fill('-3000');
+    await check(true, false);
+    await secondary.fill('0');
+    await group.getByRole('button', { name: 'Swap subtitles' }).click();
+    assert.deepEqual(await check(true, true), first);
+    await closePanel(page);
+    const seek = page.getByRole('slider', { name: 'Seek' }), box = await seek.boundingBox();
+    for (const [seconds, analog, digital] of [[5, false, false], [7.6, true, true], [3.4, true, false], [1.5, true, true]]) {
+      await seek.click({ position: { x: box.width * seconds / 12, y: box.height / 2 } });
+      await page.waitForFunction(s => Math.abs(Number(AVPlayer.Instances[0].currentTime) - s * 1000) < 280, seconds);
+      const current = await check(analog, digital);
+      if (digital) assert.deepEqual(current, first);
+    }
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
+    assert.deepEqual(errors, []);
+  });
+
+test('an undeclared DTVCC service appearing during playback updates the menu and wipes on the media clock',
+  { timeout: 60000 }, async t => {
+    const { page, group, delay, errors, visible } = await openBroadcast(t, closedCaptionProgram(true));
+    assert.deepEqual(await page.evaluate(() => AVPlayer.Instances[0].getSubtitleStreams()), []);
+    await closePanel(page);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) > 10100);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await openPanel(page, 'tracks');
+    await chooseTrack(group, /SERVICE21 · SDH/);
+    const clock = await page.evaluate(() => Number(AVPlayer.Instances[0].currentTime));
+    async function widthAt(time, min, max) {
+      await delay.fill(String(clock - time));
+      const handle = await page.waitForFunction(({ visible, min, max }) => {
+        const canvas = document.querySelector(visible);
+        return canvas && canvas.width >= min && canvas.width <= max && canvas.width;
+      }, { visible, min, max });
+      return handle.jsonValue();
+    }
+    const full = await widthAt(10400, 240, 250);
+    const half = await widthAt(9750, 105, 130);
+    assert.ok(Math.abs(full - half * 2) <= 16);
+    await delay.fill(String(clock - 9150));
+    await page.waitForFunction(selector => !document.querySelector(selector), visible);
+    assert.equal(await widthAt(10400, 240, 250), full);
+    assert.deepEqual(errors, []);
+  });
 
 test('DVB Teletext maintains two boxed subtitle pages and ignores the programme guide',
   { timeout: 90000 }, async t => {

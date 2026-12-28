@@ -47,6 +47,7 @@ interface EngineSubtitleTrack {
   bitmapSubtitle?: boolean;
   subtitleSupported?: boolean;
   teletextPage?: number;
+  captionService?: string;
   hearingImpaired?: boolean;
 }
 interface EnginePlayer extends ReturnType<HybridFactory> {
@@ -71,6 +72,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getHybridAudioStreamId(preferIndependent?: boolean): number;
   readonly currentTime: bigint;
   on(event: string, handler: () => void): void;
+  off?(event: string, handler: () => void): void;
   getSubtitleStreams?(): EngineSubtitleTrack[];
   getSelectedSubtitleStreamId(slot?: 0 | 1): number;
   isSubtitleEnabled?(slot?: 0 | 1): boolean;
@@ -89,9 +91,9 @@ interface EngineConstructor {
   audioContext?: AudioContext;
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean;
     delegateBitmapSubtitles?: boolean; delegateDvbSubtitles?: boolean; delegateAribSubtitles?: boolean;
-    delegateTeletextSubtitles?: boolean;
+    delegateTeletextSubtitles?: boolean; delegateClosedCaptions?: boolean;
     delegateXsubSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
-  Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
+  Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string; SUBTITLE_STREAMS_CHANGE?: string };
   IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
 }
 declare global { interface Window { AVPlayer?: EngineConstructor } }
@@ -161,7 +163,7 @@ export interface FilePlayback {
   originalTracks?: readonly AudioTrack[];
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: CaptionSlot & {
-    tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean }[];
+    tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean; captionService?: string }[];
     secondary?: CaptionSlot;
     swap?(): Promise<void>;
     delayMs?(slot: 0 | 1): number;
@@ -170,6 +172,7 @@ export interface FilePlayback {
     collision?(): boolean;
     rebind?(): Promise<void>;
     observeDisabled?(callback: (slot: 0 | 1) => void): void;
+    observeTracks?(callback: () => void): () => void;
   };
   systemFullscreen?(): Promise<boolean>;
   pictureInPicture?(): Promise<boolean>;
@@ -266,13 +269,13 @@ function videoCaptions(video: HTMLVideoElement, signal: AbortSignal): FilePlayba
     observeDisabled(callback) { disabled = callback; } };
 }
 
-function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['captions'] {
-  const subtitles: EngineSubtitleTrack[] = player.getSubtitleStreams?.() ?? player.getStreams().filter(s => s.mediaType === 'Subtitle')
+function engineCaptions(player: EnginePlayer, host: HTMLElement, changes?: string): FilePlayback['captions'] {
+  let subtitles: EngineSubtitleTrack[] = player.getSubtitleStreams?.() ?? player.getStreams().filter(s => s.mediaType === 'Subtitle')
     .map(s => ({ ...s, language: typeof s.metadata.language === 'string' ? s.metadata.language : undefined,
       teletextPage: typeof s.metadata.teletextPage === 'number' ? s.metadata.teletextPage : undefined,
       hearingImpaired: s.metadata.hearingImpaired === true,
       title: s.metadata.title ? String(s.metadata.title) : undefined }));
-  if (!subtitles.length) return;
+  if (!subtitles.length && !changes) return;
   const states = ([0, 1] as const).map(slot => ({
     enabled: player.isSubtitleEnabled?.(slot) ?? (slot === 0 && player.getSelectedSubtitleStreamId() !== -1),
     delay: player.getSubtitleDelay(slot) || 0,
@@ -324,16 +327,31 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
       layout();
     },
   });
+  const options = () => !player.getSubtitleStreams && player.getSelectedSubtitleStreamId() === -1 ? [] :
+    subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
+      id: s.id, index: s.captionService ? undefined : s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle,
+      language: s.language, captionService: s.captionService,
+      get label() {
+        const label = s.title || mediaLanguageName(s.language) || s.captionService || t('player:numberedTrack', { number: s.id + 1 });
+        return [label, s.captionService !== label && s.captionService, s.teletextPage,
+          s.hearingImpaired && !/\bSDH\b/i.test(label) && 'SDH'].filter(Boolean).join(' · ');
+      },
+    }));
+  const tracks = options();
   layout();
   return {
-    tracks: !player.getSubtitleStreams && player.getSelectedSubtitleStreamId() === -1 ? [] :
-      subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
-        id: s.id, index: s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle, language: s.language,
-        get label() {
-          const label = s.title || mediaLanguageName(s.language) || t('player:numberedTrack', { number: s.id + 1 });
-          return [label, s.teletextPage, s.hearingImpaired && !/\bSDH\b/i.test(label) && 'SDH'].filter(Boolean).join(' · ');
-        },
-      })),
+    tracks,
+    observeTracks: changes && player.getSubtitleStreams ? callback => {
+      const update = () => {
+        subtitles = player.getSubtitleStreams!();
+        tracks.splice(0, tracks.length, ...options());
+        layout();
+        callback();
+      };
+      player.on(changes, update);
+      update();
+      return () => player.off?.(changes, update);
+    } : undefined,
     ...slot(0), secondary: player.swapSubtitles ? slot(1) : undefined,
     swap: player.swapSubtitles ? async () => { await player.swapSubtitles!(); states.reverse(); layout(); } : undefined,
   };
@@ -665,6 +683,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     const readFailed = () => { if (!signal.aborted) onError(t('player:subtitleReadFailed', { name: label })); };
     return { url, label, language, onError: readFailed };
   });
+  const allowBroadcast = !media.protectedContent && typeof OffscreenCanvas === 'function';
   async function loadPlayer(Engine: EngineConstructor, checkUseMSE?: () => boolean) {
     adoptPreparedAudioContext(Engine);
     const externalSubtitles = [];
@@ -678,7 +697,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE,
       delegateBitmapSubtitles: !media.protectedContent, delegateDvbSubtitles: !media.protectedContent,
-      delegateTeletextSubtitles: !media.protectedContent && typeof OffscreenCanvas === 'function',
+      delegateTeletextSubtitles: allowBroadcast, delegateClosedCaptions: allowBroadcast,
       delegateAribSubtitles: !media.protectedContent && typeof OffscreenCanvas === 'function'
         && typeof createImageBitmap === 'function' && typeof Path2D === 'function',
       delegateXsubSubtitles: !media.protectedContent, ...software });
@@ -743,7 +762,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         const lifetime = AbortSignal.any([filterLife.signal, visual.signal]);
         return { video, shaderTarget: webShaderTarget(video, lifetime), maskSource: browserMaskSource(video, lifetime) };
       };
-      const choices = prepared && engineCaptions(prepared.player, prepared.host);
+      const choices = prepared && engineCaptions(prepared.player, prepared.host,
+        allowBroadcast ? Engine.Events.SUBTITLE_STREAMS_CHANGE : undefined);
       if (!choices?.tracks.length) releaseText = attachVideoTextTracks(video, textTracks);
       const audioTracks = { tracks: hybrid.tracks, selected: () => selected,
         async select(id: number) { await hybrid.selectAudio(id); selected = id; }, delay: hybrid.setAudioDelay };
@@ -949,7 +969,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
             return { pipeline: serverPipeline ?? t('player:softwareDecoder'), fallback, ...paths, width: stats.width, height: stats.height,
               frames: Number(stats.videoFrameRenderCount), dropped: stats.videoFrameDropCount };
           }, audio: audio.tracks.length > (media.discoverTracks ? 0 : 1) && audio.selected() !== -1 ? audioControls : undefined,
-            captions: engineCaptions(player, host), play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
+            captions: engineCaptions(player, host, allowBroadcast ? Engine.Events.SUBTITLE_STREAMS_CHANGE : undefined),
+            play: () => player.play(), pause: () => player.pause(), setImmersive: presentation.setImmersive,
             seek: navigation.seek,
             state: () => ({ time: Number(player.currentTime) / 1000, duration: Number(player.getDuration()) / 1000, paused, ended, ...capabilities }) };
         } catch (error) {

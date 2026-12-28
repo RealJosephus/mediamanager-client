@@ -9,7 +9,7 @@ export interface BitmapPacket {
 
 export interface BitmapUpdate {
   generation: number;
-  format: 'pgs' | 'vobsub' | 'dvb' | 'xsub' | 'arib' | 'teletext';
+  format: 'pgs' | 'vobsub' | 'dvb' | 'xsub' | 'arib' | 'teletext' | 'cea608' | 'cea708';
   language?: string;
   header?: Uint8Array<ArrayBuffer>;
   packets: BitmapPacket[];
@@ -93,7 +93,7 @@ export class BitmapTimeline {
   readonly format: BitmapUpdate['format'];
   readonly header: Uint8Array;
   constructor(update: BitmapUpdate) {
-    if (update.format === 'arib' || update.format === 'teletext') throw Error('Broadcast subtitle decoder required');
+    if (update.format === 'arib' || update.format === 'teletext' || update.format === 'cea608' || update.format === 'cea708') throw Error('Broadcast subtitle decoder required');
     this.format = update.format;
     this.header = update.header ?? new Uint8Array();
   }

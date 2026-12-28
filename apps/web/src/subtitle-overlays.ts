@@ -159,8 +159,11 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = [], documentOutput = true): Promise<FilePlayback> {
   const original = session.captions;
   const embedded = original?.tracks.filter(track => track.styled || track.bitmap) ?? [];
-  if (!files.length && !embedded.length && !remote.length && (original?.tracks.length ?? 0) < 2) return session;
-  const first = Math.max(-1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
+  const dynamic = !!original?.observeTracks;
+  if (!dynamic && !files.length && !embedded.length && !remote.length && (original?.tracks.length ?? 0) < 2) return session;
+  // Late video services are assigned engine ids independently of local
+  // sidecars. Keep the two namespaces disjoint across the whole playback.
+  const first = Math.max(dynamic ? 0x5fffffff : -1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
   const fileTracks = files.map((file, i) => ({ id: first + i, external: true, label: file.label, language: file.language }));
   const remoteFirst = first + files.length;
   const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, external: true, label: entry.label, language: entry.language }));
@@ -435,7 +438,19 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     const state = stateFor(index);
     if (!state.overlay && state.selected !== -1) { state.selected = -1; state.target = undefined; refresh(); }
   });
-  const dual = tracks.length > 1 && (!original?.tracks.length || !!original.secondary);
+  const listeners = new Set<() => void>();
+  const unsubscribe = original?.observeTracks?.(() => {
+    if (closed || loaders.signal.aborted || !original) return;
+    embedded.splice(0, embedded.length, ...original.tracks.filter(track => track.styled || track.bitmap));
+    tracks.splice(0, tracks.length, ...original.tracks, ...fileTracks, ...remoteTracks);
+    for (const listener of listeners) listener();
+  });
+  if (unsubscribe) loaders.signal.addEventListener('abort', () => {
+    unsubscribe();
+    listeners.clear();
+  }, { once: true });
+  const dual = (dynamic || tracks.length > 1) && (!original?.tracks.length || !!original.secondary);
+  const secondary = dual ? bind(1) : undefined;
   const result: FilePlayback = { ...session,
     ...subtitleOutput(container, session, dual && documentOutput, loaders.signal, onError, () => paired, scene.reset),
     async seek(seconds) {
@@ -450,7 +465,12 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       }
     },
     captions: {
-      tracks, ...bind(0), secondary: dual ? bind(1) : undefined,
+      tracks, ...bind(0),
+      get secondary() { return tracks.length > 1 ? secondary : undefined; },
+      observeTracks: dynamic ? callback => {
+        listeners.add(callback);
+        return () => { listeners.delete(callback); };
+      } : undefined,
       delayMs: index => stateFor(index).milliseconds, swap,
       layout: () => ({ ...layout }),
       async setLayout(value) {

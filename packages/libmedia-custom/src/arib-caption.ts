@@ -92,6 +92,10 @@ export class AribTimeline extends BroadcastTimeline<AribScreen> {
     this.layout.update(tokens, time, this.previous(time), (at, screen) => this.replace(at, screen));
   }
 
+  protected override anchored(screen: AribScreen) {
+    return screen.vertical || screen.marks.some(mark => mark.tag === 'Bitmap');
+  }
+
   protected plane(screen: AribScreen) { return screen.plane; }
 
   protected cost(screen: AribScreen) {

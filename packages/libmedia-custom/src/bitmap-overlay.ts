@@ -47,7 +47,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
   let renderedIndex = -1, cueEnd = 0, hasPixels = false, inFlight = false, delayMs = 0;
   let pendingIndex: Float64Array | undefined;
   let generation = -1, indexing = false;
-  let flashPhase: number | undefined;
+  let flashPhase: number | undefined, animatedUntil: number | undefined, paintedAt: number | undefined;
   let held = false, awaitingClock = false;
   let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
   const animation = subtitleFrameClock(container);
@@ -87,10 +87,14 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
       }
     } else publish(hidden || !ink?.rects.length ? undefined : ink);
     const phase = index < 0 ? 0 : Math.floor((time - starts[index]!) / 500) & 1;
-    if (index >= 0 && (index !== renderedIndex || flashPhase !== undefined && phase !== flashPhase) && !inFlight && !indexing) {
+    const start = starts[index] ?? 0;
+    const paintTime = start + Math.floor((time - start) * 30 / 1000) * (1000 / 30);
+    const moving = animatedUntil !== undefined && paintedAt !== undefined &&
+      Math.min(animatedUntil, paintTime) !== Math.min(animatedUntil, paintedAt);
+    if (index >= 0 && (index !== renderedIndex || moving || flashPhase !== undefined && phase !== flashPhase) && !inFlight && !indexing) {
       inFlight = true;
       pendingIndex = starts;
-      worker.postMessage({ index, phase } satisfies BitmapRequest);
+      worker.postMessage({ index, phase, time: paintTime } satisfies BitmapRequest);
     }
   }
   const sync = () => update();
@@ -190,6 +194,8 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
       if (pendingIndex !== starts) { update(); return; }
       renderedIndex = data.index;
       flashPhase = data.phase;
+      animatedUntil = data.animatedUntil;
+      paintedAt = data.paintedAt;
       cueEnd = data.end;
       ink = previous = undefined;
       const image = data.image;
@@ -207,7 +213,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
           context.putImageData(new ImageData(image.pixels, image.width, image.height), 0, 0);
         } catch (error) { fail(error instanceof Error ? error.message : String(error)); return; }
         cueStart = starts?.[renderedIndex] ?? renderedIndex;
-        const dialogue = image.height <= image.screenHeight / 3 && image.y + image.height / 2 >= image.screenHeight / 2;
+        const dialogue = !data.anchored && image.height <= image.screenHeight / 3 && image.y + image.height / 2 >= image.screenHeight / 2;
         ink = { element: canvas, width: image.width, height: image.height, rects: image.rects,
           cueId: cueStart + 1, started: cueStart + delayMs, flags: dialogue ? 8 : 1,
           reserveHeight: dialogue ? image.reserveHeight : 0 };

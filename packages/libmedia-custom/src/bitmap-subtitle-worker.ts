@@ -10,7 +10,7 @@ import type { BroadcastTrack } from './broadcast-subtitle.ts';
 
 export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
 export type BitmapRequest = (({ file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote }
-  | { embedded: true }) & { pgsModule: string }) | { index: number; phase?: number } | { update: BitmapUpdate; position: number };
+  | { embedded: true }) & { pgsModule: string }) | { index: number; phase?: number; time?: number } | { update: BitmapUpdate; position: number };
 interface HistoryMask {
   width: number; height: number; start: number; end: number;
   rects: Int32Array<ArrayBuffer>;
@@ -18,7 +18,8 @@ interface HistoryMask {
 export type BitmapReply =
   | { type: 'ready'; starts: Float64Array; file?: File; unchangedBefore?: number }
   | { type: 'error'; message: string }
-  | { type: 'frame'; index: number; end: number; phase?: number; history?: HistoryMask; image?: {
+  | { type: 'frame'; index: number; end: number; phase?: number; history?: HistoryMask;
+    animatedUntil?: number; paintedAt?: number; anchored?: boolean; image?: {
     rects: Int32Array<ArrayBuffer>; reserveHeight: number;
     pixels: Uint8ClampedArray<ArrayBuffer>; width: number; height: number;
     x: number; y: number; screenWidth: number; screenHeight: number;
@@ -225,12 +226,17 @@ async function handle(data: BitmapRequest) {
       return;
     }
     if ('update' in data) {
-      if (data.update.format === 'arib' || data.update.format === 'teletext') {
+      if (data.update.format === 'arib' || data.update.format === 'teletext'
+        || data.update.format === 'cea608' || data.update.format === 'cea708') {
         if (!broadcast || generation !== data.update.generation) {
           timeline = undefined;
-          if (data.update.format === 'teletext') {
-            const { TeletextTimeline } = await import('./teletext-caption.ts');
-            broadcast = new TeletextTimeline(data.update.header, data.update.language);
+          if (data.update.format === 'teletext' || data.update.format === 'cea608') {
+            const { TeletextTimeline, Cea608Timeline } = await import('./teletext-caption.ts');
+            broadcast = data.update.format === 'cea608' ? new Cea608Timeline(data.update.header)
+              : new TeletextTimeline(data.update.header, data.update.language);
+          } else if (data.update.format === 'cea708') {
+            const { Cea708Timeline } = await import('./cea708-caption.ts');
+            broadcast = new Cea708Timeline(data.update.header, data.update.language);
           } else {
             const { AribTimeline } = await import('./arib-caption.ts');
             broadcast = new AribTimeline(data.update.header);
@@ -281,7 +287,7 @@ async function handle(data: BitmapRequest) {
       return;
     }
     const { index } = data;
-    const display = broadcast && await broadcast.display(index, data.phase ?? 0);
+    const display = broadcast && await broadcast.display(index, data.phase ?? 0, data.time);
     const { frame, end } = display ?? (timeline ? embeddedFrame(timeline, index) : fileFrame(index));
     const image = frame?.bounds ? {
       rects: bitmapInk(frame.imageData.data, frame.imageData.width, frame.imageData.height),
@@ -291,7 +297,8 @@ async function handle(data: BitmapRequest) {
     const history = image?.rects.length ? undefined : await precedingDisplay(index);
     const transfer = image ? [image.pixels.buffer, image.rects.buffer] : [];
     if (history) transfer.push(history.rects.buffer);
-    self.postMessage({ type: 'frame', index, end, phase: display?.phase, image, history } satisfies BitmapReply, { transfer });
+    self.postMessage({ type: 'frame', index, end, phase: display?.phase, image, history,
+      anchored: display?.anchored, animatedUntil: display?.animatedUntil, paintedAt: data.time } satisfies BitmapReply, { transfer });
   } catch (reason) {
     self.postMessage({ type: 'error', message: reason instanceof Error ? reason.message : String(reason) } satisfies BitmapReply);
   }

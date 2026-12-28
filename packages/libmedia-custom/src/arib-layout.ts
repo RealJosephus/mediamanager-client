@@ -7,7 +7,7 @@ type Point = [number, number];
 type Control = Parameters<ARIBB24Parser['parseToken']>[0];
 export type Mark = Exclude<ARIBB24ParsedToken, { tag: 'ClearScreen' }>;
 export interface AribScreen {
-  plane: Point; info: CaptionAssociationInformation; marks: Mark[];
+  plane: Point; info: CaptionAssociationInformation; marks: Mark[]; vertical: boolean;
 }
 
 const options = ARIBB24ParserOption.from({ magnification: 1 });
@@ -67,7 +67,7 @@ export class AribLayout {
     const commit = () => {
       if (!changed) return;
       const plane = marks.at(-1)?.state.plane;
-      emit(time, plane && { plane, marks: marks.slice(), info: this.info });
+      emit(time, plane && { plane, marks: marks.slice(), info: this.info, vertical: this.vertical });
       changed = false;
     };
     const position = (x: number, y: number) => parser.parseToken({ tag: 'ActiveCoordinatePositionSet', x, y });

@@ -360,7 +360,7 @@ function audioIds(audio: NonNullable<LibraryPlayer['audio']>, stream: LibraryStr
 function captionIds(menu: NonNullable<LibraryPlayer['captions']>, stream: LibraryStream) {
   const sidecars = new Set(stream.externalSubtitles.map(entry => entry.index));
   const embedded = stream.subtitleIndices.filter(index => !sidecars.has(index));
-  const byIndex = mapSourceTracks(menu.tracks.filter(track => !track.external), stream.decoderTracks ? undefined : embedded,
+  const byIndex = mapSourceTracks(menu.tracks.filter(track => !track.external && !track.captionService), stream.decoderTracks ? undefined : embedded,
     track => stream.playMethod === 'DirectPlay' && !stream.isHls ? track.index : undefined);
   for (const track of menu.tracks) {
     if (track.external && track.index !== undefined && sidecars.has(track.index)) byIndex.set(track.index, track.id);

@@ -142,3 +142,57 @@ export function teletextProgram() {
   return transportStream([0x56, 10, ...Buffer.from('eng'), 9, 0, ...Buffer.from('eng'), 16, 0x88,
     0x46, 5, ...Buffer.from('fra'), 42, 0x34], events);
 }
+
+// Line-21 pairs and DTVCC service blocks are carried inside H.264. The
+// resulting TS contains one video PID and no elementary subtitle stream.
+export function closedCaptionProgram(lateOnly = false) {
+  const events = new Map();
+  const parity = value => value | ((value.toString(2).split('1').length & 1) << 7);
+  const analog = bytes => {
+    const result = [];
+    for (let at = 0; at < bytes.length; at += 2) result.push(252, parity(bytes[at]), parity(bytes[at + 1]));
+    return result;
+  };
+  let sequence = 0;
+  const digital = (channel, commands) => {
+    assert.ok(commands.length <= 31 && channel >= 7);
+    const block = [0xe0 | commands.length, 0xc0 | channel, ...commands];
+    if (!(block.length & 1)) block.push(0);
+    const packet = [255, sequence++ % 4 * 64 + (block.length + 1) / 2, block[0]];
+    for (let i = 1; i < block.length; i += 2) packet.push(254, block[i], block[i + 1]);
+    return packet;
+  };
+  const page = [0x98, 56, 0x80 | 99, 50, 0x70, 11, 22, 0x91, 15, 192, 0];
+  const north = analog([20, 32, 20, 104, 78, 79, 82, 84, 72, 32, 20, 47]);
+  if (!lateOnly) {
+    for (const frame of [1, 73]) {
+      const cc = digital(9, [...page, ...Buffer.from('South'), 0x8d, 25, 0x8a, 1]);
+      events.set(frame, [...north, ...cc.slice(0, 9)]);
+      events.set(frame + 1, cc.slice(9));
+      events.set(frame + 48, analog([20, 44]));
+    }
+  }
+  events.set(111, digital(21, [0x98, 24, 0x80 | 99, 50, 0x70, 9, 22,
+    0x97, 48, 0, 12, 0x22, 0x91, 63, 192, 0, ...Buffer.from('West'), 0x89, 1]));
+  const source = execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i',
+    'color=black:s=320x180:r=12:d=12', '-an', '-c:v', 'libx264', '-x264-params', 'aud=1',
+    '-profile:v', 'baseline', '-g', '12', '-bf', '0', '-f', 'h264', 'pipe:1']);
+  const chunks = [], delimiter = Buffer.from([0, 0, 1, 9]);
+  let start = 0, frame = 0;
+  for (let offset = source.indexOf(delimiter); offset >= 0; offset = source.indexOf(delimiter, offset + delimiter.length)) {
+    const triples = events.get(frame++);
+    if (!triples) continue;
+    const t35 = [181, 0, 49, ...Buffer.from('GA94'), 3, 64 + triples.length / 3, 255, ...triples, 255];
+    const sei = [0, 0, 0, 1, 6, 4, t35.length];
+    for (const byte of t35) {
+      if (byte <= 3 && !sei.at(-2) && !sei.at(-1)) sei.push(3);
+      sei.push(byte);
+    }
+    chunks.push(source.subarray(start, offset + 5));
+    start = offset + 5;
+    chunks.push(Buffer.from([...sei, 128]));
+  }
+  assert.equal(frame, 144);
+  return execFileSync('ffmpeg', ['-loglevel', 'error', '-r', '12', '-f', 'h264', '-i', 'pipe:0', '-c:v', 'copy',
+    '-muxdelay', '0', '-f', 'mpegts', 'pipe:1'], { input: Buffer.concat([...chunks, source.subarray(start)]) });
+}

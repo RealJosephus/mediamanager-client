@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { type SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 import { delayLimitMs, useTrackDelay } from '@mediamanager/app-state/track-delay';
 import type { TrackLabel } from '@mediamanager/app-state/video';
@@ -79,6 +79,8 @@ export function AudioTracks({ audio, single, labels, select, delay, onDelay, mor
   </fieldset>;
 }
 
+const emptySubscription = () => () => {};
+
 export function SubtitleTracks({ captions, labels, select, delay, onDelay, onPairChange, temporary }: {
   labels?: ReadonlyMap<number, TrackLabel>;
   temporary?: boolean;
@@ -89,6 +91,8 @@ export function SubtitleTracks({ captions, labels, select, delay, onDelay, onPai
   onDelay(value: number): void;
 }) {
   const t = useMessages();
+  useSyncExternalStore(captions.observeTracks ?? emptySubscription, () => captions.tracks.length);
+  if (!captions.tracks.length && captions.observeTracks) return null;
   if (!captions.tracks.length) return <div className="track-group">
     <StaticTrack icon="subtitles" value={t('player:subtitleUnavailable')} />
   </div>;

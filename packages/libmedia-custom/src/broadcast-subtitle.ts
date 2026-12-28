@@ -9,8 +9,8 @@ export interface BroadcastTrack {
   readonly unchangedBefore: number;
   push(update: BitmapUpdate, position: number): Float64Array<ArrayBuffer>;
   time(index: number): number | undefined;
-  display(index: number, phase: number): Promise<{
-    frame?: BroadcastFrame; end: number; phase?: number; reserveHeight?: number;
+  display(index: number, phase: number, time?: number): Promise<{
+    frame?: BroadcastFrame; end: number; phase?: number; reserveHeight?: number; animatedUntil?: number; anchored?: boolean;
   }>;
 }
 
@@ -25,7 +25,9 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
   protected abstract decode(data: Uint8Array, time: number): void;
   protected abstract plane(screen: Screen): readonly [number, number];
   protected abstract flashing(screen: Screen): boolean;
-  protected abstract paint(canvas: OffscreenCanvas, screen: Screen, phase: number): Promise<void>;
+  protected abstract paint(canvas: OffscreenCanvas, screen: Screen, phase: number, time: number): Promise<void>;
+  protected animatedUntil(_screen: Screen): number | undefined { return; }
+  protected anchored(_screen: Screen): boolean { return false; }
 
   protected replace(time: number, screen?: Screen) {
     if (!Number.isSafeInteger(time)) throw Error('Invalid broadcast subtitle timestamp');
@@ -59,7 +61,7 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
     return update.preroll && !update.ended ? new Float64Array() : Float64Array.from(this.displays, item => item.time);
   }
 
-  private async rasterize(screen: Screen, phase: number) {
+  private async rasterize(screen: Screen, phase: number, time: number) {
     const [width, height] = this.plane(screen);
     if (!(width > 0 && height > 0 && width <= 1920 && height <= 1080)) throw Error('Invalid broadcast subtitle plane');
     const canvas = this.surface ??= new OffscreenCanvas(width, height);
@@ -69,7 +71,7 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
     if (!context) throw Error('Missing subtitle canvas');
     context.clearRect(0, 0, width, height);
     context.save();
-    try { await this.paint(canvas, screen, phase); }
+    try { await this.paint(canvas, screen, phase, time); }
     finally { context.restore(); }
     const { data } = context.getImageData(0, 0, width, height);
     let left = width, top = height, right = -1, bottom = -1;
@@ -87,11 +89,11 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
     };
   }
 
-  async display(index: number, phase: number) {
+  async display(index: number, phase: number, time?: number) {
     const cue = this.displays[index];
     const end = this.time(index + 1) ?? Infinity;
     if (!cue?.screen) return { end };
-    const frame = await this.rasterize(cue.screen, phase);
+    const frame = await this.rasterize(cue.screen, phase, time ?? cue.time);
     const flashing = this.flashing(cue.screen);
     let reserveHeight = cue.height = Math.max(cue.height ?? 0, frame?.imageData.height ?? 0);
     if (frame && reserveHeight < frame.screenHeight / 3) {
@@ -100,11 +102,12 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
         if (!next || next.time - cue.time > 3000 || !prior.screen && next.time - prior.time > 350) break;
         if (!next.screen || this.plane(next.screen)[1] !== frame.screenHeight) continue;
         try {
-          next.height ??= (await this.rasterize(next.screen, 0))?.imageData.height ?? 0;
+          next.height ??= (await this.rasterize(next.screen, 0, next.time))?.imageData.height ?? 0;
           if (next.height < frame.screenHeight / 3) reserveHeight = Math.max(reserveHeight, next.height);
         } catch { break; }
       }
     }
-    return { end, frame, reserveHeight, phase: flashing ? phase : undefined };
+    return { end, frame, reserveHeight, phase: flashing ? phase : undefined,
+      animatedUntil: this.animatedUntil(cue.screen), anchored: this.anchored(cue.screen) };
   }
 }
