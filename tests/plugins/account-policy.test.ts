@@ -233,3 +233,30 @@ test('server days and local clock display stay independent of locale and device 
     }
   }
 });
+
+test('server-generated schedule keys do not conceal a dropped interval, changed day or different owner', async () => {
+  for (const result of ['renumber', 'duplicate', 'shift', 'reassign']) {
+    const policy = { AccessSchedules: [] as Array<{ Id: number, UserId: string, DayOfWeek: string, StartHour: number, EndHour: number }> };
+    const source = adminOperations(async (path, init) => {
+      if (init?.method !== 'POST') {
+        assert.equal(path, 'Users/' + id);
+        return Response.json({ Id: id, Name: 'Reader', Policy: policy, Configuration: { PlayDefaultAudioTrack: true } });
+      }
+      assert.equal(path, 'Users/' + id + '/Policy');
+      const [a, b] = JSON.parse(String(init.body)).AccessSchedules;
+      policy.AccessSchedules = [{ ...b, Id: 125, UserId: id }, { ...a, Id: 126, UserId: id }];
+      if (result === 'duplicate') policy.AccessSchedules[1] = { ...b, Id: 126, UserId: id };
+      if (result === 'shift') policy.AccessSchedules[0]!.StartHour = 9;
+      if (result === 'reassign') policy.AccessSchedules[1]!.UserId = 'c'.repeat(32);
+      return new Response(null, { status: 204 });
+    }, 'https://library.invalid');
+    const form = await source.loadAdminState('user:' + id);
+    const hours = { row: '', start: '8.5', end: '19' };
+    const save = source.saveAdminState({ [schedule]: [{ ...hours, day: 'Monday' }, { ...hours, day: 'Friday' }] }, form.baselineSnapshot);
+    if (result === 'renumber') {
+      assert.deepEqual((await save).values[schedule], [
+        { ...hours, day: 'Friday', row: 'row.0' }, { ...hours, day: 'Monday', row: 'row.1' },
+      ]);
+    } else await assert.rejects(save, /configuration-unverified/);
+  }
+});

@@ -6,7 +6,7 @@ import { adminGuid, configurationPath } from './media-browser-controls.mjs';
 import { readConfiguration, sameSetting, verifySettings, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
-import { policyInput, policyRecords } from './media-browser-policy.mjs';
+import { policyInput, policyRecords, scheduleIntervals } from './media-browser-policy.mjs';
 import { policyChoices, writePolicyChoice } from './media-browser-policy-choices.mjs';
 import { accessChoices, checkAccessPolicies, verifyAccess, writeAccessChoice } from './media-browser-policy-access.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
@@ -1028,8 +1028,14 @@ export function adminOperations(request, root, options = {}) {
         if (account.Name !== record.Name || (account.Id == null) !== (record.Id == null)) throw Error('configuration-unverified');
         const saved = settingsRecord(account[part]);
         for (const key of grants) verifyAccess(key, target[key], saved[key]);
-        verifySettings(target, saved, direct.filter(key => !(policy && (key === 'MaxParentalRating' || key === 'MaxParentalSubRating')
-          && target[key] === null && saved[key] == null)));
+        for (const key of direct) {
+          if (policy && (key === 'MaxParentalRating' || key === 'MaxParentalSubRating') && target[key] === null && saved[key] == null) continue;
+          if (policy && key === 'AccessSchedules') {
+            if (!sameSetting(scheduleIntervals(target[key], page.slice(5)), scheduleIntervals(saved[key], page.slice(5)))) {
+              throw Error('configuration-unverified');
+            }
+          } else verifySettings(target, saved, [key]);
+        }
         return state;
       });
     if (libraries.owns(page)) {

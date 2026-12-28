@@ -110,3 +110,18 @@ export function policyRecords(field, value, before) {
     return { ...original, DayOfWeek: row.day, StartHour, EndHour };
   });
 }
+
+// Schedule row IDs are allocated again when the server replaces the policy.
+// Compare whole day/time intervals, including duplicates, within this account.
+/** @param {unknown} value @param {string} account */
+export function scheduleIntervals(value, account) {
+  if (!Array.isArray(value)) throw Error('configuration-unverified');
+  return value.map(row => {
+    const owner = row?.UserId;
+    if (!validSchedule(row) || owner != null && (typeof owner !== 'string'
+      || owner.replaceAll('-', '').toLowerCase() !== account.replaceAll('-', '').toLowerCase())) {
+      throw Error('configuration-unverified');
+    }
+    return JSON.stringify([row.DayOfWeek, row.StartHour, row.EndHour]);
+  }).sort();
+}
