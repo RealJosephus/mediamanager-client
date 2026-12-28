@@ -25,18 +25,11 @@ final class SafariTests: XCTestCase {
             }
         } while !playback.waitForExistence(timeout: 1) && Date() < deadline
         if !playback.exists {
-            let address = safari.textFields["Address"].firstMatch
-            XCTAssertTrue(address.waitForExistence(timeout: 10), safari.debugDescription)
-            dismissSafariTip(in: safari)
-            // The compact tab bar exposes a visible address label that cannot be scrolled via AX.
-            let area = address.frame.intersection(safari.frame)
-            XCTAssertFalse(area.isNull || area.isEmpty || area.isInfinite, safari.debugDescription)
-            safari.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
-                dx: area.midX - safari.frame.minX, dy: area.midY - safari.frame.minY)).tap()
-            dismissKeyboardTutorial(in: safari, recognizeOverlay: true)
-            let clear = safari.buttons.matching(NSPredicate(format: "label MATCHES[c] 'Clear( text)?'")).firstMatch
-            if clear.exists && clear.isHittable { clear.tap() }
-            safari.typeText(url.absoluteString + "\n")
+            // A timed-out simctl openurl may complete after Safari activates.
+            // The compact tab's Address element is then a label, not a focused
+            // text editor. Ask the system to open the same trusted URL again.
+            XCUIDevice.shared.system.open(url)
+            XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15), safari.debugDescription)
         }
         playTwenty(in: safari)
 
