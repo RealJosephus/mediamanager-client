@@ -1564,6 +1564,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
       assert.equal(req.method, 'POST');
       assert.equal(url.searchParams.get('assemblyGuid'), pluginId);
       assert.equal(url.searchParams.get('installedDigest'), 'a'.repeat(64));
+      assert.equal(url.searchParams.get('installedSource'), 'e'.repeat(64));
+      assert.equal(url.searchParams.get('installedAutoUpdate'), 'false');
       assert.equal(url.searchParams.get('enabled'), 'true');
       assert.equal(url.searchParams.get('catalogOwner'), 'Example publisher');
       assert.equal(url.searchParams.has('retained'), false);
@@ -1614,6 +1616,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
       case '/Packages?includeNodeDetails=true': return json(200, [{ name: 'Fixture', guid: pluginId, owner: 'Example publisher',
         NodePackage: { id: 'example', retained: false }, versions: [{
         name: 'Fixture', owner: 'Example publisher', version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
+        source: 'e'.repeat(64),
       }] }]);
       case '/Auth/Keys':
         if (delayKey) {
@@ -1624,7 +1627,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
         return json(200, { Items: [{ AppName: 'Kitchen receiver', AccessToken: 'receiver-private-key' }] });
       case '/Plugins': return json(200, [{ Id: pluginId, Name: 'Example plugin' }, { Id: declaredId, Name: 'Artwork service' }]);
       case '/Plugins?includeNodeDetails=true': return json(200, [{ Id: pluginId, Name: 'Example plugin', Version: '1.0.0', Status: 'Active',
-        NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } },
+        NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64),
+          updates: { source: 'e'.repeat(64), enabled: false } } },
       { Id: declaredId, Name: 'Artwork service', Version: '1.0.0', Status: 'Active',
         NodePackage: { extensions: ['metadata', 'metadata', 'recordingNfo'], id: 'artwork', version: '1.0.0', enabled: true, digest: 'b'.repeat(64), settings: [
           { id: 'Access', label: 'Access code', kind: 'secret' },

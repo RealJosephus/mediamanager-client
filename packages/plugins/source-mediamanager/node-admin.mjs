@@ -5,7 +5,8 @@ import { packageSettings } from './node-settings.mjs';
 import { record } from '../media-browser-values.mjs';
 
 /** @typedef {{id: string, version: string, digest: string}} Package */
-/** @typedef {Package & {name: string, guid: string, enabled: boolean}} Installed */
+/** @typedef {import('../media-browser-packages.mjs').UpdatePolicy} UpdatePolicy */
+/** @typedef {Package & {name: string, guid: string, enabled: boolean, updates?: UpdatePolicy}} Installed */
 /** @typedef {Installed & {packageName: string, compatible: boolean, owner: string, targetAbi: string,
  * sameOwner: boolean, retained: boolean, installedDigest: string | null}} Candidate */
 /** @typedef {{path: string, candidate: Candidate, previous?: Installed}} Review */
@@ -47,6 +48,21 @@ function matches(expected, actual) {
   return expected?.guid === actual?.guid && expected?.digest === actual?.digest && expected?.enabled === actual?.enabled;
 }
 
+/** @param {UpdatePolicy | undefined} expected @param {UpdatePolicy | undefined} current */
+function samePolicy(expected, current) {
+  return expected?.source === current?.source && expected?.enabled === current?.enabled;
+}
+
+/** @param {Installed | undefined} expected @param {Installed | undefined} actual */
+function sameInstallation(expected, actual) {
+  return matches(expected, actual) && samePolicy(expected?.updates, actual?.updates);
+}
+
+/** @param {UpdatePolicy | undefined} policy */
+function policyQuery(policy) {
+  return policy ? 'installedSource=' + policy.source + '&installedAutoUpdate=' + policy.enabled : 'installedSource=none';
+}
+
 /** @param {Installed & {status: string, features: string[]}} row @param {Package & {guid: string, enabled: boolean}} expected */
 function verified(row, expected) {
   return row.id === expected.id && row.version === expected.version && matches(row, expected)
@@ -81,9 +97,11 @@ async function installedPackages(request) {
     const pkg = row?.NodePackage;
     if (!pkg) throw new Error('unsupported');
     if (!validPackage(pkg) || typeof pkg.enabled !== 'boolean' || typeof row.Id !== 'string' || !adminGuid.test(row.Id)
-      || typeof row.Name !== 'string' || !row.Name.trim() || slugs.has(pkg.id) || guids.has(row.Id)) throw new Error('response');
+      || typeof row.Name !== 'string' || !row.Name.trim() || slugs.has(pkg.id)) throw new Error('response');
+    const key = row.Id.replaceAll('-', '').toLowerCase();
+    if (guids.has(key)) throw new Error('response');
     slugs.add(pkg.id);
-    guids.add(row.Id);
+    guids.add(key);
     return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
       versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings,
       features: extensions(pkg.extensions), updates: updatePolicy(pkg.updates) };
@@ -130,10 +148,12 @@ export function packageGuard(request) {
         const versions = [];
         let sameName = true, sameOwner = true;
         for (const release of row.versions) {
-          if (typeof release?.name !== 'string' || !release.name.trim() || typeof release.owner !== 'string') throw Error('response');
+          if (typeof release?.name !== 'string' || !release.name.trim() || typeof release.owner !== 'string'
+            || typeof release.source !== 'string' || !/^[a-f0-9]{64}$/.test(release.source)) throw Error('response');
           sameName &&= release.name === row.name;
           sameOwner &&= release.owner === row.owner;
-          versions.push({ ...release, review: { id: info.id, retained: info.retained, name: release.name, owner: release.owner } });
+          versions.push({ ...release, review: { id: info.id, retained: info.retained, name: release.name, owner: release.owner,
+            source: release.source } });
         }
         // The merged description belongs to one catalog only.
         return { ...row, versions, ...(!sameName && { name: info.id }), ...(!sameOwner && { owner: '' }),
@@ -162,10 +182,13 @@ export function packageGuard(request) {
       const current = await lookup(guid);
       if (operation?.signal.aborted) return false;
       const expected = current && selection(current.digest, current.enabled);
-      if (previous ? !expected || previous.selection !== expected || current?.id !== review.id || review.retained : !!current)
+      if (previous ? !expected || previous.selection !== expected || current?.id !== review.id || review.retained
+        || !samePolicy(previous.updates, current.updates) : !!current)
         throw new Error('configuration-changed');
       const guarded = path + '&' + new URLSearchParams({ catalogOwner: review.owner }) + '&'
-        + (expected ?? 'installOnly=true&retained=' + review.retained) + '&includeNodeDetails=true';
+        + (expected ? expected + '&' + policyQuery(current?.updates) : 'installOnly=true&retained=' + review.retained)
+        + '&includeNodeDetails=true';
+      const automatic = current?.updates?.source === review.source && current.updates.enabled;
       /** @param {Response} response */
       async function verify(response) {
         const receipt = await response.json();
@@ -173,6 +196,7 @@ export function packageGuard(request) {
           || typeof receipt.guid !== 'string' || !adminGuid.test(receipt.guid)) throw new Error('response');
         const row = await installed(guid);
         if (receipt.id !== review.id || receipt.version !== version || review.retained && receipt.enabled || !verified(row, receipt)
+          || row.updates?.source !== review.source || row.updates.enabled !== automatic
           || current && (current.id !== row.id || current.enabled !== row.enabled)) throw new Error('configuration-changed');
         return { name: row.name, version: row.version, enabled: row.enabled };
       }
@@ -217,11 +241,11 @@ export function packageGuard(request) {
         signal.removeEventListener('abort', cancel);
       }
     },
-    async change(path, method, selected, id, verb) {
-      await write(path + '?' + selected, method);
+    async change(path, method, selected, id, verb, policy) {
+      await write(path + '?' + selected + '&' + policyQuery(policy), method);
       const current = await lookup(id);
       if (verb === 'Uninstall' ? current !== undefined :
-        !current || current.digest !== new URLSearchParams(selected).get('installedDigest') ||
+        !current || !samePolicy(current.updates, policy) || current.digest !== new URLSearchParams(selected).get('installedDigest') ||
         current.enabled !== (verb === 'Enable') || current.status !== (verb === 'Enable' ? 'Active' : 'Disabled') ||
         !current.enabled && current.features.length > 0) throw new Error('configuration-changed');
     },
@@ -277,7 +301,8 @@ export function nodePackages(request) {
       if (review) {
         const { candidate, previous, path } = review;
         const current = rows.find(row => row.id === candidate.id);
-        const changed = !matches(previous, current);
+        const changed = !sameInstallation(previous, current);
+        const removesSource = previous?.updates && tr('Installing from a directory disconnects this plugin from its update repository.');
         const title = candidate.name + ' ' + candidate.version;
         const operation = previous ? tr('Update {name}', { name: title }) : tr('Install {version}', { version: title });
         const prompt = previous
@@ -287,6 +312,7 @@ export function nodePackages(request) {
           'SHA-256 ' + candidate.digest, previous && tr('Installed version') + ' · ' + describe(previous, tr),
           !candidate.sameOwner && tr('This plugin ID belongs to another package or configuration store.'),
           candidate.sameOwner && candidate.retained && tr('Reinstalling will reuse the saved data and settings.'),
+          candidate.sameOwner && !changed && candidate.compatible && removesSource,
           candidate.sameOwner && !changed && candidate.compatible && tr('Status after installation') + ' · ' +
             (candidate.enabled ? tr('Enabled') : tr('Disabled')),
           changed && tr('The installed plugin changed. Inspect the directory again.'),
@@ -295,6 +321,7 @@ export function nodePackages(request) {
           { id: 'details', kind: 'status-card', label: title },
           ...(!changed && candidate.compatible && candidate.sameOwner ? [action('applyPackage', operation, [prompt,
             candidate.retained && tr('Reinstalling will reuse the saved data and settings.'),
+            removesSource,
             tr('Status after installation') + ' · ' + (candidate.enabled ? tr('Enabled') : tr('Disabled')),
           ].filter(Boolean).join('\n'))] : []),
           action('cancelReview', tr('Discard review'), tr('Discard this review and return to the directory entry?')),
@@ -344,8 +371,8 @@ export function nodePackages(request) {
         if (id === 'clearCache' && !review && Array.isArray(baseline.rows)) {
           const row = baseline.rows.find(item => item.id === inputs.cachePlugin);
           if (!row) throw new Error('invalid-setting');
-          if (!matches(row, (await installed()).find(item => item.id === row.id))) throw new Error('configuration-changed');
-          const query = selection(row.digest, row.enabled);
+          if (!sameInstallation(row, (await installed()).find(item => item.id === row.id))) throw new Error('configuration-changed');
+          const query = selection(row.digest, row.enabled) + '&' + policyQuery(row.updates);
           consume();
           await request('Plugins/' + row.id + '/Cache?' + query, { method: 'DELETE', timeoutMs: 120_000 });
           return { outcome: 'completed', message: tr('Cleared the cache for {name}.', { name: row.name }) };
@@ -354,14 +381,15 @@ export function nodePackages(request) {
           throw new Error('forbidden');
         const { path, candidate, previous } = review;
         const current = (await installed()).find(row => row.id === candidate.id);
-        if (!matches(previous, current)) throw new Error('configuration-changed');
+        if (!sameInstallation(previous, current)) throw new Error('configuration-changed');
         const data = { path, checksum: candidate.digest };
         consume();
         review = undefined;
-        if (previous) await post('Plugins/' + previous.id + '/Update', { ...data, installedDigest: previous.digest, enabled: previous.enabled });
+        if (previous) await post('Plugins/' + previous.id + '/Update', { ...data, installedDigest: previous.digest, enabled: previous.enabled,
+          installedSource: previous.updates?.source ?? 'none', installedAutoUpdate: previous.updates?.enabled });
         else await post('Plugins/Install', { ...data, retained: candidate.retained });
         const result = (await installed()).find(row => row.id === candidate.id);
-        if (!result || !verified(result, candidate)) throw new Error('configuration-changed');
+        if (!result || result.updates || !verified(result, candidate)) throw new Error('configuration-changed');
         return { outcome: 'completed', message: describe(result, tr) };
       } catch (error) {
         if (/** @type {{status?: number}} */ (error)?.status === 409) {

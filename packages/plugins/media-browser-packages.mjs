@@ -29,12 +29,12 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * installations(): Promise<Installed[]>,
  * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
  * install(path: string, guid: string, version: string, consume: () => void, review: ReleaseReview, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
- * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string): Promise<void>,
+ * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string, policy?: UpdatePolicy): Promise<void>,
  * changeUpdates(id: string, selection: string, policy: UpdatePolicy): Promise<void>,
  * selection(id: string): Promise<string>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
-/** @typedef {{ id: string, retained: boolean, name: string, owner: string }} ReleaseReview */
+/** @typedef {{ id: string, retained: boolean, name: string, owner: string, source: string }} ReleaseReview */
 /** @typedef {{ version: string, channel?: string, repositoryName: string, repositoryUrl: string, checksum: string,
  * sourceUrl: string, changelog: string, targetAbi: string, review?: ReleaseReview }} Release */
 /** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, premium?: boolean, versions: Release[] }} Package */
@@ -238,12 +238,14 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       if (review?.retained && current.length) throw Error('configuration-changed');
       const title = (review?.name ?? pkg.name) + ' ' + version;
       const attribution = [review?.id, review?.owner].filter(Boolean).join(' · ');
+      const policy = review && tr('Automatic updates') + ' · ' +
+        tr(previous?.updates?.source === review.source && previous.updates.enabled ? 'Enabled' : 'Disabled');
       const reuse = review?.retained && [tr('Reinstalling will reuse the saved data and settings.'),
         tr('Status after installation') + ' · ' + tr('Disabled')].join('\n');
       const available = selectable(pkg, release);
       const location = displayAddress(release.repositoryUrl);
       values[id] = [channels && pkg.premium && tr('Premium plugin'), attribution, location, text(release.targetAbi) && 'ABI ' + release.targetAbi,
-        displayAddress(release.sourceUrl), text(release.checksum), text(release.changelog), reuse,
+        displayAddress(release.sourceUrl), text(release.checksum), text(release.changelog), reuse, policy,
         !available && tr('This version cannot be selected uniquely. Check the enabled repositories.')].filter(Boolean).join('\n');
       sections.push({ id, title, fields: [
         { id, kind: 'status-card', label: channels ? tr('Plugin catalog') :
@@ -251,7 +253,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         ...(available ? [{ ...action('install:' + i, tr('Install {version}', { version }),
           [current.length ? tr('Update {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location })
             : tr('Install {name} from {url}? Only install trusted plugins. They run on your server.', { name: title, url: location }),
-          attribution, reuse].filter(Boolean).join('\n')),
+          attribution, reuse, policy].filter(Boolean).join('\n')),
           ...(guard && { cancellable: true }) }] : []),
       ] });
     }
@@ -396,7 +398,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         return guard.changeUpdates(row.Id, row.selection, row.updates);
       }
       consume();
-      await guard.change(path, method, row.selection, row.Id, verb);
+      await guard.change(path, method, row.selection, row.Id, verb, row.updates);
     } else {
       consume();
       await request(path, { method });

@@ -1143,6 +1143,25 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         };
         await policy(true);
         await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, version: '1.2.0' }));
+        const reviewedUpgrade = await view(pkg.value);
+        assert.match(reviewedUpgrade.values['release:0'], /Automatic updates · Enabled/);
+        let revoked = false;
+        runtime.plugins.installRelease = async function (inspected, signal, installed, options) {
+          assert.equal(installed.updates.enabled, true);
+          await provision('/Plugins/' + pkg.value.slice('package:'.length) + '/UpdatePolicy', {
+            installedDigest: installed.digest, enabled: installed.enabled, source: installed.updates.source, autoUpdate: false,
+          });
+          revoked = true;
+          return originalInstall.call(this, inspected, signal, installed, options);
+        };
+        try {
+          await assert.rejects(act(reviewedUpgrade, 'install:0'), /configuration-changed/);
+        } finally { delete runtime.plugins.installRelease; }
+        assert.equal(revoked, true);
+        assert.equal(runtime.plugins.get('dashboard-fixture').version, '1.1.0');
+        assert.equal(runtime.plugins.manifest('dashboard-fixture').autoUpdate, false);
+        assert.match((await view(pkg.value)).values['release:0'], /Automatic updates · Disabled/);
+        await policy(true);
         const taskLink = (await view('tasks')).pages.find(entry => entry.labelKey === 'server:TaskUpdatePlugins');
         const task = await view(taskLink.value), taskId = taskLink.value.slice(5);
         const finished = Promise.withResolvers();

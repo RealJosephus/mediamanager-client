@@ -815,7 +815,7 @@ test('active package features are localized, counted, reviewed again and verifie
   const request = async (url: string, init?: RequestInit) => {
     if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Reader', Version: '1.0.0',
       Status: node.enabled ? 'Active' : 'Disabled', CanUninstall: true, NodePackage: node }]);
-    assert.equal(url, 'Plugins/' + id + '/1.0.0/Disable?installedDigest=' + node.digest + '&enabled=true');
+    assert.equal(url, 'Plugins/' + id + '/1.0.0/Disable?installedDigest=' + node.digest + '&enabled=true&installedSource=none');
     assert.equal(init?.method, 'POST');
     writes++;
     if (!ignore) { node.enabled = false; node.extensions = []; }
@@ -887,7 +887,7 @@ test('a same-version replacement invalidates the settings editor, script grants 
   const current = await session.loadAdminState('installed');
   await assert.rejects(disable(), /configuration-changed/);
   await session.performAdminAction('plugin:Uninstall:0', {}, current.baselineSnapshot);
-  assert.deepEqual(writes, ['DELETE ' + path + '/1.0.0?installedDigest=' + node.digest + '&enabled=true']);
+  assert.deepEqual(writes, ['DELETE ' + path + '/1.0.0?installedDigest=' + node.digest + '&enabled=true&installedSource=none']);
 });
 
 test('named NFO and declared account settings recheck the selected user and keep other account details private', async () => {
@@ -1196,6 +1196,7 @@ test('Jellyfin catalog reviews track all existing versions and reject missing in
 
 test('catalog confirmations bind each publisher and distinguish retained settings from a fresh install', async () => {
   const release = { version: '2.0.0', name: 'Audio & video', owner: 'New + team', checksum: 'a'.repeat(64),
+    source: 'e'.repeat(64),
     sourceUrl: 'https://downloads.example/test.zip?access=private', repositoryUrl: 'https://repository.example/index.json',
     repositoryName: 'Stable' };
   const other = { ...release, version: '1.0.0', name: 'Old name', owner: 'Original team' };
@@ -1206,7 +1207,8 @@ test('catalog confirmations bind each publisher and distinguish retained setting
   const request = async (path: string, init?: RequestInit) => {
     if (path === 'Packages?includeNodeDetails=true') return Response.json([pkg]);
     if (path === 'Plugins?includeNodeDetails=true') return Response.json(written ? [{
-      Id: id, Name: release.name, Version: release.version, Status: 'Disabled', NodePackage: { ...receipt, extensions: [] },
+      Id: id, Name: release.name, Version: release.version, Status: 'Disabled', NodePackage: { ...receipt, extensions: [],
+        updates: { source: release.source, enabled: false } },
     }] : []);
     assert.equal(init?.method, 'POST');
     assert.equal(path, 'Packages/Installed/Audio%20%26%20video?' + new URLSearchParams({ assemblyGuid: id, version: release.version,
@@ -1228,6 +1230,7 @@ test('catalog confirmations bind each publisher and distinguish retained setting
   for (const content of [confirmation, String(review.values['release:0'])]) {
     assert.match(content, /Reinstalling will reuse the saved data and settings/);
     assert.match(content, /Status after installation · Disabled/);
+    assert.match(content, /Automatic updates · Disabled/);
   }
   const apply = () => admin.performAdminAction('install:0', {}, review.baselineSnapshot);
   pkg.NodePackage.retained = false;
@@ -1237,6 +1240,9 @@ test('catalog confirmations bind each publisher and distinguish retained setting
   await assert.rejects(apply(), /configuration-changed/);
   assert.equal(written, false);
   release.owner = 'New + team';
+  release.source = 'f'.repeat(64);
+  await assert.rejects(apply(), /configuration-changed/);
+  release.source = 'e'.repeat(64);
   pkg.versions.reverse();
   assert.equal((await apply()).message, 'Audio & video 2.0.0 · Disabled');
   assert.equal(written, true);
@@ -1246,6 +1252,53 @@ test('catalog confirmations bind each publisher and distinguish retained setting
   await assert.rejects(admin.loadAdminState(page), /response/);
 });
 
+test('catalog updates retain grants only for the same repository and reject a stale review before posting', async () => {
+  const updates = { enabled: true, source: 'a'.repeat(64) };
+  const current = { guid: id, id: 'player', enabled: true, digest: 'c'.repeat(64), version: '1.0.0' };
+  const version = '2.0.0', receipt = { ...current, digest: 'd'.repeat(64), version };
+  const release = { version, source: updates.source, owner: 'Example', name: 'Audio', checksum: 'a'.repeat(64),
+    sourceUrl: 'https://downloads.example/test.zip', repositoryUrl: 'https://repository.example/index.json', repositoryName: 'Stable' };
+  let written = false;
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === 'Packages?includeNodeDetails=true') return Response.json([{ guid: id, name: 'Audio', owner: 'Example',
+      NodePackage: { id: current.id, retained: false }, versions: [release] }]);
+    if (path === 'Plugins?includeNodeDetails=true') return Response.json([{
+      Id: id, Name: 'Audio', Version: written ? version : current.version, Status: 'Active',
+      NodePackage: { ...(written ? receipt : current), extensions: [], updates: written ? { source: release.source, enabled: false } : updates },
+    }]);
+    assert.equal(init?.method, 'POST');
+    const query = new URL(path, 'https://host.example').searchParams;
+    assert.equal(query.get('installedSource'), updates.source);
+    assert.equal(query.get('installedAutoUpdate'), 'true');
+    written = true;
+    return Response.json(receipt);
+  };
+  const admin = adminOperations(request, address, { packages: { guard: packageGuard(request), pinRepository: true } });
+  const page = 'package:' + id;
+  const first = await admin.loadAdminState(page);
+  assert.match(String(first.values['release:0']), /Automatic updates · Enabled/);
+  updates.enabled = false;
+  await assert.rejects(admin.performAdminAction('install:0', {}, first.baselineSnapshot), /configuration-changed/);
+  assert.equal(written, false);
+  updates.enabled = true;
+  release.source = 'b'.repeat(64);
+  release.repositoryUrl = 'https://another.example/index.json';
+  const next = await admin.loadAdminState(page);
+  assert.match(String(next.values['release:0']), /Automatic updates · Disabled/);
+  const confirm = next.schema.sections.flatMap(section => section.fields).find(field => field.id === 'install:0')!.confirmMessage!;
+  assert.match(confirm, /Automatic updates · Disabled/);
+  assert.equal((await admin.performAdminAction('install:0', {}, next.baselineSnapshot)).outcome, 'completed');
+  assert.equal(written, true);
+});
+
+test('node package lookups reject the same GUID in multiple formats even with distinct plugin names', async () => {
+  const guard = packageGuard(async () => Response.json([id, 'AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA'].map((Id, i) => ({
+    Id, Name: 'Player', Version: '1.0.0', Status: 'Active', NodePackage: { id: 'player' + i, version: '1.0.0',
+      extensions: [], enabled: true, digest: 'c'.repeat(64) },
+  }))));
+  await assert.rejects(guard.installations(), /response/);
+});
+
 test('a replaced package review cannot authorize a delayed install and a lost receipt cannot be replayed', async () => {
   const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   const release = { version: '1.2.3', checksum: 'a'.repeat(64), sourceUrl: 'https://downloads.example/test.zip',
@@ -1253,7 +1306,7 @@ test('a replaced package review cannot authorize a delayed install and a lost re
   let delay = false, writes = 0;
   const request = async (path: string, init?: RequestInit) => {
     if (path === 'Packages?includeNodeDetails=true') return Response.json([{ guid: id, name: 'Example', owner: 'Example',
-      NodePackage: { id: 'example', retained: false }, versions: [{ ...release, name: 'Example', owner: 'Example' }] }]);
+      NodePackage: { id: 'example', retained: false }, versions: [{ ...release, name: 'Example', owner: 'Example', source: 'e'.repeat(64) }] }]);
     if (path === 'Plugins?includeNodeDetails=true') {
       if (delay) {
         delay = false;
@@ -1293,10 +1346,11 @@ test('cancellation follows one reviewed installation and completion can win the 
     let deletes = 0;
     const request = async (path: string, init?: RequestInit) => {
       if (path === 'Packages?includeNodeDetails=true') return Response.json([{ name: 'Test', guid: id, owner: '',
-        NodePackage: { id: 'test', retained: false }, versions: [{ ...release, name: 'Test', owner: '' }] }]);
+        NodePackage: { id: 'test', retained: false }, versions: [{ ...release, name: 'Test', owner: '', source: 'e'.repeat(64) }] }]);
       if (path === 'Plugins?includeNodeDetails=true') return Response.json(mode === 'committed' && deletes ? [
         { Id: id, Name: 'Test', Version: release.version, Status: 'Active',
-          NodePackage: { extensions: [], id: 'test', version: release.version, enabled: true, digest: 'c'.repeat(64) } },
+          NodePackage: { extensions: [], id: 'test', version: release.version, enabled: true, digest: 'c'.repeat(64),
+            updates: { source: 'e'.repeat(64), enabled: false } } },
       ] : []);
       if (init?.method === 'POST') {
         assert.equal(path, 'Packages/Installed/Test?' + new URLSearchParams({ assemblyGuid: id, version: release.version,
@@ -1332,7 +1386,8 @@ test('cancellation follows one reviewed installation and completion can win the 
 
 test('repository receipts allow disabled installs and reject replacements with the same version', async () => {
   const receipt = { guid: id, id: 'fixture', version: '1.0.0', enabled: false, digest: 'd'.repeat(64) };
-  for (const mode of ['disabled', 'replaced', 'enabled', 'incorrect-status', 'extensions', 'wrong-owner'] as const) {
+  for (const mode of ['disabled', 'replaced', 'enabled', 'incorrect-status', 'extensions', 'wrong-owner',
+    'missing-source', 'wrong-source', 'wrong-grant'] as const) {
     let posted = false;
     const guard = packageGuard(async (path, init) => {
       if (init?.method === 'POST') {
@@ -1345,15 +1400,53 @@ test('repository receipts allow disabled installs and reject replacements with t
         Id: id, Name: 'Fixture', Status: mode === 'incorrect-status' || mode === 'enabled' ? 'Active' : 'Disabled',
         NodePackage: { id: mode === 'wrong-owner' ? 'other' : receipt.id, version: receipt.version,
           enabled: mode === 'enabled', digest: mode === 'replaced' ? 'c'.repeat(64) : receipt.digest,
+          updates: mode === 'missing-source' ? undefined : { source: (mode === 'wrong-source' ? 'b' : 'e').repeat(64),
+            enabled: mode === 'wrong-grant' },
           extensions: mode === 'extensions' ? ['playbackObserver'] : [] },
       }]);
     });
     let consumed = 0;
     const result = guard.install('Packages/Installed/Fixture?assemblyGuid=' + id, id, receipt.version, () => { consumed++; },
-      { id: 'fixture', name: 'Fixture', owner: '', retained: false });
+      { id: 'fixture', name: 'Fixture', owner: '', retained: false, source: 'e'.repeat(64) });
     if (mode === 'disabled') assert.deepEqual(await result, { name: 'Fixture', version: receipt.version, enabled: false });
     else await assert.rejects(result, /configuration-changed/);
     assert.equal(consumed, 1);
+  }
+});
+
+test('switching from a repository to a directory discloses and verifies removal of the update policy', async () => {
+  const path = '/opt/Server Packages/Example', updates = { enabled: true, source: 'a'.repeat(64) };
+  const current = { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64) };
+  const candidate = { id: current.id, guid: id, name: 'Example', owner: 'Example Org', version: '1.1.0',
+    packageName: '@example/example', enabled: true, installedDigest: current.digest, retained: false, sameOwner: true,
+    targetAbi: '13.0.0', digest: 'd'.repeat(64), compatible: true };
+  for (const detached of [true, false]) {
+    let written = false;
+    const request = async (url: string, init?: RequestInit) => {
+      if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Example', Status: 'Active',
+        NodePackage: { extensions: [], ...(written ? candidate : current), updates: written && detached ? undefined : updates } }]);
+      if (url === 'Plugins/Inspect') return Response.json(candidate);
+      assert.equal(url, 'Plugins/example/Update');
+      assert.deepEqual(JSON.parse(String(init?.body)), { path, checksum: candidate.digest, installedDigest: current.digest,
+        enabled: true, installedSource: updates.source, installedAutoUpdate: true });
+      written = true;
+      return new Response(null, { status: 204 });
+    };
+    const admin = adminOperations(request, address, { packages: { local: nodePackages(request) }, labels: managerLabels });
+    const load = () => admin.loadAdminState('local-packages');
+    await admin.performAdminAction('inspectPackage', { packagePath: path }, (await load()).baselineSnapshot);
+    const state = await load();
+    assert.match(String(state.values.details), /disconnects this plugin from its update repository/);
+    const field = state.schema.sections.flatMap(section => section.fields).find(row => row.id === 'applyPackage')!;
+    assert.match(field.confirmMessage!, /disconnects this plugin from its update repository/);
+    const apply = () => admin.performAdminAction('applyPackage', {}, state.baselineSnapshot);
+    updates.enabled = false;
+    await assert.rejects(apply(), /configuration-changed/);
+    assert.equal(written, false);
+    updates.enabled = true;
+    if (detached) assert.equal((await apply()).outcome, 'completed');
+    else await assert.rejects(apply(), /configuration-changed/);
+    assert.equal(written, true);
   }
 });
 
@@ -1375,7 +1468,8 @@ test('directory reviews and cache actions bind the inspected bytes and the insta
     }
     mutations.push(url);
     if (url === 'Plugins/example/Update') {
-      assert.deepEqual(JSON.parse(String(init?.body)), { path, checksum: candidate.digest, installedDigest: 'c'.repeat(64), enabled: false });
+      assert.deepEqual(JSON.parse(String(init?.body)), { path, checksum: candidate.digest, installedDigest: 'c'.repeat(64),
+        enabled: false, installedSource: 'none' });
       throw Object.assign(new Error('request'), { status: 409 });
     }
     return new Response(null, { status: 204 });
