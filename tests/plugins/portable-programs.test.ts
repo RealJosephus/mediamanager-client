@@ -65,7 +65,10 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
                 VideoRangeType: 'HDR10', AverageFrameRate: 59.94 }, { Type: 'Audio', Codec: 'aac', Index: 1, IsDefault: true },
                 { Type: 'Attachment', Index: 5, Codec: 'ttf', DisplayTitle: 'Other.ttf', DeliveryUrl: 'https://other.invalid' + fontPath + '5' },
                 { Type: 'Attachment', Index: 6, Codec: 'ttf', DisplayTitle: 'Other.ttf', DeliveryUrl: fontPath + '6?MediaSourceId=another' },
-                { Type: 'Attachment', Index: 8, Codec: 'ttf', DisplayTitle: 'Linked.ttf', DeliveryUrl: fontPath + '8' },
+                { Type: 'Attachment', Index: 8, Codec: 'ttf', DisplayTitle: 'Linked.ttf', DeliveryUrl: fontPath + '8/Stream' },
+                { Type: 'Attachment', Index: 11, Codec: 'ttf', DisplayTitle: 'Invalid.ttf', DeliveryUrl: fontPath + '11/Stream/other' },
+                { Type: 'Attachment', Index: 12, Codec: 'ttf', DisplayTitle: 'Other.ttf', DeliveryUrl: fontPath + '11/Stream' },
+                { Type: 'Attachment', Index: 13, Codec: 'ttf', DisplayTitle: 'Other.ttf', DeliveryUrl: fontPath + '13/Stream?MediaSourceId=another' },
                 { Type: 'Attachment', Index: 9, DisplayTitle: 'Signed.otf', DeliveryUrl: '/emby' + fontPath + '9?sig=a%20b%2Bc' },
                 { Type: 'Attachment', Index: 10, Codec: 'mjpeg', DisplayTitle: 'cover.jpg', DeliveryUrl: fontPath + '10' },
               ] }] });
@@ -114,7 +117,7 @@ test('browser and Hermes provider inputs are standalone modules exposing only SD
     } else {
       assert.deepEqual(await restored.subtitleFonts('unrelated'), []);
       assert.deepEqual(await restored.subtitleFonts(transcode.id), [
-        { url: 'https://test.invalid/media/emby' + fontPath + '8?api_key=approved', fileName: 'Linked.ttf', attachment: true },
+        { url: 'https://test.invalid/media/emby' + fontPath + '8/Stream?api_key=approved', fileName: 'Linked.ttf', attachment: true },
         { url: 'https://test.invalid/media/emby' + fontPath + '9?sig=a%20b%2Bc', fileName: 'Signed.otf', attachment: true },
       ]);
       assert.equal(listing, 0);

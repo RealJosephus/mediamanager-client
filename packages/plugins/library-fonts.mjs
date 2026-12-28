@@ -34,8 +34,8 @@ export function editionFonts(entries, itemId, sourceId, root, token, resolve, li
     try {
       const target = resolve(entry.DeliveryUrl, root);
       if (target.origin !== new URL(root).origin || !target.pathname.startsWith(prefix)) continue;
-      const route = /^Videos\/([^/]+)\/([^/]+)\/Attachments\/(\d+)$/i.exec(target.pathname.slice(prefix.length));
-      if (!route?.[1] || !route[2] || route[3] !== String(index) || key(decodeURIComponent(route[1])) !== key(itemId)
+      const route = /^Videos\/([^/]+)\/([^/]+)\/Attachments\/(\d+)(\/Stream)?$/i.exec(target.pathname.slice(prefix.length));
+      if (!route?.[1] || !route[2] || (!linked && route[4]) || route[3] !== String(index) || key(decodeURIComponent(route[1])) !== key(itemId)
         || key(decodeURIComponent(route[2])) !== key(sourceId)) continue;
       if ([...target.searchParams].some(([name, value]) => {
         if (/^(?:itemId|videoId)$/i.test(name)) return key(value) !== key(itemId);
