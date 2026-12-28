@@ -28,7 +28,7 @@ pub struct MediaStore(Connection);
 #[derive(Default)]
 struct PluginAccess {
     require_connection: bool,
-    login_revision: Option<u64>,
+    login_revision: Option<i64>,
 }
 
 const SCHEMA: &str = include_str!("../../../../packages/sqlite-engine/schema/schema.sql");

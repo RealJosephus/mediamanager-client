@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 pub struct ConnectionSlot {
     slot_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    login_revision: Option<u64>,
+    login_revision: Option<i64>,
     plugin_id: String,
     server_id: String,
     server_name: String,
@@ -66,7 +66,7 @@ pub enum LibraryStorageRequest {
     },
     ConfirmConnection {
         slot_id: String,
-        login_revision: Option<u64>,
+        login_revision: Option<i64>,
         plugin_id: String,
         server_id: String,
         user_id: Option<String>,
@@ -167,7 +167,7 @@ pub enum LibraryStorageRequest {
         slot_id: String,
         key: String,
         require_connection: bool,
-        login_revision: Option<u64>,
+        login_revision: Option<i64>,
     },
     Set {
         plugin_id: String,
@@ -176,20 +176,20 @@ pub enum LibraryStorageRequest {
         value: String,
         updated_at: i64,
         require_connection: bool,
-        login_revision: Option<u64>,
+        login_revision: Option<i64>,
     },
     Delete {
         plugin_id: String,
         slot_id: String,
         key: String,
         require_connection: bool,
-        login_revision: Option<u64>,
+        login_revision: Option<i64>,
     },
     ListKeys {
         plugin_id: String,
         slot_id: String,
         require_connection: bool,
-        login_revision: Option<u64>,
+        login_revision: Option<i64>,
     },
 }
 
@@ -881,6 +881,25 @@ mod tests {
                 .unwrap()
                 .as_deref(),
             Some("fresh")
+        );
+        // A 32-bit device must compare the entire SQLite revision, including its high bits.
+        let revision = 4_294_967_297_i64;
+        reopened
+            .0
+            .execute(
+                "UPDATE connection_login SET revision = ?1 WHERE slot_id = 'catalog'",
+                [revision],
+            )
+            .unwrap();
+        let rows = run(&mut reopened, json!({"operation":"listSlots"})).unwrap();
+        assert_eq!(rows[0]["loginRevision"], revision);
+        let mut keys = json!({"operation":"listKeys", "slotId":"catalog", "pluginId":"discovery",
+            "requireConnection":true, "loginRevision":1});
+        assert_eq!(run(&mut reopened, keys.clone()).unwrap(), json!([]));
+        keys["loginRevision"] = json!(revision);
+        assert_eq!(
+            run(&mut reopened, keys).unwrap(),
+            json!(["key", "settings"])
         );
     }
 
