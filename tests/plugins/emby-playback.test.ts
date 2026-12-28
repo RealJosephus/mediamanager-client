@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
+import { connectEmby, playbackTypes } from '../../packages/plugins/source-emby/catalog.mjs';
 
 const root = 'https://library.invalid/prefix/emby/';
 const movie = '123', session = 'ps-1', token = 'TESTKEY';
@@ -125,7 +125,9 @@ test('Emby ignores undelivered source indices and limits rewind captions to the 
     { Type: 'Subtitle', Index: 3, IsForced: true }, { Type: 'Subtitle', Index: 4, Language: 'fra' },
   ] }]);
   // A URL with no track-capable decoder or sidecars must not enable rewind captions.
-  const system = await sparse.client.prepare(movie, 0, [], false);
+  await assert.rejects(sparse.client.prepare(movie, 0, [], false), /unsupported/);
+  assert.equal(sparse.calls.length, 0);
+  const system = await sparse.client.prepare(movie, 0, playbackTypes, false);
   assert.deepEqual(system.subtitleIndices, []);
   assert.equal(system.rewindSubtitles, undefined);
   const media = { ...file, FullSubtitleStreamIndex: 5, MediaStreams: [...file.MediaStreams,
