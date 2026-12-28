@@ -128,6 +128,9 @@ export function migrationFlow(context, send, firstRun = false) {
     if (problem === 'active') return tr('Another migration is active. Check its result first.');
     if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
     if (problem === 'stopped') return tr('Stop the other server and confirm before continuing.');
+    if (problem === 'space') return tr('There is not enough space for another database copy. Use the space-saving option or choose a larger drive.');
+    if (problem === 'metadata') return tr('The old artwork folder still has files. Keep it separate from the active folder until you have checked both.');
+    if (problem === 'mounted-database') return tr('Keep the database and migration workspace on a local disk. Your media can stay on rclone.');
     if (problem === 'owner') return tr('Choose a unique administrator account and set a password.');
     if (problem === 'password') return tr('Enter the same non-empty password twice.');
     if (problem === 'confirm') return tr('Check the migration details and confirm before continuing.');
@@ -327,7 +330,9 @@ export function migrationFlow(context, send, firstRun = false) {
       ...receiver && { visibleWhen: { fieldId: 'receiver', equals: false } },
       defaultValue: String(prior.name ?? route.targetName + '-new') });
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
-    if (route.canCompact) fields.push({ ...toggle('compact', 'Reserve the stopped local SQLite database to save space'), defaultValue: prior.compact === true });
+    if (route.canCompact) fields.push({ ...toggle('compact', 'Save space by reading the original database in place'),
+      description: tr('Use a stopped local database. PostgreSQL still needs space. Your media can stay mounted.'),
+      defaultValue: prior.compact === true });
     if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'), defaultValue: prior.reuse === true });
     const external = route.inbound || direction === 'to-emby' && settings.template === true;
     if (external) fields.push(toggle('stopped', 'The other server is stopped'));

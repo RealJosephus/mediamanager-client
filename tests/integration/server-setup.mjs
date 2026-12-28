@@ -33,13 +33,36 @@ test('all four directions distinguish the two deployments, operator access and s
         assert.equal(route.account, location === 'account');
         assert.equal(route.remote, location === 'ssh' || location === 'transfer');
         assert.equal(route.canReuse, direction.endsWith('jellyfin') && location !== 'account' &&
-          source === 'host' && target === 'host' && location !== 'transfer' && storage === 'disk');
+          source === 'host' && target === 'host' && location !== 'transfer');
         if (storage === 'mount' || location === 'transfer' || source !== target) assert.ok(route.reviewPaths);
-        if (route.canCompact) assert.equal(direction, 'from-jellyfin');
+        assert.equal(route.canCompact, direction === 'from-jellyfin' && location !== 'account');
       }
     }
   }
   assert.equal(keys.size, 128);
+});
+
+test('mounted media can use compact local import and review failures preserve the choices', async () => {
+  const signal = new AbortController().signal;
+  const issues = ['space', 'mounted-database', 'metadata'];
+  const flow = migrationFlow({ guideTopic: 'from-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    if (body.action === 'status') return { state: 'idle', workspace: '/local' };
+    assert.equal(body.action, 'review');
+    return { problem: issues.shift() };
+  });
+  let page = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+  const draft = { stopped: true, source: 'source', name: '库' };
+  const fields = () => defaultValuesForSchema(page.schema);
+  assert.equal(fields().compact, false);
+  page = await flow.submit(draft, signal);
+  assert.match(page.description, /not enough space/);
+  for (const reason of [/media can stay on rclone/, /old artwork folder/]) {
+    page = await flow.submit({ ...draft, compact: true, reuse: true }, signal);
+    assert.match(page.description, reason);
+    assert.equal(fields().name, draft.name);
+    assert.equal(fields().compact, true);
+    assert.equal(fields().reuse, true);
+  }
 });
 
 test('Emby account choices use confirmed roles and identities, never the first account or a name alone', async () => {
@@ -370,7 +393,7 @@ test('production setup from the client survives a stopped database export and a 
       assert.equal(await steps.getByLabel('New PostgreSQL schema').count(), 0);
       const stopped = steps.getByRole('switch', { name: 'The other server is stopped' });
       if (topic === 'from-jellyfin') {
-        await steps.getByRole('switch', { name: /Reserve the stopped/ }).click();
+        await steps.getByRole('switch', { name: /Save space by reading/ }).click();
         await stopped.click();
       } else assert.equal(await stopped.count(), 0);
       await button('Review').click();

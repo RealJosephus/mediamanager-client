@@ -18,6 +18,7 @@ export function migrationRoute(direction, { source, target, location, storage })
   return { sourceName, targetName, inbound, fresh, product, account, remote, container,
     readVolume: !fresh && source === 'docker', writeVolume: target === 'docker',
     reviewPaths: !same || storage === 'mount' || container,
-    canReuse: !fresh && !account && product === 'Jellyfin' && same && !container && storage === 'disk',
-    canCompact: inbound && product === 'Jellyfin' && !account && storage === 'disk' };
+    // Mounted media does not imply a mounted database or artwork folder.
+    canReuse: !fresh && !account && product === 'Jellyfin' && same && !container,
+    canCompact: inbound && product === 'Jellyfin' && !account };
 }
