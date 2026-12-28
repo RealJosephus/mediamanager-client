@@ -14,6 +14,7 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 import { atLeast } from '../presentation.mjs';
 import { validId as validSourceId, key as sourceKey } from '../presentation-cards.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
+import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
@@ -211,7 +212,7 @@ function readTrickplay(data, itemId, version, root, token) {
     intervalSeconds: interval / 1000, frameCount: count };
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { EnableContentDownloading?: boolean, IsAdministrator?: boolean, EnableSubtitleManagement?: boolean, EnableLyricManagement?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean, SyncPlayAccess?: string, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 
 /**
@@ -248,7 +249,8 @@ function createRequest(root, authBase, transport, currentToken = () => '') {
 export async function connectJellyfin({ address, username, password, deviceId, version, clientIdentity, deviceName, loginSnapshot, restored = false, transport = fetch, proxyStorage }) {
   const root = serverRoot(address);
   let token = '';
-  const request = createRequest(root, authorizationHeader(deviceId, version, deviceName, clientIdentity), transport, () => token);
+  const authHeader = authorizationHeader(deviceId, version, deviceName, clientIdentity);
+  const request = createRequest(root, authHeader, transport, () => token);
 
   /** @type {CatalogLogin} */
   let login = loginSnapshot ?? await (await request('Users/AuthenticateByName', {
@@ -286,6 +288,9 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
+  const downloads = originalDownloads({ root, transport, userId: login.User.Id, token: () => token,
+    allowed: () => policy?.EnableContentDownloading !== false, isId: id => guid.test(id),
+    headers: value => ({ authorization: authHeader + ', Token="' + value + '"' }) });
   /** @type {import('../media-browser-admin.mjs').AdminRequest} */
   const authorized = async (path, options) => {
     if (!token) throw new Error('unauthorized');
@@ -510,11 +515,12 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, SyncPlayAccess: policy?.SyncPlayAccess ?? 'None',
             EnableMediaPlayback: policy?.EnableMediaPlayback,
+            EnableContentDownloading: policy?.EnableContentDownloading,
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnablePlaybackRemuxing: policy?.EnablePlaybackRemuxing,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    ...videos,
+    ...videos, ...downloads,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -985,6 +991,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     receiverMedia: client.receiverMedia,
     receiverPreview: client.receiverPreview,
     videoExtras: client.videoExtras,
+    downloadSource: client.downloadSource, openDownload: client.openDownload,
     subtitleFonts: client.subtitleFonts,
     sampleTransfer: client.sampleTransfer,
     setFavorite: client.setFavorite,

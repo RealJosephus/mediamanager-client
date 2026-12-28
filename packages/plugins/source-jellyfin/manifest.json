@@ -31,6 +31,7 @@
     "metadata",
     "search",
     "playback",
+    "offlineDownload",
     "qualitySelection",
     "transferTest",
     "externalMatroskaProxy",

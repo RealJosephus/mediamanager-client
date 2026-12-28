@@ -10,6 +10,7 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
+import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
@@ -87,6 +88,23 @@ const videoTranscodeReasons = new Set([
 function isSafePathSegment(value) {
   return typeof value === 'string' && value.length > 0 && value.trim() === value
     && value !== '.' && value !== '..' && !/[/\\?#\s\x00-\x1f\x7f]/.test(value);
+}
+
+// Emby can expose distinct streams under one item. Keep the stream selector
+// across a pause or application restart without saving the authenticated URL.
+/** @param {string} file @param {string} source */
+function downloadKey(file, source) {
+  return file === source && !file.startsWith('[') ? file : JSON.stringify([file, source]);
+}
+
+/** @param {string} key */
+function downloadTarget(key) {
+  if (!key.startsWith('[')) return { file: key };
+  let pair;
+  try { pair = JSON.parse(key); } catch { throw Error('forbidden'); }
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(isSafePathSegment)
+    || downloadKey(pair[0], pair[1]) !== key) throw Error('forbidden');
+  return { file: String(pair[0]), source: String(pair[1]) };
 }
 
 /** @param {string} address */
@@ -185,7 +203,7 @@ function extractProviderIds(raw) {
   return ids;
 }
 
-/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { IsAdministrator?: boolean, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
+/** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { EnableContentDownloading?: boolean, IsAdministrator?: boolean, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */
 
 const markers = /** @type {const} */ ({
   IntroStart: { kind: 'intro', end: 'IntroEnd' },
@@ -356,6 +374,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
   /** @type {Promise<void>} */
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
+  const downloads = originalDownloads({ root, transport, userId: login.User.Id, token: () => token,
+    allowed: () => policy?.EnableContentDownloading !== false, isId: isSafePathSegment, target: downloadTarget,
+    headers: value => ({ 'x-emby-authorization': authHeader + ', Token="' + value + '"', 'x-emby-token': value }) });
   /** @param {string} path @param {RequestInit} [options] */
   async function authorized(path, options) {
     if (!token) throw new Error('unauthorized');
@@ -622,7 +643,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   }
 
   const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
-    variant: true, native: false, token: () => token, loginPolicy: policy, sectionEditor,
+    variant: true, native: false, token: () => token, loginPolicy: policy, sectionEditor, downloadKey,
     isId: isSafePathSegment, chapters: (entries, duration) => extractChapters(entries, duration, true), spatial: videoMetadata,
     segments: readMarkers, preview: readThumbnails });
   return {
@@ -635,11 +656,12 @@ export async function connectEmby({ address, username, password, deviceId, versi
       login: { AccessToken: token, ServerId: serverId, User: { Id: login.User.Id, Name: login.User.Name ?? username,
           Policy: { IsAdministrator: policy?.IsAdministrator, EnableLiveTvAccess: policy?.EnableLiveTvAccess,
             EnableLiveTvManagement: policy?.EnableLiveTvManagement, EnableMediaPlayback: policy?.EnableMediaPlayback,
+            EnableContentDownloading: policy?.EnableContentDownloading,
             EnableAudioPlaybackTranscoding: policy?.EnableAudioPlaybackTranscoding,
             EnablePlaybackRemuxing: policy?.EnablePlaybackRemuxing,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    ...videos,
+    ...videos, ...downloads,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -1190,6 +1212,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     receiverMedia: client.receiverMedia,
     receiverPreview: client.receiverPreview,
     videoExtras: client.videoExtras,
+    downloadSource: client.downloadSource, openDownload: client.openDownload,
     setFavorite: client.setFavorite,
     browseArtists: client.browseArtists,
     browseMusicGenres: client.browseMusicGenres,

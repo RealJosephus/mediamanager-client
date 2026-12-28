@@ -17,6 +17,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
   languages?: Row[]; storage?: ReturnType<typeof createScopedStorage>;
   configurationWrite?(headers: Headers): Response | void;
+  download?(address: URL, init: RequestInit): Response;
   historyWrite?(path: string): Promise<Response>;
   refreshWrite?(headers: Headers): Response;
   moveSection?(body: Row): void;
@@ -39,6 +40,7 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
         assert.ok(url.pathname.startsWith(prefix));
         const query = url.searchParams, body = JSON.parse(String(init?.body || '{}')), method = init?.method ?? 'GET';
         calls.push({ path, query, method, body });
+        if (initial.download && path.endsWith('/Download')) return initial.download(url, init ?? {});
         if (path === 'Users/AuthenticateByName') return Response.json({ AccessToken: 'test-token', ServerId: 'server',
           User: { Id: user, Name: 'Viewer' } });
         if (method === 'POST' || method === 'DELETE') {
@@ -1302,6 +1304,34 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     }
   });
 
+  test(label + ' sends the resume validator and credentials only to the original file route', async () => {
+    const control = new AbortController();
+    let transfers = 0;
+    const { session } = await fixture(connect, { download(url, init) {
+      transfers++;
+      assert.equal(url.origin, 'https://home.invalid');
+      assert.equal(url.pathname, (connect === emby ? '/base/emby/' : '/base/') + 'Items/' + b + '/Download');
+      assert.equal(url.search, '');
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get('Range'), 'bytes=4096-');
+      assert.equal(headers.get('If-Range'), '"v1"');
+      assert.ok(headers.get(connect === emby ? 'x-emby-authorization' : 'authorization')?.includes('Token="test-token"'));
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.cache, 'no-store');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.referrerPolicy, 'no-referrer');
+      assert.equal(init.signal, control.signal);
+      return new Response('tail', { status: 206 });
+    } });
+    const request = { signal: control.signal, resume: { offset: 4096, validator: '"v1"' } };
+    const response = await session.openDownload!(a, b, request);
+    assert.equal(response.status, 206);
+    assert.equal(await response.text(), 'tail');
+    control.abort();
+    await assert.rejects(session.openDownload!(a, b, request), { name: 'AbortError' });
+    assert.equal(transfers, 1);
+  });
+
   test(label + ' keeps the stack and duration bound to the backing item for each edition', async () => {
     const film = { Type: 'Movie', Id: a, Name: 'Film', RunTimeTicks: 900_000_000, PartCount: 3,
       MediaSources: [{ Id: a }, { Id: set, ItemId: b }, { Id: episode }] };
@@ -1321,12 +1351,17 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     assert.equal(movie.versionId, set);
     if (connect !== emby) assert.deepEqual(movie.segments, [{ kind: 'intro', start: 1, end: 6 }]);
     const edition = movie.versions[1]!;
-    if (connect === mediaManager) {
-      assert.equal(edition.downloadable, true);
-      assert.equal(edition.downloadId, b);
-      const grant = await session.downloadSource!(a, edition.downloadId!);
-      assert.equal(grant.url, 'https://home.invalid/base/Items/' + b + '/Download');
-    } else assert.equal(edition.downloadId, undefined);
+    assert.equal(edition.downloadable, true);
+    assert.equal(movie.versions[0]!.downloadable, false);
+    assert.equal(movie.versions[2]!.downloadable, false);
+    assert.equal(edition.downloadId, connect === emby ? JSON.stringify([b, set]) : b);
+    const grant = await session.downloadSource!(a, edition.downloadId!);
+    assert.equal(grant.url, 'https://home.invalid/base/' + (connect === emby ? 'emby/' : '') + 'Items/' + b + '/Download'
+      + (connect === emby ? '?mediaSourceId=' + set : ''));
+    assert.ok(new Headers(grant.headers).get(connect === emby ? 'x-emby-authorization' : 'authorization')?.includes('Token="test-token"'));
+    if (connect === emby) assert.equal(new Headers(grant.headers).get('x-emby-token'), 'test-token');
+    await assert.rejects(session.downloadSource!(a, '../other'), /forbidden/);
+    await assert.rejects(session.downloadSource!(a, JSON.stringify([b, '../other'])), /forbidden/);
     assert.deepEqual(movie.versions.map(row => [row.partCount, row.duration]), [[3, 90], [2, 70], [undefined, 0]]);
     assert.equal(calls.some(row => row.path.endsWith('/' + set)), false);
     assert.equal((await session.videoExtras!(b, 'parts')).entries[0]?.id, song);

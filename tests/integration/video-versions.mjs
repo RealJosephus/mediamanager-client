@@ -3,6 +3,40 @@ import { readFile } from 'node:fs/promises';
 import { openDownloadBody, writeDownloadBody } from '../../apps/web/src/offline-transfer.ts';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
+export async function verifyUpstreamOriginals(t, account, { itemId, sourceIds }, paths, origin) {
+  const keys = new Set();
+  for (const [index, id] of sourceIds.entries()) {
+    const movie = await account.details(itemId, id);
+    const version = movie.versions.find(row => row.id === id);
+    assert.equal(version?.downloadable, true, 'Expected a downloadable ' + version?.container + ' edition');
+    const key = version.downloadId ?? id;
+    assert.equal(keys.has(key), false);
+    keys.add(key);
+    const grant = await account.downloadSource(itemId, key);
+    const address = new URL(grant.url);
+    assert.equal(address.origin, origin);
+    assert.match(address.pathname, /\/Items\/[^/]+\/Download$/);
+    assert.ok([...address.searchParams.keys()].every(name => name === 'mediaSourceId'));
+    const expected = await readFile(paths[index]);
+    const direct = await fetch(address, { headers: grant.headers, signal: t.signal, redirect: 'error' });
+    assert.equal(direct.status, 200);
+    assert.deepEqual(Buffer.from(await direct.arrayBuffer()), expected);
+    const open = request => account.openDownload(itemId, key, request);
+    const first = await openDownloadBody(open, { bytes: 0, total: null, validator: null }, t.signal);
+    const prefix = Buffer.from(await new Response(first.body).arrayBuffer()).subarray(0, 2048);
+    assert.deepEqual(prefix, expected.subarray(0, 2048));
+    const checkpoint = { bytes: prefix.length, total: first.total, validator: first.validator };
+    const resumed = await openDownloadBody(open, checkpoint, t.signal);
+    const chunks = resumed.append ? [prefix] : [];
+    if (!resumed.append) checkpoint.bytes = 0;
+    assert.equal(await writeDownloadBody(resumed, checkpoint, t.signal, async data => {
+      chunks.push(Buffer.from(data));
+    }), undefined);
+    assert.deepEqual(Buffer.concat(chunks), expected);
+    t.diagnostic(JSON.stringify({ container: version.container, bytes: expected.length, validatedResume: resumed.append }));
+  }
+}
+
 export async function verifyOriginals(t, account, { itemId, sourceIds }, paths) {
   const files = await Promise.all(paths.map(file => readFile(file)));
   assert.equal(files.length, sourceIds.length);

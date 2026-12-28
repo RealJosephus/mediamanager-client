@@ -21,6 +21,7 @@ import { validId as validSourceId, key as sourceKey, episodeOrder } from '../pre
 import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePlaybackReport} PlaybackOutput */
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
+import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { recordingList, recorderTimers } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
@@ -516,13 +517,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     });
   }
 
-  /** @param {string} itemId @param {string} versionId */
-  async function downloadSource(itemId, versionId) {
-    if (!token || policy?.EnableContentDownloading === false || isManagementIdentity(login.User.Id)
-      || !guid.test(itemId) || !guid.test(versionId)) throw new Error('forbidden');
-    const url = new URL('Items/' + encodeURIComponent(versionId) + '/Download', root);
-    return { url: url.href, headers: { authorization: authorizationHeader(deviceId, version) + ', Token="' + token + '"' } };
-  }
+  const downloads = originalDownloads({ root, transport, userId: login.User.Id, token: () => token,
+    allowed: () => policy?.EnableContentDownloading !== false, isId: id => guid.test(id),
+    headers: value => ({ authorization: authorizationHeader(deviceId, version) + ', Token="' + value + '"' }) });
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['matchCatalog']>} */
   async function matchCatalog(domain, ids, offset) {
     requirePlayback(login.User);
@@ -568,7 +565,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             EnablePlaybackRemuxing: policy?.EnablePlaybackRemuxing,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    ...videos, downloadRangeHeaders: rangeHeaders, downloadSource,
+    ...videos, ...downloads, downloadRangeHeaders: rangeHeaders,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -694,19 +691,6 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       identifier: syncId, providerIds: extractProviderIds, editEntry: videos.editEntry,
       direction: item => item.ReadingDirection, formats: ['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'cbt'],
       progress: { limitPages: true, lastPlayed: true } }),
-    /** @param {string} itemId @param {string} versionId @param {import('../../plugin-sdk/src/index.ts').SourceDownloadRequest} input */
-    async openDownload(itemId, versionId, { resume, signal }) {
-      const request = await downloadSource(itemId, versionId);
-      const headers = new Headers(request.headers);
-      if (resume) {
-        headers.set('Range', 'bytes=' + resume.offset + '-');
-        headers.set('If-Range', resume.validator);
-      }
-      // The authorized download route identifies the backing edition by its item ID in the path.
-      return transport(new URL(request.url), {
-        headers, signal, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-      });
-    },
     /** @param {string} itemId @param {boolean} favorite */
     async setFavorite(itemId, favorite) {
       if (!guid.test(itemId)) throw new Error('response');

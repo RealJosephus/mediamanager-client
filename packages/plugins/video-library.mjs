@@ -103,6 +103,7 @@ export function insertSpecials(episodes, specials, season) {
  *   token(): string;
  *   isId(id: string): boolean;
  *   isSourceId?(id: string): boolean;
+ *   downloadKey?(file: string, source: string): string;
  *   preferItemSource?: boolean;
  *   chapters(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
  *   spatial(source?: Row, item?: Row): Pick<Detail, 'spatialVideo' | 'protectedContent'>;
@@ -174,7 +175,7 @@ export function videoLibrary(options) {
   /** @param {Row} row @param {boolean} [reveal] @param {boolean} [inResume] */
   function card(row, reveal = false, inResume = false) {
     const value = mediaCard(row, { root, providerIds,
-      canDownload: native && options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false,
+      canDownload: options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false,
       playbackAllowed: options.loginPolicy?.EnableMediaPlayback !== false && policy.EnableMediaPlayback !== false,
       canHide: variant && inResume, hideSpoilers: !reveal && model?.settings.hideSpoilers,
       episodeImages: !inResume || model?.settings.useEpisodeImages === true });
@@ -354,12 +355,17 @@ export function videoLibrary(options) {
       const position = ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
       const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
-      const downloadable = native === true && row?.CanDownload === true && isId(row.Id) &&
-        options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false;
+      // An opaque channel stream may inherit the item's metadata without
+      // identifying its original. Never download the parent as a substitute.
+      const file = row && (key(row.Id) === key(id) || key(row.Id) === key(source.ItemId)) ? row
+        : options.downloadKey && (own || key(source.ItemId) === key(item.Id)) ? item : undefined;
+      const downloadId = file?.CanDownload === true && isId(file.Id) &&
+        options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false
+        ? options.downloadKey?.(file.Id, id) ?? file.Id : undefined;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
-        positionKnown: position !== undefined, downloadable,
-        ...(downloadable && row && key(row.Id) !== key(id) && { downloadId: row.Id }),
+        positionKnown: position !== undefined, downloadable: downloadId !== undefined,
+        ...(downloadId !== undefined && downloadId !== id && { downloadId }),
         chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount), ...summary(streams) };

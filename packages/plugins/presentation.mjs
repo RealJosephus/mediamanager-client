@@ -176,7 +176,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       if (!kind && variant && row.Type === 'Audio' && row.SupportsResume === true) kind = 'audiobook';
       const card = mediaCard(row, { root, providerIds, hideSpoilers: settings.hideSpoilers, kind, episodeImages,
         playbackAllowed: loginPolicy?.EnableMediaPlayback !== false && policy.EnableMediaPlayback !== false,
-        canDownload: native && loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false, canHide });
+        canDownload: loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false, canHide });
       if (!card || card.missing && model.library.hideMissingEpisodes) return;
       if (card.kind === 'audiobook' && chapters && Array.isArray(row.Chapters)) card.chapters = chapters(row.Chapters, card.duration);
       if (!card.missing) Object.assign(card, itemEditor(row, policy, variant, options.locale));

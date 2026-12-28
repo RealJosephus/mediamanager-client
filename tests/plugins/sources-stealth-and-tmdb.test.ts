@@ -144,10 +144,8 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     await assert.rejects(restricted.prepareTrack!(item, []), /forbidden/);
     await assert.rejects(restricted.prepareNextTrack!(item, []), /forbidden/);
     await assert.rejects(restricted.prepareLiveChannel!(item, [], true), /forbidden/);
-    if (source === 'MediaManager') {
-      await assert.rejects(restricted.downloadSource!(item, item), /forbidden/);
-      await assert.rejects(restricted.openDownload!(item, item, { signal }), /forbidden/);
-    }
+    await assert.rejects(restricted.downloadSource!(item, item), /forbidden/);
+    await assert.rejects(restricted.openDownload!(item, item, { signal }), /forbidden/);
     response = () => Response.json({ ...current, Policy: { IsAdministrator: true, IsDisabled: true } });
     await assert.rejects(restore(context), /unauthorized/);
     response = () => new Response(null, { status: 401 });

@@ -1909,6 +1909,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         }, async editions => {
           await scenario.test('viewer downloads and resumes each merged original without crossing editions', subtest =>
             verifyOriginals(subtest, catalog, editions, [filename, mkvFile]));
+          for (const [name, connect] of [['Jellyfin', connectJellyfin], ['Emby', connectEmby]]) {
+            await scenario.test(name + ' viewer downloads both originals through the standard item route', async subtest => {
+              const viewer = await createViewer(name + ' downloads', 'eng', fetch, connect);
+              try { await verifyOriginals(subtest, viewer, editions, [filename, mkvFile]); }
+              finally { await viewer.signOut(); }
+            });
+          }
           await scenario.test('viewer reads font attachments only from the selected edition', subtest =>
             fonts.verify(subtest, { ...editions, source: catalog, types: playbackTypes, settings: fontSettings }));
           await scenario.test('an Emby viewer loads the attached font through the negotiated video stream', async subtest => {

@@ -28,7 +28,7 @@ import * as emby from '../../packages/plugins/source-emby/catalog.mjs';
 import { verifyEmbyAdmin } from './upstream-emby-admin.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
-import { verifyVersions } from './video-versions.mjs';
+import { verifyUpstreamOriginals, verifyVersions } from './video-versions.mjs';
 import { makeMovieParts, verifyMovieParts } from './video-parts.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
@@ -1020,15 +1020,19 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('group two library records, select each edition and restore both records', scenario =>
       verifyVersions(scenario, account, indexed.Id, mkvTitle, async id =>
         (await admin('Users/' + account.userId + '/Items/' + id)).json(),
-        editions => scenario.test('viewer reads font attachments only from the selected edition', async subtest => {
-          const selection = { ...editions, source: reader, types: plugin.playbackTypes };
-          if (kind === 'jellyfin') return fonts.verify(subtest, { ...selection, settings: fontSettings });
-          const original = await fontSettings.read();
-          const enable = original.EnableOnTheFlyAttachmentExtraction === false;
-          if (enable) await fontSettings.write({ ...original, EnableOnTheFlyAttachmentExtraction: true });
-          try { await fonts.verifyLinked(subtest, { ...selection, origin: root.origin }); }
-          finally { if (enable) await fontSettings.write(original); }
-        })));
+        async editions => {
+          await scenario.test('viewer can save the original file for each selected edition', subtest =>
+            verifyUpstreamOriginals(subtest, reader, editions, [file, mkv], root.origin));
+          await scenario.test('viewer reads font attachments only from the selected edition', async subtest => {
+            const selection = { ...editions, source: reader, types: plugin.playbackTypes };
+            if (kind === 'jellyfin') return fonts.verify(subtest, { ...selection, settings: fontSettings });
+            const original = await fontSettings.read();
+            const enable = original.EnableOnTheFlyAttachmentExtraction === false;
+            if (enable) await fontSettings.write({ ...original, EnableOnTheFlyAttachmentExtraction: true });
+            try { await fonts.verifyLinked(subtest, { ...selection, origin: root.origin }); }
+            finally { if (enable) await fontSettings.write(original); }
+          });
+        }));
     await child.test('review and delete a disposable movie with the native media action', async () => {
       const target = (await account.browseMovies(discard, 0)).entries.find(item => item.title === discard);
       assert.ok(target);
