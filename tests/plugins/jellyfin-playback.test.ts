@@ -91,6 +91,16 @@ test('Jellyfin reuses original streams and sends no local subtitle preferences o
   assert.doesNotMatch(JSON.stringify(calls[0]?.body), /secondary|preferSeparate/i);
 });
 
+test('manifest-only subtitles keep the first authorization on an adaptive reopen', async () => {
+  const { client, calls } = await fixture([{ ...remux, ...hls, Id: edition, SupportsDirectStream: false }]);
+  const stream = await client.prepare(movie, 13.5, [], true, { mediaSourceId: edition, preferSeparateSubtitles: true });
+  assert.equal(stream.id, session);
+  assert.equal(stream.isHls, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.body.MediaSourceId, edition);
+  assert.equal(calls[0]?.body.SubtitleStreamIndex, undefined);
+});
+
 test('an untyped sidecar index alone never replaces direct playback or its account-selected audio', async () => {
   const placeholder = { Type: 'Subtitle', IsExternal: true, Index: 12 };
   const first = { ...file, Id: edition, DefaultAudioStreamIndex: 2, MediaStreams: [...file.MediaStreams,

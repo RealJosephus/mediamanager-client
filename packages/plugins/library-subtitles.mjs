@@ -180,6 +180,10 @@ export async function negotiateSubtitles(edition, requested, prefer, offer) {
   const { subtitleIndices, burned, available, negotiable } = first.subtitles;
   const primary = requested ?? first.subtitles.output?.index ?? first.source.DefaultSubtitleStreamIndex ?? undefined;
   const missing = primary !== undefined && primary >= 0 && !subtitleIndices.includes(primary);
+  // An adaptive manifest can supply both local tracks while PlaybackInfo
+  // advertises none. There is no provider stream to separate in that case.
+  // A redundant offer may rotate the manifest tickets of the accepted plan.
+  if (!available && !missing && burned === undefined) return { ...first, primary };
   if (first.source.Id && (negotiable > 1 || prefer || missing && available > 1) &&
       (burned !== undefined || missing || subtitleIndices.length < 2 ||
       prefer && subtitleIndices.length < available)) {
