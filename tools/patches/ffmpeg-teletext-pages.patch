@@ -329,3 +329,45 @@ diff --git a/libavformat/mov.c b/libavformat/mov.c
              ret = get_eia608_packet(sc->pb, pkt, sample->size);
  #if CONFIG_IAMFDEC
          else if (sc->iamf) {
+diff --git a/libavformat/avformat.h b/libavformat/avformat.h
+--- a/libavformat/avformat.h
++++ b/libavformat/avformat.h
+@@ -2214,6 +2214,14 @@
+  *       we do not waste time getting stuff the user does not need.
+  */
+ int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options);
++
++/**
++ * Inspect the demuxer's already buffered probe packets without reading,
++ * decoding or moving the playback cursor. References are borrowed during
++ * the callback. The callback must not re-enter the demuxer.
++ */
++void avformat_mm_probe_packets(AVFormatContext *s,
++                               void (*visit)(void *, const AVPacket *), void *opaque);
+ 
+ /**
+  * Find the programs which belong to a given stream.
+diff --git a/libavformat/demux.c b/libavformat/demux.c
+--- a/libavformat/demux.c
++++ b/libavformat/demux.c
+@@ -1583,6 +1583,20 @@
+         ret = s->pb->error;
+ 
+     return ret;
++}
++
++void avformat_mm_probe_packets(AVFormatContext *s,
++                               void (*visit)(void *, const AVPacket *), void *opaque)
++{
++    FFFormatContext *const si = ffformatcontext(s);
++    unsigned count = 0;
++    int64_t budget = 8 * 1024 * 1024;
++    for (const PacketListEntry *p = si->packet_buffer.head; p; p = p->next) {
++        if (++count > 4096 || p->pkt.size < 0 || p->pkt.size > budget)
++            break;
++        budget -= p->pkt.size;
++        visit(opaque, &p->pkt);
++    }
+ }
+ 
+ int av_read_frame(AVFormatContext *s, AVPacket *pkt)

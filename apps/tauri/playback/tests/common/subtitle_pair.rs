@@ -371,6 +371,13 @@ fn closed_captions(surface: &Surface, player: &Player, movie: &Path) {
         let first = prop(find("CC1").unwrap(), "id").unwrap();
         let second = prop(find("SERVICE9").unwrap(), "id").unwrap();
         assert_ne!(first, second);
+        // A probe that finds CC1 must not display it or override the
+        // caller's explicit choice to start with both slots disabled.
+        until("broadcast discovery changed the initial selection", || {
+            player.get("time-pos").is_some()
+                && prop(find("CC1").unwrap(), "selected").as_deref() == Some("no")
+                && prop(find("SERVICE9").unwrap(), "selected").as_deref() == Some("no")
+        });
         assert_eq!(
             prop(find("SERVICE9").unwrap(), "lang").as_deref(),
             (name == "cc.ts").then_some("spa")

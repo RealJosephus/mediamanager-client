@@ -290,7 +290,7 @@ static void mm_cc_init(struct demuxer *demux, struct stream_info *info, AVStream
             mm_cc_declare(cc->receiver, service);
 }
 
-static void mm_cc_feed(struct mm_lavf_cc *cc, AVPacket *pkt, double pts, double dts)
+static void mm_cc_feed(struct mm_lavf_cc *cc, const AVPacket *pkt, double pts, double dts)
 {
     if (!cc)
         return;
@@ -310,6 +310,22 @@ static void mm_cc_feed(struct mm_lavf_cc *cc, AVPacket *pkt, double pts, double 
         mm_cc_push(cc->receiver, MM_CC_TRIPLES, 0, pts, dts, side, size);
     else if (pkt->size > 0)
         mm_cc_push(cc->receiver, cc->format, cc->width, pts, dts, pkt->data, pkt->size);
+}
+
+static void mm_cc_probe(void *opaque, const AVPacket *packet)
+{
+    lavf_priv_t *priv = opaque;
+    int index = packet->stream_index;
+    if (index < 0 || index >= priv->num_streams)
+        return;
+    struct mm_lavf_cc *cc = priv->streams[index]->captions;
+    if (!cc)
+        return;
+    AVStream *st = priv->avfc->streams[index];
+    double pts = mp_pts_from_av(packet->pts, &st->time_base);
+    if (cc->video && pts != MP_NOPTS_VALUE)
+        priv->caption_clock = pts;
+    mm_cc_feed(cc, packet, pts, mp_pts_from_av(packet->dts, &st->time_base));
 }
 
 static bool mm_cc_pop(lavf_priv_t *priv, struct demux_packet **out)
@@ -351,4 +367,18 @@ static void mm_cc_clear(lavf_priv_t *priv, bool close)
             cc->seed[0] = cc->seed[1] = true;
         }
     }
+}
+
+static void mm_cc_discover(lavf_priv_t *priv)
+{
+    avformat_mm_probe_packets(priv->avfc, mm_cc_probe, priv);
+    // Delayed B-frame samples can contain the first declaration. Keep the
+    // discovered services and B24 management, but consume each display
+    // command only when the corresponding playback packet actually arrives.
+    for (int i = 0; i < priv->num_streams; i++) {
+        struct mm_lavf_cc *cc = priv->streams[i]->captions;
+        if (cc)
+            mm_cc_flush(cc->receiver);
+    }
+    mm_cc_clear(priv, false);
 }
