@@ -15,6 +15,16 @@ type FontInput = {
 const limit = 64 * 1024 * 1024;
 const block = 96 * 1024;
 
+/** Some source plugins cannot cancel an outstanding directory lookup. Stop
+ * waiting for it at the same deadline as the individual resources. */
+async function descriptors(input: FontInput, signal: AbortSignal) {
+  let stop: () => void;
+  const cancelled = new Promise<readonly SourceSubtitleFont[]>(resolve => { stop = () => resolve([]); });
+  signal.addEventListener('abort', stop!, { once: true });
+  try { return await Promise.race([input.list(), cancelled]); }
+  finally { signal.removeEventListener('abort', stop!); }
+}
+
 /** Source grants stay with the HTTP transport. Only bounded byte chunks cross
  * the playback bridge. Publish the entire set in one subtitle reconfiguration. */
 export async function loadNativeFonts(owner: AbortSignal, input: FontInput) {
@@ -76,7 +86,7 @@ export async function loadNativeFonts(owner: AbortSignal, input: FontInput) {
   }
 
   try {
-    const entries = await input.list();
+    const entries = await descriptors(input, signal);
     const original = input.originalFile ? [] : entries.filter(entry => entry.attachment);
     for (const entry of [...original, ...entries.filter(entry => !entry.attachment)]) {
       if (signal.aborted || requests === 64 || remaining <= 0) break;

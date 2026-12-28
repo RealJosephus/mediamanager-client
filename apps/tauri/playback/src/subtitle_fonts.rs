@@ -1,7 +1,7 @@
 use super::NativePlayer;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::Path};
+use std::{io::Write, path::Path, sync::Arc};
 use tempfile::{NamedTempFile, TempDir};
 
 const LIMIT: usize = 64 * 1024 * 1024;
@@ -21,7 +21,7 @@ struct Receiving {
 #[derive(Default)]
 pub(super) struct FontSet {
     receiving: Option<Receiving>,
-    directory: Option<TempDir>,
+    directory: Option<Arc<TempDir>>,
     last: Option<u8>,
     received: usize,
     expanded: usize,
@@ -55,7 +55,7 @@ impl FontSet {
         }
         if self.directory.is_none() {
             let mut builder = tempfile::Builder::new();
-            builder.prefix("subtitle-fonts-");
+            builder.prefix("subtitle-fonts-").rand_bytes(18);
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -63,7 +63,7 @@ impl FontSet {
             }
             let dir = builder.tempdir_in(cache).map_err(|_| UNAVAILABLE)?;
             std::fs::create_dir(dir.path().join("fonts")).map_err(|_| UNAVAILABLE)?;
-            self.directory = Some(dir);
+            self.directory = Some(Arc::new(dir));
         }
         self.receiving = Some(Receiving {
             index,
@@ -175,9 +175,74 @@ impl<S> NativePlayer<S> {
     }
 }
 
+// A Quest decoder lives in another process of the same application. Its
+// private stream lease pins only a committed directory after the flat player
+// closes. No paths or native handles are accepted from the webview.
+#[cfg(any(test, target_os = "android"))]
+pub struct FontLease(Arc<TempDir>);
+
+#[cfg(any(test, target_os = "android"))]
+impl FontLease {
+    pub fn key(&self) -> &str {
+        self.0.path().file_name().unwrap().to_str().unwrap()
+    }
+
+    fn resolve(cache: &Path, key: &str) -> Option<String> {
+        let suffix = key.strip_prefix("subtitle-fonts-")?;
+        if !cache.is_absolute()
+            || suffix.len() != 18
+            || !suffix.bytes().all(|c| c.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        let directory = cache.join(key);
+        let path = directory.join("fonts");
+        for component in [&directory, &path] {
+            if !component.symlink_metadata().ok()?.is_dir() {
+                return None;
+            }
+        }
+        Some(path.to_str()?.to_owned())
+    }
+}
+
+#[cfg(target_os = "android")]
+impl<S> NativePlayer<S> {
+    pub fn retain_subtitle_fonts(&self, revision: u64) -> Option<FontLease> {
+        self.check_subtitle_owner(revision).ok()?;
+        let fonts = self.subtitle_fonts.borrow();
+        if !fonts.applied {
+            return None;
+        }
+        Some(FontLease(fonts.directory.as_ref()?.clone()))
+    }
+
+    pub fn use_leased_fonts(&self, revision: u64, cache: &Path, key: &str) -> Result<(), String> {
+        let path = FontLease::resolve(cache, key).ok_or(UNAVAILABLE)?;
+        self.write_subtitle_settings(revision, &[(c"sub-fonts-dir", path)])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_private_decoder_lease_outlives_the_surface_and_cannot_resolve_other_cache_paths() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path();
+        let mut fonts = FontSet::default();
+        fonts.start(root, 0).unwrap();
+        let lease = FontLease(fonts.directory.clone().unwrap());
+        let key = lease.key().to_owned();
+        drop(fonts);
+        assert!(FontLease::resolve(root, &key).is_some());
+        assert!(FontLease::resolve(root, "../subtitle-fonts-123456789012345678").is_none());
+        assert!(FontLease::resolve(root, "subtitle-fonts-../123456789012345").is_none());
+        assert!(FontLease::resolve(&root.join("other"), &key).is_none());
+        drop(lease);
+        assert!(FontLease::resolve(root, &key).is_none());
+    }
 
     #[test]
     fn only_complete_sequential_resources_can_enter_the_scan_directory() {

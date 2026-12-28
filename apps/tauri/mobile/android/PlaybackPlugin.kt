@@ -974,7 +974,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             movie.audio = audio?.getInt("id") ?: surface.preferredAudioTrack()
             movie.subtitle = if (movie.subtitleSource != null) 0 else info.optInt("subtitleTrack", 0)
             request.putExtra("audioTrack", movie.audio).putExtra("flatSubtitleTrack", movie.subtitle)
-            launchNetworkView(surface, movie, request)
+            launchNetworkView(surface, movie, request, state.optLong("trackRevision"))
             return@withVideo null
         }
         // Release the flat decoder and Android window before the OpenXR process opens its own.
@@ -1034,7 +1034,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         result.apply { put("renewed", true) }
     }
 
-    private fun launchNetworkView(surface: PlaybackSurface, movie: LibraryMovie, request: Intent) {
+    private fun launchNetworkView(surface: PlaybackSurface, movie: LibraryMovie, request: Intent, trackRevision: Long) {
         movie.viewFailed = false
         movie.headsetSubtitles = null
         val source = Bundle().apply {
@@ -1053,6 +1053,10 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         val initial = QuestStreamLease.Clock(request.getDoubleExtra("position", 0.0), request.getDoubleExtra("duration", 0.0),
             request.getBooleanExtra("paused", true), false)
+        // The private Binder owner holds a reference while the headset replaces
+        // the flat decoder. Never put the font grant in an Intent or saved state.
+        val fonts = surface.retainSubtitleFonts(trackRevision)
+        if (fonts != null) source.putString("fontLease", fonts)
         val lease = QuestStreamLease(source, movie.expiresAt, initial, object : QuestStreamLease.Listener {
             private var lastNotification = 0L
             private var paused = initial.paused
@@ -1065,12 +1069,13 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 main.post { if (networkView === lease) wakeLibrary() }
             }
             override fun finished(lease: QuestStreamLease, outcome: Int) {
+                if (fonts != null) PlaybackSurface.releaseFonts(fonts)
                 main.post { finishNetworkView(lease, movie, outcome) }
             }
         })
-        surface.stop()
-        networkView = lease
         try {
+            surface.stop()
+            networkView = lease
             lease.attachTo(request)
             host.startActivity(request)
             // Covers a launch that never reaches the private Activity or dies before it claims the Binder.

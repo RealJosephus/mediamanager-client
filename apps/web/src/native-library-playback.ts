@@ -147,7 +147,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     let streamStripStats = movie.streamStripStats;
     let timer: number | undefined;
     let closed = false, fullscreen = false;
-    let fonts: { revision: number; controller: AbortController } | undefined;
+    let fonts: { revision: number; controller: AbortController; ready: Promise<void> } | undefined;
     function updateFonts() {
       if (fonts && (status.ended || status.trackRevision !== fonts.revision)) {
         fonts.controller.abort();
@@ -157,8 +157,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       if (!revision || status.trackRevision !== revision || fonts || closed || status.ended || signal.aborted
         || !movie.subtitleFonts || movie.isLive || movie.protectedContent || selected('subtitle') <= 0 && selected('secondary') <= 0) return;
       const controller = new AbortController();
-      fonts = { revision, controller };
-      void loadNativeFonts(AbortSignal.any([signal, controller.signal]), {
+      const ready = loadNativeFonts(AbortSignal.any([signal, controller.signal]), {
         list: movie.subtitleFonts,
         originalFile: movie.playMethod === 'DirectPlay' && !movie.separateVideo && !movie.isHls && !movie.matroskaWindows,
         read: (url, owner) => readLibraryAsset(url, false, owner),
@@ -169,6 +168,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         },
         send: command => controlSubtitles(revision, command),
       });
+      fonts = { revision, controller, ready };
     }
     const headsetTitle = movie.headsetMovie?.spatialVideo?.fileName ?? movie.title;
     const bindAudio = (request: LibraryAudioBinding) => invoke<string>('load_library_audio', { ...request });
@@ -469,6 +469,10 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         if (!grant || !status.immersiveAvailable || !revision) return;
         return { title: headsetTitle, packing: movie.headsetMovie?.spatialVideo?.packing,
           async enter(options: Record<string, unknown>) {
+            if (options.subtitleDistanceMetres) {
+              updateFonts();
+              await fonts?.ready;
+            }
             await session.requestHeadset(() => {
               signal.throwIfAborted();
               return invoke('enter_immersive', { ...options, sessionId: grant.sessionId, documentRevision: revision });

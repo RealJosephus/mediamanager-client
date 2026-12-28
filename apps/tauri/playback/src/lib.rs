@@ -20,6 +20,8 @@ mod timeline;
 pub use levels::PlaybackLevels;
 pub use playback_filters::FilterKind;
 pub use renditions::Manifest;
+#[cfg(target_os = "android")]
+pub use subtitle_fonts::FontLease;
 pub use subtitle_pair::SubtitleLayout;
 
 #[derive(Clone, Copy)]

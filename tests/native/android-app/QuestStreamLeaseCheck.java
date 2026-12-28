@@ -25,6 +25,7 @@ final class QuestStreamLeaseCheck {
                 QuestStreamLease.networkError(QuestStreamLease.VIEW_FAILED) != null)
             throw new AssertionError("A view failure must not invalidate the media grant");
         Bundle stream = new Bundle();
+        stream.putString("fontLease", "subtitle-fonts-012345678901234567");
         stream.putString("url", "https://owner.example/issued?session=fixture");
         stream.putString("subtitleSource", "{\"url\":\"https://owner.example/sub?session=fixture\"}");
         QuestStreamLease.Clock initial = new QuestStreamLease.Clock(5, 90, false, false);
@@ -45,6 +46,8 @@ final class QuestStreamLeaseCheck {
         if (offered != lease || service.onBind(binding) != null) throw new AssertionError("Replayed service key");
         QuestStreamLease.Client player = new QuestStreamLease.Client(offered, () -> cancelled.set(true));
         Bundle grant = player.open();
+        if (!stream.getString("fontLease").equals(grant.getString("fontLease")))
+            throw new AssertionError("Missing the private font lease");
         if (!stream.getString("url").equals(grant.getString("url")) ||
             !stream.getString("subtitleSource").equals(grant.getString("subtitleSource"))) throw new AssertionError("Wrong source");
         QuestStreamLease.Client stale = new QuestStreamLease.Client(lease, () -> {});
@@ -94,6 +97,7 @@ final class QuestStreamLeaseCheck {
                     new QuestStreamLease.Client(rotating, () -> {}).sample(19, 90, false, false))
                 throw new AssertionError("A second decoder or address displaced the pending renewal");
             if (!viewer.sample(17, 90, true, false) || !viewer.updateSource(source) || viewer.updateSource(source) ||
+                    !stream.getString("fontLease").equals(source.getString("fontLease")) ||
                     !url.equals(source.getString("url")) || (withSidecar ? !sub.equals(source.getString("subtitleSource"))
                         : source.containsKey("subtitleSource")) || rotating.renew(until, until + 2000, url, sub))
                 throw new AssertionError("Renewal did not preserve the current movie and caption authorization");

@@ -7,6 +7,17 @@ const block = 96 * 1024;
 const attachment = { url: 'https://media.test/attachment?token=private', attachment: true, fileName: 'subtitle.ttc' } as const;
 const fallback = { url: 'https://media.test/fallback?token=private', size: 12 };
 
+test('revocation releases a pending font lookup even if the source cannot cancel it', async () => {
+  const owner = new AbortController();
+  const pending = loadNativeFonts(owner.signal, {
+    originalFile: false, encode, list: () => new Promise(() => {}),
+    read: async () => assert.fail('Read after cancellation'),
+    send: async () => assert.fail('Applied a stale font'),
+  });
+  owner.abort();
+  await pending;
+});
+
 test('native subtitle fonts stream edition files before fallback fonts and never pass grants or names to the player', async () => {
   const bytes = Uint8Array.from({ length: 2 * block + 7 }, (_, i) => i % 251);
   for (const originalFile of [false, true]) {

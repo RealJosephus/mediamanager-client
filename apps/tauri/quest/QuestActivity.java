@@ -400,6 +400,9 @@ public class QuestActivity extends Activity {
                     seekable = duration > 0 && Double.isFinite(duration) && state.optBoolean("seekable");
                     if (!restoredTracks && !buffering) {
                         tracks.restore(player, state.getLong("trackRevision"));
+                        String fonts = stream == null ? null : stream.getString("fontLease");
+                        if (fonts != null) PlaybackSurface.useFonts(player, state.getLong("trackRevision"),
+                            getCacheDir().getAbsolutePath(), fonts);
                         restoredTracks = true;
                     }
                     if (controls != null && !buffering) {

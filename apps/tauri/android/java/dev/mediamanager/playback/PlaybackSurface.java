@@ -384,6 +384,11 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     double preferredAudioDelayMs() { requireOpen(); return audioDelayMs; }
     double preferredSubtitleDelayMs() { requireOpen(); return subtitleDelayMs; }
     Bundle subtitleState() { requireOpen(); return subtitles == null ? null : subtitles.save(); }
+
+    String retainSubtitleFonts(long revision) {
+        requireOpen();
+        return player == 0 ? null : retainFonts(player, revision);
+    }
     String subtitleSource(int id) { requireOpen(); return attachedSubtitles.get(id); }
     void restoreDocumentSubtitles(Bundle state) {
         requireOpen();
@@ -879,6 +884,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         return controlSubtitlesIn(player, revision, request, "");
     }
     static native int controlSubtitlesIn(long player, long revision, String request, String cache);
+    private static native String retainFonts(long player, long revision);
+    static native void releaseFonts(String key);
+    static native void useFonts(long player, long revision, String cache, String key);
     static native void resize(long player, int width, int height);
     static native void headsetSurface(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);

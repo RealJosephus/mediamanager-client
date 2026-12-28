@@ -5,7 +5,7 @@ mod layouts;
 use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 use jni::sys::{JNI_TRUE, jboolean, jdouble, jint, jlong, jstring};
-use mediamanager_native_playback::{NativePlayer, PlaybackOptions, TrackKind};
+use mediamanager_native_playback::{FontLease, NativePlayer, PlaybackOptions, TrackKind};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -611,6 +611,72 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_setCertifi
             with_player(id, |p| p.set_tls_ca_file(&path))
         });
     checked(&mut env, result);
+}
+
+fn font_leases() -> &'static Mutex<HashMap<String, FontLease>> {
+    static RETAINED: OnceLock<Mutex<HashMap<String, FontLease>>> = OnceLock::new();
+    RETAINED.get_or_init(Default::default)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_retainFonts(
+    env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+) -> jstring {
+    let Ok(Some(fonts)) = with_player(id, |p| Ok(p.retain_subtitle_fonts(revision as u64))) else {
+        return ptr::null_mut();
+    };
+    let key = fonts.key().to_owned();
+    let Ok(value) = env.new_string(&key) else {
+        return ptr::null_mut();
+    };
+    let Ok(mut leases) = font_leases().lock() else {
+        return ptr::null_mut();
+    };
+    if leases.contains_key(&key) {
+        return ptr::null_mut();
+    }
+    leases.insert(key, fonts);
+    value.into_raw()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_releaseFonts(
+    mut env: JNIEnv,
+    _: JClass,
+    key: JString,
+) {
+    if let Ok(value) = env.get_string(&key) {
+        let name: String = value.into();
+        if let Ok(mut leases) = font_leases().lock() {
+            leases.remove(&name);
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_useFonts(
+    mut env: JNIEnv,
+    _: JClass,
+    id: jlong,
+    revision: jlong,
+    cache: JString,
+    key: JString,
+) {
+    let Ok(value) = env.get_string(&cache) else {
+        return;
+    };
+    let path: String = value.into();
+    let Ok(value) = env.get_string(&key) else {
+        return;
+    };
+    let name: String = value.into();
+    // Missing or evicted optional resources must not close immersive playback.
+    let _ = with_player(id, |p| {
+        p.use_leased_fonts(revision as u64, std::path::Path::new(&path), &name)
+    });
 }
 
 #[unsafe(no_mangle)]
