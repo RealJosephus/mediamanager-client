@@ -188,9 +188,15 @@ guard let paused = current(), paused.title.contains("(Paused)") else {
 if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSupported() {
     let before = pictureWindows()
     press(35) // P opens the system controller using the current paused frame.
+    var firstSamples: [CGWindowID: [Int]] = [:]
     let picture: CGWindowID = try wait("magenta frame in a separate Picture in Picture window") {
         for id in pictureWindows().subtracting(before) {
-            if let rgb = try? sample(id), min(rgb[0], rgb[2]) > 160, rgb[1] < 65 { return id }
+            guard let rgb = try? sample(id) else { continue }
+            if firstSamples[id] == nil {
+                firstSamples[id] = rgb
+                print("New picture window \(id), first pixel \(rgb)")
+            }
+            if min(rgb[0], rgb[2]) > 160, rgb[1] < 65 { return id }
         }
         return nil
     }
@@ -202,6 +208,11 @@ if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSup
     press(35)
     let _: Bool = try wait("dismiss the system picture") { pictureWindows().contains(picture) ? nil : true }
     _ = try waitColor(restored.id)
+    press(26)
+    _ = try waitColor(restored.id, magenta: true, after: "seeking on the restored Metal surface")
+    guard let resumed = current(), resumed.title.contains("(Paused)") else {
+        throw TestFailure("Leaving Picture in Picture resumed the movie")
+    }
     print("System Picture in Picture showed both frames and restored the paused Metal surface")
 } else {
     print("AVKit reports no Picture in Picture capability on this Mac")

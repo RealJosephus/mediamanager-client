@@ -20,14 +20,17 @@ API_AVAILABLE(macos(12.0))
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL paused;
 @property(nonatomic) BOOL seekable;
+@property(nonatomic) BOOL queriedTimeline;
 @property(nonatomic) double duration;
 - (void)checkReady;
+- (void)failStart:(NSString *)reason;
 - (void)close;
 @end
 
 @implementation MMDesktopPicture
 - (void)close {
     AVPictureInPictureController *controller = self.controller;
+    self.view = nil;
     self.controller = nil;
     controller.delegate = nil;
     [controller stopPictureInPicture];
@@ -47,15 +50,44 @@ API_AVAILABLE(macos(12.0))
     });
 }
 
+- (AVQueuedSampleBufferRenderingStatus)renderingStatus {
+    if (@available(macOS 14.0, *)) return self.layer.sampleBufferRenderer.status;
+    return self.layer.status;
+}
+
+- (void)failStart:(NSString *)reason {
+    NSView *view = self.view;
+    if (!view || self.started || objc_getAssociatedObject(view, &sessionKey) != self) return;
+    NSInteger visible = -1;
+    if (@available(macOS 14.4, *)) visible = self.layer.readyForDisplay;
+    NSLog(@"Picture in Picture %@ (renderer=%ld visible=%ld attached=%d timeline=%d possible=%d requested=%d)",
+          reason, (long)self.renderingStatus, (long)visible, self.layer.superlayer != nil,
+          self.queriedTimeline, self.controller.pictureInPicturePossible, self.requested);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.view && !self.started && objc_getAssociatedObject(self.view, &sessionKey) == self)
+            self.event((__bridge void *)self.layer, MMFailed, 0);
+    });
+}
+
 - (void)checkReady {
-    if (!self.controller || self.requested) return;
-    if (!self.view.window || self.layer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        [self send:MMFailed forController:self.controller value:0 completion:nil];
+    if (!self.view || self.requested) return;
+    AVQueuedSampleBufferRenderingStatus status = self.renderingStatus;
+    if (!self.view.window || status == AVQueuedSampleBufferRenderingStatusFailed) {
+        [self failStart:@"lost video output"];
         return;
     }
-    BOOL ready = self.layer.status == AVQueuedSampleBufferRenderingStatusRendering;
-    if (@available(macOS 14.4, *)) ready = self.layer.readyForDisplay;
-    if (ready && self.controller.pictureInPicturePossible) {
+    // mpv rebuilds the video chain asynchronously. Bind AVKit to an actual
+    // format and timebase, even if a paused movie delivers only one frame.
+    if (!self.controller && status == AVQueuedSampleBufferRenderingStatusRendering) {
+        AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
+            initWithSampleBufferDisplayLayer:self.layer playbackDelegate:self];
+        self.controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+        if (!self.controller) { [self failStart:@"could not create controller"]; return; }
+        self.controller.delegate = self;
+        self.controller.requiresLinearPlayback = !self.seekable;
+        [self.controller invalidatePlaybackState];
+    }
+    if (self.controller.pictureInPicturePossible) {
         self.requested = YES;
         [self.controller startPictureInPicture];
         return;
@@ -74,7 +106,8 @@ API_AVAILABLE(macos(12.0))
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)controller
     failedToStartPictureInPictureWithError:(NSError *)error {
-    [self send:MMFailed forController:controller value:0 completion:nil];
+    if (controller == self.controller)
+        [self failStart:[NSString stringWithFormat:@"failed (%@ %ld)", error.domain, (long)error.code]];
 }
 
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)controller {
@@ -97,6 +130,7 @@ API_AVAILABLE(macos(12.0))
 }
 
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)controller {
+    self.queriedTimeline = YES;
     if (self.duration <= 0) return CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity);
     return CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(self.duration, 1000000));
 }
@@ -146,19 +180,11 @@ void *mm_pip_prepare(void *view, double position, double duration, bool paused, 
         session.duration = duration;
         session.paused = paused;
         session.seekable = seekable;
-        AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
-            initWithSampleBufferDisplayLayer:layer playbackDelegate:session];
-        session.controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
-        if (!session.controller) { [session close]; return NULL; }
-        session.controller.requiresLinearPlayback = !seekable;
-        session.controller.delegate = session;
         objc_setAssociatedObject(video, &sessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         __weak MMDesktopPicture *weak = session;
         dispatch_async(dispatch_get_main_queue(), ^{ [weak checkReady]; });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            MMDesktopPicture *pending = weak;
-            if (pending.controller && !pending.started)
-                [pending send:MMFailed forController:pending.controller value:0 completion:nil];
+            [weak failStart:@"start timed out"];
         });
         return (__bridge void *)layer;
     }
