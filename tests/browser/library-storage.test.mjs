@@ -207,7 +207,17 @@ for (const [engine, secure, backend] of [
       // Exercise the file that the settings panel produces in a separate
       // browser profile, without touching the runner's system proxy.
       const seen = [];
+      let pac, served = 0;
       const gateway = createServer((request, response) => {
+        if (pac && request.url === '/mediamanager.pac') {
+          served++;
+          return response.writeHead(200, {
+            'Content-Type': 'application/x-ns-proxy-autoconfig', 'Cache-Control': 'no-store',
+          }).end(pac);
+        }
+        if (request.headers.host === 'inside.local.test:' + gateway.address().port && request.url === '/bypass') {
+          return response.writeHead(200, { 'Content-Type': 'text/plain' }).end('direct connection');
+        }
         if (request.headers.host !== 'proxy-fixture.invalid') return response.writeHead(404).end();
         seen.push(request.url);
         response.writeHead(200, { 'Content-Type': 'text/plain' }).end('via the configured proxy');
@@ -219,16 +229,22 @@ for (const [engine, secure, backend] of [
         await network.getByLabel(/Bypass proxy for/).fill('.local.test, 192.168.0.0/16');
         const [download] = await Promise.all([page.waitForEvent('download'), exportButton.click()]);
         assert.equal(download.suggestedFilename(), 'mediamanager.pac');
-        const pac = await readFile(await download.path());
+        pac = await readFile(await download.path());
         assert.doesNotMatch(pac.toString(), /private-password/);
-        const routed = await chromium.launch({ args: [
-          '--proxy-pac-url=data:application/x-ns-proxy-autoconfig;base64,' + pac.toString('base64'),
+        // Use the full browser's PAC loader. Only the bypass destination has
+        // a DNS mapping. The other name is reachable exclusively by proxy.
+        const routed = await chromium.launch({ channel: 'chromium', args: [
+          '--proxy-pac-url=http://127.0.0.1:' + gateway.address().port + '/mediamanager.pac',
+          '--host-resolver-rules=MAP inside.local.test 127.0.0.1',
         ] });
         try {
           const tab = await routed.newPage();
           await tab.goto('http://proxy-fixture.invalid/selected', { timeout: 10000 });
+          assert.ok(served > 0, 'Chromium did not read the exported PAC');
           assert.equal(await tab.locator('body').innerText(), 'via the configured proxy');
           assert.ok(seen.includes('http://proxy-fixture.invalid/selected'));
+          await tab.goto('http://inside.local.test:' + gateway.address().port + '/bypass', { timeout: 10000 });
+          assert.equal(await tab.locator('body').innerText(), 'direct connection');
         } finally { await routed.close(); }
       } finally { gateway.closeAllConnections(); gateway.close(); }
       await network.getByRole('button', { name: /Manual proxy/ }).click();
