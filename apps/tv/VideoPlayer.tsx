@@ -751,13 +751,15 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
   }, [wake, inactive, network?.audioOnly]);
 
-  // React can remove the idle focus target while the two focus guides are
-  // reattaching. Request focus after the transport is focusable again.
+  // The receiver replaces its whole panel for each queue occurrence. Without
+  // a focused child Android drops the next media key. A local mini player,
+  // on the other hand, must leave focus in the user's current library view.
+  const focusTransport = !network?.audioOnly || !!network.bindTransport;
   useEffect(() => {
-    if (inactive || !preferTransport || network?.audioOnly || !transportAnchor) return;
+    if (inactive || !preferTransport || !focusTransport || !transportAnchor) return;
     const frame = requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
     return () => cancelAnimationFrame(frame);
-  }, [inactive, preferTransport, network?.audioOnly, transportAnchor]);
+  }, [inactive, preferTransport, focusTransport, transportAnchor]);
 
   const command = useCallback((run: (handle: PlaybackHandle) => Promise<void>) => {
     wake();
@@ -1004,7 +1006,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     if (button.kind === 'skip') return <Action {...props} icon={{ skip: button.seconds }} focusable={!leavingTimeline}
       onFocus={audio ? undefined : () => peek(button.seconds)} onBlur={() => setPreviewTime(undefined)} />;
     if (button.kind !== 'toggle') return <Action {...props} icon={button.icon} />;
-    if (audio) return <Action {...props} icon={button.icon} ref={attachPlay} />;
+    if (!focusTransport) return <Action {...props} icon={button.icon} ref={attachPlay} />;
     return <Action {...props} icon={button.icon} ref={attachPlay}
       preferred={preferTransport} onFocus={() => { playFocused.current = true; setPreferTransport(false); keepOsd(); }}
       onBlur={() => { playFocused.current = false; }} />;

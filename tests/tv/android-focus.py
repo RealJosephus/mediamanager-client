@@ -1411,6 +1411,7 @@ def test_receiver():
         assert song["queue"] == order and song["occurrence"] == order[index]["PlaylistItemId"]
         assert song["volume"] == 52 and song["muted"] is True
         wait_text(f"Play queue · {index + 1} / 3")
+        wait_focus("Pause")
     next_item = send("next")
     wait_event(next_item, lambda event: event["path"] == "Sessions/Playing/Stopped" and event.get("occurrence") == song["occurrence"])
     reading = wait_event(next_item, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Tidal Reading", 40)
