@@ -536,6 +536,9 @@ test('the offline server guide covers creation and both migration directions wit
   for (const [index, command] of ['instance:prepare -- --new', 'instance:prepare -- --jellyfin', 'emby:import',
     'db:export', 'emby:export'].entries()) {
     await topics.nth(index).click();
+    const manual = panel.locator('details');
+    assert.equal(await manual.evaluate(node => node.open), false);
+    await manual.getByText('Manual instructions', { exact: true }).click();
     const example = panel.locator('code').filter({ hasText: command }).first();
     await example.waitFor();
     assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
@@ -1797,6 +1800,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await exportGuide.click();
   const exportEmby = page.getByRole('button', { name: 'Export to Emby', exact: true });
   await exportEmby.click();
+  await page.locator('.connection-guide summary', { hasText: 'Manual instructions' }).click();
   await page.locator('.connection-guide code').filter({ hasText: 'emby:export' }).first().waitFor();
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Export to Emby');

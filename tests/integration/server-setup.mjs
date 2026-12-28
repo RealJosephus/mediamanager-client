@@ -49,6 +49,8 @@ test('all guide translations cover the same offline instructions and command exa
     for (const [i, topic] of translated.topics.entries()) {
       assert.notEqual(topic.title, original.topics[i].title);
       assert.notEqual(topic.action.label, original.topics[i].action.label);
+      assert.notEqual(topic.details.label, original.topics[i].details.label);
+      assert.equal(topic.steps[topic.details.at].id, 'host');
       assert.deepEqual(Object.keys(topic.action), ['label']);
       for (const [j, step] of topic.steps.entries()) {
         assert.notEqual(step.text, original.topics[i].steps[j].text);

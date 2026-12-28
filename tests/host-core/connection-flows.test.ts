@@ -124,6 +124,11 @@ test('reading a source guide needs no address, session, network or plugin code',
   const source = provider(async () => { throw Error('Unexpected connection'); });
   const plugin = { ...manifest, connectionGuide: guide };
   assert.equal(validatePluginManifest(plugin).valid, true);
+  const expanded = { ...guide, details: { label: 'Details', from: 'start' },
+    topics: [{ ...topic, steps: ['intro', 'start'] }], steps: { ...guide.steps, intro: { text: 'Get started' } },
+    i18n: { 'de-DE': { details: 'Anleitung' } } };
+  assert.equal(validatePluginManifest({ ...plugin, connectionGuide: expanded }).valid, true);
+  assert.deepEqual(localizeConnectionGuide(expanded, 'de-DE').topics[0]?.details, { label: 'Anleitung', at: 1 });
   const hub = createLibraryHub([{ ...source, manifest: plugin }], '1', { fetchSource() { throw Error('Unexpected request'); } });
   try {
     const info = (await hub.listPlugins()).find(row => row.id === plugin.id)!;
@@ -133,6 +138,7 @@ test('reading a source guide needs no address, session, network or plugin code',
   } finally { await hub.close(); }
   for (const patch of [
     { title: '  ' }, { topics: [] }, { topics: [topic, topic] }, { topics: [{ ...topic, steps: ['missing'] }] },
+    { details: { from: 'start', label: 'Details' } }, { details: { from: 'unknown', label: 'Details' } },
     { topics: [{ ...topic, steps: ['start', 'start'] }] }, { steps: { start: { ...step, action: 'submit' } } },
     { steps: { start: { ...step, example: 'first\nsecond' } } }, { steps: { start: { ...step, example: 'skip\u202e' } } },
     { i18n: { en: { title: 'hidden\u0000' } } }, { i18n: { en: { 'step.unknown': 'missing' } } },

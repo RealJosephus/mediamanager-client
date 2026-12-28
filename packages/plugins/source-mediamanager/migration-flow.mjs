@@ -87,6 +87,8 @@ export function migrationFlow(context, send) {
   }
   /** @param {string} problem */
   function reason(problem) {
+    if (problem === 'recovery') return tr('Keep the SQLite recovery files together. Let Jellyfin recover the database and shut down cleanly before trying again.');
+    if (problem === 'incompatible') return tr('The Jellyfin database structure or migration history is incompatible. Keep the original and check a copy with Jellyfin.');
     if (problem === 'startup') return tr('Switch failed. The previous server is still selected.');
     if (problem === 'active') return tr('Another migration is active. Check its result first.');
     if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
@@ -97,8 +99,8 @@ export function migrationFlow(context, send) {
     if (problem === 'source') return tr('Choose one source under the workspace or set it on the server.');
     return tr('Check the server permissions, space and original files before retrying.');
   }
-  /** @param {any} data @returns {Page} */
-  function outcome(data) {
+  /** @param {any} data @param {string} [problem] @returns {Page} */
+  function outcome(data, problem = '') {
     if (data.state === 'running') return show(4, 'Migration in progress',
       [tr('MediaManager will be offline during conversion. Check progress again after it restarts.')], [], 'Check progress',
       async (_, signal) => outcome(await status(signal)));
@@ -123,16 +125,18 @@ export function migrationFlow(context, send) {
       'HTTP · ' + clean(target.httpPort) + (target.httpsPort ? '  HTTPS · ' + clean(target.httpsPort) : '') +
         (target.baseUrl ? '\n' + clean(target.baseUrl) : ''),
       tr('Previous server settings') + '\n' + clean(target.previous)];
-    const change = toggle('switchServer', 'Restart with the imported server and sign in again');
+    const change = { ...toggle('switchServer', 'Restart with the imported server and sign in again'),
+      defaultValue: !!problem };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
       visibleWhen: { fieldId: 'switchServer', equals: true } };
-    return show(4, 'Verification complete', [...details, ...lines], [change, ...target.remote ? [network] : []],
+    return show(4, 'Verification complete', [problem, ...details, ...lines], [change, ...target.remote ? [network] : []],
       'Continue', async (values, signal) => {
         if (!values.switchServer) {
           await send({ action: 'acknowledge', id: running }, signal);
           return show(4, 'Verification complete', [tr('The current server is unchanged.'), ...lines]);
         }
-        if (target.remote && !values.remote) return outcome(data);
+        if (target.remote && !values.remote)
+          return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'));
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
           confirm: true, remote: values.remote === true }, signal);
         if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);

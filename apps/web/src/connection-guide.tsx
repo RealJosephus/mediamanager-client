@@ -56,6 +56,12 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
     previous.current = topicId;
   }, [topicId, flow.active]);
   if (flow.active) return <ConnectionSteps flow={flow} locale={locale} />;
+  const instructions = (steps: (typeof topics)[number]['steps']) => <ol>
+    {steps.map((step, index) => <li key={step.id}>
+      <span aria-hidden="true">{index + 1}</span>
+      <div><p dir="auto">{step.text}</p>{step.example && <Example text={step.example} />}</div>
+    </li>)}
+  </ol>;
   return <section className="connection-guide" ref={panel}>
     <h3 tabIndex={-1} dir="auto">{topic?.title ?? title}</h3>
     {topic?.action && source && slot?.address && revision && <button className="primary" type="button" onClick={() => flow.begin({
@@ -65,12 +71,13 @@ export function ConnectionGuide({ guide, locale, topicId, select, close, source,
     }, { id: createDeviceId(), deviceId: slot.deviceId, address: slot.address!, pluginId, guideTopic: topic.id,
       admin: { slotId: slot.slotId, revision } })}>
       {topic.action.label}</button>}
-    {topic ? <ol key={topic.id}>
-      {topic.steps.map((step, index) => <li key={step.id}>
-        <span aria-hidden="true">{index + 1}</span>
-        <div><p dir="auto">{step.text}</p>{step.example && <Example text={step.example} />}</div>
-      </li>)}
-    </ol> : <div className="guide-topics">
+    {topic ? <>
+      {instructions(topic.steps.slice(0, topic.details?.at))}
+      {topic.details && <details key={topic.id}>
+        <summary dir="auto">{topic.details.label}</summary>
+        {instructions(topic.steps.slice(topic.details.at))}
+      </details>}
+    </> : <div className="guide-topics">
       {topics.map(row => <button key={row.id} type="button" className="guide-row" data-topic={row.id}
         onClick={() => select(row.id)}><bdi>{row.title}</bdi><Icon name="chevron-right" size={16} /></button>)}
     </div>}

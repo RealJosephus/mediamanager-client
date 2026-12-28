@@ -1985,10 +1985,12 @@ export interface UiSchemaDocument {
 /** Readable before connecting. Examples are display-only, never actions or links. */
 export interface SourceConnectionGuide {
   readonly title: string;
+  /** Start optional instructions at this shared step in each topic. */
+  readonly details?: { readonly label: string; readonly from: string };
   readonly topics: readonly { readonly id: string; readonly title: string; readonly steps: readonly string[];
     readonly action?: { readonly label: string } }[];
   readonly steps: Readonly<Record<string, { readonly text: string; readonly example?: string }>>;
-  /** Translation keys are title, topic.<id>, action.<id> and step.<id>. */
+  /** Translation keys are title, details, topic.<id>, action.<id> and step.<id>. */
   readonly i18n?: UiSchemaDocument['i18n'];
 }
 
@@ -1997,6 +1999,8 @@ export function localizeConnectionGuide(guide: SourceConnectionGuide, locale: st
     title: resolveSchemaText(guide, 'title', guide.title, locale),
     topics: guide.topics.map(topic => ({
       id: topic.id, title: resolveSchemaText(guide, 'topic.' + topic.id, topic.title, locale),
+      ...guide.details && { details: { at: topic.steps.indexOf(guide.details.from),
+        label: resolveSchemaText(guide, 'details', guide.details.label, locale) } },
       ...topic.action && { action: {
         label: resolveSchemaText(guide, 'action.' + topic.id, topic.action.label, locale) } },
       steps: topic.steps.map(id => {
@@ -2276,15 +2280,21 @@ function validConnectionGuide(guide: unknown) {
   const identifier = (key: unknown): key is string => typeof key === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(key);
   const text = (value: unknown, limit: number) => typeof value === 'string' && value.trim().length > 0
     && value.length <= limit && !/[\u0000-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2066-\u2069\ufeff]/u.test(value);
-  if (!only(guide, ['title', 'topics', 'steps', 'i18n']) || !text(guide.title, 160)
+  if (!only(guide, ['title', 'topics', 'steps', 'details', 'i18n']) || !text(guide.title, 160)
     || !Array.isArray(guide.topics) || !guide.topics.length || guide.topics.length > 12
     || !isPlainRecord(guide.steps) || Object.keys(guide.steps).length > 96) return false;
   const keys = new Map([['title', 160]]);
+  const details = guide.details;
+  if (details !== undefined) {
+    if (!only(details, ['from', 'label']) || !identifier(details.from) || !text(details.label, 128)) return false;
+    keys.set('details', 128);
+  }
   const used = new Set<string>();
   const steps = guide.steps;
   for (const topic of guide.topics) {
     if (!only(topic, ['id', 'title', 'steps', 'action']) || !identifier(topic.id) || keys.has('topic.' + topic.id)
       || !text(topic.title, 160) || !Array.isArray(topic.steps) || !topic.steps.length || topic.steps.length > 24
+      || details !== undefined && topic.steps.indexOf(details.from) < 1
       || new Set(topic.steps).size !== topic.steps.length) return false;
     keys.set('topic.' + topic.id, 160);
     if (topic.action !== undefined) {

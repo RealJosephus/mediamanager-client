@@ -30,6 +30,7 @@
           "first-start",
           "manage",
           "host",
+          "ssh",
           "build",
           "fresh",
           "create",
@@ -49,9 +50,12 @@
           "first-start",
           "manage",
           "host",
+          "ssh",
           "build",
+          "mounts",
           "backup",
           "fresh",
+          "compact",
           "copy",
           "paths",
           "import-jf",
@@ -71,7 +75,9 @@
           "first-start",
           "manage",
           "host",
+          "ssh",
           "build",
+          "mounts",
           "backup",
           "fresh",
           "inspect",
@@ -93,9 +99,12 @@
         "steps": [
           "manage",
           "host",
+          "ssh",
           "build",
+          "mounts",
           "backup",
           "source",
+          "return-instance",
           "export-jf",
           "restore",
           "check"
@@ -110,7 +119,9 @@
         "steps": [
           "manage",
           "host",
+          "ssh",
           "build",
+          "mounts",
           "backup",
           "source",
           "return-em",
@@ -148,7 +159,7 @@
         "example": "npm start"
       },
       "setup": {
-        "text": "Return to Add source. Enter your server URL, for example http://192.168.1.20:8096. Choose Set up server. Check the language, folders and network access, create the administrator and sign in."
+        "text": "Open the server address in your browser or enter it in Add source on another device. Check the language, folders and network access, create the administrator and sign in."
       },
       "backup": {
         "text": "Stop both servers. Back up the database, configuration, metadata and sidecar files together. Use writable, isolated copies and new output paths. Keep originals for rollback."
@@ -214,10 +225,26 @@
         "text": "For a first export, initialize the target Emby version and create its accounts. Stop it and copy its program data to D:/exchange/emby-template. Compare both account lists in a private terminal."
       },
       "manage": {
-        "text": "Sign in as an administrator on the server you want to use. In Manage server, choose Create or migrate a server and select this operation. The server checks its own files. The commands below are for manual operation."
+        "text": "In Manage server, sign in as an administrator to review the folders and space available to this server. You can check the plan before approving any changes."
       },
       "first-start": {
         "text": "For a first installation, supply MEDIAMANAGER_POSTGRES privately and start MediaManager. Open the server address in your browser or connect from another device. Choose an empty library, Jellyfin or Emby. The default port is 8096. The manual steps below are optional."
+      },
+      "ssh": {
+        "text": "Optional SSH access. Verify the host key independently and replace the example host and ports. Open http://127.0.0.1:18096 on the device running the tunnel. All paths refer to the server.",
+        "example": "ssh -a -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18096:127.0.0.1:8096 operator@media-host"
+      },
+      "compact": {
+        "text": "Short on space? Instead of copying below, review a compact import. It needs a stopped local SQLite file and space for PostgreSQL. Verify the server ID and paths, then add --expect-server-id ID --stopped confirmed. Start the resulting instancePath with the new schema.",
+        "example": "npm run instance:migrate -- --jellyfin auto --mode compact --output D:/exchange/incoming --postgres-url-env MEDIAMANAGER_POSTGRES --schema media"
+      },
+      "return-instance": {
+        "text": "For a complete return, review the new folder and server ID, then add --expect-server-id ID --stopped confirmed. Use the reported Jellyfin arguments. Skip the database-only steps below.",
+        "example": "npm run instance:migrate -- --return D:/exchange/media --output D:/exchange/returned --postgres-url-env MEDIAMANAGER_POSTGRES --schema media"
+      },
+      "mounts": {
+        "text": "Check media paths as the service account. For an existing rclone control session, save the mount list privately and pass its file to instance:storage with --rclone-mounts. Restore mounts before scanning.",
+        "example": "rclone rc mount/listmounts"
       }
     },
     "i18n": {
@@ -234,7 +261,7 @@
         "step.create": "用新目录创建实例。设置完成前，仅在可信局域网内开放 8096 端口。",
         "step.receipt": "出现错误立即停止。确认回执中 verified=true，核对 instancePath 和数据库架构。此命令不会切换正在使用的服务器。",
         "step.launch": "在新终端中为 MEDIAMANAGER_POSTGRES 设置同一数据库连接串，保持 MEDIAMANAGER_TARGET 未设置。将 MEDIAMANAGER_INSTANCE 设为 D:/exchange/media，MEDIAMANAGER_POSTGRES_SCHEMA 设为 media，然后启动。",
-        "step.setup": "返回“添加来源”，输入实际地址，例如 http://192.168.1.20:8096。选择“设置服务器”，确认语言、媒体文件夹和网络权限，创建管理员并登录。",
+        "step.setup": "在浏览器打开服务器地址，或在其他设备的“添加来源”中输入地址。核对语言、目录和网络访问，创建管理员并登录。",
         "step.backup": "停止两端服务，同时备份数据库、配置、元数据和旁文件。只操作隔离的可写副本，输出到全新路径。保留原件以便回退。",
         "step.copy": "将已停服的实例复制到 D:/exchange/media。包含 config、cache、log、data/metadata、data/data/device.txt 和 data/data/jellyfin.db。确保能读取原媒体路径。",
         "step.paths": "路径有变化时，将 --paths unchanged 换成 --mount-contract D:/exchange/mounts.json。逐一把 identityRoot 映射到虚拟路径 accessRoot。启动时将 MEDIAMANAGER_STORAGE 指向配套的存储配置文件。",
@@ -258,8 +285,13 @@
         "action.from-emby": "在此服务器上检查迁移",
         "action.to-jellyfin": "在此服务器上检查迁移",
         "action.to-emby": "在此服务器上检查迁移",
-        "step.manage": "使用管理员账号登录要操作的服务器，打开“管理服务器”里的“创建或迁移服务器”，选择此项。服务器会检查它能访问的文件。下面的命令供手动操作。",
-        "step.first-start": "首次安装时，为服务器私下配置 MEDIAMANAGER_POSTGRES 并启动 MediaManager。在浏览器打开服务器地址，或从其他设备连接。默认端口为 8096。可以新建空库，也可以从 Jellyfin 或 Emby 导入。以下是可选的手动操作。"
+        "step.manage": "使用管理员账号进入“管理服务器”，检查服务器可用的目录和空间。核对方案后，再决定是否执行。",
+        "step.first-start": "首次安装时，为服务器私下配置 MEDIAMANAGER_POSTGRES 并启动 MediaManager。在浏览器打开服务器地址，或从其他设备连接。默认端口为 8096。可以新建空库，也可以从 Jellyfin 或 Emby 导入。以下是可选的手动操作。",
+        "details": "手动操作说明",
+        "step.ssh": "可选的 SSH 连接。先独立核验主机密钥，替换主机和端口。在运行隧道的设备上打开 http://127.0.0.1:18096。所有路径以服务器为准。",
+        "step.compact": "空间不足时可改用紧凑迁入，跳过下面的复制流程。需要已停服的本机 SQLite 和 PostgreSQL 空间。核对服务器 ID 和路径，追加 --expect-server-id ID --stopped confirmed 再执行。以返回的 instancePath 和新 schema 启动。",
+        "step.return-instance": "完整迁回时，先核对新目录和服务器 ID，追加 --expect-server-id ID --stopped confirmed 再执行。使用回执中的 Jellyfin 启动参数，跳过下面的单独导库步骤。",
+        "step.mounts": "以服务账号检查媒体路径。已有 rclone 控制会话时，私下保存挂载清单，用 --rclone-mounts 把文件交给 instance:storage。扫描前先恢复挂载。"
       },
       "zh-TW": {
         "title": "建立或遷移伺服器",
@@ -274,7 +306,7 @@
         "step.create": "用新目錄建立執行個體。設定完成前，僅在可信任的區域網路內開放連接埠 8096。",
         "step.receipt": "出錯時立即停止。確認結果中 verified=true，核對 instancePath 和資料庫結構描述。此指令不會切換使用中的伺服器。",
         "step.launch": "在新終端機中為 MEDIAMANAGER_POSTGRES 設定相同的資料庫連線字串，保持 MEDIAMANAGER_TARGET 未設定。將 MEDIAMANAGER_INSTANCE 設為 D:/exchange/media，MEDIAMANAGER_POSTGRES_SCHEMA 設為 media，再啟動服務。",
-        "step.setup": "返回「新增來源」，輸入實際位址，例如 http://192.168.1.20:8096。選擇「設定伺服器」，確認語言、媒體資料夾和網路權限，建立管理員並登入。",
+        "step.setup": "在瀏覽器開啟伺服器位址，或在其他裝置的「新增來源」中輸入位址。核對語言、資料夾與網路存取，建立管理員並登入。",
         "step.backup": "停止兩端服務，同時備份資料庫、設定、中繼資料和附屬檔案。只操作隔離的可寫入副本，輸出到全新路徑。保留原件以便還原。",
         "step.copy": "將已停止的執行個體複製到 D:/exchange/media。包含 config、cache、log、data/metadata、data/data/device.txt 和 data/data/jellyfin.db。確保能讀取原媒體路徑。",
         "step.paths": "路徑有變更時，將 --paths unchanged 換成 --mount-contract D:/exchange/mounts.json。逐一把 identityRoot 對應到虛擬路徑 accessRoot。啟動時將 MEDIAMANAGER_STORAGE 指向配套的儲存設定檔。",
@@ -298,8 +330,13 @@
         "action.from-emby": "在此伺服器上檢查遷移",
         "action.to-jellyfin": "在此伺服器上檢查遷移",
         "action.to-emby": "在此伺服器上檢查遷移",
-        "step.manage": "使用管理員帳號登入要操作的伺服器，在「管理伺服器」中選擇「建立或遷移伺服器」及此項操作。伺服器會檢查可存取的檔案。以下指令供手動操作。",
-        "step.first-start": "首次安裝時，私下設定 MEDIAMANAGER_POSTGRES 並啟動 MediaManager。用瀏覽器開啟伺服器位址，或從其他裝置連線。預設連接埠為 8096。可建立空白媒體庫或從 Jellyfin 或 Emby 匯入。下列手動步驟為選用。"
+        "step.manage": "使用管理員帳號進入「管理伺服器」，檢查伺服器可用的資料夾和空間。核對方案後，再決定是否執行。",
+        "step.first-start": "首次安裝時，私下設定 MEDIAMANAGER_POSTGRES 並啟動 MediaManager。用瀏覽器開啟伺服器位址，或從其他裝置連線。預設連接埠為 8096。可建立空白媒體庫或從 Jellyfin 或 Emby 匯入。下列手動步驟為選用。",
+        "details": "手動操作說明",
+        "step.ssh": "如需 SSH，先獨立核驗主機金鑰，替換主機和連接埠。在執行通道的裝置上開啟 http://127.0.0.1:18096。所有路徑以伺服器為準。",
+        "step.compact": "空間不足時可改用精簡匯入，跳過下方的複製流程。需要已停用的本機 SQLite 和 PostgreSQL 空間。核對伺服器 ID 和路徑，附加 --expect-server-id ID --stopped confirmed 再執行。以傳回的 instancePath 和新 schema 啟動。",
+        "step.return-instance": "完整移回時，先核對新資料夾和伺服器 ID，附加 --expect-server-id ID --stopped confirmed 再執行。使用傳回的 Jellyfin 啟動參數，跳過下方單獨匯出資料庫的步驟。",
+        "step.mounts": "以服務帳號檢查媒體路徑。已有 rclone 控制工作階段時，私下儲存掛載清單，用 --rclone-mounts 把檔案交給 instance:storage。掃描前先恢復掛載。"
       },
       "zh-HK": {
         "title": "建立或遷移伺服器",
@@ -314,7 +351,7 @@
         "step.create": "用新目錄建立實例。設定完成前，僅在可信任的區域網絡內開放連接埠 8096。",
         "step.receipt": "出錯時立即停止。確認結果中 verified=true，核對 instancePath 和數據庫架構。此指令不會切換使用中的伺服器。",
         "step.launch": "在新終端中為 MEDIAMANAGER_POSTGRES 設定相同的數據庫連線字串，保持 MEDIAMANAGER_TARGET 未設定。將 MEDIAMANAGER_INSTANCE 設為 D:/exchange/media，MEDIAMANAGER_POSTGRES_SCHEMA 設為 media，再啟動服務。",
-        "step.setup": "返回「添加來源」，輸入實際地址，例如 http://192.168.1.20:8096。選擇「設定伺服器」，確認語言、媒體資料夾和網絡權限，建立管理員並登入。",
+        "step.setup": "在瀏覽器開啟伺服器位址，或在其他裝置的「新增來源」中輸入位址。核對語言、資料夾與網路存取，建立管理員並登入。",
         "step.backup": "停止兩端服務，同時備份數據庫、設定、元數據和附屬檔案。只操作隔離的可寫入副本，輸出到全新路徑。保留原件以便還原。",
         "step.copy": "將已停止的實例複製到 D:/exchange/media。包含 config、cache、log、data/metadata、data/data/device.txt 和 data/data/jellyfin.db。確保能讀取原媒體路徑。",
         "step.paths": "路徑有變更時，將 --paths unchanged 換成 --mount-contract D:/exchange/mounts.json。逐一把 identityRoot 對應到虛擬路徑 accessRoot。啟動時將 MEDIAMANAGER_STORAGE 指向配套的儲存設定檔。",
@@ -338,8 +375,13 @@
         "action.from-emby": "在此伺服器上檢查遷移",
         "action.to-jellyfin": "在此伺服器上檢查遷移",
         "action.to-emby": "在此伺服器上檢查遷移",
-        "step.manage": "使用管理員帳號登入要操作的伺服器，在「管理伺服器」中選擇「建立或遷移伺服器」及此項操作。伺服器會檢查可存取的檔案。以下指令供手動操作。",
-        "step.first-start": "首次安裝時，私下設定 MEDIAMANAGER_POSTGRES 並啟動 MediaManager。用瀏覽器開啟伺服器位址，或從其他裝置連線。預設連接埠為 8096。可建立空白媒體庫或從 Jellyfin 或 Emby 匯入。下列手動步驟為選用。"
+        "step.manage": "使用管理員帳號進入「管理伺服器」，檢查伺服器可用的資料夾和空間。核對方案後，再決定是否執行。",
+        "step.first-start": "首次安裝時，私下設定 MEDIAMANAGER_POSTGRES 並啟動 MediaManager。用瀏覽器開啟伺服器位址，或從其他裝置連線。預設連接埠為 8096。可建立空白媒體庫或從 Jellyfin 或 Emby 匯入。下列手動步驟為選用。",
+        "details": "手動操作說明",
+        "step.ssh": "如需 SSH，先獨立核驗主機金鑰，替換主機和連接埠。在執行通道的裝置上開啟 http://127.0.0.1:18096。所有路徑以伺服器為準。",
+        "step.compact": "空間不足時可改用精簡匯入，跳過下方的複製流程。需要已停用的本機 SQLite 和 PostgreSQL 空間。核對伺服器 ID 和路徑，附加 --expect-server-id ID --stopped confirmed 再執行。以傳回的 instancePath 和新 schema 啟動。",
+        "step.return-instance": "完整移回時，先核對新資料夾和伺服器 ID，附加 --expect-server-id ID --stopped confirmed 再執行。使用傳回的 Jellyfin 啟動參數，跳過下方單獨匯出資料庫的步驟。",
+        "step.mounts": "以服務帳號檢查媒體路徑。已有 rclone 控制工作階段時，私下儲存掛載清單，用 --rclone-mounts 把檔案交給 instance:storage。掃描前先恢復掛載。"
       },
       "ja-JP": {
         "title": "サーバーの作成と移行",
@@ -354,7 +396,7 @@
         "step.create": "新しいディレクトリに作成します。設定が終わるまでポート 8096 は信頼できるローカルネットワーク内でのみ公開します。",
         "step.receipt": "エラーがあれば停止します。verified=true と instancePath、スキーマを確認します。稼働中のサーバーは切り替わりません。",
         "step.launch": "新しいシェルで MEDIAMANAGER_POSTGRES に同じ URL を指定し、MEDIAMANAGER_TARGET は設定しません。MEDIAMANAGER_INSTANCE に D:/exchange/media、MEDIAMANAGER_POSTGRES_SCHEMA に media を設定して起動します。",
-        "step.setup": "「ソースを追加」に戻り、実際の URL（例 http://192.168.1.20:8096）を入力します。「サーバーを設定」で言語、メディアフォルダー、ネットワーク権限を確認し、管理者を作成してサインインします。",
+        "step.setup": "ブラウザーでサーバーのアドレスを開くか、別の端末の「接続先の追加」に入力します。言語、フォルダー、ネットワークを確認し、管理者を作成してログインします。",
         "step.backup": "両方のサーバーを停止し、データベース、設定、メタデータ、付随ファイルをまとめてバックアップします。隔離した書き込み可能なコピーと新しい出力先を使い、復旧用に元のデータを残します。",
         "step.copy": "停止済みのインスタンスを D:/exchange/media にコピーします。config、cache、log、data/metadata、data/data/device.txt、data/data/jellyfin.db を含め、元のメディアパスにアクセスできるようにします。",
         "step.paths": "パスを変更する場合は --paths unchanged を --mount-contract D:/exchange/mounts.json に置き換えます。各 identityRoot を仮想パス accessRoot に対応付け、起動時に MEDIAMANAGER_STORAGE で対応するストレージ設定ファイルを指定します。",
@@ -378,8 +420,13 @@
         "action.from-emby": "このサーバーで移行を確認",
         "action.to-jellyfin": "このサーバーで移行を確認",
         "action.to-emby": "このサーバーで移行を確認",
-        "step.manage": "対象サーバーに管理者でログインし、サーバー管理から作成または移行を選びます。サーバー側のファイルを確認します。以下は手動操作用です。",
-        "step.first-start": "初回は MEDIAMANAGER_POSTGRES を安全に設定して起動します。ブラウザか別の端末から接続し、空のライブラリ、Jellyfin、Emby を選びます。標準ポートは 8096。以下は手動操作用です。"
+        "step.manage": "管理者として「サーバー管理」を開き、サーバーから利用できるフォルダーと空き容量を確認します。計画を確認してから実行を承認できます。",
+        "step.first-start": "初回は MEDIAMANAGER_POSTGRES を安全に設定して起動します。ブラウザか別の端末から接続し、空のライブラリ、Jellyfin、Emby を選びます。標準ポートは 8096。以下は手動操作用です。",
+        "details": "手動で操作する手順",
+        "step.ssh": "SSH を使う場合は別の手段でホスト鍵を確認し、ホストとポートを置き換えます。トンネルを実行する端末で http://127.0.0.1:18096 を開きます。パスはサーバー側のものです。",
+        "step.compact": "空き容量が少ない場合は次のコピーを省き、コンパクトな取り込みを確認します。停止済みのローカル SQLite と PostgreSQL 用の容量が必要です。ID とパスを確認し、--expect-server-id ID --stopped confirmed を追加して実行します。返された instancePath と新しいスキーマで起動します。",
+        "step.return-instance": "すべて戻すには新しいフォルダーとサーバー ID を確認し、--expect-server-id ID --stopped confirmed を追加します。出力された Jellyfin 起動引数を使い、次のデータベース単体の手順は省きます。",
+        "step.mounts": "サービスアカウントでメディアのパスを確認します。既存の rclone 制御セッションがあればマウント一覧を非公開で保存し、--rclone-mounts で instance:storage に渡します。スキャン前にマウントを復元します。"
       },
       "de-DE": {
         "title": "Server erstellen oder umziehen",
@@ -394,7 +441,7 @@
         "step.create": "Erstelle ein neues Verzeichnis mit dem folgenden Befehl. Öffne Port 8096 bis zum Abschluss der Einrichtung nur in einem vertrauenswürdigen lokalen Netz.",
         "step.receipt": "Halte bei Fehlern an. Prüfe verified=true, instancePath und das Schema. Der laufende Server bleibt unverändert.",
         "step.launch": "Setze in einer neuen Shell MEDIAMANAGER_POSTGRES auf dieselbe URL. Lass MEDIAMANAGER_TARGET ungesetzt. Setze MEDIAMANAGER_INSTANCE auf D:/exchange/media und MEDIAMANAGER_POSTGRES_SCHEMA auf media. Starte den Server.",
-        "step.setup": "Gehe zurück zu „Quelle hinzufügen“. Gib die Server-URL ein, etwa http://192.168.1.20:8096. Wähle „Server einrichten“. Prüfe Sprache, Medienordner und Netzwerkzugriff. Erstelle das Administratorkonto und melde dich an.",
+        "step.setup": "Öffnen Sie die Serveradresse im Browser oder geben Sie sie auf einem anderen Gerät unter „Quelle hinzufügen“ ein. Prüfen Sie Sprache, Ordner und Netzwerkzugriff. Erstellen Sie das Administratorkonto und melden Sie sich an.",
         "step.backup": "Stoppe beide Server. Sichere Datenbank, Konfiguration, Metadaten und Begleitdateien zusammen. Nutze isolierte, beschreibbare Kopien und neue Ausgabepfade. Bewahre die Originale zur Wiederherstellung auf.",
         "step.copy": "Kopiere die gestoppte Instanz mit config, cache, log, data/metadata, data/data/device.txt und data/data/jellyfin.db nach D:/exchange/media. Die ursprünglichen Medienpfade müssen erreichbar sein.",
         "step.paths": "Bei geänderten Pfaden ersetze --paths unchanged durch --mount-contract D:/exchange/mounts.json. Ordne jeder identityRoot eine virtuelle accessRoot zu. Setze MEDIAMANAGER_STORAGE beim Start auf die zugehörige Speicherkonfigurationsdatei.",
@@ -418,8 +465,13 @@
         "action.from-emby": "Migration auf diesem Server prüfen",
         "action.to-jellyfin": "Migration auf diesem Server prüfen",
         "action.to-emby": "Migration auf diesem Server prüfen",
-        "step.manage": "Als Administrator anmelden. Unter Server verwalten die Erstellung oder Migration wählen. Der Server prüft seine Dateien. Die folgenden Befehle sind für die manuelle Ausführung gedacht.",
-        "step.first-start": "Beim ersten Start MEDIAMANAGER_POSTGRES vertraulich setzen und den Server starten. Im Browser oder von einem anderen Gerät verbinden und eine leere Mediathek, Jellyfin oder Emby wählen. Standardport 8096. Die manuellen Schritte sind optional."
+        "step.manage": "Öffnen Sie als Administrator die Serververwaltung und prüfen Sie die verfügbaren Ordner und den freien Platz auf dem Server. Prüfen Sie den Plan vor der Freigabe.",
+        "step.first-start": "Beim ersten Start MEDIAMANAGER_POSTGRES vertraulich setzen und den Server starten. Im Browser oder von einem anderen Gerät verbinden und eine leere Mediathek, Jellyfin oder Emby wählen. Standardport 8096. Die manuellen Schritte sind optional.",
+        "details": "Manuelle Anleitung",
+        "step.ssh": "Optionaler SSH-Zugang. Prüfen Sie den Hostschlüssel separat und passen Sie Host und Ports an. Öffnen Sie http://127.0.0.1:18096 auf dem Gerät mit dem Tunnel. Die Pfade gelten auf dem Server.",
+        "step.compact": "Bei Platzmangel können Sie die folgende Kopie überspringen und den kompakten Import prüfen. Er benötigt eine lokale SQLite-Datei des gestoppten Servers und Platz für PostgreSQL. Nach Prüfung von ID und Pfaden --expect-server-id ID --stopped confirmed ergänzen. Mit dem gemeldeten instancePath und dem neuen Schema starten.",
+        "step.return-instance": "Zur vollständigen Rückgabe neuen Ordner und Server-ID prüfen und --expect-server-id ID --stopped confirmed ergänzen. Verwenden Sie die ausgegebenen Jellyfin-Startparameter und überspringen Sie den reinen Datenbankexport.",
+        "step.mounts": "Medienpfade als Dienstkonto prüfen. Bei bestehender rclone-Steuerverbindung die Liste privat speichern und mit --rclone-mounts an instance:storage übergeben. Vor dem Scan alle Einbindungen wiederherstellen."
       },
       "es-ES": {
         "title": "Crear o migrar un servidor",
@@ -434,7 +486,7 @@
         "step.create": "Usa un directorio nuevo. Hasta terminar la configuración, abre el puerto 8096 solo en una red local de confianza.",
         "step.receipt": "Detente ante cualquier error. Comprueba verified=true, instancePath y el esquema. El comando mantiene el servidor activo sin cambios.",
         "step.launch": "Abre otro terminal con la misma URL en MEDIAMANAGER_POSTGRES y sin definir MEDIAMANAGER_TARGET. Asigna D:/exchange/media a MEDIAMANAGER_INSTANCE y media a MEDIAMANAGER_POSTGRES_SCHEMA. Inicia el servidor.",
-        "step.setup": "Vuelve a «Añadir fuente». Escribe tu URL, por ejemplo http://192.168.1.20:8096. Elige «Configurar servidor». Revisa el idioma, las carpetas multimedia y el acceso a la red, crea la cuenta de administrador e inicia sesión.",
+        "step.setup": "Abre la dirección del servidor en el navegador o escríbela en «Añadir fuente» en otro dispositivo. Revisa el idioma, las carpetas y el acceso de red. Crea la cuenta de administrador e inicia sesión.",
         "step.backup": "Detén ambos servidores. Haz una copia conjunta de la base, la configuración, los metadatos y los archivos auxiliares. Trabaja con copias aisladas y editables y usa destinos nuevos. Conserva los originales para poder volver atrás.",
         "step.copy": "Copia la instancia detenida en D:/exchange/media. Incluye config, cache, log, data/metadata, data/data/device.txt y data/data/jellyfin.db. Mantén accesibles las rutas multimedia originales.",
         "step.paths": "Si cambian las rutas, sustituye --paths unchanged por --mount-contract D:/exchange/mounts.json. Asocia cada identityRoot a su ruta virtual accessRoot. Al iniciar, indica el archivo de configuración de almacenamiento correspondiente en MEDIAMANAGER_STORAGE.",
@@ -458,8 +510,13 @@
         "action.from-emby": "Revisar en este servidor",
         "action.to-jellyfin": "Revisar en este servidor",
         "action.to-emby": "Revisar en este servidor",
-        "step.manage": "Entra como administrador. En Administrar servidor, elige crear o migrar. El servidor comprueba sus archivos. Los comandos siguientes permiten hacerlo manualmente.",
-        "step.first-start": "Para empezar, configura MEDIAMANAGER_POSTGRES en privado e inicia el servidor. Conéctate desde un navegador u otro dispositivo y elige una biblioteca vacía, Jellyfin o Emby. Puerto predeterminado 8096. Los pasos manuales son opcionales."
+        "step.manage": "Entra en la gestión del servidor como administrador. Comprueba las carpetas accesibles y el espacio disponible en el servidor antes de aprobar el plan.",
+        "step.first-start": "Para empezar, configura MEDIAMANAGER_POSTGRES en privado e inicia el servidor. Conéctate desde un navegador u otro dispositivo y elige una biblioteca vacía, Jellyfin o Emby. Puerto predeterminado 8096. Los pasos manuales son opcionales.",
+        "details": "Instrucciones manuales",
+        "step.ssh": "Si usas SSH, verifica la clave del host por separado y adapta el host y los puertos. Abre http://127.0.0.1:18096 en el dispositivo donde se ejecuta el túnel. Las rutas son las del servidor.",
+        "step.compact": "Si hay poco espacio, revisa la importación compacta en lugar de la copia siguiente. Necesitas el SQLite local detenido y espacio para PostgreSQL. Verifica el ID y las rutas, añade --expect-server-id ID --stopped confirmed y usa el instancePath devuelto y el esquema nuevo para iniciar.",
+        "step.return-instance": "Para volver con todos los datos, verifica la carpeta nueva y el ID del servidor y añade --expect-server-id ID --stopped confirmed. Usa los parámetros de Jellyfin indicados y omite la exportación de la base por separado.",
+        "step.mounts": "Comprueba las rutas con la cuenta del servicio. Si ya hay una sesión de control de rclone, guarda en privado la lista de montajes y pásala a instance:storage con --rclone-mounts. Restaura los montajes antes de analizar."
       },
       "fr-FR": {
         "title": "Créer ou migrer un serveur",
@@ -474,7 +531,7 @@
         "step.create": "Utilisez un nouveau dossier. Réservez le port 8096 à un réseau local de confiance jusqu’à la fin de la configuration.",
         "step.receipt": "Arrêtez-vous à la moindre erreur. Contrôlez verified=true, instancePath et le schéma. Le serveur actif reste inchangé.",
         "step.launch": "Dans un nouveau terminal, affectez la même URL à MEDIAMANAGER_POSTGRES et laissez MEDIAMANAGER_TARGET non défini. Réglez MEDIAMANAGER_INSTANCE sur D:/exchange/media et MEDIAMANAGER_POSTGRES_SCHEMA sur media. Démarrez le serveur.",
-        "step.setup": "Revenez à « Ajouter une source ». Entrez votre URL, par exemple http://192.168.1.20:8096. Choisissez « Configurer le serveur ». Vérifiez la langue, les dossiers multimédias et l’accès réseau, créez le compte administrateur et connectez-vous.",
+        "step.setup": "Ouvrez l’adresse du serveur dans le navigateur ou saisissez-la dans « Ajouter une source » sur un autre appareil. Vérifiez la langue, les dossiers et l’accès réseau, créez le compte administrateur et connectez-vous.",
         "step.backup": "Arrêtez les deux serveurs. Sauvegardez ensemble la base, la configuration, les métadonnées et les fichiers associés. Utilisez des copies isolées accessibles en écriture et des destinations neuves. Gardez les originaux pour la restauration.",
         "step.copy": "Copiez l’instance arrêtée dans D:/exchange/media avec config, cache, log, data/metadata, data/data/device.txt et data/data/jellyfin.db. Gardez les chemins d’origine des médias accessibles.",
         "step.paths": "Si les chemins changent, remplacez --paths unchanged par --mount-contract D:/exchange/mounts.json. Associez chaque identityRoot à son chemin virtuel accessRoot. Au démarrage, faites pointer MEDIAMANAGER_STORAGE vers le fichier de configuration du stockage correspondant.",
@@ -498,8 +555,13 @@
         "action.from-emby": "Vérifier sur ce serveur",
         "action.to-jellyfin": "Vérifier sur ce serveur",
         "action.to-emby": "Vérifier sur ce serveur",
-        "step.manage": "Connectez-vous comme administrateur. Dans la gestion du serveur, choisissez la création ou la migration. Le serveur vérifie ses fichiers. Les commandes suivantes sont facultatives.",
-        "step.first-start": "Au premier démarrage, configurez MEDIAMANAGER_POSTGRES en privé. Ouvrez le serveur depuis un navigateur ou un autre appareil. Choisissez une bibliothèque vide, Jellyfin ou Emby. Port par défaut 8096. Les étapes manuelles sont facultatives."
+        "step.manage": "Ouvrez la gestion du serveur en tant qu’administrateur. Vérifiez les dossiers accessibles et l’espace disponible sur le serveur avant de valider le plan.",
+        "step.first-start": "Au premier démarrage, configurez MEDIAMANAGER_POSTGRES en privé. Ouvrez le serveur depuis un navigateur ou un autre appareil. Choisissez une bibliothèque vide, Jellyfin ou Emby. Port par défaut 8096. Les étapes manuelles sont facultatives.",
+        "details": "Instructions manuelles",
+        "step.ssh": "Pour utiliser SSH, vérifiez la clé de l’hôte séparément et adaptez l’hôte et les ports. Ouvrez http://127.0.0.1:18096 sur l’appareil qui établit le tunnel. Les chemins concernent le serveur.",
+        "step.compact": "Si l’espace manque, préférez l’import compact à la copie ci-dessous. Il faut un fichier SQLite local à l’arrêt et de la place pour PostgreSQL. Vérifiez l’identifiant et les chemins puis ajoutez --expect-server-id ID --stopped confirmed. Démarrez avec le chemin instancePath obtenu et le nouveau schéma.",
+        "step.return-instance": "Pour un retour complet, vérifiez le nouveau dossier et l’identifiant du serveur, puis ajoutez --expect-server-id ID --stopped confirmed. Utilisez les paramètres Jellyfin obtenus et sautez les étapes d’export de la base seule.",
+        "step.mounts": "Vérifiez les chemins avec le compte du service. Si une session de contrôle rclone existe, gardez la liste des montages privée et passez-la à instance:storage avec --rclone-mounts. Rétablissez les montages avant l’analyse."
       },
       "ko-KR": {
         "title": "서버 만들기 또는 이전",
@@ -514,7 +576,7 @@
         "step.create": "새 디렉터리에 만드세요. 설정이 끝날 때까지 신뢰하는 로컬 네트워크에서만 8096 포트를 여세요.",
         "step.receipt": "오류가 나면 중단하세요. 결과에서 verified=true, instancePath와 스키마를 확인하세요. 실행 중인 서버는 전환되지 않습니다.",
         "step.launch": "새 셸에서 MEDIAMANAGER_POSTGRES에 같은 URL을 지정하고 MEDIAMANAGER_TARGET은 설정하지 마세요. MEDIAMANAGER_INSTANCE를 D:/exchange/media로, MEDIAMANAGER_POSTGRES_SCHEMA를 media로 설정한 후 시작하세요.",
-        "step.setup": "‘소스 추가’로 돌아가 실제 주소를 입력하세요. 예시는 http://192.168.1.20:8096 입니다. ‘서버 설정’에서 언어, 미디어 폴더와 네트워크 권한을 확인하고 관리자 계정을 만들어 로그인하세요.",
+        "step.setup": "브라우저에서 서버 주소를 열거나 다른 기기의 소스 추가에 입력하세요. 언어, 폴더, 네트워크 접근을 확인하고 관리자를 만든 뒤 로그인하세요.",
         "step.backup": "두 서버를 중지하고 데이터베이스, 설정, 메타데이터와 부가 파일을 함께 백업하세요. 격리된 쓰기 가능한 복사본과 새 출력 경로를 사용하고 복구할 원본을 보관하세요.",
         "step.copy": "중지한 인스턴스를 D:/exchange/media로 복사하세요. config, cache, log, data/metadata, data/data/device.txt 및 data/data/jellyfin.db를 포함하고 원래 미디어 경로에 접근할 수 있도록 하세요.",
         "step.paths": "경로가 달라지면 --paths unchanged를 --mount-contract D:/exchange/mounts.json으로 바꾸세요. 각 identityRoot를 가상 경로 accessRoot에 매핑하고 시작 시 MEDIAMANAGER_STORAGE로 해당 저장소 설정 파일을 지정하세요.",
@@ -538,8 +600,13 @@
         "action.from-emby": "이 서버에서 이전 검토",
         "action.to-jellyfin": "이 서버에서 이전 검토",
         "action.to-emby": "이 서버에서 이전 검토",
-        "step.manage": "관리자로 로그인하세요. 서버 관리에서 서버 만들기 또는 이전을 선택하세요. 서버가 자체 파일을 확인합니다. 아래 명령은 수동 작업용입니다.",
-        "step.first-start": "처음에는 MEDIAMANAGER_POSTGRES를 안전하게 설정하고 서버를 시작하세요. 브라우저나 다른 기기에서 연결해 빈 라이브러리, Jellyfin 또는 Emby를 선택합니다. 기본 포트는 8096입니다. 아래 수동 단계는 선택 사항입니다."
+        "step.manage": "관리자로 서버 관리에 들어가 서버에서 사용할 수 있는 폴더와 여유 공간을 확인하세요. 계획을 검토한 뒤 변경을 승인할 수 있습니다.",
+        "step.first-start": "처음에는 MEDIAMANAGER_POSTGRES를 안전하게 설정하고 서버를 시작하세요. 브라우저나 다른 기기에서 연결해 빈 라이브러리, Jellyfin 또는 Emby를 선택합니다. 기본 포트는 8096입니다. 아래 수동 단계는 선택 사항입니다.",
+        "details": "수동 작업 안내",
+        "step.ssh": "SSH를 사용하려면 호스트 키를 별도로 확인하고 호스트와 포트를 바꾸세요. 터널을 실행하는 기기에서 http://127.0.0.1:18096 을 여세요. 경로는 서버 기준입니다.",
+        "step.compact": "공간이 부족하면 아래 복사 대신 간소화된 가져오기를 검토하세요. 중지된 로컬 SQLite와 PostgreSQL 공간이 필요합니다. ID와 경로를 확인하고 --expect-server-id ID --stopped confirmed 를 추가하세요. 반환된 instancePath와 새 스키마로 시작하세요.",
+        "step.return-instance": "전체를 되돌리려면 새 폴더와 서버 ID를 확인하고 --expect-server-id ID --stopped confirmed 를 추가하세요. 출력된 Jellyfin 시작 인수를 사용하고 아래 데이터베이스만 내보내는 단계는 건너뛰세요.",
+        "step.mounts": "서비스 계정으로 미디어 경로를 확인하세요. 기존 rclone 제어 세션이 있으면 마운트 목록을 비공개로 저장하고 instance:storage 에 --rclone-mounts 로 전달하세요. 스캔 전에 마운트를 복원하세요."
       },
       "he-IL": {
         "title": "יצירה או העברה של שרת",
@@ -554,7 +621,7 @@
         "step.create": "יש להשתמש בתיקייה חדשה. עד לסיום ההגדרה יש לפתוח את יציאה 8096 ברשת מקומית מהימנה בלבד.",
         "step.receipt": "אם אירעה שגיאה יש לעצור. יש לבדוק את verified=true, את instancePath ואת הסכמה. השרת הפעיל יישאר ללא שינוי.",
         "step.launch": "במסוף חדש יש להגדיר את אותה כתובת ב־MEDIAMANAGER_POSTGRES ולהשאיר את MEDIAMANAGER_TARGET ללא ערך. יש להגדיר את MEDIAMANAGER_INSTANCE ל־D:/exchange/media ואת MEDIAMANAGER_POSTGRES_SCHEMA ל־media ולהפעיל את השרת.",
-        "step.setup": "יש לחזור אל ״הוספת מקור״ ולהזין את כתובת השרת, לדוגמה http://192.168.1.20:8096. בחרו ״הגדרת השרת״, בדקו את השפה, תיקיות המדיה והרשאות הרשת, צרו חשבון מנהל והיכנסו.",
+        "step.setup": "יש לפתוח את כתובת השרת בדפדפן או להזין אותה בהוספת מקור במכשיר אחר. לאחר בדיקת השפה, התיקיות והגישה לרשת, יש ליצור חשבון מנהל ולהיכנס.",
         "step.backup": "יש לעצור את שני השרתים ולגבות יחד את מסד הנתונים, ההגדרות, המטא־נתונים והקבצים הנלווים. יש לעבוד עם עותקים מבודדים הניתנים לכתיבה ועם נתיבי פלט חדשים. שמרו את המקור לשחזור.",
         "step.copy": "יש להעתיק את המופע שהופסק אל D:/exchange/media כולל config, cache, log, data/metadata, data/data/device.txt וגם data/data/jellyfin.db. חשוב להשאיר את נתיבי המדיה המקוריים נגישים.",
         "step.paths": "אם הנתיבים משתנים יש להחליף את --paths unchanged באפשרות --mount-contract D:/exchange/mounts.json. יש למפות כל identityRoot לנתיב הווירטואלי accessRoot ולהגדיר ב־MEDIAMANAGER_STORAGE את קובץ הגדרות האחסון המתאים בעת ההפעלה.",
@@ -578,8 +645,13 @@
         "action.from-emby": "בדיקה בשרת זה",
         "action.to-jellyfin": "בדיקה בשרת זה",
         "action.to-emby": "בדיקה בשרת זה",
-        "step.manage": "היכנסו כמנהלי השרת ובחרו יצירה או העברה דרך ניהול השרת. השרת בודק את הקבצים שלו. הפקודות הבאות מיועדות לביצוע ידני.",
-        "step.first-start": "בהתקנה ראשונה הגדירו את MEDIAMANAGER_POSTGRES באופן פרטי והפעילו את השרת. התחברו מדפדפן או ממכשיר אחר ובחרו ספרייה ריקה, Jellyfin או Emby. יציאת ברירת המחדל היא 8096. השלבים הידניים בהמשך הם לבחירתכם."
+        "step.manage": "יש לפתוח את ניהול השרת כמנהל ולבדוק אילו תיקיות זמינות לשרת וכמה מקום פנוי יש בו. אפשר לעבור על התוכנית לפני אישור השינויים.",
+        "step.first-start": "בהתקנה ראשונה הגדירו את MEDIAMANAGER_POSTGRES באופן פרטי והפעילו את השרת. התחברו מדפדפן או ממכשיר אחר ובחרו ספרייה ריקה, Jellyfin או Emby. יציאת ברירת המחדל היא 8096. השלבים הידניים בהמשך הם לבחירתכם.",
+        "details": "הוראות לביצוע ידני",
+        "step.ssh": "לחיבור SSH יש לאמת את מפתח המארח בנפרד ולהחליף את שם המארח והיציאות. יש לפתוח http://127.0.0.1:18096 במכשיר שבו פועלת המנהרה. הנתיבים מתייחסים לשרת.",
+        "step.compact": "אם המקום מוגבל ניתן לבחור בייבוא חסכוני ולדלג על ההעתקה שבהמשך. דרושים קובץ SQLite מקומי מושבת ומקום ל־PostgreSQL. יש לבדוק את המזהה והנתיבים ולהוסיף --expect-server-id ID --stopped confirmed ולהפעיל עם instancePath שהתקבל והסכמה החדשה.",
+        "step.return-instance": "להחזרה מלאה יש לבדוק את התיקייה החדשה ואת מזהה השרת ואז להוסיף --expect-server-id ID --stopped confirmed. יש להשתמש בפרמטרים שהוחזרו עבור Jellyfin ולדלג על ייצוא מסד הנתונים בנפרד.",
+        "step.mounts": "יש לבדוק נתיבי מדיה מחשבון השירות. אם כבר קיים חיבור שליטה ב־rclone יש לשמור את רשימת העיגונים באופן פרטי ולהעביר אותה אל instance:storage באמצעות --rclone-mounts. יש לשחזר עיגונים לפני הסריקה."
       },
       "ar-EG": {
         "title": "إنشاء خادم أو ترحيله",
@@ -594,7 +666,7 @@
         "step.create": "استخدم مجلدًا جديدًا. افتح المنفذ 8096 على شبكة محلية موثوقة فقط حتى يكتمل الإعداد.",
         "step.receipt": "توقف عند حدوث أي خطأ. تحقق من verified=true ومن قيمة instancePath واسم المخطط. يبقى الخادم النشط كما هو.",
         "step.launch": "افتح طرفية جديدة واضبط MEDIAMANAGER_POSTGRES على العنوان نفسه واترك MEDIAMANAGER_TARGET دون تعيين. اضبط MEDIAMANAGER_INSTANCE على D:/exchange/media وMEDIAMANAGER_POSTGRES_SCHEMA على media ثم ابدأ الخادم.",
-        "step.setup": "ارجع إلى «إضافة مصدر» وأدخل عنوان خادمك مثل http://192.168.1.20:8096. اختر «إعداد الخادم» وراجع اللغة ومجلدات الوسائط والوصول عبر الشبكة ثم أنشئ حساب المسؤول وسجّل الدخول.",
+        "step.setup": "افتح عنوان الخادم في المتصفح أو أدخله في «إضافة مصدر» على جهاز آخر. تحقق من اللغة والمجلدات والوصول عبر الشبكة، ثم أنشئ حساب المسؤول وسجّل الدخول.",
         "step.backup": "أوقف الخادمين وانسخ قاعدة البيانات والإعدادات والبيانات الوصفية والملفات المرافقة احتياطيًا معًا. استخدم نسخًا معزولة قابلة للكتابة ومسارات إخراج جديدة. احتفظ بالأصول للرجوع إليها.",
         "step.copy": "انسخ المثيل المتوقف إلى D:/exchange/media مع config وcache وlog وdata/metadata وdata/data/device.txt وdata/data/jellyfin.db. حافظ على إمكانية الوصول إلى مسارات الوسائط الأصلية.",
         "step.paths": "إذا تغيّرت المسارات فضع --mount-contract D:/exchange/mounts.json بدلًا من --paths unchanged. اربط كل identityRoot بمساره الافتراضي accessRoot واضبط MEDIAMANAGER_STORAGE على ملف إعداد التخزين المطابق عند التشغيل.",
@@ -618,9 +690,18 @@
         "action.from-emby": "المراجعة على هذا الخادم",
         "action.to-jellyfin": "المراجعة على هذا الخادم",
         "action.to-emby": "المراجعة على هذا الخادم",
-        "step.manage": "سجّل الدخول كمسؤول واختر إنشاء خادم أو نقله من إدارة الخادم. يفحص الخادم ملفاته. الأوامر التالية للتنفيذ اليدوي.",
-        "step.first-start": "عند التثبيت الأول، اضبط MEDIAMANAGER_POSTGRES بسرية وشغّل الخادم. اتصل من المتصفح أو جهاز آخر واختر مكتبة فارغة أو Jellyfin أو Emby. المنفذ الافتراضي 8096. الخطوات اليدوية التالية اختيارية."
+        "step.manage": "افتح إدارة الخادم بحساب مسؤول وتحقق من المجلدات المتاحة والمساحة الفارغة على الخادم. راجع الخطة قبل الموافقة على التغييرات.",
+        "step.first-start": "عند التثبيت الأول، اضبط MEDIAMANAGER_POSTGRES بسرية وشغّل الخادم. اتصل من المتصفح أو جهاز آخر واختر مكتبة فارغة أو Jellyfin أو Emby. المنفذ الافتراضي 8096. الخطوات اليدوية التالية اختيارية.",
+        "details": "خطوات يدوية",
+        "step.ssh": "عند استخدام SSH تحقّق من مفتاح المضيف بشكل مستقل واضبط المضيف والمنافذ. افتح http://127.0.0.1:18096 على الجهاز الذي يشغّل النفق. المسارات تخص الخادم.",
+        "step.compact": "عندما تكون المساحة محدودة، راجع الاستيراد المضغوط وتخطّ النسخ أدناه. يلزم ملف SQLite محلي متوقف ومساحة لـ PostgreSQL. تحقّق من المعرّف والمسارات وأضف --expect-server-id ID --stopped confirmed ثم شغّل باستخدام instancePath الناتج والمخطط الجديد.",
+        "step.return-instance": "للعودة الكاملة تحقّق من المجلد الجديد ومعرّف الخادم ثم أضف --expect-server-id ID --stopped confirmed. استخدم معاملات Jellyfin الناتجة وتخطّ تصدير قاعدة البيانات المنفصل أدناه.",
+        "step.mounts": "تحقّق من المسارات بحساب الخدمة. عند وجود جلسة تحكم rclone احفظ قائمة نقاط الربط بشكل خاص ومرّر الملف إلى instance:storage باستخدام --rclone-mounts. أعد نقاط الربط قبل الفحص."
       }
+    },
+    "details": {
+      "from": "host",
+      "label": "Manual instructions"
     }
   },
   "sourceMark": "app",

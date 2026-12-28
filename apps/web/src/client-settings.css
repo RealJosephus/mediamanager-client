@@ -456,6 +456,9 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .connection-guide { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
 .connection-guide :is(ol, h3, p) { margin: 0; padding: 0; }
 .connection-guide h3 { font-size: 17px; }
+.connection-guide details { min-width: 0; }
+.connection-guide summary { cursor: pointer; padding-block: 12px; font-weight: 600; }
+.connection-guide details[open] summary { margin-bottom: var(--mm-space-sm); }
 .connection-guide li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--mm-space-sm); }
 .connection-guide li > span {
   display: grid; place-items: center; height: 24px; border-radius: 50%; background: var(--mm-surface-3);

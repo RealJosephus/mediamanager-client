@@ -20,6 +20,8 @@ endpoint. Never place credentials or session tokens in returned pages.
 
 A source may also publish a static `connectionGuide` for readers who have no server address yet. The host can render this example offline.
 
+An optional `details` object on the guide groups instructions for readers who want more detail. Its `from` value names a shared step that follows at least one introductory step in each topic. Provide a `label` of up to 128 characters and translate it with the key `details`. The client shows the introduction first. Expanding further steps or advancing to them on a TV stays offline.
+
 ```json
 {
   "connectionGuide": {

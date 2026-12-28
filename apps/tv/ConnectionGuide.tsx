@@ -48,7 +48,7 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
   }
   return <FormScroll key={JSON.stringify(reading)}>
     {topic && instruction ? <>
-      {topic.action && pluginId && hub && slot?.address && revision && !reading.step && <Action primary light={light} label={topic.action.label}
+      {topic.action && pluginId && hub && slot?.address && revision && !reading.step && <Action preferred primary light={light} label={topic.action.label}
         press={() => flow.begin(hub, { pluginId, guideTopic: topic.id, address: slot.address!,
           id: createLibraryDeviceId(), deviceId: slot.deviceId, admin: { slotId: slot.slotId, revision } })} />}
       <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
@@ -61,7 +61,9 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
       </TVStatusGroup>
       <View className="flex-row flex-wrap gap-2">
         {reading.step > 0 && <Action light={light} label={t('home:previous')} press={() => readGuide({ ...reading, step: reading.step - 1 })} />}
-        {reading.step + 1 < topic.steps.length && <Action light={light} preferred primary label={t('home:next')}
+        {reading.step + 1 < topic.steps.length && <Action light={light}
+          preferred={!!reading.step || !(topic.action && pluginId && hub && slot?.address && revision)} primary
+          label={topic.details?.at === reading.step + 1 ? topic.details.label : t('home:next')}
           press={() => readGuide({ ...reading, step: reading.step + 1 })} />}
         <Action light={light} label={t('admin:back', { name: guide.title })} press={() => readGuide(guideBack(reading))} />
       </View>
