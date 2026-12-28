@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
@@ -153,8 +154,10 @@ const server = createServer(async (req, res) => {
   if (route === 'Plugins' && url.searchParams.get('includeNodeDetails') === 'true') return json([]);
   if (route === 'Packages') {
     assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
+    const repositoryUrl = 'https://repository.example/index.json';
     return json([{ name: 'Fixture', guid: movie, owner: 'Publisher', NodePackage: { id: 'fixture', retained: true }, versions: [{
-      name: 'Fixture', owner: 'Publisher', version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl: 'https://repository.example/index.json',
+      name: 'Fixture', owner: 'Publisher', version: '1.0.0', checksum: 'a'.repeat(64), repositoryUrl,
+      source: createHash('sha256').update(repositoryUrl).digest('hex'),
     }] }]);
   }
   if (route === 'Packages/Installed/Fixture') {
@@ -163,6 +166,8 @@ const server = createServer(async (req, res) => {
     assert.equal(url.searchParams.get('assemblyGuid'), movie);
     assert.equal(url.searchParams.get('installOnly'), 'true');
     assert.equal(url.searchParams.get('retained'), 'true');
+    assert.equal(url.searchParams.has('installedSource'), false);
+    assert.equal(url.searchParams.has('installedAutoUpdate'), false);
     assert.equal(url.searchParams.get('catalogOwner'), 'Publisher');
     assert.equal(url.searchParams.get('includeNodeDetails'), 'true');
     installStarted.resolve();
@@ -484,6 +489,9 @@ try {
       const controller = new AbortController();
       assert.match(detail.values['release:0'], /Reinstalling will reuse the saved data and settings/);
       assert.match(detail.values['release:0'], /Status after installation · Disabled/);
+      assert.match(detail.values['release:0'], /Automatic updates · Disabled/);
+      const install = detail.schema.sections.flatMap(section => section.fields).find(field => field.id === 'install:0');
+      assert.match(install.confirmMessage, /Automatic updates · Disabled/);
       const pending = connected.performAdminAction('install:0', {}, detail.baselineSnapshot, { id: attempt, signal: controller.signal });
       await Promise.race([installStarted.promise, pending.then(() => assert.fail('Installation ended before admission'))]);
       controller.abort();
