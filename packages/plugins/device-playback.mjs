@@ -515,6 +515,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
   async function setPlaybackReceiver(enabled, controls, signal) {
     const commands = [];
     if (enabled && controls?.messages) commands.push('DisplayMessage');
+    if (enabled && controls?.itemPreviews) commands.push('DisplayContent');
     if (enabled && controls?.queueModes) {
       commands.push('SetRepeatMode', orderField === 'Shuffle' ? 'SetShuffle' : 'SetShuffleQueue');
     }
@@ -535,7 +536,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     }) });
   }
 
-  /** @param {unknown} message @returns {Command | QueueEdit | Notice | undefined} */
+  /** @param {unknown} message @returns {import('../plugin-sdk/src/index.ts').SourceReceiverEvent | undefined} */
   function decodeDeviceCommand(message) {
     if (!message || typeof message !== 'object') return;
     const { MessageType, Data: data, ServerId } = /** @type {Row} */ (message);
@@ -545,6 +546,11 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     // signed-in account on every command, including volume and track changes.
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
     if (!matches(data.ControllingUserId, userId)) return;
+    if (MessageType === 'GeneralCommand' && data.Name === 'DisplayContent') {
+      const itemId = commandItems([data.Arguments?.ItemId], numericItemIds)?.[0];
+      if (!itemId || /^0+$/.test(identity(itemId)) || !numericItemIds && !/^[a-f0-9]{32}$/i.test(identity(itemId))) return;
+      return { type: 'preview', itemId };
+    }
     if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, orderField)
       ?? (acceptQueueEdits ? decodeQueueEdit(data) : undefined);
     if (MessageType === 'Playstate') {

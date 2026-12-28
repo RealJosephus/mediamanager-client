@@ -324,7 +324,7 @@ if (!sqlite) {
   assert.ok(receiving.length);
   assert.ok(receiving.every(r => r.connections.length === 1 && r.connections[0] === restored.connection),
     'Opening the receiver must reuse the connection that refreshed the catalog');
-  const idle = ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'];
+  const idle = ['DisplayMessage', 'DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'];
   assert.deepEqual(capabilities[0].commands, idle);
   assert.ok(receiving.every(row => idle.every(name => row.commands.includes(name))));
   assert.deepEqual(capabilities.at(-1).playable, []);

@@ -2819,6 +2819,22 @@ export function createLibraryHub(
         'audio-track', 'subtitle-track', 'previous', 'next', 'repeat', 'shuffle', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
       return sendDeviceCommand(target.slotId, target.id, command, target.revision);
     },
+    async receiverPreview(slotId: string, id: string, signal?: AbortSignal) {
+      const owner = deviceSession(slotId);
+      const listening = () => {
+        const receiver = receivers.get(slotId);
+        return receiver?.enabled && receiver.owner === owner;
+      };
+      if (!owner.receiverPreview || !listening()) throw Error('forbidden');
+      const card = await withPersonalAccess(slotId, 'online', () => {
+        signal?.throwIfAborted();
+        if (!listening()) throw Error('forbidden');
+        return owner.receiverPreview!(id, signal);
+      });
+      signal?.throwIfAborted();
+      if (deviceSession(slotId) !== owner || !listening() || card.id !== id || !card.title?.trim()) throw Error('configuration-changed');
+      return card;
+    },
     async receiverMedia(slotId: string, id: string, versionId?: string): Promise<LibraryReceiverMedia> {
       const owner = deviceSession(slotId);
       if (!owner.receiverMedia || !runtimes.get(slotId)?.slot.capabilities.includes('audioCasting')) {
@@ -2841,8 +2857,10 @@ export function createLibraryHub(
       if (!enabled) return withdrawReceiver(slotId);
       const owner = deviceSession(slotId);
       const audio = owner.receiverMedia && runtimes.get(slotId)?.slot.capabilities.includes('audioCasting');
+      const supported = controls && { ...controls, ...controls.audioPlayback && !audio && { audioPlayback: false },
+        ...controls.itemPreviews && !owner.receiverPreview && { itemPreviews: false } };
       return withRevocableWrite(slotId, 'device', (_, signal) =>
-        announceReceiver(slotId, owner, true, controls?.audioPlayback && !audio ? { ...controls, audioPlayback: false } : controls, signal));
+        announceReceiver(slotId, owner, true, supported, signal));
     },
     async decodeDeviceCommand(slotId: string, message: unknown) {
       const owner = deviceSession(slotId);

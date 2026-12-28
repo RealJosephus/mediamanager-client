@@ -151,6 +151,15 @@ export function mediaHeading(item: SourceMediaCard | LibraryMovie | LibrarySerie
   return { heading: item.title, text: item.title, subtitle: undefined, code: undefined, name: undefined };
 }
 
+export function receiverPreviewLayout(card: SourceMediaCard) {
+  const shape = ['track', 'album', 'artist', 'audiobook', 'playlist'].includes(card.kind) ? 'square' as const
+    : ['episode', 'photo', 'photo-album', 'channel', 'program', 'video', 'trailer', 'recording', 'library'].includes(card.kind)
+      ? 'landscape' as const : 'poster' as const;
+  const years = card.year && card.endYear && card.endYear > card.year ? card.year + '–' + card.endYear : card.year;
+  const facts = [years, card.duration > 0 && formatPlaybackTime(card.duration)].filter(Boolean).join(' · ');
+  return { ...mediaHeading(card), facts, shape, ratio: shape === 'square' ? 1 : shape === 'landscape' ? 16 / 9 : 2 / 3 };
+}
+
 // Some sources substitute a padded SxxExx identifier when a title is missing.
 export function episodeTitle(item: Pick<SourceMediaCard, 'title' | 'seasonNumber' | 'episodeNumber'>, ...labels: string[]) {
   const title = item.title.trim();

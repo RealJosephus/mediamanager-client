@@ -95,6 +95,14 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     assert.equal(media.track.artist, 'Luna');
     assert.equal(media.versionId, version);
     assert.doesNotMatch(JSON.stringify(media), /private/);
+    const preview = await session.receiverPreview!(movie, AbortSignal.timeout(2000));
+    assert.equal(preview.kind, 'track');
+    assert.equal(preview.title, song.Name);
+    assert.doesNotMatch(JSON.stringify(preview), /private/);
+    await assert.rejects(session.receiverPreview!(movie, AbortSignal.abort()), /forbidden/);
+    song.Id = version;
+    await assert.rejects(session.receiverPreview!(movie), /forbidden/);
+    song.Id = movie;
     await assert.rejects(session.receiverMedia!(movie, user), /version-unavailable/);
     song.PlayAccess = 'None';
     await assert.rejects(session.receiverMedia!(movie, version), /forbidden/);
@@ -146,6 +154,16 @@ for (const [name, connect] of [['MediaManager', manager], ['Jellyfin', jellyfin]
     await session.setPlaybackReceiver!(false);
     assert.equal(JSON.parse(calls.at(-1)!.body!).SupportsMediaControl, false);
     assert.equal(calls.length, total + 4);
+    await session.setPlaybackReceiver!(true, { volume: false, mute: false, itemPreviews: true });
+    assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands, ['DisplayContent']);
+    const mirror = (ItemId: unknown, ControllingUserId = user, ServerId = 'server') =>
+      session.decodeDeviceCommand!({ MessageType: 'GeneralCommand', ServerId, Data: { Name: 'DisplayContent', ControllingUserId,
+        Arguments: { ItemId, ItemName: 'Untrusted', Url: 'https://other.invalid/private', ItemType: 'Movie' } } });
+    assert.deepEqual(await mirror(movie), { type: 'preview', itemId: movie });
+    assert.deepEqual(await mirror(42), name === 'Emby' ? { type: 'preview', itemId: '42' } : undefined);
+    assert.equal(await mirror(movie, 'other'), undefined);
+    assert.equal(await mirror(movie, user, 'other'), undefined);
+    for (const id of [null, 0, '0'.repeat(32), 'a/b', 'https://other.invalid/movie', [movie]]) assert.equal(await mirror(id), undefined);
     await session.setPlaybackReceiver!(true, { volume: false, mute: false, queueModes: true });
     assert.deepEqual(JSON.parse(calls.at(-1)!.body!).SupportedCommands,
       ['SetRepeatMode', name === 'Emby' ? 'SetShuffle' : 'SetShuffleQueue']);

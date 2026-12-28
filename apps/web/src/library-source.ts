@@ -121,13 +121,14 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void, cata
   function call<K extends keyof WorkerCommands>(method: K, ...args: Parameters<WorkerCommands[K]>) {
     return new Promise<Awaited<ReturnType<WorkerCommands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
-      const signal = method === 'searchCatalog' ? args[3] as AbortSignal | undefined : undefined;
+      const signalAt = method === 'searchCatalog' ? 3 : method === 'receiverPreview' ? 2 : undefined;
+      const signal = signalAt === undefined ? undefined : args[signalAt] as AbortSignal | undefined;
       signal?.throwIfAborted();
       const id = ++serial;
       const stop = method === 'update' && args[1] === 'stop' && typeof args[0] === 'string' ? args[0] : undefined;
       function cancel() {
         if (!pending.delete(id)) return;
-        worker.postMessage({ cancelSearch: id });
+        worker.postMessage({ cancelRead: id });
         reject(signal?.reason);
       }
       signal?.addEventListener('abort', cancel, { once: true });
@@ -136,7 +137,7 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void, cata
         resolve: value => { detach(); resolve(value as Awaited<ReturnType<WorkerCommands[K]>>); },
         reject: reason => { detach(); reject(reason); }, stop,
       });
-      try { worker.postMessage({ id, method, args: signal ? args.slice(0, 3) : args }); }
+      try { worker.postMessage({ id, method, args: signal ? args.slice(0, signalAt) : args }); }
       catch (error) { pending.delete(id); detach(); reject(error); }
     });
   }
@@ -167,6 +168,7 @@ export function openLibrarySource(host?: LibraryHost) {
     realtimeSlots: realtime.connections,
     setPlaybackReceiver: (...args) => call('setPlaybackReceiver', ...args),
     decodeDeviceCommand: (...args) => call('decodeDeviceCommand', ...args),
+    receiverPreview: (...args) => call('receiverPreview', ...args),
   };
   const worker = openPluginWorker(host, () => {
     closed = true;
@@ -281,8 +283,9 @@ export function openLibrarySource(host?: LibraryHost) {
     saveSearchGroup: (group: Parameters<Hub['saveSearchGroup']>[0]) => call('saveSearchGroup', group),
     removeSearchGroup: (id: string) => call('removeSearchGroup', id),
     openReceiver(slotId: string, state: Parameters<typeof openPlaybackReceiver>[2],
-      deliver: Parameters<typeof openPlaybackReceiver>[3], display?: Parameters<typeof openPlaybackReceiver>[5]) {
-      const receiver = openPlaybackReceiver(deviceSource, slotId, state, deliver, receiverTransport(realtime), display, true);
+      deliver: Parameters<typeof openPlaybackReceiver>[3], display?: Parameters<typeof openPlaybackReceiver>[5],
+      previews?: Parameters<typeof openPlaybackReceiver>[7]) {
+      const receiver = openPlaybackReceiver(deviceSource, slotId, state, deliver, receiverTransport(realtime), display, true, previews);
       let closingReceiver: Promise<void> | undefined;
       function close() {
         return closingReceiver ??= receiver.close().finally(() => { receivers.delete(close); });

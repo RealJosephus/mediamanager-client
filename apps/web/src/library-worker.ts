@@ -143,6 +143,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'decodeDeviceCommand': return hub.decodeDeviceCommand(...command.args);
     case 'playbackDevices': return hub.playbackDevices(...command.args);
     case 'receiverMedia': return hub.receiverMedia(...command.args);
+    case 'receiverPreview': return hub.receiverPreview(...command.args);
     case 'readDeviceQueue': return hub.readDeviceQueue(...command.args);
     case 'editDeviceQueue': return hub.editDeviceQueue(...command.args);
     case 'playOnDevice': return hub.playOnDevice(...command.args);
@@ -329,10 +330,10 @@ function respond(data: LibraryRequest, run: () => Promise<unknown>) {
   );
 }
 
-const searches = new Map<number, AbortController>();
-self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePort } | { cancelSearch: number }>) => {
-  if ('cancelSearch' in data) {
-    searches.get(data.cancelSearch)?.abort();
+const reads = new Map<number, AbortController>();
+self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePort } | { cancelRead: number }>) => {
+  if ('cancelRead' in data) {
+    reads.get(data.cancelRead)?.abort();
     return;
   }
   if ('hostPort' in data) {
@@ -340,15 +341,16 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  if (data.method === 'searchCatalog') {
+  if (data.method === 'searchCatalog' || data.method === 'receiverPreview') {
     // Register before waiting for authentication so even a queued request can be cancelled.
     const controller = new AbortController();
-    searches.set(data.id, controller);
-    data.args[3] = controller.signal;
+    reads.set(data.id, controller);
+    if (data.method === 'searchCatalog') data.args[3] = controller.signal;
+    else data.args[2] = controller.signal;
     respond(data, () => authLifecycle.then(() => {
       controller.signal.throwIfAborted();
       return execute(data);
-    }).finally(() => searches.delete(data.id)));
+    }).finally(() => reads.delete(data.id)));
     return;
   }
   // Keep the start and cancel of each independent operation on the same

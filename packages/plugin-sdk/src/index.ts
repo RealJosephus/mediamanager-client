@@ -994,6 +994,8 @@ export interface SourceReceiverControls {
   queueEdits?: boolean;
   /** The foreground receiver can present plain, non-interactive notices. */
   messages?: boolean;
+  /** While idle the receiver can display a catalog item from this account. */
+  itemPreviews?: boolean;
 }
 
 /** Only for the receiving surface. Never a media control or an outgoing command. */
@@ -1010,7 +1012,9 @@ export type SourceQueueEditCommand =
   | { type: 'move-entry'; queueId: string; index: number }
   | { type: 'remove-entries'; queueIds: readonly string[] };
 export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand;
-export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage;
+/** A controller may identify an item. Only the receiving source supplies its content. */
+export interface SourceReceiverPreview { type: 'preview'; itemId: string }
+export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage | SourceReceiverPreview;
 /** Resolve a remote item under the receiving account. No playback grant is
  * issued until the host chooses the appropriate preparation method. */
 export type SourceReceiverMedia =
@@ -1159,6 +1163,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   listPlaybackDevices?(media?: SourceDeviceMedia): Promise<readonly SourcePlaybackDevice[]>;
   /** Optional for audioCasting. Omission keeps this surface a video-only receiver. */
   receiverMedia?(itemId: string, versionId?: string): Promise<SourceReceiverMedia>;
+  /** Read an item for display without preparing playback or changing watch state. */
+  receiverPreview?(itemId: string, signal?: AbortSignal): Promise<import('./presentation.ts').SourceMediaCard>;
   /** Fetch only when the viewer opens a queue. Recheck the device revision. */
   readDeviceQueue?(device: string, revision: string): Promise<SourceDeviceQueue>;
   /** Re-read the ordered entries before accepting any edit of a reviewed queue. */

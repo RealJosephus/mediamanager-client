@@ -1,12 +1,39 @@
-import type { ReceiverMessage } from '@mediamanager/app-state/playback-receiver';
+import type { ReceiverMessage, ReceiverPreview } from '@mediamanager/app-state/playback-receiver';
+import { receiverPreviewLayout } from '@mediamanager/app-state/video';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { ComponentType } from 'react';
-import { TVFocusGuideView, TVTextScrollView, View, type ScrollViewProps } from 'react-native';
+import { TVFocusGuideView, TVTextScrollView, useWindowDimensions, View, type ScrollViewProps } from 'react-native';
+import { TVCardArtwork } from './TVCard';
 import { Action } from './Action';
 import { Modal } from './LocalizedModal';
 import { Text } from './LocalizedText';
 
 const Body = TVTextScrollView as unknown as ComponentType<Pick<ScrollViewProps, 'children' | 'style' | 'accessibilityLabel'>>;
+
+export function TVReceiverPreview({ preview }: { preview: ReceiverPreview }) {
+  const t = useMessages();
+  const { width, height } = useWindowDimensions();
+  const card = preview.state === 'ready' ? preview.card : undefined;
+  const layout = card && receiverPreviewLayout(card);
+  return <View style={{ width: '88%', maxHeight: '65%', gap: 20, alignItems: 'center' }}>
+    {card && layout ? <View style={{ flexDirection: 'row', flexShrink: 1, alignItems: 'center', gap: 32 }}>
+      <TVCardArtwork card={card} shape={layout.shape} ratio={layout.ratio} width={Math.min(width * .32, height * .48 * layout.ratio)} />
+      <Body key={card.id} style={{ flex: 1, maxHeight: height * .48 }} accessibilityLabel={layout.text}>
+        <Text accessibilityRole="header" accessibilityLiveRegion="polite" lang={card.titleLanguage}
+          className="text-ink text-3xl font-semibold">{layout.heading}</Text>
+        {!!layout.subtitle && <Text className="text-ink text-xl" lang={card.titleLanguage}>{layout.subtitle}</Text>}
+        {!!layout.facts && <Text className="text-secondary text-lg">{layout.facts}</Text>}
+        {!!card.overview && <Text className="text-ink text-xl" style={{ marginTop: 16 }} lang={card.overviewLanguage}>{card.overview}</Text>}
+      </Body>
+    </View> : <Text className="text-ink text-xl" accessibilityLiveRegion="polite">
+      {t(preview.state === 'loading' ? 'library:loading' : 'library:requestError')}
+    </Text>}
+    <View className="flex-row gap-4">
+      {preview.state === 'failed' && <Action primary label={t('common:retry')} press={preview.retry} />}
+      <Action preferred label={t('common:close')} press={preview.dismiss} />
+    </View>
+  </View>;
+}
 
 export function TVReceiverMessage({ message, server }: { message: ReceiverMessage; server: string }) {
   const t = useMessages();

@@ -6,7 +6,8 @@ import { useRoomSession, type SyncLibraryView } from '@mediamanager/app-state/sy
 import { openTvGroup } from './group-connection';
 import { useLibraryEvents } from './library-realtime';
 import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, ReceivedAudio, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
-import { TVReceiverMessage } from './TVReceiverMessage';
+import type { ReceiverPreview } from '@mediamanager/app-state/playback-receiver';
+import { TVReceiverMessage, TVReceiverPreview } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
 import { localizeConnectionGuide, type SourceReceiverCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
@@ -235,6 +236,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [receiver, listen] = useState<ConnectionSlot>();
   const [receiverState, showReceiver] = useState<ReceiverState>('connecting');
   const [receiverMessage, showReceiverMessage] = useState<ReceiverMessage>();
+  const [receiverPreview, showReceiverPreview] = useState<ReceiverPreview>();
   const remote = useRef<ReturnType<typeof openPlaybackReceiver> | undefined>(undefined);
   const remoteAudio = useRef<ReceivedAudio | undefined>(undefined);
   const [receivedAudio, setReceivedAudio] = useState<ReceivedAudio>();
@@ -928,7 +930,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   useEffect(() => {
     if (!receiver || !hub) return;
     const subscription = openPlaybackReceiver(hub, receiver.slotId, showReceiver,
-      (command, active) => receive.current(command, active), undefined, showReceiverMessage, true);
+      (command, active) => receive.current(command, active), undefined, showReceiverMessage, true,
+      { idle: () => !playerRef.current && !remoteAudio.current, show: showReceiverPreview });
     remote.current = subscription;
     const changes = AppState.addEventListener('change', state => subscription.enable(state === 'active'));
     subscription.enable(!AppState.currentState || AppState.currentState === 'active');
@@ -1007,6 +1010,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
     else if (receiver && issue) setIssue(undefined);
+    else if (receiver && receiverPreview) receiverPreview.dismiss();
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
     else if (assistance.active) assistance.cancel();
@@ -1233,13 +1237,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   if (receiver) return withMusic(<View style={insets} className="flex-1 bg-canvas justify-center items-center gap-6">
     <Text className="text-ink text-3xl font-semibold">{localText('library:receive')}</Text>
     <Text className="text-secondary text-xl">{[receiver.serverName, receiver.username].filter(Boolean).join(' · ')}</Text>
+    {receiverPreview ? <TVReceiverPreview preview={receiverPreview} /> :
     <Text className="text-ink text-xl" accessibilityLiveRegion="polite">{receiverState === 'listening'
       ? localText('library:castInstructions')
       : receiverState === 'connecting' ? localText('library:connecting') : receiverState === 'disconnected' ? localText('admin:loading')
-      : receiverState === 'registration-failed' ? localText('library:registrationFailed') : localText('library:playbackFailed')}</Text>
+      : receiverState === 'registration-failed' ? localText('library:registrationFailed') : localText('library:playbackFailed')}</Text>}
     {!!error && <Text className="text-secondary text-lg">{error}</Text>}
     {receiverState === 'registration-failed' && <Action label={localText('common:retry')} press={() => remote.current?.enable(true)} />}
-    <Action preferred label={localText('library:stopReceiver')} press={leaveReceiver} />
+    <Action preferred={!receiverPreview} label={localText('library:stopReceiver')} press={leaveReceiver} />
     {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}
   </View>);
   if (liveOpen && hub && liveSlots.length) return withMusic(<LiveTv hub={hub} slots={liveSlots} insets={insets}

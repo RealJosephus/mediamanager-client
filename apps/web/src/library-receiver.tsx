@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { artwork, cardIcon } from '@mediamanager/app-state/home';
+import { receiverPreviewLayout } from '@mediamanager/app-state/video';
+import type { ReceiverPreview } from '@mediamanager/app-state/playback-receiver';
+import { MediaImage } from './media-image';
+import { Icon } from './icon';
 import { newLibraryId } from '@mediamanager/app-state/library';
 import { changeReceiverQueue, ReceivedAudio, ReceiverClip, isReceiverQueueCommand, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import { useReceiverListening } from '@mediamanager/app-state/music-playback';
@@ -63,17 +68,41 @@ function ServerMessage({ message, server }: { message: ReceiverMessage; server: 
   </Modal>;
 }
 
+function Preview({ preview }: { preview: ReceiverPreview }) {
+  const t = useMessages();
+  const card = preview.state === 'ready' ? preview.card : undefined;
+  const layout = card && receiverPreviewLayout(card);
+  return <article className="receiver-preview" aria-live="polite" aria-busy={preview.state === 'loading'}>
+    {card && layout && <div className="receiver-preview-art" style={{ aspectRatio: layout.ratio }} data-shape={layout.shape}>
+      <MediaImage src={artwork(card, layout.shape)} fallback={<Icon name={cardIcon[card.kind]} size={48} />} />
+    </div>}
+    <div className="receiver-preview-copy">
+      {card && layout ? <>
+        <h2 dir="auto" lang={card.titleLanguage}>{layout.heading}</h2>
+        {layout.subtitle && <p dir="auto" lang={card.titleLanguage}>{layout.subtitle}</p>}
+        {layout.facts && <p className="receiver-preview-facts">{layout.facts}</p>}
+        {card.overview && <p dir="auto" lang={card.overviewLanguage}>{card.overview}</p>}
+      </> : <p>{t(preview.state === 'loading' ? 'library:loading' : 'library:requestError')}</p>}
+      <div className="receiver-preview-actions">
+        {preview.state === 'failed' && <button className="primary" onClick={preview.retry}>{t('common:retry')}</button>}
+        <button className="secondary" onClick={preview.dismiss}>{t('common:close')}</button>
+      </div>
+    </div>
+  </article>;
+}
+
 export function LibraryReceiver({ slotId, name, source, playback, close }: {
   slotId: string; name: string; source: Source; playback?: LibraryPlaybackBackend; close(): void;
 }) {
   const t = useMessages();
   const [state, setState] = useState<ReceiverState>('connecting');
   const [message, showMessage] = useState<ReceiverMessage>();
+  const [preview, showPreview] = useState<ReceiverPreview>();
   const [clip, setClip] = useState<Clip>();
   const [, update] = useState(0);
   const receiver = useRef<Receiver | undefined>(undefined);
   const playing = useRef<Clip | undefined>(undefined);
-  useBackAction('administration', close);
+  useBackAction('administration', preview?.dismiss ?? close);
   useLayoutEffect(() => {
     let active = true;
     function show(value?: Clip) {
@@ -115,7 +144,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
       }
       if (valid() && active) show(media.kind === 'audio' ? new ReceivedAudio(media, position, queue, remote, failed)
         : new ReceivedVideo({ ...media.movie, position }, queue, remote, failed));
-    }, showMessage);
+    }, showMessage, { idle: () => active && !playing.current, show: showPreview });
     receiver.current = remote;
     const visibility = () => remote.enable(document.visibilityState === 'visible');
     visibility();
@@ -139,7 +168,8 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
   return <section className="server-library receiver-page" aria-label={t('library:receiveHere')}>
     <LibraryHeading title={clip?.kind === 'audio' ? clip.entry.track.title : clip?.movie.title ?? t('library:receiveHere')} subtitle={name}
       action={{ label: t('library:stopReceiver'), run: close }} />
-    {(!clip || state !== 'listening') && <div className="media-list receiver-status">
+    {!clip && preview && <Preview preview={preview} />}
+    {(!clip && !preview || state !== 'listening') && <div className="media-list receiver-status">
       <p role="status">{t(waiting)}</p>
       {state === 'registration-failed' && <button className="secondary" onClick={() => {
         preparePlaybackAudio(); receiver.current?.enable(true);

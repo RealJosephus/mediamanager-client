@@ -1187,6 +1187,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     nextUp: offset => client.nextUp(offset),
     details: client.details,
     receiverMedia: client.receiverMedia,
+    receiverPreview: client.receiverPreview,
     videoExtras: client.videoExtras,
     setFavorite: client.setFavorite,
     browseArtists: client.browseArtists,

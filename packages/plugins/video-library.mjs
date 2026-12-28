@@ -126,10 +126,12 @@ export function videoLibrary(options) {
   const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale) {
     model = next; config = settings; policy = access; editorLocale = locale; seasons.clear();
   } });
-  /** @param {string} path */
-  async function get(path) {
+  /** @param {string} path @param {AbortSignal} [signal] */
+  async function get(path, signal) {
     const session = model;
-    const value = await (await request(path)).json();
+    if (signal?.aborted) throw Error('forbidden');
+    const value = await (await request(path, signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) } : undefined)).json();
+    if (signal?.aborted) throw Error('forbidden');
     if (model !== session) throw new Error('configuration-changed');
     return value;
   }
@@ -287,6 +289,14 @@ export function videoLibrary(options) {
   async function details(itemId, selectedVersionId, revealSpoilers = false) {
     const item = record(await get(items + '/' + pathId(itemId)));
     return videoDetail(item, itemId, selectedVersionId, revealSpoilers);
+  }
+
+  /** @type {NonNullable<Session['receiverPreview']>} */
+  async function receiverPreview(itemId, signal) {
+    const item = record(await get(items + '/' + pathId(itemId), signal));
+    const value = card(item);
+    if (!value || key(value.id) !== key(itemId)) throw Error('forbidden');
+    return { ...value, id: itemId };
   }
 
   /** @type {NonNullable<Session['receiverMedia']>} */
@@ -466,7 +476,7 @@ export function videoLibrary(options) {
   const editEntry = row => itemEditor(row, model ? policy : options.loginPolicy ?? {}, variant, editorLocale);
   const photos = photoLibrary({ ...options, get, items, editor: editEntry });
   return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp,
-    details, receiverMedia, videoExtras, audioTimeline };
+    details, receiverMedia, receiverPreview, videoExtras, audioTimeline };
 }
 
 /** @param {unknown} reason */

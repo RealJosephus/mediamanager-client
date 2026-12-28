@@ -37,7 +37,7 @@ export const sourceMembers = {
   editRecordingTimer: 'method', cancelRecordingTimer: 'method',
   searchSyncItems: 'method', canCreateSyncGroup: 'method',
   listPlaybackDevices: 'method', sendDeviceCommand: 'method', setPlaybackReceiver: 'method', decodeDeviceCommand: 'method',
-  receiverMedia: 'method', readDeviceQueue: 'method', editDeviceQueue: 'method',
+  receiverMedia: 'method', receiverPreview: 'method', readDeviceQueue: 'method', editDeviceQueue: 'method',
   profileLockEnabled: 'method', setProfileLock: 'method', verifyProfilePin: 'method',
   listSyncGroups: 'method', getSyncGroup: 'method', createSyncGroup: 'method', joinSyncGroup: 'method',
   leaveSyncGroup: 'method', syncClock: 'method', sendSyncAction: 'method', decodeSyncEvent: 'method',
@@ -65,6 +65,6 @@ export const signalArguments: Readonly<Record<string, number | undefined>> = {
   playlistSettings: 2, savePlaylistSettings: 2,
   reviewPlaylistAddition: 2, reviewListDeletion: 2, deleteMediaList: 2,
   editHome: 2, updatePresentation: 2, refreshItem: 3, approveDeviceSignIn: 1, searchCatalog: 2, clearSearchHistory: 2,
-  sendDeviceCommand: 3, editDeviceQueue: 4, setPlaybackReceiver: 2,
+  sendDeviceCommand: 3, editDeviceQueue: 4, setPlaybackReceiver: 2, receiverPreview: 1,
   scheduleRecording: 1, editRecordingTimer: 3, cancelRecordingTimer: 3,
 } satisfies SignalArguments;

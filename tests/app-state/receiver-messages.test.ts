@@ -1,8 +1,96 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as tick } from 'node:timers/promises';
-import type { SourceReceiverEvent } from '../../packages/plugin-sdk/src/index.ts';
-import { openPlaybackReceiver, type ReceiverMessage } from '../../packages/app-state/src/playback-receiver.ts';
+import type { SourceMediaCard, SourceReceiverEvent } from '../../packages/plugin-sdk/src/index.ts';
+import { openPlaybackReceiver, type ReceiverMessage, type ReceiverPreview } from '../../packages/app-state/src/playback-receiver.ts';
+
+test('only the latest idle preview can finish and neither dismissal nor playback waits for a lookup', async t => {
+  const reads: { id: string; signal: AbortSignal; result: ReturnType<typeof Promise.withResolvers<SourceMediaCard>> }[] = [];
+  const playing = Promise.withResolvers<void>();
+  const commands: string[] = [], shown: Array<ReceiverPreview | undefined> = [];
+  let send!: (command: SourceReceiverEvent) => void;
+  let idle = true;
+  const receiver = openPlaybackReceiver({
+    realtimeSlots: () => [{ slotId: 'desk', url: 'wss://source.invalid/', messageTypeField: 'type',
+      deviceMessageTypes: ['device'], invalidationTypes: {} }],
+    setPlaybackReceiver: async (_slot, enabled, controls) => {
+      if (enabled) assert.equal(controls?.itemPreviews, true);
+    },
+    decodeDeviceCommand: async (_id, message) => message as SourceReceiverEvent,
+    receiverPreview: async (slot, id, signal) => {
+      assert.equal(slot, 'desk');
+      assert.ok(signal);
+      const result = Promise.withResolvers<SourceMediaCard>();
+      reads.push({ id, signal, result });
+      return result.promise;
+    },
+  }, 'desk', () => {}, async command => {
+    commands.push(command.type);
+    if (command.type === 'play') { await playing.promise; idle = false; }
+    if (command.type === 'stop') idle = true;
+  }, (notify, receive) => {
+    send = command => receive('desk', command);
+    return { close: async () => {}, replace: slots => {
+      if (slots.length) notify({ type: 'connected', slotId: 'desk' });
+    } };
+  }, undefined, false, { idle: () => idle, show: value => shown.push(value) });
+  t.after(() => { playing.resolve(); return receiver.close(); });
+  const mirror = (itemId: string) => send({ type: 'preview', itemId });
+  function finish(index: number) {
+    const { id, result } = reads[index]!;
+    result.resolve({ id, kind: 'series', title: id, overview: '', position: 0, duration: 0, playable: false });
+  }
+  receiver.enable(true);
+  await tick();
+  mirror('first');
+  await tick();
+  const old = shown.at(-1)!;
+  assert.equal(old.state, 'loading');
+  mirror('second');
+  await tick();
+  assert.ok(reads[0]!.signal.aborted);
+  reads[1]!.result.reject(Error('offline'));
+  await tick();
+  const failed = shown.at(-1);
+  assert.ok(failed?.state === 'failed');
+  failed.retry();
+  await tick();
+  finish(2);
+  await tick();
+  const ready = shown.at(-1);
+  assert.ok(ready?.state === 'ready');
+  assert.equal(ready.card.id, 'second');
+  finish(0);
+  old.dismiss();
+  failed.retry();
+  await tick();
+  assert.equal(shown.at(-1), ready);
+  ready.dismiss();
+  assert.equal(shown.at(-1), undefined);
+  mirror('slow');
+  await tick();
+  send({ type: 'play', itemId: 'video', position: 0 });
+  mirror('during open');
+  await tick();
+  assert.ok(reads[3]!.signal.aborted);
+  assert.deepEqual(commands, ['play']);
+  playing.resolve();
+  await tick();
+  mirror('during playback');
+  send({ type: 'stop' });
+  await tick();
+  assert.deepEqual(commands, ['play', 'stop']);
+  mirror('private');
+  await tick();
+  assert.deepEqual(reads.map(row => row.id), ['first', 'second', 'second', 'slow', 'private']);
+  receiver.enable(false);
+  assert.ok(reads[4]!.signal.aborted);
+  receiver.enable(true);
+  finish(4);
+  finish(3);
+  await tick();
+  assert.equal(shown.at(-1), undefined);
+});
 
 test('receiver sound survives silent items without leaking across sessions', async () => {
   const receiver = openPlaybackReceiver({

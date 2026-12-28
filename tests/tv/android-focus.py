@@ -1347,6 +1347,11 @@ def test_receiver():
                           and event["path"] == "Sessions/Playing/Progress"
                           and all(event.get(key) == value for key, value in expected.items()))
 
+    preview = send("preview")
+    wait_text(".*Receiver movie.*")
+    assert not any(event["path"].endswith("PlaybackInfo") or event["path"] == "Sessions/Playing" for event in events()[preview:])
+    remote("BACK")
+    wait_text(instructions)
     send("notice")
     wait_text(".*Screening room ready.*")
     select_button("Close")
@@ -1388,7 +1393,7 @@ def test_receiver():
     closed = send("stop")
     wait_text(instructions)
     wait_event(closed, lambda event: event.get("enabled") and event.get("commands") ==
-               ["DisplayMessage", "SetRepeatMode", "SetShuffleQueue", "SetCurrentPlaylistItem", "MovePlaylistItem", "RemoveFromPlaylist"])
+               ["DisplayMessage", "DisplayContent", "SetRepeatMode", "SetShuffleQueue", "SetCurrentPlaylistItem", "MovePlaylistItem", "RemoveFromPlaylist"])
     wait_event(closed, lambda event: event.get("playable") == ["Video", "Audio"])
     audio = send("listen")
     song = wait_event(audio, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Coda", 40)

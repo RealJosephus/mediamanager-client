@@ -4,7 +4,9 @@ import { newLibraryId } from './library-id.ts';
 import type { QueuedTrack } from './music-queue.ts';
 import { openSharedSockets, type LibraryRealtimeNotice } from './realtime-sockets.ts';
 
-type ReceiverSource = Pick<ReturnType<typeof createLibraryHub>, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>;
+type ReceiverHub = ReturnType<typeof createLibraryHub>;
+type ReceiverSource = Pick<ReceiverHub, 'realtimeSlots' | 'setPlaybackReceiver' | 'decodeDeviceCommand'>
+  & Partial<Pick<ReceiverHub, 'receiverPreview'>>;
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
 /** One immutable set per attached decoder. Only source indices can cross the socket. */
 export interface ReceiverTracks { audio: readonly number[]; subtitle: readonly number[] }
@@ -15,6 +17,41 @@ export interface ReceiverMessage {
   dismiss(): void;
 }
 export type DisplayReceiverMessage = (message?: ReceiverMessage) => void;
+
+export type ReceiverPreview = { dismiss(): void } & (
+  | { state: 'loading' }
+  | { state: 'failed'; retry(): void }
+  | { state: 'ready'; card: Awaited<ReturnType<ReceiverHub['receiverPreview']>> });
+interface PreviewSurface {
+  idle(): boolean;
+  show(preview?: ReceiverPreview): void;
+}
+
+// Keep catalog reads off the transport lane. A slow lookup must never delay
+// Play or Stop, and only the latest idle selection can reach the screen.
+function receiverPreviews(read: NonNullable<ReceiverSource['receiverPreview']>, slot: string, surface: PreviewSurface) {
+  let current: AbortController | undefined;
+  function clear() {
+    if (!current) return;
+    current.abort();
+    current = undefined;
+    surface.show();
+  }
+  function request(id: string) {
+    if (!surface.idle() || typeof id !== 'string' || !id.trim()) return;
+    current?.abort();
+    const controller = current = new AbortController();
+    const valid = () => controller === current && surface.idle();
+    const dismiss = () => { if (controller === current) clear(); };
+    surface.show({ state: 'loading', dismiss });
+    void read(slot, id, controller.signal).then(card => {
+      if (valid()) surface.show({ state: 'ready', card, dismiss });
+    }, () => {
+      if (valid()) surface.show({ state: 'failed', dismiss, retry() { if (valid()) request(id); } });
+    });
+  }
+  return { request, clear };
+}
 
 // Messages never block decoder commands. Expire timed notices even while
 // queued, and discard everything on disconnect, account change or suspension.
@@ -286,12 +323,14 @@ function announce(source: ReceiverSource, slot: string, enabled: boolean, contro
 export function openPlaybackReceiver(source: ReceiverSource, slot: string, state: (value: ReceiverState) => void,
   deliver: (command: SourceReceiverCommand, active: () => boolean) => Promise<void>,
   connect: ReceiverTransport = (notify, receive) => openSharedSockets(source, notify, receive),
-  display?: DisplayReceiverMessage, audioPlayback = false) {
+  display?: DisplayReceiverMessage, audioPlayback = false, surface?: PreviewSurface) {
   let active = false, closed = false, ready = false, announced = false;
   let generation = 0, publication = 0, queued = 0, playback = 0;
   const messages = display && receiverMessages(display);
+  const previews = surface && source.receiverPreview && receiverPreviews(source.receiverPreview.bind(source), slot, surface);
+  let opening: object | undefined;
   let controls: SourceReceiverControls = { volume: false, mute: false, queueModes: true, queueEdits: true,
-    ...audioPlayback && { audioPlayback: true }, ...messages && { messages: true } };
+    ...audioPlayback && { audioPlayback: true }, ...messages && { messages: true }, ...previews && { itemPreviews: true } };
   let tracks: ReceiverTracks | undefined;
   // Keep the receiver's sound through decoder changes, including a silent
   // video between songs. Track IDs and playback speed belong to one item.
@@ -302,6 +341,8 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     generation++;
     ready = false;
     messages?.clear();
+    opening = undefined;
+    previews?.clear();
     if (announced) retire = announce(source, slot, false).catch(() => {});
     announced = false;
   }
@@ -336,11 +377,20 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
     queued++;
     // Validate frames in wire order without waiting on a slow media open.
     // Only an authenticated replacement or stop may invalidate that open.
+    const operation = {};
     const decoded = decoding.then(async () => {
       if (!connected()) return;
       const command = await source.decodeDeviceCommand(id, message);
       if (!command || !connected()) return;
       if (command.type === 'message') { messages?.push(command); return; }
+      if (command.type === 'preview') {
+        if (!opening) previews?.request(command.itemId);
+        return;
+      }
+      if (command.type === 'play' || command.type === 'enqueue' || command.type === 'stop') {
+        opening = operation;
+        previews?.clear();
+      }
       if (command.type === 'play' || command.type === 'stop') playback++;
       return { command, sequence: playback };
     });
@@ -360,7 +410,10 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
         await deliver(command, current);
         if (current()) state('listening');
       } catch { if (current()) state('command-failed'); }
-    }).catch(() => { if (connected()) state('command-failed'); }).finally(() => { queued--; });
+    }).catch(() => { if (connected()) state('command-failed'); }).finally(() => {
+      if (opening === operation) opening = undefined;
+      queued--;
+    });
   }, () => {
     if (!active || closed) return;
     reset();

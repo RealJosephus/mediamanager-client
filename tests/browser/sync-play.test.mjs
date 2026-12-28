@@ -579,12 +579,28 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       const play = (PlayCommand, extra = {}) => publish('Play', { PlayCommand, ControllingUserId: user, ItemIds: [item], ...extra });
       const send = (Command, extra = {}) => publish('Playstate', { Command, ControllingUserId: user, ...extra });
       assert.deepEqual(requests.filter(row => row.route === '/emby/Sessions/Capabilities/Full').at(-1).body.SupportedCommands,
-        ['DisplayMessage', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist']);
+        ['DisplayMessage', 'DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist']);
       const mode = (Name, args) => publish('GeneralCommand', { Name, Arguments: args, ControllingUserId: user });
       const notice = (Text, extra = {}) => publish('GeneralCommand', {
         Name: 'DisplayMessage', Arguments: { Text, Header: 'Screening room', ...extra },
       });
       const button = surface.getByRole('alertdialog', { name: 'Server message', exact: true });
+      const preview = surface.locator('.receiver-preview');
+      const mirror = ItemId => mode('DisplayContent', { ItemId, ItemName: 'Untrusted', ItemType: 'Book' });
+      mirror(item);
+      await preview.getByRole('heading', { name: movie.Name }).waitFor();
+      assert.equal(await preview.getByText('Untrusted').count(), 0);
+      assert.ok(await surface.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      mirror(episode.Id);
+      await preview.getByRole('heading', { name: show.Name }).waitFor();
+      await preview.getByText('S2E4 Framing').waitFor();
+      assert.equal(started().length, 0);
+      assert.equal(requests.slice(offset).some(row => row.route.endsWith('/PlaybackInfo')), false);
+      await surface.keyboard.press('Escape');
+      await preview.waitFor({ state: 'detached' });
+      await surface.getByText('On the same account, choose Play on another device.').waitFor();
+      mirror(item);
+      await preview.getByRole('heading', { name: movie.Name }).waitFor();
       notice('<img src="local"> & no markup');
       await button.getByText('<img src="local"> & no markup', { exact: true }).waitFor();
       assert.equal(await button.locator('img').count(), 0);
@@ -592,13 +608,16 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await button.waitFor({ state: 'detached' });
       play('PlayNow', { ItemIds: [item, item], StartIndex: 1, StartPositionTicks: 30000000 });
       await until(() => started().length === 1);
+      await preview.waitFor({ state: 'detached' });
       await surface.waitForFunction(() => {
         const video = document.querySelector('.receiver-page .surface video');
         return video?.readyState >= 2 && video.videoWidth === 128 && video.currentTime > 3.2;
       });
+      mirror(episode.Id);
       notice('Five minutes remaining', { TimeoutMs: '1800' });
       const temporary = surface.getByRole('status').filter({ hasText: 'Five minutes remaining' });
       await temporary.waitFor();
+      assert.equal(await preview.count(), 0);
       send('Pause');
       await until(() => last()?.IsPaused === true);
       await temporary.waitFor({ state: 'detached' });
