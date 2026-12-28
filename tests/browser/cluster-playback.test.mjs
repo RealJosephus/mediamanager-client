@@ -10,7 +10,8 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-import { presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
+import { dvdPalette, presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
+import { compareEmbeddedPair } from './embedded-pair.mjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { chooseTrack, outputTone, openPanel, closePanel, toggleStats, videoBack } from './playback-controls.mjs';
 
@@ -25,6 +26,9 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   const media = join(work, 'multi-audio.mkv');
   const graphics = join(work, 'graphics.sup');
   await writeFile(graphics, presentationGraphics({ cycles: 3 }));
+  const dvd = join(work, 'disc.mks');
+  execFileSync('ffmpeg', ['-v', 'error', '-fix_sub_duration', '-i', graphics, '-map', '0:s:0', '-c:s', 'dvdsub',
+    '-palette', dvdPalette, '-f', 'matroska', dvd]);
   const styled = join(work, 'styled.ass'), padding = join(work, 'padding.bin');
   const fontPath = process.env.TTC_FIXTURE ?? '.test-input/caption.ttc';
   const font = await readFile(fontPath);
@@ -40,9 +44,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   ].join('\n'));
   execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8',
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
-    '-f', 'srt', '-i', 'pipe:0', '-i', styled, '-i', graphics, '-t', '24', '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0', '-map', '3:s:0', '-map', '4:s:0', '-map', '5:s:0', '-map', '4:s:0',
+    '-f', 'srt', '-i', 'pipe:0', '-i', styled, '-i', graphics, '-i', dvd, '-t', '24',
+    '-map', '0:v:0', '-map', '1:a:0', '-map', '2:a:0', '-map', '3:s:0', '-map', '4:s:0', '-map', '5:s:0', '-map', '4:s:0', '-map', '6:s:0',
     '-c:v', 'libx264', '-g', '8', '-profile:v', 'baseline', '-c:a', 'pcm_s16le', '-c:s', 'copy', '-metadata:s:s:0', 'title=Dialogue',
     '-metadata:s:s:1', 'title=Styled', '-metadata:s:s:2', 'title=Graphics', '-metadata:s:s:3', 'title=Second script',
+    '-metadata:s:s:4', 'title=Disc captions',
     '-attach', padding, '-metadata:s:t:0', 'mimetype=application/octet-stream',
     '-attach', fontPath, '-metadata:s:t:1', 'mimetype=font/collection',
     '-metadata:s:a:0', 'title=Main soundtrack', '-metadata:s:a:1', 'title=Commentary soundtrack', media],
@@ -129,6 +135,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
           { Type: 'Subtitle', Index: 4, Codec: 'ass', Title: 'Styled' },
           { Type: 'Subtitle', Index: 5, Codec: 'pgssub', Title: 'Graphics' },
           { Type: 'Subtitle', Index: 6, Codec: 'ass', Title: 'Second script' },
+          { Type: 'Subtitle', Index: 7, Codec: 'dvdsub', Title: 'Disc captions' },
         ] }] });
     }
     if (path.startsWith('/media/Sessions/Playing')) {
@@ -152,6 +159,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     }
   });
   const errors = new Set();
+  const externalReads = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (/\/(?:Subtitles|Attachments)\//i.test(path)) externalReads.push(path);
+  });
   page.on('console', message => {
     const text = message.text().split('?')[0];
     if (message.type() === 'error' && !errors.has(text) && errors.size < 8) { errors.add(text); t.diagnostic(text); }
@@ -244,7 +256,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   // renderers are starting. Slower runners must still observe the first cue.
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
-  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4,5,6,7' && entry.size < (entry.end + 1 - entry.start) * 0.6));
+  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,2,4,5,6,7,8' && entry.size < (entry.end + 1 - entry.start) * 0.6));
   assert.ok(reads.some(entry => entry.sparse && entry.start === unknownStart && entry.size > 0));
   await openPanel(page, 'tracks');
   assert.deepEqual(fontReads, []);
@@ -253,6 +265,19 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     [...document.fonts].some(face => face.family.includes('Caption') && face.weight === '700' && face.status === 'loaded'),
     undefined, { timeout: 8500 });
   const subtitleControls = page.getByRole('group', { name: 'Subtitles' });
+  async function rememberPlayers() {
+    await page.evaluate(() => {
+      window.videoEngines = new WeakSet(AVPlayer.Instances);
+      window.engineCount = AVPlayer.Instances.length;
+    });
+  }
+  async function verifyPair(path, primary, secondary) {
+    await compareEmbeddedPair(t, page, path, [primary, secondary]);
+    assert.ok(await page.evaluate(() => window.engineCount > 0 && AVPlayer.Instances.length === window.engineCount
+      && AVPlayer.Instances.every(player => window.videoEngines.has(player))), 'Track changes must reuse the audio and video players');
+    assert.deepEqual(externalReads, []);
+  }
+  await rememberPlayers();
   // Both active ASS canvases come from the same authorized attachment range.
   // Switching only the second slot must keep the original renderer and clock.
   await chooseTrack(subtitleControls, 'Second script', /^Secondary subtitles/);
@@ -264,6 +289,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     window.firstSubCanvas = document.querySelector('canvas.JASSUB[data-subtitle-slot="0"]');
     return true;
   });
+  if (!external) await verifyPair('filtered', 'ASS', 'ASS');
   await chooseTrack(subtitleControls, 'Graphics', /^Secondary subtitles/);
   await page.waitForFunction(() => {
     const graphic = document.querySelector('.bitmap-subtitles canvas[data-subtitle-slot="1"]');
@@ -271,6 +297,13 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   }, undefined, { timeout: 12500 });
   assert.equal(await page.evaluate(() => window.firstSubCanvas === document.querySelector('canvas.JASSUB[data-subtitle-slot="0"]')), true);
   assert.equal(await page.locator('.surface video').count(), 1);
+  if (!external) {
+    await verifyPair('filtered', 'ASS', 'PGS');
+    await chooseTrack(subtitleControls, 'Disc captions', /^Secondary subtitles/);
+    await chooseTrack(subtitleControls, 'Graphics');
+    await verifyPair('filtered', 'PGS', 'VobSub');
+    await chooseTrack(subtitleControls, 'Styled');
+  }
   await chooseTrack(subtitleControls, 'Off', /^Secondary subtitles/);
   await page.locator('.bitmap-subtitles').waitFor({ state: 'detached' });
   assert.deepEqual(fontReads, [[external ? proxyBase : origin, '"mkv-fixture"', false]]);
@@ -372,7 +405,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     const expected = time < 10 ? 'Opening line' : time < 16 ? 'Middle line' : 'Closing line';
     return [...document.querySelectorAll('.ASS-dialogue')].some(line => line.textContent.includes(expected));
   }, undefined, { timeout: 5000 }).catch(reportSeek);
-  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4,5,6,7'));
+  assert.ok(reads.some(entry => entry.sparse && entry.keep === '1,3,4,5,6,7,8'));
   assert.equal(playbackDecisions - profileChecks.length, 2, JSON.stringify({ issuerRequests, profileChecks: profileChecks.length,
     reports: reports.map(({ path, body }) => [path, body.PlaySessionId, body.AudioStreamIndex]) }));
   await toggleStats(page);
@@ -429,6 +462,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       !AVPlayer.Instances[0].isMSE() && Number(AVPlayer.Instances[0].getStats().videoFrameRenderCount) > 0);
     await outputTone(page, 480);
     assert.equal(probes, 1, 'Every decoder must use the direct session opened by the first size probe');
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await page.getByRole('button', { name: 'Play', exact: true }).waitFor();
+    const path = provider === 'Emby' ? 'software' : 'MSE';
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.some(player => player.isMSE())), path === 'MSE');
+    await rememberPlayers();
     // The direct reader already loaded the attached face on its way to
     // the first frame. Selecting ASS must use those same original bytes.
     await openPanel(page, 'tracks');
@@ -436,6 +474,15 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     await page.waitForFunction(() => document.querySelector('canvas.JASSUB') &&
       [...document.fonts].some(face => face.family.includes('Caption') && face.weight === '700' && face.status === 'loaded'),
       undefined, { timeout: 8500 });
+    await chooseTrack(subtitleControls, 'Second script', /^Secondary subtitles/);
+    await verifyPair(path, 'ASS', 'ASS');
+    await chooseTrack(subtitleControls, 'Graphics', /^Secondary subtitles/);
+    await verifyPair(path, 'ASS', 'PGS');
+    await chooseTrack(subtitleControls, 'Disc captions', /^Secondary subtitles/);
+    await chooseTrack(subtitleControls, 'Graphics');
+    await verifyPair(path, 'PGS', 'VobSub');
+    await chooseTrack(subtitleControls, 'Off', /^Secondary subtitles/);
+    await chooseTrack(subtitleControls, 'Styled');
     assert.deepEqual(fontReads, []);
     await closePanel(page);
     assert.equal(issuerRequests, 3);
