@@ -25,13 +25,15 @@ diff --git a/demux/stheader.h b/demux/stheader.h
      struct mp_codec_params *codec;
  
      char *title;
-@@ -147,6 +151,9 @@
+@@ -147,6 +151,11 @@
  
      // Timestamp granularity for converting double<->rational timestamps.
      int native_tb_num, native_tb_den;
 +    int mm_teletext_page;
 +    int mm_cc_service;
 +    bool mm_collect_cc, mm_cc_wide;
++    int mm_b24_service;
++    bool mm_b24_mobile;
  
      // Used by an obscure bug workaround mechanism. As an exception to the usual
      // rules, demuxers are allowed to set this after adding the sh_stream, but
@@ -47,16 +49,17 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
  };
  
  struct avio_cookie {
-@@ -272,6 +274,8 @@
+@@ -272,6 +274,9 @@
      int retry_counter;
  
      struct demux_packet *pending_pkt;
 +    struct demux_packet *cc_first, *cc_last;
 +    int cc_pending;
++    double caption_clock;
  
      AVDictionary *av_opts;
  
-@@ -639,6 +643,9 @@
+@@ -639,6 +644,9 @@
      talloc_free(tmp);
  }
  
@@ -66,7 +69,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
  static void select_tracks(struct demuxer *demuxer, int start)
  {
      lavf_priv_t *priv = demuxer->priv;
-@@ -647,6 +654,8 @@
+@@ -647,6 +655,8 @@
          AVStream *st = priv->avfc->streams[n];
          bool selected = stream && demux_stream_is_selected(stream) &&
                          !stream->attached_picture;
@@ -75,27 +78,27 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          if (!selected && priv->streams[n]->dovi_split) {
              struct sh_stream *el =
                  mp_dovi_split_el_stream(priv->streams[n]->dovi_split);
-@@ -838,6 +847,10 @@
+@@ -838,6 +848,10 @@
          break;
      }
      case AVMEDIA_TYPE_SUBTITLE: {
-+        if (codec->codec_id == AV_CODEC_ID_EIA_608)
++        if (codec->codec_id == AV_CODEC_ID_EIA_608 || codec->codec_id == AV_CODEC_ID_ARIB_CAPTION)
 +            break;
 +        if (codec->codec_id == AV_CODEC_ID_DVB_TELETEXT && !teletext_has_subtitles(codec))
 +            break;
          sh = demux_alloc_sh_stream(STREAM_SUB);
  
          if (codec->extradata_size) {
-@@ -879,6 +892,8 @@
+@@ -879,6 +893,8 @@
      mp_assert(priv->num_streams == i); // directly mapped
      MP_TARRAY_APPEND(priv, priv->streams, priv->num_streams, info);
  
-+    if (!sh && codec->codec_id == AV_CODEC_ID_EIA_608)
++    if (!sh && (codec->codec_id == AV_CODEC_ID_EIA_608 || codec->codec_id == AV_CODEC_ID_ARIB_CAPTION))
 +        mm_cc_init(demuxer, info, st);
      if (sh) {
          sh->ff_index = st->index;
          mp_codec_info_from_avcodecpar(codec, sh->codec);
-@@ -925,8 +940,13 @@
+@@ -925,8 +941,13 @@
          while ((prog = av_find_program_from_stream(avfc, prog, i)))
              MP_TARRAY_APPEND(sh, sh->program_ids, sh->num_program_ids, prog->id);
          sh->missing_timestamps = !!(priv->avif_flags & AVFMT_NOTIMESTAMPS);
@@ -109,7 +112,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
  
          // DVD routes the menu's button-graphics through an SPU
          // substream lavf only discovers once the first SPU PES arrives
-@@ -1755,6 +1775,9 @@
+@@ -1755,6 +1776,9 @@
  {
      lavf_priv_t *priv = demux->priv;
  
@@ -119,7 +122,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      // Companion EL packet queued by the Dolby Vision splitter on a prior call.
      if (priv->pending_pkt) {
          *mp_pkt = priv->pending_pkt;
-@@ -1768,8 +1791,14 @@
+@@ -1768,8 +1792,14 @@
      update_read_stats(demux);
      if (r < 0) {
          av_packet_free(&pkt);
@@ -136,7 +139,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          if (demux_read_interrupted(demux)) {
              MP_VERBOSE(demux, "read interrupted: %s.\n", av_err2str(r));
              return false;
-@@ -1791,6 +1820,13 @@
+@@ -1791,6 +1821,13 @@
      struct stream_info *info = priv->streams[pkt->stream_index];
      struct sh_stream *stream = info->sh;
      AVStream *st = priv->avfc->streams[pkt->stream_index];
@@ -150,7 +153,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
  
      // Keep BL packets flowing to feed the Dolby Vision splitter when its
      // virtual EL is selected, even if the BL itself isn't selected. The
-@@ -1799,7 +1835,7 @@
+@@ -1799,7 +1836,7 @@
                                      ? mp_dovi_split_el_stream(info->dovi_split)
                                      : NULL;
      bool need_for_split = split_el && demux_stream_is_selected(split_el);
@@ -159,16 +162,18 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          av_packet_free(&pkt);
          return true; // don't signal EOF if skipping a packet
      }
-@@ -1861,6 +1897,8 @@
+@@ -1861,6 +1898,10 @@
          }
      }
  
++    if (stream->type == STREAM_VIDEO && dp->pts != MP_NOPTS_VALUE)
++        priv->caption_clock = dp->pts;
 +    mm_cc_feed(info->captions, dp->avpacket, dp->pts, dp->dts);
 +
      // Dispatch the EL view of this packet via the splitter.
      if (info->dovi_split) {
          struct sh_stream *el = mp_dovi_split_el_stream(info->dovi_split);
-@@ -1884,6 +1922,7 @@
+@@ -1884,6 +1925,7 @@
  {
      lavf_priv_t *priv = demuxer->priv;
      TA_FREEP(&priv->pending_pkt);
@@ -176,7 +181,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      for (int n = 0; n < priv->num_streams; n++) {
          if (priv->streams[n] && priv->streams[n]->dovi_split)
              mp_dovi_split_reset(priv->streams[n]->dovi_split);
-@@ -2008,6 +2047,7 @@
+@@ -2008,6 +2050,7 @@
  {
      lavf_priv_t *priv = demuxer->priv;
      if (priv) {
@@ -219,11 +224,12 @@ diff --git a/demux/demux.c b/demux/demux.c
              demuxer_get_cc_track_locked(sh);
      }
      mp_mutex_unlock(&in->lock);
-@@ -4244,6 +4258,8 @@
+@@ -4244,6 +4258,9 @@
          start_ts -= 1.0; // small offset to get correct overlap
      }
  
-+    if (stream->sh->codec->mm_cc_service || stream->sh->codec->mm_teletext_page)
++    if (stream->sh->codec->mm_cc_service || stream->sh->codec->mm_teletext_page ||
++        stream->sh->codec->mm_b24_service)
 +        start_ts -= MPMIN(20.0, MPMAX(0.0, start_ts));
      MP_VERBOSE(in, "refresh seek to %f\n", start_ts);
      in->seeking = true;
@@ -231,12 +237,13 @@ diff --git a/demux/demux.c b/demux/demux.c
 diff --git a/sub/dec_sub.c b/sub/dec_sub.c
 --- a/sub/dec_sub.c
 +++ b/sub/dec_sub.c
-@@ -36,11 +36,15 @@
+@@ -36,11 +36,17 @@
  
  extern const struct sd_functions sd_ass;
  extern const struct sd_functions sd_lavc;
 +extern const struct sd_functions sd_broadcast;
 +extern const struct sd_functions sd_cea708;
++extern const struct sd_functions sd_b24;
  #if HAVE_SUBRANDR
  extern const struct sd_functions sd_sbr;
  #endif
@@ -244,13 +251,14 @@ diff --git a/sub/dec_sub.c b/sub/dec_sub.c
  static const struct sd_functions *const sd_list[] = {
 +    &sd_broadcast,
 +    &sd_cea708,
++    &sd_b24,
      &sd_lavc,
  #if HAVE_SUBRANDR
      &sd_sbr,
 diff --git a/player/playloop.c b/player/playloop.c
 --- a/player/playloop.c
 +++ b/player/playloop.c
-@@ -363,6 +363,15 @@
+@@ -363,6 +363,16 @@
              double offset = 0;
              if (!mpctx->tracks[n]->is_external)
                  offset += get_track_seek_offset(mpctx, mpctx->tracks[n]);
@@ -260,7 +268,8 @@ diff --git a/player/playloop.c b/player/playloop.c
 +            struct track *track = mpctx->tracks[n];
 +            if (play_dir > 0 && track->selected && !track->is_external &&
 +                track->stream && (track->stream->codec->mm_teletext_page ||
-+                                  track->stream->codec->mm_cc_service) &&
++                                  track->stream->codec->mm_cc_service ||
++                                  track->stream->codec->mm_b24_service) &&
 +                mpctx->demuxer->seekable)
 +                offset -= MPMIN(20.0, MPMAX(0.0, demux_pts + offset));
              hr_seek_offset = MPMAX(hr_seek_offset, -offset);

@@ -7,7 +7,7 @@ foreach name : ['ccfont2', 'wstfont2']
                                command: [xbmfont], feed: true, capture: true)
 endforeach
 vbi_threads = host_machine.system() == 'windows' ? cc.find_library('winpthread') : dependency('threads')
-dependencies += vbi_threads
+dependencies += [vbi_threads, cc.find_library('z')]
 vbi_lib = static_library('mm-vbi', vbi_fonts, files(
     'teletext.c', 'src/cache.c', 'src/caption.c', 'src/event.c', 'src/exp-gfx.c',
     'src/hamm.c', 'src/lang.c', 'src/misc.c', 'src/tables.c', 'src/teletext.c',
@@ -17,4 +17,6 @@ vbi_lib = static_library('mm-vbi', vbi_fonts, files(
     gnu_symbol_visibility: 'hidden', override_options: ['c_std=gnu11', 'warning_level=0'],
     c_args: ['-fno-strict-aliasing', '-D_GNU_SOURCE', '-DVERSION="0.2.47"', '-DPACKAGE="zvbi"'])
 sources += files('sd_broadcast.c', 'cc_sample.c', 'cc_transport.c',
-                 'cc_708.c', 'caption_paint.c', 'sd_cea708.c')
+                 'cc_708.c', 'caption_paint.c', 'sd_cea708.c',
+                 'arib_transport.c', 'arib_charset.c', 'arib_bitmap.c',
+                 'arib_decoder.c', 'sd_b24.c')

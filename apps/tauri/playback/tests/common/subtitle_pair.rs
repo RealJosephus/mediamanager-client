@@ -185,6 +185,7 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     gap_seek(surface, &player, &dir)?;
     performance(surface, &player);
     teletext(surface, &player, Path::new(&movie));
+    arib(surface, &player, Path::new(&movie));
     closed_captions(surface, &player, Path::new(&movie));
     Ok(())
 }
@@ -252,6 +253,89 @@ fn teletext(surface: &Surface, player: &Player, movie: &Path) {
     player.run(&["set", "secondary-sub-delay", "0"]);
     player.run(&["seek", "7.5", "absolute+exact"]);
     inspect(7.5, true, true);
+    assert_eq!(player.get("pause").as_deref(), Some("yes"));
+}
+
+// Both language tags share the same private PID. The first carries a
+// green downloaded glyph and an indexed red PNG. The second uses UCS
+// and erases its cyan line after a 2-second TIME control.
+fn arib(surface: &Surface, player: &Player, movie: &Path) {
+    let path = movie.with_file_name("arib.ts");
+    let path = path.to_str().unwrap();
+    player.run(&[
+        "loadfile",
+        path,
+        "replace",
+        "-1",
+        "pause=yes,start=0.4,sid=no,secondary-sid=no",
+    ]);
+    let prop = |n: usize, k: &str| player.get(&format!("track-list/{n}/{k}"));
+    until("missing independently selectable ARIB languages", || {
+        player.get("path").as_deref() == Some(path)
+            && prop(1, "title").as_deref() == Some("ARIB B24 1")
+            && prop(2, "title").as_deref() == Some("ARIB B24 4")
+    });
+    assert_eq!(player.get("track-list/count").as_deref(), Some("3"));
+    assert_eq!(prop(1, "lang").as_deref(), Some("jpn"));
+    assert_eq!(prop(2, "lang").as_deref(), Some("por"));
+    assert_eq!(prop(1, "ff-index").unwrap(), prop(2, "ff-index").unwrap());
+    let first = prop(1, "id").unwrap();
+    let second = prop(2, "id").unwrap();
+    assert_ne!(first, second);
+    let seek = |time: f64, japanese: bool, portuguese: bool| {
+        let description = format!("ARIB at {time}s Japanese={japanese} Portuguese={portuguese}");
+        player.run(&["seek", &time.to_string(), "absolute+exact"]);
+        let mut last = None;
+        until(&description, || {
+            let mut counts = [0; 3];
+            for [b, g, r] in frame(surface) {
+                if r > 110 && g < 60 && b < 60 {
+                    counts[0] += 1;
+                }
+                if r < 60 && g > 110 && b > 110 {
+                    counts[1] += 1;
+                }
+                if r < 60 && g > 110 && b < 60 {
+                    counts[2] += 1;
+                }
+            }
+            if last != Some(counts) {
+                println!(
+                    "{description} visible {counts:?} at {:?}",
+                    player.get("time-pos")
+                );
+                last = Some(counts);
+            }
+            player
+                .get("time-pos")
+                .and_then(|v| v.parse::<f64>().ok())
+                .is_some_and(|pts| (pts - time).abs() < 0.1)
+                && (if japanese {
+                    counts[0] > 4 && counts[2] > 12
+                } else {
+                    counts[0] == 0 && counts[2] == 0
+                })
+                && (if portuguese {
+                    counts[1] > 10
+                } else {
+                    counts[1] == 0
+                })
+        });
+    };
+    player.run(&["set", "sid", &first]);
+    player.run(&["set", "secondary-sid", &second]);
+    seek(1.5, true, true);
+    seek(3.2, true, false);
+    seek(5.0, false, false);
+    seek(7.5, true, true);
+    player.run(&["set", "sid", "no"]);
+    seek(1.5, false, true);
+    player.run(&["set", "secondary-sid", &first]);
+    player.run(&["set", "sid", &second]);
+    player.run(&["set", "sub-delay", "3"]);
+    seek(1.5, true, false);
+    player.run(&["set", "sub-delay", "0"]);
+    seek(7.5, true, true);
     assert_eq!(player.get("pause").as_deref(), Some("yes"));
 }
 

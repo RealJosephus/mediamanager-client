@@ -29,6 +29,31 @@ static uint16_t cc_kr(uint8_t lead, uint8_t trail) {
 """)
 
 
+def japanese_tables(folder: Path):
+    # Leave platform locale and iconv support out of B24 character lookup.
+    # JIS X 0213 includes a small number of two-scalar combinations.
+    with (folder / "arib_jis.h").open("w", encoding="ascii", newline="\n") as out:
+        pairs = []
+        for plane, codec in enumerate(["euc_jp", "euc_jis_2004", "euc_jis_2004"]):
+            out.write(f"static const uint32_t b24_jis{plane}[94][94] = {{\n")
+            for lead in range(0xa1, 0xff):
+                row = []
+                for trail in range(0xa1, 0xff):
+                    try:
+                        text = (bytes([0x8f] if plane == 2 else []) + bytes([lead, trail])).decode(codec)
+                    except UnicodeDecodeError:
+                        text = "\ufffd"
+                    if len(text) > 1:
+                        pairs.append((plane, lead - 0xa1, trail - 0xa1, ord(text[1])))
+                    row.append(ord(text[0]))
+                out.write("    {" + ",".join(map(str, row)) + "},\n")
+            out.write("};\n")
+        out.write("static const uint16_t b24_combining[][4] = {\n")
+        for pair in pairs:
+            out.write("    {" + ",".join(map(str, pair)) + "},\n")
+        out.write("};\n")
+
+
 def prepare(work: Path):
     root = Path(__file__).resolve().parents[2]
     pins = json.loads((root / "apps/tauri/native-sources.json").read_bytes())
@@ -56,9 +81,13 @@ def prepare(work: Path):
     text = graphics.read_text(encoding="latin1")
     graphics.write_text(text[:text.index("/*\n *  Shared export options")], encoding="latin1")
     korean_table(folder)
+    japanese_tables(folder)
     for name in ("teletext.c", "mm_vbi.h", "meson.build", "sd_broadcast.c", "teletext_lavf.inc",
                  "cc_sample.c", "cc_sample.h", "cc_transport.c", "cc_transport.h", "cc_lavf.inc",
-                 "cc_708.c", "cc_708.h", "sd_cea708.c", "caption_paint.c", "caption_paint.h"):
+                 "cc_708.c", "cc_708.h", "sd_cea708.c", "caption_paint.c", "caption_paint.h",
+                 "arib_transport.h", "arib_transport.c", "arib_charset.h", "arib_charset.c",
+                 "arib_bitmap.h", "arib_bitmap.c", "arib_decoder.h", "arib_decoder.c",
+                 "arib_tables.h", "sd_b24.c"):
         shutil.copyfile(Path(__file__).with_name(name), folder / name)
 
 

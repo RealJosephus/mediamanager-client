@@ -3,6 +3,7 @@
 // streams. They use the original demuxer's timestamps, seek and data path.
 #include <math.h>
 #include "cc_transport.h"
+#include "arib_transport.h"
 
 struct mm_service {
     struct sh_stream *stream;
@@ -25,6 +26,9 @@ struct mm_lavf_cc {
     AVDictionary *metadata;
     enum mm_cc_format format;
     struct mm_cc_receiver *receiver;
+    struct mm_b24_receiver *b24;
+    struct mm_history *management[2];
+    bool mobile, seed[2];
     struct mm_service services[MM_CC_COUNT];
     struct mm_history *first, *last;
     size_t bytes;
@@ -39,7 +43,7 @@ static const char *mm_cc_tag(struct mm_lavf_cc *cc, int service, const char *suf
     return e ? e->value : NULL;
 }
 
-static void mm_cc_track(struct mm_lavf_cc *cc, int id)
+static void mm_cc_track(struct mm_lavf_cc *cc, int id, const char *b24_lang)
 {
     lavf_priv_t *priv = cc->demux->priv;
     struct sh_stream *sh = demux_alloc_sh_stream(STREAM_SUB);
@@ -54,10 +58,12 @@ static void mm_cc_track(struct mm_lavf_cc *cc, int id)
         if (e)
             lang = e->value;
     }
-    sh->codec->codec = digital ? "cea_708" : "eia_608";
-    sh->codec->mm_cc_service = id;
+    sh->codec->codec = b24_lang ? "arib_caption" : digital ? "cea_708" : "eia_608";
+    sh->codec->mm_cc_service = b24_lang ? 0 : id;
+    sh->codec->mm_b24_service = b24_lang ? id : 0;
+    sh->codec->mm_b24_mobile = cc->mobile;
     sh->codec->mm_cc_wide = !wide || !strcmp(wide, "1");
-    sh->hearing_impaired_track = true;
+    sh->hearing_impaired_track = !b24_lang;
     sh->default_track = def && !strcmp(def, "1");
     if (cc->video) {
         sh->hls_bitrate = cc->video->hls_bitrate;
@@ -68,9 +74,14 @@ static void mm_cc_track(struct mm_lavf_cc *cc, int id)
     AVProgram *program = NULL;
     while ((program = av_find_program_from_stream(priv->avfc, program, cc->index)))
         MP_TARRAY_APPEND(sh, sh->program_ids, sh->num_program_ids, program->id);
-    sh->title = talloc_asprintf(sh, "%s%d%s%s%s", digital ? "SERVICE" : "CC",
-        digital ? id - MM_CC_DIGITAL : id, name && *name ? " - " : "", name ? name : "",
-        easy && !strcmp(easy, "1") ? " (Easy reader)" : "");
+    if (b24_lang) {
+        lang = b24_lang;
+        sh->title = talloc_asprintf(sh, "ARIB B24 %d", id);
+    } else {
+        sh->title = talloc_asprintf(sh, "%s%d%s%s%s", digital ? "SERVICE" : "CC",
+            digital ? id - MM_CC_DIGITAL : id, name && *name ? " - " : "", name ? name : "",
+            easy && !strcmp(easy, "1") ? " (Easy reader)" : "");
+    }
     if (lang && *lang && strcmp(lang, "und") && strcspn(lang, ",") <= 35)
         sh->lang = talloc_strndup(sh, lang, strcspn(lang, ","));
     cc->services[id].stream = sh;
@@ -119,7 +130,7 @@ static void mm_cc_emit(void *opaque, int id, double pts, const uint8_t *data, si
 {
     struct mm_lavf_cc *cc = opaque;
     if (!size) {
-        mm_cc_track(cc, id);
+        mm_cc_track(cc, id, NULL);
         return;
     }
     // A selector may be opened after a live service's first pop-on.
@@ -141,6 +152,46 @@ static void mm_cc_emit(void *opaque, int id, double pts, const uint8_t *data, si
         mm_cc_queue(cc, entry);
 }
 
+static void mm_b24_group(void *opaque, double pts, const struct mm_b24_group *group,
+                         const uint8_t *data, size_t size)
+{
+    struct mm_lavf_cc *cc = opaque;
+    bool alternate = group->alternate;
+    struct mm_history *setup = cc->management[alternate];
+    if (!group->service) {
+        if (setup && setup->size == size && !memcmp(data, setup->bytes, size)) {
+            setup->pts = MPMIN(setup->pts, pts);
+            if (!cc->seed[alternate] && cc->seed[!alternate])
+                return;
+        } else {
+            talloc_free(setup);
+            setup = cc->management[alternate] = talloc_size(cc, sizeof(*setup) + size);
+            *setup = (struct mm_history){ .pts = pts, .size = size };
+            memcpy(setup->bytes, data, size);
+        }
+        cc->seed[alternate] = false;
+        cc->seed[!alternate] = true;
+        for (int id = 1; id <= MM_B24_LANGS; id++) {
+            const struct mm_b24_language *language = &group->languages[id - 1];
+            if (language->name[0] && language->encoding < 2 && !cc->services[id].stream)
+                mm_cc_track(cc, id, language->name);
+            if (cc->services[id].stream)
+                mm_cc_emit(cc, id, pts, data, size);
+        }
+    } else if (cc->services[group->service].stream && setup && setup->pts <= pts) {
+        // A random access point can be between two repeats of the same
+        // management group. Seed every decoder at the first new statement.
+        if (cc->seed[alternate] && cc->seed[!alternate]) {
+            cc->seed[alternate] = false;
+            for (int id = 1; id <= MM_B24_LANGS; id++)
+                if (cc->services[id].stream)
+                    mm_cc_emit(cc, id, pts, setup->bytes, setup->size);
+        }
+        if (!cc->seed[alternate])
+            mm_cc_emit(cc, group->service, pts, data, size);
+    }
+}
+
 static bool mm_cc_select(struct mm_lavf_cc *cc)
 {
     if (!cc)
@@ -151,9 +202,20 @@ static bool mm_cc_select(struct mm_lavf_cc *cc)
         bool selected = s->stream && demux_stream_is_selected(s->stream);
         if (selected && !s->selected) {
             s->dts = MP_NOPTS_VALUE;
-            for (struct mm_history *entry = cc->first; entry; entry = entry->next)
-                if (entry->service == id)
-                    mm_cc_queue(cc, entry);
+            bool first = true;
+            for (struct mm_history *entry = cc->first; entry; entry = entry->next) {
+                if (entry->service != id)
+                    continue;
+                if (first && cc->b24 && (entry->bytes[0] & 0x7c)) {
+                    struct mm_history *setup = cc->management[entry->bytes[0] >> 7];
+                    if (setup && setup->pts <= entry->pts) {
+                        setup->service = id;
+                        mm_cc_queue(cc, setup);
+                    }
+                }
+                mm_cc_queue(cc, entry);
+                first = false;
+            }
         }
         s->selected = selected;
         keep |= selected;
@@ -189,15 +251,24 @@ static void mm_cc_init(struct demuxer *demux, struct stream_info *info, AVStream
     case AV_CODEC_ID_EIA_608:
         format = par->codec_tag == MKTAG('c', '7', '0', '8') ? MM_CC_QUICKTIME : MM_CC_TRIPLES;
         break;
+    case AV_CODEC_ID_ARIB_CAPTION:
+        format = MM_CC_UNKNOWN;
+        break;
     default:
         return;
     }
-    if (par->codec_id != AV_CODEC_ID_EIA_608 &&
+    if (par->codec_id != AV_CODEC_ID_EIA_608 && par->codec_id != AV_CODEC_ID_ARIB_CAPTION &&
         (!info->sh || info->sh->type != STREAM_VIDEO || info->sh->attached_picture))
         return;
     struct mm_lavf_cc *cc = talloc_zero(info, struct mm_lavf_cc);
-    cc->receiver = mm_cc_open(cc, mm_cc_emit);
-    if (!cc->receiver) {
+    if (par->codec_id == AV_CODEC_ID_ARIB_CAPTION) {
+        cc->mobile = par->profile == AV_PROFILE_ARIB_PROFILE_C;
+        cc->seed[0] = cc->seed[1] = true;
+        cc->b24 = mm_b24_open(cc, mm_b24_group);
+    } else {
+        cc->receiver = mm_cc_open(cc, mm_cc_emit);
+    }
+    if (!cc->receiver && !cc->b24) {
         talloc_free(cc);
         return;
     }
@@ -224,6 +295,12 @@ static void mm_cc_feed(struct mm_lavf_cc *cc, AVPacket *pkt, double pts, double 
     if (!cc)
         return;
     pts = MP_PTS_OR_DEF(pts, dts);
+    if (cc->b24) {
+        lavf_priv_t *priv = cc->demux->priv;
+        if (pkt->size > 0)
+            mm_b24_push(cc->b24, MP_PTS_OR_DEF(pts, priv->caption_clock), pkt->data, pkt->size);
+        return;
+    }
     if (pts == MP_NOPTS_VALUE)
         return;
     dts = MP_PTS_OR_DEF(dts, pts);
@@ -251,6 +328,7 @@ static bool mm_cc_pop(lavf_priv_t *priv, struct demux_packet **out)
 
 static void mm_cc_clear(lavf_priv_t *priv, bool close)
 {
+    priv->caption_clock = 0;
     struct demux_packet *dp;
     while (mm_cc_pop(priv, &dp))
         talloc_free(dp);
@@ -265,9 +343,12 @@ static void mm_cc_clear(lavf_priv_t *priv, bool close)
         if (close) {
             av_dict_free(&cc->metadata);
             mm_cc_close(cc->receiver);
+            mm_b24_close(cc->b24);
             priv->streams[i]->captions = NULL;
         } else {
             mm_cc_reset(cc->receiver);
+            mm_b24_reset(cc->b24);
+            cc->seed[0] = cc->seed[1] = true;
         }
     }
 }

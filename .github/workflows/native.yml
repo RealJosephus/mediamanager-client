@@ -37,6 +37,7 @@ on:
       - 'tests/subtitles/transport-fixture.mjs'
       - 'tests/native/broadcast-fixtures.mjs'
       - 'tests/native/broadcast.c'
+      - 'tests/native/arib.c'
       - 'tests/native/remote-subtitles.mjs'
       - 'tests/native/subtitle-layout.*'
       - 'tests/native/timeline-block.c'
@@ -126,6 +127,10 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/broadcast-subtitles \
             packages/broadcast-subtitles/cc_{sample,transport,708}.c tests/native/broadcast.c -lm -o "$RUNNER_TEMP/broadcast"
           "$RUNNER_TEMP/broadcast"
+          python3 -B -c 'import sys, pathlib; sys.path.insert(0, "packages/broadcast-subtitles"); import prepare; prepare.japanese_tables(pathlib.Path(sys.argv[1]))' "$RUNNER_TEMP"
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/broadcast-subtitles -I"$RUNNER_TEMP" \
+            packages/broadcast-subtitles/arib_{transport,charset,bitmap,decoder}.c tests/native/arib.c -lm -lz -o "$RUNNER_TEMP/arib"
+          "$RUNNER_TEMP/arib"
       - name: Install native build and X11 test dependencies
         run: |
           bash tools/ci/install-ubuntu.sh meson ninja-build pkg-config nasm cargo-c python3-jinja2 python3-venv libass-dev libdav1d-dev libgnutls28-dev \
