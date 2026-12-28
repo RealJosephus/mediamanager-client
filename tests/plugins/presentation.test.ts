@@ -1302,6 +1302,30 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     }
   });
 
+  test(label + ' keeps the stack and duration bound to the backing item for each edition', async () => {
+    const film = { Type: 'Movie', Id: a, Name: 'Film', RunTimeTicks: 900_000_000, PartCount: 3,
+      MediaSources: [{ Id: a }, { Id: set, ItemId: b }, { Id: episode }] };
+    const part = { Type: 'Video', Name: 'Continuation', Id: song };
+    let response: Row = { Items: [part], TotalRecordCount: 1, StartIndex: 0 };
+    const { session, calls } = await fixture(connect, { pager(path) {
+      if (path.endsWith('/' + a)) return Response.json(film);
+      if (path.endsWith('/' + b)) return Response.json({ Type: 'Movie', Name: 'Release', Id: b, PartCount: 2, RunTimeTicks: 700_000_000 });
+      if (path.endsWith('/' + episode)) return Response.json({ Type: 'Movie', Name: 'Single', Id: episode });
+      if (path === 'Videos/' + b + '/AdditionalParts') return Response.json(response);
+      throw Error('Unexpected request');
+    } });
+    const movie = await session.details!(a, set);
+    assert.equal(movie.versionItemId, b);
+    assert.equal(movie.versionId, set);
+    assert.deepEqual(movie.versions.map(row => [row.partCount, row.duration]), [[3, 90], [2, 70], [undefined, 0]]);
+    assert.equal(calls.some(row => row.path.endsWith('/' + set)), false);
+    assert.equal((await session.videoExtras!(b, 'parts')).entries[0]?.id, song);
+    for (response of [{ Items: [part], TotalRecordCount: 2 }, { Items: [part], StartIndex: 1 },
+      { Items: [{ ...part, Id: b }] }, { Items: [{ ...part, Type: 'Audio' }] }]) {
+      await assert.rejects(session.videoExtras!(b, 'parts'), /parts-incomplete/);
+    }
+  });
+
   test(label + ' exposes edition tracks and extras without playback and distinguishes unavailable progress', async () => {
     const item = { Type: 'Movie', Id: a, Name: 'Film', PartCount: 2, SpecialFeatureCount: 1, LocalTrailerCount: 1,
       People: [{ Id: show, Name: 'Director', Type: 'Director', PrimaryImageTag: 'portrait' }],

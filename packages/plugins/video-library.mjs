@@ -334,11 +334,12 @@ export function videoLibrary(options) {
     });
     const unlisted = !sources.length;
     if (unlisted) sources.push({ Id: item.Id, Name: item.Name, Container: item.Container });
-    const main = sources.find(source => key(source.Id) === key(item.Id) || key(source.ItemId) === key(item.Id))
-      ?? (sources.length === 1 && (variant || !isId(sources[0]?.Id)) ? sources[0] : undefined);
+    const main = sources.find(source => key(source.Id) === key(item.Id))
+      ?? sources.find(source => key(source.ItemId) === key(item.Id))
+      ?? (sources.length === 1 && !validId(sources[0]?.ItemId) && (variant || !isId(sources[0]?.Id)) ? sources[0] : undefined);
     const candidates = await Promise.all(sources.map(async source => {
       const own = source === main, id = checkedId(source.Id);
-      const backing = variant && validId(source.ItemId) ? source.ItemId : id;
+      const backing = validId(source.ItemId) && isId(source.ItemId) && key(source.ItemId) !== key(item.Id) ? source.ItemId : id;
       /** @type {Row | undefined} */
       let row = own ? item : undefined;
       if (!own && key(backing) !== key(item.Id) && isId(backing)) {
@@ -351,7 +352,7 @@ export function videoLibrary(options) {
         }
       }
       const position = ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
-      const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || ticks(item.RunTimeTicks) || 0) / 10000000;
+      const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
@@ -359,7 +360,7 @@ export function videoLibrary(options) {
           options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false,
         chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
-        bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount ?? item.PartCount), ...summary(streams) };
+        bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount), ...summary(streams) };
       return { source, row, version };
     }));
     const wanted = selectedVersionId ?? item.UserData?.MediaSourceId ?? item.MediaSourceId;
@@ -387,7 +388,7 @@ export function videoLibrary(options) {
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
       ...((value.kind === 'trailer' || value.kind === 'video' && item.ExtraType != null) && { isSupplement: true }),
-      ...(row && source !== main && { versionItemId: row.Id }),
+      ...(row && (source !== main || key(row.Id) !== key(id)) && { versionItemId: row.Id }),
       ...(unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
       chapters, segments, timelinePreview, playbackSettings: playbackSettings(model?.settings), versions: candidates.map(entry => entry === active && segments
         ? { ...entry.version, segments } : entry.version) };
@@ -401,7 +402,15 @@ export function videoLibrary(options) {
     const accountItem = items + '/' + id, path = 'Items/' + id;
     let data;
     switch (kind) {
-      case 'parts': data = list((await get('Videos/' + id + '/AdditionalParts?' + params)).Items); break;
+      case 'parts': {
+        const page = await get('Videos/' + id + '/AdditionalParts?' + params);
+        data = list(page.Items);
+        if (page.StartIndex != null && page.StartIndex !== 0 ||
+            page.TotalRecordCount != null && page.TotalRecordCount !== data.length ||
+            data.some(row => !validId(row.Id) || !isId(row.Id) || key(row.Id) === key(itemId) ||
+              !['Movie', 'Video', 'Episode'].includes(row.Type))) throw new Error('parts-incomplete');
+        break;
+      }
       case 'intros': data = list((await get(accountItem + '/Intros?' + params)).Items); break;
       case 'features': data = list(await get(accountItem + '/SpecialFeatures?' + params)); break;
       case 'trailers': data = list(await get(accountItem + '/LocalTrailers?' + params)); break;

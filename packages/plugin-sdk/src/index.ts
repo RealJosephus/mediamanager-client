@@ -225,6 +225,7 @@ export interface SourceMediaVersion {
   width?: number;
   height?: number;
   dynamicRange?: string;
+  /** Total files in this edition, including the first one. Omit for an unreported or single file. */
   partCount?: number;
   id: string;
   name: string;
@@ -372,7 +373,7 @@ export interface SourceVideoDetail extends SourceVideoMetadata {
   played?: boolean;
   favorite?: boolean;
   versionId: string;
-  /** Independently verified catalog item for an alternate edition. This can differ from both the group and the stream ID. */
+  /** Verified catalog item for the selected edition. Use this for parts when it differs from the stream ID. */
   versionItemId?: string;
   /** Details did not list an edition. Let prepare resolve it on first playback. */
   versionIdIsPlaceholder?: boolean;

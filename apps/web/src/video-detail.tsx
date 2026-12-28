@@ -9,7 +9,7 @@ import { chapterName, resumeChapterIndex } from '@mediamanager/app-state/timelin
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
-  trailerLinks, useCredits, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
+  trailerLinks, useCredits, videoParts, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
@@ -951,9 +951,9 @@ export function Related({ source, item, open, enabled }: {
   const slotId = item.slotId, t = useMessages();
   if (item.spoilerHidden || !slotId && !discovery) return null;
   const props = slotId && !discovery ? { source, slotId, id: item.id, open } : undefined;
-  const edition = 'versions' in item ? editionFor(item) : undefined;
+  const parts = videoParts(item);
   return <>
-    {props && edition && (edition.partCount ?? 0) > 1 && <MoreVideos {...props} id={edition.id} kind="parts" title={t('library:parts')} />}
+    {props && parts && <MoreVideos {...props} id={parts.id} kind="parts" title={t('library:parts')} />}
     {props && item.trailerCount ? <MoreVideos {...props} kind="trailers" title={t('library:trailers')}
       empty={<TrailerLinks trailers={item.remoteTrailers} />} />
       : <TrailerLinks trailers={item.remoteTrailers} />}

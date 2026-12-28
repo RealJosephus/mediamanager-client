@@ -214,6 +214,12 @@ export function editionFor(movie: Pick<LibraryMovie, 'versions' | 'versionId'>) 
   return movie.versions.find(version => version.id === movie.versionId);
 }
 
+export function videoParts(item: VideoItem) {
+  if (!('versions' in item)) return;
+  const count = editionFor(item)?.partCount;
+  if (count !== undefined && count > 1) return { id: item.versionItemId ?? item.versionId, count };
+}
+
 export interface TrackLabel {
   label: string;
   subtitle?: string;
@@ -610,11 +616,12 @@ export async function videoPlan(client: VideoClient, movie: LibraryMovie, positi
   onlyCurrent = false): Promise<VideoStep[]> {
   const main: VideoStep = { role: 'main', id: movie.id, version: movie.versionId, position };
   if (onlyCurrent || !movie.slotId) return [main];
-  const count = editionFor(movie)?.partCount ?? 1;
+  const parts = videoParts(movie);
   const plan: VideoStep[] = [];
-  if (count > 1) {
-    const { entries } = await client.videoExtras(movie.slotId, movie.versionId, 'parts').catch(rethrow('parts'));
-    if (entries.length !== count - 1 || entries.some(row => !row.playable || row.id === movie.id || row.id === movie.versionId))
+  if (parts) {
+    const { entries, next, total } = await client.videoExtras(movie.slotId, parts.id, 'parts').catch(rethrow('parts'));
+    if (next != null || total !== undefined && total !== entries.length || entries.length !== parts.count - 1 ||
+        entries.some(row => !row.playable || row.missing || row.id === movie.id || row.id === parts.id))
       throw Error('parts');
     plan.push(...entries.map(row => ({ role: 'part' as const, id: row.id, version: row.versionId, position: 0 })));
   }
@@ -636,7 +643,8 @@ function rethrow(stage: string) {
 
 export async function resolveVideoStep(client: VideoClient, main: LibraryMovie, step: VideoStep) {
   const movie = step.role === 'main' ? main : await client.details(step.id, step.version, main.slotId);
-  if (movie.missing || movie.slotId !== main.slotId || movie.id !== step.id) throw new Error('unsupported');
+  if (movie.missing || movie.slotId !== main.slotId || movie.id !== step.id ||
+      step.version !== undefined && movie.versionId !== step.version) throw new Error('unsupported');
   return { ...movie, position: step.position };
 }
 

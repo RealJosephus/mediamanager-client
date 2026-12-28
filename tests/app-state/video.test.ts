@@ -382,6 +382,26 @@ test('cinema planning requests only continuation metadata and resolves each step
   assert.deepEqual(mediaBadges(feature.versions[0]), ['4K', 'HDR10']);
 });
 
+test('continuations use the selected catalog record and recheck the requested edition when opened', async () => {
+  const movie = { ...feature, versionItemId: 'independent' };
+  const entries = [{ ...part('second'), versionId: 'second-cut' }, part('third')];
+  const client: VideoClient = {
+    videoExtras: async (...args) => {
+      assert.deepEqual(args, ['owner', 'independent', 'parts']);
+      return { entries, next: null };
+    },
+    details: async id => ({ ...feature, id, versionId: 'other' }),
+  };
+  const steps = await videoPlan(client, movie, 42, true);
+  assert.deepEqual(steps.map(step => [step.id, step.version, step.position]),
+    [['film', 'edition', 42], ['second', 'second-cut', 0], ['third', undefined, 0]]);
+  await assert.rejects(resolveVideoStep(client, movie, steps[1]!), /unsupported/);
+  for (const page of [{ entries, next: 2 }, { entries, total: 3, next: null },
+    { entries: [part('independent'), part('third')], next: null }]) {
+    await assert.rejects(videoPlan({ ...client, videoExtras: async () => page }, movie, 0, false), /parts/);
+  }
+});
+
 test('missing parts require a decision and a fallback plays exactly the selected edition', async () => {
   const client: VideoClient = { videoExtras: async () => ({ entries: [part('only')], next: null }), details: async () => feature };
   await assert.rejects(videoPlan(client, feature, 30, true), /parts/);

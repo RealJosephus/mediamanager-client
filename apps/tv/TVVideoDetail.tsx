@@ -8,7 +8,7 @@ import { formatMeasurement, formatNumber, formatPlaybackTime, i18n, preferredTra
 import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
 import { chapterOption, resumeChapterIndex } from '@mediamanager/app-state/timeline';
-import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra,
+import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, videoParts,
   seasonHeading, trailerLinks, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
@@ -241,9 +241,9 @@ function Related({ hub, item, open, enabled, select }: {
   const t = useMessages();
   if (!item.slotId || item.spoilerHidden) return null;
   const shared = { hub, slot: item.slotId, id: item.id, open };
-  const edition = 'versions' in item ? editionFor(item) : undefined;
+  const parts = videoParts(item);
   return <View className="gap-5">
-    {edition && (edition.partCount ?? 0) > 1 && <Extra {...shared} id={edition.id} kind="parts" title={t('library:parts')} />}
+    {parts && <Extra {...shared} id={parts.id} kind="parts" title={t('library:parts')} />}
     {item.trailerCount ? <Extra {...shared} kind="trailers" title={t('library:trailers')} empty={<RemoteTrailers item={item} />} />
       : <RemoteTrailers item={item} />}
     {!!item.featureCount && <Extra {...shared} kind="features" title={t('library:extras')} />}
