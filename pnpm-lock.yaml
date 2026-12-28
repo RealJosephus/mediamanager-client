@@ -20,6 +20,9 @@ patchedDependencies:
   jassub@2.5.38:
     hash: 7986110f2c4193157c45290f7d60be79954b7614419c958aaa670a40f24e5812
     path: patches/jassub@2.5.38.patch
+  saxes@6.0.0:
+    hash: 6f488e7079b508fdc93945457d253e8b153203ea4f1c381d3ec495a7c73b50aa
+    path: patches/saxes@6.0.0.patch
 
 importers:
 
@@ -324,7 +327,7 @@ importers:
         version: 1.13.3(react@19.3.1)
       saxes:
         specifier: 6.0.0
-        version: 6.0.0
+        version: 6.0.0(patch_hash=6f488e7079b508fdc93945457d253e8b153203ea4f1c381d3ec495a7c73b50aa)
     devDependencies:
       '@types/css-tree':
         specifier: 3.2.0
@@ -6675,7 +6678,7 @@ snapshots:
 
   sax@1.6.1: {}
 
-  saxes@6.0.0:
+  saxes@6.0.0(patch_hash=6f488e7079b508fdc93945457d253e8b153203ea4f1c381d3ec495a7c73b50aa):
     dependencies:
       xmlchars: 2.2.0
 

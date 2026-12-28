@@ -7,3 +7,4 @@ patchedDependencies:
   expo@58.1.1: patches/expo@58.1.1.patch
   imsc@2.0.0: patches/imsc@2.0.0.patch
   jassub@2.5.38: patches/jassub@2.5.38.patch
+  saxes@6.0.0: patches/saxes@6.0.0.patch
