@@ -218,6 +218,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
     assert.ok(!('password' in request) && !('repeat' in request));
   }
   const multiple = await form('from-emby', [eligible, { ...other, canKeepPassword: true }]);
+  assert.match(multiple.page.description, /keep their roles[\s\S]*• Owner\n• Other/);
   assert.throws(() => pluginInputValues(multiple.schema, multiple.values), /Administrator login/);
   const many = await form('from-emby', [child, owner, other]);
   assert.doesNotMatch(JSON.stringify(many.schema), /Child/);

@@ -356,6 +356,9 @@ export function migrationFlow(context, send, firstRun = false) {
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
+      direction === 'from-emby' && admins.length > 1 && original.length
+        ? tr('These Emby administrators keep their roles. A new password applies only to the selected account.') + '\n' +
+          original.map(a => '• ' + clean(a.name)).join('\n') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
