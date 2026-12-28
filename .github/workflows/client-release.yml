@@ -1,6 +1,7 @@
 name: Client release artifacts
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       targets:
@@ -26,12 +27,20 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
+      client: ${{ steps.client.outputs.commit }}
       native: ${{ steps.select.outputs.native }}
       web: ${{ steps.select.outputs.web }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: RealJosephus/mediamanager-client
+          ref: ${{ github.repository == 'RealJosephus/mediamanager-client' && github.sha || 'main' }}
+          persist-credentials: false
+      - id: client
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: select
         env:
-          TARGETS: ${{ inputs.targets }}
+          TARGETS: ${{ inputs.targets || 'web' }}
         shell: python
         run: |
           import json, os
@@ -71,6 +80,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: RealJosephus/mediamanager-client
+          ref: ${{ needs.plan.outputs.client }}
           persist-credentials: false
       - id: engine
         run: node packages/libmedia-custom/player-build.mjs | sed 's/^/revision=/' >> "$GITHUB_OUTPUT"
@@ -99,7 +110,7 @@ jobs:
           retention-days: 1
 
   wasm:
-    needs: wasm-toolchain
+    needs: [plan, wasm-toolchain]
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     strategy:
@@ -109,8 +120,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: RealJosephus/mediamanager-client
+          ref: ${{ needs.plan.outputs.client }}
           persist-credentials: false
       - uses: ./.github/actions/client-release
+        env:
+          MM_CLIENT_REVISION: ${{ needs.plan.outputs.client }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: client-wasm-toolchain
@@ -133,14 +148,18 @@ jobs:
           retention-days: 1
 
   web:
-    needs: wasm
+    needs: [plan, wasm]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          repository: RealJosephus/mediamanager-client
+          ref: ${{ needs.plan.outputs.client }}
           persist-credentials: false
       - uses: ./.github/actions/client-release
+        env:
+          MM_CLIENT_REVISION: ${{ needs.plan.outputs.client }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           pattern: client-wasm-*
@@ -156,6 +175,19 @@ jobs:
           path: ${{ env.MM_RELEASE_ROOT }}/release/
           if-no-files-found: error
           compression-level: 0
+          include-hidden-files: true
+      - name: Stage the identical verified distribution for server packages
+        if: github.repository != 'RealJosephus/mediamanager-client'
+        run: |
+          mkdir "$RUNNER_TEMP/server-web"
+          cp "$MM_RELEASE_ROOT/release/build-manifest.json" "$RUNNER_TEMP/server-web/"
+          cp -a apps/web/dist "$RUNNER_TEMP/server-web/dist"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.repository != 'RealJosephus/mediamanager-client'
+        with:
+          name: mediamanager-server-web
+          path: ${{ runner.temp }}/server-web/
+          if-no-files-found: error
           include-hidden-files: true
 
   native:

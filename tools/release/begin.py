@@ -12,7 +12,7 @@ temp.mkdir()
 evidence = temp / "build"
 evidence.mkdir()
 revision = git(ROOT, "rev-parse", "HEAD").decode().strip()
-if git(ROOT, "status", "--porcelain") or revision != os.environ["GITHUB_SHA"]:
+if git(ROOT, "status", "--porcelain") or revision != os.environ.get("MM_CLIENT_REVISION", os.environ["GITHUB_SHA"]):
     raise SystemExit("Release builds require the clean selected commit")
 info = {"commit": revision, "tree": git(ROOT, "rev-parse", "HEAD^{tree}").decode().strip(),
         "workflow": os.environ["GITHUB_WORKFLOW_REF"], "runId": os.environ["GITHUB_RUN_ID"],

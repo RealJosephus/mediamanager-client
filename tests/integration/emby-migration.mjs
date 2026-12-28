@@ -11,7 +11,7 @@ import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, plugi
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationAssistant } from '../../packages/plugins/source-mediamanager/migration-assistant.mjs';
 
-const image = 'emby/embyserver@sha256:dfe2866d411fe6de66dad1c6aa756bfbff39a6549e79549b6d335f43da6c6dc8';
+const image = 'emby/embyserver:latest';
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
