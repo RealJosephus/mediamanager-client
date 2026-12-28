@@ -4,6 +4,7 @@ import { bitmapInk } from '../../packages/libmedia-custom/src/subtitle-ink.ts';
 import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
 import { matroskaBitmaps, matroskaBitmapTimeline } from '../../packages/libmedia-custom/src/matroska-subtitles.ts';
 import { matroskaElementHeader, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
+import { concat, ebmlElement, ebmlUint } from './ebml.ts';
 
 const pgs: BitmapUpdate = { generation: 1, format: 'pgs', packets: [], ended: false, invalid: false };
 const pcs = (visible = true) => Uint8Array.of(0x16, 0, visible ? 19 : 11, 0x02, 0xd0, 0x01, 0xe0, 0x20, 0, 0,
@@ -64,6 +65,38 @@ test('retains the active palette epoch until a later epoch is safe to use and re
   assert.deepEqual([...add(150000, 149000)], [80000, 150000]);
   assert.throws(() => track.push({ ...pgs, invalid: true }, 0), /Invalid/);
   assert.throws(() => track.push({ ...pgs, packets: [packet(151000, Uint8Array.of(0x16, 1))], ended: true }, 0), /Incomplete/);
+});
+
+test('MKS sidecars resolve late Cluster clocks, signed offsets and durations without sharing a damaged language', async () => {
+  const field = (id: number, ...parts: Uint8Array[]) => ebmlElement([id], concat(...parts));
+  const value = (id: number, n: number) => field(id, ebmlUint(n));
+  const stream = (id: number) => field(0xae, value(0xd7, id), value(0x83, 17), field(0x86, new TextEncoder().encode('S_VOBSUB')),
+    ebmlElement([0x56, 0xaa], ebmlUint(10_000_000)), ebmlElement([0x23, 0x31, 0x4f], Uint8Array.of(0x3f, 0xc0, 0, 0)));
+  const tracks = ebmlElement([0x16, 0x54, 0xae, 0x6b], concat(stream(1), stream(2)));
+  const info = ebmlElement([0x15, 0x49, 0xa9, 0x66], ebmlElement([0x2a, 0xd7, 0xb1], ebmlUint(2_000_000)));
+  const data = Uint8Array.of(0xa6, 0xec, 0x1f, 0x43, 0xb6, 0x75, 0xff);
+  const block = (track: number) => field(0xa1, Uint8Array.of(0x80 | track, 255, 246, 0), data);
+  const length = value(0x9b, 245), clock = value(0xe7, 500);
+  const group = field(0xa0, length, block(1));
+  const cluster = (...fields: Uint8Array[]) => ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(...fields));
+  const file = (...children: Uint8Array[]) => new Uint8Array(ebmlElement([0x18, 0x53, 0x80, 0x67], concat(info, tracks, ...children)));
+  const flowing = Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff);
+  const tags = ebmlElement([0x12, 0x54, 0xc3, 0x67], new Uint8Array());
+  for (const bad of [concat(length, length), field(0x9b, new Uint8Array(9)), field(0x9b, Uint8Array.of(32, 0, 0, 0, 0, 0, 1))]) {
+    const other = field(0xa0, block(2), bad);
+    for (const first of [cluster(group, other, clock), concat(flowing, group, other, clock)]) {
+      const source = file(first, tags, cluster(value(0xe7, 1500), field(0xa0, block(1), length)));
+      const { timeline, starts } = await matroskaBitmapTimeline(source, 1);
+      assert.deepEqual([...starts], [960, 2960]);
+      assert.deepEqual(timeline.displays.map(row => row.duration), [735, 735]);
+      assert.deepEqual(timeline.displays[0]!.data, data);
+      await assert.rejects(matroskaBitmapTimeline(source, 2), /duration/);
+    }
+  }
+  for (const invalid of [cluster(group), cluster(clock, group, clock), cluster(group, clock, length),
+    cluster(clock, field(0xa0, block(1), block(1))), cluster(clock, group, Uint8Array.of(0))]) {
+    await assert.rejects(matroskaBitmapTimeline(file(invalid), 1), /timestamp|Cluster|BlockGroup/);
+  }
 });
 
 test('a DVD packet is rewrapped as a single Matroska track with unmodified codec-private and SPU bytes', async () => {

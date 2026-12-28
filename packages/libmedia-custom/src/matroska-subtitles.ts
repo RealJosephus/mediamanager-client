@@ -1,4 +1,4 @@
-import { CLUSTER_ID, type EbmlElement as Element, ebmlElements, readUint, readVint } from './matroska-cues.ts';
+import { CLUSTER_ID, type EbmlElement as Element, ebmlElements, isSegmentElement, matroskaBlockGroup, readUint, readVint } from './matroska-cues.ts';
 import { BitmapTimeline, type BitmapPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { maxVobSubBytes } from './vobsub-index.ts';
 
@@ -37,11 +37,14 @@ function readStream(bytes: Uint8Array, entry: Element) {
   if (!track || !format || number(0x83) !== 17) return;
   const header = first(bytes, entry, 0x63a2);
   if (header && (!header.complete || header.size > 4 * 1024 * 1024)) return;
+  const delayField = first(bytes, entry, 0x56aa), delay = delayField ? readUint(bytes, delayField) : 0;
+  if (delay === undefined) return;
   const item: BitmapStream = { number: track, format, language: text(0x22b59d) ?? text(0x22b59c),
-    name: text(0x536e), scale: 1, delay: (number(0x56aa) ?? 0) / 1e6,
+    name: text(0x536e), scale: 1, delay: delay / 1e6,
     header: header && bytes.slice(header.start, header.end) };
   const time = first(bytes, entry, 0x23314f);
   if (time) {
+    if (!time.complete) return;
     const view = new DataView(bytes.buffer, bytes.byteOffset + time.start, time.size);
     item.scale = time.size === 4 ? view.getFloat32(0) : time.size === 8 ? view.getFloat64(0) : NaN;
     if (!Number.isFinite(item.scale) || item.scale <= 0) return;
@@ -125,10 +128,11 @@ export async function matroskaBitmapTimeline(bytes: Uint8Array<ArrayBuffer>, num
   const packets: BitmapPacket[] = [];
   let budget = maxVobSubBytes, count = 0;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  const process = async (block: Element, time: number, duration: number) => {
+  const process = async (block: Element, time: number, duration: number | undefined) => {
     const id = readVint(bytes, block.start, block.end, 'number');
     if (!block.complete || !id || id.next + 3 >= block.end) throw Error('Invalid Matroska block');
     if (id.value !== track.number) return;
+    if (duration === undefined) throw Error('Invalid subtitle block duration');
     if (bytes[id.next + 2]! & 6) throw Error('Invalid laced subtitle block');
     if (++count > 65536) throw Error('Too many bitmap packets');
     const data = await unpack(bytes.subarray(id.next + 3, block.end), track, budget);
@@ -136,25 +140,38 @@ export async function matroskaBitmapTimeline(bytes: Uint8Array<ArrayBuffer>, num
     const relative = view.getInt16(id.next) * track.scale;
     packets.push({ time: Math.round((time + relative) * scale - track.delay), duration: Math.round(duration * scale * track.scale), data });
   };
-  // Unknown-size streaming Clusters end at the next level-one element.
+  // Read only headers to locate the clock before decoding. A Timestamp can
+  // follow any number of blocks, even in an unknown-size streaming Cluster.
   let start = segment.start;
   while (start < segment.end) {
     const cluster = ebmlElements(bytes, { start, end: segment.end }).next().value;
-    if (!cluster) throw Error('Malformed Matroska segment');
+    if (!cluster || !cluster.complete && cluster.size !== Infinity) throw Error('Malformed Matroska segment');
     start = cluster.end;
     if (cluster.id !== CLUSTER_ID) continue;
-    let time: number | undefined;
+    let time: number | undefined, end = cluster.start;
     for (const child of ebmlElements(bytes, cluster)) {
-      if (cluster.size === Infinity && [CLUSTER_ID, infoId, tracksId, 0x1c53bb6b, 0x114d9b74].includes(child.id)) {
+      if (cluster.size === Infinity && isSegmentElement(child.id)) {
         start = child.offset;
         break;
       }
-      if (child.id === 0xe7) time = readUint(bytes, child);
-      if (child.id !== 0xa3 && child.id !== 0xa0) continue;
-      if (time === undefined) throw Error('Missing subtitle timestamp');
-      const block = child.id === 0xa3 ? child : first(bytes, child, 0xa1);
-      const duration = child.id === 0xa0 && first(bytes, child, 0x9b);
-      if (block) await process(block, time, duration ? readUint(bytes, duration) ?? 0 : 0);
+      if (!child.complete || isSegmentElement(child.id) || child.id === 0x9b || child.id === 0xa1
+        || child.id === 0xa2 || child.id === 0xaf) throw Error('Invalid subtitle Cluster child');
+      if (child.id === 0xe7) {
+        if (time !== undefined) throw Error('Duplicate subtitle timestamp');
+        time = readUint(bytes, child);
+        if (time === undefined) throw Error('Invalid subtitle timestamp');
+      }
+      end = child.end;
+    }
+    if (end !== start) throw Error('Incomplete subtitle Cluster');
+    if (time === undefined) throw Error('Missing subtitle timestamp');
+    for (const child of ebmlElements(bytes, { start: cluster.start, end })) {
+      if (child.id === 0xa3) await process(child, time, 0);
+      if (child.id === 0xa0) {
+        const group = matroskaBlockGroup(bytes, child);
+        if (!group) throw Error('Invalid subtitle BlockGroup');
+        await process(group.block, time, group.duration);
+      }
     }
   }
   const update: BitmapUpdate = { generation: 1, format: track.format, header: track.header, packets, ended: true, invalid: false };

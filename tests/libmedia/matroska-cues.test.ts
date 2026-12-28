@@ -301,6 +301,10 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
   const unexpected = new Map([
     ['position', ebmlElement([0xa7], ebmlUint(start))], ['previous', ebmlElement([0xab], ebmlUint(8192))],
     ['checksum', ebmlElement([0xbf], new Uint8Array(4))], ['unmarked-gap', gap],
+    ['misplaced-duration', ebmlElement([0x9b], ebmlUint(1000))],
+    ['unsafe-duration', ebmlElement([0xa0], concat(ebmlElement([0x9b], Uint8Array.of(32, 0, 0, 0, 0, 0, 0)),
+      ebmlElement([0xa1], Uint8Array.of(0x83, 0, 0, 0, 1))))],
+    ['duplicate-duration', ebmlElement([0xa0], Uint8Array.of(0x9b, 0x81, 8, 0xa1, 0x85, 0x83, 0, 0, 0, 1, 0x9b, 0x81, 4))],
   ]);
   for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section', 'lost-frame', 'shifted', 'no-time',
     'wrong-length', 'unsafe-ticks', ...unexpected.keys(), 'sparse-checksum']) {
@@ -1107,7 +1111,8 @@ test('extracts the cued video block when multiple tracks and keyframes share a p
   for (const relativePosition of [inner - 1, inner + 1, prefix.length + 2, prefix.length - dependent.length + 2]) {
     assert.equal(matroskaCuePacket(bytes, { ...range, relativePosition }, track, scale), undefined);
   }
-  for (const sibling of [second, ebmlElement([0xa4], ebmlUint(1)), ebmlElement([0xfb], ebmlUint(1))]) {
+  for (const sibling of [second, ebmlElement([0xa4], ebmlUint(1)), ebmlElement([0xfb], ebmlUint(1)),
+    ebmlElement([0x9b], new Uint8Array(9)), Uint8Array.of(0x9b, 0x80, 0x9b, 0x80)]) {
     for (const fields of [concat(second, sibling), concat(sibling, second)]) {
       const invalid = ebmlElement([0x1f, 0x43, 0xb6, 0x75], concat(timestamp, ebmlElement([0xa0], fields)));
       assert.equal(matroskaCuePacket(invalid, range, track, scale), undefined);

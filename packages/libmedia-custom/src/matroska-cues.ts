@@ -373,6 +373,28 @@ function invalidGroupChild(id: number) {
   return id === 0xa2 || id === 0xaf || segmentElements.has(id) || clusterChildren.has(id);
 }
 
+export function isSegmentElement(id: number) { return segmentElements.has(id); }
+
+/** Both timing and dependencies can follow the Block. Keep an invalid duration
+ * distinct from an absent one so a different language can still be selected. */
+export function matroskaBlockGroup(bytes: Uint8Array, group: EbmlElement, limit = 131072) {
+  if (!group.complete || group.id !== 0xa0) return;
+  let block: EbmlElement | undefined, end = group.start, count = 0;
+  let duration: number | undefined = 0, timed = false, independent = true;
+  for (const field of ebmlElements(bytes, group)) {
+    if (!field.complete || invalidGroupChild(field.id) || ++count > limit) return;
+    if (field.id === 0xa1) {
+      if (block) return;
+      block = field;
+    } else if (field.id === 0x9b) {
+      duration = timed ? undefined : readUint(bytes, field);
+      timed = true;
+    } else if (field.id === 0xfb || field.id === 0xa4) independent = false;
+    end = field.end;
+  }
+  if (end === group.end && block) return { block, duration, independent, count };
+}
+
 const maxSparseGaps = 16384;
 
 // Each six-byte sparse map entry replaces at least a two-byte source
@@ -408,7 +430,7 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
   for (const element of ebmlElements(payload)) {
     // Filtering invalidates Position, PrevSize and the Cluster's CRC-32.
     // A direct Void is reserved for offset records in sparse responses.
-    if (!element.complete || segmentElements.has(element.id) || element.id === 0xa1 || element.id === 0xa2
+    if (!element.complete || segmentElements.has(element.id) || element.id === 0xa1 || element.id === 0xa2 || element.id === 0x9b
       || element.id === 0xa7 || element.id === 0xab || element.id === 0xbf || (!cues && element.id === 0xec)
       || element.id === 0xaf || ++count > 131072) throw Error('Invalid Cluster child');
     encoded = element.end;
@@ -430,13 +452,10 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       let block: EbmlElement | undefined;
       if (element.id === 0xa3) block = element;
       else {
-        let end = element.start;
-        for (const child of ebmlElements(payload, element)) {
-          if (!child.complete || invalidGroupChild(child.id) || ++count > 131072 || (block && child.id === 0xa1)) throw Error('Invalid BlockGroup');
-          if (child.id === 0xa1) block = child;
-          end = child.end;
-        }
-        if (end !== element.end) throw Error('Incomplete BlockGroup');
+        const group = matroskaBlockGroup(payload, element, 131072 - count);
+        if (!group || group.duration === undefined) throw Error('Invalid BlockGroup');
+        block = group.block;
+        count += group.count;
       }
       const track = block && readVint(payload, block.start, block.end, 'number');
       if (!block || !track || track.next + 3 >= block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
@@ -468,17 +487,8 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
 }
 
 function independentBlock(bytes: Uint8Array, group: EbmlElement) {
-  let block: EbmlElement | undefined, end = group.start;
-  for (const field of ebmlElements(bytes, group)) {
-    // Both ReferenceBlock and CodecState can follow the Block payload.
-    if (!field.complete || invalidGroupChild(field.id) || field.id === 0xfb || field.id === 0xa4) return;
-    if (field.id === 0xa1) {
-      if (block) return;
-      block = field;
-    }
-    end = field.end;
-  }
-  if (end === group.end) return block;
+  const parsed = matroskaBlockGroup(bytes, group);
+  if (parsed?.independent && parsed.duration !== undefined) return parsed.block;
 }
 
 function firstBlockFrame<T extends ArrayBufferLike>(bytes: Uint8Array<T>, start: number, end: number, lacing: number) {
