@@ -64,6 +64,7 @@
           "fresh",
           "inspect",
           "owner",
+          "empty-em",
           "import-em",
           "exchange",
           "storage",
@@ -93,6 +94,7 @@
           "backup",
           "source",
           "return-em",
+          "accounts",
           "map",
           "export-em",
           "exchange",
@@ -142,8 +144,8 @@
         "text": "Start the target in isolation. Check sign-in, library counts, playback, subtitles, history and resume points. Switch only after review. If a check fails, stop the target and restore the original backup."
       },
       "inspect": {
-        "text": "Inspect the copied Emby program data including data/library.db and data/users.db. Review accounts, items and any warnings.",
-        "example": "npm run emby:inspect -- --source D:/exchange/emby"
+        "text": "List the accounts in the stopped Emby copy in a private terminal. Check the user names and media counts. Keep this output private.",
+        "example": "npm run emby:inspect -- --source D:/exchange/emby --accounts list"
       },
       "owner": {
         "text": "Replace Alice with one uniquely matching source account. Set its new administrator password privately in MM_NEW_PASSWORD. Do not reuse the original password."
@@ -170,7 +172,7 @@
         "example": "npm run emby:export -- --source D:/exchange/media --output D:/exchange/returned --postgres-url-env MEDIAMANAGER_POSTGRES --schema media"
       },
       "map": {
-        "text": "For a first export only, initialize the target Emby version and stop it. Copy its program data to D:/exchange/emby-template. In D:/exchange/users.json map each source account GUID to its target GUID.",
+        "text": "In D:/exchange/users.json replace sourceGUID with the id from managerAccounts and targetGUID with the matching id from embyAccounts. Map each user once. Verify the owner of each account even when the names match.",
         "example": "{\"users\":{\"sourceGUID\":\"targetGUID\"}}"
       },
       "export-em": {
@@ -180,6 +182,13 @@
       "storage": {
         "text": "Optional before launch. To browse a read-only local folder during setup, save the example in D:/exchange/storage.json and set MEDIAMANAGER_STORAGE to that file. Replace both folder paths. On Linux or macOS use posix and caseSensitive=true for a case-sensitive disk. Merge existing mappings instead of replacing them. You can also add a connection and mount after sign-in.",
         "example": "{\"instances\":[{\"id\":\"movies\",\"type\":\"local\",\"config\":{\"root\":\"D:\\\\Movies\",\"writable\":false}}],\"mounts\":[{\"path\":\"/movies\",\"instanceId\":\"movies\",\"root\":\"/\",\"capabilities\":{}}],\"prefixes\":[{\"identityRoot\":\"D:\\\\Movies\",\"accessRoot\":\"/movies\",\"style\":\"windows\",\"caseSensitive\":false,\"returnAccess\":\"Keep the original movie folder mounted.\"}]}"
+      },
+      "empty-em": {
+        "text": "If the copy has no users, omit both administrator options below and create the administrator in the setup wizard after launch. Otherwise sign in with the new password."
+      },
+      "accounts": {
+        "example": "npm run emby:inspect -- --source D:/exchange/emby-template --accounts list --compare-instance D:/exchange/media --postgres-url-env MEDIAMANAGER_POSTGRES --schema media",
+        "text": "For a first export, initialize the target Emby version and create its accounts. Stop it and copy its program data to D:/exchange/emby-template. Compare both account lists in a private terminal."
       }
     },
     "i18n": {
@@ -202,7 +211,7 @@
         "step.paths": "路径有变化时，将 --paths unchanged 换成 --mount-contract D:/exchange/mounts.json。逐一把 identityRoot 映射到虚拟路径 accessRoot。启动时将 MEDIAMANAGER_STORAGE 指向配套的存储配置文件。",
         "step.import-jf": "导入副本。示例沿用原媒体路径和网络设置。",
         "step.check": "隔离启动目标服务。核对登录、媒体数量、播放、字幕、历史和续播进度。通过后再切换。验证失败时，停止目标服务并恢复原备份。",
-        "step.inspect": "盘点 Emby 程序数据副本，应包含 data/library.db 和 data/users.db。核对账号、媒体条目和警告。",
+        "step.inspect": "在私密终端列出已停服的 Emby 副本中的账号，核对用户名和媒体数量。请勿分享输出。",
         "step.owner": "将 Alice 替换为唯一匹配的来源账号。用环境变量 MM_NEW_PASSWORD 安全设置新的管理员密码，避免复用旧密码。",
         "step.import-em": "导入到新实例和新数据库架构。结束后从终端清除 MM_NEW_PASSWORD。",
         "step.exchange": "检查交换报告中的冲突和跳过项。发布中断时保留 .mm-exchange-* 和关联的 .sqlite 锁文件，用完全相同的路径和参数重试。",
@@ -210,9 +219,11 @@
         "step.export-jf": "本命令只导出数据库。替换文件前，确认回执中 verified=true。",
         "step.restore": "在已停服的 Jellyfin 副本中，用 returned.db 替换 data/data/jellyfin.db。清除该库遗留的 -wal、-shm 和 -journal 文件，配齐同一时间备份的配置、元数据与旁文件。",
         "step.return-em": "两种导出方式只选一种。如果之前从 Emby 导入，现在要交还原实例，使用以下命令并跳过后面的模板步骤。",
-        "step.map": "仅首次跨产品导出需要模板。初始化目标版本的 Emby 后停服，将程序数据复制到 D:/exchange/emby-template。在 D:/exchange/users.json 中逐个填写来源账号与目标账号的 GUID 对应关系。",
+        "step.map": "在 D:/exchange/users.json 中，将 sourceGUID 换成 managerAccounts 中的 id，将 targetGUID 换成 embyAccounts 中对应的 id。逐一配对，即使同名也要核对账号归属。",
         "step.export-em": "首次导出时同时指定模板和映射。核对交换报告后，才可将新输出目录用作 Emby 程序数据目录。",
-        "step.storage": "启动前可选。如果想在设置时浏览本机只读文件夹，请将示例保存为 D:/exchange/storage.json，并将 MEDIAMANAGER_STORAGE 指向该文件。替换两处文件夹路径。Linux 或 macOS 请用 posix，区分大小写的磁盘设 caseSensitive=true。已有映射时请合并配置。也可以登录后再添加存储连接和挂载。"
+        "step.storage": "启动前可选。如果想在设置时浏览本机只读文件夹，请将示例保存为 D:/exchange/storage.json，并将 MEDIAMANAGER_STORAGE 指向该文件。替换两处文件夹路径。Linux 或 macOS 请用 posix，区分大小写的磁盘设 caseSensitive=true。已有映射时请合并配置。也可以登录后再添加存储连接和挂载。",
+        "step.empty-em": "如果副本中没有用户，请省略下方两项管理员参数，启动后用向导创建管理员。已有账号时，启动后用新密码登录。",
+        "step.accounts": "首次导出时，先初始化目标版本的 Emby 并创建账号。停服后将程序数据复制到 D:/exchange/emby-template。在私密终端核对双方账号。"
       },
       "zh-TW": {
         "title": "建立或遷移伺服器",
@@ -233,7 +244,7 @@
         "step.paths": "路徑有變更時，將 --paths unchanged 換成 --mount-contract D:/exchange/mounts.json。逐一把 identityRoot 對應到虛擬路徑 accessRoot。啟動時將 MEDIAMANAGER_STORAGE 指向配套的儲存設定檔。",
         "step.import-jf": "匯入副本。範例沿用原媒體路徑和網路設定。",
         "step.check": "在隔離環境中啟動目標服務。核對登入、媒體數量、播放、字幕、歷程和續播進度。通過後再切換。驗證失敗時，停止目標服務並還原原始備份。",
-        "step.inspect": "盤點 Emby 程式資料副本，應包含 data/library.db 和 data/users.db。核對帳號、媒體項目和警告。",
+        "step.inspect": "在私人終端機列出已停止服務的 Emby 副本中的帳號，核對使用者名稱和媒體數量。請勿分享輸出。",
         "step.owner": "將 Alice 換成唯一符合的來源帳號。用環境變數 MM_NEW_PASSWORD 安全設定新的管理員密碼，避免重複使用舊密碼。",
         "step.import-em": "匯入到新的執行個體和資料庫結構描述。結束後從終端機清除 MM_NEW_PASSWORD。",
         "step.exchange": "檢查交換報告中的衝突和略過項目。發佈中斷時保留 .mm-exchange-* 和相關的 .sqlite 鎖定檔，使用完全相同的路徑和參數重試。",
@@ -241,9 +252,11 @@
         "step.export-jf": "本指令只匯出資料庫。取代檔案前，確認結果中 verified=true。",
         "step.restore": "在已停止的 Jellyfin 副本中，用 returned.db 取代 data/data/jellyfin.db。清除該資料庫遺留的 -wal、-shm 和 -journal 檔案，配齊同一時間備份的設定、中繼資料與附屬檔案。",
         "step.return-em": "兩種匯出方式只選一種。如果之前從 Emby 匯入，現在要交還原執行個體，使用以下指令並略過後面的範本步驟。",
-        "step.map": "僅首次跨產品匯出需要範本。初始化目標版本的 Emby 後停服，將程式資料複製到 D:/exchange/emby-template。在 D:/exchange/users.json 中逐一填入來源帳號與目標帳號的 GUID 對應關係。",
+        "step.map": "在 D:/exchange/users.json 中，將 sourceGUID 換成 managerAccounts 中的 id，將 targetGUID 換成 embyAccounts 中對應的 id。逐一配對，即使同名也要核對帳號歸屬。",
         "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式資料目錄。",
-        "step.storage": "啟動前可選。若要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。"
+        "step.storage": "啟動前可選。若要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。",
+        "step.empty-em": "若副本沒有使用者，請省略下方兩個管理員參數，啟動後用精靈建立管理員。已有帳號時，啟動後用新密碼登入。",
+        "step.accounts": "首次匯出時，先初始化目標版本的 Emby 並建立帳號。停止服務後將程式資料複製到 D:/exchange/emby-template。在私人終端機核對雙方帳號。"
       },
       "zh-HK": {
         "title": "建立或遷移伺服器",
@@ -264,7 +277,7 @@
         "step.paths": "路徑有變更時，將 --paths unchanged 換成 --mount-contract D:/exchange/mounts.json。逐一把 identityRoot 對應到虛擬路徑 accessRoot。啟動時將 MEDIAMANAGER_STORAGE 指向配套的儲存設定檔。",
         "step.import-jf": "匯入副本。範例沿用原媒體路徑和網絡設定。",
         "step.check": "在隔離環境中啟動目標服務。核對登入、媒體數量、播放、字幕、歷程和續播進度。通過後再切換。驗證失敗時，停止目標服務並還原原始備份。",
-        "step.inspect": "盤點 Emby 程式數據副本，應包含 data/library.db 和 data/users.db。核對帳戶、媒體項目和警告。",
+        "step.inspect": "在私人終端機列出已停止服務的 Emby 副本中的帳戶，核對用戶名稱和媒體數量。請勿分享輸出。",
         "step.owner": "將 Alice 換成唯一符合的來源帳戶。用環境變數 MM_NEW_PASSWORD 安全設定新的管理員密碼，避免重複使用舊密碼。",
         "step.import-em": "匯入到新的實例和數據庫架構。結束後從終端清除 MM_NEW_PASSWORD。",
         "step.exchange": "檢查交換報告中的衝突和略過項目。發佈中斷時保留 .mm-exchange-* 和相關的 .sqlite 鎖定檔，使用完全相同的路徑和參數重試。",
@@ -272,9 +285,11 @@
         "step.export-jf": "本指令只匯出數據庫。取代檔案前，確認結果中 verified=true。",
         "step.restore": "在已停止的 Jellyfin 副本中，用 returned.db 取代 data/data/jellyfin.db。清除該數據庫遺留的 -wal、-shm 和 -journal 檔案，配齊同一時間備份的設定、元數據與附屬檔案。",
         "step.return-em": "兩種匯出方式只選一種。如果之前從 Emby 匯入，現在要交還原實例，使用以下指令並略過後面的範本步驟。",
-        "step.map": "僅首次跨產品匯出需要範本。初始化目標版本的 Emby 後停服，將程式數據複製到 D:/exchange/emby-template。在 D:/exchange/users.json 中逐一填入來源帳戶與目標帳戶的 GUID 對應關係。",
+        "step.map": "在 D:/exchange/users.json 中，以 managerAccounts 中的 id 取代 sourceGUID，以 embyAccounts 中對應的 id 取代 targetGUID。逐一配對，即使同名也要核對帳戶持有人。",
         "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式數據目錄。",
-        "step.storage": "啟動前可選。如要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。"
+        "step.storage": "啟動前可選。如要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。",
+        "step.empty-em": "若副本沒有用戶，請略去下方兩個管理員參數，啟動後用精靈建立管理員。已有帳戶時，啟動後用新密碼登入。",
+        "step.accounts": "首次匯出時，先初始化目標版本的 Emby 並建立帳戶。停止服務後將程式資料複製到 D:/exchange/emby-template。在私人終端機核對雙方帳戶。"
       },
       "ja-JP": {
         "title": "サーバーの作成と移行",
@@ -295,7 +310,7 @@
         "step.paths": "パスを変更する場合は --paths unchanged を --mount-contract D:/exchange/mounts.json に置き換えます。各 identityRoot を仮想パス accessRoot に対応付け、起動時に MEDIAMANAGER_STORAGE で対応するストレージ設定ファイルを指定します。",
         "step.import-jf": "コピーをインポートします。例では元のメディアパスとネットワーク設定を引き継ぎます。",
         "step.check": "移行先を隔離環境で起動し、サインイン、件数、再生、字幕、履歴、再開位置を確認してから切り替えます。失敗した場合は移行先を停止し、元のバックアップを復元します。",
-        "step.inspect": "data/library.db と data/users.db を含む Emby プログラムデータのコピーを調べます。アカウント、項目、警告を確認します。",
+        "step.inspect": "非公開の端末で、停止した Emby のコピーにあるアカウントを一覧表示します。ユーザー名とメディア件数を確認し、出力は共有しないでください。",
         "step.owner": "Alice を一意に特定できる移行元のアカウント名に置き換えます。新しい管理者パスワードを MM_NEW_PASSWORD に安全に設定します。以前のパスワードは再利用しません。",
         "step.import-em": "新しいインスタンスとスキーマにインポートします。終了後にシェルから MM_NEW_PASSWORD を削除します。",
         "step.exchange": "交換レポートで競合とスキップされた項目を確認します。公開が中断した場合は .mm-exchange-* と .sqlite ロックファイルを残し、同じパスと引数で再試行します。",
@@ -303,9 +318,11 @@
         "step.export-jf": "データベースのみをエクスポートします。置き換える前に verified=true を確認します。",
         "step.restore": "停止済みの Jellyfin のコピーで data/data/jellyfin.db を returned.db に置き換えます。古い -wal、-shm、-journal を取り除き、同じ時点の設定、メタデータ、付随ファイルを復元します。",
         "step.return-em": "どちらか一方を選びます。インポート元の Emby に戻す場合は以下を実行し、テンプレートの手順を飛ばします。",
-        "step.map": "初めてのエクスポートでは移行先のバージョンの Emby を初期化して停止し、プログラムデータを D:/exchange/emby-template にコピーします。D:/exchange/users.json で移行元と移行先のアカウント GUID を対応付けます。",
+        "step.map": "D:/exchange/users.json で sourceGUID を managerAccounts の id に、targetGUID を対応する embyAccounts の id に置き換えます。各ユーザーを一対一で対応付け、同名でも所有者を確認します。",
         "step.export-em": "初回はテンプレートと対応表を一緒に指定します。レポートを確認した後に、新しい出力先を Emby のプログラムデータとして使用します。",
-        "step.storage": "起動前の任意の手順です。設定中にローカルの読み取り専用フォルダーを参照する場合は、例を D:/exchange/storage.json に保存し、MEDIAMANAGER_STORAGE で指定します。フォルダーのパスを両方置き換えます。Linux と macOS では posix を使い、大文字と小文字を区別する場合は caseSensitive=true にします。既存の設定には統合してください。サインイン後にも接続とマウントを追加できます。"
+        "step.storage": "起動前の任意の手順です。設定中にローカルの読み取り専用フォルダーを参照する場合は、例を D:/exchange/storage.json に保存し、MEDIAMANAGER_STORAGE で指定します。フォルダーのパスを両方置き換えます。Linux と macOS では posix を使い、大文字と小文字を区別する場合は caseSensitive=true にします。既存の設定には統合してください。サインイン後にも接続とマウントを追加できます。",
+        "step.empty-em": "ユーザーがいない場合は次の管理者オプションを両方省略し、起動後にウィザードで管理者を作成します。アカウントがある場合は新しいパスワードでログインします。",
+        "step.accounts": "初回のエクスポートでは、対象バージョンの Emby を初期化してアカウントを作成します。停止してプログラムデータを D:/exchange/emby-template にコピーし、非公開の端末で両方の一覧を確認します。"
       },
       "de-DE": {
         "title": "Server erstellen oder umziehen",
@@ -326,7 +343,7 @@
         "step.paths": "Bei geänderten Pfaden ersetze --paths unchanged durch --mount-contract D:/exchange/mounts.json. Ordne jeder identityRoot eine virtuelle accessRoot zu. Setze MEDIAMANAGER_STORAGE beim Start auf die zugehörige Speicherkonfigurationsdatei.",
         "step.import-jf": "Importiere die Kopie. Das Beispiel übernimmt die bisherigen Medienpfade und Netzwerkeinstellungen.",
         "step.check": "Starte das Ziel isoliert. Prüfe Anmeldung, Medienanzahl, Wiedergabe, Untertitel, Verlauf und Wiedergabepositionen vor dem Wechsel. Stoppe bei Fehlern das Ziel und spiele die ursprüngliche Sicherung ein.",
-        "step.inspect": "Prüfe die Kopie der Emby-Programmdaten mit data/library.db und data/users.db. Kontrolliere Konten, Einträge und Warnungen.",
+        "step.inspect": "Liste die Konten der gestoppten Emby-Kopie in einem privaten Terminal auf. Prüfe Benutzernamen und Medienanzahl. Teile die Ausgabe nicht.",
         "step.owner": "Ersetze Alice durch einen eindeutigen Kontonamen der Quelle. Hinterlege ein neues Administratorkennwort sicher in MM_NEW_PASSWORD. Verwende das alte Kennwort nicht erneut.",
         "step.import-em": "Importiere in eine neue Instanz mit neuem Schema. Entferne danach MM_NEW_PASSWORD aus der Shell.",
         "step.exchange": "Prüfe den Bericht auf Konflikte und übersprungene Daten. Behalte bei einem Abbruch der Veröffentlichung .mm-exchange-* und die zugehörige .sqlite-Sperrdatei. Wiederhole den Vorgang mit exakt denselben Pfaden und Optionen.",
@@ -334,9 +351,11 @@
         "step.export-jf": "Der Befehl exportiert nur die Datenbank. Prüfe vor dem Ersetzen verified=true.",
         "step.restore": "Ersetze in der gestoppten Jellyfin-Kopie data/data/jellyfin.db durch returned.db. Entferne veraltete -wal-, -shm- und -journal-Dateien dieser Datenbank. Stelle Konfiguration, Metadaten und Begleitdateien vom selben Stand wieder her.",
         "step.return-em": "Wähle genau einen Export. Für die Rückgabe an die ursprüngliche Emby-Instanz nach einem Import führe diesen Befehl aus und überspringe die Schritte zur Vorlage.",
-        "step.map": "Initialisiere nur für den ersten Export die Zielversion von Emby und stoppe sie. Kopiere die Programmdaten nach D:/exchange/emby-template. Ordne in D:/exchange/users.json jede Quellkonto-GUID der passenden Zielkonto-GUID zu.",
+        "step.map": "Ersetze in D:/exchange/users.json sourceGUID durch die id aus managerAccounts und targetGUID durch die passende id aus embyAccounts. Ordne jedes Konto genau einmal zu. Prüfe auch bei gleichen Namen, wem das Konto gehört.",
         "step.export-em": "Verwende beim ersten Export die Vorlage zusammen mit der Zuordnung. Prüfe den Bericht, bevor du die Ausgabe als Emby-Programmdaten öffnest.",
-        "step.storage": "Optional vor dem Start. Speichere das Beispiel für einen lokalen, schreibgeschützten Ordner als D:/exchange/storage.json und setze MEDIAMANAGER_STORAGE auf die Datei. Ersetze beide Ordnerpfade. Nutze unter Linux oder macOS posix und bei Unterscheidung der Groß- und Kleinschreibung caseSensitive=true. Ergänze bestehende Zuordnungen. Verbindung und Einhängepunkt kannst du auch nach der Anmeldung anlegen."
+        "step.storage": "Optional vor dem Start. Speichere das Beispiel für einen lokalen, schreibgeschützten Ordner als D:/exchange/storage.json und setze MEDIAMANAGER_STORAGE auf die Datei. Ersetze beide Ordnerpfade. Nutze unter Linux oder macOS posix und bei Unterscheidung der Groß- und Kleinschreibung caseSensitive=true. Ergänze bestehende Zuordnungen. Verbindung und Einhängepunkt kannst du auch nach der Anmeldung anlegen.",
+        "step.empty-em": "Gibt es keine Benutzer, lasse beide Admin-Optionen unten weg und erstelle nach dem Start ein Administratorkonto mit dem Assistenten. Andernfalls melde dich mit dem neuen Passwort an.",
+        "step.accounts": "Richte für den ersten Export die Zielversion von Emby mit ihren Konten ein. Stoppe den Server und kopiere die Programmdaten nach D:/exchange/emby-template. Vergleiche beide Kontolisten in einem privaten Terminal."
       },
       "es-ES": {
         "title": "Crear o migrar un servidor",
@@ -357,7 +376,7 @@
         "step.paths": "Si cambian las rutas, sustituye --paths unchanged por --mount-contract D:/exchange/mounts.json. Asocia cada identityRoot a su ruta virtual accessRoot. Al iniciar, indica el archivo de configuración de almacenamiento correspondiente en MEDIAMANAGER_STORAGE.",
         "step.import-jf": "Importa la copia. Este ejemplo conserva las rutas multimedia y la configuración de red.",
         "step.check": "Inicia el destino de forma aislada. Comprueba el acceso, la cantidad de elementos, la reproducción, los subtítulos, el historial y los puntos de reanudación antes del cambio. Si falla algo, detén el destino y restaura la copia original.",
-        "step.inspect": "Inspecciona la copia de los datos de Emby con data/library.db y data/users.db. Revisa las cuentas, los elementos y los avisos.",
+        "step.inspect": "Lista las cuentas de la copia detenida de Emby en una terminal privada. Revisa los nombres y el número de archivos multimedia. No compartas la salida.",
         "step.owner": "Sustituye Alice por un nombre que corresponda a una sola cuenta de origen. Guarda una contraseña de administrador nueva de forma segura en MM_NEW_PASSWORD. No reutilices la antigua.",
         "step.import-em": "Importa a una instancia y un esquema nuevos. Después elimina MM_NEW_PASSWORD del terminal.",
         "step.exchange": "Revisa los conflictos y datos omitidos en el informe. Si se interrumpe la publicación, conserva .mm-exchange-* y su bloqueo .sqlite. Reintenta con las mismas rutas y opciones.",
@@ -365,9 +384,11 @@
         "step.export-jf": "Solo se exporta la base de datos. Comprueba verified=true antes de reemplazar archivos.",
         "step.restore": "En una copia detenida de Jellyfin, sustituye data/data/jellyfin.db por returned.db. Retira los antiguos archivos -wal, -shm y -journal de esa base. Restaura la configuración, los metadatos y los archivos auxiliares de la misma copia.",
         "step.return-em": "Elige una sola modalidad. Para volver a la instancia de Emby original tras una importación, ejecuta este comando y omite los pasos de la plantilla.",
-        "step.map": "Solo para la primera exportación, inicializa la versión de destino de Emby y detenla. Copia sus datos en D:/exchange/emby-template. Asocia el GUID de cada cuenta de origen al de destino en D:/exchange/users.json.",
+        "step.map": "En D:/exchange/users.json sustituye sourceGUID por el id de managerAccounts y targetGUID por el id correspondiente de embyAccounts. Asigna cada usuario una sola vez. Comprueba el titular aunque los nombres coincidan.",
         "step.export-em": "En la primera exportación, indica la plantilla y las correspondencias juntas. Revisa el informe antes de usar la salida como directorio de datos de Emby.",
-        "step.storage": "Antes de iniciar, puedes habilitar una carpeta local de solo lectura. Guarda el ejemplo en D:/exchange/storage.json y asigna ese archivo a MEDIAMANAGER_STORAGE. Sustituye ambas rutas de carpeta. En Linux o macOS usa posix y, si el disco distingue mayúsculas, caseSensitive=true. Integra los ajustes existentes. También puedes añadir una conexión y un montaje tras iniciar sesión."
+        "step.storage": "Antes de iniciar, puedes habilitar una carpeta local de solo lectura. Guarda el ejemplo en D:/exchange/storage.json y asigna ese archivo a MEDIAMANAGER_STORAGE. Sustituye ambas rutas de carpeta. En Linux o macOS usa posix y, si el disco distingue mayúsculas, caseSensitive=true. Integra los ajustes existentes. También puedes añadir una conexión y un montaje tras iniciar sesión.",
+        "step.empty-em": "Si no hay usuarios, omite ambas opciones de administrador del comando siguiente y crea la cuenta en el asistente tras el inicio. En caso contrario, inicia sesión con la nueva contraseña.",
+        "step.accounts": "Para la primera exportación, inicializa la versión de destino de Emby y crea las cuentas. Detén el servidor y copia los datos del programa a D:/exchange/emby-template. Compara ambas listas en una terminal privada."
       },
       "fr-FR": {
         "title": "Créer ou migrer un serveur",
@@ -388,7 +409,7 @@
         "step.paths": "Si les chemins changent, remplacez --paths unchanged par --mount-contract D:/exchange/mounts.json. Associez chaque identityRoot à son chemin virtuel accessRoot. Au démarrage, faites pointer MEDIAMANAGER_STORAGE vers le fichier de configuration du stockage correspondant.",
         "step.import-jf": "Importez la copie. Cet exemple conserve les chemins des médias et les réglages réseau existants.",
         "step.check": "Démarrez la cible en environnement isolé. Vérifiez la connexion, les quantités de médias, la lecture, les sous-titres, l’historique et les positions de reprise avant de basculer. En cas d’échec, arrêtez la cible et restaurez la sauvegarde initiale.",
-        "step.inspect": "Inspectez la copie des données Emby avec data/library.db et data/users.db. Vérifiez les comptes, les éléments et les avertissements.",
+        "step.inspect": "Dans un terminal privé, listez les comptes de la copie arrêtée d’Emby. Vérifiez les noms et le nombre de médias. Ne partagez pas le résultat.",
         "step.owner": "Remplacez Alice par un nom de compte source unique. Définissez en toute confidentialité un nouveau mot de passe administrateur dans MM_NEW_PASSWORD. Ne réutilisez pas l’ancien.",
         "step.import-em": "Importez dans une nouvelle instance avec un nouveau schéma. Effacez ensuite MM_NEW_PASSWORD du terminal.",
         "step.exchange": "Vérifiez les conflits et les éléments ignorés dans le rapport. Si la publication est interrompue, gardez .mm-exchange-* et son verrou .sqlite. Relancez avec exactement les mêmes chemins et options.",
@@ -396,9 +417,11 @@
         "step.export-jf": "Seule la base de données est exportée. Vérifiez verified=true avant tout remplacement.",
         "step.restore": "Dans une copie de Jellyfin à l’arrêt, remplacez data/data/jellyfin.db par returned.db. Supprimez les anciens fichiers -wal, -shm et -journal de cette base. Restaurez la configuration, les métadonnées et les fichiers associés de la même sauvegarde.",
         "step.return-em": "Choisissez une seule méthode. Pour revenir à l’instance Emby d’origine après importation, exécutez cette commande et ignorez les étapes du modèle.",
-        "step.map": "Pour un premier export, initialisez la version cible d’Emby puis arrêtez-la. Copiez ses données dans D:/exchange/emby-template. Dans D:/exchange/users.json associez le GUID de chaque compte source au GUID du compte cible.",
+        "step.map": "Dans D:/exchange/users.json, remplacez sourceGUID par l’id de managerAccounts et targetGUID par l’id correspondant dans embyAccounts. Associez chaque compte une seule fois et vérifiez son titulaire même si les noms correspondent.",
         "step.export-em": "Pour le premier export, fournissez le modèle et la table de correspondance ensemble. Vérifiez le rapport avant d’utiliser la sortie comme dossier de données Emby.",
-        "step.storage": "Avant le démarrage, vous pouvez rendre un dossier local accessible en lecture seule. Enregistrez cet exemple dans D:/exchange/storage.json et indiquez ce fichier dans MEDIAMANAGER_STORAGE. Remplacez les deux chemins. Sous Linux ou macOS utilisez posix, avec caseSensitive=true si le disque distingue la casse. Fusionnez avec les réglages existants. Vous pouvez aussi ajouter une connexion et un montage après connexion."
+        "step.storage": "Avant le démarrage, vous pouvez rendre un dossier local accessible en lecture seule. Enregistrez cet exemple dans D:/exchange/storage.json et indiquez ce fichier dans MEDIAMANAGER_STORAGE. Remplacez les deux chemins. Sous Linux ou macOS utilisez posix, avec caseSensitive=true si le disque distingue la casse. Fusionnez avec les réglages existants. Vous pouvez aussi ajouter une connexion et un montage après connexion.",
+        "step.empty-em": "Si la copie ne contient aucun utilisateur, omettez les deux options d’administration ci-dessous et créez le compte dans l’assistant au démarrage. Sinon, connectez-vous avec le nouveau mot de passe.",
+        "step.accounts": "Pour le premier export, initialisez la version cible d’Emby et créez les comptes. Arrêtez le serveur et copiez les données du programme dans D:/exchange/emby-template. Comparez les deux listes dans un terminal privé."
       },
       "ko-KR": {
         "title": "서버 만들기 또는 이전",
@@ -419,7 +442,7 @@
         "step.paths": "경로가 달라지면 --paths unchanged를 --mount-contract D:/exchange/mounts.json으로 바꾸세요. 각 identityRoot를 가상 경로 accessRoot에 매핑하고 시작 시 MEDIAMANAGER_STORAGE로 해당 저장소 설정 파일을 지정하세요.",
         "step.import-jf": "복사본을 가져오세요. 예시에서는 원래 미디어 경로와 네트워크 설정을 유지합니다.",
         "step.check": "대상을 격리해서 시작하세요. 로그인, 항목 수, 재생, 자막, 기록 및 이어보기 위치를 확인한 후 전환하세요. 실패하면 대상을 중지하고 원본 백업을 복원하세요.",
-        "step.inspect": "data/library.db와 data/users.db가 포함된 Emby 프로그램 데이터 복사본을 검사하세요. 계정, 항목과 경고를 확인하세요.",
+        "step.inspect": "비공개 터미널에서 중지한 Emby 복사본의 계정 목록을 확인하세요. 사용자 이름과 미디어 수를 확인하고 결과를 공유하지 마세요.",
         "step.owner": "Alice를 원본의 한 계정에만 일치하는 이름으로 바꾸세요. 새 관리자 암호를 MM_NEW_PASSWORD에 안전하게 설정하세요. 기존 암호를 재사용하지 마세요.",
         "step.import-em": "새 인스턴스와 스키마로 가져오세요. 완료 후 셸에서 MM_NEW_PASSWORD를 지우세요.",
         "step.exchange": "교환 보고서의 충돌과 건너뛴 항목을 확인하세요. 게시가 중단되면 .mm-exchange-*와 관련 .sqlite 잠금 파일을 보관하고 같은 경로와 옵션으로 다시 시도하세요.",
@@ -427,9 +450,11 @@
         "step.export-jf": "데이터베이스만 내보냅니다. 교체 전에 verified=true를 확인하세요.",
         "step.restore": "중지된 Jellyfin 복사본의 data/data/jellyfin.db를 returned.db로 교체하세요. 해당 데이터베이스에 남은 -wal, -shm, -journal 파일을 지우고 같은 시점의 설정, 메타데이터와 부가 파일을 복원하세요.",
         "step.return-em": "두 방식 중 하나를 선택하세요. 이전에 가져온 원래 Emby로 되돌릴 때는 이 명령을 실행하고 템플릿 단계를 건너뛰세요.",
-        "step.map": "처음 내보낼 때는 대상 버전의 Emby를 초기화하고 중지하세요. 프로그램 데이터를 D:/exchange/emby-template에 복사하세요. D:/exchange/users.json에 원본과 대상 계정의 GUID를 매핑하세요.",
+        "step.map": "D:/exchange/users.json에서 sourceGUID를 managerAccounts의 id로, targetGUID를 해당 embyAccounts의 id로 바꾸세요. 사용자를 일대일로 연결하고 이름이 같아도 계정 소유자를 확인하세요.",
         "step.export-em": "처음 내보낼 때 템플릿과 매핑을 함께 지정하세요. 보고서를 확인한 후 새 출력 디렉터리를 Emby 프로그램 데이터로 사용하세요.",
-        "step.storage": "시작 전 선택 사항입니다. 설정 중에 로컬 읽기 전용 폴더를 탐색하려면 예시를 D:/exchange/storage.json에 저장하고 MEDIAMANAGER_STORAGE로 지정하세요. 두 폴더 경로를 바꾸세요. Linux 또는 macOS에서는 posix를 사용하고 대소문자를 구분하면 caseSensitive=true로 설정하세요. 기존 매핑과 병합하세요. 로그인 후 연결과 마운트를 추가할 수도 있습니다."
+        "step.storage": "시작 전 선택 사항입니다. 설정 중에 로컬 읽기 전용 폴더를 탐색하려면 예시를 D:/exchange/storage.json에 저장하고 MEDIAMANAGER_STORAGE로 지정하세요. 두 폴더 경로를 바꾸세요. Linux 또는 macOS에서는 posix를 사용하고 대소문자를 구분하면 caseSensitive=true로 설정하세요. 기존 매핑과 병합하세요. 로그인 후 연결과 마운트를 추가할 수도 있습니다.",
+        "step.empty-em": "사용자가 없으면 아래 관리자 옵션 두 개를 생략하고 시작 후 마법사에서 관리자를 만드세요. 계정이 있으면 새 비밀번호로 로그인하세요.",
+        "step.accounts": "처음 내보낼 때는 대상 버전의 Emby를 초기화하고 계정을 만드세요. 서버를 중지하고 프로그램 데이터를 D:/exchange/emby-template에 복사한 다음 비공개 터미널에서 두 계정 목록을 확인하세요."
       },
       "he-IL": {
         "title": "יצירה או העברה של שרת",
@@ -450,7 +475,7 @@
         "step.paths": "אם הנתיבים משתנים יש להחליף את --paths unchanged באפשרות --mount-contract D:/exchange/mounts.json. יש למפות כל identityRoot לנתיב הווירטואלי accessRoot ולהגדיר ב־MEDIAMANAGER_STORAGE את קובץ הגדרות האחסון המתאים בעת ההפעלה.",
         "step.import-jf": "יש לייבא את העותק. בדוגמה נשמרים נתיבי המדיה והגדרות הרשת המקוריים.",
         "step.check": "יש להפעיל את היעד בבידוד ולבדוק כניסה, מספר פריטים, ניגון, כתוביות, היסטוריה ונקודות המשך לפני המעבר. במקרה של כשל יש לעצור את היעד ולשחזר את הגיבוי המקורי.",
-        "step.inspect": "יש לבדוק את עותק נתוני Emby הכולל את data/library.db ואת data/users.db. עברו על החשבונות, הפריטים והאזהרות.",
+        "step.inspect": "במסוף פרטי יש להציג את החשבונות בעותק של Emby שהופסק. יש לבדוק את שמות המשתמשים ומספר פריטי המדיה ולשמור על פרטיות הפלט.",
         "step.owner": "החליפו את Alice בשם שתואם לחשבון מקור אחד בלבד. הגדירו סיסמת מנהל חדשה באופן מאובטח ב־MM_NEW_PASSWORD. אין להשתמש שוב בסיסמה הקודמת.",
         "step.import-em": "יש לייבא למופע ולסכמה חדשים ואז להסיר את MM_NEW_PASSWORD מהמסוף.",
         "step.exchange": "בדקו בדוח ההעברה אם יש התנגשויות או פריטים שדולגו. אם הפרסום נקטע שמרו את .mm-exchange-* ואת קובץ הנעילה .sqlite ונסו שוב עם אותם נתיבים ואפשרויות בדיוק.",
@@ -458,9 +483,11 @@
         "step.export-jf": "הפקודה מייצאת רק את מסד הנתונים. ודאו שהתקבל verified=true לפני החלפת קבצים.",
         "step.restore": "בעותק מושבת של Jellyfin יש להחליף את data/data/jellyfin.db בקובץ returned.db. הסירו קובצי -wal, -shm ו־-journal ישנים של מסד זה ושחזרו את ההגדרות, המטא־נתונים והקבצים הנלווים מאותו גיבוי.",
         "step.return-em": "בחרו שיטת ייצוא אחת. לחזרה למופע Emby המקורי לאחר ייבוא יש להריץ פקודה זו ולדלג על שלבי התבנית.",
-        "step.map": "בייצוא הראשון יש לאתחל את גרסת היעד של Emby ולעצור אותה. יש להעתיק את נתוני התוכנה אל D:/exchange/emby-template. בקובץ D:/exchange/users.json יש למפות את מזהה GUID של כל חשבון מקור למזהה חשבון היעד.",
+        "step.map": "בקובץ D:/exchange/users.json יש להחליף את sourceGUID בערך id מתוך managerAccounts ואת targetGUID בערך id התואם מתוך embyAccounts. יש למפות כל חשבון פעם אחת ולוודא למי הוא שייך גם אם השמות זהים.",
         "step.export-em": "בייצוא הראשון יש לציין יחד את התבנית ואת קובץ המיפוי. בדקו את הדוח לפני השימוש בתיקיית הפלט החדשה כתיקיית הנתונים של Emby.",
-        "step.storage": "לפני ההפעלה אפשר לאפשר עיון בתיקייה מקומית לקריאה בלבד. שמרו את הדוגמה בקובץ D:/exchange/storage.json והגדירו אותו ב־MEDIAMANAGER_STORAGE. החליפו את שני נתיבי התיקייה. ב־Linux או macOS השתמשו ב־posix ובדיסק שמבחין בין אותיות גדולות וקטנות הגדירו caseSensitive=true. שלבו את המיפויים הקיימים. ניתן גם להוסיף חיבור ונקודת עיגון לאחר הכניסה."
+        "step.storage": "לפני ההפעלה אפשר לאפשר עיון בתיקייה מקומית לקריאה בלבד. שמרו את הדוגמה בקובץ D:/exchange/storage.json והגדירו אותו ב־MEDIAMANAGER_STORAGE. החליפו את שני נתיבי התיקייה. ב־Linux או macOS השתמשו ב־posix ובדיסק שמבחין בין אותיות גדולות וקטנות הגדירו caseSensitive=true. שלבו את המיפויים הקיימים. ניתן גם להוסיף חיבור ונקודת עיגון לאחר הכניסה.",
+        "step.empty-em": "אם בעותק אין משתמשים, יש להשמיט את שתי אפשרויות המנהל בפקודה הבאה וליצור מנהל באשף לאחר ההפעלה. אחרת יש להיכנס עם הסיסמה החדשה.",
+        "step.accounts": "בייצוא הראשון יש לאתחל את גרסת היעד של Emby וליצור בה חשבונות. לאחר עצירת השרת יש להעתיק את נתוני התוכנית אל D:/exchange/emby-template ולהשוות את הרשימות במסוף פרטי."
       },
       "ar-EG": {
         "title": "إنشاء خادم أو ترحيله",
@@ -481,7 +508,7 @@
         "step.paths": "إذا تغيّرت المسارات فضع --mount-contract D:/exchange/mounts.json بدلًا من --paths unchanged. اربط كل identityRoot بمساره الافتراضي accessRoot واضبط MEDIAMANAGER_STORAGE على ملف إعداد التخزين المطابق عند التشغيل.",
         "step.import-jf": "استورد النسخة. يحتفظ هذا المثال بمسارات الوسائط وإعدادات الشبكة الأصلية.",
         "step.check": "ابدأ الخادم الهدف في بيئة معزولة. راجع تسجيل الدخول وعدد العناصر والتشغيل والترجمة والسجل ومواضع الاستئناف قبل التبديل. عند فشل التحقق أوقف الهدف واستعد النسخة الاحتياطية الأصلية.",
-        "step.inspect": "افحص نسخة بيانات برنامج Emby التي تشمل data/library.db وdata/users.db. راجع الحسابات والعناصر والتحذيرات.",
+        "step.inspect": "اعرض حسابات نسخة Emby المتوقفة في نافذة طرفية خاصة. راجع أسماء المستخدمين وعدد عناصر الوسائط ولا تشارك المخرجات.",
         "step.owner": "استبدل Alice باسم يطابق حسابًا واحدًا في المصدر. عيّن كلمة مرور مسؤول جديدة بأمان في MM_NEW_PASSWORD. لا تعِد استخدام كلمة المرور القديمة.",
         "step.import-em": "استورد إلى مثيل ومخطط جديدين ثم أزِل MM_NEW_PASSWORD من الطرفية.",
         "step.exchange": "راجع تقرير التبادل بحثًا عن التعارضات والبيانات المتخطاة. عند توقف النشر احتفظ بمجلد .mm-exchange-* وملف القفل .sqlite وأعِد المحاولة بالمسارات والخيارات نفسها تمامًا.",
@@ -489,9 +516,11 @@
         "step.export-jf": "يُصدّر هذا الأمر قاعدة البيانات فقط. تحقق من verified=true قبل استبدال أي ملف.",
         "step.restore": "في نسخة متوقفة من Jellyfin استبدل data/data/jellyfin.db بالملف returned.db. أزل ملفات -wal و-shm و-journal القديمة الخاصة بقاعدة البيانات هذه. استعد الإعدادات والبيانات الوصفية والملفات المرافقة من النسخة نفسها.",
         "step.return-em": "اختر طريقة واحدة للتصدير. للعودة إلى مثيل Emby الأصلي بعد الاستيراد شغّل هذا الأمر وتخطَّ خطوات القالب.",
-        "step.map": "عند التصدير لأول مرة هيّئ إصدار Emby الهدف وأوقفه. انسخ بياناته إلى D:/exchange/emby-template. اربط معرّف GUID لكل حساب مصدر بمعرّف الحساب الهدف في D:/exchange/users.json.",
+        "step.map": "في D:/exchange/users.json استبدل sourceGUID بقيمة id من managerAccounts واستبدل targetGUID بقيمة id المطابقة من embyAccounts. اربط كل مستخدم مرة واحدة وتحقق من مالك الحساب حتى لو تطابقت الأسماء.",
         "step.export-em": "في التصدير الأول استخدم القالب وملف الربط معًا. راجع التقرير قبل استخدام مجلد الإخراج الجديد لبيانات برنامج Emby.",
-        "step.storage": "قبل التشغيل يمكنك إتاحة مجلد محلي للقراءة فقط. احفظ المثال في D:/exchange/storage.json واضبط MEDIAMANAGER_STORAGE على هذا الملف. استبدل مساري المجلد. في Linux أو macOS استخدم posix واضبط caseSensitive=true إذا كان القرص يميز حالة الأحرف. ادمج الإعداد مع التعيينات الحالية. يمكنك أيضًا إضافة اتصال ونقطة تحميل بعد تسجيل الدخول."
+        "step.storage": "قبل التشغيل يمكنك إتاحة مجلد محلي للقراءة فقط. احفظ المثال في D:/exchange/storage.json واضبط MEDIAMANAGER_STORAGE على هذا الملف. استبدل مساري المجلد. في Linux أو macOS استخدم posix واضبط caseSensitive=true إذا كان القرص يميز حالة الأحرف. ادمج الإعداد مع التعيينات الحالية. يمكنك أيضًا إضافة اتصال ونقطة تحميل بعد تسجيل الدخول.",
+        "step.empty-em": "إذا لم يكن هناك مستخدمون، احذف خياري المسؤول من الأمر التالي وأنشئ حساب المسؤول عبر المعالج بعد التشغيل. وإلا فسجّل الدخول بكلمة المرور الجديدة.",
+        "step.accounts": "عند التصدير لأول مرة، هيّئ إصدار Emby المستهدف وأنشئ الحسابات. أوقف الخادم وانسخ بيانات البرنامج إلى D:/exchange/emby-template ثم قارن القائمتين في نافذة طرفية خاصة."
       }
     }
   },
