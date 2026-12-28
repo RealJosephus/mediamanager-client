@@ -112,41 +112,60 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
     // Check clear pixels too, including the previous positions after redraw.
     private boolean matchesLayout(int mask, int[] pixels) {
         if (graphic == null) throw new AssertionError("Missing isolated PGS reference");
-        int first = HEIGHT;
-        int[] starts = new int[2];
-        int count = 0;
-        boolean previous = false;
-        for (int y = 0; y < HEIGHT; y++) {
-            boolean covered = false;
-            for (int i = y * WIDTH; i < (y + 1) * WIDTH; i++) {
-                if (graphic[i] != 0) first = Math.min(first, y);
-                if ((pixels[i] & 0xffffff00) != 0) covered = true;
-            }
-            if (covered && !previous) {
-                if (count == 2) return false;
-                starts[count++] = y;
-            }
-            previous = covered;
-        }
-        if (mask == 4) return count == 1 && starts[0] == first;
-        if (count != 2 || (mask == 5 && starts[1] != first) ||
-            (mask == 6 && (starts[0] > HEIGHT / 8 || starts[1] < HEIGHT * 3 / 4)) ||
-            (mask == 7 && starts[0] < HEIGHT * 3 / 4)) return false;
         int[] expected = new int[pixels.length];
+        if (mask == 4) {
+            // Composite the isolated premultiplied plane over itself using
+            // mpv's integer source-over rule, including the antialiased edge.
+            for (int i = 0; i < pixels.length; i++) {
+                int inverse = 255 - (graphic[i] & 255);
+                for (int shift = 0; shift < 32; shift += 8) {
+                    int channel = (graphic[i] >>> shift) & 255;
+                    expected[i] |= (channel + channel * inverse / 255) << shift;
+                }
+            }
+            return comparePixels(mask, expected, pixels);
+        }
+        // Resampling may leave isolated faint rows around the white box.
+        // Measure the solid core in each image to find both translations,
+        // then require every channel of every pixel to match, fringes too.
+        int first = HEIGHT, last = -1, top = HEIGHT, bottom = -1;
+        for (int i = 0; i < pixels.length; i++) {
+            int y = i / WIDTH;
+            if ((graphic[i] >>> 24) >= 190) {
+                first = Math.min(first, y);
+                last = Math.max(last, y);
+            }
+            if ((pixels[i] >>> 24) >= 190) {
+                top = Math.min(top, y);
+                bottom = Math.max(bottom, y);
+            }
+        }
+        if (last < first || bottom < top) return false;
+        int[] shifts = { top - first, bottom - last };
+        if (last + shifts[0] >= first + shifts[1] || (mask == 5 && shifts[1] != 0) ||
+            (mask == 6 && (top > HEIGHT / 8 || first + shifts[1] < HEIGHT * 3 / 4)) ||
+            (mask == 7 && top < HEIGHT * 3 / 4)) return false;
         if (mask == 7) Arrays.fill(expected, WIDTH * HEIGHT * 3 / 4, expected.length, 255);
-        int visible = 0;
         for (int i = 0; i < pixels.length; i++) {
             if (graphic[i] == 0) continue;
-            for (int y : starts) {
-                int index = i + (y - first) * WIDTH;
+            for (int shift : shifts) {
+                int index = i + shift * WIDTH;
                 if (index < 0 || index >= pixels.length) return false;
                 expected[index] = mask == 7 ? graphic[i] | 255 : graphic[i];
-                visible++;
             }
         }
-        if (visible == 0 || !Arrays.equals(expected, pixels)) return false;
-        Log.i(TAG, "Verified RGBA mask=" + mask + " translations=" + (starts[0] - first)
-            + "," + (starts[1] - first) + " visible=" + visible);
+        if (!comparePixels(mask, expected, pixels)) return false;
+        Log.i(TAG, "Verified RGBA mask=" + mask + " translations=" + Arrays.toString(shifts));
+        return true;
+    }
+
+    private static boolean comparePixels(int mask, int[] expected, int[] pixels) {
+        for (int i = 0; i < pixels.length; i++) {
+            if (expected[i] == pixels[i]) continue;
+            Log.w(TAG, "Mask " + mask + " mismatch at " + (i % WIDTH) + "," + (i / WIDTH)
+                + " expected=" + Integer.toHexString(expected[i]) + " actual=" + Integer.toHexString(pixels[i]));
+            return false;
+        }
         return true;
     }
 
