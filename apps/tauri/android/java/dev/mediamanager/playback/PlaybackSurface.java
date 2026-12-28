@@ -680,7 +680,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     public int subtitleControl(long revision, String request) {
         requireOpen();
-        int id = controlSubtitles(player, revision, request);
+        int id = controlSubtitlesIn(player, revision, request, getContext().getCacheDir().getAbsolutePath());
         if (id > 0) {
             try { attachedSubtitles.put(id, new JSONObject(request).getString("source")); }
             catch (JSONException error) { throw new IllegalArgumentException(error); }
@@ -875,7 +875,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     static native void delayTrack(long player, long revision, boolean subtitle, double milliseconds);
     static native void setCertificateAuthorities(long player, String path);
     static native int addRemoteSubtitle(long player, long revision, String source, String title, String language);
-    static native int controlSubtitles(long player, long revision, String request);
+    static int controlSubtitles(long player, long revision, String request) {
+        return controlSubtitlesIn(player, revision, request, "");
+    }
+    static native int controlSubtitlesIn(long player, long revision, String request, String cache);
     static native void resize(long player, int width, int height);
     static native void headsetSurface(long player, int width, int height);
     static native void videoOutput(long player, boolean direct);

@@ -614,20 +614,21 @@ pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_setCertifi
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_controlSubtitles(
+pub extern "system" fn Java_dev_mediamanager_playback_PlaybackSurface_controlSubtitlesIn(
     mut env: JNIEnv,
     _: JClass,
     id: jlong,
     revision: jlong,
     request: JString,
+    cache: JString,
 ) -> jint {
-    let result = env
-        .get_string(&request)
-        .map_err(|error| error.to_string())
-        .and_then(|request| {
-            let request: String = request.into();
-            with_player(id, |p| p.subtitle_control(revision as u64, &request))
-        });
+    let result = (|| {
+        let request: String = env.get_string(&request).map_err(|e| e.to_string())?.into();
+        let cache: String = env.get_string(&cache).map_err(|e| e.to_string())?.into();
+        with_player(id, |p| {
+            p.subtitle_control_in(revision as u64, &request, std::path::Path::new(&cache))
+        })
+    })();
     checked(&mut env, result.map(|track| track as jint))
 }
 

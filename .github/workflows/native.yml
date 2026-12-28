@@ -194,7 +194,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/layout-builder"
           python="$RUNNER_TEMP/layout-builder/bin/python"
-          "$python" -m pip install ziglang==0.14.1
+          "$python" -m pip install ziglang==0.14.1 fonttools==4.58.5
           export ZIG="$("$python" -c 'from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name("zig"))')"
           node packages/subtitle-layout/build.mjs --check
           node packages/broadcast-subtitles/build.mjs --check
@@ -231,7 +231,10 @@ jobs:
           "$RUNNER_TEMP/timeline-block"
           python3 tests/native/stereo-fixtures.py "$prefix/bin" "$NATIVE_STEREO_FIXTURES"
           node tests/native/broadcast-fixtures.mjs "$PWD/.test-input/native"
-          python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE" --without-cues "$NATIVE_UNINDEXED_TRACK_FIXTURE"
+          export NATIVE_FONT_MOVIE="$PWD/.test-input/native/font-test.mkv"
+          "$RUNNER_TEMP/layout-builder/bin/python" tests/browser/subtitle-font-fixture.py "$NATIVE_FONT_MOVIE.ttc"
+          python3 tests/native/track-fixture.py "$prefix/bin/ffmpeg" "$NATIVE_TRACK_FIXTURE" \
+            --without-cues "$NATIVE_UNINDEXED_TRACK_FIXTURE" --font-movie "$NATIVE_FONT_MOVIE"
           bash tests/native/manifest-fixture.sh "$prefix/bin/ffmpeg" "$NATIVE_MANIFEST_FIXTURES"
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=tracks rate=48000 channels=1

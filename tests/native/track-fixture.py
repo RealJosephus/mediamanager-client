@@ -57,14 +57,41 @@ def build(ffmpeg, output, video=None):
         ], check=True)
 
 
+def font_movie(ffmpeg, output):
+    """Two active ASS decoders with the same missing font, as after a remux."""
+    with tempfile.TemporaryDirectory() as work:
+        inputs = []
+        for i, (x, y) in enumerate([(64, 45), (256, 135)]):
+            path = Path(work) / f"caption-{i}.ass"
+            path.write_text(
+                "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n"
+                "[V4+ Styles]\n"
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+                "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+                "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+                "Style: Default,Caption Fixture,55,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,"
+                "0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n"
+                "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                f"Dialogue: 0,0:00:00.00,0:00:08.00,Default,,0,0,0,,{{\\pos({x},{y})}}A\n",
+                encoding="utf-8",
+            )
+            inputs.extend(["-i", str(path)])
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=12:d=8",
+                        *inputs, "-map", "0:v", "-map", "1:s", "-map", "2:s", "-c:v", "ffv1", "-threads", "1",
+                        "-c:s", "ass", output], check=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ffmpeg")
     parser.add_argument("output")
     parser.add_argument("video", nargs="?")
     parser.add_argument("--without-cues", metavar="OUTPUT")
+    parser.add_argument("--font-movie", metavar="OUTPUT")
     args = parser.parse_args()
     build(args.ffmpeg, args.output, args.video)
+    if args.font_movie:
+        font_movie(args.ffmpeg, args.font_movie)
     if args.without_cues:
         # A different default also exercises explicit track IDs across a layout change.
         subprocess.run([args.ffmpeg, "-y", "-loglevel", "error", "-i", args.output, "-map", "0", "-c", "copy",

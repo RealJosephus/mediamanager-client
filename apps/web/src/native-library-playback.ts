@@ -7,6 +7,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
 import { controlSubtitles } from './native-subtitles';
+import { loadNativeFonts } from '../../tauri/playback/subtitle-fonts';
+import { readLibraryAsset } from './library-asset';
 import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { nativeFilterTarget, type FilterTarget } from '@mediamanager/host-core/playback-filters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
@@ -145,6 +147,29 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     let streamStripStats = movie.streamStripStats;
     let timer: number | undefined;
     let closed = false, fullscreen = false;
+    let fonts: { revision: number; controller: AbortController } | undefined;
+    function updateFonts() {
+      if (fonts && (status.ended || status.trackRevision !== fonts.revision)) {
+        fonts.controller.abort();
+        fonts = undefined;
+      }
+      const { revision } = tracks;
+      if (!revision || status.trackRevision !== revision || fonts || closed || status.ended || signal.aborted
+        || !movie.subtitleFonts || movie.isLive || movie.protectedContent || selected('subtitle') <= 0 && selected('secondary') <= 0) return;
+      const controller = new AbortController();
+      fonts = { revision, controller };
+      void loadNativeFonts(AbortSignal.any([signal, controller.signal]), {
+        list: movie.subtitleFonts,
+        originalFile: movie.playMethod === 'DirectPlay' && !movie.separateVideo && !movie.isHls && !movie.matroskaWindows,
+        read: (url, owner) => readLibraryAsset(url, false, owner),
+        encode(bytes) {
+          let text = '';
+          for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+          return btoa(text);
+        },
+        send: command => controlSubtitles(revision, command),
+      });
+    }
     const headsetTitle = movie.headsetMovie?.spatialVideo?.fileName ?? movie.title;
     const bindAudio = (request: LibraryAudioBinding) => invoke<string>('load_library_audio', { ...request });
     const libraryAudio = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive
@@ -240,6 +265,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         }
         if (delays.audio) await invoke('playback_track_delay', { revision: tracks.revision, kind: 'audio', milliseconds: delays.audio });
       }
+      updateFonts();
       if (rendition && !status.paused && !status.ended && status.trackRevision && performance.now() - lastSample >= 1000) {
         lastSample = performance.now();
         const sample = await invoke<PlaybackTracks>('playback_tracks');
@@ -387,6 +413,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       await readStatus();
     }, async () => {
       closed = true;
+      fonts?.controller.abort();
       clearTimeout(timer);
       try { if (fullscreen) await invoke('fullscreen', { enabled: false }); }
       finally {
@@ -543,6 +570,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       state: () => status,
       destroy() {
         closed = true;
+        fonts?.controller.abort();
         clearTimeout(timer);
         return session.close();
       },

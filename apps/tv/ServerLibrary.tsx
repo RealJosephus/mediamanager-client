@@ -698,6 +698,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
       network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels, comments: libraryCommentMedia(hub, target),
+        subtitleFonts: () => hub.subtitleFonts(stream.id),
         bindTransport: receiver ? receive => {
           session.transport = receive;
           for (const command of session.deferred?.splice(0) ?? []) void Promise.resolve(receive(command))

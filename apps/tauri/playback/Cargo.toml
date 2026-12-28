@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
+base64.workspace = true
 mediamanager-outbound.workspace = true
 libmpv2-sys = "=4.0.1"
 raw-window-handle = "=0.6.2"

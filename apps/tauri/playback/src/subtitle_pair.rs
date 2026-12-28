@@ -40,6 +40,14 @@ enum SubtitleCommand {
         milliseconds: f64,
     },
     Swap,
+    FontChunk {
+        index: u8,
+        offset: usize,
+        data: String,
+        complete: bool,
+    },
+    ApplyFonts,
+    DiscardFonts,
     Layout {
         layout: SubtitleLayout,
     },
@@ -275,8 +283,33 @@ impl<S> NativePlayer<S> {
 
     /// The mobile bridges accept this narrow command set, never raw mpv properties.
     pub fn subtitle_control(&self, revision: u64, request: &str) -> Result<u32, String> {
+        self.subtitle_control_in(revision, request, &std::env::temp_dir())
+    }
+
+    pub fn subtitle_control_in(
+        &self,
+        revision: u64,
+        request: &str,
+        cache: &std::path::Path,
+    ) -> Result<u32, String> {
         let command = serde_json::from_str(request).map_err(|_| "Invalid subtitle command")?;
         match command {
+            SubtitleCommand::FontChunk {
+                index,
+                offset,
+                data,
+                complete,
+            } => {
+                self.check_subtitle_owner(revision)?;
+                self.subtitle_fonts
+                    .borrow_mut()
+                    .push(cache, index, offset, &data, complete)?;
+            }
+            SubtitleCommand::ApplyFonts => self.apply_subtitle_fonts(revision)?,
+            SubtitleCommand::DiscardFonts => {
+                self.check_subtitle_owner(revision)?;
+                self.subtitle_fonts.borrow_mut().discard();
+            }
             SubtitleCommand::Select { id } => {
                 self.select_track(revision, TrackKind::Secondary, id)?
             }

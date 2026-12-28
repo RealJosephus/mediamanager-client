@@ -15,6 +15,9 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
 import { confirmedSubtitleChoice } from './subtitle-choice';
+import { loadNativeFonts } from '../tauri/playback/subtitle-fonts';
+import { toBase64 } from '@exodus/bytes/base64.js';
+import { tvPluginHost } from './plugin-native';
 import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
 import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
@@ -88,6 +91,7 @@ export interface PlaybackState extends TransportState, StreamClock {
     width?: number; height?: number; sourceFps?: number; dropped?: number; transfer?: string };
 }
 export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
+  subtitleFonts?(): Promise<readonly import('@mediamanager/plugin-sdk').SourceSubtitleFont[]>;
   bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void | Promise<void>): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
@@ -303,6 +307,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const choice = confirmedSubtitleChoice(delays, primary, confirmed);
     if (choice !== undefined) void network.saveSubtitlePair(choice).catch(() => setCommandError(t('library:trackError')));
   }, [network, delays, t]);
+  const startFonts = useRef<((list: PlaybackTracks) => void) | undefined>(undefined);
   const rememberTrack = useCallback((list: PlaybackTracks, kind: TrackKind, confirmedSecondary?: boolean) => {
     if (list.revision !== trackRevision.current) return;
     const choice = network ? sourceTracks(list, network.stream, externalIds.current)[kind] : deviceTrack(list, kind);
@@ -311,6 +316,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     if (selected === undefined) delete manualTracks.current[kind];
     else manualTracks.current[kind] = selected;
     if (kind === 'subtitle') {
+      startFonts.current?.(list);
       const current = list.tracks.find(track => track.kind === 'subtitle' && track.selected);
       const second = list.tracks.find(track => track.kind === 'subtitle' && track.selectedSecondary);
       delays.samiPrimary = samiChoice(list, externalIds.current, current?.id);
@@ -412,6 +418,28 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   }, [t]);
 
   const revision = state?.trackRevision;
+  const fontList = network?.subtitleFonts, fontStream = network?.stream;
+  useEffect(() => {
+    const handle = surface.current;
+    if (!fontList || !fontStream || !revision || !handle || fontStream.isLive || fontStream.protectedContent) return;
+    const controller = new AbortController();
+    const signal = fontStream.accessSignal ? AbortSignal.any([controller.signal, fontStream.accessSignal]) : controller.signal;
+    let started = false;
+    const start = (list: PlaybackTracks) => {
+      if (started || signal.aborted || handle !== surface.current || list.revision !== revision
+          || !list.tracks.some(track => track.kind === 'subtitle' && (track.selected || track.selectedSecondary))) return;
+      started = true;
+      void loadNativeFonts(signal, {
+        list: fontList, encode: toBase64,
+        originalFile: fontStream.playMethod === 'DirectPlay' && !fontStream.separateVideo && !fontStream.isHls && !fontStream.matroskaWindows,
+        read: (url, owner) => tvPluginHost.fetch(url, { signal: owner, credentials: 'omit', redirect: 'error', cache: 'no-store' }),
+        send: command => controlSubtitles(handle, revision, command),
+      });
+    };
+    startFonts.current = start;
+    void handle.playbackTracks().then(result => start(JSON.parse(result))).catch(() => {});
+    return () => { startFonts.current = undefined; controller.abort(); };
+  }, [fontList, fontStream, revision]);
   const rewind = useMemo(() => {
     if (!network?.playbackSettings?.showSubtitlesOnSkipBack || !network.stream.rewindSubtitles ||
         !revision || network.audioOnly || network.stream.isLive) return;

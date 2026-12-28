@@ -1011,6 +1011,7 @@ fn embeds_gpu_next_resizes_seeks_and_joins_the_video_child() -> Result<(), Box<d
     check_srgb_mapping(&surface, std::path::Path::new(&hdr))?;
     check_renditions(&surface)?;
     check_tracks(&surface)?;
+    subtitle_pair::check_font_reload(&surface)?;
     subtitle_pair::check(&surface)?;
     Ok(())
 }

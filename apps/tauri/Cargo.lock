@@ -2463,6 +2463,7 @@ dependencies = [
 name = "mediamanager-native-playback"
 version = "0.1.0-dev.0"
 dependencies = [
+ "base64 0.23.1",
  "libmpv2-sys",
  "mediamanager-outbound",
  "raw-window-handle",

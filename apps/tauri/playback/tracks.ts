@@ -2,6 +2,7 @@ import type { SubtitleLayout } from '../../../packages/app-state/src/subtitle-la
 
 export type TrackKind = 'audio' | 'subtitle';
 export type SubtitleCommand =
+  | import('./subtitle-fonts.ts').FontCommand
   | { action: 'select'; id: number }
   | { action: 'delay'; milliseconds: number }
   | { action: 'swap' }

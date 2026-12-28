@@ -14,6 +14,7 @@ mod music_queue;
 mod playback_filters;
 mod renditions;
 mod shaders;
+mod subtitle_fonts;
 mod subtitle_pair;
 mod timeline;
 pub use levels::PlaybackLevels;
@@ -47,6 +48,7 @@ pub struct NativePlayer<S> {
     pending_error: RefCell<Option<String>>,
     opening_http_status: Cell<Option<u16>>,
     shader_files: RefCell<Option<tempfile::TempDir>>,
+    subtitle_fonts: RefCell<subtitle_fonts::FontSet>,
     shaders_active: Cell<bool>,
     shader_frame_ready: Cell<bool>,
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -395,6 +397,7 @@ impl<S> NativePlayer<S> {
             pending_error: RefCell::new(None),
             opening_http_status: Cell::new(None),
             shader_files: RefCell::new(None),
+            subtitle_fonts: RefCell::default(),
             shaders_active: Cell::new(false),
             shader_frame_ready: Cell::new(false),
             #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -1237,6 +1240,7 @@ impl<S> NativePlayer<S> {
         let previous = self.track_revision.replace(next);
         if previous != next {
             self.reset_previews();
+            *self.subtitle_fonts.borrow_mut() = Default::default();
             self.paused_audio_seek.set(None);
             self.paused_picture.set(None);
             *self.filters.borrow_mut() = Default::default();

@@ -76,6 +76,91 @@ fn text_at(surface: &Surface, top: i16) -> usize {
         .count()
 }
 
+// The fixture font draws a solid rectangle for A, unlike the system fallback.
+// Check the actual paused frame on both sides of the display before and after
+// one file-local font update. Reopening must return to the original glyphs.
+pub(super) fn check_font_reload(surface: &Surface) -> Result<(), Box<dyn Error>> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use mediamanager_native_playback::{NativePlayer, TrackKind};
+    let movie = std::env::var("NATIVE_FONT_MOVIE")?;
+    let ttc = std::fs::read(format!("{movie}.ttc"))?;
+    let cache = tempfile::tempdir()?;
+    let mut player = NativePlayer::attach(surface.handle(), true)?;
+    let fills = || {
+        let image = surface
+            .connection
+            .get_image(ImageFormat::Z_PIXMAP, surface.id, 0, 0, 320, 180, u32::MAX)
+            .unwrap()
+            .reply()
+            .unwrap();
+        [0, 1].map(|half| {
+            let (mut x0, mut x1, mut y0, mut y1, mut count) = (320, 0, 180, 0, 0);
+            for (p, pixel) in image.data.chunks_exact(4).enumerate() {
+                let (x, y) = (p % 320, p / 320);
+                if x / 160 != half || pixel[..3].iter().any(|c| *c < 150) {
+                    continue;
+                }
+                x0 = x0.min(x);
+                x1 = x1.max(x);
+                y0 = y0.min(y);
+                y1 = y1.max(y);
+                count += 1;
+            }
+            if count < 80 {
+                return 0.0;
+            }
+            count as f64 / ((x1 - x0 + 1) * (y1 - y0 + 1)) as f64
+        })
+    };
+    let mut previous = 0;
+    for pass in 0..2 {
+        player.open_at_with_tracks(&movie, 1.5, true, None, Some(1))?;
+        until("font test movie did not open", || {
+            assert!(player.take_error().is_none());
+            let status = player.status();
+            status.paused && status.track_revision != 0 && status.track_revision != previous
+        });
+        let revision = player.tracks().revision;
+        player.select_track(revision, TrackKind::Secondary, 2)?;
+        until("missing or stale system fallback glyphs", || {
+            fills().iter().all(|f| *f > 0.05 && *f < 0.8)
+        });
+        if pass == 1 {
+            assert!(
+                player
+                    .subtitle_control(previous, r#"{"action":"applyFonts"}"#)
+                    .is_err()
+            );
+            assert_eq!(std::fs::read_dir(cache.path())?.count(), 0);
+            break;
+        }
+        previous = revision;
+        for index in 0..2 {
+            for (offset, data, complete) in [(0, &ttc[..7], false), (7, &ttc[7..], true)] {
+                let command = serde_json::json!({ "action": "fontChunk", "index": index,
+                    "offset": offset, "data": STANDARD.encode(data), "complete": complete });
+                player.subtitle_control_in(revision, &command.to_string(), cache.path())?;
+            }
+        }
+        let dir = std::fs::read_dir(cache.path())?.next().unwrap()?.path();
+        assert_eq!(std::fs::read_dir(dir.join("fonts"))?.count(), 1);
+        assert!(fills().iter().all(|f| *f < 0.8));
+        player.subtitle_control(revision, r#"{"action":"applyFonts"}"#)?;
+        until(
+            "paused ASS decoders did not both receive the font collection",
+            || fills().iter().all(|f| *f > 0.9),
+        );
+        assert!(player.status().paused);
+        assert!(
+            player
+                .status()
+                .position
+                .is_some_and(|t| (t - 1.5).abs() < 0.1)
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     let movie = std::env::var("NATIVE_TRACK_FIXTURE")?;
     let dir = PathBuf::from(std::env::var("NATIVE_TIMELINE_DIR")?);
