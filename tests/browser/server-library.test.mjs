@@ -3233,6 +3233,10 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
   const playlist = { Id: 'c'.repeat(32), Type: 'Playlist', Name: 'Screening order', IsFolder: true, Etag: 'festival-2026' };
   const screeningOrder = [ep2Id, ep1Id, ep1Id, ep3Id, ep2Id];
+  const finalStop = Promise.withResolvers(), refreshing = Promise.withResolvers();
+  const releaseStop = Promise.withResolvers(), releaseViews = Promise.withResolvers();
+  t.after(() => { releaseStop.resolve(); releaseViews.resolve(); });
+  let interruptRefresh = false;
   let playlistChanged = false;
   const personId = '7'.repeat(32), filmId = '8'.repeat(32);
   const genreId = '9'.repeat(32), studioId = 'b'.repeat(32);
@@ -3293,6 +3297,11 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       }
       if (url.pathname === '/media/Sessions/lounge/Playing' && req.method === 'POST') return res.writeHead(204).end();
       if (url.pathname === '/media/Users/' + user) return json(200, { Id: user, Configuration: { EnableNextEpisodeAutoPlay: true } });
+      if (url.pathname === '/media/UserViews' && interruptRefresh) {
+        refreshing.resolve();
+        await releaseViews.promise;
+        return json(503, {});
+      }
       if (url.pathname === '/media/UserViews') return json(200, { Items: [{ Id: 'd'.repeat(32), Name: 'Drama', CollectionType: 'tvshows' }] });
       if (url.pathname === '/media/DisplayPreferences/usersettings') return json(200, { CustomPrefs: Object.fromEntries(
         Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'resume'])) });
@@ -3394,7 +3403,14 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
         MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'vp8' }, { Type: 'Audio', Index: 1, Codec: 'opus', IsDefault: true }],
       }] });
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
-      if (url.pathname.endsWith('/Stopped')) saved.set(body.ItemId, body.PositionTicks);
+      if (url.pathname.endsWith('/Stopped')) {
+        saved.set(body.ItemId, body.PositionTicks);
+        if (fromPlaylist && body.ItemId === ep2Id) {
+          finalStop.resolve();
+          await releaseStop.promise;
+          interruptRefresh = true;
+        }
+      }
       res.writeHead(204).end();
     } else if (url.pathname === '/media/Sessions/Logout') res.writeHead(204).end();
     else json(404, {});
@@ -3455,7 +3471,11 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
     await button('Pause').waitFor();
     await outputTone(page, 960);
     assert.equal(await next.count(), 0);
-    await event(ep2Id, '/Stopped');
+    const stopped = event(ep2Id, '/Stopped');
+    await finalStop.promise;
+    await page.locator('.detail-sheet[aria-busy=true] .detail-back:disabled').waitFor();
+    releaseStop.resolve();
+    await Promise.all([stopped, refreshing.promise]);
     await page.locator('.detail-title h1').filter({ hasText: 'Drift' }).waitFor();
     const starts = requests.filter(row => row.url.pathname === '/media/Sessions/Playing').map(row => row.body);
     const stops = requests.filter(row => row.url.pathname === '/media/Sessions/Playing/Stopped').map(row => row.body);
@@ -3463,8 +3483,25 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
     assert.equal(new Set(starts.map(body => body.PlaySessionId)).size, 4);
     assert.deepEqual(stops.map(body => body.PlaySessionId), starts.map(body => body.PlaySessionId));
     assert.equal(requests.filter(row => row.url.pathname.endsWith('/PlaybackInfo')).length, 4);
+    const reads = () => requests.filter(row => row.url.pathname.endsWith('/Playlists/' + playlist.Id + '/Items')).length;
+    const previous = reads();
+    await page.locator('.detail-back').click();
+    const panel = page.locator('.media-list-detail');
+    await panel.getByRole('status').waitFor();
+    assert.equal(reads(), previous);
+    releaseViews.resolve();
+    await panel.getByRole('alert').locator('button:focus').waitFor();
+    assert.equal(reads(), previous);
+    interruptRefresh = false;
+    await page.keyboard.press('Enter');
+    await selected.locator('.member:focus').waitFor();
+    assert.equal(reads(), previous + 1);
+    await selected.locator('.member').press('Enter');
+    await page.locator('.detail-title h1').filter({ hasText: 'Launch' }).waitFor();
     await page.locator('.detail-back').click();
     await selected.locator('.member:focus').waitFor();
+    assert.equal(reads(), previous + 2);
+    assert.equal(requests.filter(row => row.url.pathname.endsWith('/PlaybackInfo')).length, 4);
     return;
   }
   await page.getByRole('button', { name: 'TV shows' }).click();

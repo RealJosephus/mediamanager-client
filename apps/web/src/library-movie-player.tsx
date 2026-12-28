@@ -968,6 +968,12 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   const pipAvailable = usePictureInPictureAvailable(player);
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
+  const markStopping = !group && screen?.setStopping;
+  useLayoutEffect(() => {
+    if (!markStopping || phase !== 'stopping') return;
+    markStopping(true);
+    return () => markStopping(false);
+  }, [markStopping, phase]);
   useLayoutEffect(() => {
     if (!screen || group) return;
     screen.stop.current = () => { if (phase !== 'stopping') stopFromControls(); };

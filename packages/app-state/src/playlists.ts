@@ -57,7 +57,8 @@ export function useListNavigation(home: LibraryHome) {
     if (createdCollection && !account?.model.library.views.some(view => view.kind === 'collections')) dirty.current = 'views';
     else dirty.current ??= 'cards';
   }
-  return { route, account, push, back, add, collect, select, changed, available, canCollect, nested: stack.length > 1, close: () => update([]) };
+  return { route, account, push, back, add, collect, select, changed, available, canCollect,
+    refresh: home.refresh, nested: stack.length > 1, close: () => update([]) };
 }
 
 export interface ListProps {
@@ -187,10 +188,11 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   const [focus, restore] = useState(selected);
   const retryAt = useRef<{ index?: number; playlist?: string }>({});
   const generation = useRef(0), writing = useRef(false);
-  const loading = reading !== undefined;
-  const disabled = busy || saving || loading;
+  const presentation = account.presentationState;
+  const loading = presentation === 'refreshing' || reading !== undefined;
+  const disabled = busy || saving || loading || !!presentation;
   // Reading another page need not prevent opening a row. Writes still wait for the full read.
-  const selectDisabled = busy || saving || loading && (!reading || !!itemIds);
+  const selectDisabled = busy || saving || !!presentation || loading && (!reading || !!itemIds);
   const next = id ? list?.next : directory?.next;
   const editorKey = id && list?.id === id && list.kind === 'playlist' && list.editable && list.canEditSettings
     ? JSON.stringify([slot, revision, id]) : undefined;
@@ -255,9 +257,16 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
   useEffect(() => {
     editSettings(undefined); savedSettings(undefined); review(undefined); ask(undefined);
     cast(undefined);
+    // On return from playback the previous presentation is still visible, but
+    // its source has already invalidated every cursor tied to that revision.
+    if (presentation) {
+      pending(undefined);
+      fail(presentation === 'stale' ? 'request' : '');
+      return;
+    }
     void load(0, selected, route.selectedId);
     return () => { ++generation.current; };
-  }, [client, slot, revision, id, route.collection]);
+  }, [client, slot, revision, id, route.collection, presentation]);
 
   async function edit(command: ListEdit, target?: number) {
     if (disabled || writing.current || saved) return;
@@ -496,6 +505,7 @@ export function useMediaList({ client, route, account, navigation, open, busy, v
     : failed === 'deletion-unconfirmed' ? 'catalog:deleteListUnconfirmed'
     : failed === 'configuration-changed' ? collection ? 'catalog:collectionChanged' : 'catalog:listChanged' : 'library:requestError';
   function retry() {
+    if (presentation === 'stale' && !busy && !saving) { navigation.refresh(); return; }
     if (!disabled && failed) void load(retryPage ? next ?? 0 : 0, retryAt.current.index, retryAt.current.playlist, true);
   }
   const feed: PhotoFeed | undefined = photo && list ? {

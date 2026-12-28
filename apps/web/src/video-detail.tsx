@@ -85,6 +85,7 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   // The season button navigates within this sheet. Native Back dismisses it
   // just like tapping the backdrop, even when the episode fills the screen.
   const screen = useEpisodeScreen(() => { if (!busy) return dismiss(); });
+  const blocked = busy || screen.stopping;
   useModal(panel, undefined, !suspended, 'detail', depth, screen.dismiss);
   const [positions] = useState(() => new Map<number, DetailPosition & { work?: WorkVisit; rows?: DetailRows }>());
   const rows = useMemo<DetailRows>(() => positions.get(depth)?.rows ?? new Map(), [positions, depth]);
@@ -141,18 +142,18 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   }, [depth, episode, season, positions]);
   function back() {
     const node = panel.current;
-    if (!node || busy) return;
+    if (!node || blocked) return;
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
   const backdrop = <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />;
   return <dialog ref={panel} className="detail-sheet media-sheet" data-series={!!series || (item && 'type' in item && item.type === 'episode') || undefined}
-    aria-label={name} aria-busy={busy} onCancel={event => {
+    aria-label={name} aria-busy={blocked} onCancel={event => {
     event.preventDefault();
     if (!document.fullscreenElement) back();
   }} onPointerDown={event => {
     outside.current = event.button === 0 && event.target === event.currentTarget;
   }} onClick={event => {
-    if (outside.current && event.target === event.currentTarget && !busy) dismiss();
+    if (outside.current && event.target === event.currentTarget && !blocked) dismiss();
     outside.current = false;
   }}>
     {!screen.active && <div className="sheet-handle" data-handle="" aria-hidden="true" />}
@@ -667,7 +668,7 @@ export function MovieBackNav({ label, hasParent, playing, backToWork, current, c
   const backLabel = playing ? t('library:backToDetails') : backToWork ? t('library:musicBack')
     : hasParent ? t('library:musicBack') + ' · ' + label : label;
   const back = <button type="button" className="secondary detail-back" data-parent={hasParent || undefined}
-    data-compact-back={compact && hasParent || undefined} disabled={busy}
+    data-compact-back={compact && hasParent || undefined} disabled={busy || screen?.stopping}
     aria-label={backLabel} title={backLabel}
     onClick={() => {
       if (screen?.stop.current) screen.stop.current();

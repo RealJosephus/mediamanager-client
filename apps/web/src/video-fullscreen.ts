@@ -43,8 +43,10 @@ export function useEpisodeScreen(dismiss: () => void | Promise<void>) {
   const stop = useRef<(() => void) | null>(null);
   const [opening, setOpening] = useState<HTMLDivElement | null>(null);
   const [active, setActive] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const system = useSystemFullscreen(host, active, () => setActive(false));
-  return { host, stop, active, setActive, system, dismiss, opening, setOpening };
+  return { host, stop, active, setActive, system, opening, setOpening, stopping, setStopping,
+    dismiss: () => { if (!stopping) return dismiss(); } };
 }
 export const EpisodeScreen = createContext<ReturnType<typeof useEpisodeScreen> | undefined>(undefined);
 

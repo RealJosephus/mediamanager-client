@@ -39,7 +39,7 @@ export function LibraryPlaylists(props: ListProps) {
     wasCreating.current = state.creating;
   }, [state.creating]);
   useLayoutEffect(() => {
-    if (disabled || saved || state.photo) return;
+    if (props.busy || state.saving || loading || saved || state.photo) return;
     const pending = intent.current;
     intent.current = undefined;
     // The shared page action already respected any intervening focus change.
@@ -55,7 +55,7 @@ export function LibraryPlaylists(props: ListProps) {
     const element = field || row || header.current?.querySelector<HTMLButtonElement>('button:enabled');
     element?.focus({ preventScroll: true });
     element?.scrollIntoView({ block: 'nearest' });
-  }, [state.focus, list, directory, disabled, saved, state.photo, error]);
+  }, [state.focus, list, directory, props.busy, state.saving, loading, saved, state.photo, error]);
   function controls(member: SourceListMember, position: number, label: string) {
     const play = state.canPlayVideo(member.card) ? () => state.playVideo(member) : undefined;
     const cast = state.canCast(member.card) ? () => state.castFrom(member) : undefined;
