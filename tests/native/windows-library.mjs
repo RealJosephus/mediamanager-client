@@ -157,6 +157,9 @@ async function checkBrowsingHeaders(page) {
     seen.push({ path: req.url, headers: req.headers, body: Buffer.concat(body).toString() });
     if (req.url === '/start') {
       res.writeHead(302, { Location: '/page', 'Set-Cookie': 'fixture=yes; Path=/; SameSite=Strict' }).end();
+    } else if (req.url === '/other') {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(
+        '<!doctype html><script>fetch("/isolated", { method:"POST", body:document.cookie })</script>');
     } else if (req.url === '/page') {
       res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><script src="/probe.js"></script>');
     } else if (req.url === '/probe.js') {
@@ -186,6 +189,20 @@ async function checkBrowsingHeaders(page) {
     assert.equal(post.headers['x-requested-with'], 'XMLHttpRequest');
     assert.match(post.headers.cookie, /fixture=yes/);
     assert.equal(post.body, 'browser');
+    // Keep the first view alive. A different private partition must not share
+    // its cookies, even when both documents use exactly the same origin.
+    const other = 'd'.repeat(32);
+    await web({ operation: 'open', tabId: other, profile: { id: 'f'.repeat(32), ephemeral: true },
+      url: 'http://127.0.0.1:' + port + '/other' });
+    await web({ operation: 'present', tabId: other, bounds: { x: 0, y: 0, width: 320, height: 240 } });
+    const isolatedDeadline = Date.now() + 15000;
+    while (!seen.some(item => item.path === '/isolated') && Date.now() < isolatedDeadline) await sleep(100);
+    for (const path of ['/other', '/isolated']) {
+      const request = seen.find(entry => entry.path === path);
+      assert.ok(request, 'No request in the second private partition for ' + path);
+      assert.equal(request.headers.cookie, undefined);
+      assert.equal(request.body, '');
+    }
   } finally {
     try { await web({ operation: 'shutdown' }); }
     finally {
@@ -214,12 +231,15 @@ async function launch(localFile, sources = 1) {
   await new Promise(resolve => reservation.close(resolve));
   const endpoint = `http://127.0.0.1:${port}`;
   await mkdir(dataDirectory, { recursive: true });
-  const webviewData = await mkdtemp(join(dataDirectory, 'webview-'));
-  app = spawn(resolve(exe), localFile ? ['--software-gpu', localFile] : ['--software-gpu'], { stdio: 'inherit', env: { ...process.env,
+  // appDirectoriesOverride confines both the shell and its WebProfiles to
+  // dataDirectory. A process-wide WebView2 override would collapse them into
+  // a single environment with conflicting proxy arguments.
+  const env = { ...process.env,
     MM_MEDIA_EXTRACTORS: JSON.stringify({ 'source-yt-dlp': resolve(extractor) }),
-    WEBVIEW2_USER_DATA_FOLDER: webviewData,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port,
-  } });
+  };
+  delete env.WEBVIEW2_USER_DATA_FOLDER;
+  app = spawn(resolve(exe), localFile ? ['--software-gpu', localFile] : ['--software-gpu'], { stdio: 'inherit', env });
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     if (app.exitCode !== null) throw new Error(`Tauri exited with ${app.exitCode}`);
@@ -365,6 +385,10 @@ try {
   assert.equal(transfers, 2);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await playNativeMusic(page, music);
+  // Reopening must use native storage even with an empty browser origin.
+  const session = await page.context().newCDPSession(page);
+  await session.send('Storage.clearDataForOrigin', { origin: new URL(page.url()).origin, storageTypes: 'all' });
+  await session.detach();
   await stop();
   const database = new DatabaseSync(join(dataDirectory, 'library.sqlite3'), { readOnly: true });
   try {
