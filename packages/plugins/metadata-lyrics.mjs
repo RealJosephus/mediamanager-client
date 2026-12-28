@@ -2,6 +2,7 @@
 
 import { attachmentBytes, fileAttachment } from '../plugin-sdk/src/file-data.ts';
 import { action } from './media-browser-controls.mjs';
+import { sameSetting } from './media-browser-configuration.mjs';
 import { lyricPage, lyricPrefix as prefix, validMetadataId } from './metadata-page.mjs';
 import { records } from './metadata-values.mjs';
 import { key, record } from './presentation-cards.mjs';
@@ -13,8 +14,8 @@ import { key, record } from './presentation-cards.mjs';
 /** @typedef {import('./media-browser-admin.mjs').AdminField} Field */
 /** @typedef {Readonly<Record<string, unknown>>} Values */
 /** @typedef {Record<string, any>} Row */
-/** @typedef {{id: string, label: string, document: Row, identity: string}} Candidate */
-/** @typedef {{version: string, page: string, start: number, results?: Candidate[], selected?: Candidate}} Cursor */
+/** @typedef {{id: string, label: string, matches: {provider: string, document: Row}[]}} Candidate */
+/** @typedef {{version: string, page: string, start: number, results?: Candidate[], selected?: Candidate, preview?: Row}} Cursor */
 
 const formats = ['lrc', 'elrc', 'txt'];
 
@@ -94,15 +95,31 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration, native 
   async function find(path) {
     const response = await (await request(path, { timeoutMs: 120000 })).json();
     if (!Array.isArray(response)) throw new Error('response');
-    const seen = new Set();
-    return records(response).map(row => {
+    // A native ordered provider chain can return several search previews
+    // for a single download ID. Only the provider route selects the file.
+    /** @type {Map<string, Candidate['matches']>} */
+    const groups = new Map();
+    for (const row of records(response)) {
       const id = row.Id;
-      if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..' || /[\\/\x00-\x1f]/.test(id) || seen.has(id)) throw new Error('response');
-      seen.add(id);
-      const data = document(row.Lyrics);
-      const label = [row.ProviderName, description(data)].filter(Boolean).join(' · ');
-      return { id, label, document: data, identity: JSON.stringify([id, label, data]) };
-    });
+      if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..' || /[\\/\x00-\x1f]/.test(id)
+        || row.ProviderName != null && typeof row.ProviderName !== 'string') throw new Error('response');
+      const matches = groups.get(id) ?? [];
+      matches.push({ provider: row.ProviderName ?? '', document: document(row.Lyrics) });
+      groups.set(id, matches);
+    }
+    return Array.from(groups, ([id, matches]) => ({ id, matches,
+      label: tr.list([...new Set(matches.map(match => [match.provider, description(match.document)].filter(Boolean).join(' · ')))]) }));
+  }
+
+  /** @param {Candidate} selected */
+  async function readPreview(selected) {
+    try {
+      const response = await request('Providers/Lyrics/' + encodeURIComponent(selected.id), { cache: 'no-store', timeoutMs: 120000 });
+      return document(await response.json());
+    } catch (error) {
+      if (/** @type {{status?: number}} */ (error)?.status === 404) throw new Error('configuration-changed');
+      throw error;
+    }
   }
 
   /** @param {string} page */
@@ -126,7 +143,7 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration, native 
       transitions.set(name, target);
     }
     const list = results && !selected;
-    const data = selected ? selected.document : current;
+    const data = selected ? cursor.preview : current;
     const rows = data ? records(data.Lyrics) : [];
     const size = list ? 10 : 24;
     const count = list && results ? results.length : rows.length;
@@ -183,6 +200,11 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration, native 
     if (name === 'searchLyrics') {
       target = { page: view.page, start: 0, version: view.version, results: await find(view.remote) };
     }
+    if (target?.selected && !target.preview) {
+      const preview = await readPreview(target.selected);
+      await authorize();
+      target = { ...target, preview };
+    }
     if (target) {
       if (view.used) throw new Error('configuration-changed');
       next = target;
@@ -200,7 +222,9 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration, native 
       init.body = attachmentBytes(file).buffer;
     } else if (name === 'downloadLyrics' && view.cursor.selected) {
       const selected = view.cursor.selected;
-      if (!(await find(view.remote)).some(row => row.identity === selected.identity)) throw new Error('configuration-changed');
+      const match = (await find(view.remote)).find(row => row.id === selected.id);
+      if (!match || !sameSetting(match.matches, selected.matches) || !view.cursor.preview
+        || !sameSetting(await readPreview(selected), view.cursor.preview)) throw new Error('configuration-changed');
       suffix = '/' + encodeURIComponent(selected.id);
     } else if (name === 'deleteLyrics' && view.current) init.method = 'DELETE';
     else throw new Error('forbidden');

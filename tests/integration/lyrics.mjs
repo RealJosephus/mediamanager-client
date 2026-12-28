@@ -72,11 +72,16 @@ async function installLyrics(t, { runtime, root }) {
   await writeFile(join(directory, 'index.js'), [
     'export async function activate(context) {',
     '  const song = () => ({ format: "lrc", bytes: new TextEncoder().encode("[00:01.25]Concert opening\\n[00:03.50]The last train\\n") });',
-    '  await context.register("lyric", { name: "Concert Lyrics",',
+    '  const teaser = text => ({ format: "lrc", bytes: new TextEncoder().encode("[00:01.25]" + text + "\\n") });',
+    '  await context.register("lyric", { name: "Concert Lyrics", order: 10,',
+    '    search() { return [{ id: "evening", providerName: "Archive", metadata: null, lyrics: teaser("Archive preview") }]; },',
+    '    getLyrics() { throw Error("Unexpected lower-priority download"); },',
+    '  });',
+    '  await context.register("lyric", { name: "Concert Lyrics", order: 1,',
     '    async search(input, { signal }) {',
     '      signal.throwIfAborted();',
     '      if (input.isAutomated || input.songName !== "Clock change") return [];',
-    '      return [{ id: "evening", providerName: "Concert Lyrics", metadata: { IsSynced: true, Title: input.songName }, lyrics: song() }];',
+    '      return [{ id: "evening", providerName: "Concert Lyrics", metadata: { IsSynced: true, Title: input.songName }, lyrics: teaser("Concert opening") }];',
     '    },',
     '    async getLyrics(id, { signal }) {',
     '      signal.throwIfAborted();',
@@ -154,6 +159,8 @@ export async function verifyLyrics(t, account, server) {
   await (await open()).act('searchLyrics');
   const results = await open();
   assert.match(results.field('match0').label, /Concert Lyrics/);
+  assert.match(results.field('match0').label, /Archive/);
+  assert.equal(results.field('match1'), undefined);
   await results.act('previewLyrics0');
   const preview = await open();
   assert.equal(preview.field('line0').label, '00:01.250');

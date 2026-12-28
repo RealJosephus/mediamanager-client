@@ -59,6 +59,8 @@ function setup(manager: boolean) {
     Lyrics: Array.from({ length: 28 }, (_, i) => ({ Text: 'Line ' + i, Start: i * 10_000_000 + 5_000_000 })) };
   const results = Array.from({ length: 11 }, (_, i) => ({ Id: 'private+key&' + i, ProviderName: 'Songs',
     Lyrics: structuredClone(data) }));
+  const downloads = results.map(row => ({ id: row.Id, lyrics: structuredClone(row.Lyrics) }));
+  const previews: string[] = [];
   const writes: unknown[] = [];
   let present = true;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
@@ -66,6 +68,14 @@ function setup(manager: boolean) {
     if (path === 'Users/' + user + '/Items/' + id) return Response.json(song);
     if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"song-etag-0142"' } });
     if (path === remote) return Response.json(results);
+    if (path.startsWith('Providers/Lyrics/')) {
+      assert.equal(init?.cache, 'no-store');
+      assert.equal(init?.method ?? 'GET', 'GET');
+      previews.push(path);
+      const file = downloads.find(row => path === 'Providers/Lyrics/' + encodeURIComponent(row.id));
+      if (!file) throw Object.assign(Error('request'), { status: 404 });
+      return Response.json(file.lyrics);
+    }
     if (path === local && !init?.method) {
       if (!present) throw Object.assign(new Error('request'), { status: 404 });
       return Response.json(data);
@@ -86,7 +96,7 @@ function setup(manager: boolean) {
     const fields = state.schema.sections[0]!.fields;
     return { fields, act: (name: string, values = {}) => editor.performAdminAction(name, values, state.baselineSnapshot) };
   }
-  return { open, results, account, data, writes, song };
+  return { open, results, account, data, writes, song, downloads, previews };
 }
 
 for (const manager of [false, true]) {
@@ -141,5 +151,35 @@ for (const manager of [false, true]) {
     await (await open()).act('previewLyrics10');
     await (await open()).act('downloadLyrics');
     assert.deepEqual(writes, [[remote + '/private%2Bkey%2610', 'POST', null, undefined]]);
+  });
+
+  test(label + ' resolves a shared download identifier once and rechecks the full file before saving', async () => {
+    const { open, results, downloads, previews, writes } = setup(manager);
+    const second = structuredClone(results[0]!);
+    second.ProviderName = 'Also listed';
+    second.Lyrics.Lyrics[0]!.Text = 'Another preview';
+    results.splice(1, 0, second);
+    const file = downloads[0]!.lyrics;
+    file.Lyrics[0]!.Text = 'Downloadable text';
+    await (await open()).act('searchLyrics');
+    const list = await open();
+    assert.ok(list.fields.find(field => field.id === 'match0')?.label.includes('Also listed'));
+    assert.ok(!list.fields.find(field => field.id === 'match1')?.label.includes('Also listed'));
+    assert.equal(previews.length, 0);
+    await list.act('previewLyrics0');
+    const first = await open();
+    assert.equal(first.fields.find(field => field.id === 'line0')?.description, 'Downloadable text');
+    await first.act('nextLyrics');
+    const next = await open();
+    assert.deepEqual(previews, ['Providers/Lyrics/private%2Bkey%260']);
+    file.Lyrics[27]!.Start++;
+    await assert.rejects(next.act('downloadLyrics'), /configuration-changed/);
+    file.Lyrics[27]!.Start--;
+    results.splice(1, 1);
+    await assert.rejects(next.act('downloadLyrics'), /configuration-changed/);
+    results.splice(1, 0, second);
+    downloads.shift();
+    await assert.rejects(next.act('downloadLyrics'), /configuration-changed/);
+    assert.deepEqual(writes, []);
   });
 }
