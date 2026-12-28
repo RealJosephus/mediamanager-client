@@ -16,7 +16,8 @@ diff --git a/dist/es/broadcast.mjs b/dist/es/broadcast.mjs
 new file mode 100644
 --- /dev/null
 +++ b/dist/es/broadcast.mjs
-@@ -0,0 +1,7 @@
+@@ -0,0 +1,8 @@
++export { default as glyphs } from './runtime/common/additional-symbols-glyph.mjs';
 +export { default as demuxDatagroup } from './lib/demuxer/b24/datagroup.mjs';
 +export { ARIBB24BitmapParsedToken, ARIBB24Parser, ARIBB24ParserOption } from './lib/parser/parser.mjs';
 +export { FeederOption, getTokenizeInformation } from './runtime/browser/feeder/feeder.mjs';
@@ -28,7 +29,8 @@ diff --git a/dist/types/broadcast.d.ts b/dist/types/broadcast.d.ts
 new file mode 100644
 --- /dev/null
 +++ b/dist/types/broadcast.d.ts
-@@ -0,0 +1,9 @@
+@@ -0,0 +1,10 @@
++export { default as glyphs } from './runtime/common/additional-symbols-glyph';
 +export { default as demuxDatagroup } from './lib/demuxer/b24/datagroup';
 +export { ARIBB24BitmapParsedToken, ARIBB24Parser, ARIBB24ParserOption } from './lib/parser/parser';
 +export { FeederOption, getTokenizeInformation } from './runtime/browser/feeder/feeder';

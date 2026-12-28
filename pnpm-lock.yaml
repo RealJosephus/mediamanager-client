@@ -9,7 +9,7 @@ patchedDependencies:
     hash: b2513c9da99b223de26819c0e2cec09a80a844231dfcaf0c2a800c3a18ed578a
     path: patches/@journeyapps__wa-sqlite@2.0.11.patch
   aribb24.js@2.0.37:
-    hash: 045bc8388253c94290175740a73db7a3c9ca0ef1806b23686020cb2b29aca1fb
+    hash: 69160003b580a7f643da131136d08ac7ccc279557d3a3cf4823ff58222263025
     path: patches/aribb24.js@2.0.37.patch
   expo@58.1.1:
     hash: bee83ce5dd550512389438e3602b3566fbbad8f27dd415c558ac09685f789cac
@@ -303,7 +303,7 @@ importers:
         version: 5.3.2
       aribb24.js:
         specifier: 2.0.37
-        version: 2.0.37(patch_hash=045bc8388253c94290175740a73db7a3c9ca0ef1806b23686020cb2b29aca1fb)
+        version: 2.0.37(patch_hash=69160003b580a7f643da131136d08ac7ccc279557d3a3cf4823ff58222263025)
       jassub:
         specifier: 2.5.38
         version: 2.5.38(patch_hash=7986110f2c4193157c45290f7d60be79954b7614419c958aaa670a40f24e5812)
@@ -5012,7 +5012,7 @@ snapshots:
 
   argparse@2.0.1: {}
 
-  aribb24.js@2.0.37(patch_hash=045bc8388253c94290175740a73db7a3c9ca0ef1806b23686020cb2b29aca1fb): {}
+  aribb24.js@2.0.37(patch_hash=69160003b580a7f643da131136d08ac7ccc279557d3a3cf4823ff58222263025): {}
 
   asap@2.0.6: {}
 

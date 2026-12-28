@@ -1,8 +1,7 @@
 import {
   ARIBB24BitmapParsedToken, ARIBB24FlashingControlType as Flash, CanvasRendererOption, FeederOption,
-  clear, getTokenizeInformation, palette, render, renderBackground,
+  clear, getTokenizeInformation, glyphs, palette, render, renderBackground,
 } from 'aribb24.js/broadcast';
-import glyphs from 'aribb24.js/glyph';
 import { captionGroup, downloadedGlyphs } from './arib-data.ts';
 import { AribLayout, type AribScreen } from './arib-layout.ts';
 import { BroadcastTimeline } from './broadcast-subtitle.ts';
