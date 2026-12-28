@@ -99,9 +99,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   } finally { db.close(); }
   const sourceHashes = () => Promise.all(['library.db', 'users.db'].map(db => fileHash(join(original, 'data', db))));
   const initial = await sourceHashes();
-  const schema = 'emby_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
-    MEDIAMANAGER_POSTGRES_SCHEMA: schema, MEDIAMANAGER_INSTANCE: media };
+    MEDIAMANAGER_INSTANCE: media };
   async function perform(direction, folder) {
     const inbound = direction === 'from-emby';
     const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
@@ -129,6 +128,14 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
       flow = await beginConnectionFlow({ address: server.base, ...!inbound && { guideTopic: direction },
+        async fetch(url, init) {
+          const response = await fetch(url, init);
+          if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'review') {
+            const { plan } = await response.clone().json();
+            if (plan) environment.MEDIAMANAGER_POSTGRES_SCHEMA = plan.schema;
+          }
+          return response;
+        },
         deviceId, appVersion: '1.0', locale: 'en-US', storage });
       let page = flow.page;
       async function submit(input) {
@@ -161,12 +168,13 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.equal(await storage.get('session'), null);
       }
       await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
-      await submit({ name: folder, schema, stopped: true });
+      assert.equal(page.schema.sections[0].fields.some(f => f.id === 'stopped'), inbound);
+      await submit({ name: folder, ...inbound && { stopped: true } });
       if (page.title === 'Media folders') await submit({});
       assert.equal(page.title, 'Review migration', page.description);
       const owner = page.schema.sections[0].fields.find(f => f.id === 'owner');
       if (inbound) assert.ok(owner);
-      await submit({ confirm: true, maintenance: true, ...inbound && { owner: owner.options.find(o => o.label.startsWith(name + ' · ')).value,
+      await submit({ confirm: true, ...inbound && { owner: owner.options.find(o => o.label.startsWith(name + ' · ')).value,
         password: newPassword, repeat: newPassword } });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
         await sleep(250);
@@ -180,8 +188,6 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.equal(report.loginReviews, 1);
         assert.equal(page.title, 'Account review required', page.description);
         assert.match(page.description, /1 · Set passwords/);
-        await submit({ switchServer: true });
-        assert.match(page.description, /I will review the disabled accounts/);
         await submit({ switchServer: false });
         assert.match(page.description, /current server is unchanged/);
         assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
@@ -195,6 +201,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     }
   }
   await perform('from-emby', 'media');
+  const schema = environment.MEDIAMANAGER_POSTGRES_SCHEMA;
+  assert.match(schema, /^media_[a-f0-9]{32}$/);
   t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema })));
   const network = join(media, 'config/network.xml');
   await writeFile(network, (await readFile(network, 'utf8')).replace('8096', '0').replace('</NetworkConfiguration>',

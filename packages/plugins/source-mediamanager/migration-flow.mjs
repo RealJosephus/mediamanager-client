@@ -34,7 +34,6 @@ const reviewActions = {
   retained: 'Preserved values. Check the imported markers in playback.',
 };
 const accountAdvice = 'Set passwords and check library access before enabling these accounts.';
-const accountConsent = 'I will review the disabled accounts after signing in as the owner.';
 
 /** @param {any} result @param {(key:string)=>string} tr */
 function exchangeReview(result, tr) {
@@ -102,7 +101,7 @@ export function migrationFlow(context, send) {
   /** @param {AbortSignal} signal */
   async function status(signal) {
     let info;
-    try { info = await send({ action: 'status' }, signal); }
+    try { info = await send({ action: 'status', direction }, signal); }
     catch (error) {
       if (!running || signal.aborted || error instanceof Error && ['unauthorized', 'forbidden'].includes(error.message)) throw error;
       return { id: running, state: 'running' };
@@ -127,7 +126,8 @@ export function migrationFlow(context, send) {
     if (problem === 'startup') return tr('Switch failed. The previous server is still selected.');
     if (problem === 'active') return tr('Another migration is active. Check its result first.');
     if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
-    if (problem === 'stopped' || problem === 'confirm') return tr('Stop the other server and confirm before continuing.');
+    if (problem === 'stopped') return tr('Stop the other server and confirm before continuing.');
+    if (problem === 'confirm') return tr('Check the migration details and confirm before continuing.');
     if (problem === 'exists' || problem === 'name' || problem === 'overlap') return tr('Choose an unused folder name outside the source.');
     if (problem === 'template' || problem === 'accounts') return tr('Provide a stopped Emby template with matching accounts.');
     if (problem === 'changed') return tr('The source or plan changed. Review it again.');
@@ -162,7 +162,7 @@ export function migrationFlow(context, send) {
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
-      !okay && !accounts ? '' : direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
+      target || !okay && !accounts ? '' : direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
       !okay && !accounts ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
@@ -177,19 +177,17 @@ export function migrationFlow(context, send) {
       defaultValue: !!problem };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
       visibleWhen: { fieldId: 'switchServer', equals: true } };
-    const review = { ...toggle('reviewAccounts', accountConsent), visibleWhen: network.visibleWhen };
     const heading = accounts ? 'Account review required' : 'Verification complete';
-    return show(4, heading, [problem, ...details, ...lines], [change, ...accounts ? [review] : [], ...target.remote ? [network] : []],
+    return show(4, heading, [problem, ...details, ...lines], [change, ...target.remote ? [network] : []],
       'Continue', async (values, signal) => {
         if (!values.switchServer) {
           await send({ action: 'acknowledge', id: running }, signal);
           return show(4, heading, [tr('The current server is unchanged.'), ...lines]);
         }
-        if (accounts && values.reviewAccounts !== true) return outcome(data, tr(accountConsent));
         if (target.remote && !values.remote)
           return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'));
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
-          confirm: true, remote: values.remote === true, ...accounts && { reviewAccounts: true } }, signal);
+          confirm: true, remote: values.remote === true }, signal);
         if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);
         return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), actions, ...details]);
       });
@@ -198,7 +196,8 @@ export function migrationFlow(context, send) {
   function mapFolders(route, id, plan, problem = '') {
     reviewed = id;
     const folders = plan.storage?.folders ?? [];
-    if (!route.inbound || !folders.length) return review(route, id, plan);
+    if (!route.inbound || !folders.length || !problem && !route.reviewPaths && plan.storage?.ready &&
+        folders.every(f => f.root === f.identityRoot && !f.rcloneMount && f.status === 'readable')) return review(route, id, plan);
     if (folders.length > 120 || folders.some(f => clean(f.root) !== f.root || f.identityRoot.length > 220))
       return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     return show(2, 'Media folders', [problem,
@@ -237,8 +236,7 @@ export function migrationFlow(context, send) {
     const remote = plan.receiver;
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
-    fields.push(toggle('maintenance', 'I approve a temporary interruption of this server for conversion.'));
-    fields.push(toggle('confirm', 'I checked the paths and approve writing to the new destination.'));
+    fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(f => clean(f.identityRoot) + ' → ' + clean(f.root) + ' · ' +
       tr(f.status) + (f.rcloneMount ? ' · rclone ' + clean(f.rcloneMount) : '') +
       (f.returnAction === 'restore-original-path' ? '\n' + tr('Restore the original path before scanning') + ' · ' + clean(f.identityRoot) : ''));
@@ -246,7 +244,7 @@ export function migrationFlow(context, send) {
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
       remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
-      (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output) + '\nPostgreSQL · ' + clean(plan.schema),
+      (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
       tr('Available space') + ' · ' + capacity(plan.availableBytes) + (plan.databaseBytes ? '\nSQLite · ' + capacity(plan.databaseBytes) : ''),
       plan.metadata ? tr('Metadata') + '\n' + clean(plan.metadata) + '\n' + tr(reused ? 'Reuse the original metadata folder'
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
@@ -255,14 +253,14 @@ export function migrationFlow(context, send) {
       tr('MediaManager will be offline during conversion. Check progress again after it restarts.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
-      if (!values.confirm || !values.maintenance || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
+      if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
       if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'));
       const pairs = users.map((user, i) => [user.id, values['user' + i]]);
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length) return review(route, id, plan, reason('accounts'));
       running = id;
       reviewed = '';
       try {
-        const started = await send({ action: 'execute', id, confirm: true, stopped: true, maintenance: true, exclusive: reused,
+        const started = await send({ action: 'execute', id, confirm: true, maintenance: true, exclusive: reused,
           ...remote && { transfer: true },
           owner: values.owner, password: values.password, repeat: values.repeat, users: Object.fromEntries(pairs) }, signal);
         if (started.problem) return outcome(started);
@@ -274,7 +272,7 @@ export function migrationFlow(context, send) {
       }
     });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {{schema:string,workspace:string,receiver?:string}} settings
+  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -289,15 +287,14 @@ export function migrationFlow(context, send) {
     fields.push({ id: 'name', kind: 'text', label: tr('New folder'), required: true,
       ...receiver && { visibleWhen: { fieldId: 'receiver', equals: false } },
       defaultValue: String(prior.name ?? route.targetName + '-new') });
-    if (route.inbound || fresh) fields.push({ id: 'schema', kind: 'text', label: tr('New PostgreSQL schema'),
-      required: true, defaultValue: String(prior.schema ?? settings.schema.slice(0, 36) + '_new') });
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
     if (route.canCompact) fields.push(toggle('compact', 'Reserve the stopped local SQLite database to save space'));
     if (route.inbound && route.canReuse) fields.push(toggle('reuse', 'Reuse the original metadata folder'));
-    if (!fresh) fields.push(toggle('stopped', 'The other server is stopped'));
+    const external = route.inbound || direction === 'to-emby' && settings.template === true;
+    if (external) fields.push(toggle('stopped', 'The other server is stopped'));
     return show(2, 'Folders', [problem, clean(settings.workspace), ...tips], fields, 'Review', async (values, signal) => {
-      if (!fresh && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
-      const data = await send({ ...values, schema: values.schema ?? settings.schema, action: 'review', direction }, signal);
+      if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
+      const data = await send({ ...values, action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), values);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (data.plan.receiver !== (receiver && values.receiver === true ? receiver : undefined)) throw Error('response');

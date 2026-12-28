@@ -52,7 +52,8 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
         : { state: 'idle', schema: 'media', workspace: '/local', receiver };
       if (body.action === 'review') {
         assert.equal(body.receiver, true);
-        assert.equal(body.schema, 'media');
+        assert.equal(body.schema, undefined);
+        assert.equal(body.stopped, undefined);
         return { id, plan: { direction: body.direction, receiver, output, source: '/source', serverId,
           availableBytes: '10737418240', schema: 'media', embyAccounts: [], managerAccounts: [] } };
       }
@@ -67,10 +68,10 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
     const option = paths.schema.sections[0].fields.find(field => field.id === 'receiver');
     if (location === 'local') { assert.equal(option, undefined); continue; }
     assert.equal(option.defaultValue, false);
-    const review = await flow.submit({ stopped: true, receiver: true }, signal);
+    const review = await flow.submit({ receiver: true }, signal);
     assert.match(review.description, /SSH · remote-library/);
     assert.match(review.description, /10.00 GiB/);
-    const approve = { confirm: true, maintenance: true };
+    const approve = { confirm: true };
     assert.match((await flow.submit(approve, signal)).description, /Confirm the SSH destination/);
     assert.equal(sent, false);
     assert.equal((await flow.submit({ ...approve, transfer: true }, signal)).title, 'Migration in progress');
@@ -82,7 +83,7 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
   }
 });
 
-test('Emby review hides private evidence, distinguishes follow-ups and requires separate account consent', async () => {
+test('Emby review hides private evidence and distinguishes follow-ups without an extra account prompt', async () => {
   const signal = new AbortController().signal;
   const counts = { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 1, retained: 0, inferred: 0 };
   const actions = [], id = randomUUID(), serverId = randomUUID();
@@ -110,11 +111,11 @@ test('Emby review hides private evidence, distinguishes follow-ups and requires 
   await assert.rejects(review({ ...counts, unknown: 1 }), /response/);
   const { flow, result } = await review(counts);
   assert.equal(result.title, 'Account review required');
-  await flow.submit({ switchServer: true }, signal);
+  assert.deepEqual(result.schema.sections[0].fields.map(field => field.id), ['switchServer']);
   assert.deepEqual(actions, []);
-  const accepted = await flow.submit({ switchServer: true, reviewAccounts: true }, signal);
+  const accepted = await flow.submit({ switchServer: true }, signal);
   assert.equal(accepted.title, 'Switch requested');
-  assert.deepEqual(actions, [{ action: 'activate', id, serverId, confirm: true, remote: false, reviewAccounts: true }]);
+  assert.deepEqual(actions, [{ action: 'activate', id, serverId, confirm: true, remote: false }]);
 });
 
 test('all guide translations cover the same offline instructions and command examples', () => {
@@ -285,7 +286,7 @@ test('production setup from the client survives a stopped database export and a 
   assert.equal(restored.serverId, seed.serverId);
   await visit(second, false);
 
-  async function guided(topic, name, extra, db, receiver) {
+  async function guided(topic, name, extra, receiver) {
     const { base, close } = await migrationServer(t, { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: second,
       MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra }, topic === 'from-jellyfin' ? work : undefined);
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
@@ -324,18 +325,15 @@ test('production setup from the client survives a stopped database export and a 
         await remote.click();
         assert.equal(await steps.getByLabel('New folder', { exact: true }).count(), 0);
       } else await steps.getByLabel('New folder', { exact: true }).fill(name);
+      assert.equal(await steps.getByLabel('New PostgreSQL schema').count(), 0);
+      const stopped = steps.getByRole('switch', { name: 'The other server is stopped' });
       if (topic === 'from-jellyfin') {
-        await steps.getByLabel('New PostgreSQL schema').fill(db);
         await steps.getByRole('switch', { name: /Reserve the stopped/ }).click();
-      }
-      await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
+        await stopped.click();
+      } else assert.equal(await stopped.count(), 0);
       await button('Review').click();
-      if (topic === 'from-jellyfin') {
-        await steps.getByRole('heading', { name: 'Media folders' }).waitFor();
-        assert.equal(await steps.getByLabel(movies, { exact: true }).inputValue(), movies);
-        await button('Review').click();
-      }
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+      if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
       assert.ok((await steps.innerText()).includes(seed.serverId));
       assert.ok(!(await steps.innerText()).includes(environment.MEDIAMANAGER_POSTGRES));
       await assert.rejects(readFile(join(work, name, 'instance/config/system.xml')), { code: 'ENOENT' });
@@ -345,8 +343,7 @@ test('production setup from the client survives a stopped database export and a 
         await assert.rejects(readFile(receiver.output), { code: 'ENOENT' });
         await steps.getByRole('switch', { name: /I approve sending/ }).click();
       }
-      await steps.getByRole('switch', { name: /I checked the paths/ }).click();
-      await steps.getByRole('switch', { name: /I approve a temporary/ }).click();
+      await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
       await button('Start migration').click();
       for (let count = 0; count < 60; count++) {
         const status = steps.getByRole('heading');
@@ -374,14 +371,15 @@ test('production setup from the client survives a stopped database export and a 
         await steps.getByRole('switch', { name: /Restart with the imported server/ }).click();
         await button('Continue').click();
         await steps.getByRole('heading', { name: 'Switch requested' }).waitFor();
-        for (let retry = 0; retry < 100 && (await selected()).postgresSchema !== db; retry++)
+        for (let retry = 0; retry < 100 && (await selected()).postgresSchema === second; retry++)
           await new Promise(resolve => setTimeout(resolve, 250));
         const next = await selected();
-        assert.equal(next.postgresSchema, db);
+        assert.match(next.postgresSchema, /^media_[a-f0-9]{32}$/);
+        schemas.push(next.postgresSchema);
         assert.equal(next.instancePath, join(work, name, 'instance'));
         assert.equal(next.storageConfigurationPath, join(work, name + '.storage.json'));
         environment.MEDIAMANAGER_STORAGE = next.storageConfigurationPath;
-        return next.instancePath;
+        return next;
       }
       await button('Done').click();
       await button('Review on this server').waitFor();
@@ -391,12 +389,11 @@ test('production setup from the client survives a stopped database export and a 
       await close();
     }
   }
-  const native = await guided('to-jellyfin', 'native', undefined, second);
+  const native = await guided('to-jellyfin', 'native');
   const receiver = await receiverFixture(t, seed.serverId);
-  await guided('to-jellyfin', 'ssh', undefined, second, receiver);
-  const third = schema();
-  environment.MEDIAMANAGER_INSTANCE = await guided('from-jellyfin', 'third', native, third);
-  schemas.push(third);
+  await guided('to-jellyfin', 'ssh', undefined, receiver);
+  const third = await guided('from-jellyfin', 'third', native);
+  environment.MEDIAMANAGER_INSTANCE = third.instancePath;
   await assert.rejects(readFile(join(environment.MEDIAMANAGER_INSTANCE, 'data/data/jellyfin.db')), { code: 'ENOENT' });
-  await visit(third, false);
+  await visit(third.postgresSchema, false);
 });
