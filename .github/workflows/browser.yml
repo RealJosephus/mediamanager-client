@@ -85,7 +85,14 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends ffmpeg
           node --test tests/browser/music-library.test.mjs
-      - run: node --test tests/browser/quest-library.test.mjs
+      - name: Check immersive handoff with an authenticated subtitle font
+        env:
+          TTC_FIXTURE: .test-input/caption.ttc
+        run: |
+          python -m venv .test-input/font-tools
+          .test-input/font-tools/bin/pip install fonttools==4.58.5
+          .test-input/font-tools/bin/python tests/browser/subtitle-font-fixture.py "$TTC_FIXTURE"
+          node --test tests/browser/quest-library.test.mjs
       - run: |
           sudo apt-get install -y --no-install-recommends p7zip-full
           python3 tests/browser/book-fixtures.py .test-input/books
