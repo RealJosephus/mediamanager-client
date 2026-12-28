@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
 import { build, preview } from 'vite';
 import { dvdPalette, presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
+import { compareEmbeddedPair } from './embedded-pair.mjs';
 
 const root = resolve('tests/browser/subtitle-host');
 const outDir = resolve('.test-output/subtitle-pairing');
@@ -285,3 +286,40 @@ for (const second of ['twin', 'vobsub', 'dvb', 'broadcast', 'drawing', 'frame'])
     assert.deepEqual(errors, []);
   });
 }
+
+test('paused ASS and PGS change display density without changing the viewport or playback time', { timeout: 45000 }, async t => {
+  const viewport = { width: 320, height: 180 };
+  const page = await browser.newPage({ viewport, deviceScaleFactor: 1 });
+  t.after(() => page.close());
+  const cdp = await page.context().newCDPSession(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/pairing.html');
+  const clock = await page.evaluate(async () => {
+    await window.pairing.open();
+    await window.pairing.seek(2);
+    await window.pairing.enable('pgs');
+    await window.pairing.enable('drawing');
+    window.pairing.compose('pgs', 'drawing');
+    return document.querySelector('video').currentTime;
+  });
+  const workers = new Set(page.workers());
+  for (const density of [1, 2, 1.25, 1]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, mobile: false, deviceScaleFactor: density });
+    const size = viewport.width * density + 'x' + viewport.height * density;
+    await page.locator('[data-fixture="drawing"][data-ink-size="' + size + '"]').waitFor({ timeout: 6000 });
+    assert.deepEqual(await page.evaluate(() => {
+      const video = document.querySelector('video');
+      return [innerWidth, innerHeight, devicePixelRatio, video.currentTime, video.paused];
+    }), [320, 180, density, clock, true]);
+    await compareEmbeddedPair(t, page, 'display change', ['PGS', 'ASS']);
+    assert.equal(page.workers().length, workers.size);
+    assert.ok(page.workers().every(worker => workers.has(worker)));
+  }
+  await page.evaluate(async () => {
+    window.pairing.compose();
+    await window.pairing.disable('drawing');
+    await window.pairing.disable('pgs');
+  });
+  assert.deepEqual(errors, []);
+});

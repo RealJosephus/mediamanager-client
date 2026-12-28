@@ -18,7 +18,7 @@ patchedDependencies:
     hash: da859857226696a654171964e69eb411c8f1a4ba25f7e9902a45a17142745360
     path: patches/imsc@2.0.0.patch
   jassub@2.5.38:
-    hash: 7986110f2c4193157c45290f7d60be79954b7614419c958aaa670a40f24e5812
+    hash: 4f52497e4941441a6ba8e6b67377489c8c8ac63042bff0784e90c226dd08634a
     path: patches/jassub@2.5.38.patch
   saxes@6.0.0:
     hash: 6f488e7079b508fdc93945457d253e8b153203ea4f1c381d3ec495a7c73b50aa
@@ -321,7 +321,7 @@ importers:
         version: 2.0.0(patch_hash=da859857226696a654171964e69eb411c8f1a4ba25f7e9902a45a17142745360)
       jassub:
         specifier: 2.5.38
-        version: 2.5.38(patch_hash=7986110f2c4193157c45290f7d60be79954b7614419c958aaa670a40f24e5812)
+        version: 2.5.38(patch_hash=4f52497e4941441a6ba8e6b67377489c8c8ac63042bff0784e90c226dd08634a)
       libbitsub:
         specifier: 1.13.3
         version: 1.13.3(react@19.3.1)
@@ -5747,7 +5747,7 @@ snapshots:
     dependencies:
       '@isaacs/cliui': 9.0.0
 
-  jassub@2.5.38(patch_hash=7986110f2c4193157c45290f7d60be79954b7614419c958aaa670a40f24e5812):
+  jassub@2.5.38(patch_hash=4f52497e4941441a6ba8e6b67377489c8c8ac63042bff0784e90c226dd08634a):
     dependencies:
       abslink: 1.3.1
       lfa-ponyfill: 1.1.1

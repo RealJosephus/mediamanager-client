@@ -1,4 +1,4 @@
-import { subtitleFrameClock, type PublishInk } from './subtitle-ink.ts';
+import { subtitleFrameClock, watchSubtitleDensity, type PublishInk } from './subtitle-ink.ts';
 import { maxSubtitleFontBytes, readSubtitleFontFaces, webFontBudget } from './subtitle-fonts.ts';
 import { waitForMedia } from './companion-audio.ts';
 
@@ -239,8 +239,10 @@ export async function createAssOverlay(options: AssOverlayOptions) {
     });
   }
   let closed: Promise<void> | undefined;
+  let stopDensityWatch: (() => void) | undefined;
   function destroy() {
     if (closed) return closed;
+    stopDensityWatch?.();
     signal.removeEventListener('abort', onAbort);
     port.removeEventListener('error', failed);
     port.removeEventListener('messageerror', failed);
@@ -286,6 +288,11 @@ export async function createAssOverlay(options: AssOverlayOptions) {
       canvas.style.pointerEvents = 'none';
       await reply(renderer.setVideo(video));
     }
+    stopDensityWatch = watchSubtitleDensity(canvas, () => {
+      drawing = drawing.then(async () => {
+        if (!closed && !signal.aborted) await reply(renderer.resize(true));
+      }).catch(failed);
+    });
     await draw(true);
     lifetime.signal.throwIfAborted();
     if (surface || options.readDialogues) animation.request(tick);

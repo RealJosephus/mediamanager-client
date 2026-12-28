@@ -1,5 +1,5 @@
 import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
-import { subtitleFrameClock, type SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
+import { subtitleFrameClock, watchSubtitleDensity, type SubtitleInk } from '@mediamanager/libmedia-custom/subtitle-ink';
 import type { CaptionSlot, TimedCaption } from './file-player';
 import { layoutWasmBase64 } from '../../../packages/subtitle-layout/layout-wasm.ts';
 import { occupiedRows, subtitleRows } from './subtitle-rows';
@@ -204,6 +204,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
   safe.className = 'subtitle-safe-area';
   safe.setAttribute('aria-hidden', 'true');
   let observer: ResizeObserver | undefined;
+  let stopDensityWatch: (() => void) | undefined;
   let opening = true;
   function invalidate() {
     if (!planes.length || scheduled) return;
@@ -307,6 +308,8 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     if (stage) subtitleRows.delete(stage);
     stage = null;
     observer?.disconnect();
+    stopDensityWatch?.();
+    stopDensityWatch = undefined;
     for (const plane of planes) { restore(plane); plane.text?.destroy(); }
     planes = [];
     conflict = false;
@@ -329,6 +332,7 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     observer ??= new ResizeObserver(() => { dirty = true; invalidate(); });
     observer.observe(safe);
     observer.observe(container);
+    stopDensityWatch = watchSubtitleDensity(container, reset);
     planes = pair.map((source, i) => ({
       source, text: source.text && measuredText(container, source, i), x: 0, y: 0,
     }));

@@ -1,6 +1,15 @@
 diff --git a/dist/jassub.js b/dist/jassub.js
 --- a/dist/jassub.js
 +++ b/dist/jassub.js
+@@ -164,7 +164,7 @@
+         if (height <= 0 || width <= 0)
+             return { width: 0, height: 0 };
+         const scalefactor = this.prescaleFactor <= 0 ? 1.0 : this.prescaleFactor;
+-        const ratio = self.devicePixelRatio || 1;
++        const ratio = this._canvas.ownerDocument.defaultView?.devicePixelRatio || self.devicePixelRatio || 1;
+         const sgn = scalefactor < 1 ? -1 : 1;
+         let newH = height * ratio;
+         if (sgn * newH * scalefactor <= sgn * this.prescaleHeightLimit) {
 @@ -214,6 +214,10 @@
      _handleRVFC(loop, data) {
          if (this._destroyed || loop !== this._rvfcLoop)

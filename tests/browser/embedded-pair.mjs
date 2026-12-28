@@ -29,7 +29,8 @@ export async function compareEmbeddedPair(t, page, path, kinds, inside = false) 
   }, { slots, kinds, inside }, { timeout: 12500 });
   const offsets = await geometry();
   assert.equal(await page.locator('[data-subtitle-collision]').count(), 0);
-  const [width, height] = await page.evaluate(() => [innerWidth, innerHeight]);
+  const [width, height, density] = await page.evaluate(() =>
+    [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio), devicePixelRatio]);
   const read = async slot => {
     const selector = slot === undefined ? slots.join(',') : slots[slot];
     const image = PNG.sync.read(await page.screenshot({ style: [
@@ -67,8 +68,11 @@ export async function compareEmbeddedPair(t, page, path, kinds, inside = false) 
   assert.deepEqual(await geometry(), offsets, 'A paused subtitle moved between captures');
   const seen = new Set();
   for (const [slot, single] of [primary, secondary].entries()) {
-    const [dx, dy] = offsets[slot];
-    assert.ok(Number.isInteger(dx) && Number.isInteger(dy));
+    const [dx, dy] = offsets[slot].map(css => {
+      const pixels = css * density;
+      assert.ok(Math.abs(pixels - Math.round(pixels)) < 0.001, 'Expected whole display pixels');
+      return Math.round(pixels);
+    });
     for (const [point, rgba] of single) {
       const x = point % width + dx, y = Math.floor(point / width) + dy;
       assert.ok(x >= 0 && x < width && y >= 0 && y < height, 'Caption clipped at the viewport edge');
@@ -79,5 +83,5 @@ export async function compareEmbeddedPair(t, page, path, kinds, inside = false) 
     }
   }
   assert.equal(composed.size, seen.size);
-  t.diagnostic(JSON.stringify({ path, kinds, inside, intersection, offsets, pixels: composed.size, workers: page.workers().length }));
+  t.diagnostic(JSON.stringify({ path, kinds, inside, density, intersection, offsets, pixels: composed.size, workers: page.workers().length }));
 }

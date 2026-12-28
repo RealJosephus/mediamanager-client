@@ -67,7 +67,10 @@
       const source = { label: kind, delay: () => 0, ink: () => ink };
       let ink;
       function onInk(value) {
-        if (value) value.element.dataset.fixture = kind;
+        if (value) {
+          value.element.dataset.fixture = kind;
+          value.element.dataset.inkSize = value.width + 'x' + value.height;
+        }
         ink = value;
         scene.invalidate();
       }

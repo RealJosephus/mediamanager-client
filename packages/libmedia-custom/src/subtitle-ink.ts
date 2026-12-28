@@ -49,6 +49,30 @@ export function bitmapInk(rgba: Uint8ClampedArray, width: number, height: number
   return Int32Array.from(runs);
 }
 
+/** A monitor switch need not change any CSS dimensions or present a new
+ * video frame. Re-arm the query on the window that now owns the surface. */
+export function watchSubtitleDensity(element: HTMLElement, changed: () => void) {
+  const surface = element.closest('.surface') ?? element;
+  let query: MediaQueryList | undefined;
+  let density = element.ownerDocument.defaultView?.devicePixelRatio || 1;
+  function subscribe() {
+    query?.removeEventListener('change', subscribe);
+    const owner = element.ownerDocument.defaultView;
+    const next = owner?.devicePixelRatio || 1;
+    query = owner?.matchMedia('(resolution: ' + next + 'dppx)');
+    query?.addEventListener('change', subscribe);
+    if (next === density) return;
+    density = next;
+    changed();
+  }
+  subscribe();
+  surface.addEventListener('subtitle-window-changed', subscribe);
+  return () => {
+    query?.removeEventListener('change', subscribe);
+    surface.removeEventListener('subtitle-window-changed', subscribe);
+  };
+}
+
 /** Keep the pending callback on the window actually showing the surface.
  * The opener can stop receiving animation frames while minimized. */
 export function subtitleFrameClock(element: HTMLElement) {
