@@ -80,13 +80,14 @@ export function migrationFlow(context, send) {
     }
     if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
     running = info.id;
-    if (info.state === 'done' || info.state === 'failed') {
+    if (info.state === 'done' && !info.activation || info.state === 'failed') {
       await send({ action: 'acknowledge', id: running }, signal).catch(() => undefined);
     }
     return info;
   }
   /** @param {string} problem */
   function reason(problem) {
+    if (problem === 'startup') return tr('Switch failed. The previous server is still selected.');
     if (problem === 'active') return tr('Another migration is active. Check its result first.');
     if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
     if (problem === 'stopped' || problem === 'confirm') return tr('Stop the other server and confirm before continuing.');
@@ -104,7 +105,7 @@ export function migrationFlow(context, send) {
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
     const okay = result.verified === true && result.ready !== false;
-    return show(4, okay ? 'Verification complete' : 'Review on the server', [
+    const lines = [
       tr('New folder') + '\n' + clean(result.output),
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
@@ -114,7 +115,29 @@ export function migrationFlow(context, send) {
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
       !okay ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
-    ]);
+    ];
+    const target = data.activation;
+    if (!target || !okay || !direction?.startsWith('from-'))
+      return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
+    const details = [clean(target.serverName) + ' · ' + clean(target.serverId),
+      'HTTP · ' + clean(target.httpPort) + (target.httpsPort ? '  HTTPS · ' + clean(target.httpsPort) : '') +
+        (target.baseUrl ? '\n' + clean(target.baseUrl) : ''),
+      tr('Previous server settings') + '\n' + clean(target.previous)];
+    const change = toggle('switchServer', 'Restart with the imported server and sign in again');
+    const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
+      visibleWhen: { fieldId: 'switchServer', equals: true } };
+    return show(4, 'Verification complete', [...details, ...lines], [change, ...target.remote ? [network] : []],
+      'Continue', async (values, signal) => {
+        if (!values.switchServer) {
+          await send({ action: 'acknowledge', id: running }, signal);
+          return show(4, 'Verification complete', [tr('The current server is unchanged.'), ...lines]);
+        }
+        if (target.remote && !values.remote) return outcome(data);
+        const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
+          confirm: true, remote: values.remote === true }, signal);
+        if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);
+        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), ...details]);
+      });
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
   function mapFolders(route, id, plan, problem = '') {

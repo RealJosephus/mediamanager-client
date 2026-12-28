@@ -5,10 +5,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 
 // Use a stable port through the production lifecycle's cold restart. Only
 // ephemeral fixture instances and private Docker mounts are passed here.
-export async function migrationServer(t, environment) {
+export async function migrationServer(t, environment, managed) {
   const net = createServer().listen(0, '127.0.0.1');
   await once(net, 'listening');
   const { port } = net.address();
@@ -20,9 +21,19 @@ export async function migrationServer(t, environment) {
     '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>');
   assert.ok(xml.includes('<InternalHttpPort>' + port + '</InternalHttpPort>'));
   await writeFile(file, xml);
+  const env = { ...environment, MEDIAMANAGER_WEB_DIR: resolve('apps/web/dist') };
+  if (managed) {
+    const { publishProductionTarget } = await import(pathToFileURL(
+      join(process.env.MEDIAMANAGER_SERVER_ROOT, 'src/production-target.js')).href);
+    await publishProductionTarget(join(managed, 'current.json'), { instancePath: env.MEDIAMANAGER_INSTANCE,
+      postgresSchema: env.MEDIAMANAGER_POSTGRES_SCHEMA, storageConfigurationPath: env.MEDIAMANAGER_STORAGE ?? null,
+      postgresUrlEnvironment: 'MEDIAMANAGER_POSTGRES' }, { environment: env });
+    env.MEDIAMANAGER_DATA_DIR = managed;
+    for (const key of ['MEDIAMANAGER_INSTANCE', 'MEDIAMANAGER_POSTGRES_SCHEMA', 'MEDIAMANAGER_STORAGE']) delete env[key];
+  }
   const base = 'http://127.0.0.1:' + port;
   const child = spawn(process.execPath, ['src/main.js'], { cwd: process.env.MEDIAMANAGER_SERVER_ROOT,
-    env: { ...environment, MEDIAMANAGER_WEB_DIR: resolve('apps/web/dist') }, stdio: ['ignore', 'ignore', 'pipe'] });
+    env, stdio: ['ignore', 'ignore', 'pipe'] });
   const done = once(child, 'close');
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', line => {

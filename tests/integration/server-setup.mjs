@@ -205,7 +205,7 @@ test('production setup from the client survives a stopped database export and a 
 
   async function guided(topic, name, extra, db) {
     const { base, close } = await migrationServer(t, { ...environment, MEDIAMANAGER_POSTGRES_SCHEMA: second,
-      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra });
+      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra }, topic === 'from-jellyfin' ? work : undefined);
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
     page.setDefaultTimeout(20000);
     const button = name => page.getByRole('button', { name, exact: true });
@@ -261,6 +261,21 @@ test('production setup from the client survives a stopped database export and a 
       assert.match(await steps.innerText(), /Verification complete/);
       assert.deepEqual([...new Set(requests)], [base + '/System/Migrations']);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      if (topic === 'from-jellyfin') {
+        const selected = async () => JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
+        assert.equal((await selected()).postgresSchema, second);
+        await steps.getByRole('switch', { name: /Restart with the imported server/ }).click();
+        await button('Continue').click();
+        await steps.getByRole('heading', { name: 'Switch requested' }).waitFor();
+        for (let retry = 0; retry < 100 && (await selected()).postgresSchema !== db; retry++)
+          await new Promise(resolve => setTimeout(resolve, 250));
+        const next = await selected();
+        assert.equal(next.postgresSchema, db);
+        assert.equal(next.instancePath, join(work, name, 'instance'));
+        assert.equal(next.storageConfigurationPath, join(work, name + '.storage.json'));
+        environment.MEDIAMANAGER_STORAGE = next.storageConfigurationPath;
+        return next.instancePath;
+      }
       await button('Done').click();
       await button('Review on this server').waitFor();
       return join(work, name, 'instance');
