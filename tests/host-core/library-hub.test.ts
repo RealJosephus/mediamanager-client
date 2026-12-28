@@ -699,9 +699,68 @@ test('replacement credentials are promoted only after the previous session retur
   assert.deepEqual(events, ['first/stop/current', 'first/stop/waiting', 'first/disposed', 'second/start/new']);
 });
 
-test('lease and window renewals cannot return private URLs after another window removes the account', async t => {
+test('only an active video can read in-scope subtitle fonts under its current playback authorization', async t => {
+  const root = 'https://media.test/library/', expiry = Date.now() + 60_000;
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  let version = 1;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback', 'liveTvDvr', 'music'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
+        async listChannels() { return []; }, async epgGrid() { return []; },
+        async browseArtists() { return { entries: [], next: null }; },
+        async browseAlbums() { return { entries: [], next: null }; },
+        async browseTracks() { return { entries: [], next: null }; }, async albumTracks() { return []; },
+        async prepareTrack(id) { return authorizedStream(id); }, async prepareLiveChannel(id) { return authorizedStream(id); },
+        async prepare(id) { return { ...authorizedStream(id), protectedContent: id === 'locked', expiresAtMs: expiry }; },
+        async refreshStream(id) {
+          version++;
+          return { ...authorizedStream(id), expiresAtMs: expiry + 60_000 };
+        },
+        async subtitleFonts(id) {
+          calls.push(id);
+          const url = root + 'edition?grant=' + version;
+          if (version === 1) { entered.resolve(); await finish.promise; }
+          return [
+            { url, attachment: true, fileName: 'caption.ttf' }, { url: root + 'fallback', size: 1024 },
+            { url: 'https://media.test/library-two/file.ttf', attachment: true },
+            { url: 'https://other.test/library/file.ttf', attachment: true },
+            { url: root + 'private%2fother', size: 128 }, { url: root + 'invalid', size: -1 },
+          ];
+        },
+      };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => { finish.resolve(); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: { address: root } });
+  for (const stream of [await hub.prepareTrack('audio', [], slotId), await hub.prepareLiveChannel(slotId, 'live', [], true),
+    await hub.prepare('locked', 0, [], true, { slotId })]) {
+    assert.deepEqual(await hub.subtitleFonts(stream.id), []);
+    await hub.update(stream.id, 'stop', 0, true);
+  }
+  assert.deepEqual(calls, []);
+  const { id } = await hub.prepare('film', 0, [], true, { slotId });
+  const first = hub.subtitleFonts(id);
+  await Promise.race([entered.promise, first.then(() => assert.fail('The source must receive the video session'))]);
+  await hub.refreshStream(id, expiry);
+  finish.resolve();
+  assert.deepEqual(await first, []);
+  assert.deepEqual(await hub.subtitleFonts(id), [
+    { url: root + 'edition?grant=2', attachment: true, fileName: 'caption.ttf' }, { url: root + 'fallback', size: 1024 },
+  ]);
+  const clock = t.mock.method(Date, 'now', () => expiry + 60_000);
+  try { assert.deepEqual(await hub.subtitleFonts(id), []); } finally { clock.mock.restore(); }
+  await hub.update(id, 'stop', 0, true);
+  assert.deepEqual(await hub.subtitleFonts(id), []);
+  assert.deepEqual(calls, ['film', 'film']);
+});
+
+test('lease, font and window reads cannot return private URLs after another window removes the account', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const lease = Promise.withResolvers<void>(), windows = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const fonts = Promise.withResolvers<void>();
   const expiry = Date.now() + 120_000;
   const descriptor = { endpoint: 'https://media.test/windows', expiresAtMs: expiry, windowParameter: 'bytes', tracksParameter: 'tracks' };
   let requests = 0;
@@ -710,6 +769,10 @@ test('lease and window renewals cannot return private URLs after another window 
     async connect() {
       return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
         async prepare(id) { return { ...authorizedStream(id), expiresAtMs: expiry, matroskaWindows: descriptor }; },
+        async subtitleFonts() {
+          requests++; fonts.resolve(); await finish.promise;
+          return [{ url: 'https://media.test/font?grant=old', attachment: true }];
+        },
         async refreshStream(id) {
           requests++; lease.resolve(); await finish.promise;
           return { ...authorizedStream(id), expiresAtMs: expiry + 60_000, url: 'https://media.test/new-token' };
@@ -722,17 +785,18 @@ test('lease and window renewals cannot return private URLs after another window 
   };
   const hub = createLibraryHub([plugin], '1', { mediaStore });
   t.after(() => { finish.resolve(); return hub.close(); });
-  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: { address: 'https://media.test' } });
   const { id } = await hub.prepare('film', 7, [], true, { slotId });
   const renew = () => [assert.rejects(hub.refreshStream(id, expiry), /forbidden/),
+    assert.rejects(hub.subtitleFonts(id), /forbidden/),
     assert.rejects(hub.renewMatroskaWindows(id), /forbidden/)];
   const pending = renew();
-  await Promise.race([Promise.all([lease.promise, windows.promise]), ...pending]);
+  await Promise.race([Promise.all([lease.promise, windows.promise, fonts.promise]), ...pending]);
   await mediaStore.deleteConnectionSlot(slotId);
   finish.resolve();
   await Promise.all(pending);
   await Promise.all(renew());
-  assert.equal(requests, 2);
+  assert.equal(requests, 3);
 });
 
 test('catalog cursors, late home pages and detail URLs are bound to one profile grant', async t => {

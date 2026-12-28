@@ -233,6 +233,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 interface PlaybackBinding {
   subtitles?: ReturnType<typeof subtitleCatalog>;
   access?: AbortController;
+  expiresAtMs?: number;
   lease?: { stream: SourcePreparedStream; selectedQualityId: string; preferredTier?: SourcePrepareOptions['preferredTier'];
     pending?: Promise<LibraryStream> };
   windowEndpoint?: string;
@@ -1637,7 +1638,7 @@ export function createLibraryHub(
         ? { stream, selectedQualityId: selected.selectedQualityId, preferredTier: options.music ? undefined : tier } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
         subtitles: options.watchFor && !stream.isLive && !stream.protectedContent ? subtitleCatalog(stream) : undefined,
-        access: new AbortController(),
+        access: new AbortController(), expiresAtMs: stream.expiresAtMs,
         windowEndpoint: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows.endpoint : undefined });
       const published = publishedStream(selected, id, slotId, !!lease);
       return !options.music && tier ? { ...published, preferredTier: tier } : published;
@@ -3384,6 +3385,7 @@ export function createLibraryHub(
           || !!next.protectedContent !== !!previous.protectedContent || !!(next.isLive ?? previous.isLive) !== !!previous.isLive)
           throw new Error('request');
         lease.stream = { ...next, isLive: previous.isLive };
+        binding.expiresAtMs = next.expiresAtMs;
         binding.windowEndpoint = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows.endpoint : undefined;
         const renewed = publishedStream({ ...lease.stream, selectedQualityId: lease.selectedQualityId }, id, slotId, true);
         return lease.preferredTier ? { ...renewed, preferredTier: lease.preferredTier } : renewed;
@@ -3395,11 +3397,16 @@ export function createLibraryHub(
 
     async subtitleFonts(id: string): Promise<readonly SourceSubtitleFont[]> {
       const binding = playbackSessions.get(id);
-      if (!binding?.sourceSessionId || binding.stopping || closed || disconnecting.has(binding.slotId)) return [];
+      // Only a regular video binding owns a subtitle catalog. An empty
+      // catalog is valid when the decoder discovers the tracks itself.
+      if (!binding?.sourceSessionId || !binding.subtitles) return [];
       const runtime = runtimes.get(binding.slotId), session = runtime?.session, address = runtime?.slot.address;
       if (!address || !session?.subtitleFonts) return [];
-      const current = () => !closed && !binding.stopping && playbackSessions.get(id) === binding
-        && !disconnecting.has(binding.slotId) && runtimes.get(binding.slotId)?.session === session;
+      const expiry = binding.expiresAtMs;
+      const current = () => !closed && !binding.stopping && !binding.access?.signal.aborted && playbackSessions.get(id) === binding
+        && !disconnecting.has(binding.slotId) && runtimes.get(binding.slotId)?.session === session
+        && binding.expiresAtMs === expiry && (expiry === undefined || Date.now() < expiry);
+      if (!current()) return [];
       const descriptors = await withPersonalAccess<readonly SourceSubtitleFont[]>(binding.slotId, 'online', async () => current()
         ? session.subtitleFonts!(binding.sourceSessionId!) : []);
       if (!current() || !Array.isArray(descriptors)) return [];
@@ -3412,7 +3419,7 @@ export function createLibraryHub(
           return [{ url, attachment: true, ...(fileName && { fileName }),
             ...(entry.size !== undefined && { size: entry.size }) }];
         }
-        return entry.size !== undefined ? [{ url, size: entry.size }] : [];
+        return (entry.attachment === undefined || entry.attachment === false) && entry.size !== undefined ? [{ url, size: entry.size }] : [];
       });
     },
 

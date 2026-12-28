@@ -1197,7 +1197,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
   /** Original edition attachments followed by optional fallback fonts.
-   * URLs are temporary and scoped to the connected source. Sizes are in bytes. */
+   * Called only for an active, unprotected on-demand video. Return links
+   * for this session and its current authorization, under the connected
+   * source base. Discard old links on renewal or stop. Sizes are in bytes. */
   subtitleFonts?(sessionId: string): Promise<readonly SourceSubtitleFont[]>;
   /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
   matroskaProxyBase?(value?: string | null): Promise<string | null>;
