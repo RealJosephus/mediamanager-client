@@ -367,8 +367,8 @@ export function playlistMethods({ userId, variant, native, root, request, check,
       const order = { suffix: [], positional: false };
       for (;;) {
         for (const row of rows.slice(Math.max(0, start - offset))) {
-          if (!validId(row.Id)) return false;
           const item = key(row.Id);
+          if (!validId(item)) return false;
           if (variant && row.ListItemEntryId == null && row.PlaylistItemId != null) order.positional = true;
           order.suffix.push(item, entryId(variant ? row.ListItemEntryId ?? row.PlaylistItemId : row.PlaylistItemId));
           const parents = [row.ParentId, row.AlbumId, row.SeasonId, row.SeriesId].filter(validId).map(key);
