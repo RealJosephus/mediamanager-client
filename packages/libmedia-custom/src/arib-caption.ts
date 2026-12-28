@@ -47,17 +47,50 @@ export class AribTimeline extends BroadcastTimeline<AribScreen> {
   private layout?: AribLayout;
   private decoder?: Decoder;
   private downloaded = 0;
+  private readonly history: { time: number; data: Uint8Array }[] = [];
+  private historyBytes = 0;
+  private replay = -1;
 
   constructor(header?: Uint8Array) {
     super();
     if (!header || header.length < 10 || header[0]! > 7 || header[1]! > 1) throw Error('Missing B24 caption management');
     this.tag = header[0]!;
     this.profileC = header[1] === 1;
-    this.decode(header.subarray(2), 0);
+    this.applyGroup(header.subarray(2), 0);
     if (!this.layout) throw Error('Unknown B24 caption language');
   }
 
   protected decode(data: Uint8Array, time: number) {
+    // On a delay change the cached prefix may arrive again through the
+    // normal transport queue. Reapplying a B24 statement can scroll twice,
+    // discard its scheduled clear or replace a frame already on display.
+    // Only a backwards jump can begin a replay. Consecutive groups at the
+    // same PTS are meaningful and must retain their original ordering.
+    const last = this.history.at(-1);
+    if (this.replay < 0 && last && time < last.time) {
+      this.replay = this.history.findIndex(group => group.time === time);
+    }
+    if (this.replay >= 0) {
+      const expected = this.history[this.replay]!;
+      if (expected.time === time && expected.data.length === data.length && expected.data.every((byte, i) => byte === data[i])) {
+        if (++this.replay === this.history.length) this.replay = -1;
+        return;
+      }
+      this.replay = -1;
+    }
+    this.applyGroup(data, time);
+    if (last && time < last.time) {
+      this.history.length = 0;
+      this.historyBytes = 0;
+    }
+    this.history.push({ time, data });
+    this.historyBytes += data.byteLength;
+    while (this.history.length > 256 || this.historyBytes > 4 * 1024 * 1024) {
+      this.historyBytes -= this.history.shift()!.data.byteLength;
+    }
+  }
+
+  private applyGroup(data: Uint8Array, time: number) {
     if (this.management?.length === data.length && this.management.every((byte, i) => byte === data[i])) return;
     const caption = captionGroup(data);
     if (caption.tag === 'CaptionManagement') {

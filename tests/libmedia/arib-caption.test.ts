@@ -83,6 +83,30 @@ test('independent UCS updates preserve position, colour, delayed clears and seek
   assert.equal(timeline.screen(2200), undefined);
 });
 
+test('a fragmented transport replay leaves the visible B24 display and its timed clear intact', () => {
+  const timeline = new Inspect(header(3));
+  const first = packet(0, management);
+  const text = packet(200, b24Statement(3, Buffer.from('\fHello\u009d \x54\f')));
+  const last = packet(1000, management);
+  assert.deepEqual([...timeline.push(update(first, text, last), 416)], [200, 2200]);
+  const visible = timeline.screen(416);
+  assert.ok(visible);
+  for (const repeated of [first, text, last]) {
+    const copy = packet(repeated.time, Uint8Array.from(repeated.data));
+    assert.deepEqual([...timeline.push(update(copy), 416)], [200, 2200]);
+    assert.equal(timeline.unchangedBefore, Infinity);
+    assert.equal(timeline.screen(416), visible);
+    assert.equal(timeline.screen(2200), undefined);
+  }
+  timeline.push(update(first, packet(200, b24Statement(3, Buffer.from('\fNext')))), 416);
+  assert.equal(timeline.unchangedBefore, 200);
+  assert.equal(timeline.screen(416)!.marks.length, 4);
+  assert.equal(timeline.screen(2200), timeline.screen(416));
+  const advance = packet(300, b24Statement(3, Buffer.from('!')));
+  timeline.push(update(advance, advance), 416);
+  assert.equal(timeline.screen(416)!.marks.length, 6);
+});
+
 test('roll-up scrolls within the active area and vertical captions advance by column', () => {
   const channel = (format: number, rollup: number) => new Inspect(Uint8Array.from([0, 0,
     ...b24Group(0, [0x3f, 1, 0x10, 106, 112, 110, (format << 4) | 4 | rollup, 0, 0, 0])]));
