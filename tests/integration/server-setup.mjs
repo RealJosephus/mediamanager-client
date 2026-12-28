@@ -267,6 +267,11 @@ test('a late mount can be rechecked without a new import or an automatic switch'
       sent.push(body.action);
       if (body.action === 'status') return { id, direction, state: 'done',
         receipt: { ...receipt, ready: false, mediaReview: ['/mount/movies'] } };
+      if (body.action === 'activate') {
+        assert.equal(body.id, id);
+        assert.equal(body.serverId, serverId);
+        return sent.length === 4 ? { problem: 'mounts' } : { id, state: 'switching' };
+      }
       assert.deepEqual(body, { action: 'recheck', id, confirm: true });
       if (sent.length === 2) return { problem: 'mounts' };
       return { id, direction, state: 'done', receipt: { ...receipt, ready: true, storage: '/new.storage.json' },
@@ -284,9 +289,28 @@ test('a late mount can be rechecked without a new import or an automatic switch'
     assert.equal(ready.title, 'Verification complete');
     assert.match(ready.description, /new\.storage\.json/);
     assert.equal(defaultValuesForSchema(ready.schema).switchServer, false);
+    const disconnected = await flow.submit({ switchServer: true }, signal);
+    assert.match(disconnected.description, /empty or unavailable/);
+    assert.match(disconnected.description, /new\.storage\.json/);
+    assert.equal(defaultValuesForSchema(disconnected.schema).switchServer, false);
+    assert.equal((await flow.submit({ switchServer: true }, signal)).title, 'Switch requested');
     await flow.dispose();
-    assert.deepEqual(sent, ['status', 'recheck', 'recheck']);
+    assert.deepEqual(sent, ['status', 'recheck', 'recheck', 'activate', 'activate']);
   }
+});
+
+test('a failed switch keeps the verified import location out of the retry path', async () => {
+  const direction = 'from-emby', id = randomUUID();
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    if (body.action === 'acknowledge') return { state: 'idle' };
+    assert.equal(body.action, 'status');
+    return { direction, id, state: 'failed', problem: 'startup',
+      receipt: { output: '/ready', report: '/ready/exchange/report.json', verified: true } };
+  });
+  const result = await flow.submit({ location: 'local' }, new AbortController().signal);
+  assert.match(result.description, /Switch failed.*previous server.*\/ready.*exchange\/report\.json/s);
+  assert.equal(result.submitLabel, undefined);
+  await flow.dispose();
 });
 
 test('return instructions keep the current mount and the required native path distinct after reconnecting', async () => {

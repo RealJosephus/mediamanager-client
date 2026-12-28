@@ -174,6 +174,10 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
     }
+    if (data.state === 'failed' && data.problem === 'startup' && data.receipt?.output) {
+      return show(4, 'Review on the server', [reason('startup'), tr('New folder') + '\n' + clean(data.receipt.output),
+        data.receipt.report ? tr('Exchange report') + '\n' + clean(data.receipt.report) : '']);
+    }
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
     const mounts = returning && result.returnFolders ? result.returnFolders.map(mediaPath).join('\n\n') : '';
@@ -260,7 +264,9 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
           return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'));
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
           confirm: true, remote: values.remote === true }, signal);
-        if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);
+        if (reply.problem === 'mounts')
+          return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
+        if (reply.id !== running || reply.state !== 'switching') return outcome(data, reason(reply.problem));
         return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
           signIn(result.restoredServerId), actions, ...details]);
       });
