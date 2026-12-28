@@ -23,7 +23,7 @@ export async function writeBilingualVobSub(english, french, idx, sub) {
 }
 
 // A Blu-ray presentation graphics stream with two white rectangles separated by a clear display.
-export function presentationGraphics({ x = 300, y = 216, cycles = 1 } = {}) {
+export function presentationGraphics({ x = 300, y = 216, cycles = 1, frame = false } = {}) {
   const u16 = value => [value >> 8, value & 255];
   const segments = [];
   function segment(time, type, body = []) {
@@ -35,8 +35,12 @@ export function presentationGraphics({ x = 300, y = 216, cycles = 1 } = {}) {
     header.writeUInt16BE(body.length, 11);
     segments.push(header, Buffer.from(body));
   }
-  const width = 120, height = 48;
-  const rle = Array.from({ length: height }, () => [...Array(width).fill(1), 0, 0]).flat();
+  const width = frame ? 600 : 120, height = frame ? 256 : 48;
+  const rle = Array.from({ length: height }, (_, row) => {
+    if (!frame) return [...Array(width).fill(1), 0, 0];
+    if (row < 6 || row >= height - 6) return [0, ...u16(0xc000 | width), 1, 0, 0];
+    return [0, 0x86, 1, 0, ...u16(0x4000 | (width - 12)), 0, 0x86, 1, 0, 0];
+  }).flat();
   for (let number = 0; number < 4 * cycles; number++) {
     const time = Math.floor(number / 2) * 9000 + number % 2 * 6000;
     const visible = number % 2 === 0;
