@@ -303,6 +303,21 @@ int main(int argc, char **argv)
                     property("sub-layout-rows").intValue != 0;
             });
         }
+        // Queue rapid changes without waiting for AVFoundation between edits.
+        // A paused renderer must deliver the last redraw even without a seek.
+        for (int round = 0; round < 4; round++) {
+            for (int edit = 0; edit < 6; edit++) {
+                set(visibility[edit % 2], edit % 4 < 2 ? "no" : "yes");
+            }
+            expectFrame("pgs-burst-clear", 0.125, ClearFrame);
+            if (![property("sub-layout-collision") isEqualToString:@"no"]) return 1;
+            set(visibility[round % 2], "yes");
+            set(visibility[1 - round % 2], "yes");
+            waitFor("PGS after burst", ^bool {
+                return [property("sub-layout-collision") isEqualToString:@"yes"];
+            });
+            expectFrame("pgs-burst-restored", 0.125, OverlappingGraphics);
+        }
         // Replace either track and immediately seek before its refresh has
         // necessarily reached the old queue cursor. The other PGS track must
         // receive the complete display, including the first packet at zero.

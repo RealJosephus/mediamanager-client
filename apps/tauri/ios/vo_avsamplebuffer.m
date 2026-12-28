@@ -71,7 +71,10 @@ static void flip_page(struct vo *vo)
     struct priv *p = vo->priv;
     if (!p->pending) return;
     @autoreleasepool {
-        if (p->layer.status == AVQueuedSampleBufferRenderingStatusFailed || p->layer.requiresFlushToResumeDecoding) {
+        // Paused redraws replace the picture at the same timestamp. Keep the
+        // displayed image, but discard any earlier edits still in the queue.
+        if ((p->paused && p->anchored) || p->layer.status == AVQueuedSampleBufferRenderingStatusFailed ||
+            p->layer.requiresFlushToResumeDecoding) {
             [p->layer flush];
             p->anchored = false;
         }
@@ -91,8 +94,10 @@ static void flip_page(struct vo *vo)
                 CFDictionarySetValue(dict, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
             }
         }
-        if (!p->layer.readyForMoreMediaData && p->paused) [p->layer flush];
-        if (p->layer.readyForMoreMediaData) [p->layer enqueueSampleBuffer:p->pending];
+        // Readiness can stay false asynchronously after a flush. A paused
+        // final frame has no successor to repair a dropped subtitle update.
+        if (p->paused || p->layer.readyForMoreMediaData)
+            [p->layer enqueueSampleBuffer:p->pending];
     }
     discard_pending(p);
 }
