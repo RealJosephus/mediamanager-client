@@ -223,6 +223,40 @@ test('Emby account choices use confirmed roles and identities, never the first a
   assert.equal(defaultValuesForSchema(duplicate.schema).user1, owner.id);
 });
 
+test('a late mount can be rechecked without a new import or an automatic switch', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby']) {
+    const id = randomUUID(), serverId = randomUUID(), sent = [];
+    const receipt = { output: '/new', schema: 'imported', verified: true, serverId,
+      loginReviews: 0, conflicts: 0, issues: 0, issueCounts: {
+        conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 0, retained: 0, inferred: 0,
+      } };
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (body.action === 'status') return { id, direction, state: 'done',
+        receipt: { ...receipt, ready: false, mediaReview: ['/mount/movies'] } };
+      assert.deepEqual(body, { action: 'recheck', id, confirm: true });
+      if (sent.length === 2) return { problem: 'mounts' };
+      return { id, direction, state: 'done', receipt: { ...receipt, ready: true, storage: '/new.storage.json' },
+        activation: { serverId, serverName: 'Imported', httpPort: 8096, previous: '/previous' } };
+    });
+    const result = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+    assert.equal(result.submitLabel, 'Recheck media folders');
+    assert.match(result.description, /\/mount\/movies/);
+    assert.equal(result.schema, undefined);
+    assert.equal(result.pollIntervalMs, undefined);
+    const pending = await flow.submit({}, signal);
+    assert.match(pending.description, /empty or unavailable/);
+    assert.equal(pending.submitLabel, result.submitLabel);
+    const ready = await flow.submit({}, signal);
+    assert.equal(ready.title, 'Verification complete');
+    assert.match(ready.description, /new\.storage\.json/);
+    assert.equal(defaultValuesForSchema(ready.schema).switchServer, false);
+    await flow.dispose();
+    assert.deepEqual(sent, ['status', 'recheck', 'recheck']);
+  }
+});
+
 test('return instructions keep the current mount and the required native path distinct after reconnecting', async () => {
   const signal = new AbortController().signal;
   for (const product of ['Emby', 'Jellyfin']) {

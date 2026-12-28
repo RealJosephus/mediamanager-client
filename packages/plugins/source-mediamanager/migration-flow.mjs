@@ -184,6 +184,27 @@ export function migrationFlow(context, send, firstRun = false) {
         tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
     }
     const target = data.activation;
+    if (result.mediaReview !== undefined) {
+      const folders = result.mediaReview;
+      if (!direction?.startsWith('from-') || target || result.ready !== false ||
+        !Array.isArray(folders) || !folders.length || folders.some(root => typeof root !== 'string' || !root.trim())) throw Error('response');
+      return show(4, 'Media folders', [
+        problem || tr('The database is imported. Restore the mounts at these paths and check the folders again.'),
+        folders.map(root => '• ' + clean(root)).join('\n'), actions,
+        tr('New folder') + '\n' + clean(result.output),
+        result.report ? tr('Exchange report') + '\n' + clean(result.report) : '',
+      ], [], 'Recheck media folders', async (_, signal) => {
+        const checked = await send({ action: 'recheck', id: running, confirm: true }, signal);
+        if (checked.problem === 'mounts')
+          return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
+        if (checked.problem) return show(4, 'Review on the server', [reason(checked.problem), clean(result.output)]);
+        if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||
+          checked.receipt?.ready !== true || checked.receipt.output !== result.output ||
+          checked.receipt.schema !== result.schema || !checked.receipt.storage) throw Error('response');
+        completed = checked.activation ? '' : running;
+        return outcome(checked);
+      });
+    }
     const notes = result.playbackNotes ?? 0;
     const followUps = direction === 'from-emby' && result.issues > 0 && result.loginReviews + notes === result.issues &&
       result.ready === true && target?.disabledAccounts === result.loginReviews;
