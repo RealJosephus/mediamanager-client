@@ -77,8 +77,10 @@ export function transportStream(descriptors, events) {
     for (const [milliseconds, data] of events) {
       if (Math.floor(milliseconds * 12 / 1000) !== frame) continue;
       const pts = milliseconds * 90;
-      const pes = Buffer.from([0, 0, 1, 0xbd, ...u16(8 + data.length), 0x84, 0x80, 5,
-        0x21 | (pts >>> 29 & 14), pts >>> 22, 1 | (pts >>> 14 & 254), pts >>> 7, 1 | (pts << 1 & 254), ...data]);
+      const length = data[0] === 0x10 ? 36 : 5;
+      const pes = Buffer.from([0, 0, 1, 0xbd, ...u16(3 + length + data.length), 0x84, 0x80, length,
+        0x21 | (pts >>> 29 & 14), pts >>> 22, 1 | (pts >>> 14 & 254), pts >>> 7, 1 | (pts << 1 & 254),
+        ...Array(length - 5).fill(0xff), ...data]);
       for (let offset = 0; offset < pes.length; offset += 184) {
         const payload = pes.subarray(offset, offset + 184);
         const unit = Buffer.alloc(188, 0xff);
@@ -107,4 +109,36 @@ export function aribProgram() {
     add(4100, clear);
   }
   return transportStream([0xfd, 2, 0, 8, 0x52, 1, 0x30], events);
+}
+
+// ETS 300 706 packets transmitted least significant bit first in DVB.
+const hamming = [0x15, 2, 0x49, 0x5e, 0x64, 0x73, 0x38, 0x2f, 0xd0, 0xc7, 0x8c, 0x9b, 0xa1, 0xb6, 0xfd, 0xea];
+const reverse = n => Number.parseInt(n.toString(2).padStart(8, '0').split('').reverse().join(''), 2);
+const ham = byte => [hamming[byte & 15], hamming[byte >>> 4]];
+const odd = n => n | (n.toString(2).split('1').length % 2 << 7);
+export const teletextLine = (page, row, bytes = [], national = 0, erase = true) => {
+  const payload = row === 0
+    ? [...ham(page & 255), ...ham(erase ? 128 : 0), ...ham(128), ...ham(1 | reverse(national)), ...Array(32).fill(32)]
+    : [...bytes, ...Array(40 - bytes.length).fill(32)].map(odd);
+  return [3, 44, 0xe7, 0xe4, ...[...ham(row << 3 | (page >> 8 & 7)), ...payload].map(reverse)];
+};
+export const teletextText = (page, row, color, text, controls = []) => teletextLine(page, row,
+  [32, 32, color, 11, 11, ...controls, ...Buffer.from(text, 'ascii'), 10, 10]);
+export const teletextPacket = (...lines) => Uint8Array.from([0x10, ...lines.flat()]);
+
+export function teletextProgram() {
+  const events = [];
+  const page = 0x888, other = 0x234, guide = 0x100;
+  const header = number => teletextLine(number, 0);
+  const stuffing = [255, 44, ...Array(44).fill(255)];
+  for (const start of [0, 6000]) {
+    const add = (ms, ...lines) => events.push([start + ms, teletextPacket(...lines)]);
+    add(100, header(page), teletextText(page, 21, 1, 'RED', [13]), stuffing);
+    add(200, header(other), teletextText(other, 22, 6, 'CIEL'), stuffing);
+    add(600, header(guide), teletextText(guide, 6, 2, 'GUIDE'), stuffing);
+    add(3400, header(other), stuffing, stuffing);
+    add(4200, header(page), stuffing, stuffing);
+  }
+  return transportStream([0x56, 10, ...Buffer.from('eng'), 9, 0, ...Buffer.from('eng'), 16, 0x88,
+    0x46, 5, ...Buffer.from('fra'), 42, 0x34], events);
 }

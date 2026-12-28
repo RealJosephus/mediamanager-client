@@ -10,6 +10,7 @@ on:
       - 'packages/libmedia-custom/engine.json'
       - 'packages/libmedia-custom/player-build.mjs'
       - 'packages/libmedia-custom/src/**'
+      - 'packages/broadcast-subtitles/**'
       - 'packages/libmedia-custom/package.json'
       - 'packages/subtitle-layout/**'
       - 'packages/app-state/src/subtitle-rows.ts'

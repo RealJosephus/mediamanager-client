@@ -15,6 +15,8 @@ on:
       - '.github/workflows/browser.yml'
       - 'apps/web/**'
       - 'packages/libmedia-custom/**'
+      - 'packages/broadcast-subtitles/**'
+      - 'tests/subtitles/transport-fixture.mjs'
       - 'packages/plugins/**'
       - 'tools/portable-plugin.mjs'
       - 'tests/browser/**'

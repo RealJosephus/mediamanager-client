@@ -222,11 +222,16 @@ async function handle(data: BitmapRequest) {
       return;
     }
     if ('update' in data) {
-      if (data.update.format === 'arib') {
+      if (data.update.format === 'arib' || data.update.format === 'teletext') {
         if (!broadcast || generation !== data.update.generation) {
           timeline = undefined;
-          const { AribTimeline } = await import('./arib-caption.ts');
-          broadcast = new AribTimeline(data.update.header);
+          if (data.update.format === 'teletext') {
+            const { TeletextTimeline } = await import('./teletext-caption.ts');
+            broadcast = new TeletextTimeline(data.update.header, data.update.language);
+          } else {
+            const { AribTimeline } = await import('./arib-caption.ts');
+            broadcast = new AribTimeline(data.update.header);
+          }
           generation = data.update.generation;
         }
         const starts = broadcast.push(data.update, data.position);

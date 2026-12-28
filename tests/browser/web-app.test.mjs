@@ -16,7 +16,7 @@ import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json'
 import arabicPlayer from '../../packages/i18n/src/ar-EG/player.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
-import { aribProgram } from '../subtitles/transport-fixture.mjs';
+import { aribProgram, teletextProgram } from '../subtitles/transport-fixture.mjs';
 import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 test('changes interface language offline, mirrors the live settings panel and restores the selection', async t => {
@@ -3140,32 +3140,89 @@ function changingPgsPalette(y) {
   return Buffer.concat(parts);
 }
 
+async function openBroadcast(t, source) {
+  const directory = await mkdtemp(join(tmpdir(), 'mediamanager-broadcast-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const input = join(directory, 'Broadcast.ts');
+  await writeFile(input, source);
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 1 }), errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.getByLabel('Media files').setInputFiles(input);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) > 400);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await openPanel(page, 'tracks');
+  const group = page.getByRole('group', { name: 'Subtitles' });
+  const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+  const secondary = group.getByRole('spinbutton', { name: 'Secondary delay (ms)' });
+  const visible = '.surface .bitmap-subtitles canvas[data-subtitle-slot]:not([hidden])';
+  return { page, group, delay, secondary, errors, visible };
+}
+
+test('DVB Teletext maintains two boxed subtitle pages and ignores the programme guide',
+  { timeout: 90000 }, async t => {
+    const { page, group, delay, secondary, errors, visible } = await openBroadcast(t, teletextProgram());
+    const tracks = await page.evaluate(() => AVPlayer.Instances[0].getSubtitleStreams());
+    assert.deepEqual(tracks.map(track => track.teletextPage), [888, 234]);
+    await chooseTrack(group, /English · 888/);
+    await chooseTrack(group, /French · 234 · SDH/, /^Secondary subtitles/);
+    const expectPages = async count => {
+      await page.waitForFunction(({ visible, count }) => {
+        const list = [...document.querySelectorAll(visible)];
+        if (list.length !== count) return false;
+        const boxes = list.map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+        return count !== 2 || boxes[0].bottom <= boxes[1].top;
+      }, { visible, count });
+      const colors = await page.locator(visible).evaluateAll(list => list.map(canvas => {
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        let red = 0, cyan = 0, box = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] === 128 && !data[i] && !data[i + 1] && !data[i + 2]) box++;
+          else if (data[i] === 255 && !data[i + 1] && !data[i + 2]) red++;
+          else if (!data[i] && data[i + 1] === 255 && data[i + 2] === 255) cyan++;
+          else throw Error('Unexpected colour on Teletext page');
+        }
+        return { red, cyan, box, height: canvas.height };
+      }));
+      if (count) {
+        const double = colors.find(c => c.red);
+        assert.equal(double?.red, 206);
+        assert.equal(double.height, 20);
+        assert.equal(double.cyan, 0);
+        assert.ok(double.box > 500);
+      }
+      if (count === 2) assert.ok(colors.some(c => c.height === 10 && c.cyan > 100 && !c.red && c.box > 100));
+    };
+    await expectPages(2);
+    await secondary.fill('3000');
+    await expectPages(1);
+    await group.getByRole('button', { name: 'Swap subtitles' }).click();
+    assert.equal(await delay.inputValue(), '3000');
+    await delay.fill('0');
+    await expectPages(2);
+    await closePanel(page);
+    const seek = page.getByRole('slider', { name: 'Seek' }), box = await seek.boundingBox();
+    for (const [seconds, count] of [[5, 0], [8, 2], [3.8, 1], [1.5, 2]]) {
+      await seek.click({ position: { x: box.width * seconds / 12, y: box.height / 2 } });
+      await page.waitForFunction(seconds => Math.abs(Number(AVPlayer.Instances[0].currentTime) - seconds * 1000) < 280, seconds);
+      await expectPages(count);
+    }
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
+    assert.deepEqual(errors, []);
+  });
+
 test('one television PID paints two B24 languages, a downloaded glyph and an indexed PNG through the real player',
   { timeout: 90000 }, async t => {
-    const directory = await mkdtemp(join(tmpdir(), 'mediamanager-arib-'));
-    t.after(() => rm(directory, { recursive: true, force: true }));
-    const input = join(directory, 'Broadcast.ts');
-    await writeFile(input, aribProgram());
-    const server = await createPlayerServer();
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
-    const browser = await chromium.launch();
-    t.after(() => browser.close());
-    const page = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 1 }), errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
-    await page.goto('http://127.0.0.1:' + server.address().port);
-    await page.getByLabel('Media files').setInputFiles(input);
-    await page.getByRole('button', { name: 'Start playback' }).click();
-    await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) > 400);
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await openPanel(page, 'tracks');
-    const group = page.getByRole('group', { name: 'Subtitles' });
-    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
-    const secondary = group.getByRole('spinbutton', { name: 'Secondary delay (ms)' });
+    const { page, group, delay, secondary, errors, visible } = await openBroadcast(t, aribProgram());
     await chooseTrack(group, /Japanese/);
     await chooseTrack(group, /Portuguese/, /^Secondary subtitles/);
-    const visible = '.surface .bitmap-subtitles canvas[data-subtitle-slot]:not([hidden])';
     const expectPair = async () => {
       await page.waitForFunction(selector => {
         const canvases = [...document.querySelectorAll(selector)];

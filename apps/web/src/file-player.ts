@@ -61,7 +61,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   readonly currentTime: bigint;
   on(event: string, handler: () => void): void;
   getSubtitleStreams?(): { id: number; index: number; title?: string; language?: string; styledSubtitle?: boolean;
-    bitmapSubtitle?: boolean; subtitleSupported?: boolean }[];
+    bitmapSubtitle?: boolean; subtitleSupported?: boolean; teletextPage?: number; hearingImpaired?: boolean }[];
   getSelectedSubtitleStreamId(slot?: 0 | 1): number;
   isSubtitleEnabled?(slot?: 0 | 1): boolean;
   selectSubtitle(id: number, slot?: 0 | 1, signal?: AbortSignal): Promise<unknown>;
@@ -79,6 +79,7 @@ interface EngineConstructor {
   audioContext?: AudioContext;
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean;
     delegateBitmapSubtitles?: boolean; delegateDvbSubtitles?: boolean; delegateAribSubtitles?: boolean;
+    delegateTeletextSubtitles?: boolean;
     delegateXsubSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
   IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
@@ -316,7 +317,10 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement): FilePlayback['
     tracks: !player.getSubtitleStreams && player.getSelectedSubtitleStreamId() === -1 ? [] :
       subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
         id: s.id, index: s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle, language: s.language,
-        get label() { return s.title || mediaLanguageName(s.language) || t('player:numberedTrack', { number: s.id + 1 }); },
+        get label() {
+          const label = s.title || mediaLanguageName(s.language) || t('player:numberedTrack', { number: s.id + 1 });
+          return [label, s.teletextPage, s.hearingImpaired && !/\bSDH\b/i.test(label) && 'SDH'].filter(Boolean).join(' · ');
+        },
       })),
     ...slot(0), secondary: player.swapSubtitles ? slot(1) : undefined,
     swap: player.swapSubtitles ? async () => { await player.swapSubtitles!(); states.reverse(); layout(); } : undefined,
@@ -662,6 +666,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE,
       delegateBitmapSubtitles: !media.protectedContent, delegateDvbSubtitles: !media.protectedContent,
+      delegateTeletextSubtitles: !media.protectedContent && typeof OffscreenCanvas === 'function',
       delegateAribSubtitles: !media.protectedContent && typeof OffscreenCanvas === 'function'
         && typeof createImageBitmap === 'function' && typeof Path2D === 'function',
       delegateXsubSubtitles: !media.protectedContent, ...software });
