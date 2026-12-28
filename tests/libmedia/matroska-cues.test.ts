@@ -1150,9 +1150,9 @@ test('rejects ignored, mismatched and oversized Range responses without consumin
   const response = (bytes: number) => new Response(new Uint8Array(bytes), {
     status: 206, headers: { 'Content-Range': 'bytes 2-4/10', 'X-Stream-Stripped-Bytes': '0' },
   });
-  await assert.rejects(readMatroskaRange(response(4), 2, 4), /exceeded/);
-  await assert.rejects(readMatroskaRange(response(2), 2, 4), /incomplete/);
-  assert.equal((await readMatroskaRange(response(3), 2, 4)).bytes.length, 3);
+  await assert.rejects(readMatroskaRange(response(4), 2, 4, undefined, undefined, undefined, rangeHeaders), /exceeded/);
+  await assert.rejects(readMatroskaRange(response(2), 2, 4, undefined, undefined, undefined, rangeHeaders), /incomplete/);
+  assert.equal((await readMatroskaRange(response(3), 2, 4, undefined, undefined, undefined, rangeHeaders)).bytes.length, 3);
 });
 
 test('extracts only the first packet of fixed, Xiph and EBML laces', () => {

@@ -39,7 +39,7 @@ export function observeEditionFonts() {
           const url = new URL(fonts[0].url);
           assert.equal(url.origin, origin);
           assert.ok(!url.username && !url.password);
-          const files = await readFallbackSubtitleFonts([], async () => fonts, t.signal);
+          const files = await readFallbackSubtitleFonts([], async () => fonts, t.signal, undefined, false, stream.rangeHeaders);
           assert.equal(files.length, 1);
           assert.equal(Buffer.compare(expected, files[0]), 0);
           assert.ok(readSubtitleFontFaces(files[0])[0].names.includes('DejaVu Serif'));
@@ -115,7 +115,7 @@ export async function verifyFallbackFonts(t, { source, stream, media, root, read
       assert.equal(entry.size, font.length);
       assert.equal(decodeURIComponent(new URL(entry.url).pathname).split('/').pop(), name);
     }
-    const files = await readFallbackSubtitleFonts([], async () => list, t.signal);
+    const files = await readFallbackSubtitleFonts([], async () => list, t.signal, undefined, false, stream.rangeHeaders);
     assert.equal(files.length, list.length);
     if (attached) {
       assert.equal(Buffer.compare(attached, files[0]), 0);

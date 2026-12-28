@@ -89,6 +89,7 @@ test('only direct reads of a usable, unambiguous original file attachment can sk
 test('a size-less font stream cannot exceed the remaining bytes or follow a redirect', async t => {
   const reads: string[] = [], cancelled: string[] = [];
   const headers: Record<string, Record<string, string>> = {
+    changed: { [rangeHeaders.windowRange]: 'bytes 1-512/1024' }, filtered: { [rangeHeaders.removedBytes]: '2' },
     large: { 'Content-Length': '513' }, malformed: { 'Content-Length': '5e2' },
     range: { 'Content-Range': 'bytes 0-511/1000' }, partial: { 'Content-Length': '511' },
   };
@@ -105,11 +106,11 @@ test('a size-less font stream cannot exceed the remaining bytes or follow a redi
   });
   const embedded = font(600);
   const fonts = await readFallbackSubtitleFonts([embedded], async () => [
-    original('redirect'), original('large'), original('malformed'), original('range'),
+    original('redirect'), original('changed'), original('filtered'), original('large'), original('malformed'), original('range'),
     { ...original('partial'), size: 512 }, original('limit'), original('next'),
-  ], t.signal, embedded.length + 512);
+  ], t.signal, embedded.length + 512, false, rangeHeaders);
   assert.deepEqual(fonts, [embedded]);
-  assert.deepEqual(reads, ['redirect', 'large', 'malformed', 'range', 'partial', 'limit']);
+  assert.deepEqual(reads, ['redirect', 'changed', 'filtered', 'large', 'malformed', 'range', 'partial', 'limit']);
   assert.deepEqual(cancelled, reads);
 });
 

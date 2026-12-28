@@ -1,4 +1,4 @@
-import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from './media-range.ts';
+import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, unfilteredMedia, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from './media-range.ts';
 
 export interface SubtitleFontFace {
   names: string[];
@@ -106,7 +106,7 @@ function sameFont(a: Uint8Array, b: Uint8Array) {
 /** Embedded faces retain their order and first claim on the byte budget.
  * A failed or delayed optional resource must not disable the subtitle track. */
 export async function readFallbackSubtitleFonts(embedded: readonly Uint8Array[], list: SubtitleFontList,
-  owner: AbortSignal, maxBytes = maxSubtitleFontBytes, originalFile = false) {
+  owner: AbortSignal, maxBytes = maxSubtitleFontBytes, originalFile = false, fields?: RangeHeaders) {
   owner.throwIfAborted();
   const fonts: Uint8Array[] = [];
   const add = (bytes: Uint8Array) => {
@@ -142,6 +142,7 @@ export async function readFallbackSubtitleFonts(embedded: readonly Uint8Array[],
         });
         const headers = response.headers, length = headers.get('Content-Length');
         if (response.status !== 200 || response.redirected || headers.has('Content-Range') || !singleMediaBody(headers)
+          || !unfilteredMedia(headers, fields)
           || length !== null && (!/^\d+$/.test(length) || !Number(length) || Number(length) > remaining
             || size !== undefined && Number(length) !== size)) {
           discardMedia(response);

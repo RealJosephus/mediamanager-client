@@ -568,7 +568,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     const embedded = session.loadSubtitleFonts;
     const originalFile = movie.playMethod === 'DirectPlay' && !split && !movie.isHls && !movie.isLive;
     session.loadSubtitleFonts = async owner => readFallbackSubtitleFonts(await embedded?.(owner) ?? [], list, owner,
-      undefined, originalFile);
+      undefined, originalFile, movie.rangeHeaders);
   }
   const playback = await withSubtitleOverlays(session, surface, [], signal, onSubtitleError, remoteCaptions,
     !movie.protectedContent && !movie.groupTransport);
