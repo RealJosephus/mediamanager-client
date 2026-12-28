@@ -10,6 +10,7 @@ on:
       - 'packages/sqlite-engine/**'
       - 'packages/libmedia-custom/**'
       - 'packages/subtitle-layout/**'
+      - 'packages/broadcast-subtitles/**'
       - 'packages/plugins/**'
       - '.github/workflows/native.yml'
       - '.github/workflows/spatial-fixture.yml'
@@ -167,6 +168,7 @@ jobs:
           "$python" -m pip install ziglang==0.14.1
           export ZIG="$("$python" -c 'from pathlib import Path; import ziglang; print(Path(ziglang.__file__).with_name("zig"))')"
           node packages/subtitle-layout/build.mjs --check
+          node packages/broadcast-subtitles/build.mjs --check
           cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/subtitle-layout \
             packages/subtitle-layout/layout.c tests/native/subtitle-layout.c -o "$RUNNER_TEMP/subtitle-layout"
           node tests/native/subtitle-layout.mjs "$RUNNER_TEMP/subtitle-layout"
