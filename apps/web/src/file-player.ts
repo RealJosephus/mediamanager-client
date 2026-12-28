@@ -16,7 +16,8 @@ import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-cus
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
-import { openMatroskaWindows, type SeekableMatroskaInput } from '@mediamanager/libmedia-custom/cluster-window';
+import { openMatroskaWindows } from '@mediamanager/libmedia-custom/cluster-window';
+import { broadcastRecording, type FileInputConstructor, type SeekableMediaInput } from '@mediamanager/libmedia-custom/seekable-input';
 import { MediaHttpError } from '@mediamanager/libmedia-custom/media-range';
 import { openDirectMatroska, type DirectRangeFallback, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
@@ -36,7 +37,7 @@ import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 
 type Probe = Awaited<ReturnType<typeof inspectLocalMedia>>;
 
-type EngineInput = File | string | SeekableMatroskaInput;
+type EngineInput = File | string | SeekableMediaInput;
 type HybridFactory = Parameters<typeof openHybridPlayback<EngineInput>>[0]['createPlayer'];
 interface EngineSubtitleTrack {
   id: number;
@@ -97,7 +98,7 @@ interface EngineConstructor {
     delegateTeletextSubtitles?: boolean; delegateClosedCaptions?: boolean;
     delegateXsubSubtitles?: boolean; delegateDocumentSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string; SUBTITLE_STREAMS_CHANGE?: string };
-  IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
+  IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor; FileIOLoader?: FileInputConstructor };
 }
 declare global { interface Window { AVPlayer?: EngineConstructor } }
 
@@ -668,8 +669,12 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     ready = true;
     return direct ? { ...session, async destroy() { direct?.close(); await session.destroy(); } } : session;
   }
-  const decoderInput = (Engine: EngineConstructor) => Engine.IOLoader?.CustomIOLoader
-    ? (media.cluster ?? direct)?.createLoader(Engine.IOLoader.CustomIOLoader, readFailed) ?? input : input;
+  function decoderInput(Engine: EngineConstructor): EngineInput {
+    const { CustomIOLoader, FileIOLoader } = Engine.IOLoader ?? {};
+    if (!CustomIOLoader) return input;
+    if (typeof input !== 'string' && FileIOLoader) return broadcastRecording(input, CustomIOLoader, FileIOLoader, signal) ?? input;
+    return (media.cluster ?? direct)?.createLoader(CustomIOLoader, readFailed) ?? input;
+  }
   const file = typeof input === 'string' ? undefined : input;
   const collectCues = Boolean(media.cuePreviews || file && matroska) && typeof VideoDecoder === 'function';
   const format = media.isHls || media.extension === 'm3u8' ? 'HLS' : media.extension === 'mpd' ? 'DASH'

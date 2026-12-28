@@ -3,15 +3,12 @@ import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResp
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, maxEncodedClusterBytes, parseMatroskaCues, parseMatroskaHeaderIndex, readMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';
+import { ioEnd, ioInvalidOperation, ioNetworkError, ioAbort, type SeekableMediaInput } from './seekable-input.ts';
 
 const readAheadBytes = 256 * 1024;
 const zeros = new Uint8Array(64 * 1024);
 const maxClusterBytes = 8 * 1024 * 1024;
 const clusterHeaderProbe = 12;
-const ioEnd = -(1 << 20);
-const ioInvalidOperation = ioEnd + 2;
-const ioNetworkError = ioEnd + 3;
-const ioAbort = ioEnd + 4;
 
 export interface MatroskaWindowEndpoint {
   endpoint: string;
@@ -22,16 +19,7 @@ export interface MatroskaWindowEndpoint {
   layoutParameter?: string;
 }
 
-export interface SeekableMatroskaInput {
-  readonly ext: string;
-  readonly flags: number;
-  readonly minBuffer: number;
-  open(): Promise<number>;
-  read(buffer: { length: number; set(bytes: Uint8Array, offset?: number): void }): Promise<number>;
-  seek(position: bigint): Promise<number>;
-  size(): Promise<bigint>;
-  stop(): Promise<void>;
-}
+export type SeekableMatroskaInput = SeekableMediaInput;
 
 interface ByteWindow {
   start: number;
