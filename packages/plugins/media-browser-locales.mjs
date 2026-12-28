@@ -38,6 +38,9 @@ export async function serverLanguages(request, settings) {
   return controls;
 }
 
+export const commonModes = /** @type {const} */ (['Default', 'Always', 'OnlyForced', 'None', 'Smart']);
+export const orderedSubtitleModes = /** @type {const} */ ([...commonModes, 'HearingImpaired']);
+
 /** @param {unknown} raw */
 export function languageOrder(raw) {
   if (raw == null) return [];
@@ -85,11 +88,20 @@ export async function accountLanguages(request, configuration, short) {
   /** @type {import('./media-browser-admin.mjs').PolicyControls} */
   const controls = new Map();
   const fields = ['AudioLanguagePreference', 'SubtitleLanguagePreference'];
+  if (short && Object.hasOwn(configuration, 'SubtitleMode')) {
+    controls.set('SubtitleMode', { kind: 'select', required: true,
+      options: orderedSubtitleModes.map(value => ({ value, label: value, labelKey: 'server:choice_' + value })) });
+  }
   if (!fields.some(key => Object.hasOwn(configuration, key)) && !Object.hasOwn(configuration, 'EnableNextEpisodeAutoPlay')) return controls;
   const languages = trackLanguages(await (await request('Localization/Cultures')).json(), short);
   for (const key of fields) {
     if (!Object.hasOwn(configuration, key)) configuration[key] = undefined;
-    const options = languages.choices(configuration[key]);
+    const options = languages.choices(short ? languageOrder(configuration[key]) : configuration[key]);
+    if (short) {
+      if (options.some(row => row.value.includes(',') || row.value.trim() !== row.value)) throw Error('response');
+      controls.set(key, { kind: 'multiselect', ordered: true, required: false, options });
+      continue;
+    }
     controls.set(key, { kind: 'select', required: false, options: [
       { value: '', label: 'Any language', labelKey: 'server:choice_AnyLanguage' }, ...options,
     ] });

@@ -1941,6 +1941,54 @@ test('only the displayed account directory grants a single write even on replace
   assert.deepEqual(writes, ['POST Users/New', 'DELETE Users/' + id]);
 });
 
+test('an administrator can rank offered playback languages without exposing server lists or losing subtitle mode', async () => {
+  const user = { Id: id, Name: 'Reader', Policy: { EnableMediaPlayback: true }, Configuration: {
+    AudioLanguagePreference: 'fr,en', SubtitleLanguagePreference: 'legacy,es', SubtitleMode: 'HearingImpaired',
+    ShowSubtitlesOnSkipBack: true, ServiceToken: 'internal-only',
+  } };
+  const languages = [['fr', 'French'], ['en', 'English'], ['es', 'Spanish']].map(([code, label]) => ({
+    DisplayName: label, TwoLetterISOLanguageName: code,
+  }));
+  let writes = 0, drop = false;
+  const admin = adminOperations(async (path, init) => {
+    if (path === 'Users/' + id) return Response.json(user);
+    if (path === 'Localization/Cultures') return Response.json(languages);
+    assert.equal(path, 'Users/' + id + '/Configuration');
+    assert.equal(init?.method, 'POST');
+    user.Configuration = JSON.parse(String(init.body));
+    if (drop) user.Configuration.AudioLanguagePreference = user.Configuration.AudioLanguagePreference.split(',')[0]!;
+    writes++;
+    return new Response(null, { status: 204 });
+  }, address, { shortLibraryLanguages: true });
+  const audio = 'preferences.AudioLanguagePreference', subtitle = 'preferences.SubtitleLanguagePreference';
+  const form = await admin.loadAdminState('user:' + id);
+  const fields = form.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.find(field => field.id === audio)?.kind, 'multiselect');
+  assert.equal(fields.find(field => field.id === subtitle)?.ordered, true);
+  assert.ok(fields.find(field => field.id === 'preferences.SubtitleMode')?.options?.some(x => x.value === 'HearingImpaired'));
+  assert.doesNotMatch(JSON.stringify(form), /internal-only|fr,en|legacy,es/);
+  assert.deepEqual(form.values[audio], ['fr', 'en']);
+  assert.deepEqual(form.values[subtitle], ['legacy', 'es']);
+  for (const bad of ['es', ['en', 'en'], ['en,fr'], ['legacy'], ['de']])
+    await assert.rejects(admin.saveAdminState({ [audio]: bad }, form.baselineSnapshot), /invalid-setting/);
+  languages[0]!.DisplayName = 'Changed';
+  await assert.rejects(admin.saveAdminState({ [audio]: ['en', 'fr'] }, form.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 0);
+  languages[0]!.DisplayName = 'French';
+  const saved = await admin.saveAdminState({ [audio]: ['en', 'fr', 'es'], [subtitle]: ['es', 'legacy'],
+    'preferences.ShowSubtitlesOnSkipBack': false }, form.baselineSnapshot);
+  assert.equal(writes, 1);
+  assert.deepEqual(user.Configuration, { AudioLanguagePreference: 'en,fr,es', SubtitleLanguagePreference: 'es,legacy',
+    ShowSubtitlesOnSkipBack: false, SubtitleMode: 'HearingImpaired', ServiceToken: 'internal-only' });
+  assert.deepEqual(saved.values[audio], ['en', 'fr', 'es']);
+  const cleared = await admin.saveAdminState({ [audio]: [], [subtitle]: [] }, saved.baselineSnapshot);
+  assert.equal(user.Configuration.AudioLanguagePreference, '');
+  assert.deepEqual(cleared.values[subtitle], []);
+  drop = true;
+  await assert.rejects(admin.saveAdminState({ [audio]: ['fr', 'en'] }, cleared.baselineSnapshot), /configuration-unverified/);
+  assert.equal(writes, 3);
+});
+
 test('account settings keep private fields in the source and resolve prefixed secret changes against the matching section', async () => {
   const record = { Id: id, Name: 'Listener', Private: 'internal-only', Policy: { EnableMediaPlayback: true },
     Configuration: { AudioLanguagePreference: 'eng', ServiceToken: 'original-credential' } };

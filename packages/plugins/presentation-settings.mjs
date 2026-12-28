@@ -1,5 +1,5 @@
 // @ts-check
-import { languageOrder } from './media-browser-locales.mjs';
+import { commonModes, languageOrder, orderedSubtitleModes } from './media-browser-locales.mjs';
 import { included, tabName, validId } from './presentation-cards.mjs';
 import { fixedBlocks, homeChoices, storedType } from './home-layout.mjs';
 
@@ -19,8 +19,6 @@ export const orders = { default: 'DefaultChannelOrder', number: 'ChannelNumber,S
   name: 'SortName', favorites: 'IsFavorite,DefaultChannelOrder', 'favorite-number': 'IsFavorite,ChannelNumber,SortName',
   'favorite-name': 'IsFavorite,SortName' };
 const seriesModes = { episodes: 'episodes', 'single-season': 'episodessingleseason', seasons: 'seasons' };
-const commonModes = /** @type {const} */ (['Default', 'Always', 'OnlyForced', 'None', 'Smart']);
-export const orderedSubtitleModes = /** @type {const} */ ([...commonModes, 'HearingImpaired']);
 /** @param {boolean} variant @returns {readonly string[]} */
 const subtitleModes = variant => variant ? orderedSubtitleModes : commonModes;
 const rewind = [0, 5, 10, 15, 20];

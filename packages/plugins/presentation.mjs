@@ -2,8 +2,8 @@
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
-import { changes, completeSlots, orderedSubtitleModes, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
-import { languageOrder, trackLanguages } from './media-browser-locales.mjs';
+import { changes, completeSlots, nextUpChanges, readNextUp, readSettings, saveNextUp } from './presentation-settings.mjs';
+import { languageOrder, orderedSubtitleModes, trackLanguages } from './media-browser-locales.mjs';
 import { searchable, searchItems } from './search-query.mjs';
 import { collectionCandidate, managesCollections, playlistMethods } from './playlists.mjs';
 import { fetchLibrary, fetchLibraryFilters } from './library-query.mjs';

@@ -11,7 +11,7 @@ import { policyChoices, writePolicyChoice } from './media-browser-policy-choices
 import { accessChoices, checkAccessPolicies, verifyAccess, writeAccessChoice } from './media-browser-policy-access.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { checkResumeRange, serverInput, serverRecords } from './media-browser-server-lists.mjs';
-import { accountLanguages, serverLanguages } from './media-browser-locales.mjs';
+import { accountLanguages, languageOrder, serverLanguages } from './media-browser-locales.mjs';
 import { encoderInput, encoderValue } from './media-browser-encoding.mjs';
 import { providerDefaults } from './media-browser-provider-defaults.mjs';
 import { previewLink, previewPage, previewValue } from './media-browser-trickplay.mjs';
@@ -44,7 +44,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * merge(document: Settings, settings: Settings, changed: readonly string[]): Settings
  * }} InlineNetwork */
 /** @typedef {import('./media-browser-packages.mjs').PackageConfiguration} PackageConfiguration */
-/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey' | 'required'>>} PolicyControls */
+/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey' | 'required' | 'ordered'>>} PolicyControls */
 /** @typedef {{
  * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
  * rename(id: string, previous: string, name: string, consume: () => void): Promise<void>,
@@ -219,7 +219,8 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
       values[id] = preference.value;
     } else if (control) {
       fields.push({ id, label, labelKey, ...control });
-      values[id] = control.kind === 'status-card' ? 'No entries available.' : control.kind === 'select' ? value ?? '' : value;
+      values[id] = control.kind === 'status-card' ? 'No entries available.' : control.kind === 'select' ? value ?? ''
+        : prefix === 'preferences.' && control.ordered ? languageOrder(value) : value;
     } else if ((value == null || typeof value === 'string') &&
         (credentialName.test(key) || page === 'LiveTv' && key === 'RecordingPostProcessorArguments')) {
       addCredential(fields, values, { id, label, labelKey, kind: 'secret' }, value, tr);
@@ -689,6 +690,7 @@ export function adminOperations(request, root, options = {}) {
     let record;
     let policyBindings;
     let accessBindings;
+    let languageBindings;
     let pages;
     let history;
     if (configuration) {
@@ -787,6 +789,7 @@ export function adminOperations(request, root, options = {}) {
         accountLanguages(request, settingsRecord(record.Configuration), options.shortLibraryLanguages === true),
       ]);
       policyBindings = choices.bindings;
+      languageBindings = languages;
       const access = await accessChoices(request, choices.visible, tr, { ...options.access, blocks: !!editor });
       accessBindings = access.bindings;
       const controls = new Map([...access.controls, ...editor?.controls ?? []]);
@@ -840,7 +843,7 @@ export function adminOperations(request, root, options = {}) {
         baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }),
-      baselineSnapshot: { page, record, ...(history && { history }), ...(policyBindings && { policyBindings, accessBindings }) } };
+      baselineSnapshot: { page, record, ...(history && { history }), ...(policyBindings && { policyBindings, accessBindings, languageBindings }) } };
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
@@ -993,6 +996,19 @@ export function adminOperations(request, root, options = {}) {
       // Sources reporting the actual permission use the switch and verify it.
       if (!(policy && key === 'EnableLyricManagement' && field.kind === 'select')) direct.push(key);
       if (!Object.prototype.hasOwnProperty.call(before, key) || !sameSetting(before[key], target[key])) throw new Error('configuration-changed');
+      if (user && !policy && (key === 'AudioLanguagePreference' || key === 'SubtitleLanguagePreference')) {
+        const bindings = /** @type {PolicyControls} */ (baseline.languageBindings);
+        const offered = bindings?.get(key);
+        if (!offered || offered.kind !== field.kind || offered.ordered !== field.ordered) throw Error('configuration-changed');
+        const value = settingValue({ ...offered, id, label: field.label }, changes[id], before[key]);
+        const codes = Array.isArray(value) ? value : [value];
+        for (const code of codes) {
+          const label = offered.options?.find(option => option.value === code)?.label;
+          if (!label || label !== field.options?.find(option => option.value === code)?.label) throw Error('configuration-changed');
+        }
+        target[key] = Array.isArray(value) ? value.join(',') : value;
+        continue;
+      }
       if (clear) {
         if (changes[field.id] !== true || Object.hasOwn(changes, id)) throw new Error('invalid-setting');
         target[key] = '';
@@ -1030,7 +1046,9 @@ export function adminOperations(request, root, options = {}) {
         for (const key of grants) verifyAccess(key, target[key], saved[key]);
         for (const key of direct) {
           if (policy && (key === 'MaxParentalRating' || key === 'MaxParentalSubRating') && target[key] === null && saved[key] == null) continue;
-          if (policy && key === 'AccessSchedules') {
+          if (!policy && options.shortLibraryLanguages && (key === 'AudioLanguagePreference' || key === 'SubtitleLanguagePreference')) {
+            if (languageOrder(saved[key]).join(',') !== target[key]) throw Error('configuration-unverified');
+          } else if (policy && key === 'AccessSchedules') {
             if (!sameSetting(scheduleIntervals(target[key], page.slice(5)), scheduleIntervals(saved[key], page.slice(5)))) {
               throw Error('configuration-unverified');
             }
