@@ -194,6 +194,44 @@ test('Emby account choices use confirmed roles and identities, never the first a
   assert.equal(defaultValuesForSchema(duplicate.schema).user1, owner.id);
 });
 
+test('return instructions keep the current mount and the required native path distinct after reconnecting', async () => {
+  const signal = new AbortController().signal;
+  for (const product of ['Emby', 'Jellyfin']) {
+    const direction = 'to-' + product.toLowerCase(), id = randomUUID();
+    const folders = [
+      { root: '/current/movies', identityRoot: '/original', status: 'readable', rcloneMount: '/current', returnAction: 'restore-original-path' },
+      { root: '/mounted', identityRoot: '/mounted', status: 'readable', rcloneMount: '/mounted', returnAction: 'keep-rclone-mounted' },
+      { root: '/music', identityRoot: '/music', status: 'virtual', returnAction: 'restore-original-path' },
+    ];
+    let finished = false;
+    const open = () => migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'review') return { id, plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+        availableBytes: '1024', managerAccounts: [], embyAccounts: [], storage: { folders, ready: false } } };
+      assert.equal(body.action, 'status');
+      if (!finished) return { state: 'idle', workspace: '/local' };
+      return { id, direction, state: 'done', receipt: { ready: false, verified: true, output: '/new', returnFolders: folders,
+        issues: 0, conflicts: 0, loginReviews: 0, issueCounts: {
+          conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 0, retained: 0, inferred: 0,
+        } } };
+    });
+    const route = { location: 'local', source: 'host', target: 'host', storage: 'mount' };
+    const flow = open();
+    await flow.submit(route, signal);
+    const before = await flow.submit({ name: 'new' }, signal);
+    finished = true;
+    const after = await open().submit(route, signal);
+    for (const page of [before, after]) {
+      assert.match(page.description, /MediaManager · \/current\/movies/);
+      assert.ok(page.description.includes(product + ' · /original'));
+      assert.match(page.description, /Restore the original path before scanning/);
+      assert.match(page.description, /Keep this mount available/);
+      assert.match(page.description, /storage connections for this virtual folder/);
+      assert.doesNotMatch(page.description, /\/original → \/current/);
+    }
+    assert.equal(after.schema, undefined);
+  }
+});
+
 test('database-only SSH delivery is opt-in and bound to the receiver advertised by the server', async () => {
   const receiver = 'remote-library', output = '/private/returned.db', id = randomUUID(), serverId = randomUUID();
   const signal = new AbortController().signal;

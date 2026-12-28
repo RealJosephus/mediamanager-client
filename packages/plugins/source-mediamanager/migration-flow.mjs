@@ -79,6 +79,20 @@ export function migrationFlow(context, send, firstRun = false) {
     return text === key && Object.hasOwn(messages, key) ? messages[key][0] : text;
   };
   const fresh = direction === 'create';
+  const returning = direction.startsWith('to-');
+  const product = direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby';
+  /** @param {Folder} f */
+  function mediaPath(f) {
+    const original = clean(f.identityRoot), current = clean(f.root);
+    const location = f.status === 'virtual' ? tr('Check the storage connections for this virtual folder.') :
+      current + ' · ' + tr(f.status) + (f.rcloneMount ? ' · rclone ' + clean(f.rcloneMount) : '');
+    if (!returning) return original === current ? location : original + ' → ' + location;
+    if (f.returnAction === 'restore-original-path') {
+      return 'MediaManager · ' + location + '\n' + product + ' · ' + original + '\n' +
+        tr('Restore the original path before scanning');
+    }
+    return location + (f.rcloneMount ? '\n' + tr('Keep this mount available to the destination service.') : '');
+  }
   const signIn = direction === 'to-emby'
     ? tr('Existing Emby accounts keep their Emby passwords and access rules. Password changes in MediaManager stay here.')
     : direction === 'from-jellyfin' ? tr('After switching, sign in with a Jellyfin account from the imported server.') : '';
@@ -155,6 +169,7 @@ export function migrationFlow(context, send, firstRun = false) {
     }
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
+    const mounts = returning && result.returnFolders ? result.returnFolders.map(mediaPath).join('\n\n') : '';
     const emby = direction?.endsWith('-emby');
     let actions = emby ? exchangeReview(result, tr) : '';
     const okay = result.verified === true && result.ready !== false && !actions;
@@ -164,6 +179,7 @@ export function migrationFlow(context, send, firstRun = false) {
       return show(4, 'Verification complete', ['SSH · ' + clean(result.receiver) + '\n' + clean(result.output),
         'ID · ' + clean(result.serverId), 'SHA-256 · ' + result.streamSha256,
         pendingLogins(result.pendingLogins),
+        mounts,
         tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
         tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
     }
@@ -187,9 +203,10 @@ export function migrationFlow(context, send, firstRun = false) {
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
-      target || !okay && !followUps ? '' : direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
+      mounts,
+      target || !okay && !followUps ? '' : returning ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
-      !okay && !followUps ? tr('Resolve all issues and mount original paths before scanning.') : '',
+      !okay && !followUps && (!mounts || actions) ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
     ];
     if (!target || !okay && !followUps || !direction?.startsWith('from-'))
@@ -292,9 +309,7 @@ export function migrationFlow(context, send, firstRun = false) {
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
     fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
-    const folders = (storage?.folders ?? []).map(f => clean(f.identityRoot) + ' → ' + clean(f.root) + ' · ' +
-      tr(f.status) + (f.rcloneMount ? ' · rclone ' + clean(f.rcloneMount) : '') +
-      (f.returnAction === 'restore-original-path' ? '\n' + tr('Restore the original path before scanning') + ' · ' + clean(f.identityRoot) : ''));
+    const folders = (storage?.folders ?? []).map(mediaPath);
     return show(3, 'Review migration', [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
@@ -396,7 +411,6 @@ export function migrationFlow(context, send, firstRun = false) {
   }
   /** @type {Field[]} */
   const fields = [select('location', 'Access', fresh ? ['local', 'ssh'] : ['local', 'ssh', 'transfer', 'account'])];
-  const product = direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby';
   const inbound = direction.startsWith('from-');
   if (fresh) fields.push(select('target', 'Destination', ['host', 'docker']));
   else {
