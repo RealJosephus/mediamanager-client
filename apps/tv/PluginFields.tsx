@@ -1,13 +1,15 @@
 import { formatNumber, inlineStep, message as localText, ruleTransferLabels } from '@mediamanager/i18n';
+import { tvDesignTokens as tv } from '@mediamanager/design-tokens';
 import { RuleFileError, SchemaFields, stepNumber, type FieldControls, type SchemaFieldsProps } from '@mediamanager/app-state/schema-fields';
 import { filePayload, maxFileBytes, maxImageBytes, ruleFileLimit, type UiSchemaField } from '@mediamanager/plugin-sdk';
 import { toBase64 } from '@exodus/bytes/base64.js';
 import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
-import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentRef, type ComponentType, type RefObject } from 'react';
 import { Text } from './LocalizedText';
-import { Image, Platform, Pressable, ScrollView, TextInput, TVFocusGuideView, useTVEventHandler, View, type PressableInstance } from 'react-native';
+import { Image, Platform, Pressable, ScrollView, TextInput, TVFocusGuideView, TVTextScrollView, useTVEventHandler, useWindowDimensions, View,
+  type PressableInstance, type ScrollViewProps } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { useInterfaceDirection, useMessages } from '@mediamanager/i18n/react';
 import { Action, actionListContent } from './Action';
@@ -72,6 +74,8 @@ async function transferOnTV(field: UiSchemaField, text: string | null, recover: 
 type ChoiceProps = ComponentProps<FieldControls['Choices']> & {
   search?: { keywords: ReadonlyMap<string, string>; panelHint?: string };
 };
+const StatusScroll = TVTextScrollView as unknown as ComponentType<Pick<ScrollViewProps,
+  'children' | 'style' | 'contentContainerStyle' | 'nestedScrollEnabled' | 'focusable'> & { onFocus(): void; onBlur(): void }>;
 const controls = {
   Picture: ({ label, source, loaded, failed }) => <Image accessible accessibilityLabel={label} source={{ uri: source }}
     resizeMode="contain" resizeMethod="resize" style={{ width: '100%', height: 212, borderRadius: 10 }}
@@ -100,6 +104,15 @@ const controls = {
   Group: function Group({ label, children }) {
     const { light } = useContext(FormContext);
     return <View className="gap-2">{label && <Text accessibilityRole="header" className={ink(light)}>{label}</Text>}{children}</View>;
+  },
+  StatusGroup: function StatusGroup({ children }) {
+    const { light } = useContext(FormContext);
+    const { height } = useWindowDimensions();
+    const [focused, setFocused] = useState(false);
+    return <StatusScroll nestedScrollEnabled focusable onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+      style={{ maxHeight: height * 0.34, flexGrow: 0, borderRadius: 10, borderWidth: tv.focusRingWidth,
+        borderColor: focused ? light ? '#1d1d1f' : tv.focusRingColor : 'transparent' }}
+      contentContainerStyle={{ padding: 8, gap: 12 }}>{children}</StatusScroll>;
   },
   Notice: function Notice({ label, text, error }) {
     const { light } = useContext(FormContext);

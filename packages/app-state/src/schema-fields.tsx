@@ -1,8 +1,9 @@
 import { formatNumber, message as t, resolvedUiLocale, serverSchemaText } from '@mediamanager/i18n';
-import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
+import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, resolveSchemaText, validRuleText,
   fileAttachment, imageAttachment, isRecordList, maxFileBytes, type SourceAdminPathEntry, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { moved } from './reorder.ts';
+import { schemaRows } from './schema-rows.ts';
 
 export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
   locale: string, args?: UiSchemaField['textParameters']) {
@@ -49,6 +50,7 @@ export class RuleFileError extends Error {}
 
 export interface FieldControls {
   Group: ComponentType<{ label?: string; children: ReactNode }>;
+  StatusGroup?: ComponentType<{ children: ReactNode }>;
   Notice: ComponentType<{ label?: string; text: string; error?: boolean }>;
   Button: ComponentType<ButtonProps>;
   Switch: ComponentType<ButtonProps & { checked: boolean; description?: string }>;
@@ -459,31 +461,36 @@ function SchemaField(props: FieldProps) {
 }
 
 export function SchemaFields({ controls, schema, sectionId, locale, scope, busy, values, change, validation, ...actions }: SchemaFieldsProps & { controls: FieldControls }) {
-  const { Group, Notice } = controls;
+  const { Group, Notice, StatusGroup } = controls;
   const text = (key: string | undefined, fallback: string, args?: UiSchemaField['textParameters']) =>
     schemaText(schema, key, fallback, locale, args);
+  function render(field: UiSchemaField) {
+    const label = text(field.labelKey, field.label, field.textParameters);
+    const stored = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
+    const value = field.kind === 'status-card' && field.statusKey && typeof stored === 'string'
+      ? text(field.statusKey, stored, field.textParameters) : stored;
+    const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
+    const description = text(field.descriptionKey, field.description ?? '');
+    const issue = !validation && value !== undefined && value !== '' && fieldValueIssue(field, value);
+    const submitted = validation?.issue?.id === field.id ? validation.issue.message : undefined;
+    const input = field.kind === 'text' || field.kind === 'secret' || field.kind === 'number';
+    return <Group key={field.id}>
+      <SchemaField {...actions} controls={controls} schema={schema} locale={locale}
+        field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
+        confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
+        choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
+        set={next => { if (!disabled) change(field.id, next); }} />
+      {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}
+      {!!issue && <Notice text={issueMessage(field, issue)} error />}
+      {!input && submitted && <Notice text={submitted} error />}
+    </Group>;
+  }
   return <>{schema.sections.filter(group => sectionId === undefined || group.id === sectionId).map(group =>
     <Group key={JSON.stringify([scope, group.id])} label={!sectionId && schema.sections.length > 1 ? text(group.titleKey, group.title) : undefined}>
-      {group.fields.filter(field => isUiFieldVisible(field, values)).map(field => {
-        const label = text(field.labelKey, field.label, field.textParameters);
-        const stored = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
-        const value = field.kind === 'status-card' && field.statusKey && typeof stored === 'string'
-          ? text(field.statusKey, stored, field.textParameters) : stored;
-        const disabled = busy || !isUiFieldEnabled(field, values) || (isInputField(field) && actions.canEdit?.(field.id) === false);
-        const description = text(field.descriptionKey, field.description ?? '');
-        const issue = !validation && value !== undefined && value !== '' && fieldValueIssue(field, value);
-        const submitted = validation?.issue?.id === field.id ? validation.issue.message : undefined;
-        const input = field.kind === 'text' || field.kind === 'secret' || field.kind === 'number';
-        return <Group key={field.id}>
-          <SchemaField {...actions} controls={controls} schema={schema} locale={locale}
-            field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
-            confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
-            choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
-            set={next => { if (!disabled) change(field.id, next); }} />
-          {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}
-          {!!issue && <Notice text={issueMessage(field, issue)} error />}
-          {!input && submitted && <Notice text={submitted} error />}
-        </Group>;
+      {schemaRows(group.fields, values, !!StatusGroup).map(row => {
+        if (!Array.isArray(row)) return render(row);
+        const cards = row.map(render);
+        return StatusGroup ? <StatusGroup key={row[0]!.id}>{cards}</StatusGroup> : cards;
       })}
     </Group>)}</>;
 }

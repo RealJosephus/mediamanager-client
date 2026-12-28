@@ -2,12 +2,28 @@ import assert from 'node:assert/strict';
 import { attachmentBytes } from '../../packages/plugin-sdk/src/file-data.ts';
 import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { schemaRows } from '../../packages/app-state/src/schema-rows.ts';
 import { defaultValuesForSchema, fieldValueIssue, fileAttachment, filePayload, imageAttachment, validImagePreview, schemaInputError, pluginInputValues, restoreSchemaValues, validateUiSchema, validRuleText,
   type SourceAdminState, type SourcePlugin, type UiSchemaDocument } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { AdminPathGrants, createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { adminActionMessage, applyLocaleEnvironment, i18n, serverSchemaText } from '../../packages/i18n/src/index.ts';
 import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 'json' };
+
+test('a remote can scroll a contiguous status block without swallowing a visible action or input', () => {
+  const card = (id: string) => ({ kind: 'status-card' as const, id, label: id });
+  const toggle = { kind: 'switch' as const, id: 'advanced', label: 'Advanced' };
+  const action = { kind: 'danger-action' as const, id: 'inspect', label: 'Inspect',
+    visibleWhen: { fieldId: 'advanced', equals: true } };
+  const lines = Array.from({ length: 24 }, (_, i) => card('line' + i));
+  const next = { kind: 'danger-action' as const, id: 'next', label: 'Next' };
+  const fields = [toggle, card('heading'), action, ...lines, next, card('footer')];
+  assert.deepEqual(schemaRows(fields, { advanced: false }, true),
+    [toggle, [card('heading'), ...lines], next, [card('footer')]]);
+  assert.deepEqual(schemaRows(fields, { advanced: true }, true),
+    [toggle, [card('heading')], action, lines, next, [card('footer')]]);
+  assert.deepEqual(schemaRows(fields, { advanced: true }, false), fields);
+});
 
 test('only a multiselect can declare priority, and storage preserves unique choices in their selected order', () => {
   const options = ['en', 'fr', 'es'].map(value => ({ value, label: value.toUpperCase() }));
