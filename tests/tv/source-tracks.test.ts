@@ -4,10 +4,10 @@ import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, s
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
-import { samiChoice, samiOwner, subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
+import { embeddedSubtitles, samiChoice, samiOwner, subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
 import { confirmedSubtitleChoice, openSubtitleChoice } from '../../apps/tv/subtitle-choice.ts';
 import type { TrackDelays } from '../../apps/tv/stream-playback.ts';
-import type { SubtitlePair } from '../../packages/app-state/src/subtitle-layout.ts';
+import { manifestSubtitle, resolveManifestSubtitle, type SubtitlePair } from '../../packages/app-state/src/subtitle-layout.ts';
 
 function track(kind: PlaybackTrack['kind'], id: number, selected: boolean, sourceIndex?: number): PlaybackTrack {
   return { kind, id, selected, title: null, language: null, sourceIndex };
@@ -16,6 +16,41 @@ const edition = {
   playMethod: 'DirectPlay' as const, audioIndices: [1, 2], subtitleIndices: [3, 5, 6],
   externalSubtitles: [{ index: 5, url: 'https://example.test/5.srt', format: 'srt' as const, isDefault: false, isForced: false }],
 };
+
+test('manifest subtitles follow the edition and both languages through a reordered decoder load', () => {
+  const first = { isHls: true, mediaSourceId: 'film' };
+  const next = { isHls: false, extension: 'mpd', mediaSourceId: 'film' };
+  const english = { ...track('subtitle', 1, true), language: 'en-US', sourceIndex: 2 };
+  const french = { ...track('subtitle', 2, false), language: 'fr', selectedSecondary: true };
+  const list = { revision: 1, tracks: [english, french, { ...english, id: 8, sami: { group: 4, channel: 0 } },
+    { ...french, id: 9 }, { ...english, kind: 'audio' as const }] };
+  const embedded = embeddedSubtitles(list, new Map([[3, 9]]));
+  assert.deepEqual(embedded, [english, french]);
+  const primary = manifestSubtitle(first, embedded, 1)!;
+  const secondary = manifestSubtitle(first, embedded, 2)!;
+  const fresh = [{ ...french, id: 1 }, { ...english, id: 2, language: 'EN_us', sourceIndex: 9 }, { ...english, id: 4, forced: true }];
+  assert.equal(resolveManifestSubtitle(next, fresh, primary), 2);
+  assert.equal(resolveManifestSubtitle(next, fresh, secondary), 1);
+  assert.equal(resolveManifestSubtitle({ ...next, mediaSourceId: 'other' }, fresh, secondary), undefined);
+  assert.equal(resolveManifestSubtitle({ ...next, extension: 'mkv' }, fresh, secondary), undefined);
+  assert.equal(resolveManifestSubtitle(next, [{ ...french, external: true }], secondary), undefined);
+  assert.equal(resolveManifestSubtitle(next, [{ ...french, hearingImpaired: true }], secondary), undefined);
+  assert.equal(manifestSubtitle(first, [french], -1), undefined);
+});
+
+test('neither manifest may contain an ambiguous selection and no playback URL participates in a choice', () => {
+  const stream = { isHls: true, mediaSourceId: 'item' };
+  const one = { id: 1, language: 'fr', title: 'French' };
+  const two = { ...one, id: 2 };
+  const selected = manifestSubtitle(stream, [one], 1)!;
+  assert.equal(resolveManifestSubtitle(stream, [one, two], selected), undefined);
+  assert.equal(resolveManifestSubtitle(stream, [one], manifestSubtitle(stream, [one, two], 1)!), undefined);
+  assert.equal(resolveManifestSubtitle(stream, [{ ...one, title: 'Commentary' }], selected), undefined);
+  assert.equal(manifestSubtitle(stream, [{ ...one, title: 'https://library.invalid/path?token=session' }], 1)?.identity, undefined);
+  assert.equal(manifestSubtitle(stream, [{ id: 1, language: 'und' }], 1)?.identity, undefined);
+  const services = [{ id: 1, captionService: 'CC1' }, { id: 2, captionService: 'SERVICE9' }];
+  assert.equal(resolveManifestSubtitle(stream, [{ id: 5, captionService: 'SERVICE9' }], manifestSubtitle(stream, services, 2)!), 5);
+});
 
 test('TV restores both SAMI channels by file and ordinal without publishing decoder IDs as provider streams', () => {
   const file = { ...edition.externalSubtitles[0]!, format: 'sami' as const, language: 'fr', url: 'https://example.test/5.smi' };

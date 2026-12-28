@@ -45,6 +45,11 @@ export interface PlaybackTracks {
   chapters?: { start: number; title: string }[];
 }
 
+export function embeddedSubtitles(list: PlaybackTracks, attached: ReadonlyMap<number, number>) {
+  const external = new Set(attached.values());
+  return list.tracks.filter(track => track.kind === 'subtitle' && !track.sami && !external.has(track.id));
+}
+
 // Only the default channel has a provider index. Other channels refer to
 // the same authorized document and must never become server stream IDs.
 export interface SamiChoice { index: number; channel: number; defaultChannel: number }

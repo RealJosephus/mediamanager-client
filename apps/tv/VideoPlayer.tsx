@@ -14,6 +14,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
+import { manifestSubtitle, resolveManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { confirmedSubtitleChoice } from './subtitle-choice';
 import { loadNativeFonts } from '../tauri/playback/subtitle-fonts';
 import { toBase64 } from '@exodus/bytes/base64.js';
@@ -47,7 +48,7 @@ import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
 import { deviceVideoInput, type CachedMedia, type NetworkSurface } from "./media-files";
 import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
-import { samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../tauri/playback/tracks';
+import { embeddedSubtitles, samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../tauri/playback/tracks';
 
 const outputs = { auto: "common:automatic", gpu: "player:gpu", direct: "player:decoderSurface" } as const;
 type OutputMode = keyof typeof outputs;
@@ -321,6 +322,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       const second = list.tracks.find(track => track.kind === 'subtitle' && track.selectedSecondary);
       delays.samiPrimary = samiChoice(list, externalIds.current, current?.id);
       delays.samiSecondary = samiChoice(list, externalIds.current, second?.id);
+      const embedded = embeddedSubtitles(list, externalIds.current);
+      delays.manifestPrimary = network && selected === undefined ? manifestSubtitle(network.stream, embedded, current?.id) : undefined;
+      delays.manifestSecondary = network && choice.secondary === undefined ? manifestSubtitle(network.stream, embedded, second?.id) : undefined;
       delays.secondaryIndex = choice.secondary;
       delays.subtitle = list.subtitleDelayMs ?? 0;
       delays.secondary = list.secondarySubtitleDelayMs ?? 0;
@@ -483,16 +487,25 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       { audio: network.restoreAudio, subtitle: network.restoreSubtitle }) : undefined;
     const restoring = !!network?.levels || !!normalize || alignAudio || !!split || !!nativeAudio || !!delays.audio || !!delays.subtitle
       || initial?.audio !== undefined || initial?.subtitle !== undefined || delays.secondaryIndex !== undefined
-      || !!delays.samiPrimary || !!delays.samiSecondary;
+      || !!delays.samiPrimary || !!delays.samiSecondary || !!delays.manifestPrimary || !!delays.manifestSecondary;
     async function restoreSecondary(handle: PlaybackHandle, revision: number, current: () => boolean) {
       const channel = delays.samiSecondary;
       const index = channel?.index ?? delays.secondaryIndex;
-      if (index === undefined || !current()) return;
+      if (!current() || index === undefined && !delays.manifestSecondary) return;
       try {
         const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
         if (!current() || list.revision !== revision) return;
         const mapped = network ? sourceTracks(list, network.stream, externalIds.current).subtitle : deviceTrack(list, 'subtitle');
-        if (channel || mapped.secondary !== index) {
+        if (network && delays.manifestSecondary) {
+          const candidates = embeddedSubtitles(list, externalIds.current);
+          const id = resolveManifestSubtitle(network.stream, candidates, delays.manifestSecondary);
+          if (id === undefined || candidates.some(track => track.id === id && track.selected)) {
+            await controlSubtitles(handle, revision, { action: 'select', id: 0 });
+            throw Error('Missing secondary subtitle rendition');
+          }
+          if (!candidates.some(track => track.id === id && track.selectedSecondary))
+            await controlSubtitles(handle, revision, { action: 'select', id });
+        } else if (index !== undefined && (channel || mapped.secondary !== index)) {
           if (!channel && index !== -1 && index === mapped.selected) throw Error('A subtitle track may only occupy one slot');
           const external = network?.stream.externalSubtitles.find(track => track.index === index);
           const id = mapped.id(index);
@@ -632,7 +645,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 }
                 const audio = manualTracks.current.audio ?? initial?.audio;
                 const subtitle = delays.samiPrimary?.index ?? manualTracks.current.subtitle ?? initial?.subtitle;
-                if (!network.audioOnly && (nativeAudio || audio !== undefined || subtitle !== undefined || network.bindTransport)) {
+                if (!network.audioOnly && (nativeAudio || audio !== undefined || subtitle !== undefined || delays.manifestPrimary || network.bindTransport)) {
                   const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                   if (!current()) return;
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
@@ -644,7 +657,18 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                     if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
                   }
                   if (!current()) return;
-                  if (subtitle !== undefined && mapped.subtitle.selected !== subtitle) {
+                  if (delays.manifestPrimary) {
+                    const candidates = embeddedSubtitles(list, externalIds.current);
+                    const id = resolveManifestSubtitle(network.stream, candidates, delays.manifestPrimary);
+                    try {
+                      if (id === undefined || !candidates.some(track => track.id === id && track.selected))
+                        await handle.selectPlaybackTrack(list.revision, true, id ?? 0);
+                      if (id === undefined && current()) setCommandError(t('library:trackError'));
+                    } catch {
+                      if (!current()) return;
+                      setCommandError(t('library:trackError'));
+                    }
+                  } else if (subtitle !== undefined && mapped.subtitle.selected !== subtitle) {
                     const external = network.stream.externalSubtitles.find(track => track.index === subtitle);
                     const id = mapped.subtitle.id(subtitle);
                     try {

@@ -1,7 +1,7 @@
 import { maximumPlaybackRate, playbackLevels, type LevelController, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
 import { nativePreviews } from '@mediamanager/app-state/native-previews';
-import { defaultSubtitleLayout, type SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
+import { defaultSubtitleLayout, manifestSubtitle, resolveManifestSubtitle, type SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
@@ -17,7 +17,7 @@ import type { ShaderTarget } from './video-shader-target';
 import { mediaTrackLabel } from '@mediamanager/i18n';
 import { nativeCompanionAudio, nativeLibraryAudio, type LibraryAudioBinding } from '../../tauri/playback/library-audio';
 import { nativeDirectVideoProfiles } from '../../tauri/playback/library-profiles';
-import { samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../../tauri/playback/tracks';
+import { embeddedSubtitles, samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../../tauri/playback/tracks';
 import { downloadKey } from './native-downloads';
 import type { DownloadKey } from './offline-media';
 import type { NetworkMovie } from './file-player';
@@ -249,9 +249,12 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
             const channel = samiChoice(oldTracks, oldExternal, old.id);
             const index = channel?.index ?? sourceIndex(old.id, oldExternal);
             const ordinal = external.findIndex(track => track.index === index);
-            const embedded = tracks.tracks.find(track => track.kind === 'subtitle' && !track.sami && sourceIndex(track.id) === undefined &&
-              (old.sourceIndex === undefined ? track.id === old.id : track.sourceIndex === old.sourceIndex));
-            const id = index === undefined ? embedded?.id : ordinal < 0 ? undefined : -2 - ordinal;
+            const candidates = embeddedSubtitles(tracks, externalIds);
+            const binding = { isHls: !!movie.isHls, extension: movie.extension, mediaSourceId: movie.mediaSourceId };
+            const rendition = manifestSubtitle(binding, embeddedSubtitles(oldTracks, oldExternal), old.id);
+            const id = index !== undefined ? ordinal < 0 ? undefined : -2 - ordinal
+              : rendition ? resolveManifestSubtitle(binding, candidates, rendition)
+              : candidates.find(track => old.sourceIndex === undefined ? track.id === old.id : track.sourceIndex === old.sourceIndex)?.id;
             if (id === undefined) onTrackError?.('subtitle');
             else await selectCaption(slot, id, channel).catch(() => onTrackError?.('subtitle'));
           }
@@ -527,11 +530,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         };
       },
       get captions() {
-        const embedded = tracks.tracks.filter(track => track.kind === 'subtitle' && !track.sami && sourceIndex(track.id) === undefined
-          && (!movie.decoderTracks || track.sourceIndex !== undefined));
+        const embedded = embeddedSubtitles(tracks, externalIds).filter(track => !movie.decoderTracks || track.sourceIndex !== undefined);
         if (!embedded.length && !external.length) return undefined;
         return {
-          tracks: [...embedded.map((track, ordinal) => ({ id: track.id, index: track.sourceIndex, label: mediaTrackLabel(track, ordinal + 1) })),
+          tracks: [...embedded.map((track, ordinal) => ({ id: track.id, index: track.sourceIndex, label: mediaTrackLabel(track, ordinal + 1),
+            title: track.title ?? undefined, language: track.language ?? undefined, forced: track.forced })),
             ...external.flatMap((track, ordinal): NonNullable<LibraryPlayer['captions']>['tracks'] => {
               const owner = externalIds.get(track.index);
               const group = tracks.tracks.find(row => row.kind === 'subtitle' && row.id === owner)?.sami?.group;

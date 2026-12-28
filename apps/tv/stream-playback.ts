@@ -2,7 +2,7 @@ import type { LibraryStream } from '@mediamanager/app-state/library';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import type { LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import type { TrackDelays as Delays } from '@mediamanager/app-state/track-delay';
-import type { SubtitleLayout, SubtitlePair } from '@mediamanager/app-state/subtitle-layout';
+import type { ManifestSubtitle, SubtitleLayout, SubtitlePair } from '@mediamanager/app-state/subtitle-layout';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
 import type { SamiChoice } from '../tauri/playback/tracks';
 
@@ -10,6 +10,7 @@ import type { SamiChoice } from '../tauri/playback/tracks';
 export type TrackDelays = Delays & {
   secondaryIndex?: number; layout?: SubtitleLayout; confirmedPrimary?: number;
   samiPrimary?: SamiChoice; samiSecondary?: SamiChoice;
+  manifestPrimary?: ManifestSubtitle; manifestSecondary?: ManifestSubtitle;
 };
 
 export interface StreamClock {

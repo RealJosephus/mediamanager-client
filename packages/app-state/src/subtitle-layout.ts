@@ -23,6 +23,53 @@ export function swapSubtitleLayout(layout: SubtitleLayout): SubtitleLayout {
     lock: layout.lock === 'none' ? 'none' : layout.lock === 'primary' ? 'secondary' : 'primary' };
 }
 
+type ManifestStream = Pick<import('@mediamanager/plugin-sdk').SourcePreparedStream, 'mediaSourceId' | 'extension' | 'isHls'>;
+interface ManifestTrack {
+  id: number;
+  title?: string | null;
+  language?: string | null;
+  forced?: boolean;
+  hearingImpaired?: boolean;
+  captionService?: string;
+  external?: boolean;
+}
+
+/** In-memory only. A manifest rendition has no provider stream index and
+ * the player may assign its old ID to another language on the next load. */
+export interface ManifestSubtitle {
+  edition: string;
+  identity?: string;
+}
+
+function adaptive(stream: ManifestStream) {
+  return stream.isHls || /^(m3u8|mpd)$/i.test(stream.extension ?? '');
+}
+
+function identity(track: ManifestTrack) {
+  if (track.external) return;
+  const language = track.language?.trim().toLowerCase().replaceAll('_', '-') || '';
+  const title = track.title?.trim() || '';
+  if ((!language || language === 'und') && !title && !track.captionService) return;
+  if (language.length > 64 || title.length > 512 || /[?#]|:\/\/|(?:token|secret|api_key)=/i.test(title + language)) return;
+  return JSON.stringify([language, title, track.captionService, !!track.forced, !!track.hearingImpaired]);
+}
+
+export function manifestSubtitle(stream: ManifestStream, tracks: readonly ManifestTrack[], id?: number): ManifestSubtitle | undefined {
+  if (id === undefined || id === -1 || !adaptive(stream) || !stream.mediaSourceId) return;
+  const selected = tracks.find(track => track.id === id);
+  if (!selected || selected.external) return;
+  const key = identity(selected);
+  // Remember ambiguous selections as unavailable, so an unrelated default
+  // cannot silently replace the user's choice on re-open.
+  return { edition: stream.mediaSourceId, identity: key && tracks.filter(track => identity(track) === key).length === 1 ? key : undefined };
+}
+
+export function resolveManifestSubtitle(stream: ManifestStream, tracks: readonly ManifestTrack[], choice: ManifestSubtitle) {
+  if (!choice.identity || !adaptive(stream) || stream.mediaSourceId !== choice.edition) return;
+  const matching = tracks.filter(track => identity(track) === choice.identity);
+  if (matching.length === 1) return matching[0]!.id;
+}
+
 /** Indices belong to the negotiated source and edition, never to the renderer. */
 export interface SubtitlePair {
   primary: number;

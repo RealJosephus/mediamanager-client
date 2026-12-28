@@ -1,5 +1,6 @@
 import { message as localText } from '@mediamanager/i18n';
 import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
+import { manifestSubtitle, resolveManifestSubtitle, type ManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { PlayerPanels } from './player-panels';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import { applySoundCommand, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
@@ -393,6 +394,7 @@ function trackSelection(player: LibraryPlayer, stream: LibraryStream, rewind?: R
 type SamiChannel = NonNullable<LibraryPlayer['captions']>['tracks'][number]['sami'];
 type LocalTracks = ReturnType<typeof trackSelection> & {
   samiPrimary?: SamiChannel; samiSecondary?: SamiChannel;
+  manifestPrimary?: ManifestSubtitle; manifestSecondary?: ManifestSubtitle;
   secondary?: number; primaryDelay?: number; secondaryDelay?: number;
   layout?: import('@mediamanager/app-state/subtitle-layout').SubtitleLayout;
 };
@@ -404,9 +406,12 @@ function localTracks(player: LibraryPlayer, stream: LibraryStream, rewind?: Rewi
   const secondary = secondaryId === -1 ? -1 : menu && [...menu.byIndex].find(([, id]) => id === secondaryId)?.[0];
   const selection = trackSelection(player, stream, rewind);
   const channel = (id?: number) => menu?.menu.tracks.find(track => track.id === id)?.sami;
+  const rendition = (id?: number) => menu && manifestSubtitle(stream, menu.menu.tracks, id);
   return { ...selection, secondary, layout: menu?.menu.layout?.(),
     samiPrimary: selection.subtitle === undefined ? channel(menu?.menu.selected()) : undefined,
     samiSecondary: secondary === undefined ? channel(secondaryId) : undefined,
+    manifestPrimary: selection.subtitle === undefined ? rendition(menu?.menu.selected()) : undefined,
+    manifestSecondary: secondary === undefined ? rendition(secondaryId) : undefined,
     primaryDelay: menu?.menu.delayMs?.(0), secondaryDelay: menu?.menu.delayMs?.(1) };
 }
 
@@ -418,12 +423,20 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
     const id = tracks.audio === -1 ? -1 : audioIds(audio, stream).get(tracks.audio);
     if (id !== undefined && audio.selected() !== id) await audio.select(id);
   }
-  async function restoreCaption(index: number | undefined, sami: SamiChannel, second = false) {
+  let unavailable = false;
+  async function restoreCaption(index: number | undefined, sami: SamiChannel, manifest: ManifestSubtitle | undefined, second = false) {
     const captions = captionMenu(player, stream);
-    if (signal.aborted || !captions) return;
-    const slot = second ? captions.menu.secondary : captions.menu;
-    if (!slot) return;
+    if (signal.aborted) return;
+    const slot = second ? captions?.menu.secondary : captions?.menu;
+    if (!captions || !slot) { unavailable ||= !!manifest; return; }
     let id = index === undefined ? undefined : index === -1 ? -1 : captions.byIndex.get(index);
+    if (manifest) {
+      id = resolveManifestSubtitle(stream, captions.menu.tracks, manifest);
+      if (id === undefined || second && captions.menu.selected() === id) {
+        unavailable = true;
+        id = -1;
+      }
+    }
     if (sami) {
       if (!stream.externalSubtitles.some(file => file.index === sami.index && file.format === 'sami'))
         throw Error(localText('player:subtitleUnavailable'));
@@ -442,15 +455,16 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
     if (id !== undefined && id !== slot.selected() && (!second || id === -1 || captions.menu.selected() !== id))
       await slot.select(id);
   }
-  await restoreCaption(tracks.subtitle, tracks.samiPrimary);
+  await restoreCaption(tracks.subtitle, tracks.samiPrimary, tracks.manifestPrimary);
   if (!signal.aborted && delays.audio) await player.audio?.delay?.(delays.audio);
   const primaryDelay = tracks.primaryDelay ?? delays.subtitle;
   if (!signal.aborted && (primaryDelay || tracks.primaryDelay !== undefined)) await player.captions?.delay(primaryDelay);
-  if (!signal.aborted && player.captions?.secondary && (tracks.secondary !== undefined || tracks.samiSecondary)) {
-    await restoreCaption(tracks.secondary, tracks.samiSecondary, true);
-    if (!signal.aborted && tracks.secondaryDelay !== undefined) await player.captions.secondary.delay(tracks.secondaryDelay);
-    if (!signal.aborted && tracks.layout) await player.captions.setLayout?.(tracks.layout);
+  if (!signal.aborted && (tracks.secondary !== undefined || tracks.samiSecondary || tracks.manifestSecondary)) {
+    await restoreCaption(tracks.secondary, tracks.samiSecondary, tracks.manifestSecondary, true);
+    if (!signal.aborted && tracks.secondaryDelay !== undefined) await player.captions?.secondary?.delay(tracks.secondaryDelay);
+    if (!signal.aborted && tracks.layout) await player.captions?.setLayout?.(tracks.layout);
   }
+  if (unavailable && !signal.aborted) throw Error(localText('player:subtitleUnavailable'));
 }
 
 export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
@@ -676,7 +690,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           decoder, {
             mediaSourceId: options.previous?.mediaSourceId ?? (!movie.versionIdIsPlaceholder ? movie.versionId :
               resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined),
-            preferSeparateSubtitles: (restore?.tracks.secondary ?? -1) >= 0 || undefined,
+            preferSeparateSubtitles: (restore?.tracks.secondary ?? -1) >= 0 || !!restore?.tracks.manifestSecondary || !!restore?.tracks.samiSecondary || undefined,
             recoveryId, preferredTier: options.previous?.preferredTier, subtitleStreamIndex: restore?.tracks.subtitle ?? selection?.subtitle,
             qualityId: options.quality?.id, audioStreamIndex: options.audioStreamIndex ?? failure?.audioStreamIndex ?? selection?.audio,
             supportsExternalAudio: decoder && !movie.protectedContent && (playback.nativeSurface === true ||

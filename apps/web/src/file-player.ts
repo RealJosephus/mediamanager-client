@@ -170,7 +170,7 @@ export interface FilePlayback {
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: CaptionSlot & {
     tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean;
-      document?: 'ttml' | 'tx3g'; forced?: boolean; captionService?: string;
+      document?: 'ttml' | 'tx3g'; title?: string; forced?: boolean; captionService?: string; hearingImpaired?: boolean;
       sami?: { index: number; channel: string | number } }[];
     secondary?: CaptionSlot;
     swap?(): Promise<void>;
@@ -343,7 +343,8 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement, changes?: strin
   const options = () => !player.getSubtitleStreams && player.getSelectedSubtitleStreamId() === -1 ? [] :
     subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
       id: s.id, index: s.captionService ? undefined : s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle,
-      language: s.language, captionService: s.captionService, document: s.documentSubtitle,
+      language: s.language, title: s.title, captionService: s.captionService, document: s.documentSubtitle,
+      hearingImpaired: s.hearingImpaired,
       get label() {
         const label = s.title || mediaLanguageName(s.language) || s.captionService || t('player:numberedTrack', { number: s.id + 1 });
         return [label, s.captionService !== label && s.captionService, s.teletextPage,
@@ -420,6 +421,7 @@ function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters 
 }
 
 export interface NetworkMovie {
+  mediaSourceId?: string;
   localRecovery?: import('@mediamanager/app-state/playback-recovery').LocalRecovery;
   mediaReferrer?: string;
   sourcePluginId?: string;
