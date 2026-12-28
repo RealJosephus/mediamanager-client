@@ -48,6 +48,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {{
  * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
  * reviewPolicy?(id: string): Promise<ConfigurationReview>,
+ * reviewApproval?: ReviewConfiguration,
  * rename(id: string, previous: string, name: string, consume: () => void): Promise<void>,
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */

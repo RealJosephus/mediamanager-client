@@ -174,7 +174,8 @@ export function accountAdmin(tr, request, { currentUser, postDeletes = false, in
   async function act(operation, inputs, baseline, ensure, signal) {
     if (operation === 'approveAccountSignIn' && approvals) {
       const { id } = profile(baseline);
-      return approvals.approve(id, /** @type {User} */ (baseline.record), inputs.signInCode, tr, ensure, reviewConfiguration, signal);
+      return approvals.approve(id, /** @type {User} */ (baseline.record), inputs.signInCode, tr, ensure,
+        accountEditor?.reviewApproval ?? reviewConfiguration, signal);
     }
     if (operation === 'uploadProfileImage' || operation === 'deleteProfileImage') return changeImage(operation, inputs, baseline, ensure);
     const clear = /** @type {Map<string, HistoryAction> | undefined} */ (baseline.history)?.get(operation);

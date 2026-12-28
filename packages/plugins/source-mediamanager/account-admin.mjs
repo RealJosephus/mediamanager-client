@@ -48,6 +48,18 @@ export function accountEditor(request) {
         return form.write(target + projection, options);
       } };
     },
+    async reviewApproval(path, signal) {
+      const id = path.slice('Users/'.length);
+      const form = await review(path + projection, signal);
+      if (!delegated(validate(id, form.document).Policy)) return form;
+      // Check the same grant set in the form and inside the server's
+      // authorization transaction, including changes after this read.
+      return { ...form, write(target, options) {
+        if (!target.startsWith('QuickConnect/Authorize?')
+          || new URLSearchParams(target.slice(target.indexOf('?') + 1)).get('userId') !== id) throw new Error('forbidden');
+        return form.write(target + '&' + projection.slice(1), options);
+      } };
+    },
     async rename(id, previous, Name, consume) {
       const { document, commit } = await review('Users/' + id);
       const { Id, Name: current, Configuration, Policy } = validate(id, document);

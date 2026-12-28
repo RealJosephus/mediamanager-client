@@ -16,6 +16,39 @@ import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/s
 const address = 'https://library.example/subpath';
 const id = 'a'.repeat(32);
 
+test('managed pairing reviews delegated permissions and only opts in on servers that return them', async () => {
+  for (const extended of [false, true]) {
+    let download = false;
+    const writes: string[] = [];
+    const query = 'includeSubtitlePermissions=true';
+    const request: import('../../packages/plugins/media-browser-admin.mjs').AdminRequest = async (path, init) => {
+      if (path === 'System/Info') return Response.json({ Id: 'home', Version: '1' });
+      if (path === 'System/Configuration') return Response.json({ QuickConnectAvailable: true });
+      if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'English', ThreeLetterISOLanguageName: 'eng' }]);
+      if (path === 'Users/' + id + '?' + query) return Response.json({ Id: id, ServerId: 'home', Name: 'Film club',
+        Configuration: { EnableNextEpisodeAutoPlay: true }, Policy: { IsDisabled: false, IsAdministrator: false,
+          EnableLyricManagement: false, ...(extended && { EnableEmbySubtitleDownloading: download, EnableEmbySubtitleDeletion: false }) },
+      }, { headers: { ETag: '"reviewed"' } });
+      assert.equal(init?.method, 'POST');
+      assert.equal(new Headers(init.headers).get('if-match'), '"reviewed"');
+      writes.push(path);
+      return Response.json(true);
+    };
+    const session = adminOperations(request, address, { accountEditor: accountEditor(request),
+      approvals: accountApprovals(request, 'home', () => true), reviewConfiguration: configurationEditor(request) });
+    const form = await session.loadAdminState('user:' + id, undefined, 'en-US');
+    const approve = () => session.performAdminAction('approveAccountSignIn', { signInCode: '019 725' }, form.baselineSnapshot);
+    if (extended) {
+      download = true;
+      await assert.rejects(approve(), /configuration-changed/);
+      assert.deepEqual(writes, []);
+      download = false;
+    }
+    assert.equal((await approve()).outcome, 'completed');
+    assert.deepEqual(writes, ['QuickConnect/Authorize?code=019725&userId=' + id + (extended ? '&' + query : '')]);
+  }
+});
+
 test('managed pairing is bound to the reviewed account and server and never publishes or replays a device code', async () => {
   const account = { Id: id, ServerId: 'home', Name: 'Film club', Configuration: { EnableNextEpisodeAutoPlay: true },
     Policy: { IsDisabled: false, IsAdministrator: false, EnableMediaPlayback: true } };
