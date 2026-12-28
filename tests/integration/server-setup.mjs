@@ -149,9 +149,9 @@ test('Emby review hides private evidence and distinguishes follow-ups without an
   const signal = new AbortController().signal;
   const counts = { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 1, retained: 0, inferred: 0 };
   const actions = [], id = randomUUID(), serverId = randomUUID();
-  const review = async (issueCounts, locale = 'en-US') => {
+  const review = async (issueCounts, locale = 'en-US', loginNames = ['Needs attention']) => {
     const flow = migrationFlow({ guideTopic: 'from-emby', address: 'https://library.invalid', locale }, async request => {
-      if (request.action === 'status') return { state: 'done', direction: 'from-emby', id, activation: { disabledAccounts: 1, serverId },
+      if (request.action === 'status') return { state: 'done', direction: 'from-emby', id, activation: { disabledAccounts: 1, loginNames, serverId },
         receipt: { output: '/migration/new', report: '/migration/private/report.json', verified: false, ready: true, loginReviews: 1,
           issues: Object.values(issueCounts).reduce((a, b) => a + b, 0), conflicts: issueCounts.conflict, issueCounts,
           evidence: 'PRIVATE-EVIDENCE' } };
@@ -165,14 +165,19 @@ test('Emby review hides private evidence and distinguishes follow-ups without an
   const all = { conflict: 1, missing: 2, external: 3, 'origin-only': 4, 'requires-action': 6, retained: 7, inferred: 8 };
   const blocked = (await review(all)).result;
   assert.equal(blocked.schema, undefined);
+  assert.doesNotMatch(blocked.description, /Needs attention/);
   assert.match(blocked.description, /2 · Missing files/);
   assert.match(blocked.description, /5 · Manual changes/);
   assert.doesNotMatch(blocked.description, /MEDIAMANAGER_INSTANCE/);
   assert.match((await review(all, 'zh-CN')).result.description, /4 · 仅原端保留/);
   await assert.rejects(review({ ...counts, 'requires-action': 0 }), /response/);
   await assert.rejects(review({ ...counts, unknown: 1 }), /response/);
+  await assert.rejects(review(counts, 'en-US', []), /response/);
+  await assert.rejects(review(counts, 'en-US', [{}]), /response/);
+  assert.match((await review(counts, 'zh-CN', ['张\n三'])).result.description, /• 张�三/);
   const { flow, result } = await review(counts);
   assert.equal(result.title, 'Account review required');
+  assert.match(result.description, /• Needs attention/);
   assert.deepEqual(result.schema.sections[0].fields.map(field => field.id), ['switchServer']);
   assert.deepEqual(actions, []);
   const accepted = await flow.submit({ switchServer: true }, signal);

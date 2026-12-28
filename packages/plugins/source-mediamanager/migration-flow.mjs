@@ -151,7 +151,7 @@ export function migrationFlow(context, send, firstRun = false) {
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
     const emby = direction?.endsWith('-emby');
-    const actions = emby ? exchangeReview(result, tr) : '';
+    let actions = emby ? exchangeReview(result, tr) : '';
     const okay = result.verified === true && result.ready !== false && !actions;
     if (result.databaseOnly) {
       if (!okay || direction !== 'to-jellyfin' || !result.receiver || !/^[0-9a-f]{64}$/.test(result.streamSha256))
@@ -165,6 +165,13 @@ export function migrationFlow(context, send, firstRun = false) {
     const target = data.activation;
     const accounts = direction === 'from-emby' && result.loginReviews > 0 && result.loginReviews === result.issues &&
       result.ready === true && target?.disabledAccounts === result.loginReviews;
+    if (accounts) {
+      const names = target.loginNames;
+      if (!Array.isArray(names) || names.length !== result.loginReviews ||
+        names.some(name => typeof name !== 'string' || !name.trim()) || new Set(names).size !== names.length) throw Error('response');
+      const affected = names.map(name => '• ' + clean(name)).join('\n');
+      if (affected.length <= 2048) actions += '\n' + affected;
+    }
     const lines = [
       actions,
       pendingLogins(result.pendingLogins),
