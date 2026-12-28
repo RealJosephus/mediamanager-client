@@ -563,6 +563,53 @@ for (const profile of profiles) {
     await assert.rejects(session.listRecordingTimers!(), /response/);
   });
 
+  test(profile.name + ' rechecks the recording, its airing and the active timer before cancellation', async t => {
+    const timer = { ...defaultTimer, Id: 'capture-timer', Status: 'InProgress' };
+    const recording = { Id: '8'.repeat(32), Name: 'Series', EpisodeTitle: timer.Name, Type: 'Recording',
+      Status: timer.Status, TimerId: timer.Id, StartDate: timer.StartDate, EndDate: timer.EndDate, PlayAccess: 'None' };
+    const { session, requests } = await fixture(profile, ({ path, method, match }) => {
+      if (path === 'LiveTv/Recordings') return Response.json({ Items: [recording] });
+      if (path === 'LiveTv/Recordings/' + recording.Id) return Response.json(recording);
+      if (path === 'LiveTv/Timers/' + timer.Id && method === 'GET') return timerResponse(timer);
+      assert.equal(path, 'LiveTv/Timers/' + timer.Id + (profile.name === 'Emby' ? '/Delete' : ''));
+      assert.equal(method, profile.name === 'Emby' ? 'POST' : 'DELETE');
+      assert.equal(match, profile.name === 'MediaManager' ? '"schedule,1"' : null);
+      return empty();
+    });
+    const hub = createLibraryHub([{ manifest: { id: 'capture-test', name: 'Guide', version: '1.0.0', slot: 'source',
+      sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback'] }, connect: async () => session }], '1');
+    t.after(() => hub.close());
+    const { slotId } = await hub.connectSlot({ pluginId: 'capture-test', values: {}, deviceId: 'A' });
+    const { entries } = await hub.recordings(slotId);
+    assert.equal(entries.length, 1);
+    const [row] = entries;
+    assert.ok(row?.inProgress && row.timerId);
+    assert.equal(row.episodeTitle, timer.Name);
+    assert.equal(row.canPlay, false);
+    const expected = await hub.activeRecordingTimer(slotId, row.id, row.timerId);
+    assert.equal(expected.recordingId, recording.Id);
+    assert.equal(expected.canEdit, false);
+    const cancel = () => hub.cancelRecordingTimer(slotId, timer.Id, false, expected);
+    await assert.rejects(hub.editRecordingTimer(slotId, timer.Id, false,
+      { prePaddingSeconds: 30, postPaddingSeconds: 70, expected }), /timer-changed/);
+    recording.TimerId = 'other-timer';
+    await assert.rejects(cancel(), /timer-changed/);
+    await assert.rejects(hub.activeRecordingTimer(slotId, row.id, row.timerId), /timer-changed/);
+    recording.TimerId = timer.Id;
+    recording.EndDate = guideEnd;
+    await assert.rejects(cancel(), /timer-changed/);
+    recording.EndDate = timer.EndDate;
+    recording.Status = 'Completed';
+    await assert.rejects(cancel(), /timer-changed/);
+    recording.Status = timer.Status;
+    timer.Status = 'Completed';
+    await assert.rejects(cancel(), /timer-changed/);
+    timer.Status = 'InProgress';
+    assert.equal(requests.filter(row => row.method !== 'GET').length, 0);
+    await cancel();
+    assert.equal(requests.filter(row => row.method !== 'GET').length, 1);
+  });
+
   test(profile.name + ' merges active and archived recordings without shifting the server cursor', async () => {
     const active = { Id: '8'.repeat(32), Name: 'In progress', Type: 'Video' };
     const previous = { Id: '9'.repeat(32), Name: 'Highlights', Type: 'Episode', UserData: { PlaybackPositionTicks: 150000000 } };

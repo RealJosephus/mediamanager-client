@@ -2320,8 +2320,18 @@ export function createLibraryHub(
       if (!session.listRecordings) throw new Error('unsupported');
       const page = await withPersonalAccess(slotId, 'online', () => session.listRecordings!(offset, 30));
       return { next: page.next, entries: page.entries.map(row => ({ ...row,
+        timerId: row.inProgress && session.recordingTimer && session.cancelRecordingTimer ? row.timerId : undefined,
         canPlay: row.canPlay && session.playbackAllowed !== false && !!session.prepare && !!session.update,
       })) };
+    },
+    async activeRecordingTimer(slotId: string, recordingId: string, timerId: string) {
+      const session = liveSession(slotId, true);
+      if (!session.recordingTimer || !session.cancelRecordingTimer) throw new Error('unsupported');
+      if (!recordingId || !timerId) throw new Error('timer-changed');
+      const timer = await withPersonalAccess(slotId, 'online', () => session.recordingTimer!(timerId, false, recordingId));
+      if (liveSession(slotId, true) !== session) throw new Error('forbidden');
+      if (timer.series || timer.id !== timerId || timer.recordingId !== recordingId) throw new Error('timer-changed');
+      return timer;
     },
     async recordingTimers(slotId: string) {
       const session = liveSession(slotId);

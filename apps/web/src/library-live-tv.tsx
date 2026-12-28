@@ -44,6 +44,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     suggestedPrograms: (...args) => source.call('suggestedPrograms', ...args),
     recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
+    activeRecordingTimer: (...args) => source.call('activeRecordingTimer', ...args),
     programTimer: (...args) => source.call('programTimer', ...args),
     recordingDefaults: (...args) => source.call('recordingDefaults', ...args),
     scheduleRecording: (...args) => source.call('scheduleRecording', ...args),
@@ -185,7 +186,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             {guide.fields.map(field => <TimerField key={field.label} field={field} />)}
             <div className="dialog-actions live-save">
               {timer ? <>
-                <RecordingAction guide={guide} action="save" label={t('library:saveTimer')} />
+                {timer.canEdit !== false && <RecordingAction guide={guide} action="save" label={t('library:saveTimer')} />}
                 <RecordingAction guide={guide} action="cancel" label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} />
               </> : <RecordingAction guide={guide} action={settings.series ? 'series' : 'program'}
                 label={t(settings.series ? 'library:recordSeries' : 'library:recordProgram')} />}
@@ -217,10 +218,14 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       </> : guide.isRecordings ? <>
         {!guide.loading && !guide.error && (!guide.recordings.length
           ? <EmptyState icon="film" title={t('library:noRecordings')} /> : <ul className="live-list">
-          {guide.recordings.map(row => <li key={row.id}><button data-live-item={row.id} disabled={!canWatch || !row.canPlay} onClick={() => play(row)}>
-            <Icon name="play" size={18} /><strong dir="auto">{row.title}</strong>
-            <span>{recordingInfo(guide, row, t)}</span>
-          </button></li>)}
+          {guide.recordings.map(row => <li className="live-capture" key={row.id}>
+            <button data-live-item={row.id} disabled={!canWatch || !row.canPlay} onClick={() => play(row)}>
+              <Icon name="play" size={18} /><strong dir="auto">{row.title}</strong>
+              <span>{recordingInfo(guide, row, t)}</span>
+            </button>
+            {canRecord && row.inProgress && row.timerId && <button className="live-capture-options" data-live-item={'timer:' + row.id}
+              onClick={() => guide.inspectRecording(row)}><Icon name="clock" size={18} />{t('library:customizeTimer')}</button>}
+          </li>)}
         </ul>)}
         <div className="library-nav">
           {guide.hasPrevious && <button className="secondary" disabled={guide.loading} onClick={guide.previousPage}>{t('library:previousRecordings')}</button>}

@@ -22,7 +22,8 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   let reservation;
   const start = new Date(Date.now() - 1800000).toISOString(), end = new Date(Date.now() + 1800000).toISOString();
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
-  const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Video', ChannelName: 'Studio TV' };
+  const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Recording', ChannelName: 'Studio TV',
+    TimerId: 'active-slot', Status: 'InProgress', StartDate: start, EndDate: end };
   const requests = [];
   const tagReads = [], filteredReads = [];
   const tagRows = [{ Id: 'coast', Name: 'Coastal' },
@@ -133,8 +134,18 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     }
     if (path === 'LiveTv/Recordings') {
       if (refreshRecordings) await refreshRecordings.promise;
-      return json({ Items: url.searchParams.has('IsInProgress') ? [capture] :
+      return json({ Items: url.searchParams.has('IsInProgress') ? (capture.TimerId ? [capture] : []) :
         [capture, { Id: '9'.repeat(32), Name: 'Evening report', Type: 'Episode' }] });
+    }
+    if (path === 'LiveTv/Recordings/' + capture.Id) return json(capture);
+    if (path === 'LiveTv/Timers/active-slot') {
+      if (req.method === 'DELETE') {
+        if (req.headers['if-match'] !== '"capturing"') return res.writeHead(412).end();
+        Object.assign(capture, { Type: 'Video', TimerId: null, Status: null });
+        return res.writeHead(204).end();
+      }
+      res.setHeader('ETag', '"capturing"');
+      return json({ ...item, Id: 'active-slot', Name: 'Ongoing broadcast', Status: 'InProgress' });
     }
     if (path === 'Items/' + capture.Id + '/PlaybackInfo') return json({
       PlaySessionId: 'b'.repeat(32), MediaSources: [{ Id: 'capture-Edition-A', Container: 'ts', SupportsTranscoding: true,
@@ -787,6 +798,30 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     account.Policy.EnableMediaPlayback = true;
     announce('UserUpdated', { Policy: { EnableMediaPlayback: false } });
     await recording.and(page.locator(':enabled')).waitFor();
+    const linkedOptions = button('Program recording options');
+    await linkedOptions.click();
+    await button('Cancel recording').waitFor();
+    assert.equal(await button('Save timer').count(), 0);
+    await button('Cancel recording').click();
+    await keep.and(page.locator(':focus')).waitFor();
+    await keep.click();
+    await button('Back').click();
+    await linkedOptions.and(page.locator(':focus')).waitFor();
+    await linkedOptions.click();
+    await button('Cancel recording').click();
+    capture.TimerId = 'replacement';
+    await button('Confirm cancellation').click();
+    await page.getByRole('alert').filter({ hasText: 'This timer changed on the server.' }).waitFor();
+    const stops = () => requests.filter(req => req.method === 'DELETE' && req.path === 'LiveTv/Timers/active-slot');
+    assert.equal(stops().length, 0);
+    capture.TimerId = 'active-slot';
+    await button('Back').click();
+    await linkedOptions.click();
+    await button('Cancel recording').click();
+    await button('Confirm cancellation').click();
+    await page.getByRole('button', { name: /Current recording.*Recorded/ }).waitFor();
+    assert.equal(await linkedOptions.count(), 0);
+    assert.equal(stops().length, 1);
     await button('On now').click();
     await station.getByRole('button', { name: 'Watch live' }).waitFor();
     assert.equal(requests.slice(beforeRevocation).filter(req => req.path.endsWith('/PlaybackInfo')).length, 0);

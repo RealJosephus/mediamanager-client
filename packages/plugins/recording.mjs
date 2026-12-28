@@ -9,6 +9,14 @@ function seconds(value) {
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+/** @param {unknown} value @param {(value: string) => string} identifier */
+export function timerLink(value, identifier) {
+  if (value == null || value === '' || value === '00000000000000000000000000000000'
+    || value === '00000000-0000-0000-0000-000000000000') return undefined;
+  if (typeof value !== 'string') throw new Error('response');
+  return identifier(value);
+}
+
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingTimer} Timer */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingDefaults} Defaults */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingScheduleRequest} Schedule */
@@ -123,6 +131,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
       ...settings(row, series), id: identifier(row.Id), title: String(row.Name ?? row.ProgramInfo?.Name ?? row.ChannelName ?? row.Id),
       programId: row.ProgramId ?? undefined, channelId: row.ChannelId ? identifier(row.ChannelId) : undefined,
       channelName: row.ChannelName ?? undefined, status: row.Status ?? undefined,
+      ...(!series && row.Status === 'InProgress' && { canEdit: false }),
       startIso: row.StartDate ? instant(row.StartDate) : undefined, endIso: row.EndDate ? instant(row.EndDate) : undefined,
     };
   }
@@ -181,15 +190,29 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     const headers = conditional ? { 'If-Match': strongETag(response) } : undefined;
     return { current, headers, fresh: describe(current, series) };
   }
+  /** @param {Timer} timer @param {string} recordingId @param {AbortSignal} [signal] */
+  async function checkCapture(timer, recordingId, signal) {
+    if (timer.series || timer.status !== 'InProgress') throw new Error('timer-changed');
+    const path = 'LiveTv/Recordings/' + encodeURIComponent(identifier(recordingId));
+    const row = await (await request(path, { signal: bounded(signal) }).catch(recorderFailure)).json();
+    if (row?.Id !== recordingId || timerLink(row.TimerId, identifier) !== timer.id || row.Status !== 'InProgress'
+      || row.StartDate && timer.startIso !== instant(row.StartDate) || row.EndDate && timer.endIso !== instant(row.EndDate)) {
+      throw new Error('timer-changed');
+    }
+  }
   /** @type {NonNullable<Session['recordingTimer']>} */
-  const recordingTimer = async (id, series) => {
+  const recordingTimer = async (id, series, recordingId) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
-    return (await reread(path, id, series)).fresh;
+    const { fresh } = await reread(path, id, series);
+    if (recordingId === undefined) return fresh;
+    await checkCapture(fresh, recordingId);
+    return { ...fresh, recordingId };
   };
   /** @type {NonNullable<Session['editRecordingTimer']>} */
   const editRecordingTimer = async (id, series, edit, signal) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
     const { current, headers, fresh } = await reread(path, id, series, signal);
+    if (fresh.canEdit === false || edit.expected?.canEdit === false || edit.expected?.recordingId !== undefined) throw new Error('timer-changed');
     if (edit.expected) assertTarget(edit.expected, fresh);
     mergeEdit(current, fresh, edit);
     await request(path, { method: 'POST', headers, body: JSON.stringify(current), signal: bounded(signal) }).catch(recorderFailure);
@@ -204,6 +227,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
       if (expected.title !== fresh.title || expected.status !== fresh.status || !sameSettings(expected, fresh)) {
         throw new Error('timer-changed');
       }
+      if (expected.recordingId !== undefined) await checkCapture(fresh, expected.recordingId, signal);
     }
     await remove(path, state?.headers, bounded(signal)).catch(recorderFailure);
   };
@@ -241,10 +265,12 @@ export function recordingList(read, userId, identifier) {
       read('LiveTv/Recordings', new URLSearchParams({ ...base, StartIndex: String(offset), Limit: String(limit + 1) })),
     ]);
     const activeIds = new Set(active.Items.map(row => identifier(row.Id)));
+    if (activeIds.size !== active.Items.length) throw new Error('response');
     /** @param {Record<string, any>} row */
     function entry(row) {
       const id = identifier(row.Id);
       if (typeof row.Name !== 'string') throw new Error('response');
+      const inProgress = activeIds.has(id) || row.Status === 'InProgress' || row.IsRecording === true;
       const duration = Number.isFinite(row.RunTimeTicks) ? Math.max(0, row.RunTimeTicks / 10000000) : 0;
       const resume = row.UserData?.PlaybackPositionTicks;
       return {
@@ -254,7 +280,9 @@ export function recordingList(read, userId, identifier) {
         channelName: typeof row.ChannelName === 'string' ? row.ChannelName : undefined,
         canPlay: row.PlayAccess !== 'None' && !row.IsFolder && (row.MediaType === 'Video'
           || ['Movie', 'Episode', 'Video', 'Recording', 'LiveTvRecording'].includes(row.Type)),
-        inProgress: activeIds.has(id),
+        inProgress,
+        ...(inProgress && row.Status === 'InProgress' && { timerId: timerLink(row.TimerId, identifier) }),
+        ...(typeof row.EpisodeTitle === 'string' && row.EpisodeTitle.trim() && row.EpisodeTitle !== row.Name && { episodeTitle: row.EpisodeTitle }),
       };
     }
     const archived = all.Items.slice(0, limit).filter(row => !activeIds.has(row.Id)).map(entry);

@@ -859,6 +859,9 @@ export interface SourceSuggestedProgram extends SourceEpgProgram {
 export interface SourceRecordingEntry extends SourceCatalogEntry {
   inProgress: boolean;
   canPlay: boolean;
+  /** Offer timer management only when the source can verify this recording's current link. */
+  timerId?: string;
+  episodeTitle?: string;
   channelName?: string;
   recordedAt?: string;
 }
@@ -899,6 +902,9 @@ export interface SourceRecordingDefaults extends SourceSeriesRecordingOptions {
 export interface SourceRecordingTimer extends SourceRecordingDefaults {
   id: string;
   title: string;
+  /** When opened from a growing file, recheck the link before cancellation. */
+  recordingId?: string;
+  canEdit?: boolean;
   channelId?: string;
   channelName?: string;
   programId?: string;
@@ -1363,7 +1369,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
   /** Fetch one existing recording or series rule by its account-local identity. */
-  recordingTimer?(id: string, series: boolean): Promise<SourceRecordingTimer>;
+  recordingTimer?(id: string, series: boolean, recordingId?: string): Promise<SourceRecordingTimer>;
   editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit, signal?: AbortSignal): Promise<void>;
   cancelRecordingTimer?(id: string, series: boolean, expected?: SourceRecordingTimer, signal?: AbortSignal): Promise<void>;
   searchSyncItems?(term: string, offset: number, seriesId?: string): Promise<import('./presentation.ts').SourceCardPage>;

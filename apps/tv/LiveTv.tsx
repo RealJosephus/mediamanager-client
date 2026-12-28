@@ -124,7 +124,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
           </View>;
         })}
         {timer ? <>
-          <Action label={t('library:saveTimer')} disabled={!guide.canSave} press={() => void guide.save()} />
+          {timer.canEdit !== false && <Action label={t('library:saveTimer')} disabled={!guide.canSave} press={() => void guide.save()} />}
           <Action label={t(timer.series ? 'library:cancelSeriesTimer' : 'library:cancelTimer')} press={guide.requestCancel} />
         </> : <Action label={t(settings.series ? 'library:recordSeries' : 'library:recordProgram')} primary
           disabled={!guide.canSchedule} press={() => void guide.schedule(settings.series)} />}
@@ -156,8 +156,11 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
         data={guide.recordings} keyExtractor={row => row.id}
         ListEmptyComponent={<Text className="text-secondary text-lg">{t('library:noRecordings')}</Text>}
-        renderItem={({ item }) => <View className="p-2"><Action label={[item.title, recordingInfo(guide, item, t)].join(' · ')}
-          disabled={!canWatch || !item.canPlay} press={() => watch(item)} /></View>} />}
+        renderItem={({ item }) => <View className="p-2 gap-2"><Action label={[item.title, recordingInfo(guide, item, t)].join(' · ')}
+          disabled={!canWatch || !item.canPlay} press={() => watch(item)} />
+          {canRecord && item.inProgress && item.timerId && <Action label={t('library:customizeTimer')}
+            press={() => guide.inspectRecording(item)} />}
+        </View>} />}
     </> : guide.timersOpen ? <>
       {guide.loading ? <Text className="text-secondary text-lg">{t('library:loading')}</Text> : !guide.error && <FlashList
         data={guide.timers} keyExtractor={row => String(row.series) + row.id}

@@ -1,5 +1,5 @@
 // @ts-check
-import { programBadges } from './recording.mjs';
+import { programBadges, timerLink } from './recording.mjs';
 import { image } from './presentation-cards.mjs';
 import { orders } from './presentation-settings.mjs';
 
@@ -117,20 +117,13 @@ export function guidePrograms(read, request, userId, identifier, instant, explic
     return { startIso, endIso };
   };
 
-  /** @param {unknown} value */
-  function timerLink(value) {
-    if (value == null || value === '' || value === '00000000000000000000000000000000'
-      || value === '00000000-0000-0000-0000-000000000000') return undefined;
-    return identifier(value);
-  }
-
   /** @param {Row} row @returns {import('../plugin-sdk/src/index.ts').SourceEpgProgram} */
   function program(row) {
     const channelId = identifier(row.ChannelId), id = identifier(row.Id);
     if (typeof row.Name !== 'string') throw new Error('response');
     return { id, channelId, title: row.Name, overview: row.Overview ?? undefined,
       startIso: instant(row.StartDate), endIso: instant(row.EndDate), isSeries: row.IsSeries === true,
-      timerId: timerLink(row.TimerId), seriesTimerId: timerLink(row.SeriesTimerId), ...programBadges(row, explicitNewFlag) };
+      timerId: timerLink(row.TimerId, identifier), seriesTimerId: timerLink(row.SeriesTimerId, identifier), ...programBadges(row, explicitNewFlag) };
   }
 
   /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['epgGrid']>} */
