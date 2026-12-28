@@ -303,7 +303,7 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
     ['checksum', ebmlElement([0xbf], new Uint8Array(4))], ['unmarked-gap', gap],
   ]);
   for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section', 'lost-frame', 'shifted', 'no-time',
-    'wrong-length', ...unexpected.keys(), 'sparse-checksum']) {
+    'wrong-length', 'unsafe-ticks', ...unexpected.keys(), 'sparse-checksum']) {
     const sparse = ['unknown', 'missing-gap', 'extra-section', 'sparse-checksum'].includes(fault);
     const original = concat(file, tags);
     if (sparse) original.set([0x3f, 0xff, 0xff], start + 4);
@@ -324,7 +324,8 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
         if (fault === 'shifted') frame[4] = 1;
         const extra = fault === 'extra-section' ? tags : fault === 'sparse-checksum' ? unexpected.get('checksum') : undefined;
         const remainder = removed.length - (extra?.length ?? 0);
-        const encoded = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), fault === 'no-time' ? new Uint8Array() : timestamp,
+        const clock = fault === 'unsafe-ticks' ? ebmlElement([0xe7], Uint8Array.of(0, 0x20, 0, 0, 0, 0, 0, 1)) : timestamp;
+        const encoded = concat(Uint8Array.of(0x1f, 0x43, 0xb6, 0x75, 0xff), fault === 'no-time' ? new Uint8Array() : clock,
           fault === 'unknown' ? gap : extra ? concat(extra, Uint8Array.of(0xec, 0x84, 0, remainder >>> 16, remainder >>> 8, remainder))
             : unexpected.get(fault) ?? new Uint8Array(),
           fault === 'sibling' ? tags : fault === 'cut' ? frame.subarray(0, -1) : fault === 'lost-frame' ? new Uint8Array() : frame);
