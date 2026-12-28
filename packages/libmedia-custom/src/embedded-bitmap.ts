@@ -90,6 +90,7 @@ export class BitmapTimeline {
   private pending?: BitmapPacket;
   private bytes = 0;
   private partialBytes = 0;
+  private changedAt = Infinity;
   readonly format: BitmapUpdate['format'];
   readonly header: Uint8Array;
   constructor(update: BitmapUpdate) {
@@ -105,6 +106,13 @@ export class BitmapTimeline {
   }
   starts() {
     return Float64Array.from(this.displays, cue => cue.time);
+  }
+  /** All displays strictly before this clock keep the same index, palette
+   * and pixels. A SUP snapshot can span many independent input chunks. */
+  takeUnchangedBefore() {
+    const time = this.changedAt;
+    this.changedAt = Infinity;
+    return time;
   }
   /** Publish one snapshot per visible update, even for streams split over many segments. */
   append(update: BitmapUpdate, position: number) {
@@ -128,6 +136,7 @@ export class BitmapTimeline {
       throw Error('Bitmap subtitle buffer exceeded');
     }
     this.bytes += display.data.length;
+    this.changedAt = Math.min(this.changedAt, display.time);
     let at = this.displays.length;
     while (at && this.displays[at - 1]!.time > display.time) at--;
     this.displays.splice(at, 0, display);
@@ -138,7 +147,10 @@ export class BitmapTimeline {
     for (let i = 1; i < this.displays.length && this.displays[i]!.time <= position - 60000; i++) {
       if (this.displays[i]!.epoch) first = i;
     }
-    if (first) for (const display of this.displays.splice(0, first)) this.bytes -= display.data.length;
+    if (first) {
+      this.changedAt = -Infinity;
+      for (const display of this.displays.splice(0, first)) this.bytes -= display.data.length;
+    }
   }
   private finish() {
     const current = this.current;

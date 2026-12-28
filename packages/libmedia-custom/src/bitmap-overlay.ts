@@ -183,7 +183,9 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
           if (data.unchangedBefore !== undefined) {
             const start = starts?.[renderedIndex];
             if (start === undefined || start !== data.starts[renderedIndex] || start >= data.unchangedBefore) renderedIndex = -1;
-            else cueEnd = data.starts[renderedIndex + 1] ?? Infinity;
+            // A future display can shorten a cue, but must never extend
+            // a duration carried by the container or the subtitle itself.
+            else cueEnd = Math.min(cueEnd, data.starts[renderedIndex + 1] ?? Infinity);
           } else if (renderedIndex === (starts?.length ?? 0) - 1 || starts?.[renderedIndex] !== data.starts[renderedIndex]) {
             // A newly received clear composition can shorten the last cue.
             renderedIndex = -1;

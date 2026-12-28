@@ -181,6 +181,40 @@ for (const [dialogue, graphic] of [['ass', 'pgs'], ['srt', 'vobsub']]) {
   });
 }
 
+test('a later PGS clear does not blank or extend a paused composition', { timeout: 30000 }, async t => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 180 }, deviceScaleFactor: 1 });
+  t.after(() => page.close());
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('http://127.0.0.1:' + server.httpServer.address().port + '/pairing.html');
+  await page.evaluate(async () => {
+    await window.pairing.open();
+    await window.pairing.seek(2);
+    await window.pairing.enable('embedded');
+    await window.offerDisplay(0, 0, 3000);
+  });
+  const canvas = page.locator('.bitmap-subtitles canvas');
+  await canvas.waitFor();
+  const observed = await canvas.evaluate(async node => {
+    const changes = [];
+    const observer = new MutationObserver(records => changes.push(...records.map(change => change.attributeName)));
+    observer.observe(node, { attributes: true, attributeFilter: ['hidden', 'width', 'height'] });
+    await window.offerDisplay(1, 6000);
+    await window.offerDisplay(2, 9000);
+    observer.disconnect();
+    return { changes, hidden: node.hidden, alpha: node.getContext('2d').getImageData(5, 5, 1, 1).data[3] };
+  });
+  assert.deepEqual(observed, { changes: [], hidden: false, alpha: 255 });
+  await page.evaluate(() => window.pairing.delay('embedded', -2000));
+  await canvas.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.pairing.delay('embedded', 0));
+  await canvas.waitFor();
+  await page.evaluate(() => window.offerDisplay(1, 0));
+  await canvas.waitFor({ state: 'hidden' });
+  await page.evaluate(() => window.pairing.disable('embedded'));
+  assert.deepEqual(errors, []);
+});
+
 // Compare the actual final RGBA colours at device-pixel coordinates. An opaque
 // rectangle, a translucent ASS drawing and an empty centre all stress different
 // parts of mask extraction. Never read a worker canvas for the assertion.

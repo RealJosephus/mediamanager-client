@@ -40,6 +40,25 @@ test('a seek publishes a complete bitmap history without flashing earlier compos
   assert.deepEqual([...timeline.push({ ...pgs, packets: [packet(9000, display)] }, 10000)], [0, 2000, 6000, 9000]);
 });
 
+test('bitmap snapshots distinguish an appended clear from a same-time replacement or a reordered epoch', () => {
+  const timeline = new BitmapTimeline(pgs);
+  const display = Uint8Array.of(...pcs(), ...end), clear = Uint8Array.of(...pcs(false), ...end);
+  const append = (time: number, data: Uint8Array<ArrayBuffer>) => timeline.append({ ...pgs, packets: [packet(time, data)] }, 0);
+  append(500, display);
+  assert.equal(timeline.takeUnchangedBefore(), 500);
+  append(6000, clear);
+  append(9000, display);
+  assert.equal(timeline.takeUnchangedBefore(), 6000);
+  assert.equal(timeline.takeUnchangedBefore(), Infinity);
+  append(500, clear);
+  assert.equal(timeline.takeUnchangedBefore(), 500);
+  append(100, display);
+  assert.equal(timeline.takeUnchangedBefore(), 100);
+  assert.deepEqual([...timeline.starts()], [100, 500, 500, 6000, 9000]);
+  timeline.push(pgs, 69000);
+  assert.equal(timeline.takeUnchangedBefore(), -Infinity);
+});
+
 test('PGS acquisition points release earlier objects only after the delayed replay window', () => {
   const track = new BitmapTimeline(pgs);
   const display = (time: number, state: number) => {

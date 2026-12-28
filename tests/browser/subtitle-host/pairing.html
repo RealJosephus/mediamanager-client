@@ -80,6 +80,30 @@
         });
       } else if (kind === 'srt') {
         output = await text();
+      } else if (kind === 'embedded') {
+        const sup = await bytes('graphics.sup', signal);
+        const packets = [];
+        for (let at = 0; at < sup.length;) {
+          const end = at + 13 + sup[at + 11] * 256 + sup[at + 12];
+          if (sup[at + 10] === 0x16) packets.push([]);
+          packets.at(-1).push(...sup.subarray(at + 10, end));
+          at = end;
+        }
+        let next, consumed;
+        // Polling resumes only after the worker has published the new index.
+        const read = () => {
+          if (!next) { consumed?.(); consumed = undefined; return null; }
+          const batch = next;
+          next = undefined;
+          return batch;
+        };
+        window.offerDisplay = (index, time, duration = 0) => new Promise(resolve => {
+          if (next || consumed) throw Error('A previous batch is still in flight');
+          next = { format: 'pgs', generation: 1, ended: false, invalid: false,
+            packets: [{ time, duration, data: Uint8Array.from(packets[index]) }] };
+          consumed = resolve;
+        });
+        output = await createBitmapOverlay({ container, video, frame, signal, read, onInk, onError: fail });
       } else {
         const name = kind === 'vobsub' ? 'graphics.mks' : kind === 'dvb' ? 'broadcast.mks'
           : kind === 'broadcast' ? 'broadcast.dvb' : 'graphics.sup';

@@ -197,7 +197,8 @@ async function loadPgs(source: File | BitmapRemote) {
       const now = performance.now(), count = sup.timeline.displays.length;
       if (count > published && (!published || now - last >= 100)) {
         const starts = sup.timeline.starts();
-        self.postMessage({ type: 'ready', starts } satisfies BitmapReply, { transfer: [starts.buffer] });
+        self.postMessage({ type: 'ready', starts, unchangedBefore: sup.timeline.takeUnchangedBefore() } satisfies BitmapReply,
+          { transfer: [starts.buffer] });
         published = count;
         last = now;
       }
@@ -205,7 +206,8 @@ async function loadPgs(source: File | BitmapRemote) {
   }
   sup.finish();
   const starts = sup.timeline.starts();
-  self.postMessage({ type: 'ready', starts, file } satisfies BitmapReply, { transfer: [starts.buffer] });
+  self.postMessage({ type: 'ready', starts, file, unchangedBefore: sup.timeline.takeUnchangedBefore() } satisfies BitmapReply,
+    { transfer: [starts.buffer] });
 }
 
 // A frame can be decoding a PNG when the next packet or seek arrives.
@@ -254,7 +256,8 @@ async function handle(data: BitmapRequest) {
         generation = data.update.generation;
       }
       const starts = timeline.push(data.update, data.position);
-      self.postMessage({ type: 'ready', starts } satisfies BitmapReply, { transfer: [starts.buffer] });
+      self.postMessage({ type: 'ready', starts, unchangedBefore: timeline.takeUnchangedBefore() } satisfies BitmapReply,
+        { transfer: [starts.buffer] });
       return;
     }
     if (!('index' in data)) {
