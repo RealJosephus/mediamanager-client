@@ -141,7 +141,20 @@ diff --git a/sub/draw_bmp.c b/sub/draw_bmp.c
 index 9c22fdf..1e6a2a3 100644
 --- a/sub/draw_bmp.c
 +++ b/sub/draw_bmp.c
-@@ -407,7 +407,11 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+@@ -354,6 +354,12 @@ static void draw_rgba(uint8_t *dst, ptrdiff_t dst_stride,
+             unsigned int dstg = (dstpix >>  8) & 0xFF;
+             unsigned int dstr = (dstpix >> 16) & 0xFF;
+             unsigned int dsta = (dstpix >> 24) & 0xFF;
++            // Scaling BGRA planes independently can overshoot alpha by
++            // a few levels. Restore premultiplication before source-over
++            // so a bright edge cannot carry into the next packed channel.
++            srcb = MPMIN(srcb, srca);
++            srcg = MPMIN(srcg, srca);
++            srcr = MPMIN(srcr, srca);
+             dstb = srcb + dstb * (255 - srca) / 255;
+             dstg = srcg + dstg * (255 - srca) / 255;
+             dstr = srcr + dstr * (255 - srca) / 255;
+@@ -407,7 +413,11 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
          int sy = 0;
          int sw = s->w;
          int sh = s->h;
@@ -154,7 +167,7 @@ index 9c22fdf..1e6a2a3 100644
              double fx = s->dw / (double)s->w;
              double fy = s->dh / (double)s->h;
              sx = MPCLAMP((x0 - sx0) / fx, 0, s->w);
-@@ -422,7 +426,9 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+@@ -422,7 +432,9 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
          ptrdiff_t s_stride = s->stride;
          void *s_ptr = (char *)s->bitmap + s_stride * sy + sx * 4;
  
@@ -165,7 +178,7 @@ index 9c22fdf..1e6a2a3 100644
              struct mp_image *scaled = part->imgs[i];
  
              if (!scaled) {
-@@ -433,7 +439,7 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+@@ -433,7 +445,7 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
                  src_img.stride[0] = s_stride;
                  src_img.params.repr.alpha = PL_ALPHA_PREMULTIPLIED;
  
@@ -174,7 +187,7 @@ index 9c22fdf..1e6a2a3 100644
                  if (!scaled)
                      return false;
                  part->imgs[i] = talloc_steal(p, scaled);
-@@ -443,13 +449,16 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
+@@ -443,13 +455,16 @@ static bool render_rgba(struct mp_draw_sub_cache *p, struct part *part,
                      return false;
              }
  

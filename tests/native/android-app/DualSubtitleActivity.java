@@ -80,11 +80,14 @@ public final class DualSubtitleActivity extends Activity implements SurfaceHolde
                     for (int x = 0; x < WIDTH; x++) {
                         int p = y * plane.getRowStride() + x * plane.getPixelStride();
                         int alpha = rgba.get(p + 3) & 255;
+                        int red = rgba.get(p) & 255, green = rgba.get(p + 1) & 255, blue = rgba.get(p + 2) & 255;
+                        if (red > alpha || green > alpha || blue > alpha) {
+                            throw new AssertionError("Invalid premultiplied pixel at " + x + "," + y
+                                + " RGBA=" + red + "," + green + "," + blue + "," + alpha);
+                        }
                         if (alpha == 0) { transparent++; continue; }
-                        pixels[y * WIDTH + x] = ((rgba.get(p) & 255) << 24) | ((rgba.get(p + 1) & 255) << 16)
-                            | ((rgba.get(p + 2) & 255) << 8) | alpha;
-                        if (alpha < 200 || (rgba.get(p) & 255) < 190 || (rgba.get(p + 1) & 255) < 190 ||
-                            (rgba.get(p + 2) & 255) < 190) continue;
+                        pixels[y * WIDTH + x] = (red << 24) | (green << 16) | (blue << 8) | alpha;
+                        if (alpha < 200 || red < 190 || green < 190 || blue < 190) continue;
                         if (y < HEIGHT / 2) upper++; else lower++;
                     }
                 }
