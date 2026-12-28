@@ -253,6 +253,17 @@ bool mm_doc_finish(struct mm_document *d)
     return true;
 }
 
+static const struct mm_doc_highlight *phrase(const struct mm_doc_karaoke *k, int64_t at)
+{
+    unsigned lo = 0, hi = k->count;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+        if (k->phrases[mid].end <= at) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < k->count ? &k->phrases[lo] : NULL;
+}
+
 struct mm_doc_font mm_doc_font_at(const struct mm_doc_span *span, int64_t at)
 {
     struct mm_doc_font font = span->font;
@@ -269,6 +280,17 @@ struct mm_doc_font mm_doc_font_at(const struct mm_doc_span *span, int64_t at)
         if (mask & MM_ANIM_SIZE) font.size = a->font.size;
         if (mask & MM_ANIM_UNDERLINE) font.underline = a->font.underline;
         applied |= mask;
+    }
+    if (span->karaoke) {
+        const struct mm_doc_karaoke *k = span->karaoke;
+        const struct mm_doc_highlight *h = phrase(k, at);
+        if (h && at >= h->start && span->offset >= h->from && span->offset < h->to) {
+            if (k->has_color) font.color = k->color;
+            else {
+                font.color = ~span->font.color | 0xff000000u;
+                font.background = ~k->background | 0xff000000u;
+            }
+        }
     }
     if (font.blink && (at - span->start) / 500 % 2)
         font.visible = false;
@@ -312,6 +334,15 @@ static void visible(struct mm_doc_block **v, unsigned lo, unsigned hi, unsigned 
                     f->animate = true;
             }
             f->animate |= b->scroll != 0;
+            if (b->karaoke && b->karaoke->count) {
+                const struct mm_doc_highlight *h = phrase(b->karaoke, at);
+                if (h) {
+                    boundary(f, at, h->start);
+                    boundary(f, at, h->end);
+                } else {
+                    boundary(f, at, b->karaoke->phrases[b->karaoke->count - 1].end);
+                }
+            }
             f->positioned |= b->box.positioned;
             f->blocks[f->count++] = b;
         }

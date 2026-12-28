@@ -32,6 +32,18 @@ enum {
     MM_ANIM_BOLD = 8, MM_ANIM_ITALIC = 16, MM_ANIM_SIZE = 32, MM_ANIM_UNDERLINE = 64
 };
 
+struct mm_doc_highlight {
+    int64_t start, end;
+    unsigned from, to;
+};
+
+struct mm_doc_karaoke {
+    unsigned count;
+    bool has_color;
+    uint32_t color, background;
+    struct mm_doc_highlight *phrases;
+};
+
 struct mm_doc_span {
     struct mm_doc_span *next;
     const char *text;
@@ -39,6 +51,8 @@ struct mm_doc_span {
     struct mm_doc_font font;
     struct mm_doc_animation *animation;
     struct mm_doc_span *ruby;
+    struct mm_doc_karaoke *karaoke;
+    unsigned offset;
     int ruby_position; // 1 before, -1 after
 };
 
@@ -69,6 +83,7 @@ struct mm_doc_block {
     const char *region;
     bool visible, speaker;
     unsigned scroll;
+    struct mm_doc_karaoke *karaoke;
     int64_t delay;
     int chars;
 };

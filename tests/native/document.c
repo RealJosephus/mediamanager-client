@@ -63,9 +63,105 @@ static void tt(void)
     mm_doc_free(d);
 }
 
+static void sami(void)
+{
+    const char *input = "<SAMI><HEAD><SAMIParam>Metrics { Duration: 8100; }</SAMIParam>"
+        "<STYLE><!-- P { font-size: 18pt; } .en { Name: EnglishVoice; lang:en; color:red; }"
+        ".fr { Name: FrenchVoice; lang:fr; color:#00ffff } #Source {font-size:12pt} --></STYLE></HEAD>"
+        "<BODY><SYNC START=0><P class=FR><b>Nord</b><P ID='Source' class=En>Host"
+        "<P class=en>North &amp; South<br><font color='yellow'>Line 2</font>"
+        "<script>throw Error('never')</script><img src='http://invalid.test/leak'>"
+        "<SYNC Start=4200><P Class=EN>&nbsp;<P Class=fr>&#160;"
+        "<SYNC Start=5000 End=6200><P Class=EN>Reprise<P Class=FR>Suite"
+        "<sync start=6300><p id=Source class=en>&nbsp;<p>Final &#x1f3a5;</BODY></SAMI>";
+    struct mm_document *d = mm_sami((const uint8_t *)input, strlen(input));
+    assert(d && d->tracks == 2 && d->duration == 8100);
+    const struct mm_doc_language *a = &d->languages[0], *b = &d->languages[1];
+    assert(!strcmp(a->title, "EnglishVoice") && !strcmp(a->language, "en"));
+    assert(!strcmp(b->title, "FrenchVoice") && !strcmp(b->language, "fr"));
+    assert(a->channel != b->channel);
+    struct mm_doc_frame f;
+    mm_doc_present(d, b->channel, 0, &f);
+    assert(f.count == 1 && f.blocks[0]->first->font.bold);
+    assert(f.blocks[0]->first->font.color == 0xff00ffff);
+    assert(!strcmp(f.blocks[0]->first->text, "Nord") && !f.blocks[0]->first->next);
+    mm_doc_present(d, a->channel, 4199, &f);
+    assert(f.count == 2 && f.blocks[0]->speaker && f.blocks[0]->first->font.size == 32);
+    assert(!strcmp(f.blocks[1]->first->text, "North & South") && f.blocks[1]->first->font.color == 0xffff0000);
+    assert(!strcmp(f.blocks[1]->first->next->text, "\n") && f.blocks[1]->last->font.color == 0xffffff00);
+    mm_doc_present(d, a->channel, 4200, &f);
+    assert(!f.count);
+    mm_doc_present(d, a->channel, 5000, &f);
+    assert(f.count == 2 && f.blocks[0]->speaker && !strcmp(f.blocks[1]->first->text, "Reprise"));
+    mm_doc_present(d, b->channel, 5000, &f);
+    assert(f.count == 1 && !strcmp(f.blocks[0]->first->text, "Suite"));
+    mm_doc_present(d, a->channel, 6200, &f);
+    assert(!f.count);
+    mm_doc_present(d, a->channel, 6300, &f);
+    assert(f.count == 1 && !strcmp(f.blocks[0]->first->text, "Final \xf0\x9f\x8e\xa5"));
+    mm_doc_present(d, b->channel, 8100, &f);
+    assert(!f.count);
+    mm_doc_free(d);
+    const char *bad = "<sami><body><sync start=2>late<sync start=1>early</body></sami>";
+    assert(!mm_sami((const uint8_t *)bad, strlen(bad)));
+}
+
+static void timed_text(void)
+{
+    // A, a supplementary-plane character, and the CJK character U+4E2D.
+    const uint8_t header[] = {
+        0, 2, 0, 0x60, 1, 0xff, 0, 0, 0, 0,
+        0, 3, 0, 5, 0, 123, 0, 105,
+        0, 0, 0, 0, 0, 2, 0, 18, 255, 255, 255, 255,
+        0, 0, 0, 18, 'f','t','a','b', 0, 1, 0, 2, 5, 'S','e','r','i','f',
+    };
+    uint8_t sample[] = {
+        0, 10, 0xfe, 0xff, 0, 'A', 0xd8, 0x3c, 0xdf, 0xa5, 0x4e, 0x2d,
+        0, 0, 0, 22, 's','t','y','l', 0, 1, 0, 1, 0, 2, 0, 2, 7, 24, 255, 0, 0, 220,
+        0, 0, 0, 12, 'h','l','i','t', 0, 2, 0, 3,
+        0, 0, 0, 12, 'h','c','l','r', 0, 255, 255, 255,
+        0, 0, 0, 12, 'b','l','n','k', 0, 0, 0, 1,
+        0, 0, 0, 30, 'k','r','o','k', 0, 0, 0, 1, 0, 2,
+            0, 0, 0, 11, 0, 1, 0, 2, 0, 0, 0, 19, 0, 2, 0, 3,
+        0, 0, 0, 12, 'd','l','a','y', 0, 0, 0, 10,
+        0, 0, 0, 16, 't','b','o','x', 0, 10, 0, 20, 0, 100, 0, 110,
+        0, 0, 0, 9, 't','w','r','p', 1,
+    };
+    struct mm_tx3g_layout layout = { 200, 150, 100, 30, 20, 640, 360 };
+    struct mm_document *d = mm_tx3g(header, sizeof(header), sample, sizeof(sample), layout, 2000);
+    assert(d && d->count == 1 && d->width == 640 && d->height == 360);
+    struct mm_doc_block *b = d->first;
+    assert(b->box.x == 120 && b->box.y == 40 && b->box.w == 90 && b->box.h == 90);
+    assert(b->box.writing == MM_VERTICAL_RL && b->box.wrap && b->delay == 500 && b->scroll);
+    assert(!strcmp(b->first->text, "A") && !strcmp(b->last->text, "\xe4\xb8\xad"));
+    assert(mm_doc_font_at(b->first, 499).visible && !mm_doc_font_at(b->first, 500).visible);
+    struct mm_doc_span *middle = b->first->next;
+    assert(!strcmp(middle->text, "\xf0\x9f\x8e\xa5"));
+    assert(middle->font.bold && middle->font.italic && middle->font.underline && middle->font.size == 24);
+    assert(!strcmp(middle->font.family, "Serif"));
+    assert(mm_doc_font_at(middle, 49).color == 0xdcff0000);
+    assert(mm_doc_font_at(middle, 50).color == 0xff00ffff);
+    assert(mm_doc_font_at(middle, 550).color == 0xdcff0000);
+    assert(mm_doc_font_at(b->last, 550).color == 0xff00ffff && b->last->font.background == 0xff00ffff);
+    struct mm_doc_frame f;
+    mm_doc_present(d, 0, 300, &f);
+    assert(f.animate && f.positioned && f.start == 50 && f.end == 550);
+    mm_doc_present(d, 0, 2000, &f);
+    assert(!f.count);
+    mm_doc_free(d);
+    assert(!mm_tx3g(header, sizeof(header), sample, sizeof(sample) - 1, layout, 2000));
+    sample[25] = 4;
+    assert(!mm_tx3g(header, sizeof(header), sample, sizeof(sample), layout, 2000));
+    sample[25] = 2;
+    sample[8] = 0;
+    assert(!mm_tx3g(header, sizeof(header), sample, sizeof(sample), layout, 2000));
+}
+
 int main(void)
 {
     tt();
+    sami();
+    timed_text();
     puts("Timed document parser tests passed.");
     return 0;
 }

@@ -143,7 +143,7 @@ jobs:
       - name: Check timed document clocks, styles and regions
         run: |
           cc -std=c11 -O2 -Wall -Wextra -Werror -Ipackages/broadcast-subtitles \
-            packages/broadcast-subtitles/{document,ttml}.c tests/native/document.c \
+            packages/broadcast-subtitles/{document,ttml,sami,tx3g}.c tests/native/document.c \
             $(pkg-config --cflags --libs libxml-2.0) -lm -o "$RUNNER_TEMP/document"
           "$RUNNER_TEMP/document"
       - id: system
