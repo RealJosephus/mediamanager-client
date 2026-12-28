@@ -1980,6 +1980,28 @@ export interface UiSchemaDocument {
   i18n?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
+/** Readable before connecting. Examples are display-only, never actions or links. */
+export interface SourceConnectionGuide {
+  readonly title: string;
+  readonly topics: readonly { readonly id: string; readonly title: string; readonly steps: readonly string[] }[];
+  readonly steps: Readonly<Record<string, { readonly text: string; readonly example?: string }>>;
+  /** Translation keys are title, topic.<id> and step.<id>. */
+  readonly i18n?: UiSchemaDocument['i18n'];
+}
+
+export function localizeConnectionGuide(guide: SourceConnectionGuide, locale: string) {
+  return {
+    title: resolveSchemaText(guide, 'title', guide.title, locale),
+    topics: guide.topics.map(topic => ({
+      id: topic.id, title: resolveSchemaText(guide, 'topic.' + topic.id, topic.title, locale),
+      steps: topic.steps.map(id => {
+        const { text, example } = guide.steps[id]!;
+        return { id, text: resolveSchemaText(guide, 'step.' + id, text, locale), example };
+      }),
+    })),
+  };
+}
+
 export interface PluginManifest {
   id: string;
   name: string;
@@ -1991,6 +2013,7 @@ export interface PluginManifest {
   defaultEnabled?: boolean;
   sourceCapabilities?: readonly SourceDomainCapability[];
   deviceApproval?: SourceDeviceApproval;
+  connectionGuide?: SourceConnectionGuide;
   /** One monochrome path in a 24-unit square, or the application symbol. No SVG markup. */
   sourceMark?: string;
   /** Public product names, read relative to the entered address without account or device data. */
@@ -2242,6 +2265,48 @@ export function isPluginHeader(name: unknown): name is string {
   return typeof name === 'string' && /^[a-z][a-z0-9-]{0,62}$/.test(name) && !reservedHeader.test(name);
 }
 
+function validConnectionGuide(guide: unknown) {
+  const only = (item: unknown, names: string[]): item is Record<string, unknown> =>
+    isPlainRecord(item) && Object.keys(item).every(key => names.includes(key));
+  const identifier = (key: unknown): key is string => typeof key === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(key);
+  const text = (value: unknown, limit: number) => typeof value === 'string' && value.trim().length > 0
+    && value.length <= limit && !/[\u0000-\u001f\u007f-\u009f\u200b\u202a-\u202e\u2066-\u2069\ufeff]/u.test(value);
+  if (!only(guide, ['title', 'topics', 'steps', 'i18n']) || !text(guide.title, 160)
+    || !Array.isArray(guide.topics) || !guide.topics.length || guide.topics.length > 12
+    || !isPlainRecord(guide.steps) || Object.keys(guide.steps).length > 96) return false;
+  const keys = new Map([['title', 160]]);
+  const used = new Set<string>();
+  const steps = guide.steps;
+  for (const topic of guide.topics) {
+    if (!only(topic, ['id', 'title', 'steps']) || !identifier(topic.id) || keys.has('topic.' + topic.id)
+      || !text(topic.title, 160) || !Array.isArray(topic.steps) || !topic.steps.length || topic.steps.length > 24
+      || new Set(topic.steps).size !== topic.steps.length) return false;
+    keys.set('topic.' + topic.id, 160);
+    for (const id of topic.steps) {
+      if (!identifier(id) || !Object.hasOwn(steps, id)) return false;
+      used.add(id);
+    }
+  }
+  for (const [id, step] of Object.entries(steps)) {
+    if (!used.has(id) || !only(step, ['text', 'example']) || !text(step.text, 1200)) return false;
+    if (step.example !== undefined && (typeof step.example !== 'string' || !step.example.trim()
+      || step.example.length > 1024 || /[^\x20-\x7e]/u.test(step.example))) return false;
+    keys.set('step.' + id, 1200);
+  }
+  if (guide.i18n === undefined) return true;
+  if (!isPlainRecord(guide.i18n) || Object.keys(guide.i18n).length > 64) return false;
+  let total = 0;
+  for (const [tag, table] of Object.entries(guide.i18n)) {
+    if (tag.length > 64 || !/^[a-z]{2,3}(?:-[a-z\d]{1,8})*$/i.test(tag) || !isPlainRecord(table)) return false;
+    for (const [key, value] of Object.entries(table)) {
+      if (typeof value !== 'string' || !text(value, keys.get(key) ?? 0)) return false;
+      total += value.length;
+      if (total > 256 * 1024) return false;
+    }
+  }
+  return true;
+}
+
 export function validatePluginManifest(input: unknown): { valid: true; manifest: PluginManifest } | { valid: false; errors: string[] } {
   const errors: string[] = [];
   if (!isPlainRecord(input)) return { valid: false, errors: ['Manifest must be an object.'] };
@@ -2326,6 +2391,9 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
   if (raw.sourceMark !== undefined && (raw.slot !== 'source' || typeof raw.sourceMark !== 'string' ||
     raw.sourceMark !== 'app' && (raw.sourceMark.length > 4096 || !/^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/.test(raw.sourceMark)))) {
     errors.push('Invalid source mark.');
+  }
+  if (raw.connectionGuide !== undefined && (raw.slot !== 'source' || !validConnectionGuide(raw.connectionGuide))) {
+    errors.push('Invalid source connection guide.');
   }
   if (raw.serverProbe !== undefined) {
     const probe = raw.serverProbe;
@@ -2463,7 +2531,7 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
 }
 
 export function resolveSchemaText(
-  schema: UiSchemaDocument | undefined,
+  schema: UiSchemaDocument | SourceConnectionGuide | undefined,
   key: string | undefined,
   fallback: string,
   locale = 'en-US',

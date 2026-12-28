@@ -442,6 +442,32 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
   margin: 0; padding: var(--mm-space-md); border-radius: var(--mm-radius-sm); line-height: 1.55;
   color: var(--mm-ink); background: var(--mm-surface-3); overflow-wrap: anywhere;
 }
+.mm-connect-wizard .guide-row {
+  display: flex; width: 100%; gap: var(--mm-space-md); align-items: center; padding: 12px;
+  min-width: 0; min-height: 48px; color: var(--mm-ink); background: var(--mm-surface-2);
+  border: 1px solid var(--mm-hairline); border-radius: var(--mm-radius-md);
+  font-size: 14px; font-weight: 550; line-height: 1.4; white-space: normal; text-align: start;
+}
+.mm-connect-wizard .guide-row:is(:hover, :focus-visible) { background: var(--mm-surface-3); }
+.guide-row > svg { flex: none; }
+.guide-row > :is(span, bdi) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.guide-row small { display: block; color: var(--mm-ink-secondary); font-size: 13px; font-weight: 400; }
+.connection-guide, .guide-topics, .connection-guide ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-md); }
+.connection-guide { font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.connection-guide :is(ol, h3, p) { margin: 0; padding: 0; }
+.connection-guide h3 { font-size: 17px; }
+.connection-guide li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--mm-space-sm); }
+.connection-guide li > span {
+  display: grid; place-items: center; height: 24px; border-radius: 50%; background: var(--mm-surface-3);
+  font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.guide-example { background: var(--mm-surface-2); padding: 10px; margin-block-start: 8px; border-radius: var(--mm-radius-sm); }
+.guide-example code {
+  display: block; text-align: left; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text; -webkit-user-select: text; unicode-bidi: isolate;
+}
+.guide-example button.secondary { display: flex; gap: 6px; align-items: center; margin-inline-start: auto; margin-block-start: 8px; }
+.connection-guide .login-actions button { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .server-address { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .server-address:has(.server-address-status) { margin-block-end: calc(-1 * var(--mm-space-sm)); }
 .server-address-heading, .server-detection, .login-options summary, .login-error {

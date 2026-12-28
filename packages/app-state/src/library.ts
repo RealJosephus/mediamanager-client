@@ -83,6 +83,7 @@ export interface RegisteredSourcePluginInfo {
   sourceMark?: string;
   deviceApproval?: SourcePlugin['manifest']['deviceApproval'];
   serverProbe?: SourcePlugin['manifest']['serverProbe'];
+  connectionGuide?: SourcePlugin['manifest']['connectionGuide'];
   mediaLinks?: readonly MediaLinkRule[];
   uiSchema?: UiSchemaDocument;
 }
@@ -694,6 +695,7 @@ export function createLibraryHub(
         sourceMark: plugin.manifest.sourceMark,
         ...(plugin.manifest.deviceApproval && { deviceApproval: plugin.manifest.deviceApproval }),
         serverProbe: plugin.manifest.serverProbe,
+        ...plugin.manifest.connectionGuide && { connectionGuide: plugin.manifest.connectionGuide },
         mediaLinks: plugin.manifest.mediaLinks,
         uiSchema: plugin.manifest.uiSchema,
       };

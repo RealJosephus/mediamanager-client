@@ -4,7 +4,7 @@ import { withoutSecrets, type ConnectionFlowRequest, type ConnectionForm } from 
 import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { MessageKey } from '@mediamanager/i18n';
-import { isUiFieldVisible, pluginInputValues, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
+import { isUiFieldVisible, pluginInputValues, resolveSchemaText, type UiFieldValue, type UiSchemaDocument } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createDeviceId, type ConnectSlotRequest, type RegisteredSourcePluginInfo } from './library-source';
 import { defaultValuesForSchema, PluginFields, useConnectionFeedback, type PluginFieldValues } from './plugin-fields';
@@ -33,11 +33,12 @@ function partition(schema: UiSchemaDocument, advanced: boolean) {
 }
 
 export function ServerLogin({ plugins, locale, renewing, adding, busy, error, challenge, allowCode, clearError,
-  detect, connect, assist }: {
+  detect, connect, assist, openGuide }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
   detect(address: string, signal: AbortSignal, pluginId?: string): Promise<ServerMatch | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
   assist(request: ConnectionFlowRequest): void;
+  openGuide(id: string, button: HTMLButtonElement): void;
 }) {
   const t = useMessages(), id = useId();
   const automatic = plugins.find(plugin => plugin.serverProbe);
@@ -206,6 +207,13 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
     event.preventDefault(); void submit(false);
   }}>
+    {!renewing && !setupRequired && plugins.map(item => item.connectionGuide && (!manual || manual === item.id) &&
+      <button key={item.id} type="button" disabled={locked} className="guide-row"
+        onClick={event => openGuide(item.id, event.currentTarget)}>
+        <Icon name="server" size={19} />
+        <span><bdi>{resolveSchemaText(item.connectionGuide, 'title', item.connectionGuide.title, locale)}</bdi>
+          <small dir="auto">{item.name}</small></span><Icon name="chevron-right" size={16} />
+      </button>)}
     {endpoint ? <div className="server-address" data-manual={manual ? true : undefined}>
       <div className="server-address-heading">
         <label htmlFor={id}>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</label>

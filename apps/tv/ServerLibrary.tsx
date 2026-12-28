@@ -8,7 +8,7 @@ import { useLibraryEvents } from './library-realtime';
 import { changeReceiverQueue, isReceiverQueueCommand, openPlaybackReceiver, ReceivedAudio, receiverHasNext, type ReceiverMessage, type ReceiverQueue, type ReceiverState } from '@mediamanager/app-state/playback-receiver';
 import { TVReceiverMessage } from './TVReceiverMessage';
 import type { DeviceTransport, MergedBrowseCursor, MergedBrowseResult } from '@mediamanager/app-state/library';
-import type { SourceReceiverCommand } from '@mediamanager/plugin-sdk';
+import { localizeConnectionGuide, type SourceReceiverCommand } from '@mediamanager/plugin-sdk';
 import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@mediamanager/app-state/playlists';
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
@@ -54,7 +54,7 @@ import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
 import { BookLibrary } from './reader/BookLibrary';
-import { PluginFields, TVChoices } from './PluginFields';
+import { PluginFields, TVChoices, TVStatusGroup } from './PluginFields';
 import { FormScroll } from './FormScroll';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
@@ -212,6 +212,11 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const { adminSlot, setAdminSlotId, adminEntry, adminKey, editMetadata, openAccount } = useAdminTarget(slots, overview?.unavailable, overview?.locked);
   const [destinations, setDestinations] = useState<Awaited<ReturnType<Hub['watchSyncDestinations']>>>([]);
   const [login, setLogin] = useState<RegisteredSourcePluginInfo>();
+  const [reading, readGuide] = useState<{ topic?: string; step: number }>();
+  const guide = useMemo(() => login?.connectionGuide && localizeConnectionGuide(login.connectionGuide, locales.uiLocale),
+    [login, locales.uiLocale]);
+  const topic = guide?.topics.find(row => row.id === reading?.topic);
+  const instruction = reading && topic?.steps[reading.step];
   const [alias, setAlias] = useState('');
   const [editingAlias, setEditingAlias] = useState<string>();
   const [values, setValues] = useState<SourcePluginFieldValues>({});
@@ -278,7 +283,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   useLayoutEffect(() => {
     const first = firstFieldId && credentials.current.get(firstFieldId);
     setFormEntry(first ? findNodeHandle(first) ?? undefined : undefined);
-  }, [login, firstFieldId, deviceSignIn.challenge, assistancePage]);
+  }, [login, firstFieldId, deviceSignIn.challenge, assistancePage, reading]);
   useEffect(() => {
     if (!assistancePage) return;
     const subscription = AppState.addEventListener('change', state => {
@@ -1005,6 +1010,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (receiver) leaveReceiver();
     else if (adminSlot) setAdminSlotId(undefined);
     else if (assistance.active) assistance.cancel();
+    else if (reading) readGuide(reading.topic ? { step: 0 } : undefined);
     else if (login) {
       deviceSignIn.cancel();
       if (!deviceSignIn.challenge) { setLogin(undefined); setRenewing(undefined); setValues({}); device.current = null; }
@@ -1076,6 +1082,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   };
   const startLogin = (plugin: RegisteredSourcePluginInfo, target?: ProfileRenewal) => {
     assistance.cancel();
+    readGuide(undefined);
     setResetDiscovery(false);
     setAlias(''); setEditingAlias(undefined);
     setRenewing(target); setError('');
@@ -1322,7 +1329,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}
     </>);
   }
-  const heading = assistance.active ? assistancePage?.title ?? t('library:connectionFlow')
+  const heading = reading && guide ? topic?.title ?? guide.title
+    : assistance.active ? assistancePage?.title ?? t('library:connectionFlow')
     : login?.name ?? (sources ? t('library:sources') : discovery?.title ?? movie?.title ?? series?.detail.title ?? t('library:library'));
   const visibleError = error && <Text accessibilityRole="alert" className="text-lg text-red-200">{error}</Text>;
   const challenge = deviceSignIn.challenge;
@@ -1373,13 +1381,31 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </>);
   }
   return withMusic(<View className="flex-1 gap-4 bg-canvas" style={insets}>
-    <LibraryHeading title={heading} lang={discovery?.titleLanguage} preferred={!!discovery || !!login && !challenge}
-      nextFocusDown={login && !challenge ? formEntry : undefined} back={() => { if (!backAction()) close(); }}>
+    <LibraryHeading title={heading} lang={discovery?.titleLanguage} preferred={!!discovery || !!login && !challenge && !reading}
+      nextFocusDown={login && !challenge && !reading ? formEntry : undefined} back={() => { if (!backAction()) close(); }}>
       {hub && !sources && !movie && !series && !discovery && <Action label={t('library:sources')} press={() => setSources(true)} />}
     </LibraryHeading>
     {visibleError}
     {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
+    {reading && guide ? <FormScroll key={JSON.stringify(reading)}>
+      {topic && instruction ? <>
+        <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{reading.step + 1} / {topic.steps.length}</Text>
+        <TVStatusGroup>
+          <Text className="text-ink text-xl">{instruction.text}</Text>
+          {!!instruction.example && <Text className="text-secondary text-xl" style={{ writingDirection: 'ltr', textAlign: 'left' }}>
+            {instruction.example}
+          </Text>}
+        </TVStatusGroup>
+        <View className="flex-row flex-wrap gap-2">
+          {reading.step > 0 && <Action label={t('home:previous')} press={() => readGuide({ ...reading, step: reading.step - 1 })} />}
+          {reading.step + 1 < topic.steps.length && <Action preferred primary label={t('home:next')}
+            press={() => readGuide({ ...reading, step: reading.step + 1 })} />}
+          <Action label={t('admin:back', { name: guide.title })} press={() => readGuide({ step: 0 })} />
+        </View>
+      </> : guide.topics.map((row, index) => <Action key={row.id} label={row.title} preferred={index === 0}
+        press={() => readGuide({ topic: row.id, step: 0 })} />)}
+      <Action label={t('common:done')} preferred={!!topic && reading.step === topic.steps.length - 1} press={() => readGuide(undefined)} />
+    </FormScroll> : assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
       {assistancePage?.progress && <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite"
         accessibilityValue={{ min: 1, now: assistancePage.progress.current + 1, max: assistancePage.progress.labels.length }}
         className="text-ink text-xl">{assistancePage.progress.current + 1} / {assistancePage.progress.labels.length}
@@ -1420,6 +1446,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       <Text className="text-secondary text-lg">{t('library:deviceSignInPending')}</Text>
       <Action label={t('common:cancel')} preferred press={deviceSignIn.cancel} />
     </View> : hub && login ? <FormScroll>
+      {!!guide && !renewing && !needsSetup && <Action label={guide.title} disabled={busy} press={() => readGuide({ step: 0 })} />}
       {!resetDiscovery && renewing && login.discoverySlotsWithKey?.includes(renewing.slotId) &&
         <Text className="text-secondary text-lg">{t('library:discoveryKeySaved')}</Text>}
       {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])}

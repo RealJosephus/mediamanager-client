@@ -513,6 +513,53 @@ async function playIndexedMovie(t, scenario) {
   await stop.click();
   await page.locator('.detail-start .start:enabled:focus').waitFor();
 }
+test('the offline server guide covers creation and both migration directions without leaving the sign-in form', { timeout: 45000 }, async t => {
+  const player = await listen(t, await createPlayerServer());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
+  await page.context().grantPermissions(['clipboard-write', 'clipboard-read'], { origin: player });
+  await page.goto(player);
+  await page.getByRole('button', { name: 'Media library' }).click();
+  const trigger = page.getByRole('button', { name: /Create or migrate a server/ });
+  const form = page.locator('.connection-form');
+  await trigger.waitFor();
+  const requests = [];
+  page.on('request', request => {
+    if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== new URL(player).origin) requests.push(request.url());
+  });
+  await page.context().setOffline(true);
+  await trigger.click();
+  const panel = page.locator('.connection-guide');
+  const topics = panel.locator('[data-topic]');
+  assert.equal(await topics.count(), 5);
+  for (const [index, command] of ['instance:prepare -- --new', 'instance:prepare -- --jellyfin', 'emby:import',
+    'db:export', 'emby:export'].entries()) {
+    await topics.nth(index).click();
+    const example = panel.locator('code').filter({ hasText: command }).first();
+    await example.waitFor();
+    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    assert.equal(await form.isVisible(), false);
+    if (!index) {
+      await example.locator('..').getByRole('button', { name: 'Copy' }).click();
+      await panel.getByText('Copied', { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await example.textContent());
+    }
+    if (index === 3) assert.match(await panel.innerText(), /only the database/);
+    if (index === 4) assert.match(await panel.innerText(), /--template .*--identity-map/);
+    await page.keyboard.press('Escape');
+    await topics.nth(index).and(page.locator(':focus')).waitFor();
+  }
+  await panel.getByRole('button', { name: 'Done' }).click();
+  await trigger.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.getByLabel('Server URL').inputValue(), '');
+  await page.getByLabel('Username', { exact: true }).fill('Draft');
+  await trigger.click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByLabel('Username', { exact: true }).inputValue(), 'Draft');
+  assert.deepEqual(requests, []);
+});
+
 for (const engine of [chromium, webkit, firefox]) {
   test(engine.name() + ' switches from sign-in to first setup and verifies the server before returning', { timeout: 60000 }, async t => {
     const player = await listen(t, await createPlayerServer());

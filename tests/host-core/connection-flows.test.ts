@@ -4,7 +4,8 @@ import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { buildDiscoveredSourcePlugins } from '../../packages/host-core/src/index.ts';
 import { isolatedSourceModule } from '../../packages/host-core/src/source-runtime.ts';
 import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
-import { createMemoryBackend, type SourceConnectionPage, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, localizeConnectionGuide, validatePluginManifest,
+  type SourceConnectionPage, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
 const manifest: SourcePlugin['manifest'] = { id: 'public-form', name: 'Test source', slot: 'source', version: '1.0.0',
   entry: 'index.mjs', sourceCapabilities: ['connectionFlow', 'playback'] };
@@ -113,6 +114,49 @@ test('connection forms abort on disable, discard late activations and never repl
   await cancelled;
   await hub.close();
   assert.equal(disposed, 3);
+});
+
+test('reading a source guide needs no address, session, network or plugin code', async () => {
+  const topic = { id: 'first', title: 'First steps', steps: ['start'] };
+  const step = { text: 'Start on the host', example: 'service start' };
+  const guide = { title: 'Help', topics: [topic], steps: { start: step },
+    i18n: { 'de-DE': { title: 'Hilfe', 'step.start': 'Auf dem Server starten' } } };
+  const source = provider(async () => { throw Error('Unexpected connection'); });
+  const plugin = { ...manifest, connectionGuide: guide };
+  assert.equal(validatePluginManifest(plugin).valid, true);
+  const hub = createLibraryHub([{ ...source, manifest: plugin }], '1', { fetchSource() { throw Error('Unexpected request'); } });
+  try {
+    const info = (await hub.listPlugins()).find(row => row.id === plugin.id)!;
+    assert.deepEqual(localizeConnectionGuide(info.connectionGuide!, 'de-DE'), {
+      title: 'Hilfe', topics: [{ ...topic, steps: [{ id: 'start', text: 'Auf dem Server starten', example: step.example }] }],
+    });
+  } finally { await hub.close(); }
+  for (const patch of [
+    { title: '  ' }, { topics: [] }, { topics: [topic, topic] }, { topics: [{ ...topic, steps: ['missing'] }] },
+    { topics: [{ ...topic, steps: ['start', 'start'] }] }, { steps: { start: { ...step, action: 'submit' } } },
+    { steps: { start: { ...step, example: 'first\nsecond' } } }, { steps: { start: { ...step, example: 'skip\u202e' } } },
+    { i18n: { en: { title: 'hidden\u0000' } } }, { i18n: { en: { 'step.unknown': 'missing' } } },
+    { i18n: { en: { 'step.start': 'x'.repeat(1201) } } }, { url: 'https://other.invalid' },
+  ]) assert.equal(validatePluginManifest({ ...plugin, connectionGuide: { ...guide, ...patch } }).valid, false);
+  assert.equal(validatePluginManifest({ ...plugin, sourceCapabilities: undefined, slot: 'workspace' }).valid, false);
+});
+
+test('connection milestones are bounded and owned by the displayed revision', async () => {
+  for (const progress of [
+    { labels: ['One', 'Two'], current: 1 }, { labels: [], current: 0 }, { labels: ['One'], current: 1 },
+    { labels: ['One'], current: 0.5 }, { labels: [' '], current: 0 }, { labels: Array(9).fill('X'), current: 0 },
+  ]) {
+    const source = provider(async () => ({ page: { ...page, progress }, async submit() { throw Error('Unexpected'); } }));
+    const hub = createLibraryHub([source], '1');
+    try {
+      const presented = hub.beginConnectionFlow(request);
+      if (progress.labels.length === 2) {
+        const view = await presented;
+        progress.labels[1] = 'Changed';
+        assert.deepEqual(view.progress, { labels: ['One', 'Two'], current: 1 });
+      } else await assert.rejects(presented, /response/);
+    } finally { await hub.close(); }
+  }
 });
 
 test('only completed connection steps can present a credential-free HTTPS destination', async () => {

@@ -6,6 +6,27 @@ A source can support either role independently. The host renders both flows from
 
 Declare `deviceSignIn` and implement `beginDeviceSignIn(values, context)`. Return a short-lived challenge with a display code, an absolute expiry in milliseconds, a polling interval and a `poll(signal)` method. Keep exchange secrets inside that challenge. Return `undefined` while waiting and a source session only after confirmation for the requesting device. Release resources in `dispose`. Check cancellation after asynchronous operations and before exchanging a code or saving credentials.
 
+## First use and offline instructions
+
+Source manifests can declare an optional `serverProbe.info.setupComplete` response field name. Only a public, unambiguous product match with a literal boolean `false` suggests initial setup. Declare `connectionFlow` and implement `beginConnectionFlow` to handle the request. Recheck server identity and current setup state in the flow before making any change. An optional `progress` on a connection page carries up to eight translated `labels` and the zero-based `current` index. Subpages can share a milestone.
+
+A source may also publish a static `connectionGuide` for readers who have no server address yet. The host can render this example offline.
+
+```json
+{
+  "connectionGuide": {
+    "title": "Prepare a server",
+    "topics": [{ "id": "start", "title": "First connection", "steps": ["address"] }],
+    "steps": {
+      "address": { "text": "Find the server address on your local network.", "example": "http://host.example:8080" }
+    },
+    "i18n": { "de-DE": { "title": "Server vorbereiten", "topic.start": "Erste Verbindung", "step.address": "Suche die Serveradresse im lokalen Netzwerk." } }
+  }
+}
+```
+
+Declare up to 12 topics and 96 shared steps, with 1 to 24 different step IDs per topic. Use lowercase identifiers starting with a letter, followed by letters, digits or hyphens, up to 48 characters total. Give every step a topic. Titles have a 160-character limit and step text has a 1,200-character limit. Each optional example is one printable ASCII line of up to 1,024 characters. It is selectable text and may be copied on explicit request. The host never evaluates it or follows links. Examples are shared across translations. Use only public sample data. The guide receives no form values, storage or network access.
+
 ## External connection steps
 
 On a final `connectionFlow` page, a source can return `{ title, description, externalUrl }` to direct the user to a recovery portal or another service. Explain why the user might want to visit it. Omit the schema and submit label on that page.

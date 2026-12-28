@@ -1,5 +1,6 @@
 import { accountChoices, sourceLabels, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { ConnectionSteps, ServerLogin } from './server-login';
+import { ConnectionGuide } from './connection-guide';
 import { useConnectionForm } from '@mediamanager/app-state/connection-form';
 import { pluginLabel } from '@mediamanager/i18n';
 import { BackScope, useBackAction } from '@mediamanager/app-state/back-stack';
@@ -138,6 +139,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const plugins = useMemo(() => installedSources.map(plugin => ({ ...plugin, name: pluginLabel(plugin) })),
     [installedSources, locales.resolvedLanguage]);
   const [pluginsPanelOpen, setPluginsPanelOpen] = useState(false);
+  const [guide, setGuide] = useState<{ id: string; topic?: string }>();
+  const guideTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (guide || !guideTrigger.current) return;
+    const button = guideTrigger.current;
+    guideTrigger.current = null;
+    if (button.isConnected && button.getClientRects().length) button.focus();
+  }, [guide]);
   const [removal, setRemoval] = useState<SourceRemoval | 'all'>();
   const [catalogOptions, setCatalogOptions] = useState<{ plugin: RegisteredSourcePluginInfo; slot?: ConnectionSlot }>();
   const [catalogRevision, setCatalogRevision] = useState(0);
@@ -243,6 +252,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const listHeading = useRef<HTMLHeadingElement>(null);
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
+  const guidePlugin = guide && enabledPlugins.find(plugin => plugin.id === guide.id);
+  function leaveGuide() { setGuide(guide?.topic ? { id: guide.id } : undefined); }
   const connected = slots.length > 0;
   // Keep the hub and its controls mounted under a local book, including before sign-in.
   const keepLibrary = foreground || retainForReader || connected || standaloneSearch || !!shell.workspaceMenu;
@@ -623,6 +634,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     assistance.cancel();
     setConnection(next);
     setPluginsPanelOpen(false);
+    setGuide(undefined);
     setError(undefined);
   }
 
@@ -1277,7 +1289,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     : connected && startHubOpen ? () => setStartHubOpen(false)
     : connected && (hasPlayableSlot || discovery) && section !== 'home' ? returnHome
     : !connected && pluginsPanelOpen ? () => setPluginsPanelOpen(false) : undefined);
-  useBackAction('confirmation', !foreground ? undefined : assistance.active ? assistance.cancel : challenge ? () => deviceSignIn.cancel() : undefined);
+  useBackAction('confirmation', !foreground ? undefined : guide ? leaveGuide : assistance.active ? assistance.cancel : challenge ? () => deviceSignIn.cancel() : undefined);
   const codePanel = challenge && <section className="server-login" aria-label={t('library:deviceSignIn')}>
     <div className="mm-connect-qr-card">
       {deviceSignIn.image && challenge.qrUrl && (
@@ -1302,6 +1314,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       disabled={busy} onClick={() => togglePlugin(plugin.id, true)}>{plugin.name}</button>)}
   </div> : <ServerLogin key={JSON.stringify([renewing?.slotId, enabledPlugins.map(p => p.id)])}
     plugins={enabledPlugins} locale={locale} renewing={renewing} adding={!!connection?.adding} busy={busy}
+    openGuide={(id, button) => { guideTrigger.current = button; setGuide({ id }); }}
     challenge={assistance.active ? <ConnectionSteps flow={assistance} locale={locale} /> : codePanel}
     assist={input => {
       const active = source.current;
@@ -1639,6 +1652,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const connectionTitle = t(assistance.active ? 'library:connectionFlow' : pluginsPanelOpen ? 'library:installedPlugins'
     : renewing ? 'home:reconnect' : 'library:addSource');
   function closeConnection() {
+    if (guide) { leaveGuide(); return; }
     if (assistance.active) { assistance.cancel(); return; }
     if (challenge) { deviceSignIn.cancel(); return; }
     if (pluginsPanelOpen) { setPluginsPanelOpen(false); return; }
@@ -1970,13 +1984,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         onConfigureCatalog={editCatalog}
       />
     )}
-    {!covered && connecting && <Modal title={connectionTitle} className="mm-connect-wizard" dismissOnBackdrop onCancel={closeConnection}
+    {!covered && connecting && <Modal title={guidePlugin?.name ?? connectionTitle} className="mm-connect-wizard" dismissOnBackdrop onCancel={closeConnection}
       navigation={{ icon: 'back', buttonRef: connectionBack, disabled: busy && !challenge && !pluginsPanelOpen,
-        actions: !connection.adding && !challenge && !assistance.active && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
+        actions: !connection.adding && !guide && !challenge && !assistance.active && !pluginsPanelOpen && <button type="button" ref={pluginTrigger} className="secondary" disabled={busy}
           onClick={() => setPluginsPanelOpen(true)}>{t('library:managePlugins')}</button> }}>
       <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}
-        <div hidden={pluginsPanelOpen}>{connectForm}</div>
+        {guide && guidePlugin?.connectionGuide && <ConnectionGuide guide={guidePlugin.connectionGuide} locale={locale}
+          topicId={guide.topic} select={topic => setGuide({ id: guide.id, topic })} close={() => setGuide(undefined)} />}
+        <div hidden={pluginsPanelOpen || !!guidePlugin?.connectionGuide}>{connectForm}</div>
         {!enabledPlugins.length && error && <p role="alert">{t(error)}</p>}
       </div>
     </Modal>}
