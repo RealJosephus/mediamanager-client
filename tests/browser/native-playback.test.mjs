@@ -215,6 +215,31 @@ for (const engine of engines) {
       held.destroy();
       return result;
     }), [0, true]);
+    await page.evaluate(async () => { window.buffering = await window.open({ startTime: 2.4 }); });
+    await page.waitForFunction(() => buffering.video.ended);
+    const interrupted = await page.evaluate(async () => {
+      const { video } = buffering;
+      let loads = 0;
+      video.addEventListener('emptied', () => loads++);
+      Object.defineProperty(video, 'currentTime', { configurable: true, value: 0 });
+      const playing = new Promise(resolve => video.addEventListener('playing', resolve, { once: true }));
+      const replay = buffering.play();
+      await playing;
+      video.playbackRate = 0.5;
+      // Keep the native decoder and interrupt only the observed readiness.
+      // Neither side of the interruption is long enough to qualify as a stall.
+      await new Promise(resolve => setTimeout(resolve, 600));
+      video.dispatchEvent(new Event('waiting'));
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      video.dispatchEvent(new Event('playing'));
+      await new Promise(resolve => setTimeout(resolve, 150));
+      video.pause();
+      await replay;
+      const result = { loads, paused: video.paused, ended: video.ended };
+      buffering.destroy();
+      return result;
+    });
+    assert.deepEqual(interrupted, { loads: 0, paused: true, ended: false });
     if (apple) {
       // Force one stationary, buffered clock while switching. The native file,
       // second decode, track identities, subtitles and playback rate are real.

@@ -106,28 +106,49 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
     const serial = selection, operation = loadId, source = video.currentSrc;
     return new Promise<void>((resolve, reject) => {
       const watch = new AbortController();
-      const timer = setTimeout(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let active = false;
+      function checkClock() {
         stop();
         // A fully buffered replay can report 'playing' with a stationary
         // zero clock. Re-prime only this finite file, once per replay.
         if (serial === selection && operation === loadId && video.currentSrc === source && !signal.aborted &&
-            !video.ownerDocument.hidden && !video.error && !video.ended && !video.paused && video.playbackRate > 0 &&
+            !video.ownerDocument.hidden && !video.error && !video.seeking && !video.ended && !video.paused && video.playbackRate > 0 &&
             video.readyState >= video.HAVE_FUTURE_DATA && video.currentTime === 0) {
           try { resolve(reload(0)); } catch (error) { reject(error); }
         } else resolve(started);
-      }, 1500);
-      function stop() {
+      }
+      function suspend() {
         clearTimeout(timer);
+        timer = undefined;
+      }
+      function observe() {
+        if (watch.signal.aborted || !active) return;
+        if (video.currentTime > 0 && video.currentTime < video.duration) return finish();
+        if (video.paused || video.seeking || video.ended || video.readyState < video.HAVE_FUTURE_DATA ||
+            video.ownerDocument.hidden || video.playbackRate <= 0) return suspend();
+        timer ??= setTimeout(checkClock, 1500);
+      }
+      function running() { active = true; observe(); }
+      function stop() {
+        suspend();
+        clearTimeout(deadline);
         watch.abort();
       }
       function finish() { stop(); resolve(started); }
+      // Automatic rewind, buffering and a slow play() can all spend time
+      // at zero before the user ever sees playback. Measure one uninterrupted
+      // interval after the start, and let a pause cancel pending recovery.
+      const deadline = setTimeout(finish, 10000);
       const options = { signal: watch.signal };
       for (const event of ['pause', 'ended', 'emptied', 'error']) video.addEventListener(event, finish, options);
-      for (const event of ['seeking', 'seeked', 'timeupdate']) video.addEventListener(event, () => {
-        if (video.currentTime > 0 && video.currentTime < video.duration) finish();
-      }, options);
+      video.addEventListener('waiting', () => { active = false; suspend(); }, options);
+      video.addEventListener('seeking', suspend, options);
+      video.addEventListener('playing', running, options);
+      for (const event of ['seeked', 'timeupdate', 'canplay', 'ratechange']) video.addEventListener(event, observe, options);
+      video.ownerDocument.addEventListener('visibilitychange', observe, options);
       signal.addEventListener('abort', () => { stop(); reject(signal.reason); }, options);
-      started.catch(error => { if (!watch.signal.aborted) { stop(); reject(error); } });
+      started.then(running, error => { if (!watch.signal.aborted) { stop(); reject(error); } });
     });
   }
   const audio = {
