@@ -993,7 +993,10 @@ export async function beginConnectionFlow(context) {
         signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) });
       if (response.redirected) throw Error('address');
       return response.json();
-    }, firstRun);
+    }, firstRun, signal => {
+      const read = adminOperations(path => request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }), root);
+      return read.loadAdminState('migration-inventory', 'form', context.locale);
+    });
   }
   if (context.guideTopic) {
     const saved = await context.storage.get('admin-key') || await context.storage.get('session');

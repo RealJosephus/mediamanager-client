@@ -68,8 +68,10 @@ export function importChoice(locale) {
 }
 
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
- * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun] @returns {Flow} */
-export function migrationFlow(context, send, firstRun = false) {
+ * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun]
+ * @param {(signal:AbortSignal) => Promise<import('../../plugin-sdk/src/index.ts').SourceAdminState>} [inventory]
+ * @returns {Flow} */
+export function migrationFlow(context, send, firstRun = false, inventory) {
   const direction = context.guideTopic;
   if (!direction || !context.address) throw Error('address');
   const translate = localize({ ...labels, ...access, ...messages }, context.locale);
@@ -464,23 +466,46 @@ export function migrationFlow(context, send, firstRun = false) {
       fields.push(field);
     }
   }
-  const page = show(0, 'Deployment', [clean(context.address), tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue',
-    async (values, signal) => {
-      const route = migrationRoute(direction, { source: String(values.source ?? 'host'), target: String(values.target ?? 'host'),
-        storage: String(values.storage ?? 'disk'), location: String(values.location) });
-      const heading = [route.sourceName, route.targetName].filter(Boolean).join(' → ');
-      if (route.account) return show(0, 'Administrator', [heading,
-        tr('Use the admin dashboard to review users, libraries and available backups. A full conversion needs permission to the stopped files.')]);
-      const tips = [heading,
-        route.inbound && route.readVolume ? tr('Stop the source container. Use its persistent data volume, including separate configuration mounts.') : '',
-        route.writeVolume ? tr('Bind the new folder to the destination container. Keep its old volume disconnected.') : '',
-        values.location === 'transfer' ? tr('Stage a stopped copy on the receiving host. A database-only transfer can read PostgreSQL there.') : '',
-        route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : ''].filter(Boolean);
-      if (values.location === 'ssh') tips.push(tr('Verify the SSH host key first. Forward only to your own computer.') +
-        '\nssh -a -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18096:127.0.0.1:8096 operator@media-host');
-      const info = await status(signal);
-      return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
-    });
+  /** @type {Flow['submit']} */
+  const deploy = async (values, signal) => {
+    const route = migrationRoute(direction, { source: String(values.source ?? 'host'), target: String(values.target ?? 'host'),
+      storage: String(values.storage ?? 'disk'), location: String(values.location) });
+    const heading = [route.sourceName, route.targetName].filter(Boolean).join(' → ');
+    if (route.account) {
+      const lines = [heading];
+      if (inbound) {
+        // The signed-in server is MediaManager. Its token must never
+        // be sent to a different source or used to describe that source.
+        lines.push(tr('Sign in to the source server in this client. Under Manage server, open Migration inventory.'),
+          tr('Ask the host operator to stop the source and give MediaManager access to its data folder. Your administrator login alone cannot read those files.'));
+      } else {
+        if (!inventory) throw Error('request');
+        const { values, schema } = await inventory(signal);
+        lines.push(clean(context.address), String(values.accounts), String(values.folders));
+        // Reuse only the read-only, scrubbed paths. The full inventory
+        // remains available even when it would exceed a connection page.
+        const paths = schema.sections.flatMap(section => section.fields)
+          .filter(f => ['ProgramData', 'InternalMetadata'].includes(f.id) || /^library\.\d+$/.test(f.id))
+          .map(f => f.label + '\n' + String(values[f.id])).join('\n\n');
+        if (paths && paths.length <= 4800) lines.push(paths);
+        lines.push(tr('To export here, choose On the selected server. The host operator will need access to the output folder to start the destination server.'));
+      }
+      return show(0, 'Migration inventory', lines, undefined, 'Back to deployment', async () => {
+        submit = deploy;
+        return page;
+      });
+    }
+    const tips = [heading,
+      route.inbound && route.readVolume ? tr('Stop the source container. Use its persistent data volume, including separate configuration mounts.') : '',
+      route.writeVolume ? tr('Bind the new folder to the destination container. Keep its old volume disconnected.') : '',
+      values.location === 'transfer' ? tr('Stage a stopped copy on the receiving host. A database-only transfer can read PostgreSQL there.') : '',
+      route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : ''].filter(Boolean);
+    if (values.location === 'ssh') tips.push(tr('Verify the SSH host key first. Forward only to your own computer.') +
+      '\nssh -a -N -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -L 127.0.0.1:18096:127.0.0.1:8096 operator@media-host');
+    const info = await status(signal);
+    return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
+  };
+  const page = show(0, 'Deployment', [clean(context.address), tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);
   /** @param {AbortSignal} signal @returns {Promise<Page>} */
   async function poll(signal) {
     if (!running || completed) throw Error('configuration-changed');

@@ -45,8 +45,14 @@ test('all four directions distinguish the two deployments, operator access and s
 test('deployment asks only for applicable settings and labels both ends of a transfer', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'to-jellyfin', 'from-emby', 'to-emby', 'create']) {
+    let inventories = 0;
     const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async () => {
       assert.fail('an account-only review must not open the migration workspace');
+    }, false, async observed => {
+      assert.equal(observed, signal);
+      inventories++;
+      return { values: { accounts: 'User accounts · 2', folders: 'Media libraries · 1', 'library.0': '/films', other: 'private' },
+        schema: { sections: [{ fields: [{ id: 'library.0', label: 'Media library 1' }, { id: 'other', label: 'other' }] }] } };
     });
     const { schema } = flow.page;
     assert.ok(validateUiSchema(schema).valid);
@@ -61,8 +67,20 @@ test('deployment asks only for applicable settings and labels both ends of a tra
     const values = pluginInputValues(schema, { ...defaultValuesForSchema(schema), location: 'account' });
     assert.deepEqual(values, { location: 'account' });
     const info = await flow.submit(values, signal);
-    assert.equal(info.title, 'Administrator');
-    assert.match(info.description, /permission to the stopped files/);
+    assert.equal(info.title, 'Migration inventory');
+    if (direction.startsWith('from-')) {
+      assert.equal(inventories, 0);
+      assert.match(info.description, /Manage server.*Migration inventory/);
+      assert.match(info.description, /stop the source/);
+    } else {
+      assert.equal(inventories, 1);
+      assert.match(info.description, /User accounts · 2.*Media libraries · 1.*\/films/s);
+      assert.doesNotMatch(info.description, /private|other/);
+    }
+    assert.equal(info.submitLabel, 'Back to deployment');
+    assert.deepEqual(await flow.submit({}, signal), flow.page);
+    assert.equal((await flow.submit(values, signal)).title, info.title);
+    await flow.dispose();
   }
 });
 
@@ -606,6 +624,22 @@ test('production setup from the client survives a stopped database export and a 
       await page.locator('[data-topic="' + topic + '"]').click();
       assert.deepEqual(requests, []);
       await button('Review on this server').click();
+      if (!receiver) {
+        await steps.getByRole('button', { name: /Access.*On the selected server/ }).click();
+        await page.getByRole('option', { name: 'Administrator account only' }).click();
+        await button('Continue').click();
+        await steps.getByRole('heading', { name: 'Migration inventory' }).waitFor();
+        const inventory = await steps.innerText();
+        if (topic === 'to-jellyfin') {
+          assert.match(inventory, /Administrators · 1/);
+          assert.ok(inventory.includes(movies));
+        } else {
+          assert.match(inventory, /Manage server.*Migration inventory/);
+          assert.ok(!inventory.includes(movies));
+        }
+        assert.deepEqual(requests, []);
+        await button('Back to deployment').click();
+      }
       if (receiver) {
         await steps.getByRole('button', { name: /Access.*On the selected server/ }).click();
         await page.getByRole('option', { name: 'Between computers' }).click();
