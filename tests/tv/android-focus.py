@@ -1012,7 +1012,9 @@ def test_cached_media():
     index = 2 + 36 * 4
     name = wait_focus(re.escape(f"Photo {index:03d}.png"))
     check_thumbnail(index, centered=True)
-    for direction, expected in (("up", 2), ("down", index)):
+    # Cross the recycled initial row twice. A new preferred-focus request
+    # on Photo 001 must not pull the remote out of the second column.
+    for direction, expected in (("up", 2), ("down", index)) * 2:
         delivered = adb("shell", "am", "instrument", "-w", "-e", "direction", direction,
                         "dev.mediamanager.tv.fixtures/.ScrollRemote")
         assert b"Delivered 36 D-pad presses" in delivered, delivered

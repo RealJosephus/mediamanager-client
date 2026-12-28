@@ -44,13 +44,17 @@ function MediaGrid({ items, kind, returnTo, open, manage }: {
   manage: (item: CachedMedia) => void;
 }) {
   const index = Math.max(0, items.findIndex(item => item.uri === returnTo));
-  const preferred = items[index]?.uri;
+  // Android requests focus whenever a recycled cell becomes preferred.
+  // Consume the initial request once so scrolling back keeps the D-pad column.
+  const [focusPending, setFocusPending] = useState(true);
+  const preferred = focusPending ? items[index]?.uri : undefined;
   const tile = useCallback(({ item, target, index: cellIndex }: ListRenderItemInfo<CachedMedia>) => {
     const cell = target === "Cell";
     return <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.name} focusable={cell}
       nativeID={AndroidGrid && cell ? "tv-grid-item-" + cellIndex : undefined}
       scrollSnapAlign={Platform.OS === "android" && cell ? "center" : undefined}
       hasTVPreferredFocus={cell && item.uri === preferred} onPress={() => open(item)}
+      onFocus={Platform.OS === "android" && cell && item.uri === preferred ? () => setFocusPending(false) : undefined}
       onLongPress={() => manage(item)}
       style={({ focused }) => [styles.tile, focused && styles.focusedTile]}>
       {kind === "photo" ? <Thumbnail uri={cell ? item.uri : undefined} />
