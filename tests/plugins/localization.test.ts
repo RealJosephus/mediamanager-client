@@ -143,8 +143,9 @@ test('switching languages updates source-specific forms and feedback without tra
     if (route === 'Storage/Status?checkProxy=EDGE&revision=one') return Response.json({ revision: 'one', id: 'EDGE', result: 'verified' });
     if (route === 'Plugins') return Response.json([{ Id: id, Name: name }]);
     if (route === 'Plugins?includeNodeDetails=true') return Response.json([]);
-    if (route === 'Users/' + id) return Response.json({ Id: id, Name: name, Configuration: {},
-      Policy: { EnabledFolders: [], BlockedMediaFolders: [folder], EnabledChannels: [], BlockedChannels: [], EnableLyricManagement: true } });
+    if (route === 'Users/' + id + '?includeSubtitlePermissions=true') return Response.json({ Id: id, Name: name, Configuration: {},
+      Policy: { EnabledFolders: [], BlockedMediaFolders: [folder], EnabledChannels: [], BlockedChannels: [], EnableLyricManagement: true,
+        EnableSubtitleManagement: false, EnableEmbySubtitleDownloading: true, EnableEmbySubtitleDeletion: false } });
     if (route === 'Library/SelectableMediaFolders') return Response.json([{ Id: folder, Name: name }]);
     if (route === 'Channels') return Response.json({ Items: [] });
     throw Error('unexpected path ' + route);
@@ -173,6 +174,10 @@ test('switching languages updates source-specific forms and feedback without tra
     const local = await session.loadAdminState('local-packages');
     assert.equal(local.schema.sections[0]?.fields[0]?.label, tr('Package directory'));
     const user = await session.loadAdminState('user:' + id);
+    const setting = (key: string) => user.schema.sections.flatMap(section => section.fields).find(field => field.id === 'policy.' + key);
+    assert.equal(setting('EnableSubtitleManagement')?.label, tr('Allow subtitle uploads and downloads'));
+    assert.equal(setting('EnableEmbySubtitleDownloading')?.label, tr('Allow subtitle downloads through Emby'));
+    assert.equal(setting('EnableEmbySubtitleDeletion')?.label, tr('Allow subtitle deletion through Emby'));
     const control = user.schema.sections.flatMap(section => section.fields).find(field => field.id === 'policy.BlockedMediaFolders');
     assert.equal(control?.description, tr('Selecting any entries allows all others, overriding the allowed list.'));
     assert.deepEqual(control?.options, [{ label: name, value: folder }]);

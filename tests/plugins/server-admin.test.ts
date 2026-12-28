@@ -2439,7 +2439,7 @@ test('only a stored policy editor exposes saved lyric rights and writable block 
   const writes: unknown[] = [];
   let conflict = false;
   const request = async (url: string, init?: RequestInit) => {
-    if (url === path && !init?.method) return Response.json(record, { headers: { ETag: tag } });
+    if ((url === path || url === path + '?includeSubtitlePermissions=true') && !init?.method) return Response.json(record, { headers: { ETag: tag } });
     if (url === path) {
       assert.equal(new Headers(init?.headers).get('if-match'), tag);
       assert.equal(init?.method, 'POST');

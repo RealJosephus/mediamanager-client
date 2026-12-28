@@ -337,7 +337,14 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
       EnableSubtitleDownloading: false, EnableSubtitleManagement: false,
     });
     const grant = (download, remove) => editSubtitlePermissions(emby, user.Id, download, remove);
-    await grant(true, false);
+    const account = () => manager.loadAdminState('user:' + user.Id, 'form', 'en-US');
+    const allow = 'policy.EnableEmbySubtitleDownloading', erase = 'policy.EnableEmbySubtitleDeletion';
+    const rights = state => [state.values[allow], state.values[erase], state.values['policy.EnableSubtitleManagement']];
+    const form = await account();
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.deepEqual(rights(form), [false, false, false]);
+    const enabled = await manager.saveAdminState({ [allow]: true }, form.baselineSnapshot);
+    assert.deepEqual(rights(enabled), [true, false, false]);
     const context = { deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
       storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'provider-delegate'),
       async fetch(url, init) {
@@ -366,6 +373,8 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
     const remove = 'removeTrack' + track.Index;
     assert.ok(!fields(downloaded).some(field => field.id === remove));
     await grant(false, true);
+    await assert.rejects(manager.saveAdminState({ [allow]: false }, enabled.baselineSnapshot), /configuration-changed/);
+    assert.deepEqual(rights(await account()), [false, true, false]);
     await assert.rejects(action(session, downloaded, 'searchSubtitles'), /forbidden/);
     const removal = await open();
     assert.ok(fields(removal).some(field => field.id === remove));
@@ -373,11 +382,12 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
     await grant(false, false);
     await assert.rejects(action(session, removal, remove, {}), /forbidden/);
     assert.match(await (await request(file)).text(), /At the observatory/);
-    await grant(false, true);
+    assert.deepEqual(rights(await manager.saveAdminState({ [erase]: true }, (await account()).baselineSnapshot)), [false, true, false]);
     assert.equal((await action(session, await open(), remove, {})).outcome, 'completed');
     await externalTracks(read, id, 0);
     await grant(false, false);
     await assert.rejects(open(), /forbidden/);
+    assert.deepEqual(rights(await account()), [false, false, false]);
     assert.equal(downloads, 7);
   });
   await runtime.plugins.setEnabled(name, false);

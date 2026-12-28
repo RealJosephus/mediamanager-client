@@ -44,9 +44,10 @@ import { backupAdmin } from './media-browser-backups.mjs';
  * merge(document: Settings, settings: Settings, changed: readonly string[]): Settings
  * }} InlineNetwork */
 /** @typedef {import('./media-browser-packages.mjs').PackageConfiguration} PackageConfiguration */
-/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey' | 'required' | 'ordered'>>} PolicyControls */
+/** @typedef {Map<string, Pick<AdminField, 'kind' | 'options' | 'description' | 'statusKey' | 'required' | 'ordered'> & {label?: string}>} PolicyControls */
 /** @typedef {{
  * read(id: string, tr: Translate, document?: unknown): Promise<{record: Record<string, unknown>, controls: PolicyControls}>,
+ * reviewPolicy?(id: string): Promise<ConfigurationReview>,
  * rename(id: string, previous: string, name: string, consume: () => void): Promise<void>,
  * }} AccountEditor */
 /** @typedef {(path: string, options?: import('../plugin-sdk/src/index.ts').SourceRequestInit) => Promise<Response>} AdminRequest */
@@ -218,7 +219,7 @@ function settingsSection(name, record, prefix, values, page, tr, controls, polic
       fields.push(preference.field);
       values[id] = preference.value;
     } else if (control) {
-      fields.push({ id, label, labelKey, ...control });
+      fields.push({ id, label, labelKey: control.label ? undefined : labelKey, ...control });
       values[id] = control.kind === 'status-card' ? 'No entries available.' : control.kind === 'select' ? value ?? ''
         : prefix === 'preferences.' && control.ordered ? languageOrder(value) : value;
     } else if ((value == null || typeof value === 'string') &&
@@ -909,10 +910,12 @@ export function adminOperations(request, root, options = {}) {
       : id && adminGuid.test(id) && (type === 'plugin' || type === 'html') ? 'Plugins/' + id + '/Configuration' : undefined;
     const selected = id && resource && (type === 'plugin' || type === 'html')
       ? await packages?.guard?.configuration(id, locale, baseline.selection) : undefined;
-    const review = selected?.review ?? (resource ? await options.reviewConfiguration?.(resource) : libraries.owns(page) ? await libraries.review() : undefined);
+    const keys = Object.keys(changes);
+    const review = selected?.review ?? (resource && type === 'user' && id && options.accountEditor?.reviewPolicy
+      && keys.every(key => key.startsWith('policy.')) ? await options.accountEditor.reviewPolicy(id)
+      : resource ? await options.reviewConfiguration?.(resource) : libraries.owns(page) ? await libraries.review() : undefined);
     const latest = await loadPage(page, presentation, review, selected);
     const record = settingsRecord(latest.baselineSnapshot.record);
-    const keys = Object.keys(changes);
     if (!keys.length) {
       if (forms.get(slot(page) ?? '')?.snapshot !== baseline) throw Error('configuration-changed');
       return publish(latest);
