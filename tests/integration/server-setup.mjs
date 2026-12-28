@@ -187,8 +187,11 @@ test('Emby account choices use confirmed roles and identities, never the first a
     return { flow, sent, page, schema: page.schema, values: defaultValuesForSchema(page.schema) };
   };
   const single = await form('from-emby', [child, owner], [], child.id);
-  assert.equal(single.values.owner, owner.id);
+  assert.equal(single.values.owner, undefined);
+  assert.match(single.page.description, /Administrator · Owner/);
   assert.equal(single.values.ownerLogin, undefined);
+  await single.flow.submit({ confirm: true, owner: child.id, password: 'assigned', repeat: 'assigned' }, signal);
+  assert.equal(single.sent[0].owner, owner.id);
   const previous = randomUUID();
   const restored = await form('from-emby', [], [], undefined, true, previous);
   assert.deepEqual(restored.values, { confirm: false });
@@ -217,6 +220,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
   const multiple = await form('from-emby', [eligible, { ...other, canKeepPassword: true }]);
   assert.throws(() => pluginInputValues(multiple.schema, multiple.values), /Administrator login/);
   const many = await form('from-emby', [child, owner, other]);
+  assert.doesNotMatch(JSON.stringify(many.schema), /Child/);
   assert.throws(() => pluginInputValues(many.schema, { ...many.values, password: 'a', repeat: 'a' }), /Administrator/);
   const retry = await many.flow.submit({ owner: other.id, password: 'secret-one', repeat: 'secret-two', confirm: true }, signal);
   assert.equal(defaultValuesForSchema(retry.schema).owner, other.id);

@@ -142,7 +142,10 @@ test('the selected server imports stopped Emby data and returns it to a new offi
           }
           if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'review') {
             const { plan } = await response.clone().json();
-            if (plan) environment.MEDIAMANAGER_POSTGRES_SCHEMA = plan.schema;
+            if (plan) {
+              assert.deepEqual(plan.embyAccounts.map(a => a.name), [name]);
+              environment.MEDIAMANAGER_POSTGRES_SCHEMA = plan.schema;
+            }
           }
           return response;
         },
@@ -195,7 +198,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.equal(retain.defaultValue, 'current');
         assert.ok(retain.options.find(o => o.value === 'current').label.includes(name));
         assert.ok(retain.options.some(o => o.label.includes(name) && o.label.includes('original Emby password')));
-        for (const id of ['owner', 'password', 'repeat'])
+        assert.ok(!fields.some(field => field.id === 'owner'));
+        for (const id of ['password', 'repeat'])
           assert.deepEqual(fields.find(f => f.id === id).visibleWhen, { fieldId: 'ownerLogin', equals: 'new' });
       }
       await submit({ confirm: true });

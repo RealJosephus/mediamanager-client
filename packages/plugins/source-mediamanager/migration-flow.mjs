@@ -155,6 +155,7 @@ export function migrationFlow(context, send, firstRun = false) {
     if (problem === 'metadata') return tr('The old artwork folder still has files. Keep it separate from the active folder until you have checked both.');
     if (problem === 'mounted-database') return tr('Keep the database and migration workspace on a local disk. Your media can stay on rclone.');
     if (problem === 'owner') return tr('Choose a unique administrator account and set a password.');
+    if (problem === 'no-owner') return tr('No active Emby administrator was found. Check administrator access in Emby before importing.');
     if (problem === 'password') return tr('Enter the same non-empty password twice.');
     if (problem === 'confirm') return tr('Check the migration details and confirm before continuing.');
     if (problem === 'exists' || problem === 'name' || problem === 'overlap') return tr('Choose an unused folder name outside the source.');
@@ -290,13 +291,17 @@ export function migrationFlow(context, send, firstRun = false) {
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan
    * @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function review(route, id, plan, problem = '', prior = {}) {
-    const { embyAccounts: accounts, managerAccounts: users, storage } = plan;
-    if (plan.restoredServerId && (direction !== 'from-emby' || accounts.length || users.length)) throw Error('response');
+    const { embyAccounts, managerAccounts: users, storage } = plan;
+    if (plan.restoredServerId && (direction !== 'from-emby' || embyAccounts.length || users.length)) throw Error('response');
+    const admins = embyAccounts.filter(a => a.administrator === true);
+    const accounts = direction !== 'from-emby' ? embyAccounts :
+      admins.length ? admins : embyAccounts.filter(a => a.administrator === undefined);
+    if (embyAccounts.length && !accounts.length) return show(3, 'Review on the server', [reason('no-owner')]);
+    const onlyAdmin = direction === 'from-emby' && admins.length === 1 ? admins[0] : undefined;
     if (users.length > 110 || accounts.length > 1000)
       return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     /** @type {Field[]} */
     const fields = [];
-    const admins = accounts.filter(a => a.administrator === true);
     // The host normally defaults a select to its first option. An arbitrary
     // account must never acquire administrator rights or another user's data.
     /** @param {string} key @param {string} title @param {Account} [match] @param {string} [hint] @returns {Field} */
@@ -320,11 +325,11 @@ export function migrationFlow(context, send, firstRun = false) {
           options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
             ...current ? [{ value: 'current', label: clean(current.name) + ' · ' + tr('Keep my MediaManager administrator login') }] : [],
             ...original.map(a => ({ value: a.id, label: clean(a.name) + ' · ' + tr('Use the original Emby password') })),
-            { value: 'new', label: tr('Set a new administrator password') }] });
+            { value: 'new', label: (onlyAdmin ? clean(onlyAdmin.name) + ' · ' : '') + tr('Set a new administrator password') }] });
       }
       const visibleWhen = chooseLogin ? { fieldId: 'ownerLogin', equals: 'new' } : undefined;
-      fields.push({ ...person('owner', tr('Administrator'), current ?? (admins.length === 1 ? admins[0] : undefined)), visibleWhen },
-        { id: 'password', label: tr('New password'), kind: 'secret', required: true, visibleWhen },
+      if (!onlyAdmin) fields.push({ ...person('owner', tr('Administrator'), current), visibleWhen });
+      fields.push({ id: 'password', label: tr('New password'), kind: 'secret', required: true, visibleWhen },
         { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', required: true, visibleWhen });
     }
     users.forEach((user, i) => {
@@ -350,6 +355,7 @@ export function migrationFlow(context, send, firstRun = false) {
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       signIn(plan.restoredServerId),
+      onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
@@ -374,7 +380,7 @@ export function migrationFlow(context, send, firstRun = false) {
           ...empty && { allowEmpty: true },
           ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } :
             direction === 'from-emby' && accounts.length > 0 && {
-            owner: values.owner, password: values.password, repeat: values.repeat },
+              owner: onlyAdmin?.id ?? values.owner, password: values.password, repeat: values.repeat },
           users: Object.fromEntries(pairs) }, signal);
         if (['owner', 'password', 'accounts'].includes(started.problem)) {
           running = '';
