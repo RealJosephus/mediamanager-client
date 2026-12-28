@@ -302,12 +302,14 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
     ['position', ebmlElement([0xa7], ebmlUint(start))], ['previous', ebmlElement([0xab], ebmlUint(8192))],
     ['checksum', ebmlElement([0xbf], new Uint8Array(4))], ['unmarked-gap', gap],
     ['misplaced-duration', ebmlElement([0x9b], ebmlUint(1000))],
+    ['reserved-simple', ebmlElement([0xa3], Uint8Array.of(0x83, 0, 0, 0x90, 1))],
+    ['reserved-group', ebmlElement([0xa0], ebmlElement([0xa1], Uint8Array.of(0x83, 0, 0, 0x80, 1)))],
     ['unsafe-duration', ebmlElement([0xa0], concat(ebmlElement([0x9b], Uint8Array.of(32, 0, 0, 0, 0, 0, 0)),
       ebmlElement([0xa1], Uint8Array.of(0x83, 0, 0, 0, 1))))],
     ['duplicate-duration', ebmlElement([0xa0], Uint8Array.of(0x9b, 0x81, 8, 0xa1, 0x85, 0x83, 0, 0, 0, 1, 0x9b, 0x81, 4))],
   ]);
   for (const fault of ['track', 'cut', 'sibling', 'unknown', 'missing-gap', 'extra-section', 'lost-frame', 'shifted', 'no-time',
-    'wrong-length', 'unsafe-ticks', ...unexpected.keys(), 'sparse-checksum']) {
+    'wrong-length', 'fraction', 'combined', 'unsafe-ticks', ...unexpected.keys(), 'sparse-checksum']) {
     const sparse = ['unknown', 'missing-gap', 'extra-section', 'sparse-checksum'].includes(fault);
     const original = concat(file, tags);
     if (sparse) original.set([0x3f, 0xff, 0xff], start + 4);
@@ -333,8 +335,10 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
           fault === 'unknown' ? gap : extra ? concat(extra, Uint8Array.of(0xec, 0x84, 0, remainder >>> 16, remainder >>> 8, remainder))
             : unexpected.get(fault) ?? new Uint8Array(),
           fault === 'sibling' ? tags : fault === 'cut' ? frame.subarray(0, -1) : fault === 'lost-frame' ? new Uint8Array() : frame);
+        const length = String(hi - lo + 1);
+        const rawBytes = fault === 'fraction' ? length + '.0' : fault === 'combined' ? length + ', ' + length : '000' + length;
         return new Response(encoded.slice(), { headers: { 'X-Stream-Window-Range': range,
-          'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': String(hi - lo + 1),
+          'X-Stream-Keep-Tracks': '1,3', 'X-Stream-Raw-Bytes': rawBytes,
           ...(fault === 'wrong-length' && { 'Content-Length': String(encoded.length + 1) }),
           ...(sparse && { 'X-Stream-Window-Layout': 'sparse' }) } });
       } });
@@ -1167,6 +1171,32 @@ test('extracts only the first packet of fixed, Xiph and EBML laces', () => {
     assert.deepEqual(validateClusterPayload(payload, payload.length, undefined, new Set([1])), []);
     assert.throws(() => validateClusterPayload(payload, payload.length, undefined, new Set([1]), undefined, new Map([[1, track]])), /lacing/);
     assert.equal(matroskaCuePacket(cluster, range, 1, 1_000_000, track), undefined);
+  }
+});
+
+test('only visible keyframes can supply thumbnails while invisible blocks still reach playback', () => {
+  const timestamp = ebmlElement([0xe7], ebmlUint(0));
+  const visible = ebmlElement([0xa3], Uint8Array.of(0x81, 0, 0, 0x81, 7));
+  const range = { start: 0, end: 100, timeSeconds: 0 };
+  for (const grouped of [false, true]) {
+    const block = (flags: number) => {
+      const bytes = Uint8Array.of(0x81, 0, 0, flags, 9);
+      return grouped ? ebmlElement([0xa0], ebmlElement([0xa1], bytes)) : ebmlElement([0xa3], bytes);
+    };
+    const invisible = block(grouped ? 8 : 0x88);
+    const payload = concat(timestamp, invisible, visible);
+    const cluster = ebmlElement([0x1f, 0x43, 0xb6, 0x75], payload);
+    const pinned = { ...range, relativePosition: timestamp.length };
+    assert.equal(matroskaCuePacket(cluster, pinned, 1, 1e6), undefined);
+    assert.deepEqual(matroskaCuePacket(cluster, range, 1, 1e6), Uint8Array.of(7));
+    for (const index of [undefined, new Map([[timestamp.length, { track: 1, time: 0 }]])]) {
+      assert.deepEqual(validateClusterPayload(payload, payload.length, index, new Set([1])), []);
+      for (const flags of grouped ? [0x80, 0x40, 0x20, 0x10] : [0xc0, 0xa0, 0x90]) {
+        const bad = concat(timestamp, block(flags));
+        assert.throws(() => validateClusterPayload(bad, bad.length, index, new Set([1])), /Reserved Cluster block flags/);
+        assert.equal(matroskaCuePacket(ebmlElement([0x1f, 0x43, 0xb6, 0x75], bad), range, 1, 1e6), undefined);
+      }
+    }
   }
 });
 

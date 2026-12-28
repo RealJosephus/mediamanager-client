@@ -373,6 +373,11 @@ function invalidGroupChild(id: number) {
   return id === 0xa2 || id === 0xaf || segmentElements.has(id) || clusterChildren.has(id);
 }
 
+// Only SimpleBlock carries an explicit keyframe bit (RFC 9559, section 10).
+function reservedBlockFlags(id: number, flags: number) {
+  return flags & (id === 0xa3 ? 0x70 : 0xf0);
+}
+
 export function isSegmentElement(id: number) { return segmentElements.has(id); }
 
 /** Both timing and dependencies can follow the Block. Keep an invalid duration
@@ -460,7 +465,9 @@ export function validateClusterPayload(payload: Uint8Array, size: number, cues: 
       const track = block && readVint(payload, block.start, block.end, 'number');
       if (!block || !track || track.next + 3 >= block.end || !keep.has(track.value)) throw Error('Unexpected Cluster track');
       const clock = clocks?.get(track.value);
-      const lace = (payload[track.next + 2]! >> 1) & 3;
+      const flags = payload[track.next + 2]!;
+      if (reservedBlockFlags(block.id, flags)) throw Error('Reserved Cluster block flags');
+      const lace = (flags >> 1) & 3;
       if (lace && (clock?.lacing === false || !firstBlockFrame(payload, track.next + 3, block.end, lace))) {
         throw Error('Invalid Cluster frame lacing');
       }
@@ -551,6 +558,8 @@ export function matroskaCuePacket<T extends ArrayBufferLike>(bytes: Uint8Array<T
     const timeAt = number.next;
     if (timeAt + 3 >= block.end) continue;
     const flags = bytes[timeAt + 2]!;
+    // Invisible frames may maintain decoder state but are not thumbnails.
+    if (reservedBlockFlags(block.id, flags) || (flags & 8)) continue;
     if (element.id === 0xa3 && !(flags & 0x80)) continue;
     const delta = new DataView(bytes.buffer, bytes.byteOffset + timeAt, 2).getInt16(0);
     if (timestamp + segmentDelta(delta, clock) !== cueTicks) continue;

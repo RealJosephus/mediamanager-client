@@ -14,7 +14,7 @@ export type MatroskaPreviewSource = {
   signal: AbortSignal;
   bufferedRange?(start: number, end: number): Uint8Array<ArrayBuffer> | undefined;
   previewRange?(start: number, end: number, signal: AbortSignal): Promise<{ status: number; bytes: Uint8Array<ArrayBuffer> }>;
-  bufferedCue(seconds: number, clusterOffset: number, length: number):
+  bufferedCue(seconds: number, clusterOffset: number, length: number, relativePosition?: number):
     Promise<{ packet: Uint8Array<ArrayBuffer> } | { cluster: Uint8Array<ArrayBuffer> } | 'buffered' | undefined>;
   file?: File;
 };
@@ -79,7 +79,7 @@ export function watchMatroskaPreviews(source: MatroskaPreviewSource, isBuffered:
     async readBuffered(range, signal) {
       supported ??= VideoDecoder.isConfigSupported(index.config).then(result => result.supported === true, () => false);
       if (!await supported || signal.aborted) return null;
-      const local = await source.bufferedCue(range.timeSeconds, range.start, range.end - range.start + 1);
+      const local = await source.bufferedCue(range.timeSeconds, range.start, range.end - range.start + 1, range.relativePosition);
       if (signal.aborted) return null;
       if (local && local !== 'buffered') {
         const packet = 'packet' in local ? local.packet

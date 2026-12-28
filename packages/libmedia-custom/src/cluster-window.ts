@@ -311,13 +311,14 @@ export async function openMatroskaWindows({ descriptor, audioIndices, selectedAu
           checkMediaStatus(response);
           const original = parseContentRange(response.headers.get('X-Stream-Window-Range'));
           const declared = response.headers.get('Content-Length');
+          const rawBytes = response.headers.get('X-Stream-Raw-Bytes');
           if (response.status !== 200 || response.headers.has('Content-Range') || response.headers.has('ETag') || response.headers.has('Last-Modified')
             || declared !== null && (!/^\d+$/.test(declared) || Number(declared) < 7 || Number(declared) > encodedLimit)
             || response.headers.get('X-Stream-Window-Layout') !== (positions ? 'sparse' : null)
             || response.headers.has('Accept-Ranges') || !singleMediaBody(response.headers)
             || ['X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes'].some(name => response.headers.has(name))
             || original?.start !== start || original.end !== end - 1 || original.size !== prefix.size
-            || response.headers.get('X-Stream-Raw-Bytes') !== String(length)
+            || !rawBytes || !/^\d+$/.test(rawBytes) || Number(rawBytes) !== length
             || !matchesMediaVersion(prefix, response.headers.get('X-Stream-Source-ETag'), response.headers.get('X-Stream-Source-Last-Modified'))
             || response.headers.get('X-Stream-Keep-Tracks') !== keep.join(',')
             || delegated && response.headers.get('X-Stream-Strip-Mode') !== 'client-proxy') {
