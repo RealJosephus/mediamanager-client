@@ -44,5 +44,5 @@ export async function prepareOfflinePlayback(file: File, signal: AbortSignal) {
   if (!import.meta.env.PROD) return;
   const probe = await inspectLocalMedia(file).catch(() => undefined);
   signal.throwIfAborted();
-  await pinOfflinePlayer(signal, { nativeType: probe && probe.audioTrackCount <= 1 ? probe.contentType : undefined });
+  await pinOfflinePlayer(signal, { nativeType: probe && !probe.subtitleDecoder && probe.audioTrackCount <= 1 ? probe.contentType : undefined });
 }

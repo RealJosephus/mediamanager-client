@@ -41,6 +41,16 @@ test('reads actual AVC profile and AAC object type past an extended media payloa
   assert.equal(await inspectLocalMedia(new Blob([ftyp, box('moov', track('soun', box('mp4a', Buffer.alloc(28))))])), undefined);
 });
 
+test('requires a subtitle decoder only for supported timed tracks, independently of video MIME support', async () => {
+  for (const [kind, codec] of [['sbtl', 'tx3g'], ['subt', 'stpp'], ['text', 'wvtt'], ['clcp', 'c708'], ['clcp', 'c608'],
+    ['text', 'text'], ['sbtl', 'none']] as const) {
+    const moov = box('moov', track('vide', avc(100)), track(kind, box(codec, Buffer.alloc(38))));
+    const result = await inspectLocalMedia(new Blob([ftyp, moov]));
+    assert.ok(result?.contentType.startsWith('video/mp4'));
+    assert.equal(result?.subtitleDecoder, codec === 'text' || codec === 'none' ? undefined : true);
+  }
+});
+
 test('reads both Nero chapter list versions without making direct playback depend on chapter metadata', async () => {
   const entry = (seconds: number, title: string) => {
     const text = Buffer.from(title), header = Buffer.alloc(9);

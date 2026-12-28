@@ -5,7 +5,7 @@ import { inspectStandaloneAudio } from './standalone-audio.ts';
 import { webmTracks } from './webm-tracks.ts';
 import type { PlaybackChapter } from './chapters.ts';
 
-interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number; chapters?: PlaybackChapter[] }
+interface Tracks { codecs: string[]; video: boolean; audioTrackCount: number; subtitleDecoder?: true; chapters?: PlaybackChapter[] }
 const ascii = new TextDecoder('ascii');
 const hex = (n: number) => n.toString(16).padStart(2, '0');
 
@@ -67,6 +67,15 @@ async function mp4Tracks(file: Pick<Blob, 'size'> & { slice(start: number, end: 
     if (!mdia || !hdlr || hdlr.data + 12 > hdlr.end) return;
     const kind = ascii.decode(await bytes(hdlr.data + 8, hdlr.data + 12));
     if (kind === 'text' || kind === 'sbtl' || kind === 'subt') text.push({ track, media: mdia });
+    if (!chaptersOnly && (kind === 'text' || kind === 'sbtl' || kind === 'subt' || kind === 'clcp')) {
+      // A playable video MIME does not indicate support for its subtitle
+      // tracks. Chapter-only QuickTime text must not trigger the decoder.
+      const minf = await find(mdia, 'minf'), stbl = minf && await find(minf, 'stbl');
+      const stsd = stbl && await find(stbl, 'stsd');
+      if (stsd) for await (const entry of boxes(stsd.data + 8, stsd.end)) {
+        if (['tx3g', 'stpp', 'wvtt', 'c608', 'c708'].includes(entry.type)) tracks.subtitleDecoder = true;
+      }
+    }
     if (kind !== 'soun' && kind !== 'vide') continue;
     playable.push(track);
     if (chaptersOnly) continue;
@@ -226,7 +235,7 @@ function aacObjectType(data: Uint8Array) {
 }
 
 export async function inspectLocalMedia(file: Blob): Promise<{
-  contentType: string; hasAudio: boolean; audioTrackCount: number; chapters?: PlaybackChapter[];
+  contentType: string; hasAudio: boolean; audioTrackCount: number; subtitleDecoder?: true; chapters?: PlaybackChapter[];
 } | undefined> {
   const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const webm = head.length >= 4 && new DataView(head.buffer).getUint32(0) === 0x1a45dfa3;
@@ -240,6 +249,7 @@ export async function inspectLocalMedia(file: Blob): Promise<{
   const tracks = webm ? await webmTracks(file) : await mp4Tracks(file);
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
     ...(tracks.chapters && { chapters: tracks.chapters }),
+    ...(tracks.subtitleDecoder && { subtitleDecoder: tracks.subtitleDecoder }),
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
   if (!webm) {
     const audio = await inspectStandaloneAudio(file, head);

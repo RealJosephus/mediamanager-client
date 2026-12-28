@@ -45,6 +45,7 @@ interface EngineSubtitleTrack {
   language?: string;
   styledSubtitle?: boolean;
   bitmapSubtitle?: boolean;
+  documentSubtitle?: 'ttml' | 'tx3g';
   subtitleSupported?: boolean;
   teletextPage?: number;
   captionService?: string;
@@ -83,6 +84,8 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   getSubtitleDelay(slot?: 0 | 1): number;
   readAssDialogues(generation: number, count: number, slot?: 0 | 1): AssDialogueUpdate | null;
   readBitmapSubtitles(generation: number, slot?: 0 | 1): ReturnType<NonNullable<CaptionSlot['readBitmaps']>>;
+  getDocumentSubtitleFormat?(slot?: 0 | 1): 'ttml' | 'tx3g' | undefined;
+  readDocumentSubtitles?(generation: number, slot?: 0 | 1): ReturnType<NonNullable<CaptionSlot['readDocuments']>>;
   delegateAss(enabled: boolean, slot?: 0 | 1): void;
   delegateText?(enabled: boolean, slot?: 0 | 1): void;
   readTextSubtitles?(slot: 0 | 1, time: number, lookahead: number, history?: number): readonly TimedCaption[];
@@ -92,7 +95,7 @@ interface EngineConstructor {
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean;
     delegateBitmapSubtitles?: boolean; delegateDvbSubtitles?: boolean; delegateAribSubtitles?: boolean;
     delegateTeletextSubtitles?: boolean; delegateClosedCaptions?: boolean;
-    delegateXsubSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
+    delegateXsubSubtitles?: boolean; delegateDocumentSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string; SUBTITLE_STREAMS_CHANGE?: string };
   IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
 }
@@ -138,6 +141,8 @@ export interface CaptionSlot {
   delay(milliseconds: number): void | Promise<void>;
   ass?: { read(generation: number, count: number): AssDialogueUpdate | null; delegate(enabled: boolean): void };
   readBitmaps?: import('@mediamanager/libmedia-custom/bitmap-overlay').ReadBitmaps;
+  documentFormat?(): 'ttml' | 'tx3g' | undefined;
+  readDocuments?: import('@mediamanager/libmedia-custom/document-subtitles').ReadDocuments;
   text?: {
     delegate(enabled: boolean): void;
     read(time: number, lookahead: number): readonly TimedCaption[];
@@ -163,7 +168,8 @@ export interface FilePlayback {
   originalTracks?: readonly AudioTrack[];
   loadSubtitleFonts?(signal: AbortSignal): Promise<Uint8Array[]>;
   captions?: CaptionSlot & {
-    tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean; forced?: boolean; captionService?: string }[];
+    tracks: { id: number; index?: number; external?: boolean; label: string; language?: string; styled?: boolean; bitmap?: boolean;
+      document?: 'ttml' | 'tx3g'; forced?: boolean; captionService?: string }[];
     secondary?: CaptionSlot;
     swap?(): Promise<void>;
     delayMs?(slot: 0 | 1): number;
@@ -284,12 +290,15 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement, changes?: strin
   }));
   function layout() {
     host.toggleAttribute('data-plain-captions', states.some(({ enabled, delegated }, slot) => enabled && !delegated &&
-      subtitles.some(s => s.id === player.getSelectedSubtitleStreamId(slot as 0 | 1) && !s.styledSubtitle && !s.bitmapSubtitle)));
+      subtitles.some(s => s.id === player.getSelectedSubtitleStreamId(slot as 0 | 1) && !s.styledSubtitle && !s.bitmapSubtitle
+        && !player.getDocumentSubtitleFormat?.(slot as 0 | 1))));
   }
   const slot = (index: 0 | 1): CaptionSlot => ({
     ass: { read: (generation, count) => player.readAssDialogues(generation, count, index),
       delegate: enabled => player.delegateAss(enabled, index) },
     readBitmaps: generation => player.readBitmapSubtitles(generation, index),
+    documentFormat: () => player.getDocumentSubtitleFormat?.(index),
+    readDocuments: generation => player.readDocumentSubtitles?.(generation, index) ?? null,
     text: player.readTextSubtitles && player.delegateText ? {
       delegate(value) {
         if (states[index]!.delegated === value) return;
@@ -332,7 +341,7 @@ function engineCaptions(player: EnginePlayer, host: HTMLElement, changes?: strin
   const options = () => !player.getSubtitleStreams && player.getSelectedSubtitleStreamId() === -1 ? [] :
     subtitles.filter(s => s.subtitleSupported !== false).map(s => ({
       id: s.id, index: s.captionService ? undefined : s.index, styled: s.styledSubtitle, bitmap: s.bitmapSubtitle,
-      language: s.language, captionService: s.captionService,
+      language: s.language, captionService: s.captionService, document: s.documentSubtitle,
       get label() {
         const label = s.title || mediaLanguageName(s.language) || s.captionService || t('player:numberedTrack', { number: s.id + 1 });
         return [label, s.captionService !== label && s.captionService, s.teletextPage,
@@ -366,7 +375,7 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
   const { companion, captions = [], allAudioTracks, startTime } = options;
   const { overlays, plain } = await prepareSubtitleFiles(captions, signal);
   const open = (descriptor: Probe) => openMedia(surface, stage, { input: file, title: file.name, startTime,
-    native: descriptor, audioTrackCount: descriptor?.audioTrackCount }, signal, onError, companion, plain);
+    native: descriptor?.subtitleDecoder && browserDecoderAvailable() ? undefined : descriptor, audioTrackCount: descriptor?.audioTrackCount }, signal, onError, companion, plain);
   let session: FilePlayback;
   if (allAudioTracks && probe) {
     try {
@@ -432,6 +441,7 @@ export interface NetworkMovie {
   externalAudio?: readonly SourceExternalAudioFile[];
   decoderTracks?: import('@mediamanager/plugin-sdk').SourcePreparedStream['decoderTracks'];
   audioTracks?: readonly SourceAudioTrack[];
+  subtitleIndices?: readonly number[];
   externalSubtitles?: readonly { index: number; url: string; format: RemoteCaption['format']; title?: string; language?: string;
     vobSub?: RemoteCaption['vobSub'] }[];
 }
@@ -453,6 +463,9 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   const ordinal = movie.audioIndex === undefined ? -1 : movie.audioIndices.indexOf(movie.audioIndex);
   const preferredAudio = !movie.isHls && ordinal >= 0 && movie.audioIndices.length > 1
     ? { ordinal, count: movie.audioIndices.length, decoderAvailable: !!movie.extension && browserDecoderAvailable() } : undefined;
+  const timedTracks = !movie.protectedContent && !movie.isLive && !movie.isHls &&
+    ['mp4', 'm4v', 'mov', '3gp'].includes(movie.extension?.toLowerCase() ?? '') &&
+    movie.subtitleIndices?.some(id => !movie.externalSubtitles?.some(file => file.index === id)) && browserDecoderAvailable();
   const files = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive ? movie.externalAudio : undefined;
   const companions = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive ? movie.decoderTracks?.audioFiles : undefined;
   const selectedFile = companions && audioFileAt(companions, movie.audioIndex);
@@ -494,7 +507,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       audioIndex: movie.isHls || selectedFile || movie.audioIndex === -1 ? undefined : movie.audioIndex,
       isHls: movie.isHls, playMethod: movie.playMethod,
       cluster: filtered, isLive: movie.isLive, groupTransport: movie.groupTransport, startPaused: movie.startPaused,
-      native: !split && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio,
+      native: !split && !timedTracks && movie.contentType ? { contentType: movie.contentType, hasAudio: movie.hasAudio,
         crossOrigin: 'anonymous', preferredAudio, groupTransport: movie.groupTransport, startPaused: movie.startPaused } : undefined,
     }, signal, message => {
       if (!opening || !movie.fallbackUrl && !filtered || message.startsWith('media-http-')) onError(message);
@@ -702,7 +715,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       delegateTeletextSubtitles: allowBroadcast, delegateClosedCaptions: allowBroadcast,
       delegateAribSubtitles: !media.protectedContent && typeof OffscreenCanvas === 'function'
         && typeof createImageBitmap === 'function' && typeof Path2D === 'function',
-      delegateXsubSubtitles: !media.protectedContent, ...software });
+      delegateXsubSubtitles: !media.protectedContent, delegateDocumentSubtitles: !media.protectedContent, ...software });
     try {
       await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,
         formatOptions: { deferFontAttachments: true, collectCuePreviews: collectCues }, externalSubtitles }), signal);

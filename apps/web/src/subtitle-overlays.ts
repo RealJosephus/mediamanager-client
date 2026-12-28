@@ -170,7 +170,7 @@ export async function prepareSubtitleFiles(captions: readonly LocalCaption[], si
 export async function withSubtitleOverlays(session: FilePlayback, container: HTMLElement, files: readonly LocalCaption[],
   signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = [], documentOutput = true): Promise<FilePlayback> {
   const original = session.captions;
-  const embedded = original?.tracks.filter(track => track.styled || track.bitmap) ?? [];
+  const embedded = original?.tracks.filter(track => track.styled || track.bitmap || track.document) ?? [];
   const dynamic = !!original?.observeTracks || remote.some(entry => entry.format === 'sami');
   if (!dynamic && !files.length && !embedded.length && !remote.length && (original?.tracks.length ?? 0) < 2) return session;
   // Late video services are assigned engine ids independently of local
@@ -267,7 +267,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     const file = id >= first && id < remoteFirst ? files[id - first] : undefined;
     const binding = id >= remoteFirst ? entries[id - remoteFirst] : undefined;
     const remoteEntry = binding?.entry;
-    const track = embedded.find(track => track.id === id);
+    const track = tracks.find(track => track.id === id);
     // Resolve the current slot for every packet. An atomic exchange moves an
     // already-running decoder, worker, font set and clock without reloading.
     const feed = track?.styled && current()?.ass ? {
@@ -276,19 +276,32 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     } : undefined;
     const bitmaps = track?.bitmap && current()?.readBitmaps ?
       (generation: number) => current()?.readBitmaps?.(generation) ?? null : undefined;
-    if (!file && !remoteEntry && !feed && !bitmaps) {
-      if (id !== -1 && !current()) throw Error(t('player:subtitleUnavailable'));
-      await current()?.select(id, request.signal);
-      if (live()) state.selected = current()?.selected() ?? -1;
+    const internal = !file && !remoteEntry;
+    if (internal && id !== -1 && !current()) throw Error(t('player:subtitleUnavailable'));
+    await current()?.select(internal ? id : -1, request.signal);
+    if (!live()) return;
+    // A manifest rendition's transport may become known only after the
+    // selected channel returns its first segment.
+    const document = internal && id !== -1 ? current()?.documentFormat?.() : undefined;
+    if (internal && !feed && !bitmaps && !document) {
+      state.selected = current()?.selected() ?? -1;
       return;
     }
-    await current()?.select(feed || bitmaps ? id : -1, request.signal);
-    if (!live()) return;
     const video = session.video;
     const surface = { container, frame: session.subtitleFrame ?? (() => ({ time: session.state().time, width: 0, height: 0 })) };
     let overlay: Overlay | undefined;
     try {
-      if (bitmaps && track) {
+      if (document && track) {
+        const { createDocumentOverlay } = await import('@mediamanager/libmedia-custom/document-subtitles');
+        if (!live()) return;
+        overlay = await createDocumentOverlay({ ...surface, video, format: document, language: track.language,
+          read: generation => current()?.readDocuments?.(generation) ?? null, signal: request.signal, onInk,
+          onError: () => {
+            if (!live()) return;
+            void current()?.select(-1).catch(() => undefined);
+            reportUnreadable(track.label);
+          } });
+      } else if (bitmaps && track) {
         const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
         if (request.signal.aborted || signal.aborted) return;
         overlay = await createBitmapOverlay({ ...surface, onInk, video, signal: request.signal, read: bitmaps,
@@ -400,7 +413,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     } catch (error) {
       await overlay?.destroy();
       if (!live()) return;
-      if (feed || bitmaps) await current()?.select(-1);
+      if (feed || bitmaps || document) await current()?.select(-1);
       if (error instanceof DOMException && error.name === 'NotSupportedError') onError(t('player:subtitleUnavailable'));
       else if (file || remoteEntry || track) reportUnreadable((file ?? remoteEntry ?? track)!.label);
       else throw error;
@@ -467,7 +480,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         state.pending = state.pending.catch(() => {}).then(async () => {
           if (closed || signal.aborted || state.milliseconds === value) return;
           const source = engine(state.index), overlay = state.overlay;
-          state.adjusting = !!overlay?.hold && embedded.some(track => track.id === state.selected && track.bitmap);
+          state.adjusting = !!overlay?.hold && (!!source?.documentFormat?.()
+            || embedded.some(track => track.id === state.selected && track.bitmap));
           if (state.adjusting) overlay?.hold?.(true);
           try {
             await source?.delay(value);
@@ -505,7 +519,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   function updateTracks() {
     if (closed || loaders.signal.aborted) return;
     const inner = original?.tracks ?? [];
-    embedded.splice(0, embedded.length, ...inner.filter(track => track.styled || track.bitmap));
+    embedded.splice(0, embedded.length, ...inner.filter(track => track.styled || track.bitmap || track.document));
     tracks.splice(0, tracks.length, ...inner, ...fileTracks, ...remoteTracks);
     for (const listener of listeners) listener();
   }
@@ -570,7 +584,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     },
   };
   for (const state of slots) {
-    if (state.selected === -1 || !embedded.some(track => track.id === state.selected)) continue;
+    if (state.selected === -1 || !embedded.some(track => track.id === state.selected) && !engine(state.index)?.documentFormat?.()) continue;
     try { await select(state.index, state.selected, true); }
     catch (error) { if (!signal.aborted) onError(String(error)); }
   }

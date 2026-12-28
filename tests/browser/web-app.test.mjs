@@ -3504,6 +3504,91 @@ test('embedded PGS and external SUP recolor the same object, clear it and restor
     assert.deepEqual(errors, []);
   });
 
+test('MP4 text samples use both track descriptions, style runs, seek clocks and individual delays', { timeout: 80000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mediamanager-tx3g-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const first = join(root, 'first.srt'), second = join(root, 'second.srt'), movie = join(root, 'Words.mp4');
+  const script = lines => '1\n00:00:00,000 --> 00:00:04,000\n' + lines[0] +
+    '\n\n2\n00:00:06,000 --> 00:00:11,000\n' + lines[1] + '\n\n';
+  await writeFile(first, script(['Here <b>NOW</b>', 'Forward']));
+  await writeFile(second, script(['<i>Ici</i>', 'Encore']));
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=640x360:r=12:d=12',
+    '-i', first, '-i', second, '-map', '0:v', '-map', '1:s', '-map', '2:s', '-c:v', 'libx264', '-g', '12',
+    '-threads', '1', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fra', '-c:s', 'mov_text', movie]);
+  assert.equal((await inspectLocalMedia(new Blob([await readFile(movie)]))).subtitleDecoder, true);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 1 });
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  page.setDefaultTimeout(11000);
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.getByLabel('Media files').setInputFiles(movie);
+  await page.getByRole('button', { name: 'Start playback' }).click();
+  await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) > 400);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  const selector = '.document-subtitles[data-format="tx3g"]';
+  async function check(values) {
+    await page.waitForFunction(([selector, values]) => {
+      const nodes = [...document.querySelectorAll(selector)];
+      const visible = nodes.filter(node => !node.hidden && node.textContent);
+      if (visible.length !== values.length || values.some(text => !visible.some(node => node.textContent === text))) return false;
+      if (visible.length < 2) return true;
+      const boxes = visible.map(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node.querySelector('span'));
+        return range.getBoundingClientRect();
+      }).sort((a, b) => a.top - b.top);
+      return boxes[0].height && boxes[1].height && boxes[0].bottom <= boxes[1].top;
+    }, [selector, values]);
+  }
+  try {
+    await openPanel(page, 'tracks');
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    const tracks = await page.evaluate(() => AVPlayer.Instances[0].getSubtitleStreams());
+    assert.deepEqual(tracks.map(track => track.documentSubtitle), ['tx3g', 'tx3g']);
+    const choose = async (position, slot) => {
+      await group.getByRole('button', { expanded: false, name: slot ? /^Secondary subtitles/ : /^Subtitle track/ }).click();
+      const options = group.getByRole('option');
+      assert.equal(await options.count(), 3);
+      await options.nth(1 + position).click();
+    };
+    await choose(0, 0);
+    await choose(1, 1);
+    await check(['Here NOW', 'Ici']);
+    assert.equal(await page.locator(selector + ' span').filter({ hasText: 'NOW' }).evaluate(n => getComputedStyle(n).fontWeight), '700');
+    assert.equal(await page.locator(selector + ' span').filter({ hasText: 'Ici' }).evaluate(n => getComputedStyle(n).fontStyle), 'italic');
+    await group.getByRole('button', { name: 'Swap subtitles' }).click();
+    await group.getByRole('spinbutton', { name: 'Secondary delay (ms)' }).fill('4500');
+    await check(['Ici']);
+    await closePanel(page);
+    const seek = page.getByRole('slider', { name: 'Seek' }), box = await seek.boundingBox();
+    for (const [seconds, values] of [[5, ['Here NOW']], [7.6, ['Here NOW', 'Encore']], [9.4, ['Encore']], [1.5, ['Ici']]]) {
+      await seek.click({ position: { x: box.width * seconds / 12, y: box.height / 2 } });
+      await check(values);
+    }
+    await openPanel(page, 'tracks');
+    await group.getByRole('spinbutton', { name: 'Secondary delay (ms)' }).fill('0');
+    await check(['Here NOW', 'Ici']);
+    await chooseTrack(group, 'Off');
+    await check(['Here NOW']);
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    t.diagnostic(JSON.stringify(await page.evaluate(() => ({
+      elements: [...document.querySelectorAll('.document-subtitles')].map(e => e.outerHTML.slice(0, 900)),
+      menu: document.querySelector('[data-group="tracks"]')?.innerText,
+      error: document.querySelector('[role=alert]')?.textContent,
+      time: Number(window.AVPlayer?.Instances[0]?.currentTime),
+    }))));
+    throw error;
+  }
+});
+
 test('timed documents preserve vertical regions, alpha images and independent SAMI languages across seeks', { timeout: 95000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-documents-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -3549,6 +3634,7 @@ test('timed documents preserve vertical regions, alpha images and independent SA
   const input = page.getByLabel('Media files');
   for (const ext of ['.smi', '.sami', '.ttml', '.dfxp']) assert.ok((await input.getAttribute('accept')).split(',').includes(ext));
   await input.setInputFiles(names);
+  await page.getByRole('button', { name: 'Start playback' }).click();
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   async function seek(time) {
     await page.locator('.surface video').evaluate((video, value) => {

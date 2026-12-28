@@ -163,7 +163,22 @@ export default defineConfig({
         } else hash.update(await readFile(new URL('./public/' + path, import.meta.url)));
       }
       const worker = await readFile(new URL('./src/offline-worker.js', import.meta.url), 'utf8');
-      const playbackFiles = lazy.filter(path => scripts.has(path) || offlineWorkerFiles.has(path)
+      // Pin the renderer's entire module graph. IMSC, charset tables and
+      // the tokenizer are asynchronous chunks, with names chosen by Rollup.
+      const documents = new Set<string>();
+      function includeRenderer(path: string) {
+        if (shell.has(path) || documents.has(path)) return;
+        documents.add(path);
+        const entry = bundle[path];
+        if (entry?.type !== 'chunk') return;
+        for (const asset of entry.viteMetadata?.importedCss ?? []) documents.add(asset);
+        for (const asset of entry.viteMetadata?.importedAssets ?? []) documents.add(asset);
+        for (const imported of [...entry.imports, ...entry.dynamicImports]) includeRenderer(imported);
+      }
+      for (const entry of Object.values(bundle)) {
+        if (entry.type === 'chunk' && entry.moduleIds.some(id => /[/\\]document-subtitles\.ts$/.test(id))) includeRenderer(entry.fileName);
+      }
+      const playbackFiles = lazy.filter(path => scripts.has(path) || offlineWorkerFiles.has(path) || documents.has(path)
         || /^assets\/(?:wa-sqlite-async|ass-overlay|bitmap-overlay|jassub|libbitsub|default|noto-sans-sc)-/.test(path));
       const engineFiles = await offlineEngineFiles();
       hash.update(worker).update(enginePath).update(JSON.stringify([playbackFiles, engineFiles]));

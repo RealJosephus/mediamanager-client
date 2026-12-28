@@ -41,5 +41,7 @@ export function documentCueAt(times: readonly number[], time: number) {
 
 export interface DocumentSubtitle {
   times: readonly number[];
-  render(index: number, root: HTMLElement, width: number, height: number, continuous: boolean): void;
+  render(index: number, root: HTMLElement, width: number, height: number, continuous: boolean,
+    natural: { width: number; height: number }): void;
+  animate?(time: number): boolean;
 }
