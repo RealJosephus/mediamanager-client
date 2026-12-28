@@ -135,6 +135,67 @@ export async function verifySubtitleGrant(t, { kind, plugin, linked, address, pr
   await externalTracks(read, id, 0);
 }
 
+export async function verifyLinkedSubtitleGrants(t, { admin, plugin, address, id }) {
+  const username = 'Caption delegate';
+  const user = await (await admin('Users/New', 'POST', { Name: username })).json();
+  const path = 'Users/' + user.Id, page = 'metadata:subtitles:' + id;
+  const reads = [], writes = [];
+  const context = {
+    deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+    storage: createScopedStorage(createMemoryBackend(), 'source-emby', 'caption-delegate'),
+    async fetch(input, init) {
+      const url = new URL(input);
+      if (url.pathname.includes('/Subtitles')) {
+        if ((init?.method ?? 'GET') === 'GET') reads.push(url);
+        else writes.push(url.pathname);
+      }
+      assert.ok(!url.pathname.endsWith('/MetadataEditor'));
+      return fetch(input, init);
+    },
+  };
+  async function grant(download, remove) {
+    const current = await (await admin(path)).json();
+    await admin(path + '/Policy', 'POST', { ...current.Policy, IsAdministrator: false, EnableAllFolders: true,
+      EnableContentDeletion: false, EnableContentDeletionFromFolders: [], EnableSubtitleDownloading: download, EnableSubtitleManagement: remove });
+    const { Policy } = await (await admin(path)).json();
+    assert.deepEqual([Policy.IsAdministrator, Policy.EnableSubtitleDownloading, Policy.EnableSubtitleManagement], [false, download, remove]);
+  }
+  await grant(true, false);
+  await plugin.connectSource({ address, username, password: '' }, context);
+  const session = await plugin.restoreSource(context);
+  t.after(() => session.signOut());
+  assert.equal(session.loadAdminState, undefined);
+  const fields = state => state.schema.sections.flatMap(section => section.fields.map(field => field.id));
+  const open = () => session.loadItemAdminState(page, 'form');
+  const act = (view, key, values) => session.performAdminAction(key, values, view.baselineSnapshot);
+  const query = { queryLanguage: 'eng', exactMatch: true, queryForced: 'yes', queryImpaired: 'any' };
+  await session.presentation({ television: false });
+  assert.equal((await session.details(id)).metadataPage, page);
+  await assert.rejects(session.loadItemAdminState('metadata:' + id), /forbidden/);
+  const first = await open();
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.ok(fields(first).includes('searchSubtitles'));
+  assert.ok(!fields(first).some(name => name === 'uploadSubtitle' || name.startsWith('removeTrack')));
+  assert.equal((await act(first, 'searchSubtitles', query)).outcome, 'completed');
+  const results = await open();
+  assert.ok(fields(results).includes('emptyResults'));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].searchParams.get('IsForced'), 'true');
+  assert.ok(reads[0].searchParams.get('MediaSourceId'));
+  await grant(false, true);
+  await assert.rejects(act(results, 'searchSubtitles', query), /forbidden/);
+  const removal = await open();
+  assert.ok(!fields(removal).includes('searchSubtitles'));
+  const remove = fields(removal).find(name => name.startsWith('removeTrack'));
+  assert.ok(remove);
+  await grant(false, false);
+  await assert.rejects(act(removal, remove, {}), /forbidden/);
+  await assert.rejects(open(), /forbidden/);
+  await session.presentation({ television: false });
+  assert.equal((await session.details(id)).metadataPage, undefined);
+  assert.deepEqual(writes, []);
+}
+
 async function externalTracks(read, sourceId, count) {
   const deadline = Date.now() + 60_000;
   do {

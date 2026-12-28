@@ -76,11 +76,12 @@ export function metadataEditor(tr, request, options) {
   async function snapshot(id, initial) {
     const target = 'Items/' + id, path = target + '/MetadataEditor';
     for (let attempt = 0;; attempt++) {
-      const user = await authorize();
+      const policy = await currentPolicy();
+      if (policy.IsAdministrator !== true) throw new Error('forbidden');
       const version = reviewConfiguration ? undefined : (await read('System/Info/Public')).Version;
       const review = await reviewConfiguration?.(path);
       const info = review ? record(review.document) : await read(path);
-      const response = await request('Users/' + user + '/' + target);
+      const response = await request('Users/' + currentUser + '/' + target);
       const item = record(readInt64Field(await response.text(), 'RunTimeTicks'));
       if (key(item.Id) !== key(id) || !metadataPage(item)) throw new Error('configuration-changed');
       // A scanner can finish between these two reads. Discard both halves
@@ -92,7 +93,7 @@ export function metadataEditor(tr, request, options) {
           throw error;
         }
       }
-      return { item, info, target, version, review };
+      return { item, info, target, version, review, grants: subtitleGrants(policy, linked) };
     }
   }
 
@@ -101,7 +102,7 @@ export function metadataEditor(tr, request, options) {
     images.reset();
     const id = page.slice('metadata:'.length);
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
-    const { item, info, target, version, review } = await snapshot(id, initial);
+    const { item, info, target, version, review, grants } = await snapshot(id, initial);
     const profile = { linked, lockIds: options.metadataLockIds, originalLanguage: !linked && (!!review || atLeast(version, '12.0')),
       protectPhotos: !review && ['Photo', 'PhotoAlbum', 'Folder'].includes(item.Type),
       requireLists: !linked && !review && !atLeast(version, '12.0'),
@@ -115,7 +116,8 @@ export function metadataEditor(tr, request, options) {
     form.schema.sections.push(refresh.section);
     /** @type {AdminState} */
     const state = { schema: form.schema, values: { ...form.values, ...folder?.values, ...refresh.values }, editableFields: form.editableFields,
-      pages: [images.link(id), ...subtitles.links(item), ...(lyrics?.links(item) ?? []), ...(identify?.links(item) ?? []),
+      pages: [images.link(id), ...(grants.download || grants.remove ? subtitles.links(item) : []),
+        ...(lyrics?.links(item) ?? []), ...(identify?.links(item) ?? []),
         ...(versions?.links(item) ?? []), ...removal.links(item)],
       actionDraftKeys: { ...refresh.actionDraftKeys, ...folder?.actionDraftKeys },
       baselineSnapshot: { page, type: item.Type, profile, fields: form.baseline,

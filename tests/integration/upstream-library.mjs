@@ -31,7 +31,7 @@ import { verifyFolderClassification, verifyIdentification, verifyMetadata, verif
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
-import { subtitleSample, verifySamiDocument, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
+import { subtitleSample, verifyLinkedSubtitleGrants, verifySamiDocument, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -977,6 +977,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       verifyArtworkProtocol(scenario, kind, indexed.Id, admin));
     await child.test('edit images from the source plugin with decoded PNG and JPEG readback', scenario =>
       verifyArtwork(scenario, account, kind, indexed.Id));
+    if (kind === 'emby') await child.test('a restored delegate honors independent download and removal grants', scenario =>
+      verifyLinkedSubtitleGrants(scenario, { admin, plugin, address, id: indexed.Id }));
     await child.test('subtitle management reads the actual source, streams the sidecar and verifies removal', async scenario => {
       const before = await readFile(file);
       if (kind === 'emby') assert.equal(await readFile(sidecar, 'utf8'), subtitleSample);

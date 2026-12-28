@@ -84,7 +84,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
       if (!Number.isSafeInteger(track.Index) || track.Index < 0 || indexes.has(track.Index)) throw new Error('response');
       indexes.add(track.Index);
     }
-    const choices = languages(info?.Cultures?.length ? info.Cultures : await (await request('Localization/Cultures')).json());
+    const choices = download ? languages(info?.Cultures?.length ? info.Cultures : await (await request('Localization/Cultures')).json()) : [];
     if (review) await (await review.write(path, { method: 'GET' })).arrayBuffer();
     const version = JSON.stringify([item.Name, item.Type, item.Path, sourceId, source?.Path, review?.revisionTag,
       tracks.map(row => [row.Index, row.Path, row.Codec, row.Title, row.DisplayTitle, row.Language,
@@ -107,8 +107,6 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     const values = {};
     /** @type {Map<string, string>} */
     const removals = new Map();
-    const option = choices.find(entry => entry.value === 'eng') ?? choices[0];
-    if (!option) throw new Error('response');
     const local = 'Videos/' + id + '/Subtitles';
     /** @type {Field[]} */
     const fields = [];
@@ -141,6 +139,8 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     if (!fields.length) fields.push({ kind: 'status-card', id: 'emptyTracks', label: tr('Subtitles'), description: tr('No subtitles found.') });
     sections.push({ id: 'tracks', title, fields });
     if (!linked) {
+      const option = choices.find(entry => entry.value === 'eng') ?? choices[0];
+      if (!option) throw new Error('response');
       values.subtitleLanguage = option.value;
       values.forced = values.hearingImpaired = false;
       sections.push({ id: 'subtitleFile', title: tr('Upload subtitles'), fields: [
