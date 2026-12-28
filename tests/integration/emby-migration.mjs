@@ -98,6 +98,7 @@ test('the client assistant imports stopped Emby data and returns it to a new off
       await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
       await submit({ code });
       await submit({ name: folder, stopped: true });
+      if (page.title === 'Media folders') await submit({});
       assert.equal(page.title, 'Review migration', page.description);
       const owner = page.schema.sections[0].fields.find(f => f.id === 'owner');
       if (inbound) assert.ok(owner);

@@ -10,7 +10,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string}} Account */
-/** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string}} Folder */
+/** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
@@ -102,6 +102,28 @@ export function migrationAssistant(context) {
     ]);
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
+  function mapFolders(route, id, plan, problem = '') {
+    const folders = plan.storage?.folders ?? [];
+    if (!route.inbound || !folders.length) return review(route, id, plan);
+    if (folders.length > 120 || folders.some(f => clean(f.root) !== f.root || f.identityRoot.length > 220))
+      return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+    return show(2, 'Media folders', [problem,
+      tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.'),
+      tr('Do not start a scan until all missing mounts are restored.')],
+    folders.map((f, index) => ({ id: 'folder' + index, kind: 'text', label: clean(f.identityRoot),
+      description: [tr(f.status), f.rcloneMount && 'rclone · ' + clean(f.rcloneMount)].filter(Boolean).join(' · '),
+      defaultValue: f.root, required: true })), 'Review', async (values, signal) => {
+      const paths = folders.map((_, i) => String(values['folder' + i] ?? ''));
+      const data = await send({ action: 'folders', id, paths }, signal);
+      if (data.problem === 'changed') return show(2, 'Review on the server', [reason(data.problem)]);
+      if (data.problem) return mapFolders(route, id, plan, reason(data.problem));
+      if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
+      if (!data.plan.storage?.ready && folders.some((f, i) => paths[i] !== f.root))
+        return mapFolders(route, data.id, data.plan, tr('Resolve all issues and mount original paths before scanning.'));
+      return review(route, data.id, data.plan);
+    });
+  }
+  /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
   function review(route, id, plan, problem = '') {
     const { embyAccounts: accounts, managerAccounts: users, storage } = plan;
     if (users.length > 110 || accounts.length > 1000)
@@ -121,7 +143,8 @@ export function migrationAssistant(context) {
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
     fields.push(toggle('confirm', 'I checked the paths and approve writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(f => clean(f.identityRoot) + ' → ' + clean(f.root) + ' · ' +
-      tr(f.status) + (f.rcloneMount ? ' · rclone ' + clean(f.rcloneMount) : ''));
+      tr(f.status) + (f.rcloneMount ? ' · rclone ' + clean(f.rcloneMount) : '') +
+      (f.returnAction === 'restore-original-path' ? '\n' + tr('Restore the original path before scanning') + ' · ' + clean(f.identityRoot) : ''));
     return show(3, 'Review migration', [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
@@ -162,7 +185,7 @@ export function migrationAssistant(context) {
       const data = await send({ ...values, action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), values);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
-      return review(route, data.id, data.plan);
+      return mapFolders(route, data.id, data.plan);
     });
   }
   /** @type {Field[]} */

@@ -248,6 +248,11 @@ test('production setup from the client survives a stopped database export and a 
       if (topic === 'from-jellyfin') await steps.getByRole('switch', { name: /Reserve the stopped/ }).click();
       await steps.getByRole('switch', { name: 'Both services are stopped' }).click();
       await button('Review').click();
+      if (topic === 'from-jellyfin') {
+        await steps.getByRole('heading', { name: 'Media folders' }).waitFor();
+        assert.equal(await steps.getByLabel(movies, { exact: true }).inputValue(), movies);
+        await button('Review').click();
+      }
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.ok((await steps.innerText()).includes(seed.serverId));
       assert.ok(!(await steps.innerText()).includes(code));
