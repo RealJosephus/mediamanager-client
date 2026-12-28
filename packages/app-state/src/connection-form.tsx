@@ -62,6 +62,7 @@ export function useConnectionForm() {
       owner.busy = false;
       owner.step = page;
       if (!page.submitLabel) operation.current = undefined;
+      if (page.returnToSignIn) { show(undefined); return; }
       const externalImage = page.externalUrl ? externalLinkImage(page.externalUrl) : undefined;
       show({ busy: false, page, externalImage, values: defaultValuesForSchema(page.schema) });
     } catch (reason) {

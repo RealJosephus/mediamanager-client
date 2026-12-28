@@ -201,12 +201,14 @@ test('direct choices submit one explicit option and cannot conceal other inputs'
     schema: { version: 1, sections: [{ id: 'home', title: 'Home', fields: [field] }] } };
   const hub = createLibraryHub([provider(async () => ({ page: entry, async submit(values) {
     assert.deepEqual(values, { start: 'restore' });
-    return { title: 'Ready' };
+    return { title: 'Ready', returnToSignIn: true };
   } }))], '1');
   try {
     const first = await hub.beginConnectionFlow(request);
     assert.equal(first.choiceButtons, true);
-    assert.equal((await hub.submitConnectionFlow(request.id, first.revision, { start: 'restore' })).title, 'Ready');
+    const finished = await hub.submitConnectionFlow(request.id, first.revision, { start: 'restore' });
+    assert.equal(finished.title, 'Ready');
+    assert.equal(finished.returnToSignIn, true);
     await assert.rejects(hub.submitConnectionFlow(request.id, first.revision, { start: 'new' }), /configuration-changed/);
   } finally { await hub.close(); }
   for (const fields of [[field, { id: 'extra', kind: 'secret' as const, label: 'Extra' }],
@@ -218,6 +220,13 @@ test('direct choices submit one explicit option and cannot conceal other inputs'
       async submit() { throw Error('Must never submit'); },
     }))], '1');
     try { await assert.rejects(invalid.beginConnectionFlow(request), /response/); } finally { await invalid.close(); }
+  }
+});
+
+test('a source cannot dismiss an initial screen or an interactive page as a sign-in handoff', async () => {
+  for (const invalid of [{ title: 'Initial', returnToSignIn: true }, { ...page, returnToSignIn: true }]) {
+    const hub = createLibraryHub([provider(async () => ({ page: invalid, async submit() { throw Error('unexpected'); } }))], '1');
+    try { await assert.rejects(hub.beginConnectionFlow(request), /response/); } finally { await hub.close(); }
   }
 });
 

@@ -9,8 +9,8 @@ import { pathToFileURL } from 'node:url';
 
 // Use a stable port through the production lifecycle's cold restart. Only
 // ephemeral fixture instances and private Docker mounts are passed here.
-export async function migrationServer(t, environment, managed) {
-  const net = createServer().listen(0, '127.0.0.1');
+export async function migrationServer(t, environment, managed, requestedPort = 0) {
+  const net = createServer().listen(requestedPort, '127.0.0.1');
   await once(net, 'listening');
   const { port } = net.address();
   await new Promise(resolve => net.close(resolve));

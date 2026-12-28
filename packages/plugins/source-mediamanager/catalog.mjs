@@ -1005,6 +1005,15 @@ export async function beginConnectionFlow(context) {
     }, !!startupServerId, signal => {
       const read = adminOperations(path => request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }), root);
       return read.loadAdminState('migration-inventory', 'form', context.locale);
+    }, !startupServerId ? undefined : async (expected, signal) => {
+      // Only a public probe of the original endpoint may bring the user
+      // back to sign-in. Never forward a setup handle to a new address.
+      const info = await (await request('System/Info/Public', {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+      })).json();
+      if (info?.ProductName !== 'MediaManager') return 'other';
+      if (info.Id === expected && info.StartupWizardCompleted === true) return 'ready';
+      return info.Id === startupServerId && info.StartupWizardCompleted === false ? 'previous' : 'other';
     });
   }
   if (context.guideTopic) {
@@ -1021,7 +1030,7 @@ export async function beginConnectionFlow(context) {
   const setup = await connectionFlow(request, context, 'mediamanager', {
     ...importChoice(context.locale),
     async start(direction, serverId, signal) {
-      signal.throwIfAborted();
+      if (signal.aborted) throw Error('aborted');
       migration = start(direction, serverId);
       return migration.page;
     },

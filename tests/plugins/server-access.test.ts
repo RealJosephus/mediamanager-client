@@ -201,6 +201,61 @@ test('resuming a partially configured instance requires review and keeps the ori
   assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Startup/Complete']);
 });
 
+test('a first import returns to sign-in only after the same address serves the reviewed identity', async () => {
+  const ticket = 'a'.repeat(36);
+  for (const result of ['verified', 'wrong-server', 'wrong-product', 'unconfigured', 'disconnected']) {
+    const remote = result === 'wrong-product';
+    let switching = false;
+    const actions: string[] = [];
+    const ctx = context(async (input, init) => {
+      const url = new URL(String(input));
+      assert.equal(url.origin, 'https://test.invalid');
+      assert.equal(url.search, '');
+      assert.equal(init?.redirect, 'error');
+      assert.doesNotMatch(new Headers(init?.headers).get('Authorization') ?? '', /Token=/);
+      if (url.pathname === '/mounted/System/Info/Public') {
+        assert.equal(init?.body, undefined);
+        if (switching && result === 'disconnected') throw Error('restarting');
+        return Response.json({ ProductName: switching && result === 'wrong-product' ? 'Other' : 'MediaManager',
+          Version: '13.0.0', Id: switching ? result === 'wrong-server' ? 'unrelated' : 'destination' : 'blank',
+          StartupWizardCompleted: switching && result !== 'unconfigured' });
+      }
+      assert.equal(url.pathname, '/mounted/Startup/Import');
+      assert.ok(!switching);
+      const body = JSON.parse(String(init?.body));
+      actions.push(body.action);
+      if (body.action === 'status') {
+        assert.deepEqual(body, { action: 'status', startupServerId: 'blank', direction: 'from-jellyfin' });
+        return Response.json({ ticket, state: 'done', id: 'review', direction: body.direction,
+          activation: { serverId: 'destination', serverName: 'Imported', remote, httpPort: 8096, previous: '/private' },
+          receipt: { output: '/ready', serverId: 'destination', verified: true, ready: true } });
+      }
+      assert.deepEqual(body, { action: 'activate', id: 'review', serverId: 'destination', confirm: true, remote,
+        direction: 'from-jellyfin', startupServerId: 'blank', ticket });
+      switching = true;
+      return Response.json({ id: 'review', state: 'switching' });
+    });
+    const connection = await manager(ctx);
+    const flow = driver(connection);
+    assert.equal(flow.page.choiceButtons, true);
+    await flow.submit({ initialLibrary: 'from-jellyfin' });
+    const reviewed = await flow.submit();
+    assert.equal(reviewed.choiceButtons, true);
+    assert.ok(!JSON.stringify(reviewed).includes(ticket));
+    const label = reviewed.schema?.sections[0]?.fields[0]?.options?.[0]?.label;
+    assert.equal(label, remote ? 'Allow remote access and switch' : 'Switch and sign in');
+    const page = await flow.submit({ decision: 'switch' });
+    assert.ok(page.pollIntervalMs);
+    assert.ok(connection.poll);
+    const next = await connection.poll(AbortSignal.timeout(2000));
+    assert.equal(next.returnToSignIn, result === 'verified' ? true : undefined);
+    assert.equal(!!next.pollIntervalMs, result === 'disconnected');
+    await connection.dispose?.();
+    assert.deepEqual(actions, ['status', 'activate']);
+    assert.deepEqual(await ctx.storage.listKeys(), []);
+  }
+});
+
 test('recovery posts secrets only in the selected server body and discards rejected codes', async () => {
   for (const begin of [manager, jellyfin, emby]) {
     const foreign = begin === emby;

@@ -697,7 +697,12 @@ test('production setup from the client survives a stopped database export and a 
         '--schema', seedSchema], source);
       schemas.push(seedSchema);
     }
-    const { base, close, info } = await migrationServer(t, source, inbound ? work : undefined);
+    // The exported fixture was stopped above. Reuse its listener to
+    // verify the complete first-run handoff at the original address.
+    const port = inbound ? Number((await readFile(join(extra, 'config/network.xml'), 'utf8'))
+      .match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]) : 0;
+    if (inbound) assert.ok(port > 0);
+    const { base, close, info } = await migrationServer(t, source, inbound ? work : undefined, port);
     assert.equal(info.StartupWizardCompleted, !inbound);
     const endpoint = inbound ? '/Startup/Import' : '/System/Migrations';
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
@@ -810,8 +815,8 @@ test('production setup from the client survives a stopped database export and a 
           deferRuntimeSchemaInitialization: true });
         try { assert.deepEqual(await empty.rows('Users', { columns: ['Id'] }), []); }
         finally { await empty.close(); }
-        await steps.getByRole('switch', { name: /Restart with the imported server/ }).click();
-        await button('Continue').click();
+        assert.equal(await button('Keep the current server').count(), 1);
+        await button('Switch and sign in').click();
         await steps.getByRole('heading', { name: 'Switch requested' }).waitFor();
         for (let retry = 0; retry < 100 && (await selected()).postgresSchema === seedSchema; retry++)
           await new Promise(resolve => setTimeout(resolve, 250));
@@ -823,6 +828,21 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(next.instancePath, join(work, name, 'instance'));
         assert.equal(next.storageConfigurationPath, join(work, name + '.storage.json'));
         environment.MEDIAMANAGER_STORAGE = next.storageConfigurationPath;
+        await page.locator('.server-name').getByText('Studio').waitFor();
+        assert.equal(await steps.count(), 0);
+        assert.deepEqual(unexpected, []);
+        const user = page.getByLabel('Username', { exact: true }), secret = page.getByLabel('Password', { exact: true });
+        assert.equal(await secret.inputValue(), '');
+        await user.fill(owner);
+        await secret.fill(password);
+        const [response] = await Promise.all([page.waitForResponse(item =>
+          new URL(item.url()).pathname === '/Users/AuthenticateByName' && item.request().method() === 'POST'),
+          button('Sign in').click()]);
+        const login = await response.json();
+        assert.equal(response.status(), 200);
+        assert.equal(login.ServerId, seed.serverId);
+        assert.equal(login.User.Id, userId);
+        assert.equal(login.User.Policy.IsAdministrator, true);
         return next;
       }
       await button('Done').click();

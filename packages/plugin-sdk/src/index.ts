@@ -108,6 +108,8 @@ export interface SourcePluginConnectContext {
 /** A pre-sign-in step. Omit both submitLabel and schema on a terminal page. */
 export interface SourceConnectionPage {
   readonly title: string;
+  /** Close a completed standalone flow and return to the existing sign-in form. */
+  readonly returnToSignIn?: boolean;
   /** Present the single required select as direct actions, one per option. */
   readonly choiceButtons?: boolean;
   /** Fieldless status page. Refresh only through the flow's poll method. */

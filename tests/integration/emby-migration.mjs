@@ -209,7 +209,9 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         finally { await seed.close(); }
         assert.equal((await (await performRequest('System/Info/Public')).json()).StartupWizardCompleted, false);
         assert.deepEqual(await storage.listKeys(), []);
-        await submit({ switchServer: false });
+        assert.ok(page.choiceButtons);
+        assert.equal(page.schema.sections[0].fields[0].options[0].label, 'Switch and sign in');
+        await submit({ decision: 'stay' });
         assert.match(page.description, /current server is unchanged/);
         assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
           selected.MEDIAMANAGER_INSTANCE);

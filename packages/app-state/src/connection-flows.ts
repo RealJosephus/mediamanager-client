@@ -73,6 +73,8 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     if (fields.length > 128 || fields.some(field => !inputs.has(field.kind)
       || field.kind === 'secret' && field.defaultValue !== undefined)) throw Error('response');
   }
+  if (page.returnToSignIn !== undefined && typeof page.returnToSignIn !== 'boolean') throw Error('response');
+  if (page.returnToSignIn && (schema || externalUrl || page.submitLabel || interval)) throw Error('response');
   if (page.choiceButtons !== undefined && typeof page.choiceButtons !== 'boolean') throw Error('response');
   if (page.choiceButtons) {
     const section = schema?.sections[0], field = section?.fields[0];
@@ -81,7 +83,8 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
       field.options.length > 6 || field.options.some(option => option.disabled || !validText(option.label, 128)))
       throw Error('response');
   }
-  return { revision, ...page.choiceButtons && { choiceButtons: true }, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+    ...page.choiceButtons && { choiceButtons: true }, ...page.returnToSignIn && { returnToSignIn: true },
     ...progress && { progress }, ...interval && { pollIntervalMs: interval } };
 }
 
@@ -118,6 +121,7 @@ export function connectionFlows(options: {
     ensureCurrent(id, item);
     const step = checkedPage(page, (item.page?.revision ?? 0) + 1);
     if (step.pollIntervalMs && typeof item.flow?.poll !== 'function') throw Error('response');
+    if (step.returnToSignIn && (item.verify || !item.page)) throw Error('response');
     if (!step.submitLabel) await retire(id, item);
     else item.page = step;
     // Keep an independent schema for validation even on an in-process TV host.

@@ -591,7 +591,8 @@ for (const engine of [chromium, webkit, firefox]) {
       if (req.url === '/Localization/Countries') return json([{ TwoLetterISORegionName: 'US', DisplayName: 'United States' }]);
       if (req.url === '/Library/VirtualFolders') return json([]);
       if (req.url === '/Environment/Drives?purpose=library') return json([]);
-      if (req.url === '/Startup/User') return json({ Name: '' });
+      if (req.url === '/Startup/User?preview=true') return json({ Name: '' });
+      if (req.url === '/Startup/User') return json({ Name: 'Suggested owner' });
       return res.writeHead(404).end();
     }));
     const browser = await engine.launch();

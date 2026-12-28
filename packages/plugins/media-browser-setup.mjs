@@ -20,6 +20,7 @@ function status(error) { return /** @type {{status?: number}} */ (error)?.status
 export async function setupServer({ request, info, family, tr, target, step, choice, form, verify }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
+  const preview = own ? 'Startup/User?preview=true' : 'Startup/User';
   const configPath = 'Startup/Configuration', libraries = 'Library/VirtualFolders';
   const drives = 'Environment/Drives' + (own ? '?purpose=library' : '');
   let noMounts = false;
@@ -125,7 +126,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (action === 'undo') { additions.pop(); return libraryPage(); }
       if (action !== 'account') throw Error('invalid-setting');
       await verify(signal);
-      const user = await read('Startup/User', signal);
+      const user = await read(preview, signal);
       if (typeof user?.Name !== 'string') throw Error('response');
       return review(user.Name);
     });
@@ -206,12 +207,13 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         return review(originalName, tr('Enter the same non-empty password twice.'));
       }
       await verify(signal);
-      const [current, user, rows] = await Promise.all([configuration(signal), read('Startup/User', signal), list(signal)]);
+      const [current, user, rows] = await Promise.all([configuration(signal), read(preview, signal), list(signal)]);
       if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName
         || additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase()))) throw Error('configuration-changed');
       if (!configured) {
         if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
         try {
+          if (own && !originalName) await read('Startup/User', signal);
           await request('Startup/User', { method: 'POST', signal, body: JSON.stringify({ Name: values.username.trim(), Password: values.password }) });
         } catch (error) {
           if (status(error) === 403 && !emby) {

@@ -69,8 +69,9 @@ export function importChoice(locale) {
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun]
  * @param {(signal:AbortSignal) => Promise<import('../../plugin-sdk/src/index.ts').SourceAdminState>} [inventory]
+ * @param {(expected:string, signal:AbortSignal) => Promise<'ready'|'previous'|'other'>} [probe]
  * @returns {Flow} */
-export function migrationFlow(context, send, firstRun = false, inventory) {
+export function migrationFlow(context, send, firstRun = false, inventory, probe) {
   const direction = context.guideTopic;
   if (!direction || !context.address) throw Error('address');
   const translate = localize({ ...labels, ...access, ...messages }, context.locale);
@@ -109,6 +110,8 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
   /** @type {Flow['submit']} */
   let submit = async () => { throw Error('configuration-changed'); };
   let reviewed = '', running = '', completed = '', checks = 0;
+  /** @type {{ expected: string, page: Page, attempts:number } | undefined} */
+  let switching;
   /** @param {number} current @param {string} title @param {string[]} lines
    * @param {Field[]} [fields] @param {string} [next] @param {Flow['submit']} [action] @returns {Page} */
   function show(current, title, lines, fields, next, action) {
@@ -141,7 +144,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
     }
     if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
     running = info.id;
-    if (info.state === 'done' && !info.activation || info.state === 'failed') completed = running;
+    if (info.state === 'done' && (!info.activation || firstRun) || info.state === 'failed') completed = running;
     return info;
   }
   /** @param {string} problem */
@@ -260,22 +263,37 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
     const heading = followUps ? result.loginReviews ? 'Account review required' : 'Check playback details' : 'Verification complete';
     const playback = followUps && notes
       ? tr('You can switch now. Keep the original data and check playback settings and skip markers after signing in.') : '';
-    return show(4, heading, [problem, playback, ...details, ...lines], [change, ...target.remote ? [network] : []],
+    /** @type {Field[]} */
+    const choices = firstRun ? [{ id: 'decision', kind: 'select', label: tr('Action'), required: true, defaultValue: 'stay',
+      options: [
+        { value: 'switch', label: tr(target.remote ? 'Allow remote access and switch' : 'Switch and sign in') },
+        { value: 'stay', label: tr('Keep the current server') },
+      ] }] : [change, ...target.remote ? [network] : []];
+    if (firstRun && target.remote) lines.unshift(tr('The imported server allows remote connections.'));
+    const decision = show(4, heading, [problem, playback, ...details, ...lines], choices,
       'Continue', async (values, signal) => {
-        if (!values.switchServer) {
+        if (firstRun && values.decision !== 'switch' && values.decision !== 'stay') throw Error('invalid-setting');
+        if (firstRun ? values.decision === 'stay' : !values.switchServer) {
           await send({ action: 'acknowledge', id: running }, signal);
+          completed = '';
           return show(4, heading, [tr('The current server is unchanged.'), ...lines]);
         }
-        if (target.remote && !values.remote)
+        if (!firstRun && target.remote && !values.remote)
           return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'));
+        if (typeof target.serverId !== 'string' || !target.serverId) throw Error('response');
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
-          confirm: true, remote: values.remote === true }, signal);
+          confirm: true, remote: firstRun ? target.remote === true : values.remote === true }, signal);
         if (reply.problem === 'mounts')
           return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
         if (reply.id !== running || reply.state !== 'switching') return outcome(data, reason(reply.problem));
-        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
+        completed = '';
+        const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
           signIn(result.restoredServerId), actions, ...details]);
+        if (!firstRun || !probe) return next;
+        switching = { expected: target.serverId, page: next, attempts: 0 };
+        return reconnect(next);
       });
+    return firstRun && decision.schema ? { ...decision, choiceButtons: true } : decision;
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
    * @param {string[]} [draft] @returns {Page} */
@@ -527,8 +545,25 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
     return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
   };
   const page = show(0, 'Deployment', [clean(context.address), tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);
+  /** @param {Page} page @returns {Page} */
+  function reconnect(page) {
+    submit = (_, signal) => poll(signal);
+    return { ...page, pollIntervalMs: 1500, submitLabel: tr('Check progress') };
+  }
   /** @param {AbortSignal} signal @returns {Promise<Page>} */
   async function poll(signal) {
+    if (switching && probe) {
+      const current = switching;
+      const state = await probe(current.expected, signal).catch(() => undefined);
+      if (signal.aborted) throw Error('aborted');
+      if (state === 'ready') return { title: tr('Verification complete'), returnToSignIn: true };
+      if (state === 'other' || ++current.attempts >= 20) return current.page;
+      if (state === 'previous' && current.attempts > 2) {
+        const previous = await status(signal);
+        if (previous.state === 'failed' && previous.problem !== 'active') return outcome(previous);
+      }
+      return reconnect(current.page);
+    }
     if (!running || completed) throw Error('configuration-changed');
     return outcome(await status(signal));
   }
