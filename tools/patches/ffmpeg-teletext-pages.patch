@@ -332,10 +332,13 @@ diff --git a/libavformat/mov.c b/libavformat/mov.c
 diff --git a/libavformat/avformat.h b/libavformat/avformat.h
 --- a/libavformat/avformat.h
 +++ b/libavformat/avformat.h
-@@ -2214,6 +2214,14 @@
+@@ -2214,6 +2214,17 @@
   *       we do not waste time getting stuff the user does not need.
   */
  int avformat_find_stream_info(AVFormatContext *ic, AVDictionary **options);
++
++/** Retain a bounded prefix if duration estimation flushes the probe queue. */
++void avformat_mm_collect_probe_packets(AVFormatContext *s);
 +
 +/**
 + * Inspect the demuxer's already buffered probe packets without reading,
@@ -347,27 +350,96 @@ diff --git a/libavformat/avformat.h b/libavformat/avformat.h
  
  /**
   * Find the programs which belong to a given stream.
+diff --git a/libavformat/internal.h b/libavformat/internal.h
+--- a/libavformat/internal.h
++++ b/libavformat/internal.h
+@@ -84,6 +84,8 @@
+      * streams.
+      */
+     PacketList packet_buffer;
++    PacketList mm_saved_probe;
++    int mm_collect_probe;
+ 
+     /* av_seek_frame() support */
+     int64_t data_offset; /**< offset of the first packet */
 diff --git a/libavformat/demux.c b/libavformat/demux.c
 --- a/libavformat/demux.c
 +++ b/libavformat/demux.c
-@@ -1583,6 +1583,20 @@
+@@ -1583,6 +1583,45 @@
          ret = s->pb->error;
  
      return ret;
++}
++
++void avformat_mm_collect_probe_packets(AVFormatContext *s)
++{
++    FFFormatContext *const si = ffformatcontext(s);
++    avpriv_packet_list_free(&si->mm_saved_probe);
++    si->mm_collect_probe = 1;
++}
++
++static PacketListEntry *mm_probe_tail(PacketListEntry *head)
++{
++    PacketListEntry *last = NULL;
++    unsigned count = 0;
++    int64_t budget = 8 * 1024 * 1024;
++    for (PacketListEntry *p = head; p; p = p->next) {
++        if (++count > 4096 || p->pkt.size < 0 || p->pkt.size > budget)
++            break;
++        budget -= p->pkt.size;
++        last = p;
++    }
++    return last;
 +}
 +
 +void avformat_mm_probe_packets(AVFormatContext *s,
 +                               void (*visit)(void *, const AVPacket *), void *opaque)
 +{
 +    FFFormatContext *const si = ffformatcontext(s);
-+    unsigned count = 0;
-+    int64_t budget = 8 * 1024 * 1024;
-+    for (const PacketListEntry *p = si->packet_buffer.head; p; p = p->next) {
-+        if (++count > 4096 || p->pkt.size < 0 || p->pkt.size > budget)
-+            break;
-+        budget -= p->pkt.size;
-+        visit(opaque, &p->pkt);
++    PacketListEntry *head = si->mm_saved_probe.head ? si->mm_saved_probe.head
++                                                   : si->packet_buffer.head;
++    PacketListEntry *last = mm_probe_tail(head);
++    if (last) {
++        for (const PacketListEntry *p = head; p; p = p->next) {
++            visit(opaque, &p->pkt);
++            if (p == last)
++                break;
++        }
 +    }
++    avpriv_packet_list_free(&si->mm_saved_probe);
++    si->mm_collect_probe = 0;
  }
  
  int av_read_frame(AVFormatContext *s, AVPacket *pkt)
+@@ -1883,6 +1922,20 @@
+     int64_t filesize, offset, duration;
+     int retry = 0;
+ 
++    // MPEG-TS and MPEG-PS seek to the tail to estimate duration. The
++    // normal packet queue must still be empty when that scan starts.
++    if (si->mm_collect_probe) {
++        PacketListEntry *tail = mm_probe_tail(si->packet_buffer.head);
++        if (tail) {
++            avpriv_packet_list_free(&si->mm_saved_probe);
++            si->mm_saved_probe.head = si->packet_buffer.head;
++            si->mm_saved_probe.tail = tail;
++            si->packet_buffer.head = tail->next;
++            if (!tail->next)
++                si->packet_buffer.tail = NULL;
++            tail->next = NULL;
++        }
++    }
+     /* flush packet queue */
+     ff_flush_packet_queue(ic);
+ 
+diff --git a/libavformat/avformat.c b/libavformat/avformat.c
+--- a/libavformat/avformat.c
++++ b/libavformat/avformat.c
+@@ -186,6 +186,7 @@
+     av_packet_free(&si->pkt);
+     av_packet_free(&si->parse_pkt);
+     avpriv_packet_list_free(&si->packet_buffer);
++    avpriv_packet_list_free(&si->mm_saved_probe);
+     av_freep(&s->streams);
+     av_freep(&s->stream_groups);
+     if (s->iformat)
