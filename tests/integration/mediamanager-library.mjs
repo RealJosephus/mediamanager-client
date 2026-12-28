@@ -29,7 +29,7 @@ import { filmClassification, verifyLibraryFilters } from './library-filters.mjs'
 import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
-import { verifyVersions } from './video-versions.mjs';
+import { verifyOriginals, verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyShelfEditing } from './books.mjs';
 import { verifySamiDocument, verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
@@ -1881,6 +1881,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           assert.equal(response.status, 200);
           return response.json();
         }, async editions => {
+          await scenario.test('viewer downloads and resumes each merged original without crossing editions', subtest =>
+            verifyOriginals(subtest, catalog, editions, [filename, mkvFile]));
           await scenario.test('viewer reads font attachments only from the selected edition', subtest =>
             fonts.verify(subtest, { ...editions, source: catalog, types: playbackTypes, settings: fontSettings }));
           await scenario.test('an Emby viewer loads the attached font through the negotiated video stream', async subtest => {

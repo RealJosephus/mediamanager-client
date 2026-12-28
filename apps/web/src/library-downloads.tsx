@@ -26,7 +26,7 @@ export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefin
   const container = version.container?.split(',')[0]?.trim().toLowerCase();
   // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
   const settings = movie.playbackSettings;
-  return { slotId: movie.slotId, itemId: movie.id, versionId: version.id, title: movie.title, edition: version.name, spoilerHidden: movie.spoilerHidden,
+  return { slotId: movie.slotId, itemId: movie.id, versionId: version.downloadId ?? version.id, title: movie.title, edition: version.name, spoilerHidden: movie.spoilerHidden,
     playbackSettings: settings && { skipBackSeconds: settings.skipBackSeconds, skipForwardSeconds: settings.skipForwardSeconds,
       introSkip: settings.introSkip, outroSkip: settings.outroSkip, previewSkip: settings.previewSkip, recapSkip: settings.recapSkip,
       commercialSkip: settings.commercialSkip, showSubtitlesOnSkipBack: settings.showSubtitlesOnSkipBack },

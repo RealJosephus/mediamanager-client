@@ -1,5 +1,43 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { openDownloadBody, writeDownloadBody } from '../../apps/web/src/offline-transfer.ts';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+
+export async function verifyOriginals(t, account, { itemId, sourceIds }, paths) {
+  const files = await Promise.all(paths.map(file => readFile(file)));
+  assert.equal(files.length, sourceIds.length);
+  const originals = [];
+  for (const [index, id] of sourceIds.entries()) {
+    const movie = await account.details(itemId, id);
+    const version = movie.versions.find(row => row.id === id);
+    assert.equal(version?.downloadable, true);
+    const key = version.downloadId ?? id;
+    const { url, headers } = await account.downloadSource(itemId, key);
+    const start = await fetch(url, { signal: t.signal, headers: { ...headers, Range: 'bytes=0-2047' } });
+    assert.equal(start.status, 206);
+    assert.equal(start.headers.get('Content-Range'), 'bytes 0-2047/' + files[index].length);
+    const validator = start.headers.get('ETag');
+    assert.match(validator, /^"[^"]+"$/);
+    const prefix = Buffer.from(await start.arrayBuffer());
+    assert.deepEqual(prefix, files[index].subarray(0, 2048));
+    originals.push({ key, validator, prefix });
+  }
+  assert.notEqual(originals[0].key, originals[1].key);
+  for (const [index, { key, validator, prefix }] of originals.entries()) {
+    const open = request => account.openDownload(itemId, key, request);
+    const checkpoint = { bytes: prefix.length, total: files[index].length, validator };
+    const resumed = await openDownloadBody(open, checkpoint, t.signal);
+    assert.ok(resumed.append);
+    const chunks = [prefix];
+    assert.equal(await writeDownloadBody(resumed, checkpoint, t.signal, async data => {
+      chunks.push(Buffer.from(data));
+    }), undefined);
+    assert.deepEqual(Buffer.concat(chunks), files[index]);
+    const changed = await openDownloadBody(open, { ...checkpoint, validator: '"stale"' }, t.signal);
+    assert.ok(!changed.append);
+    assert.deepEqual(Buffer.from(await new Response(changed.body).arrayBuffer()), files[index]);
+  }
+}
 
 export async function verifyVersions(t, account, first, title, inspect, verifyPlayback) {
   const second = (await account.browseMovies(title, 0)).entries.find(row => row.title === title)?.id;

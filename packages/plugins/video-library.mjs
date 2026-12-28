@@ -354,10 +354,12 @@ export function videoLibrary(options) {
       const position = ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
       const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
+      const downloadable = native === true && row?.CanDownload === true && isId(row.Id) &&
+        options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
-        positionKnown: position !== undefined, downloadable: native && isId(id) && row?.CanDownload === true &&
-          options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false,
+        positionKnown: position !== undefined, downloadable,
+        ...(downloadable && row && key(row.Id) !== key(id) && { downloadId: row.Id }),
         chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount), ...summary(streams) };
@@ -376,7 +378,7 @@ export function videoLibrary(options) {
       if (row) Object.assign(value, itemEditor(row, policy, variant, editorLocale));
     }
     const { id, position, positionKnown, duration, chapters } = version;
-    const segments = await selectedSegments(id, source, row, duration);
+    const segments = await selectedSegments(row?.Id ?? id, source, row, duration);
     let timelinePreview;
     if (!value.spoilerHidden && variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
       try {

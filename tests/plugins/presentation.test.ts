@@ -1309,7 +1309,9 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     let response: Row = { Items: [part], TotalRecordCount: 1, StartIndex: 0 };
     const { session, calls } = await fixture(connect, { pager(path) {
       if (path.endsWith('/' + a)) return Response.json(film);
-      if (path.endsWith('/' + b)) return Response.json({ Type: 'Movie', Name: 'Release', Id: b, PartCount: 2, RunTimeTicks: 700_000_000 });
+      if (path === 'MediaSegments/' + b) return Response.json({ Items: [{ Type: 'Intro', ItemId: b, StartTicks: 1e7, EndTicks: 6e7 }] });
+      if (path.endsWith('/' + b)) return Response.json({ Type: 'Movie', Name: 'Release', Id: b, PartCount: 2, RunTimeTicks: 700_000_000,
+        HasSegments: true, CanDownload: true });
       if (path.endsWith('/' + episode)) return Response.json({ Type: 'Movie', Name: 'Single', Id: episode });
       if (path === 'Videos/' + b + '/AdditionalParts') return Response.json(response);
       throw Error('Unexpected request');
@@ -1317,6 +1319,14 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     const movie = await session.details!(a, set);
     assert.equal(movie.versionItemId, b);
     assert.equal(movie.versionId, set);
+    if (connect !== emby) assert.deepEqual(movie.segments, [{ kind: 'intro', start: 1, end: 6 }]);
+    const edition = movie.versions[1]!;
+    if (connect === mediaManager) {
+      assert.equal(edition.downloadable, true);
+      assert.equal(edition.downloadId, b);
+      const grant = await session.downloadSource!(a, edition.downloadId!);
+      assert.equal(grant.url, 'https://home.invalid/base/Items/' + b + '/Download');
+    } else assert.equal(edition.downloadId, undefined);
     assert.deepEqual(movie.versions.map(row => [row.partCount, row.duration]), [[3, 90], [2, 70], [undefined, 0]]);
     assert.equal(calls.some(row => row.path.endsWith('/' + set)), false);
     assert.equal((await session.videoExtras!(b, 'parts')).entries[0]?.id, song);

@@ -5,6 +5,11 @@ account through `versions[].downloadable`. Only offer editions whose original
 file the account can save. Keep authorization checks in the source and on the
 server for every request, including retries.
 
+The host uses the edition's `id` as the offline key by default. If a distinct
+catalog item identifies the file, supply its stable key in `downloadId`.
+The host uses that key for the offline record and passes it as `versionId`
+to both transfer methods. Playback and watch history retain the stream ID.
+
 Implement `openDownload(itemId, versionId, request)` for streaming hosts.
 Return the original response with its HTTP status, headers and streaming body.
 Pass the abort signal through to the transport. When `request.resume` is set,

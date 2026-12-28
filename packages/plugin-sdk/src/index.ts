@@ -231,6 +231,9 @@ export interface SourceMediaVersion {
   name: string;
   /** Explicit account and item permission for the backing original of this edition. */
   downloadable?: boolean;
+  /** Stable key for the original file when it differs from the playback source ID.
+   * Used as versionId only for offline storage, downloadSource and openDownload. */
+  downloadId?: string;
   duration: number;
   position: number;
   chapters: readonly SourceChapter[];
