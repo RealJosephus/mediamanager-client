@@ -64,6 +64,7 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
   }
   const describe = (track: NativeAudioTrack) => ({ id: idOf(track), title: track.label, language: track.language });
   let loadId = 0;
+  let cancelReplay: (() => void) | undefined;
   function reload(position: number) {
     const serial = selection, operation = ++loadId;
     const current = tracks(), active = current.find(track => track.enabled);
@@ -112,13 +113,22 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
       const watch = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       let active = false, waiting = false;
+      let rewind = true, sawSeek = false;
+      // On iPad a standalone replay can get stuck between the implicit
+      // 'seeking' and 'seeked' even after 'playing' with all data buffered.
+      // Only that initial rewind to zero qualifies. Never recover over a
+      // manual scrub, an outstanding download or a second seek.
+      function ready() {
+        return video.readyState >= video.HAVE_FUTURE_DATA && (!video.seeking ||
+          rewind && video.currentTime === 0 && video.readyState === video.HAVE_ENOUGH_DATA);
+      }
       function checkClock() {
         stop();
         // A fully buffered replay can report 'playing' with a stationary
         // zero clock. Re-prime only this finite file, once per replay.
         if (serial === selection && operation === loadId && video.currentSrc === source && !signal.aborted &&
-            !video.ownerDocument.hidden && !video.error && !video.seeking && !video.ended && !video.paused && video.playbackRate > 0 &&
-            video.readyState >= video.HAVE_FUTURE_DATA && video.currentTime === 0) {
+            !video.ownerDocument.hidden && !video.error && !video.ended && !video.paused && video.playbackRate > 0 &&
+            ready() && video.currentTime === 0) {
           try { resolve(reload(0)); } catch (error) { reject(error); }
         } else resolve(started);
       }
@@ -129,12 +139,13 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
       function observe() {
         if (watch.signal.aborted || !active) return;
         if (video.currentTime > 0 && video.currentTime < video.duration) return finish();
-        if (video.paused || video.seeking || video.ended || video.readyState < video.HAVE_FUTURE_DATA ||
+        if (video.paused || !ready() || video.ended ||
             video.ownerDocument.hidden || video.playbackRate <= 0) return suspend();
         timer ??= setTimeout(checkClock, 1500);
       }
       function running() { waiting = false; active = true; observe(); }
       function stop() {
+        if (cancelReplay === finish) cancelReplay = undefined;
         suspend();
         clearTimeout(deadline);
         watch.abort();
@@ -144,6 +155,7 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
       // at zero before the user ever sees playback. Measure one uninterrupted
       // interval after the start, and let a pause cancel pending recovery.
       const deadline = setTimeout(finish, 10000);
+      cancelReplay = finish;
       const options = { signal: watch.signal };
       // Events queued at the preceding EOF can arrive after this replay
       // has started. Only a stop that still applies cancels the watchdog.
@@ -151,9 +163,15 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
       video.addEventListener('ended', () => { if (video.ended) finish(); }, options);
       for (const event of ['emptied', 'error']) video.addEventListener(event, finish, options);
       video.addEventListener('waiting', () => { waiting = true; active = false; suspend(); }, options);
-      video.addEventListener('seeking', suspend, options);
+      video.addEventListener('seeking', () => {
+        if (sawSeek || video.currentTime !== 0) return finish();
+        sawSeek = true;
+        suspend();
+        observe();
+      }, options);
+      video.addEventListener('seeked', () => { rewind = false; observe(); }, options);
       video.addEventListener('playing', running, options);
-      for (const event of ['seeked', 'timeupdate', 'canplay', 'ratechange']) video.addEventListener(event, observe, options);
+      for (const event of ['timeupdate', 'canplay', 'canplaythrough', 'ratechange']) video.addEventListener(event, observe, options);
       video.ownerDocument.addEventListener('visibilitychange', observe, options);
       signal.addEventListener('abort', () => { stop(); reject(signal.reason); }, options);
       started.then(() => { if (!waiting) running(); }, error => {
@@ -208,7 +226,8 @@ function nativeFilePlayback(video: SystemVideo, signal: AbortSignal, allowReload
       else setTimeout(() => observe(3), 650);
     },
   };
-  return { play, get audio() { return video.audioTracks ? audio : undefined; } };
+  return { play, seek(time: number) { cancelReplay?.(); video.currentTime = time; },
+    get audio() { return video.audioTracks ? audio : undefined; } };
 }
 
 export function attachVideoTextTracks(video: HTMLVideoElement, tracks: NativePlaybackSource['textTracks']) {
@@ -379,7 +398,7 @@ export async function openWebPlayback<T>({ container, presentationContainer = co
       const controls = nativeFilePlayback(video, events.signal, native.seekable !== false && !native.groupTransport &&
         /^(?:audio|video)\/(?:mp4|webm|quicktime|ogg)(?:;|$)/i.test(native.contentType));
       const presentation = createPlaybackPresentation(presentationContainer, {
-        play: controls.play, pause: () => video.pause(), seek: time => { video.currentTime = time; },
+        play: controls.play, pause: () => video.pause(), seek: controls.seek,
         ...native.groupTransport, seekable: native.seekable,
         position: () => video.currentTime, duration: () => video.duration, playbackRate: () => video.playbackRate,
       }, native.metadata);

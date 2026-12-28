@@ -84,7 +84,7 @@ async function immersiveFrame(session, finishFirst) {
         const events = result.replayEvents = [];
         for (const name of ['play', 'playing', 'seeking', 'seeked', 'waiting', 'emptied', 'loadeddata', 'pause', 'error']) {
           video.addEventListener(name, () => {
-            if (events.length < 24) events.push([name, video.currentTime, video.readyState]);
+            if (events.length < 24) events.push([name, video.currentTime, video.readyState, video.seeking, video.paused, document.hidden]);
             if (name === 'loadeddata') {
               if (callback !== undefined) video.cancelVideoFrameCallback(callback);
               observe();

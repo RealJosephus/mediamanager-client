@@ -198,6 +198,52 @@ for (const engine of engines) {
     assert.ok(recovered.frame.time > 0 && recovered.frame.time < 2.4, JSON.stringify(recovered));
     assert.deepEqual([recovered.frame.width, recovered.frame.height, recovered.loads, recovered.rate, recovered.captions,
       recovered.audio, recovered.playing, recovered.attached], [128, 72, 1, 1.25, 'disabled', true, true, true]);
+    // A Home Screen app can deliver 'playing' while its implicit rewind
+    // remains in the seeking state indefinitely. Suppress only the observed
+    // completion and clock. Frame delivery after reload must still be real.
+    for (const scrub of [false, true]) {
+      await page.evaluate(async () => { window.rewind = await window.open({ startTime: 2.4 }); });
+      await page.waitForFunction(() => rewind.video.ended);
+      const state = await page.evaluate(async scrub => {
+        const { video } = rewind;
+        let loads = 0;
+        const stall = new AbortController();
+        const release = () => {
+          stall.abort();
+          for (const name of ['currentTime', 'seeking', 'readyState']) delete video[name];
+        };
+        video.addEventListener('emptied', () => { loads++; release(); });
+        video.addEventListener('seeked', event => event.stopImmediatePropagation(), { signal: stall.signal });
+        for (const [name, value] of Object.entries({ currentTime: 0, seeking: true, readyState: video.HAVE_ENOUGH_DATA }))
+          Object.defineProperty(video, name, { configurable: true, value });
+        const playing = new Promise(resolve => video.addEventListener('playing', resolve, { once: true }));
+        const replay = rewind.play();
+        await playing;
+        if (scrub) {
+          video.dispatchEvent(new Event('seeking'));
+          video.dispatchEvent(new Event('seeking'));
+          video.playbackRate = 0.5;
+          await new Promise(resolve => setTimeout(resolve, 1750));
+          video.pause();
+        }
+        await replay;
+        release();
+        let pixels;
+        if (!scrub) pixels = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(Error('No frame after unfinished rewind')), 8000);
+          const next = () => video.requestVideoFrameCallback((_, frame) => {
+            if (frame.mediaTime <= 0 || video.seeking) { next(); return; }
+            clearTimeout(timer);
+            resolve([frame.width, frame.height]);
+          });
+          next();
+        });
+        const result = [loads, video.paused, pixels ?? null];
+        rewind.destroy();
+        return result;
+      }, scrub);
+      assert.deepEqual(state, scrub ? [0, true, null] : [1, false, [128, 72]]);
+    }
     await page.evaluate(async () => { window.held = await window.open({ startTime: 2.4 }); });
     await page.waitForFunction(() => held.video.ended);
     await page.evaluate(() => { window.traceReplay = video => {
