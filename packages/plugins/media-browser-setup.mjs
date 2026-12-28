@@ -21,6 +21,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const configPath = 'Startup/Configuration', libraries = 'Library/VirtualFolders';
+  const drives = 'Environment/Drives' + (own ? '?purpose=library' : '');
+  let noMounts = false;
   const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
   /** @param {number} current @returns {Setup['step']} */
   function stage(current) {
@@ -80,6 +82,11 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
       existing = await list(signal);
+      if (own && !existing.length && !additions.length) {
+        const roots = await read(drives, signal);
+        if (!Array.isArray(roots)) throw Error('response');
+        noMounts = roots.length === 0;
+      } else noMounts = false;
       return libraryPage();
     });
   }
@@ -87,11 +94,13 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     tr(libraryTypes.find(type => type.value === entry.collectionType)?.label ?? entry.collectionType) + ' · ' + entry.path)].join('\n');
   /** @param {string} [message] @returns {Page} */
   function libraryPage(message) {
-    const description = [message, summary() || tr('No media folders'), tr('New libraries will be created when you finish setup.')];
+    const description = noMounts && !additions.length
+      ? [message, tr('No media folders are mounted. Finish setup and sign in as administrator. In Storage connections, add a connection and a mount, then create a media library.')]
+      : [message, summary() || tr('No media folders'), tr('New libraries will be created when you finish setup.')];
     return stage(1)(form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
       choice(tr('Action'), 'account', [
         { value: 'account', label: tr('Set up administrator') },
-        { value: 'browse', label: tr('Browse server folders') },
+        ...noMounts ? [] : [{ value: 'browse', label: tr('Browse server folders') }],
         { value: 'manual', label: tr('Enter a folder path') },
         ...additions.length ? [{ value: 'undo', label: tr('Remove last addition') }] : [],
         { value: 'settings', label: tr('Server settings') },
@@ -111,7 +120,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {string[]} stack @param {AbortSignal} signal @returns {Promise<Page>} */
   async function browse(stack, signal) {
     const path = stack[stack.length - 1];
-    const raw = !path ? await read('Environment/Drives', signal) : emby
+    const raw = !path ? await read(drives, signal) : emby
       ? await (await request('Environment/DirectoryContents', { method: 'POST', signal,
         body: JSON.stringify({ path, includeFiles: false, includeDirectories: true }) })).json()
       : await read('Environment/DirectoryContents?' + new URLSearchParams({ path, includeFiles: 'false', includeDirectories: 'true' }), signal);

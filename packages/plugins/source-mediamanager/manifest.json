@@ -32,6 +32,7 @@
           "fresh",
           "create",
           "receipt",
+          "storage",
           "launch",
           "setup"
         ]
@@ -48,6 +49,7 @@
           "paths",
           "import-jf",
           "receipt",
+          "storage",
           "launch",
           "check"
         ]
@@ -64,6 +66,7 @@
           "owner",
           "import-em",
           "exchange",
+          "storage",
           "launch",
           "check"
         ]
@@ -173,6 +176,10 @@
       "export-em": {
         "text": "For a first export, use the template and mapping together. Open the new output as Emby program data only after reviewing the report.",
         "example": "npm run emby:export -- --source D:/exchange/media --template D:/exchange/emby-template --identity-map D:/exchange/users.json --output D:/exchange/returned --postgres-url-env MEDIAMANAGER_POSTGRES --schema media"
+      },
+      "storage": {
+        "text": "Optional before launch. To browse a read-only local folder during setup, save the example in D:/exchange/storage.json and set MEDIAMANAGER_STORAGE to that file. Replace both folder paths. On Linux or macOS use posix and caseSensitive=true for a case-sensitive disk. Merge existing mappings instead of replacing them. You can also add a connection and mount after sign-in.",
+        "example": "{\"instances\":[{\"id\":\"movies\",\"type\":\"local\",\"config\":{\"root\":\"D:\\\\Movies\",\"writable\":false}}],\"mounts\":[{\"path\":\"/movies\",\"instanceId\":\"movies\",\"root\":\"/\",\"capabilities\":{}}],\"prefixes\":[{\"identityRoot\":\"D:\\\\Movies\",\"accessRoot\":\"/movies\",\"style\":\"windows\",\"caseSensitive\":false,\"returnAccess\":\"Keep the original movie folder mounted.\"}]}"
       }
     },
     "i18n": {
@@ -204,7 +211,8 @@
         "step.restore": "在已停服的 Jellyfin 副本中，用 returned.db 替换 data/data/jellyfin.db。清除该库遗留的 -wal、-shm 和 -journal 文件，配齐同一时间备份的配置、元数据与旁文件。",
         "step.return-em": "两种导出方式只选一种。如果之前从 Emby 导入，现在要交还原实例，使用以下命令并跳过后面的模板步骤。",
         "step.map": "仅首次跨产品导出需要模板。初始化目标版本的 Emby 后停服，将程序数据复制到 D:/exchange/emby-template。在 D:/exchange/users.json 中逐个填写来源账号与目标账号的 GUID 对应关系。",
-        "step.export-em": "首次导出时同时指定模板和映射。核对交换报告后，才可将新输出目录用作 Emby 程序数据目录。"
+        "step.export-em": "首次导出时同时指定模板和映射。核对交换报告后，才可将新输出目录用作 Emby 程序数据目录。",
+        "step.storage": "启动前可选。如果想在设置时浏览本机只读文件夹，请将示例保存为 D:/exchange/storage.json，并将 MEDIAMANAGER_STORAGE 指向该文件。替换两处文件夹路径。Linux 或 macOS 请用 posix，区分大小写的磁盘设 caseSensitive=true。已有映射时请合并配置。也可以登录后再添加存储连接和挂载。"
       },
       "zh-TW": {
         "title": "建立或遷移伺服器",
@@ -234,7 +242,8 @@
         "step.restore": "在已停止的 Jellyfin 副本中，用 returned.db 取代 data/data/jellyfin.db。清除該資料庫遺留的 -wal、-shm 和 -journal 檔案，配齊同一時間備份的設定、中繼資料與附屬檔案。",
         "step.return-em": "兩種匯出方式只選一種。如果之前從 Emby 匯入，現在要交還原執行個體，使用以下指令並略過後面的範本步驟。",
         "step.map": "僅首次跨產品匯出需要範本。初始化目標版本的 Emby 後停服，將程式資料複製到 D:/exchange/emby-template。在 D:/exchange/users.json 中逐一填入來源帳號與目標帳號的 GUID 對應關係。",
-        "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式資料目錄。"
+        "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式資料目錄。",
+        "step.storage": "啟動前可選。若要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。"
       },
       "zh-HK": {
         "title": "建立或遷移伺服器",
@@ -264,7 +273,8 @@
         "step.restore": "在已停止的 Jellyfin 副本中，用 returned.db 取代 data/data/jellyfin.db。清除該數據庫遺留的 -wal、-shm 和 -journal 檔案，配齊同一時間備份的設定、元數據與附屬檔案。",
         "step.return-em": "兩種匯出方式只選一種。如果之前從 Emby 匯入，現在要交還原實例，使用以下指令並略過後面的範本步驟。",
         "step.map": "僅首次跨產品匯出需要範本。初始化目標版本的 Emby 後停服，將程式數據複製到 D:/exchange/emby-template。在 D:/exchange/users.json 中逐一填入來源帳戶與目標帳戶的 GUID 對應關係。",
-        "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式數據目錄。"
+        "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式數據目錄。",
+        "step.storage": "啟動前可選。如要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。"
       },
       "ja-JP": {
         "title": "サーバーの作成と移行",
@@ -294,7 +304,8 @@
         "step.restore": "停止済みの Jellyfin のコピーで data/data/jellyfin.db を returned.db に置き換えます。古い -wal、-shm、-journal を取り除き、同じ時点の設定、メタデータ、付随ファイルを復元します。",
         "step.return-em": "どちらか一方を選びます。インポート元の Emby に戻す場合は以下を実行し、テンプレートの手順を飛ばします。",
         "step.map": "初めてのエクスポートでは移行先のバージョンの Emby を初期化して停止し、プログラムデータを D:/exchange/emby-template にコピーします。D:/exchange/users.json で移行元と移行先のアカウント GUID を対応付けます。",
-        "step.export-em": "初回はテンプレートと対応表を一緒に指定します。レポートを確認した後に、新しい出力先を Emby のプログラムデータとして使用します。"
+        "step.export-em": "初回はテンプレートと対応表を一緒に指定します。レポートを確認した後に、新しい出力先を Emby のプログラムデータとして使用します。",
+        "step.storage": "起動前の任意の手順です。設定中にローカルの読み取り専用フォルダーを参照する場合は、例を D:/exchange/storage.json に保存し、MEDIAMANAGER_STORAGE で指定します。フォルダーのパスを両方置き換えます。Linux と macOS では posix を使い、大文字と小文字を区別する場合は caseSensitive=true にします。既存の設定には統合してください。サインイン後にも接続とマウントを追加できます。"
       },
       "de-DE": {
         "title": "Server erstellen oder umziehen",
@@ -324,7 +335,8 @@
         "step.restore": "Ersetze in der gestoppten Jellyfin-Kopie data/data/jellyfin.db durch returned.db. Entferne veraltete -wal-, -shm- und -journal-Dateien dieser Datenbank. Stelle Konfiguration, Metadaten und Begleitdateien vom selben Stand wieder her.",
         "step.return-em": "Wähle genau einen Export. Für die Rückgabe an die ursprüngliche Emby-Instanz nach einem Import führe diesen Befehl aus und überspringe die Schritte zur Vorlage.",
         "step.map": "Initialisiere nur für den ersten Export die Zielversion von Emby und stoppe sie. Kopiere die Programmdaten nach D:/exchange/emby-template. Ordne in D:/exchange/users.json jede Quellkonto-GUID der passenden Zielkonto-GUID zu.",
-        "step.export-em": "Verwende beim ersten Export die Vorlage zusammen mit der Zuordnung. Prüfe den Bericht, bevor du die Ausgabe als Emby-Programmdaten öffnest."
+        "step.export-em": "Verwende beim ersten Export die Vorlage zusammen mit der Zuordnung. Prüfe den Bericht, bevor du die Ausgabe als Emby-Programmdaten öffnest.",
+        "step.storage": "Optional vor dem Start. Speichere das Beispiel für einen lokalen, schreibgeschützten Ordner als D:/exchange/storage.json und setze MEDIAMANAGER_STORAGE auf die Datei. Ersetze beide Ordnerpfade. Nutze unter Linux oder macOS posix und bei Unterscheidung der Groß- und Kleinschreibung caseSensitive=true. Ergänze bestehende Zuordnungen. Verbindung und Einhängepunkt kannst du auch nach der Anmeldung anlegen."
       },
       "es-ES": {
         "title": "Crear o migrar un servidor",
@@ -354,7 +366,8 @@
         "step.restore": "En una copia detenida de Jellyfin, sustituye data/data/jellyfin.db por returned.db. Retira los antiguos archivos -wal, -shm y -journal de esa base. Restaura la configuración, los metadatos y los archivos auxiliares de la misma copia.",
         "step.return-em": "Elige una sola modalidad. Para volver a la instancia de Emby original tras una importación, ejecuta este comando y omite los pasos de la plantilla.",
         "step.map": "Solo para la primera exportación, inicializa la versión de destino de Emby y detenla. Copia sus datos en D:/exchange/emby-template. Asocia el GUID de cada cuenta de origen al de destino en D:/exchange/users.json.",
-        "step.export-em": "En la primera exportación, indica la plantilla y las correspondencias juntas. Revisa el informe antes de usar la salida como directorio de datos de Emby."
+        "step.export-em": "En la primera exportación, indica la plantilla y las correspondencias juntas. Revisa el informe antes de usar la salida como directorio de datos de Emby.",
+        "step.storage": "Antes de iniciar, puedes habilitar una carpeta local de solo lectura. Guarda el ejemplo en D:/exchange/storage.json y asigna ese archivo a MEDIAMANAGER_STORAGE. Sustituye ambas rutas de carpeta. En Linux o macOS usa posix y, si el disco distingue mayúsculas, caseSensitive=true. Integra los ajustes existentes. También puedes añadir una conexión y un montaje tras iniciar sesión."
       },
       "fr-FR": {
         "title": "Créer ou migrer un serveur",
@@ -384,7 +397,8 @@
         "step.restore": "Dans une copie de Jellyfin à l’arrêt, remplacez data/data/jellyfin.db par returned.db. Supprimez les anciens fichiers -wal, -shm et -journal de cette base. Restaurez la configuration, les métadonnées et les fichiers associés de la même sauvegarde.",
         "step.return-em": "Choisissez une seule méthode. Pour revenir à l’instance Emby d’origine après importation, exécutez cette commande et ignorez les étapes du modèle.",
         "step.map": "Pour un premier export, initialisez la version cible d’Emby puis arrêtez-la. Copiez ses données dans D:/exchange/emby-template. Dans D:/exchange/users.json associez le GUID de chaque compte source au GUID du compte cible.",
-        "step.export-em": "Pour le premier export, fournissez le modèle et la table de correspondance ensemble. Vérifiez le rapport avant d’utiliser la sortie comme dossier de données Emby."
+        "step.export-em": "Pour le premier export, fournissez le modèle et la table de correspondance ensemble. Vérifiez le rapport avant d’utiliser la sortie comme dossier de données Emby.",
+        "step.storage": "Avant le démarrage, vous pouvez rendre un dossier local accessible en lecture seule. Enregistrez cet exemple dans D:/exchange/storage.json et indiquez ce fichier dans MEDIAMANAGER_STORAGE. Remplacez les deux chemins. Sous Linux ou macOS utilisez posix, avec caseSensitive=true si le disque distingue la casse. Fusionnez avec les réglages existants. Vous pouvez aussi ajouter une connexion et un montage après connexion."
       },
       "ko-KR": {
         "title": "서버 만들기 또는 이전",
@@ -414,7 +428,8 @@
         "step.restore": "중지된 Jellyfin 복사본의 data/data/jellyfin.db를 returned.db로 교체하세요. 해당 데이터베이스에 남은 -wal, -shm, -journal 파일을 지우고 같은 시점의 설정, 메타데이터와 부가 파일을 복원하세요.",
         "step.return-em": "두 방식 중 하나를 선택하세요. 이전에 가져온 원래 Emby로 되돌릴 때는 이 명령을 실행하고 템플릿 단계를 건너뛰세요.",
         "step.map": "처음 내보낼 때는 대상 버전의 Emby를 초기화하고 중지하세요. 프로그램 데이터를 D:/exchange/emby-template에 복사하세요. D:/exchange/users.json에 원본과 대상 계정의 GUID를 매핑하세요.",
-        "step.export-em": "처음 내보낼 때 템플릿과 매핑을 함께 지정하세요. 보고서를 확인한 후 새 출력 디렉터리를 Emby 프로그램 데이터로 사용하세요."
+        "step.export-em": "처음 내보낼 때 템플릿과 매핑을 함께 지정하세요. 보고서를 확인한 후 새 출력 디렉터리를 Emby 프로그램 데이터로 사용하세요.",
+        "step.storage": "시작 전 선택 사항입니다. 설정 중에 로컬 읽기 전용 폴더를 탐색하려면 예시를 D:/exchange/storage.json에 저장하고 MEDIAMANAGER_STORAGE로 지정하세요. 두 폴더 경로를 바꾸세요. Linux 또는 macOS에서는 posix를 사용하고 대소문자를 구분하면 caseSensitive=true로 설정하세요. 기존 매핑과 병합하세요. 로그인 후 연결과 마운트를 추가할 수도 있습니다."
       },
       "he-IL": {
         "title": "יצירה או העברה של שרת",
@@ -444,7 +459,8 @@
         "step.restore": "בעותק מושבת של Jellyfin יש להחליף את data/data/jellyfin.db בקובץ returned.db. הסירו קובצי -wal, -shm ו־-journal ישנים של מסד זה ושחזרו את ההגדרות, המטא־נתונים והקבצים הנלווים מאותו גיבוי.",
         "step.return-em": "בחרו שיטת ייצוא אחת. לחזרה למופע Emby המקורי לאחר ייבוא יש להריץ פקודה זו ולדלג על שלבי התבנית.",
         "step.map": "בייצוא הראשון יש לאתחל את גרסת היעד של Emby ולעצור אותה. יש להעתיק את נתוני התוכנה אל D:/exchange/emby-template. בקובץ D:/exchange/users.json יש למפות את מזהה GUID של כל חשבון מקור למזהה חשבון היעד.",
-        "step.export-em": "בייצוא הראשון יש לציין יחד את התבנית ואת קובץ המיפוי. בדקו את הדוח לפני השימוש בתיקיית הפלט החדשה כתיקיית הנתונים של Emby."
+        "step.export-em": "בייצוא הראשון יש לציין יחד את התבנית ואת קובץ המיפוי. בדקו את הדוח לפני השימוש בתיקיית הפלט החדשה כתיקיית הנתונים של Emby.",
+        "step.storage": "לפני ההפעלה אפשר לאפשר עיון בתיקייה מקומית לקריאה בלבד. שמרו את הדוגמה בקובץ D:/exchange/storage.json והגדירו אותו ב־MEDIAMANAGER_STORAGE. החליפו את שני נתיבי התיקייה. ב־Linux או macOS השתמשו ב־posix ובדיסק שמבחין בין אותיות גדולות וקטנות הגדירו caseSensitive=true. שלבו את המיפויים הקיימים. ניתן גם להוסיף חיבור ונקודת עיגון לאחר הכניסה."
       },
       "ar-EG": {
         "title": "إنشاء خادم أو ترحيله",
@@ -474,7 +490,8 @@
         "step.restore": "في نسخة متوقفة من Jellyfin استبدل data/data/jellyfin.db بالملف returned.db. أزل ملفات -wal و-shm و-journal القديمة الخاصة بقاعدة البيانات هذه. استعد الإعدادات والبيانات الوصفية والملفات المرافقة من النسخة نفسها.",
         "step.return-em": "اختر طريقة واحدة للتصدير. للعودة إلى مثيل Emby الأصلي بعد الاستيراد شغّل هذا الأمر وتخطَّ خطوات القالب.",
         "step.map": "عند التصدير لأول مرة هيّئ إصدار Emby الهدف وأوقفه. انسخ بياناته إلى D:/exchange/emby-template. اربط معرّف GUID لكل حساب مصدر بمعرّف الحساب الهدف في D:/exchange/users.json.",
-        "step.export-em": "في التصدير الأول استخدم القالب وملف الربط معًا. راجع التقرير قبل استخدام مجلد الإخراج الجديد لبيانات برنامج Emby."
+        "step.export-em": "في التصدير الأول استخدم القالب وملف الربط معًا. راجع التقرير قبل استخدام مجلد الإخراج الجديد لبيانات برنامج Emby.",
+        "step.storage": "قبل التشغيل يمكنك إتاحة مجلد محلي للقراءة فقط. احفظ المثال في D:/exchange/storage.json واضبط MEDIAMANAGER_STORAGE على هذا الملف. استبدل مساري المجلد. في Linux أو macOS استخدم posix واضبط caseSensitive=true إذا كان القرص يميز حالة الأحرف. ادمج الإعداد مع التعيينات الحالية. يمكنك أيضًا إضافة اتصال ونقطة تحميل بعد تسجيل الدخول."
       }
     }
   },

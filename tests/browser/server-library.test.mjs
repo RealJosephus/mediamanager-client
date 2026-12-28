@@ -587,6 +587,7 @@ for (const engine of [chromium, webkit, firefox]) {
       if (req.url === '/Localization/Cultures') return json([{ TwoLetterISOLanguageName: 'en', DisplayName: 'English' }]);
       if (req.url === '/Localization/Countries') return json([{ TwoLetterISORegionName: 'US', DisplayName: 'United States' }]);
       if (req.url === '/Library/VirtualFolders') return json([]);
+      if (req.url === '/Environment/Drives?purpose=library') return json([]);
       if (req.url === '/Startup/User') return json({ Name: '' });
       return res.writeHead(404).end();
     }));
@@ -612,6 +613,7 @@ for (const engine of [chromium, webkit, firefox]) {
     await button('Continue').click();
     await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
     assert.match(await active.innerText(), /Media libraries/);
+    assert.match(await steps.innerText(), /No media folders are mounted.*Storage connections/);
     await button('Continue').click();
     await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
     assert.match(await active.innerText(), /Set up administrator/);

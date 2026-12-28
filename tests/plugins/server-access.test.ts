@@ -79,7 +79,10 @@ for (const [family, begin, version] of [
     if (path === 'Localization/Countries') return Response.json([{ DisplayName: 'Canada', TwoLetterISORegionName: 'CA' }]);
     if (path === 'Localization/Cultures') return Response.json([{ DisplayName: 'French', TwoLetterISOLanguageName: 'fr' }]);
     if (path === 'Localization/Options') return Response.json([{ Name: 'English', Value: 'en-US' }]);
-    if (path === 'Environment/Drives') return Response.json([{ Type: 'Directory', Path: '/films' }]);
+    if (path === 'Environment/Drives') {
+      assert.equal(url.searchParams.get('purpose'), family === 'MediaManager' ? 'library' : null);
+      return Response.json([{ Type: 'Directory', Path: '/films' }]);
+    }
     if (path === 'Environment/DirectoryContents') {
       if (foreign) assert.equal(JSON.parse(String(init?.body)).path, '/films');
       else assert.equal(url.searchParams.get('path'), '/films');

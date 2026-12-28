@@ -1,0 +1,60 @@
+name: Server setup and migration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/server-setup.yml'
+      - 'apps/web/src/connection-guide.tsx'
+      - 'apps/web/src/server-login.tsx'
+      - 'packages/app-state/src/connection-*'
+      - 'packages/app-state/src/server-probe.ts'
+      - 'packages/plugins/media-browser-setup.mjs'
+      - 'packages/plugins/media-browser-access.mjs'
+      - 'packages/plugins/source-mediamanager/manifest.json'
+      - 'tests/integration/server-setup.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: validation
+          POSTGRES_DB: postgres
+          POSTGRES_PASSWORD: local-setup-validation
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U validation"
+          --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.16.0
+          package-manager-cache: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - run: pnpm install --frozen-lockfile
+      - run: bash tools/ci/install-ubuntu.sh --playwright chromium
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: pnpm --filter @mediamanager/web build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: RealJosephus/mediamanager
+          path: .test-input/server
+          persist-credentials: false
+      - run: npm ci --bin-links=false --ignore-scripts && npm run build
+        working-directory: .test-input/server
+      - run: node --test tests/integration/server-setup.mjs
+        env:
+          MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
+          MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-setup-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
