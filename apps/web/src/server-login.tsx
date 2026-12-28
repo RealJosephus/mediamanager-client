@@ -335,7 +335,7 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
     return () => document.removeEventListener('visibilitychange', hide);
   }, [flow.clearSecrets]);
   return <form ref={form} className="server-login connection-form connection-steps" noValidate autoComplete="off"
-    aria-busy={busy} onSubmit={event => { event.preventDefault(); flow.submit(); }}>
+    aria-busy={busy} onSubmit={event => { event.preventDefault(); if (!flow.choices) flow.submit(); }}>
     {busy && <p role="status">{t('library:loading')}</p>}
     {page && <>
       <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
@@ -358,12 +358,17 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
           </a>
         </div>
       </div>}
-      {page.schema && <PluginFields schema={page.schema} locale={locale} scope={'connection-' + page.revision}
+      {flow.choices ? <div className="connection-choices">
+        {flow.choices.map((choice, index) => <button key={index} className="secondary" type="button" disabled={busy}
+          onClick={() => flow.submit(choice.values)}>
+          <bdi>{choice.label}</bdi><Icon name="chevron-right" size={18} />
+        </button>)}
+      </div> : page.schema && <PluginFields schema={page.schema} locale={locale} scope={'connection-' + page.revision}
         values={values} busy={busy} change={flow.change} validation={{ issue }} />}
     </>}
     {error && <p role="alert" className="login-error">{t(error)}</p>}
     <div className="login-actions">
-      {page?.submitLabel && <button className="primary" type="submit" disabled={busy}>{page.submitLabel}</button>}
+      {page?.submitLabel && !flow.choices && <button className="primary" type="submit" disabled={busy}>{page.submitLabel}</button>}
       <button className="secondary" type="button" onClick={flow.cancel}>
         {t(page?.pollIntervalMs ? 'common:close' : busy || page?.submitLabel ? 'common:cancel' : 'common:done')}
       </button>

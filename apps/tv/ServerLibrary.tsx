@@ -1398,7 +1398,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
       {!!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
       {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}
-      {assistancePage?.schema && <PluginFields scope={'connection-' + assistancePage.revision}
+      {assistance.choices ? assistance.choices.map((choice, index) =>
+        <Action key={index} preferred={index === 0} label={choice.label} disabled={!!assistance.form?.busy}
+          press={() => assistance.submit(choice.values)} />) : assistancePage?.schema && <PluginFields scope={'connection-' + assistancePage.revision}
         schema={assistancePage.schema} locale={locales.uiLocale} busy={assistance.form.busy}
         values={assistance.form.values} change={assistance.change} validation={{ issue: assistance.form.issue }}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
@@ -1413,7 +1415,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       {!!assistance.form.issue && <Text accessibilityLiveRegion="assertive" className="text-ink text-lg">{assistance.form.issue.message}</Text>}
       {!!assistance.form.error && <Text accessibilityLiveRegion="assertive" className="text-ink text-lg">{t(assistance.form.error)}</Text>}
       <View className="flex-row flex-wrap gap-2">
-        {assistancePage?.submitLabel && <Action primary label={assistancePage.submitLabel}
+        {!assistance.choices && assistancePage?.submitLabel && <Action primary label={assistancePage.submitLabel}
           disabled={assistance.form.busy} press={() => assistance.submit()} />}
         <Action label={t(assistancePage?.pollIntervalMs ? 'common:close' : assistance.form.busy || assistancePage?.submitLabel ? 'common:cancel' : 'common:done')}
           preferred={!assistancePage?.submitLabel} press={assistance.cancel} />

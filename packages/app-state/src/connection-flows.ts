@@ -73,7 +73,15 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     if (fields.length > 128 || fields.some(field => !inputs.has(field.kind)
       || field.kind === 'secret' && field.defaultValue !== undefined)) throw Error('response');
   }
-  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+  if (page.choiceButtons !== undefined && typeof page.choiceButtons !== 'boolean') throw Error('response');
+  if (page.choiceButtons) {
+    const section = schema?.sections[0], field = section?.fields[0];
+    if (schema?.sections.length !== 1 || section?.fields.length !== 1 || field?.kind !== 'select' ||
+      !field.required || field.visibleWhen || field.conditions || !field.options || field.options.length < 2 ||
+      field.options.length > 6 || field.options.some(option => option.disabled || !validText(option.label, 128)))
+      throw Error('response');
+  }
+  return { revision, ...page.choiceButtons && { choiceButtons: true }, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
     ...progress && { progress }, ...interval && { pollIntervalMs: interval } };
 }
 

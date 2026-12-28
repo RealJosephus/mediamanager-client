@@ -81,8 +81,10 @@ export function useConnectionForm() {
     return () => clearTimeout(timer);
   }, [advance, form?.page]);
 
+  const selection = form?.page?.choiceButtons ? form.page.schema?.sections[0]?.fields[0] : undefined;
+  const choices = selection?.options?.map(option => ({ label: option.label, values: { [selection.id]: option.value } }));
   return {
-    active: !!form, form, cancel, clearSecrets,
+    choices, active: !!form, form, cancel, clearSecrets,
     begin(host: ConnectionFlowHost, input: ConnectionFlowRequest) {
       if (operation.current) return;
       const owner = operation.current = { host, id: input.id, busy: true };

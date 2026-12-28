@@ -611,6 +611,12 @@ for (const engine of [chromium, webkit, firefox]) {
     assert.equal(await password.count(), 0);
     await button('Set up server').click();
     await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
+    assert.deepEqual(await steps.locator('.connection-choices button').allTextContents(),
+      ['Set up a new server', 'Import from Jellyfin', 'Import from Emby']);
+    assert.equal(await steps.getByRole('textbox').count(), 0);
+    assert.deepEqual(posts, []);
+    assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    await button('Set up a new server').click();
     assert.match(await active.innerText(), /Server settings/);
     await steps.getByLabel('Server name', { exact: true }).fill('Family');
     await button('Continue').click();

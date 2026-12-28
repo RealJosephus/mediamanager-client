@@ -8,10 +8,7 @@ import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 /** @typedef {import('./media-browser-access.mjs').Info} Info */
 /** @typedef {import('./media-browser-access.mjs').Flow['submit']} Submit */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
-/** @typedef {{ field: Field, approval: string, preserved: string, resume: string, start(direction:string, serverId:string, username:string,
- *   password:string, signal:AbortSignal):Promise<Page> }} ImportChoice */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
- *   imports?: ImportChoice,
  *   family: import('./media-browser-access.mjs').Family, tr: ReturnType<typeof import('./localize.mjs').localize>, target: string,
  *   step(page: Page, submit: Submit): Page, choice: typeof import('./media-browser-access.mjs').choice,
  *   form: typeof import('./media-browser-access.mjs').form, verify(signal: AbortSignal): Promise<void> }} Setup */
@@ -20,7 +17,7 @@ import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 function status(error) { return /** @type {{status?: number}} */ (error)?.status; }
 
 /** @param {Setup} setup @param {AbortSignal | undefined} signal @returns {Promise<Page>} */
-export async function setupServer({ request, info, family, tr, target, step, choice, form, verify, imports }, signal) {
+export async function setupServer({ request, info, family, tr, target, step, choice, form, verify }, signal) {
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const configPath = 'Startup/Configuration', libraries = 'Library/VirtualFolders';
@@ -29,8 +26,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
   /** @param {number} current @returns {Setup['step']} */
   function stage(current) {
-    return (page, submit) => step({ ...page, progress: current === 2 && importing()
-      ? { labels: labels.filter((_, index) => index !== 1), current: 1 } : { labels: [...labels], current } }, submit);
+    return (page, submit) => step({ ...page, progress: { labels: [...labels], current } }, submit);
   }
   /** @param {string} path @param {AbortSignal | undefined} signal */
   const read = async (path, signal) => (await request(path, { signal })).json();
@@ -53,7 +49,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const original = before.data;
   /** @type {Field[]} */
   const fields = [];
-  if (own && imports) fields.push(imports.field);
   if (own || Object.hasOwn(original, 'ServerName') || family === 'jellyfin' && atLeast(info.Version, '10.11')) {
     fields.push({ id: 'ServerName', kind: 'text', label: tr('Server name'),
     required: true, defaultValue: original.ServerName || info.ServerName || '' });
@@ -74,11 +69,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   if (upnp) fields.push({ id: 'mapping', kind: 'switch', label: tr('Enable automatic port mapping'), defaultValue: false, visibleWhen: enabled });
   if (emby) fields.push({ id: 'terms', kind: 'switch', defaultValue: false, label: tr('I accept the Emby terms of use'),
     description: 'https://emby.media/terms\nhttps://emby.media/privacy' });
-  if (own && imports) {
-    for (const field of fields) if (field.id !== imports.field.id) {
-      field.conditions = [{ fieldId: imports.field.id, effect: 'visible', operator: 'equal', value: 'empty' }];
-    }
-  }
 
   /** @type {ReturnType<typeof newLibrary>[]} */
   const additions = [];
@@ -90,8 +80,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   let draft = {};
   /** @type {string | undefined} */
   let draftName;
-  const importing = () => imports && typeof settings.initialLibrary === 'string' &&
-    settings.initialLibrary !== 'empty' && imports.field.options?.some(o => o.value === settings.initialLibrary);
   /** @param {AbortSignal} signal */
   async function list(signal) {
     const data = await read(libraries + (emby ? '/Query' : ''), signal);
@@ -107,12 +95,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
       existing = await list(signal);
-      if (importing()) {
-        await verify(signal);
-        const user = await read('Startup/User', signal);
-        if (typeof user?.Name !== 'string') throw Error('response');
-        return review(user.Name);
-      }
       if (own && !existing.length && !additions.length) {
         const roots = await read(drives, signal);
         if (!Array.isArray(roots)) throw Error('response');
@@ -204,14 +186,12 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     });
     const when = { fieldId: 'action', equals: 'finish' };
     const description = [message, target, ...details,
-      importing() ? (existing.length || additions.length) && imports?.preserved : summary(), configured && originalName,
-      !configured && importing() && imports?.approval,
-      configured && importing() && imports?.resume,
+      summary(), configured && originalName,
       tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n');
     return stage(2)(form(tr('Review server setup'), description, tr('Continue'), [
       choice(tr('Action'), 'finish', [
         { value: 'finish', label: configured ? tr('Keep the existing administrator and finish') : tr('Create administrator and finish') },
-        { value: 'back', label: tr(importing() ? 'Server settings' : 'Back to libraries') },
+        { value: 'back', label: tr('Back to libraries') },
       ]),
       ...configured ? [] : /** @type {Field[]} */ ([
         { id: 'username', kind: 'text', label: tr('Username'), required: true, defaultValue: draftName ?? originalName, visibleWhen: when },
@@ -219,7 +199,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         { id: 'confirm', kind: 'secret', label: tr('Repeat new password'), required: true, visibleWhen: when },
       ]),
     ]), async (values, signal) => {
-      if (values.action === 'back') return importing() ? preferences() : libraryPage();
+      if (values.action === 'back') return libraryPage();
       if (values.action !== 'finish') throw Error('invalid-setting');
       if (!configured && typeof values.username === 'string') draftName = values.username;
       if (!configured && (typeof values.password !== 'string' || !values.password.trim() || values.password !== values.confirm)) {
@@ -228,8 +208,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       await verify(signal);
       const [current, user, rows] = await Promise.all([configuration(signal), read('Startup/User', signal), list(signal)]);
       if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName
-        || (importing() ? JSON.stringify(rows) !== JSON.stringify(existing)
-          : additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase())))) throw Error('configuration-changed');
+        || additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase()))) throw Error('configuration-changed');
       if (!configured) {
         if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
         try {
@@ -242,26 +221,20 @@ export async function setupServer({ request, info, family, tr, target, step, cho
           throw error;
         }
       }
-      if (!importing()) {
-        const updated = { ...current.data };
-        for (const field of fields) if (field.kind !== 'switch' && field.id !== 'initialLibrary') updated[field.id] = settings[field.id];
-        await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
-          ...current.tag && { headers: { 'If-Match': current.tag } } });
-        for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
-        const network = { ...!emby && { EnableRemoteAccess: settings.remote === true },
-          ...upnp && { EnableAutomaticPortMapping: settings.mapping === true } };
-        if (settings.network === true) await request('Startup/RemoteAccess', { method: 'POST', signal, body: JSON.stringify(network) });
-      }
+      const updated = { ...current.data };
+      for (const field of fields) if (field.kind !== 'switch') updated[field.id] = settings[field.id];
+      await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
+        ...current.tag && { headers: { 'If-Match': current.tag } } });
+      for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
+      const network = { ...!emby && { EnableRemoteAccess: settings.remote === true },
+        ...upnp && { EnableAutomaticPortMapping: settings.mapping === true } };
+      if (settings.network === true) await request('Startup/RemoteAccess', { method: 'POST', signal, body: JSON.stringify(network) });
       await request('Startup/Complete', { method: 'POST', signal });
       const result = await read('System/Info/Public', signal);
       if (result?.Id !== info.Id || (result?.StartupWizardCompleted !== true && !(emby && result?.StartupWizardCompleted == null))) {
         throw Error('response');
       }
-      if (!configured && importing() && imports) {
-        return imports.start(String(settings.initialLibrary), info.Id, String(values.username).trim(), String(values.password), signal);
-      }
-      return { title: tr('Server setup complete'), description: importing() && imports
-        ? imports.resume : tr('Sign in with the administrator account.') };
+      return { title: tr('Server setup complete'), description: tr('Sign in with the administrator account.') };
     });
   }
   return preferences();

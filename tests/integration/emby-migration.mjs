@@ -64,7 +64,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   t.after(() => rm(workspace, { recursive: true, force: true }));
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   await mkdir(original);
-  const name = 'Owner', oldPassword = randomUUID(), newPassword = randomUUID(), readerPassword = randomUUID();
+  const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
   const serverSettings = { ServerName: 'Cinema & TV', UICulture: 'de-DE',
     PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' };
   function checkServerSettings(config) {
@@ -125,27 +125,37 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       assert.ok(result.ok, path + ' ' + result.status);
       return result;
     }
-    let flow;
+    let flow, ticket;
     try {
-      const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: newPassword })).json();
+      const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: oldPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
       flow = await beginConnectionFlow({ address: server.base, ...!inbound && { guideTopic: direction },
         async fetch(url, init) {
-          if (inbound && init?.method === 'POST')
-            assert.ok(!['/Startup/Configuration', '/Startup/RemoteAccess'].includes(new URL(url).pathname));
+          const route = new URL(url).pathname;
+          if (!inbound || route === '/System/Info/Public') return fetch(url, init);
+          assert.equal(route, '/Startup/Import');
+          assert.equal(init.method, 'POST');
+          assert.equal(new URL(url).search, '');
+          assert.doesNotMatch(new Headers(init.headers).get('Authorization'), /Token=/);
+          const body = JSON.parse(init.body);
+          assert.equal(body.startupServerId, server.info.Id);
+          assert.equal(body.direction, direction);
+          for (const key of ['username', 'owner', 'users', 'password', 'repeat', 'keepOwner', 'useEmbyLogin', 'verifier'])
+            assert.ok(!Object.hasOwn(body, key));
+          assert.ok(body.ticket === ticket);
           const response = await fetch(url, init);
-          if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'execute') {
-            const body = JSON.parse(init.body);
-            assert.equal(body.keepOwner, true);
-            assert.ok(!('password' in body) && !('repeat' in body));
+          if (!ticket) {
+            assert.equal(body.action, 'status');
+            ticket = (await response.clone().json()).ticket;
+            assert.ok(ticket);
           }
-          if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'review') {
+          if (body.action === 'review') {
             const { plan } = await response.clone().json();
-            if (plan) {
-              assert.deepEqual(plan.embyAccounts.map(a => a.name), [name]);
-              environment.MEDIAMANAGER_POSTGRES_SCHEMA = plan.schema;
-            }
+            assert.ok(plan?.originalLogins);
+            assert.deepEqual(plan.embyAccounts, []);
+            assert.deepEqual(plan.managerAccounts, []);
+            environment.MEDIAMANAGER_POSTGRES_SCHEMA = plan.schema;
           }
           return response;
         },
@@ -157,33 +167,16 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
         page = await flow.submit(values, AbortSignal.timeout(40000));
         const serialized = JSON.stringify(page);
-        for (const secret of [newPassword, oldPassword, readerPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
+        for (const secret of [ticket, oldPassword, readerPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
           if (secret) assert.ok(!serialized.includes(secret));
       }
       if (inbound) {
         assert.equal(page.title, 'Set up server');
-        await submit({ initialLibrary: 'empty', ServerName: 'Draft server', network: true, remote: true });
-        await submit({ action: 'manual' });
-        await submit({ libraryName: 'Unsubmitted folder', libraryPath: '/private/draft', action: 'add' });
-        assert.match(page.description, /Unsubmitted folder/);
-        await submit({ action: 'settings' });
-        const draft = defaultValuesForSchema(page.schema);
-        assert.deepEqual(pluginInputValues(page.schema, { ...draft, initialLibrary: direction }), { initialLibrary: direction });
+        assert.equal(server.info.StartupWizardCompleted, false);
+        assert.equal(page.choiceButtons, true);
+        assert.deepEqual(page.schema.sections[0].fields[0].options.map(option => option.label),
+          ['Set up a new server', 'Import from Jellyfin', 'Import from Emby']);
         await submit({ initialLibrary: direction });
-        assert.match(page.description, /Import skips your unsaved folders/);
-        assert.doesNotMatch(page.description, /Draft server|Allow remote access/);
-        await submit({ action: 'back' });
-        assert.equal(defaultValuesForSchema(page.schema).ServerName, 'Draft server');
-        await submit({ initialLibrary: 'empty' });
-        assert.match(page.description, /Unsubmitted folder/);
-        await submit({ action: 'settings' });
-        await submit({ initialLibrary: direction });
-        assert.equal(page.title, 'Review server setup');
-        assert.deepEqual(page.progress, { labels: ['Server settings', 'Set up administrator'], current: 1 });
-        await submit({ username: name, password: newPassword, confirm: randomUUID() });
-        assert.equal(defaultValuesForSchema(page.schema).username, name);
-        assert.equal(defaultValuesForSchema(page.schema).password, '');
-        await submit({ password: newPassword, confirm: newPassword });
         assert.equal(page.title, 'Deployment');
         assert.equal(await storage.get('session'), null);
       }
@@ -194,13 +187,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       assert.equal(page.title, 'Review migration', page.description);
       if (inbound) {
         const fields = page.schema.sections[0].fields;
-        const retain = fields.find(f => f.id === 'ownerLogin');
-        assert.equal(retain.defaultValue, 'current');
-        assert.ok(retain.options.find(o => o.value === 'current').label.includes(name));
-        assert.ok(retain.options.some(o => o.label.includes(name) && o.label.includes('original Emby password')));
-        assert.ok(!fields.some(field => field.id === 'owner'));
-        for (const id of ['password', 'repeat'])
-          assert.deepEqual(fields.find(f => f.id === id).visibleWhen, { fieldId: 'ownerLogin', equals: 'new' });
+        assert.ok(!fields.some(field => ['ownerLogin', 'owner', 'password', 'repeat', 'username'].includes(field.id)));
+        assert.match(page.description, /original Emby account/);
       }
       await submit({ confirm: true });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
@@ -215,6 +203,12 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.equal(report.loginReviews, 0, page.description);
         assert.equal(page.title, 'Verification complete', page.description);
         assert.doesNotMatch(page.description, /Set passwords/);
+        const seed = await PostgresDatabase.open({ connectionString: selected.MEDIAMANAGER_POSTGRES,
+          schema: selected.MEDIAMANAGER_POSTGRES_SCHEMA, deferRuntimeSchemaInitialization: true });
+        try { assert.deepEqual(await seed.rows('Users', { columns: ['Id'] }), []); }
+        finally { await seed.close(); }
+        assert.equal((await (await performRequest('System/Info/Public')).json()).StartupWizardCompleted, false);
+        assert.deepEqual(await storage.listKeys(), []);
         await submit({ switchServer: false });
         assert.match(page.description, /current server is unchanged/);
         assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
@@ -252,7 +246,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     const url = 'http://127.0.0.1:' + server.networkHost.listeners.find(listener => listener.scheme === 'http').port;
     const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1"' },
-      body: JSON.stringify({ Username: name, Pw: newPassword }) });
+      body: JSON.stringify({ Username: name, Pw: oldPassword }) });
     assert.equal(login.status, 200);
     const auth = await login.json();
     assert.ok(auth.User.Policy.IsAdministrator);
@@ -291,7 +285,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   });
   // First import can use Emby's original local login. A later return to
   // MediaManager uses the previous MediaManager password and server ID.
-  for (const [source, folder, credential] of [[original, 'direct', oldPassword], [returned, 'again', newPassword]]) {
+  for (const [source, folder, credential] of [[original, 'direct', oldPassword], [returned, 'again', oldPassword]]) {
     const cli = { ...environment, MEDIAMANAGER_INSTANCE: join(workspace, folder),
       MEDIAMANAGER_POSTGRES_SCHEMA: 'direct_' + randomUUID().replaceAll('-', '').slice(0, 20) };
     const accounts = await runEmby('inspect', ['--source', source, '--accounts', 'list'], cli);

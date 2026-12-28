@@ -114,6 +114,10 @@ for (const [family, begin, version, minimal] of [
     return new Response(null, { status: 204 });
   });
   const session = driver(await begin(ctx));
+  if (begin === manager) {
+    assert.equal(session.page.choiceButtons, true);
+    await session.submit({ initialLibrary: 'empty' });
+  } else assert.equal(session.page.choiceButtons, undefined);
   const initial = session.inputs();
   assert.equal(Object.hasOwn(initial, 'ServerName'), !older && !foreign);
   for (const key of ['PreferredMetadataLanguage', 'MetadataCountryCode']) assert.equal(Object.hasOwn(initial, key), !minimal);
@@ -158,6 +162,7 @@ test('a replaced setup target or a changed configuration invalidates the entire 
       return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
         TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
     })));
+    await flow.submit({ initialLibrary: 'empty' });
     await flow.submit();
     await flow.submit({ action: 'manual' });
     await flow.submit({ libraryName: 'Movies', libraryPath: '/films' });
@@ -184,6 +189,7 @@ test('resuming a partially configured instance requires review and keeps the ori
     return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
       TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
   })));
+  await flow.submit({ initialLibrary: 'empty' });
   await flow.submit();
   await flow.submit();
   const resume = await flow.submit({ password: 'attempted', confirm: 'attempted' });

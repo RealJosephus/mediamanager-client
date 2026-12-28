@@ -39,10 +39,11 @@ export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginI
         </Text>
         {!!page?.description && <Text className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>{page.description}</Text>}
       </TVStatusGroup>
-      {page?.schema && <PluginFields light={light} scope={'guide-' + page.revision} schema={page.schema} locale={locale}
+      {flow.choices ? flow.choices.map((choice, index) => <Action key={index} light={light} label={choice.label}
+        disabled={busy} press={() => flow.submit(choice.values)} />) : page?.schema && <PluginFields light={light} scope={'guide-' + page.revision} schema={page.schema} locale={locale}
         busy={busy} values={values} change={flow.change} validation={{ issue }} />}
       {!!issue && <Text accessibilityLiveRegion="assertive" className={light ? 'text-admin-ink text-lg' : 'text-ink text-lg'}>{issue.message}</Text>}
-      {page?.submitLabel && <Action primary light={light} label={page.submitLabel} disabled={busy} press={() => flow.submit()} />}
+      {!flow.choices && page?.submitLabel && <Action primary light={light} label={page.submitLabel} disabled={busy} press={() => flow.submit()} />}
       <Action light={light} label={t(busy || page?.submitLabel ? 'common:cancel' : 'common:done')} press={cancel} />
     </FormScroll>;
   }

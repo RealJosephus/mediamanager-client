@@ -985,15 +985,24 @@ export async function beginConnectionFlow(context) {
   const headers = authorizationHeader(context.deviceId, context.appVersion);
   let token = '';
   const request = createRequest(root, headers, context.fetch ?? fetch, () => token);
-  /** @param {string} direction */
-  function start(direction, firstRun = false) {
-    if (!/^[\w.-]+$/.test(token)) throw Error('unauthorized');
+  /** @param {string} direction @param {string} [startupServerId] */
+  function start(direction, startupServerId) {
+    /** @type {string | undefined} */
+    let ticket;
+    if (!startupServerId && !/^[\w.-]+$/.test(token)) throw Error('unauthorized');
     return migrationFlow({ ...context, guideTopic: direction }, async (input, signal) => {
-      const response = await request('System/Migrations', { method: 'POST', body: JSON.stringify(input),
+      const response = await request(startupServerId ? 'Startup/Import' : 'System/Migrations', { method: 'POST',
+        body: JSON.stringify(startupServerId ? { ...input, direction, startupServerId, ticket } : input),
         signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) });
       if (response.redirected) throw Error('address');
-      return response.json();
-    }, firstRun, signal => {
+      const data = await response.json();
+      if (startupServerId && ticket === undefined) {
+        if (typeof data?.ticket !== 'string' || !/^[0-9a-f-]{36}$/.test(data.ticket)) throw Error('response');
+        ticket = data.ticket;
+        delete data.ticket;
+      }
+      return data;
+    }, !!startupServerId, signal => {
       const read = adminOperations(path => request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }), root);
       return read.loadAdminState('migration-inventory', 'form', context.locale);
     });
@@ -1011,15 +1020,9 @@ export async function beginConnectionFlow(context) {
   let migration;
   const setup = await connectionFlow(request, context, 'mediamanager', {
     ...importChoice(context.locale),
-    async start(direction, serverId, username, password, signal) {
-      // Only a completed setup with a newly confirmed administrator can
-      // authorize an import. Never persist this temporary login.
-      const login = await (await request('Users/AuthenticateByName', { method: 'POST', signal,
-        body: JSON.stringify({ Username: username, Pw: password }) })).json();
-      if (typeof login?.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken)) throw Error('unauthorized');
-      token = login.AccessToken;
-      if (login.ServerId !== serverId || login.User?.Policy?.IsAdministrator !== true) throw Error('forbidden');
-      migration = start(direction, true);
+    async start(direction, serverId, signal) {
+      signal.throwIfAborted();
+      migration = start(direction, serverId);
       return migration.page;
     },
   });
@@ -1028,13 +1031,7 @@ export async function beginConnectionFlow(context) {
       if (!migration?.poll) throw Error('configuration-changed');
       return migration.poll(signal);
     },
-    async dispose() {
-      try { await migration?.dispose?.(); }
-      finally {
-        if (token) await request('Sessions/Logout', { method: 'POST', signal: AbortSignal.timeout(4000) }).catch(() => undefined);
-        token = '';
-      }
-    },
+    async dispose() { await migration?.dispose?.(); },
   };
 }
 

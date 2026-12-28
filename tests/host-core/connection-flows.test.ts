@@ -194,6 +194,33 @@ test('a guide action can only use its current administrative slot and its own re
   } finally { await hub.close(); }
 });
 
+test('direct choices submit one explicit option and cannot conceal other inputs', async () => {
+  const options = ['new', 'existing', 'restore'].map(value => ({ value, label: value }));
+  const field = { id: 'start', kind: 'select' as const, label: 'Start', required: true, options };
+  const entry: SourceConnectionPage = { title: 'Choose', submitLabel: 'Continue', choiceButtons: true,
+    schema: { version: 1, sections: [{ id: 'home', title: 'Home', fields: [field] }] } };
+  const hub = createLibraryHub([provider(async () => ({ page: entry, async submit(values) {
+    assert.deepEqual(values, { start: 'restore' });
+    return { title: 'Ready' };
+  } }))], '1');
+  try {
+    const first = await hub.beginConnectionFlow(request);
+    assert.equal(first.choiceButtons, true);
+    assert.equal((await hub.submitConnectionFlow(request.id, first.revision, { start: 'restore' })).title, 'Ready');
+    await assert.rejects(hub.submitConnectionFlow(request.id, first.revision, { start: 'new' }), /configuration-changed/);
+  } finally { await hub.close(); }
+  for (const fields of [[field, { id: 'extra', kind: 'secret' as const, label: 'Extra' }],
+    [{ ...field, required: false }], [{ ...field, options: options.slice(0, 1) }],
+    [{ ...field, options: options.map(option => ({ ...option, disabled: true })) }],
+    [{ ...field, options: Array.from({ length: 7 }, (_, i) => ({ label: String(i), value: String(i) })) }]]) {
+    const invalid = createLibraryHub([provider(async () => ({
+      page: { ...entry, schema: { version: 1, sections: [{ id: 'home', title: 'Home', fields }] } },
+      async submit() { throw Error('Must never submit'); },
+    }))], '1');
+    try { await assert.rejects(invalid.beginConnectionFlow(request), /response/); } finally { await invalid.close(); }
+  }
+});
+
 test('only bounded fieldless status pages with a separate reader can refresh automatically', async () => {
   const status = { title: 'Working', submitLabel: 'Refresh', pollIntervalMs: 1500 };
   for (const invalid of [{ ...status, schema: page.schema }, { ...status, externalUrl: 'https://sample.invalid' },

@@ -11,7 +11,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
-/** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,metadata?:string,metadataMode:string,
+/** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
@@ -61,12 +61,9 @@ export function importChoice(locale) {
   const tr = localize(messages, locale);
   /** @type {Field} */
   const field = { id: 'initialLibrary', kind: 'select', label: tr('Starting library'), defaultValue: 'empty', required: true,
-    options: [{ value: 'empty', label: tr('Start with an empty library') },
+    options: [{ value: 'empty', label: tr('Set up a new server') },
       { value: 'from-jellyfin', label: tr('Import from Jellyfin') }, { value: 'from-emby', label: tr('Import from Emby') }] };
-  return { field,
-    preserved: tr('Existing libraries stay with this server. Import skips your unsaved folders. Go back to keep editing them.'),
-    resume: tr('Sign in with the existing administrator account, then open Create or migrate a server in Manage server.'),
-    approval: tr('This administrator will review the import. Nothing is imported until you confirm the plan.') };
+  return { field };
 }
 
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
@@ -103,6 +100,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
       '\nMediaManager · ' + clean(previous)
     : direction === 'to-emby'
     ? tr('Existing Emby accounts keep their Emby passwords and access rules. Password changes in MediaManager stay here.')
+    : firstRun && direction === 'from-emby' ? tr('After switching, sign in with your original Emby account.')
     : direction === 'from-jellyfin' ? tr('After switching, sign in with a Jellyfin account from the imported server.') : '';
   /** @param {number | undefined} count */
   const pendingLogins = count => direction === 'to-jellyfin' && count && Number.isSafeInteger(count) && count > 0
@@ -159,6 +157,8 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
     if (problem === 'metadata') return tr('The old artwork folder still has files. Keep it separate from the active folder until you have checked both.');
     if (problem === 'mounted-database') return tr('Keep the database and migration workspace on a local disk. Your media can stay on rclone.');
     if (problem === 'owner') return tr('Choose a unique administrator account and set a password.');
+    if (problem === 'original-login' && direction !== 'from-emby') return tr('The imported server has no usable local administrator. Check its setup and account settings before switching.');
+    if (problem === 'original-login') return tr('No administrator login can be carried over. Set a local password for an active Emby administrator and try again.');
     if (problem === 'no-owner') return tr('No active Emby administrator was found. Check administrator access in Emby before importing.');
     if (problem === 'password') return tr('Enter the same non-empty password twice.');
     if (problem === 'confirm') return tr('Check the migration details and confirm before continuing.');
@@ -176,8 +176,9 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
     }
-    if (data.state === 'failed' && data.problem === 'startup' && data.receipt?.output) {
-      return show(4, 'Review on the server', [reason('startup'), tr('New folder') + '\n' + clean(data.receipt.output),
+    if (data.state === 'failed' && data.receipt?.output) {
+      return show(4, 'Review on the server', [data.problem === 'original-login' ? tr('The imported server has no usable local administrator. Check its setup and account settings before switching.') : reason(data.problem),
+        tr('New folder') + '\n' + clean(data.receipt.output),
         data.receipt.report ? tr('Exchange report') + '\n' + clean(data.receipt.report) : '']);
     }
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
@@ -223,7 +224,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
       result.ready === true && target?.disabledAccounts === result.loginReviews;
     const newLogins = direction === 'to-emby' && result.loginReviews > 0;
     const loginOnly = newLogins && result.ready === true && result.issues === result.loginReviews;
-    if (followUps && result.loginReviews || newLogins && result.loginNames !== undefined) {
+    if (!firstRun && followUps && result.loginReviews || newLogins && result.loginNames !== undefined) {
       const names = newLogins ? result.loginNames : target.loginNames;
       if (!Array.isArray(names) || names.length !== result.loginReviews ||
         names.some(name => typeof name !== 'string' || !name.trim()) || new Set(names).size !== names.length) throw Error('response');
@@ -305,6 +306,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
    * @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function review(route, id, plan, problem = '', prior = {}) {
     const { embyAccounts, managerAccounts: users, storage } = plan;
+    if (firstRun && (plan.originalLogins !== true || embyAccounts.length || users.length)) throw Error('response');
     if (plan.restoredServerId && (direction !== 'from-emby' || embyAccounts.length || users.length)) throw Error('response');
     const admins = embyAccounts.filter(a => a.administrator === true);
     const accounts = direction !== 'from-emby' ? embyAccounts :
@@ -332,7 +334,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
       const chooseLogin = current || original.length > 0;
       if (chooseLogin) {
         const selected = typeof prior.ownerLogin === 'string' ? prior.ownerLogin :
-          current && firstRun ? 'current' : admins.length === 1 ? original[0]?.id ?? 'current' : undefined;
+          admins.length === 1 ? original[0]?.id ?? 'current' : undefined;
         fields.push({ id: 'ownerLogin', kind: 'select', label: tr('Administrator login'), required: true,
           ...selected && { defaultValue: selected },
           options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
@@ -397,7 +399,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
           ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } :
             direction === 'from-emby' && accounts.length > 0 && {
               owner: onlyAdmin?.id ?? values.owner, password: values.password, repeat: values.repeat },
-          users: Object.fromEntries(pairs) }, signal);
+          ...!firstRun && { users: Object.fromEntries(pairs) } }, signal);
         if (['owner', 'password', 'accounts'].includes(started.problem)) {
           running = '';
           reviewed = id;

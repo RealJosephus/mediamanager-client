@@ -219,7 +219,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
   const child = { name: 'Child', id: randomUUID() }, owner = { name: 'Owner', id: randomUUID(), administrator: true };
   const other = { name: 'Other', id: randomUUID(), administrator: true };
   const signal = new AbortController().signal;
-  const form = async (direction, embyAccounts, managerAccounts = [], currentOwner, firstRun = true, restoredServerId) => {
+  const form = async (direction, embyAccounts, managerAccounts = [], currentOwner, firstRun = false, restoredServerId) => {
     const sent = [];
     const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
       if (body.action === 'status') return { state: 'idle', workspace: '/local', template: true };
@@ -229,7 +229,7 @@ test('Emby account choices use confirmed roles and identities, never the first a
       }
       assert.equal(body.action, 'review');
       return { id: randomUUID(), plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
-        availableBytes: '1024', managerAccounts, embyAccounts, currentOwner, restoredServerId } };
+        availableBytes: '1024', managerAccounts, embyAccounts, currentOwner, restoredServerId, originalLogins: firstRun } };
     }, firstRun);
     await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
     const page = await flow.submit({ stopped: true, name: 'new' }, signal);
@@ -252,19 +252,25 @@ test('Emby account choices use confirmed roles and identities, never the first a
   for (const key of ['owner', 'password', 'repeat', 'useEmbyLogin', 'keepOwner'])
     assert.ok(!Object.hasOwn(restored.sent[0], key));
   const eligible = { ...owner, canKeepPassword: true };
-  for (const firstRun of [false, true]) {
-    const choice = await form('from-emby', [{ ...child, canKeepPassword: true }, eligible], [], owner.id, firstRun);
-    assert.equal(choice.values.ownerLogin, firstRun ? 'current' : owner.id);
+  const first = await form('from-emby', [], [], undefined, true);
+  assert.match(first.page.description, /original Emby account/);
+  assert.deepEqual(first.values, { confirm: false });
+  await first.flow.submit({ confirm: true, ownerLogin: 'current', password: 'discard', repeat: 'discard' }, signal);
+  assert.deepEqual(Object.keys(first.sent[0]).sort(), ['action', 'confirm', 'exclusive', 'id', 'maintenance']);
+  await assert.rejects(form('from-emby', [eligible], [], undefined, true), /response/);
+  for (const keep of [false, true]) {
+    const choice = await form('from-emby', [{ ...child, canKeepPassword: true }, eligible], [], owner.id);
+    assert.equal(choice.values.ownerLogin, owner.id);
     const modes = choice.schema.sections[0].fields.find(field => field.id === 'ownerLogin').options;
     assert.deepEqual(modes.map(mode => mode.value), ['current', owner.id, 'new']);
     assert.throws(() => pluginInputValues(choice.schema, { ...choice.values, ownerLogin: 'new' }), /password/i);
-    const progress = await choice.flow.submit(pluginInputValues(choice.schema, { ...choice.values, password: 'discard', repeat: 'discard',
+    const progress = await choice.flow.submit(pluginInputValues(choice.schema, { ...choice.values, ...keep && { ownerLogin: 'current' }, password: 'discard', repeat: 'discard',
       confirm: true }), signal);
     assert.equal(progress.title, 'Migration in progress');
     const [request] = choice.sent;
     assert.equal(request.owner, owner.id);
-    assert.equal(request.keepOwner, firstRun ? true : undefined);
-    assert.equal(request.useEmbyLogin, firstRun ? undefined : true);
+    assert.equal(request.keepOwner, keep ? true : undefined);
+    assert.equal(request.useEmbyLogin, keep ? undefined : true);
     assert.ok(!('password' in request) && !('repeat' in request));
   }
   const multiple = await form('from-emby', [eligible, { ...other, canKeepPassword: true }]);
@@ -617,6 +623,11 @@ test('production setup from the client survives a stopped database export and a 
       const button = name => page.getByRole('button', { name, exact: true });
       const field = name => page.getByLabel(name, { exact: true });
       if (setup) {
+        await button('Set up a new server').waitFor();
+        assert.equal(await button('Import from Jellyfin').count(), 1);
+        assert.equal(await button('Import from Emby').count(), 1);
+        assert.equal(await field('Username').count(), 0);
+        await button('Set up a new server').click();
         await field('Server name').fill('Studio');
         await button('Continue').click();
         const steps = page.locator('.connection-steps');
@@ -675,14 +686,30 @@ test('production setup from the client survives a stopped database export and a 
   await visit(second, false);
 
   async function guided(topic, name, extra, receiver) {
-    const { base, close } = await migrationServer(t, { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: second,
-      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra }, topic === 'from-jellyfin' ? work : undefined);
+    const inbound = topic === 'from-jellyfin', seedSchema = inbound ? schema() : second;
+    const source = { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: seedSchema,
+      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra };
+    if (inbound) {
+      const { prepareInstance } = await server('tools/database/prepare-instance.ts');
+      source.MEDIAMANAGER_INSTANCE = join(work, 'unconfigured');
+      delete source.MEDIAMANAGER_STORAGE;
+      await prepareInstance(['--new', source.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES',
+        '--schema', seedSchema], source);
+      schemas.push(seedSchema);
+    }
+    const { base, close, info } = await migrationServer(t, source, inbound ? work : undefined);
+    assert.equal(info.StartupWizardCompleted, !inbound);
+    const endpoint = inbound ? '/Startup/Import' : '/System/Migrations';
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
     page.setDefaultTimeout(20000);
     const button = name => page.getByRole('button', { name, exact: true });
-    const requests = [], operations = [];
+    const requests = [], operations = [], unexpected = [];
     page.on('request', request => {
-      if (new URL(request.url()).pathname === '/System/Migrations' && request.method() === 'POST') {
+      const { pathname } = new URL(request.url());
+      if (inbound && pathname !== endpoint &&
+        (/^\/Startup\//.test(pathname) || ['/Users/AuthenticateByName', '/System/Migrations'].includes(pathname)))
+        unexpected.push(pathname);
+      if (pathname === endpoint && request.method() === 'POST') {
         requests.push(request.url());
         operations.push(request.postDataJSON().action);
       }
@@ -694,17 +721,22 @@ test('production setup from the client survives a stopped database export and a 
         await button('Media library').click();
         await page.getByLabel('Server URL').fill(base);
         await page.getByLabel('Server URL').press('Tab');
-      } else await page.goto(base);
-      await page.locator('.server-name').getByText('Studio').waitFor();
-      await page.getByLabel('Username', { exact: true }).fill(owner);
-      await page.getByLabel('Password', { exact: true }).fill(password);
-      await button('Sign in').click();
-      await librarySettings(page, 1).click();
-      await button('Manage server').click();
-      await button('Create or migrate a server').click();
-      await page.locator('[data-topic="' + topic + '"]').click();
-      assert.deepEqual(requests, []);
-      await button('Review on this server').click();
+        await page.locator('.server-name').getByText('Studio').waitFor();
+        await page.getByLabel('Username', { exact: true }).fill(owner);
+        await page.getByLabel('Password', { exact: true }).fill(password);
+        await button('Sign in').click();
+        await librarySettings(page, 1).click();
+        await button('Manage server').click();
+        await button('Create or migrate a server').click();
+        await page.locator('[data-topic="' + topic + '"]').click();
+        assert.deepEqual(requests, []);
+        await button('Review on this server').click();
+      } else {
+        await page.goto(base);
+        await button('Import from Jellyfin').click();
+        await steps.getByRole('heading', { name: 'Deployment' }).waitFor();
+        assert.deepEqual(unexpected, []);
+      }
       if (!receiver) {
         await steps.getByRole('button', { name: /Access.*On the selected server/ }).click();
         await page.getByRole('option', { name: 'Administrator account only' }).click();
@@ -757,7 +789,7 @@ test('production setup from the client survives a stopped database export and a 
       assert.ok(operations.slice(operations.indexOf('execute') + 1).includes('status'));
       assert.ok(!operations.includes('activate'));
       assert.match(await steps.innerText(), /Verification complete/);
-      assert.deepEqual([...new Set(requests)], [base + '/System/Migrations']);
+      assert.deepEqual([...new Set(requests)], [base + endpoint]);
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
       if (receiver) {
         assert.match(await steps.innerText(), /SHA-256 · [0-9a-f]{64}/);
@@ -771,12 +803,20 @@ test('production setup from the client survives a stopped database export and a 
       }
       if (topic === 'from-jellyfin') {
         const selected = async () => JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
-        assert.equal((await selected()).postgresSchema, second);
+        assert.deepEqual(unexpected, []);
+        assert.match(await steps.innerText(), /sign in with a Jellyfin account/);
+        assert.equal((await selected()).postgresSchema, seedSchema);
+        const empty = await PostgresDatabase.open({ connectionString: source.MEDIAMANAGER_POSTGRES, schema: seedSchema,
+          deferRuntimeSchemaInitialization: true });
+        try { assert.deepEqual(await empty.rows('Users', { columns: ['Id'] }), []); }
+        finally { await empty.close(); }
         await steps.getByRole('switch', { name: /Restart with the imported server/ }).click();
         await button('Continue').click();
         await steps.getByRole('heading', { name: 'Switch requested' }).waitFor();
-        for (let retry = 0; retry < 100 && (await selected()).postgresSchema === second; retry++)
+        for (let retry = 0; retry < 100 && (await selected()).postgresSchema === seedSchema; retry++)
           await new Promise(resolve => setTimeout(resolve, 250));
+        assert.deepEqual(unexpected, []);
+        assert.equal(operations.filter(action => action === 'activate').length, 1);
         const next = await selected();
         assert.match(next.postgresSchema, /^media_[a-f0-9]{32}$/);
         schemas.push(next.postgresSchema);

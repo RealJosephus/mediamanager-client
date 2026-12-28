@@ -31,6 +31,7 @@ export async function provisionFirstAccount({ begin, kind, address, username, pa
   try {
     if (flow.page.title === 'Server access') await flow.submit({ action: 'setup' });
     assert.equal(flow.page.title, 'Set up server');
+    if (flow.page.choiceButtons) await flow.submit({ initialLibrary: 'empty' });
     assert.deepEqual(flow.page.progress, { labels: ['Server settings', 'Media libraries', 'Set up administrator'], current: 0 });
     const initial = flow.inputs();
     if (kind === 'emby') {
