@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir, userInfo } from 'node:os';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 
 // Like OpenSSH's own regression harness, use sshd in inetd mode. Each
 // connection has real host and user authentication without opening a port.
 export async function receiverFixture(t, serverId) {
-  const root = await mkdtemp(join(tmpdir(), 'mm-receiver-'));
+  // StrictModes checks every ancestor of authorized_keys back to the
+  // account's home. A private subdirectory of world-writable /tmp fails.
+  const root = await mkdtemp(join(userInfo().homedir, '.mm-receiver-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const cli = join(process.env.MEDIAMANAGER_SERVER_ROOT, 'tools/database/stream-jellyfin.ts');
   const output = join(root, 'returned.db'), config = join(root, 'config');
@@ -20,13 +22,13 @@ export async function receiverFixture(t, serverId) {
   const receiver = [process.execPath, cli, 'receiver', '--expect-server-id', serverId, '--output', output].join(' ');
   await writeFile(join(root, 'sshd_config'), [
     'HostKey ' + join(root, 'host'), 'AuthorizedKeysFile ' + join(root, 'authorized_keys'),
-    'AllowUsers ' + userInfo().username, 'AuthenticationMethods publickey', 'PasswordAuthentication no',
+    'AllowUsers ' + userInfo().username, 'StrictModes yes', 'AuthenticationMethods publickey', 'PasswordAuthentication no',
     'KbdInteractiveAuthentication no', 'UsePAM no', 'PermitTTY no', 'AllowAgentForwarding no',
     'DisableForwarding yes', 'PermitUserRC no', 'ForceCommand ' + receiver, '',
   ].join('\n'), { mode: 0o600 });
   await writeFile(config, [
     'Host isolated-receiver', 'HostName isolated-receiver', 'User ' + userInfo().username,
-    'ProxyCommand /usr/sbin/sshd -i -f ' + join(root, 'sshd_config'),
+    'ProxyCommand /usr/sbin/sshd -i -e -f ' + join(root, 'sshd_config'),
     'IdentityFile ' + join(root, 'transfer'), 'IdentitiesOnly yes',
     'UserKnownHostsFile ' + join(root, 'known_hosts'), 'RemoteCommand ' + receiver, '',
   ].join('\n'), { mode: 0o600 });
