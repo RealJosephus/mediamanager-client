@@ -47,7 +47,7 @@ try {
     const output = execFileSync(join(cwd, fontTool), { input, encoding: 'utf8' });
     writeFileSync(join(cwd, font + '.xbm'), output.replaceAll('\r\n', '\n'));
   }
-  cpSync(join(root, 'teletext.c'), join(cwd, 'teletext.c'));
+  for (const file of ['teletext.c', 'mm_vbi.h']) cpSync(join(root, file), join(cwd, file));
   const units = 'cache caption event exp-gfx hamm lang misc tables teletext trigger vbi'.split(' ');
   cc('-target', 'wasm32-wasi', '-Oz', '-std=gnu11', '-fno-strict-aliasing', '-D_GNU_SOURCE',
     '-DVERSION="0.2.47"', '-DPACKAGE="zvbi"', '-Isrc', '-I.', '-mexec-model=reactor',
