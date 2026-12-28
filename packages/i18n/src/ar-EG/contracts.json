@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "تحويل ترميز الصوت",
   "choice_Default": "افتراضي",
   "choice_Always": "دائمًا",
+  "choice_HearingImpaired": "تفضيل الترجمة للصم وضعاف السمع",
   "choice_OnlyForced": "الإجباري فقط",
   "choice_Smart": "ذكي",
   "choice_CreateAndJoinGroups": "إنشاء المجموعات والانضمام إليها",

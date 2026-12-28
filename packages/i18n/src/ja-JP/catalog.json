@@ -150,6 +150,7 @@
   "guideOrder": "チャンネル順",
   "Default": "既定",
   "Always": "常に表示",
+  "HearingImpaired": "聴覚障害者向け字幕を優先",
   "OnlyForced": "強制字幕のみ",
   "None": "なし",
   "Smart": "スマート",

@@ -150,6 +150,7 @@
   "guideOrder": "Senderreihenfolge",
   "Default": "Standard",
   "Always": "Immer",
+  "HearingImpaired": "Untertitel für Hörgeschädigte bevorzugen",
   "OnlyForced": "Nur erzwungene",
   "None": "Keine",
   "Smart": "Intelligent",

@@ -150,6 +150,7 @@
   "guideOrder": "Channel order",
   "Default": "Default",
   "Always": "Always",
+  "HearingImpaired": "Prefer subtitles for deaf and hard-of-hearing viewers",
   "OnlyForced": "Forced only",
   "None": "None",
   "Smart": "Smart",

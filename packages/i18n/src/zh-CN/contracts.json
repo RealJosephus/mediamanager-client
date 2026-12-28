@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "转码音频",
   "choice_Default": "默认",
   "choice_Always": "始终显示",
+  "choice_HearingImpaired": "优先使用听障字幕",
   "choice_OnlyForced": "仅强制字幕",
   "choice_Smart": "智能",
   "choice_CreateAndJoinGroups": "创建和加入群组",

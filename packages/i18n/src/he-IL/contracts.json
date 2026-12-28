@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "המרת שמע",
   "choice_Default": "ברירת מחדל",
   "choice_Always": "תמיד",
+  "choice_HearingImpaired": "העדפת כתוביות לחירשים ולכבדי שמיעה",
   "choice_OnlyForced": "כתוביות חובה בלבד",
   "choice_Smart": "חכם",
   "choice_CreateAndJoinGroups": "יצירת קבוצות והצטרפות אליהן",

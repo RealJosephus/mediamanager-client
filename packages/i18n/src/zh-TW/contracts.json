@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "轉碼音訊",
   "choice_Default": "預設",
   "choice_Always": "始終顯示",
+  "choice_HearingImpaired": "優先使用聽障字幕",
   "choice_OnlyForced": "僅強制字幕",
   "choice_Smart": "智慧",
   "choice_CreateAndJoinGroups": "建立和加入群組",

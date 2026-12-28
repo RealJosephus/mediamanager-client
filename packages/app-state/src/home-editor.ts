@@ -107,12 +107,25 @@ export function useHomeEditor(client: HomeClient, home: LibraryHome, account: Ac
 export function displayChanges(initial: SourceDisplaySettings, values: Partial<SourceDisplaySettings>) {
   const patch = { ...values };
   for (const key of Object.keys(patch) as (keyof SourceDisplaySettings)[]) {
-    if (patch[key] === initial[key]) delete patch[key];
+    const before = initial[key], after = patch[key];
+    if (after === before || Array.isArray(after) && Array.isArray(before) && after.length === before.length &&
+        after.every((value, index) => value === before[index])) delete patch[key];
   }
   return patch;
 }
 
 export type HomeSettingsPanel = 'sections' | 'libraries' | 'display';
+
+export function languageRanking(values: SourceDisplaySettings, name: 'audioLanguage' | 'subtitleLanguage') {
+  const field = name === 'audioLanguage' ? 'audioLanguageFallbacks' : 'subtitleLanguageFallbacks';
+  const primary = values[name], fallback = values[field];
+  if (primary === undefined || !fallback) return;
+  const selected = primary ? [primary, ...fallback] : [];
+  function choose(next: readonly string[]): Partial<SourceDisplaySettings> {
+    return { [name]: next[0] ?? '', [field]: next.slice(1) };
+  }
+  return { selected, choose, move: (from: number, to: number) => choose(moved(selected, from, to)) };
+}
 
 export function useLanguageMenus(source: SourceHomeEditor['trackLanguages'], anyLanguage: string) {
   return useMemo(() => {
@@ -122,7 +135,7 @@ export function useLanguageMenus(source: SourceHomeEditor['trackLanguages'], any
       const choices = [{ value: '', label: anyLanguage }, ...options];
       const keywords = new Map(options.map(row => [row.value, [row.value, row.keywords, mediaLanguageEndonym(row.value),
         mediaLanguageName(row.value), mediaLanguageName(row.value, 'en')].filter(Boolean).join(' ')]));
-      return { choices, keywords };
+      return { choices, keywords, options, labels: new Map(options.map(row => [row.value, row.label])) };
     }
     return { audioLanguage: menu('audioLanguage'), subtitleLanguage: menu('subtitleLanguage') };
   }, [source, anyLanguage]);

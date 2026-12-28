@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "音声をトランスコード",
   "choice_Default": "既定",
   "choice_Always": "常に表示",
+  "choice_HearingImpaired": "聴覚障害者向け字幕を優先",
   "choice_OnlyForced": "強制字幕のみ",
   "choice_Smart": "スマート",
   "choice_CreateAndJoinGroups": "グループの作成と参加",

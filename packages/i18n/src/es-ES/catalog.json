@@ -150,6 +150,7 @@
   "guideOrder": "Orden de canales",
   "Default": "Predeterminado",
   "Always": "Siempre",
+  "HearingImpaired": "Preferir subtítulos para personas sordas o con dificultades auditivas",
   "OnlyForced": "Solo forzados",
   "None": "Ninguno",
   "Smart": "Inteligente",

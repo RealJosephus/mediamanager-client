@@ -866,6 +866,10 @@ dialog.catalog-filter-modal[open] {
 .editor-row .choice-menu > span { min-width: 2ch; color: var(--mm-ink-secondary); text-align: center; font-variant-numeric: tabular-nums; }
 .editor-row .choice-menu .choice-trigger { flex: 1; min-width: 0; padding-inline: 9px; font-size: 13px; }
 .editor-order { justify-content: flex-end; }
+.track-language-order { min-width: 0; }
+.track-language-order ol { margin: 0; padding-inline-start: 2.4em; font-variant-numeric: tabular-nums; }
+.track-language-order li::marker { color: var(--mm-ink-secondary); }
+.track-language-order .editor-row { gap: var(--mm-space-sm); }
 .home-settings > footer {
   flex: none; display: grid; grid-template-columns: minmax(min-content, 1fr) auto;
   align-items: center;

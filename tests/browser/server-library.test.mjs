@@ -5503,6 +5503,59 @@ test('dynamic home sections search scoped tags, save filters and choose playlist
   assert.deepEqual(dynamic.offsets, [0, 1]);
 });
 
+test('ranked source languages can be searched, reordered, read back and cleared with a keyboard', async t => {
+  const writes = [];
+  const { page, button } = await openSearchCatalog(t, {
+    emby: true, dynamic: { rows: [{ Id: 'views', SectionType: 'userviews', Name: 'My Media' }], reads: 0, writes: [] },
+    saveConfiguration: patch => { writes.push(patch); return 204; },
+  });
+  await button('Customize home').click();
+  const dialog = page.locator('.home-settings');
+  await dialog.getByRole('button', { name: 'Display and playback' }).click();
+  const audio = dialog.getByRole('group', { name: 'Preferred audio language', exact: true });
+  const subtitles = dialog.getByRole('group', { name: 'Preferred subtitle language', exact: true });
+  async function toggle(group, label, values) {
+    await group.getByRole('button', { name: new RegExp('^' + label) }).press('Enter');
+    const menu = page.getByRole('dialog', { name: label, exact: true });
+    for (const value of values) {
+      await menu.getByRole('searchbox').fill(value === 'French' ? 'fre' : value);
+      await menu.getByRole('option', { name: value, exact: true }).press('Enter');
+    }
+    await menu.getByRole('button', { name: 'Apply' }).press('Enter');
+    await menu.waitFor({ state: 'hidden' });
+  }
+  await toggle(audio, 'Preferred audio language', ['French', 'German', 'English']);
+  await toggle(subtitles, 'Preferred subtitle language', ['English', 'French']);
+  const order = group => group.locator('li bdi').allTextContents();
+  assert.deepEqual(await order(audio), ['French', 'German', 'English']);
+  const move = audio.getByRole('group', { name: 'German', exact: true }).getByRole('button', { name: 'Move up' });
+  await move.press('Enter');
+  assert.deepEqual(await order(audio), ['German', 'French', 'English']);
+  assert.deepEqual(await order(subtitles), ['English', 'French']);
+  await dialog.getByRole('button', { name: /^Subtitles /u }).click();
+  await page.getByRole('option', { name: 'Prefer subtitles for deaf and hard-of-hearing viewers' }).click();
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  const saved = dialog.locator('footer').getByText('Saved', { exact: true });
+  await save.click();
+  await saved.waitFor();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].AudioLanguagePreference, 'de,fr,en');
+  assert.equal(writes[0].SubtitleLanguagePreference, 'en,fr');
+  assert.equal(writes[0].SubtitleMode, 'HearingImpaired');
+  assert.deepEqual(await order(audio), ['German', 'French', 'English']);
+  await audio.getByRole('group', { name: 'French' }).getByRole('button', { name: 'Move up' }).press('Enter');
+  await move.press('Enter');
+  assert.equal(await save.isEnabled(), false);
+  await toggle(audio, 'Preferred audio language', ['English', 'French', 'German']);
+  await save.click();
+  await saved.waitFor();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].AudioLanguagePreference, '');
+  assert.equal(writes[1].SubtitleLanguagePreference, 'en,fr');
+  assert.deepEqual(await order(audio), []);
+  assert.deepEqual(await order(subtitles), ['English', 'French']);
+});
+
 test('home settings keep language search and its result above the keyboard and restore focus to the selected language', async t => {
   const { page, button } = await openSearchCatalog(t);
   await button('Customize home').click();

@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "오디오 트랜스코딩",
   "choice_Default": "기본값",
   "choice_Always": "항상",
+  "choice_HearingImpaired": "청각 장애인용 자막 우선",
   "choice_OnlyForced": "강제 자막만",
   "choice_Smart": "스마트",
   "choice_CreateAndJoinGroups": "그룹 생성 및 참여",

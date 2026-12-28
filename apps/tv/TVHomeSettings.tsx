@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, HomeClient, LibraryHome } from '@mediamanager/app-state/home';
 import { changeSectionKind, homeConditions, homeLookups, homeSorts, type HomeCandidateProps,
   deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
-  fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
+  fixedChoices, languageRanking, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import type { useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceHomeBlock, SourceHomeEditor, SourceLibraryKind, SourceLibraryTab, SourceLibrarySort, SourceLibraryView } from '@mediamanager/plugin-sdk';
@@ -120,6 +120,17 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
         {(['audioLanguage', 'subtitleLanguage'] as const).map(name => {
           const menu = menus[name], value = values[name], label = t(`catalog:${name}` as const);
           if (value === undefined) return null;
+          const ranking = languageRanking(values, name);
+          if (menu && ranking) return <View key={name} className="gap-2">
+            <TVChoices multiple label={label} selected={ranking.selected} disabled={saving} choices={menu.options}
+              search={{ keywords: menu.keywords }} choose={next => display(ranking.choose(next))} />
+            {!ranking.selected.length && <Text className="text-secondary text-lg">{t('contracts:choice_AnyLanguage')}</Text>}
+            {ranking.selected.map((code, index) => <View key={code} className="flex-row flex-wrap items-center gap-3">
+              <Text className="text-ink text-lg">{index + 1}. {menu.labels.get(code) ?? code}</Text>
+              {ranking.selected.length > 1 && <Reorder index={index} count={ranking.selected.length}
+                move={to => display(ranking.move(index, to))} />}
+            </View>)}
+          </View>;
           return menu ? <TVChoices key={name} label={label} selected={[value]} disabled={saving} choices={menu.choices}
             search={{ keywords: menu.keywords }} choose={code => display({ [name]: code })} />
             : <View key={name}><Text className="text-ink text-lg">{label}</Text>
@@ -131,7 +142,7 @@ function SettingsPanel({ home, account, editor, controller, panel, ask }: { home
           choose={value => display({ [name]: Number(value) })} />)}
         {(Object.keys(displayMenus) as (keyof typeof displayMenus)[]).map(name => values[name] !== undefined &&
           <TVChoices key={name} label={t(`catalog:${name}` as const)} disabled={saving} selected={[String(values[name])]}
-            choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
+            choices={(name === 'subtitleMode' && editor.subtitleModes || displayMenus[name]).map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
               value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))}
             choose={value => display({ [name]: value })} />)}
         {(nextUpDays || values.enableRewatching !== undefined) && <Text className="text-ink text-xl">{t('catalog:deviceNextUp')}</Text>}

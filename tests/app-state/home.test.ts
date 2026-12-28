@@ -569,6 +569,22 @@ test('implicit home defaults have a single menu entry and moving onto a matching
   assert.deepEqual(fixedReorder(moved, 0, 1, original), original);
 });
 
+test('ranked languages clear together, promote a fallback and discard a round trip through the draft', async () => {
+  const { displayChanges, languageRanking } = await import('../../packages/app-state/src/home-editor.ts');
+  const initial = { ...account('local').model.settings, audioLanguage: 'fr', subtitleLanguage: 'de',
+    audioLanguageFallbacks: ['en', 'es'] };
+  assert.equal(languageRanking(initial, 'subtitleLanguage'), undefined);
+  const audio = languageRanking(initial, 'audioLanguage')!;
+  assert.deepEqual(audio.selected, ['fr', 'en', 'es']);
+  assert.deepEqual(audio.choose([]), { audioLanguage: '', audioLanguageFallbacks: [] });
+  const promoted = audio.move(2, 0);
+  assert.deepEqual(promoted, { audioLanguage: 'es', audioLanguageFallbacks: ['fr', 'en'] });
+  const restored = languageRanking({ ...initial, ...promoted }, 'audioLanguage')!.move(0, 2);
+  assert.deepEqual(displayChanges(initial, restored), {});
+  assert.deepEqual(displayChanges(initial, audio.move(2, 1)), { audioLanguageFallbacks: ['es', 'en'] });
+  assert.deepEqual(initial.audioLanguageFallbacks, ['en', 'es']);
+});
+
 test('a display patch only sends settings that still differ from the loaded account', async () => {
   const { displayChanges } = await import('../../packages/app-state/src/home-editor.ts');
   const initial = { ...account('local').model.settings, audioLanguage: '', subtitleLanguage: 'de' };

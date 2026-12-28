@@ -150,6 +150,7 @@
   "guideOrder": "频道顺序",
   "Default": "默认",
   "Always": "始终显示",
+  "HearingImpaired": "优先使用听障字幕",
   "OnlyForced": "仅强制字幕",
   "None": "无",
   "Smart": "智能",

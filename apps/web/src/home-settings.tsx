@@ -2,7 +2,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import type { AccountHome, LibraryHome } from '@mediamanager/app-state/home';
 import { changeSectionKind, homeConditions, homeLookups, homeSorts, useHomeCandidates, type HomeCandidateProps,
   deviceDisplayOptions, segmentActions, segmentFields, displayMenus, displayToggles, durationFields, durationOptions,
-  fixedChoices, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
+  fixedChoices, languageRanking, useHomeDraft, useHomeEditor, useLanguageMenus, type HomeSettingsPanel } from '@mediamanager/app-state/home-editor';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceDisplaySettings, SourceHomeBlock, SourceHomeEditor } from '@mediamanager/plugin-sdk';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -191,7 +191,7 @@ function EditorPanel({ editor, panel, controller, account, children }: {
           onChange={value => changeGroup(group.id, value)} />)}
       </fieldset>}
     </> : panel === 'display' ?
-      <DisplaySettings values={values} languages={editor.trackLanguages} change={display} nextUpDays={nextUpDays} />
+      <DisplaySettings values={values} languages={editor.trackLanguages} subtitleModes={editor.subtitleModes} change={display} nextUpDays={nextUpDays} />
     : <>
       {editor.readOnly && <p role="status">{t('catalog:readonly')}</p>}
       <fieldset disabled={editor.readOnly || !!block}>
@@ -316,7 +316,8 @@ function BlockSettings({ editor, block, change, cancel, submit, candidates }: { 
   </div>;
 }
 
-export function DisplaySettings({ values, change, languages, nextUpDays }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+export function DisplaySettings({ values, change, languages, subtitleModes, nextUpDays }: { values: SourceDisplaySettings; languages?: SourceHomeEditor['trackLanguages'];
+  subtitleModes?: SourceHomeEditor['subtitleModes'];
   nextUpDays: ReturnType<typeof useHomeDraft>['nextUpDays'];
   change(value: Partial<SourceDisplaySettings>): void }) {
   const t = useMessages();
@@ -330,6 +331,18 @@ export function DisplaySettings({ values, change, languages, nextUpDays }: { val
       {(['audioLanguage', 'subtitleLanguage'] as const).map(name => {
         const menu = menus[name], value = values[name], label = t(`catalog:${name}` as const);
         if (value === undefined) return null;
+        const ranking = languageRanking(values, name);
+        if (menu && ranking) return <div key={name} role="group" aria-label={label} className="track-language-order">
+          <MultiChoiceMenu<string> label={label} value={ranking.selected} choices={menu.options}
+            placeholder={t('contracts:choice_AnyLanguage')} searchKeywords={row => menu.keywords.get(row.value) ?? ''}
+            onChange={next => change(ranking.choose(next))} />
+          {ranking.selected.length > 0 && <ol>{ranking.selected.map((code, index) => {
+            const title = menu.labels.get(code) ?? code;
+            return <li key={code}><div className="editor-row"><bdi>{title}</bdi>
+              {ranking.selected.length > 1 && <Reorder name={title} index={index} count={ranking.selected.length}
+                move={to => change(ranking.move(index, to))} />}</div></li>;
+          })}</ol>}
+        </div>;
         return menu ? <ChoiceMenu<string> key={name} label={label} value={value} choices={menu.choices}
           searchKeywords={row => menu.keywords.get(row.value) ?? ''} onChange={code => change({ [name]: code })} />
           : <label key={name}>{label}<input value={value} onChange={event => change({ [name]: event.target.value })} /></label>;
@@ -339,7 +352,7 @@ export function DisplaySettings({ values, change, languages, nextUpDays }: { val
           choices={durationOptions(name, values[name]!).map(value => ({ value, label: String(value) }))} onChange={value => change({ [name]: value })} />)}
       {(['seriesDisplay', 'guideChannelStyle', 'guideOrder', 'subtitleMode'] as const).map(name => {
         return values[name] !== undefined && <ChoiceMenu<string> key={name} label={t(`catalog:${name}` as const)}
-          value={values[name]} choices={displayMenus[name].map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
+          value={values[name]} choices={(name === 'subtitleMode' && subtitleModes || displayMenus[name]).map(value => ({ value, label: t(value === 'image' ? 'catalog:logo' :
             value === 'name' ? 'catalog:channelName' : `catalog:${value}` as const) }))} onChange={value => change({ [name]: value })} />;
       })}
     </section>

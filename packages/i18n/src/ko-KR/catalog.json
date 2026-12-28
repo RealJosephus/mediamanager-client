@@ -150,6 +150,7 @@
   "guideOrder": "채널 순서",
   "Default": "기본값",
   "Always": "항상",
+  "HearingImpaired": "청각 장애인용 자막 우선",
   "OnlyForced": "강제 자막만",
   "None": "없음",
   "Smart": "스마트",

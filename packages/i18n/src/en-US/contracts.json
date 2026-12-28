@@ -331,6 +331,7 @@
   "choice_TranscodeAudio": "Transcode audio",
   "choice_Default": "Default",
   "choice_Always": "Always",
+  "choice_HearingImpaired": "Prefer subtitles for deaf and hard-of-hearing viewers",
   "choice_OnlyForced": "Forced only",
   "choice_Smart": "Smart",
   "choice_CreateAndJoinGroups": "Create and join groups",
