@@ -2,7 +2,7 @@ import { checkMediaStatus, discardMedia, fetchMediaResponse, mediaVersion, parse
   readMediaRange } from './media-range.ts';
 import { maxVobSubBytes } from './vobsub-index.ts';
 
-export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx';
+export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx' | 'ttml' | 'sami';
 const textLimit = 16 * 1024 * 1024;
 const step = 1024 * 1024;
 

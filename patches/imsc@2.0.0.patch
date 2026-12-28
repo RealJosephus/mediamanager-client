@@ -1,0 +1,47 @@
+diff --git a/dist/main/doc.d.ts b/dist/main/doc.d.ts
+--- a/dist/main/doc.d.ts
++++ b/dist/main/doc.d.ts
+@@ -362,5 +362,5 @@
+ }
+-export type ErrorHandler = import("./error").ErrorHandler;
+-export type Node = import("./parser").Node;
+-export type Parser = import("./parser").Parser;
++export type ErrorHandler = import("./error.js").ErrorHandler;
++export type Node = import("./parser.js").Node;
++export type Parser = import("./parser.js").Parser;
+ /**
+diff --git a/dist/main/styles.d.ts b/dist/main/styles.d.ts
+--- a/dist/main/styles.d.ts
++++ b/dist/main/styles.d.ts
+@@ -38,4 +38,4 @@
+ export const byName: Record<string, StylingAttributeDefinition>;
+-export type TTElement = import("./doc").TTElement;
+-export type Node = import("./doc").Node;
++export type TTElement = import("./doc.js").TTElement;
++export type Node = import("./doc.js").Node;
+ //# sourceMappingURL=styles.d.ts.map
+diff --git a/dist/main/isd.d.ts b/dist/main/isd.d.ts
+--- a/dist/main/isd.d.ts
++++ b/dist/main/isd.d.ts
+@@ -45,4 +45,4 @@
+ }
+-export type TTElement = import("./doc").TTElement;
+-export type ErrorHandler = import("./error").ErrorHandler;
++export type TTElement = import("./doc.js").TTElement;
++export type ErrorHandler = import("./error.js").ErrorHandler;
+ //# sourceMappingURL=isd.d.ts.map
+diff --git a/dist/main/html.d.ts b/dist/main/html.d.ts
+--- a/dist/main/html.d.ts
++++ b/dist/main/html.d.ts
+@@ -36,3 +36,3 @@
+  */
+-export function renderHTML(isd: ISD, element: HTMLElement, imgResolver: IMGResolver | null, eheight: number | null, ewidth: number | null, displayForcedOnlyMode: boolean | null, errorHandler: ErrorHandler | null, previousISDState: ISD, enableRollUp: boolean | null): ISD;
++export function renderHTML(isd: ISD, element: HTMLElement, imgResolver: IMGResolver | null, eheight: number | null, ewidth: number | null, displayForcedOnlyMode: boolean | null, errorHandler: ErrorHandler | null, previousISDState: ISD | null, enableRollUp: boolean | null): ISD;
+ /**
+@@ -41,4 +41,4 @@
+ export type IMGResolver = (value: string) => string;
+-export type ISD = import("./isd").ISD;
+-export type ErrorHandler = import("./error").ErrorHandler;
++export type ISD = import("./isd.js").ISD;
++export type ErrorHandler = import("./error.js").ErrorHandler;
+ //# sourceMappingURL=html.d.ts.map

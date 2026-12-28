@@ -270,6 +270,16 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 .danmaku-panel button[aria-disabled=true] { cursor: wait; }
 .ass-surface { position: absolute; inset: 0; margin: auto; pointer-events: none; }
 .bitmap-subtitles { position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none; }
+.document-subtitles {
+  position: absolute; inset: 0; margin: auto; overflow: hidden; pointer-events: none;
+  color: white; font: normal 1em/normal sans-serif; text-align: start; letter-spacing: normal;
+}
+.document-subtitles p { margin: 0; }
+.document-subtitles .sami-lines {
+  position: absolute; inset: auto 5% 6%; text-align: center; overflow-wrap: anywhere;
+  line-height: 1.24; text-shadow: 0 1px 2px #000;
+}
+.document-subtitles .sami-lines > div > span { background-color: #080808bc; }
 .bitmap-subtitles canvas { position: absolute; }
 [data-dual-subtitles] .bitmap-subtitles { overflow: visible; }
 [data-dual-subtitles] [data-subtitle-slot] { pointer-events: none; }
@@ -301,7 +311,7 @@ fieldset.schema-section { padding: .8rem; border: 1px solid var(--color-line); b
 [data-subtitle-band] > :is(video, .engine-surface, canvas.video-shader-output) {
   height: 75% !important; bottom: auto; object-fit: contain;
 }
-[data-subtitle-band] > :is(.ass-surface, .bitmap-subtitles, .subtitle-text-plane) { bottom: 25%; }
+[data-subtitle-band] > :is(.ass-surface, .bitmap-subtitles, .document-subtitles, .subtitle-text-plane) { bottom: 25%; }
 /* Plain dialogue uses the same clear row above the seek bar across rendering paths. */
 :is(.stage, .native-stage):not(.inactive, [data-controls-locked]):has(> .controls) {
   --caption-bottom: calc(var(--skip-bottom) + var(--safe-bottom));

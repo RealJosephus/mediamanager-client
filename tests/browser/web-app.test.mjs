@@ -3504,6 +3504,136 @@ test('embedded PGS and external SUP recolor the same object, clear it and restor
     assert.deepEqual(errors, []);
   });
 
+test('timed documents preserve vertical regions, alpha images and independent SAMI languages across seeks', { timeout: 95000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'mediamanager-documents-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const server = await createPlayerServer();
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 1, viewport: { width: 1100, height: 720 } });
+  page.setDefaultTimeout(9500);
+  const errors = [], leaks = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', request => { if (request.url().includes('test.invalid')) leaks.push(request.url()); });
+  page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+  const marker = new PNG({ width: 16, height: 16 });
+  marker.data.fill(0);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 5; x++) marker.data.set([0, 255, 0, 255], 4 * (y * 16 + x));
+  const xml = [
+    '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling"',
+    ' xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:frameRate="25" ttp:tickRate="10" xml:lang="en"',
+    ' xmlns:smpte="http://www.smpte-ra.org/schemas/2052-1/2010/smpte-tt">',
+    '<head><metadata><smpte:image xml:id="icon" imagetype="PNG" encoding="Base64">',
+    PNG.sync.write(marker).toString('base64'), '</smpte:image></metadata>',
+    '<styling><style xml:id="ink" tts:color="yellow" tts:fontSize="110%"/></styling><layout>',
+    '<region xml:id="vertical" tts:origin="70% 8%" tts:extent="20% 70%" tts:writingMode="tbrl"/>',
+    '<region xml:id="logo" tts:origin="20% 20%" tts:extent="40% 40%"/></layout></head>',
+    '<body><div region="vertical"><p begin="00:00:01:00" dur="75f" style="ink"><span>VERT</span></p></div>',
+    '<div begin="55t" end="85t" region="logo" smpte:backgroundImage="#icon"/></body></tt>',
+  ].join('');
+  const sami = '<SAMI><HEAD><STYLE><!-- .ENCC {Name: EnglishVoice; lang:en; color:red}' +
+    '.FRCC {Name: FrenchVoice; lang:fr; color:cyan} #Source {font-size:12pt} --></STYLE></HEAD><BODY>' +
+    '<SYNC Start=0><P Class=ENCC ID=Source>Host<P Class=ENCC>North &amp; South<P Class=FRCC><b>Nord</b>' +
+    '<script>throw Error("subtitle script")</script><img src="https://test.invalid/leak">' +
+    '<SYNC Start=4200><P Class=ENCC>&nbsp;<P Class=FRCC>&nbsp;' +
+    '<SYNC Start=5000><P Class=ENCC>Reprise<P Class=FRCC>Suite</BODY></SAMI>';
+  const names = ['Show.mp4', 'Show.ttml', 'Show.smi', 'Show.bad.dfxp'].map(name => join(root, name));
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=640x360:r=12:d=12',
+    '-an', '-c:v', 'libx264', '-g', '12', '-threads', '1', names[0]]);
+  await writeFile(names[1], Buffer.from('\ufeff' + xml, 'utf16le').swap16());
+  await writeFile(names[2], sami);
+  await writeFile(names[3], xml.replace('smpte:backgroundImage="#icon"', 'smpte:backgroundImage="https://test.invalid/leak"'));
+  await page.goto('http://127.0.0.1:' + server.address().port);
+  const input = page.getByLabel('Media files');
+  for (const ext of ['.smi', '.sami', '.ttml', '.dfxp']) assert.ok((await input.getAttribute('accept')).split(',').includes(ext));
+  await input.setInputFiles(names);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  async function seek(time) {
+    await page.locator('.surface video').evaluate((video, value) => {
+      if (!video.paused) throw Error('Expected pause');
+      video.currentTime = value;
+    }, time);
+    await page.waitForFunction(value => {
+      const video = document.querySelector('.surface video');
+      return !video.seeking && Math.abs(video.currentTime - value) < 0.02;
+    }, time);
+  }
+  async function colors() {
+    const box = await page.locator('.surface').boundingBox();
+    const { data } = PNG.sync.read(await page.screenshot({ clip: box,
+      style: '.stage > :is(.player-drawer, .controls) { visibility: hidden !important }' }));
+    let red = 0, cyan = 0, green = 0, yellow = 0;
+    for (let p = 0; p < data.length; p += 4) {
+      const r = data[p], g = data[p + 1], b = data[p + 2];
+      if (r > 170 && g < 55 && b < 55) red++;
+      if (r < 55 && g > 170 && b > 170) cyan++;
+      if (r < 55 && g > 170 && b < 55) green++;
+      if (r > 170 && g > 170 && b < 55) yellow++;
+    }
+    return { red, cyan, green, yellow };
+  }
+  const group = page.getByRole('group', { name: 'Subtitles' });
+  const second = /^Secondary subtitles/;
+  const en = /Show\.smi .*EnglishVoice/, fr = /Show\.smi .*FrenchVoice/;
+  const overlay = '.document-subtitles';
+  const inspect = async () => t.diagnostic(JSON.stringify(await page.evaluate(() => ({
+    overlays: [...document.querySelectorAll('.document-subtitles')].map(e => e.outerHTML.slice(0, 1100)),
+    error: document.querySelector('[role=alert]')?.textContent,
+  }))));
+  try {
+    await seek(2);
+    await openPanel(page, 'tracks');
+    await chooseTrack(group, en);
+    await chooseTrack(group, fr, second);
+    await page.waitForFunction(selector => {
+      const spans = [...document.querySelectorAll(selector + ' .sami-lines > div:last-child > span')];
+      const boxes = spans.map(el => el.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+      return spans.length === 2 && boxes[0].height && boxes[0].bottom <= boxes[1].top;
+    }, overlay);
+    assert.deepEqual((await page.locator(overlay).allTextContents()).sort(), ['HostNorth & South', 'Nord']);
+    const pair = await colors();
+    assert.ok(pair.red > 75 && pair.cyan > 75, JSON.stringify(pair));
+    await group.getByRole('button', { name: 'Swap subtitles' }).click();
+    await page.locator(overlay + '[data-subtitle-slot="0"]').filter({ hasText: 'Nord' }).waitFor();
+    await chooseTrack(group, 'Show.ttml');
+    await page.waitForFunction(() => {
+      const node = document.querySelector('.document-subtitles[data-format=ttml] p');
+      if (!node || node.textContent !== 'VERT' || getComputedStyle(node).writingMode !== 'vertical-rl') return false;
+      const rect = node.getBoundingClientRect(), parent = node.closest('.document-subtitles').getBoundingClientRect();
+      return rect.left >= parent.left + parent.width * 0.69 && rect.height > rect.width;
+    });
+    const text = await colors();
+    assert.ok(text.red > 75 && text.yellow > 75 && !text.cyan, JSON.stringify(text));
+    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+    await delay.fill('3000');
+    await page.locator(overlay + '[data-format=ttml] p').waitFor({ state: 'detached' });
+    assert.ok((await colors()).red > 75);
+    await delay.fill('0');
+    await page.locator(overlay + '[data-format=ttml] p').waitFor();
+    await seek(4.5);
+    await page.waitForFunction(selector => [...document.querySelectorAll(selector)].every(e => !e.textContent && !e.querySelector('img')), overlay);
+    await seek(6);
+    await page.waitForFunction(() => document.querySelector('.document-subtitles img')?.naturalWidth === 16);
+    assert.ok(await page.locator(overlay).filter({ hasText: 'HostReprise' }).isVisible());
+    const bitmap = await colors();
+    assert.ok(bitmap.green > 1000 && !bitmap.yellow && bitmap.red > 75, JSON.stringify(bitmap));
+    const { extent, ratio } = await page.locator(overlay + ' img').evaluate(img => {
+      const bounds = img.getBoundingClientRect(), block = img.closest('.document-subtitles').getBoundingClientRect();
+      return { extent: bounds.width / block.width, ratio: bounds.height / block.height };
+    });
+    assert.ok(Math.abs(extent - 0.4) < 0.005 && Math.abs(ratio - 0.4) < 0.005);
+    await chooseTrack(group, 'Show.bad.dfxp');
+    await page.getByRole('alert').filter({ hasText: 'Show.bad.dfxp' }).waitFor();
+    assert.equal(await page.locator(overlay).count(), 1);
+    await seek(1.5);
+    await page.locator(overlay).filter({ hasText: 'HostNorth & South' }).waitFor();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(leaks, []);
+  } catch (error) { await inspect(); throw error; }
+});
+
 test('renders text, styled and bitmap captions on native, hybrid and software video', { timeout: 180000 }, async t => {
   const root = await mkdtemp(join(tmpdir(), 'mediamanager-ass-'));
   t.after(() => rm(root, { recursive: true, force: true }));

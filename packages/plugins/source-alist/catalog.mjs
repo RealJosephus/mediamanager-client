@@ -33,7 +33,8 @@ function sectionNames(text) {
 async function captions(client, rows, selection, signal) {
   const tracks = [];
   for (const { file, data } of selection.subtitles) {
-    const format = extension(file);
+    const ext = extension(file);
+    const format = ext === 'smi' ? 'sami' : ext === 'dfxp' ? 'ttml' : ext;
     const suffix = stem(file).slice(stem(selection.file).length).split('.').filter(Boolean);
     const language = suffix.find(word => /^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(word) && !/^(?:sdh|cc|dvd)$/i.test(word));
     const base = { file, data, format, language, isForced: suffix.some(word => /^forced$/i.test(word)),

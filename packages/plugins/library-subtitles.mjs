@@ -27,6 +27,8 @@ function subtitleFormat(pathname, codec) {
   const raw = (/\.([a-z0-9]+)$/i.exec(pathname)?.[1] ?? codec ?? '').toLowerCase();
   if (raw === 'vtt' || raw === 'webvtt') return 'vtt';
   if (raw === 'srt' || raw === 'subrip') return 'srt';
+  if (raw === 'ttml' || raw === 'dfxp') return 'ttml';
+  if (raw === 'smi' || raw === 'sami') return 'sami';
   if (raw === 'ass' || raw === 'ssa') return raw;
   if (raw === 'sup' || raw === 'pgssub' || raw === 'pgs') return 'sup';
   if (raw === 'mks' || raw === 'dvdsub' || raw === 'vobsub') return 'mks';

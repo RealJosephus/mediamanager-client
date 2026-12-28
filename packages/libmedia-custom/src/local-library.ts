@@ -6,7 +6,7 @@ export { readVobSubTracks, maxVobSubBytes } from './vobsub-index.ts';
 const video = /\.(?:mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv|ssif|wmv|3gp)$/i;
 const audio = /\.(?:mka|flac|dts|truehd|ac3|eac3|wav|mp3|m4[ab]|aac|oga|ogg|opus|alac|aiff?|ape|wma|wv|dff|dsf)$/i;
 const sidecar = /\.(?:mka|flac|dts)$/i;
-const caption = /\.(?:vtt|srt|ass|ssa|sup|mks|idx|sub|dvb|dvbsub)$/i;
+const caption = /\.(?:vtt|srt|ttml|dfxp|smi|sami|ass|ssa|sup|mks|idx|sub|dvb|dvbsub)$/i;
 const xml = /\.xml$/i;
 export function localAudio(file: Pick<File, 'name' | 'type'>) {
   return audio.test(file.name) || !video.test(file.name) && file.type.startsWith('audio/');
@@ -15,7 +15,7 @@ export function localPhoto(file: File) {
   return /\.(?:jpe?g|jfif|png|gif|webp|avif|bmp|heic|heif|tiff?)$/i.test(file.name)
     || /^image\/(?:jpeg|png|gif|webp|avif|bmp|heic|heif|tiff)$/i.test(file.type);
 }
-export interface LocalCaption { input: File; language: string; label: string; mksTrack?: number; vobSubData?: File }
+export interface LocalCaption { input: File; language: string; label: string; mksTrack?: number; samiChannel?: string; vobSubData?: File }
 export interface UnmatchedFile { file: File; reason: 'ambiguousVideo' | 'missingVideo' | 'missingVobSub' | 'audioNeedsFolder' }
 
 const stem = (file: File) => companionStem(file.name);

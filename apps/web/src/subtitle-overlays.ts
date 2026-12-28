@@ -127,7 +127,19 @@ function createCanvasTextOverlay(container: HTMLElement, frame: () => { time: nu
 export async function prepareSubtitleFiles(captions: readonly LocalCaption[], signal: AbortSignal) {
   const plain: LocalCaption[] = [], overlays: LocalCaption[] = [];
   for (const caption of captions) {
-    if (!/\.(?:ass|ssa|sup|mks|idx|dvb|dvbsub)$/i.test(caption.input.name)) { plain.push(caption); continue; }
+    if (!/\.(?:ass|ssa|sup|mks|idx|dvb|dvbsub|ttml|dfxp|smi|sami)$/i.test(caption.input.name)) { plain.push(caption); continue; }
+    if (/\.(?:smi|sami)$/i.test(caption.input.name)) {
+      const { inspectSami } = await import('@mediamanager/libmedia-custom/document-subtitles');
+      const channels = await inspectSami(caption.input, signal).catch(() => []);
+      signal.throwIfAborted();
+      if (!channels.length) overlays.push(caption);
+      for (const [ordinal, track] of channels.entries()) {
+        const language = track.language || caption.language;
+        const label = track.title ? caption.label + ' · ' + mediaTrackLabel({ title: track.title, language }, ordinal + 1) : caption.label;
+        overlays.push({ ...caption, samiChannel: track.channel, label, language });
+      }
+      continue;
+    }
     if (/\.mks$/i.test(caption.input.name) && caption.input.size <= maxVobSubBytes) {
       const tracks = await inspectBitmapSidecar(caption.input, signal).catch(() => []);
       signal.throwIfAborted();
@@ -159,14 +171,17 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   signal: AbortSignal, onError: (message: string) => void, remote: readonly RemoteCaption[] = [], documentOutput = true): Promise<FilePlayback> {
   const original = session.captions;
   const embedded = original?.tracks.filter(track => track.styled || track.bitmap) ?? [];
-  const dynamic = !!original?.observeTracks;
+  const dynamic = !!original?.observeTracks || remote.some(entry => entry.format === 'sami');
   if (!dynamic && !files.length && !embedded.length && !remote.length && (original?.tracks.length ?? 0) < 2) return session;
   // Late video services are assigned engine ids independently of local
   // sidecars. Keep the two namespaces disjoint across the whole playback.
   const first = Math.max(dynamic ? 0x5fffffff : -1, ...(original?.tracks.map(track => track.id) ?? [])) + 1;
   const fileTracks = files.map((file, i) => ({ id: first + i, external: true, label: file.label, language: file.language }));
   const remoteFirst = first + files.length;
-  const remoteTracks = remote.map((entry, i) => ({ id: remoteFirst + i, index: entry.index, external: true, label: entry.label, language: entry.language }));
+  const entries = remote.map((entry, i) => ({ entry, owner: remoteFirst + i, channel: undefined as string | undefined }));
+  const remoteTracks: NonNullable<FilePlayback['captions']>['tracks'] = remote.map((entry, i) => ({
+    id: remoteFirst + i, index: entry.index, external: true, label: entry.label, language: entry.language,
+  }));
   const cachedRemote = new Map<number | string, File>();
   let cachedBytes = 0;
   // A playback may expose multiple renditions of one source stream. Cache
@@ -250,7 +265,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     await release(state);
     if (!live()) return;
     const file = id >= first && id < remoteFirst ? files[id - first] : undefined;
-    const remoteEntry = id >= remoteFirst ? remote[id - remoteFirst] : undefined;
+    const binding = id >= remoteFirst ? entries[id - remoteFirst] : undefined;
+    const remoteEntry = binding?.entry;
     const track = embedded.find(track => track.id === id);
     // Resolve the current slot for every packet. An atomic exchange moves an
     // already-running decoder, worker, font set and clock without reloading.
@@ -281,6 +297,43 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
             void current()?.select(-1).catch(() => undefined);
             reportUnreadable(track.label);
           } });
+      } else if (file && /\.(?:smi|sami|ttml|dfxp)$/i.test(file.input.name)) {
+        const { createDocumentOverlay } = await import('@mediamanager/libmedia-custom/document-subtitles');
+        if (!live()) return;
+        overlay = await createDocumentOverlay({ ...surface, video, file: file.input, language: file.language,
+          channel: file.samiChannel, signal: request.signal, onInk, onError: () => reportUnreadable(file.label) });
+      } else if (binding && remoteEntry && (remoteEntry.format === 'sami' || remoteEntry.format === 'ttml')) {
+        const [{ createDocumentOverlay, inspectSami }, input] = await Promise.all([
+          import('@mediamanager/libmedia-custom/document-subtitles'),
+          cachedRemote.get(binding.owner) ?? readRemoteSubtitle(remoteEntry.url, remoteEntry.format, request.signal),
+        ]);
+        if (!live()) return;
+        remember(binding.owner, input);
+        if (remoteEntry.format === 'sami' && binding.channel === undefined) {
+          const channels = await inspectSami(input, request.signal);
+          if (!live()) return;
+          const preferred = remoteEntry.language?.toLowerCase().split('-')[0];
+          const chosen = channels.find(t => preferred && t.language?.toLowerCase().split('-')[0] === preferred) ?? channels[0]!;
+          // A single authorized file can contain several language classes.
+          // Only the original stream has an upstream selection identifier.
+          if (binding.channel === undefined) {
+            binding.channel = chosen.channel;
+            for (const [ordinal, track] of channels.entries()) {
+              const own = track.channel === chosen.channel;
+              const language = track.language || remoteEntry.language;
+              const label = track.title ? remoteEntry.label + ' · ' + mediaTrackLabel({ title: track.title, language }, ordinal + 1) : remoteEntry.label;
+              if (own) {
+                Object.assign(remoteTracks[id - remoteFirst]!, { language, label });
+              } else {
+                remoteTracks.push({ id: remoteFirst + entries.length, external: true, language, label });
+                entries.push({ owner: binding.owner, entry: { ...remoteEntry, label, language }, channel: track.channel });
+              }
+            }
+            updateTracks();
+          }
+        }
+        overlay = await createDocumentOverlay({ ...surface, video, file: input, language: remoteEntry.language,
+          channel: binding.channel, signal: request.signal, onInk, onError: () => reportUnreadable(remoteEntry.label) });
       } else if (remoteEntry?.format === 'idx') {
         const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
         const { url, vobSub } = remoteEntry;
@@ -449,14 +502,16 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     if (!state.overlay && state.selected !== -1) { state.selected = -1; state.target = undefined; refresh(); }
   });
   const listeners = new Set<() => void>();
-  const unsubscribe = original?.observeTracks?.(() => {
-    if (closed || loaders.signal.aborted || !original) return;
-    embedded.splice(0, embedded.length, ...original.tracks.filter(track => track.styled || track.bitmap));
-    tracks.splice(0, tracks.length, ...original.tracks, ...fileTracks, ...remoteTracks);
+  function updateTracks() {
+    if (closed || loaders.signal.aborted) return;
+    const inner = original?.tracks ?? [];
+    embedded.splice(0, embedded.length, ...inner.filter(track => track.styled || track.bitmap));
+    tracks.splice(0, tracks.length, ...inner, ...fileTracks, ...remoteTracks);
     for (const listener of listeners) listener();
-  });
-  if (unsubscribe) loaders.signal.addEventListener('abort', () => {
-    unsubscribe();
+  }
+  const unsubscribe = original?.observeTracks?.(updateTracks);
+  loaders.signal.addEventListener('abort', () => {
+    unsubscribe?.();
     listeners.clear();
   }, { once: true });
   const dual = (dynamic || tracks.length > 1) && (!original?.tracks.length || !!original.secondary);

@@ -61,8 +61,9 @@ function captionFiles(media, page) {
       if (!permitted(row) || row.fragments || row.protocol && !/^https?$/.test(row.protocol)) continue;
       const link = resource(row.url, page, row);
       if (!link) continue;
-      const format = (scalar(row.ext) || new URL(link.url).pathname.split('.').pop()).toLowerCase();
-      if (!['vtt', 'srt', 'ass', 'ssa', 'sup'].includes(format)) continue;
+      const ext = (scalar(row.ext) || new URL(link.url).pathname.split('.').pop()).toLowerCase();
+      const format = ext === 'smi' ? 'sami' : ext === 'dfxp' ? 'ttml' : ext;
+      if (!['vtt', 'srt', 'ass', 'ssa', 'sup', 'ttml', 'sami'].includes(format)) continue;
       const title = scalar(row.name).slice(0, 100) || language;
       const key = JSON.stringify([language, format, title]);
       if (found.has(key)) continue;

@@ -27,7 +27,7 @@ export interface MediaDirectory {
 
 const videoName = /\.(mp4|m4v|mov|mkv|webm|avi|flv|m2?ts|ts|mpg|mpeg|vob|ogv|ssif|wmv|3gp)$/i;
 const audioName = /\.(mka|flac|dts)$/i;
-const subtitleName = /\.(vtt|srt|ass|ssa|sup|mks|idx|sub)$/i;
+const subtitleName = /\.(vtt|srt|ttml|dfxp|smi|sami|ass|ssa|sup|mks|idx|sub)$/i;
 const artworkName = /\.(jpe?g|png|webp|avif)$/i;
 const commentName = /\.xml$/i;
 const byName = (a: SourceVfsEntry, b: SourceVfsEntry) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1;
