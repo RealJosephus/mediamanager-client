@@ -3312,34 +3312,51 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     const { page, group, delay, secondary, errors, visible } = await openBroadcast(t, aribProgram());
     await chooseTrack(group, /Japanese/);
     await chooseTrack(group, /Portuguese/, /^Secondary subtitles/);
+    // Both delay controls accept new input while their previous generation
+    // is still retiring. The hidden canvases during a hold do not mean a
+    // timed clear or a completed replay.
+    const settled = async () => {
+      await group.locator('.track-delay[aria-busy="true"]').first().waitFor({ state: 'detached' });
+      assert.equal(await group.getByRole('alert').count(), 0);
+    };
     const expectPair = async () => {
+      await settled();
       await page.waitForFunction(selector => {
         const canvases = [...document.querySelectorAll(selector)];
         if (canvases.length !== 2) return false;
         const [a, b] = canvases.map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top);
         return a.height > 4 && b.height > 4 && a.bottom <= b.top;
       }, visible);
-      const colours = await page.locator(visible).evaluateAll(canvases => canvases.map(canvas => {
-        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-        let red = 0, cyan = 0, green = 0, gap = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i + 3] < 200) continue;
-          if (data[i] > 220 && data[i + 1] < 32 && data[i + 2] < 32) red++;
-          if (data[i] < 32 && data[i + 1] > 220) {
-            if (data[i + 2] > 220) cyan++;
-            if (data[i + 2] < 32) green++;
-          }
+      const colours = await page.evaluate(async selector => {
+        const canvases = [...document.querySelectorAll(selector)];
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          const current = [...document.querySelectorAll(selector)];
+          if (current.length !== 2 || current.some((canvas, index) => canvas !== canvases[index]))
+            throw Error('A settled language plane disappeared while the player was paused');
         }
-        // The graphic is the rightmost mark. Its four-column transparent
-        // centre must not turn black or be filled by the palette decoder.
-        if (red) {
-          for (let y = 0; y < canvas.height; y++) {
-            const x = canvas.width - 16, at = (y * canvas.width + x) * 4;
-            if (data[at - 4] === 255 && data[at + 16] === 255 && !data[at + 3] && !data[at + 15]) gap++;
+        return canvases.map(canvas => {
+          const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+          let red = 0, cyan = 0, green = 0, gap = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] < 200) continue;
+            if (data[i] > 220 && data[i + 1] < 32 && data[i + 2] < 32) red++;
+            if (data[i] < 32 && data[i + 1] > 220) {
+              if (data[i + 2] > 220) cyan++;
+              if (data[i + 2] < 32) green++;
+            }
           }
-        }
-        return { red, green, cyan, gap };
-      }));
+          // The graphic is the rightmost mark. Its four-column transparent
+          // centre must not turn black or be filled by the palette decoder.
+          if (red) {
+            for (let y = 0; y < canvas.height; y++) {
+              const x = canvas.width - 16, at = (y * canvas.width + x) * 4;
+              if (data[at - 4] === 255 && data[at + 16] === 255 && !data[at + 3] && !data[at + 15]) gap++;
+            }
+          }
+          return { red, green, cyan, gap };
+        });
+      }, visible);
       assert.equal(colours.length, 2);
       const graphic = colours.find(c => c.red);
       assert.equal(graphic?.red, 24 * 16);
@@ -3359,6 +3376,7 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     // Advance the UCS track through its scheduled clear while the JIS
     // picture stays active. Swap the slots with their different offsets.
     await secondary.fill('-3000');
+    await settled();
     await page.waitForFunction(selector => document.querySelectorAll(selector).length === 1, visible);
     await group.getByRole('button', { name: 'Swap subtitles' }).click();
     assert.equal(await delay.inputValue(), '-3000');
@@ -3367,6 +3385,7 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     assert.deepEqual(swapped.sort((a, b) => a.red - b.red), first.sort((a, b) => a.red - b.red));
     await delay.fill('-3000');
     await secondary.fill('-4600');
+    await settled();
     await page.waitForFunction(selector => !document.querySelector(selector), visible);
     await delay.fill('0');
     await secondary.fill('0');
