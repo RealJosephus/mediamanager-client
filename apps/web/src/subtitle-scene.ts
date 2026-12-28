@@ -232,7 +232,15 @@ export function createSubtitleScene(container: HTMLElement, clock: () => number)
     const right = Math.round((area.right - box.left) * ratio), bottom = Math.round((area.bottom - box.top) * ratio);
     solver.begin(width, height, Math.max(0, left), Math.max(0, top), Math.min(width, right), Math.min(height, bottom),
       now, modes[layout.mode], 0);
-    const cssX = (container.clientWidth || box.width) / box.width, cssY = (container.clientHeight || box.height) / box.height;
+    // clientWidth and clientHeight are rounded to whole CSS pixels. An
+    // aspect-ratio surface often has a fractional height, which must not be
+    // mistaken for a transform and used to resample both subtitle layers.
+    const style = container.ownerDocument.defaultView?.getComputedStyle(container);
+    const inverse = (size: string | undefined, extent: number) => {
+      const local = parseFloat(size ?? '');
+      return local > 0 && Math.abs(extent - local) > 1 / 64 ? local / extent : 1;
+    };
+    const cssX = inverse(style?.width, box.width), cssY = inverse(style?.height, box.height);
     const masks: (Int32Array | undefined)[] = [];
     for (const [i, plane] of planes.entries()) {
       const other = inks[1 - i], lock = layout.lock === (i ? 'secondary' : 'primary') ? 2 : 0;

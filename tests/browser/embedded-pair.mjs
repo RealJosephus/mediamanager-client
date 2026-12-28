@@ -70,7 +70,8 @@ export async function compareEmbeddedPair(t, page, path, kinds, inside = false) 
   for (const [slot, single] of [primary, secondary].entries()) {
     const [dx, dy] = offsets[slot].map(css => {
       const pixels = css * density;
-      assert.ok(Math.abs(pixels - Math.round(pixels)) < 0.001, 'Expected whole display pixels');
+      assert.ok(Math.abs(pixels - Math.round(pixels)) < 0.001,
+        'Expected whole display pixels for ' + JSON.stringify({ path, kinds, density, offsets }));
       return Math.round(pixels);
     });
     for (const [point, rgba] of single) {
