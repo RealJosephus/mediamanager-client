@@ -49,7 +49,7 @@ function pagination(offset) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
   return new URLSearchParams({ StartIndex: String(offset), Limit: String(limit), EnableTotalRecordCount: 'true',
     EnableImages: 'true', EnableUserData: 'true', ImageTypeLimit: '1', EnableImageTypes: 'Primary,Thumb,Backdrop',
-    Fields: 'Overview,ProviderIds' });
+    Fields: 'Overview,ProviderIds,CanDownload' });
 }
 
 /** @param {unknown} value */
@@ -165,7 +165,7 @@ export function playlistMethods({ userId, variant, native, root, request, check,
     if (collection || variant) params.set('ParentId', listId);
     if (variant && !collection) {
       params.set('SortBy', 'ListItemOrder');
-      params.set('Fields', 'Overview,ProviderIds,ParentId');
+      params.set('Fields', 'Overview,ProviderIds,ParentId,CanDownload');
     }
     const [page, membership, editable, removal] = await Promise.all([
       get((collection || variant ? accountItems : occurrencePrefix + base + '/Items') + '?' + params, signal),

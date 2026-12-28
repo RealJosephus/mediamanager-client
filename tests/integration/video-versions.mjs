@@ -110,6 +110,7 @@ export async function verifyVersions(t, account, first, title, inspect, verifyPl
   const grouped = (await account.browseMovies('', 0)).entries.filter(entry => ids.includes(entry.id));
   t.diagnostic(JSON.stringify({ visible: grouped.map(row => row.title) }));
   assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].canDownload, true, 'A merged movie must still offer its available original files');
   const primary = grouped[0].id;
   const versions = await sources(primary);
   t.diagnostic(JSON.stringify({ types: versions.map(row => row.type) }));

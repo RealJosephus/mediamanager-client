@@ -189,14 +189,14 @@ export function videoLibrary(options) {
   }
   /** @param {number} offset */
   async function resume(offset) {
-    const query = new URLSearchParams({ UserId: userId, MediaTypes: 'Video', Fields: 'ProviderIds,Overview', ...images,
+    const query = new URLSearchParams({ UserId: userId, MediaTypes: 'Video', Fields: 'ProviderIds,Overview,CanDownload', ...images,
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
     return cardPage(await get(items + '/Resume?' + query), offset, pageSize, row => card(row, false, true));
   }
   /** @param {'Movie' | 'Series'} type @param {string} search @param {number} offset */
   async function browse(type, search, offset) {
     const query = new URLSearchParams({
-      IncludeItemTypes: type, Recursive: 'true', Fields: 'ProviderIds,Overview,ProductionYear,PremiereDate,EndDate',
+      IncludeItemTypes: type, Recursive: 'true', Fields: 'ProviderIds,Overview,CanDownload,ProductionYear,PremiereDate,EndDate',
       EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
       EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
       StartIndex: String(offset), Limit: String(pageSize),
@@ -238,7 +238,7 @@ export function videoLibrary(options) {
   }
   /** @type {NonNullable<Session['nextUp']>} */
   async function nextUp(offset) {
-    const query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds',
+    const query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds,CanDownload',
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
     // The full library includes older series, even when the home shelf has a date cutoff.
     if (variant) query.set('LegacyNextUp', 'true');
@@ -265,7 +265,7 @@ export function videoLibrary(options) {
   }
   /** @type {NonNullable<Session['seasonEpisodes']>} */
   async function seasonEpisodes(seriesId, seasonId) {
-    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds' });
+    const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds,CanDownload' });
     if (seasonId) { pathId(seasonId); query.set('SeasonId', seasonId); }
     if (model?.library.hideMissingEpisodes) query.set('IsMissing', 'false');
     const url = 'Shows/' + id + '/Episodes?';
@@ -432,7 +432,7 @@ export function videoLibrary(options) {
       case 'genre':
       case 'filmography':
       case 'similar': {
-        params.set('Fields', 'ProviderIds,Overview');
+        params.set('Fields', 'ProviderIds,Overview,CanDownload');
         params.set('Limit', String(pageSize));
         if (kind !== 'similar') {
           params.set('Recursive', 'true'); params.set('StartIndex', String(offset));
@@ -457,7 +457,7 @@ export function videoLibrary(options) {
           }
           const domain = typeof filter === 'object' ? filter.domain : filter;
           params.set('IncludeItemTypes', domain === 'movie' ? 'Movie' : domain === 'series' ? 'Series' : 'Movie,Series');
-          params.set('Fields', 'ProductionYear,PremiereDate,EndDate');
+          params.set('Fields', 'ProductionYear,PremiereDate,EndDate,CanDownload');
           params.set('SortBy', 'PremiereDate,SortName');
           params.set('SortOrder', 'Descending,Ascending');
           const [credits, profile] = await Promise.all([

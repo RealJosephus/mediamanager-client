@@ -431,6 +431,38 @@ test('grouping refuses stale native writes, duplicate server IDs and unsupported
   assert.ok(!other.calls.some(call => call.path.endsWith('/GroupingOptions') || call.path.endsWith('/Configuration')));
 });
 
+test('video shelves request download rights per item and respect a stricter account policy', async () => {
+  for (const connect of [jellyfin, mediaManager, emby]) {
+    const policy = { EnableContentDownloading: true };
+    const { session } = await fixture(connect, {
+      policy,
+      pager(path, query) {
+        const row = query.get('IncludeItemTypes')?.includes('Movie') || path.endsWith('/Similar')
+          ? { Type: 'Movie', Name: 'Film' } : showCard;
+        const requested = query.get('Fields')?.split(',').includes('CanDownload');
+        return Response.json({ Items: [true, false, undefined].map((allowed, index) => ({
+          ...row, Id: [episode, song, set][index], ParentId: a, CanDownload: requested ? allowed : undefined,
+        })), TotalRecordCount: 3 });
+      },
+    });
+    for (const allowed of [true, false]) {
+      policy.EnableContentDownloading = allowed;
+      const model = await session.presentation!({ television: false });
+      const resume = model.home.sections.find(section => section.kind === 'resume-video')!;
+      const lists = [
+        (await session.fetchPage!(model.revision, resume.id, 0)).entries,
+        (await session.browseMovies!('', 0)).entries,
+        (await session.browseMovies!('', 0, true)).entries,
+        (await session.nextUp!(0)).entries,
+        await session.seasonEpisodes!(show, a),
+        (await session.videoExtras!(a, 'similar')).entries,
+        (await session.videoExtras!(a, 'genre', 0, { name: 'Drama', domain: 'movie' })).entries,
+      ];
+      for (const cards of lists) assert.deepEqual(cards.map(card => card.canDownload), [allowed, false, false]);
+    }
+  }
+});
+
 test('only the Emby source asks for the standalone Next Up feed on each library page', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, {});

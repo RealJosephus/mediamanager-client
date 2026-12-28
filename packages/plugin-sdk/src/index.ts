@@ -250,6 +250,7 @@ export type SourceEpisodeOrder =
 export interface SourceCatalogEntry extends SourceItemEditor {
   id: string;
   title: string;
+  canDownload?: boolean;
   episodeOrder?: SourceEpisodeOrder;
   /** BCP 47 tags for the text actually displayed, independent of audio and subtitles. */
   titleLanguage?: string;
@@ -322,6 +323,7 @@ export interface SourceSeriesDetail extends SourceVideoMetadata {
 
 export interface SourceEpisodeEntry extends SourceVideoArtwork {
   favorite?: boolean;
+  canDownload?: boolean;
   /** Identifiers for the episode itself, independent of series or season order. */
   providerIds?: ProviderIds;
   id: string;

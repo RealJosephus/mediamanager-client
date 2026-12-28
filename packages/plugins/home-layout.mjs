@@ -193,7 +193,7 @@ export async function fetchSection({ plan, sectionId, offset, order, descending 
   const size = kind === 'next-up' ? options.overflow === false ? 15 : 24 : options.overflow === false ? 5
     : section.releaseCategory && order && options.videoShelfLimit ? options.videoShelfLimit : 12;
   const query = new URLSearchParams({ UserId: userId, StartIndex: String(offset), Limit: String(size),
-    Fields: 'Overview,ProviderIds,ParentId,ProductionYear,PremiereDate,EndDate,DateCreated', EnableTotalRecordCount: 'true', EnableUserData: 'true',
+    Fields: 'Overview,ProviderIds,ParentId,CanDownload,ProductionYear,PremiereDate,EndDate,DateCreated', EnableTotalRecordCount: 'true', EnableUserData: 'true',
     EnableImages: 'true', EnableImageTypes: 'Primary,Thumb,Backdrop,Logo', ImageTypeLimit: '1' });
   const { excluded } = request;
   if (kind === 'resume-audio' || kind === 'latest' && views.some(view =>
