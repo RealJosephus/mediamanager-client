@@ -206,12 +206,12 @@ export function openLibrarySource(host?: LibraryHost) {
   updateRealtime();
   return {
     call,
-    async detectSource(address: string, plugins: readonly RegisteredSourcePluginInfo[], signal: AbortSignal) {
+    async detectSource(address: string, plugins: readonly RegisteredSourcePluginInfo[], signal: AbortSignal, pluginId?: string) {
       if (closed || closing || signal.aborted) return;
       // Public discovery in the browser has no dependency on a storage worker,
       // account mutations or plugin code. Keep the desktop/mobile host transport.
-      const match = host ? await call('detectSource', address)
-        : await detectServer(address, plugins.filter(plugin => plugin.enabled), undefined, signal);
+      const match = host ? await call('detectSource', address, pluginId)
+        : await detectServer(address, plugins.filter(plugin => plugin.enabled && (pluginId === undefined || plugin.id === pluginId)), undefined, signal);
       if (!closed && !closing && !signal.aborted) return match;
     },
     files: {

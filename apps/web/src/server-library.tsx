@@ -1314,7 +1314,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }}
     error={error} clearError={() => setError(undefined)}
     allowCode={!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId))}
-    detect={(url, signal) => source.current!.detectSource(url, enabledPlugins, signal)} connect={connectSource} />;
+    detect={(url, signal, pluginId) => source.current!.detectSource(url, enabledPlugins, signal, pluginId)} connect={connectSource} />;
 
   const compactEpisodeNav = useCompactEpisodeNav();
   const nextButton = !playlist && canAdvance && !(playing && group) && <NextEpisodeButton compact={compactEpisodeNav}

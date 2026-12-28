@@ -20,6 +20,7 @@ type NativeForm = {
   light?: boolean;
   inputRef?(id: string, input: ComponentRef<typeof TextInput> | null): void;
   submit?(id: string, value: string): void;
+  endEditing?(id: string, value: string): void;
   nativeCredentials?: boolean;
   lastInput?: string;
 };
@@ -197,7 +198,7 @@ const controls = {
     </View>;
   },
   Input: function Input({ field, label, value, disabled, change, multiline }) {
-    const { light, inputRef, submit, lastInput, nativeCredentials } = useContext(FormContext);
+    const { light, inputRef, submit, endEditing, lastInput, nativeCredentials } = useContext(FormContext);
     const editor = useFormInputFocus();
     const [numericDraft, draft] = useState<string>();
     const id = field?.id, number = field?.kind === 'number';
@@ -223,6 +224,7 @@ const controls = {
         returnKeyType={advance ? id === lastInput ? 'go' : 'next' : undefined}
         submitBehavior={advance ? id === lastInput ? 'blurAndSubmit' : 'submit' : undefined}
         onSubmitEditing={advance ? event => submit(id!, event.nativeEvent.text) : undefined}
+        onEndEditing={id && endEditing ? event => endEditing(id, event.nativeEvent.text) : undefined}
         onChangeText={text => { if (number) draft(text); change(text); }}
         onFocus={editor.onFocus} onBlur={() => { draft(undefined); editor.onBlur(); }} />
       {number && <View className="flex-row gap-2">
@@ -344,9 +346,9 @@ const rangeControls: FieldControls = {
   },
 };
 
-export function PluginFields({ light, inputRef, lastInput, submit, nativeCredentials, ranges, ...props }: SchemaFieldsProps & NativeForm & { ranges?: boolean }) {
+export function PluginFields({ light, inputRef, lastInput, submit, endEditing, nativeCredentials, ranges, ...props }: SchemaFieldsProps & NativeForm & { ranges?: boolean }) {
   const lastButton = useRef<FocusTarget | null>(null);
-  return <FormContext.Provider value={{ light, inputRef, lastInput, submit, lastButton, nativeCredentials }}>
+  return <FormContext.Provider value={{ light, inputRef, lastInput, submit, endEditing, lastButton, nativeCredentials }}>
     <SchemaFields controls={ranges ? rangeControls : controls} {...props} />
   </FormContext.Provider>;
 }

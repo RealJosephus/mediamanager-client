@@ -106,6 +106,8 @@ export interface SourcePluginConnectContext {
 /** A pre-sign-in step. Omit both submitLabel and schema on a terminal page. */
 export interface SourceConnectionPage {
   readonly title: string;
+  /** Optional ordered milestones, with a zero-based current index. */
+  readonly progress?: { readonly labels: readonly string[]; readonly current: number };
   readonly description?: string;
   /** Absolute HTTPS address on a terminal page. Opening it always requires user action. */
   readonly externalUrl?: string;
@@ -1994,7 +1996,8 @@ export interface PluginManifest {
   /** Public product names, read relative to the entered address without account or device data. */
   serverProbe?: {
     path: string; names: readonly string[]; alternatePrefix?: string;
-    info?: { path: string; product: string; name: string };
+    /** A literal false at setupComplete on a product match requests initial setup. */
+    info?: { path: string; product: string; name: string; setupComplete?: string };
   };
   requiredHostCapabilities?: readonly HostCapability[];
   /** Fixed HTTPS API origins in addition to the user's configured connection endpoints. */
@@ -2330,7 +2333,8 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     const key = (value: unknown) => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(value);
     if (raw.slot !== 'source' || !isPlainRecord(probe) || !path(probe.path)
       || probe.alternatePrefix !== undefined && !path(probe.alternatePrefix)
-      || probe.info !== undefined && (!isPlainRecord(probe.info) || !path(probe.info.path) || !key(probe.info.product) || !key(probe.info.name))
+      || probe.info !== undefined && (!isPlainRecord(probe.info) || !path(probe.info.path) || !key(probe.info.product) || !key(probe.info.name)
+        || probe.info.setupComplete !== undefined && !key(probe.info.setupComplete))
       || !Array.isArray(probe.names) || !probe.names.length || probe.names.length > 8
       || probe.names.some(name => typeof name !== 'string' || !name.trim() || name.length > 80)) {
       errors.push('Invalid public server probe.');

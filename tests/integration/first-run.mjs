@@ -31,6 +31,7 @@ export async function provisionFirstAccount({ begin, kind, address, username, pa
   try {
     if (flow.page.title === 'Server access') await flow.submit({ action: 'setup' });
     assert.equal(flow.page.title, 'Set up server');
+    assert.deepEqual(flow.page.progress, { labels: ['Server settings', 'Media libraries', 'Set up administrator'], current: 0 });
     const initial = flow.inputs();
     if (kind === 'emby') {
       // Check the real server's options and consent boundary without accepting
@@ -46,7 +47,10 @@ export async function provisionFirstAccount({ begin, kind, address, username, pa
       UICulture: 'en-US', MetadataCountryCode: 'US', PreferredMetadataLanguage: 'en', network: true, remote: true,
     });
     assert.equal(libraries.title, 'Media libraries');
-    assert.equal((await flow.submit()).title, 'Review server setup');
+    assert.equal(libraries.progress.current, 1);
+    const review = await flow.submit();
+    assert.equal(review.title, 'Review server setup');
+    assert.equal(review.progress.current, 2);
     assert.equal(flow.inputs().password, '');
     const completed = await flow.submit({ username, password, confirm: password });
     assert.equal(completed.title, 'Server setup complete');

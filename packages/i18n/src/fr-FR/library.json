@@ -322,6 +322,8 @@
   "tapToPlay": "Appuyez sur Lecture pour démarrer le film.",
   "addressError": "Saisissez l’URL HTTP ou HTTPS du serveur, chemin de base compris.",
   "loginError": "Le serveur a refusé le nom d’utilisateur ou le mot de passe.",
+  "setupServer": "Configurer le serveur",
+  "setupNeeded": "Ce serveur doit être configuré. Vérifiez ses paramètres et dossiers multimédias avant de créer le premier compte administrateur.",
   "connectionFlow": "Configuration ou récupération du compte",
   "connectionChanged": "Le serveur ou ses paramètres ont changé. Recommencez pour vérifier les valeurs actuelles.",
   "connectionUnconfirmed": "Le serveur n’a pas confirmé la demande. Vérifiez les modifications enregistrées avant de réessayer.",

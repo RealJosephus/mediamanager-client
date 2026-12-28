@@ -18,7 +18,7 @@
   "deviceApproval": { "input": "numeric", "length": 6, "ignoreWhitespace": true },
   "serverProbe": {
     "path": "System/Ping", "names": ["MediaManager"],
-    "info": { "path": "System/Info/Public", "product": "ProductName", "name": "ServerName" }
+    "info": { "path": "System/Info/Public", "product": "ProductName", "name": "ServerName", "setupComplete": "StartupWizardCompleted" }
   },
   "sourceMark": "app",
   "responseHeaders": ["x-stream-strip-mode"],

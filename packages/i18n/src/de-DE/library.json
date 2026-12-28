@@ -322,6 +322,8 @@
   "tapToPlay": "Drücke auf Wiedergabe, um den Film zu starten.",
   "addressError": "Gib die HTTP- oder HTTPS-URL des Servers einschließlich Basispfad ein.",
   "loginError": "Der Server hat Benutzername oder Passwort abgelehnt.",
+  "setupServer": "Server einrichten",
+  "setupNeeded": "Dieser Server muss eingerichtet werden. Prüfe die Einstellungen und Medienordner, bevor du das erste Administratorkonto erstellst.",
   "connectionFlow": "Einrichten oder Konto wiederherstellen",
   "connectionChanged": "Der Server oder seine Einstellungen haben sich geändert. Beginne erneut und prüfe die aktuellen Werte.",
   "connectionUnconfirmed": "Der Server hat die Anfrage nicht bestätigt. Prüfe vor einem neuen Versuch, welche Änderungen gespeichert wurden.",

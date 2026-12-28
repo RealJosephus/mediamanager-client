@@ -438,6 +438,10 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 .server-login.connection-form {
   width: 100%; grid-template-columns: minmax(0, 1fr); gap: var(--mm-space-lg); min-width: 0;
 }
+.server-login .setup-notice {
+  margin: 0; padding: var(--mm-space-md); border-radius: var(--mm-radius-sm); line-height: 1.55;
+  color: var(--mm-ink); background: var(--mm-surface-3); overflow-wrap: anywhere;
+}
 .server-address { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .server-address:has(.server-address-status) { margin-block-end: calc(-1 * var(--mm-space-sm)); }
 .server-address-heading, .server-detection, .login-options summary, .login-error {
@@ -524,6 +528,21 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
 }
 .server-login .connection-assist:is(:hover, :focus-visible) { color: var(--mm-ink); background: var(--mm-surface-3); }
 .connection-steps h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.connection-progress {
+  display: flex; flex-wrap: wrap; gap: var(--mm-space-sm); list-style: none; margin: 0; padding: 0;
+  font-size: 13px; color: var(--mm-ink-secondary);
+}
+.connection-progress li {
+  display: flex; gap: 6px; align-items: center; flex: 1 1 110px; min-width: 0;
+  padding-block: 6px; border-block-end: 2px solid var(--mm-hairline); overflow-wrap: anywhere;
+}
+.connection-progress li > span {
+  display: grid; place-items: center; flex: none; width: 22px; height: 22px;
+  border: 1px solid currentColor; border-radius: 50%; font-variant-numeric: tabular-nums;
+}
+.connection-progress li[aria-current] { color: var(--mm-ink); font-weight: 600; border-color: currentColor; }
+.connection-progress li[aria-current] > span { background: var(--mm-ink); color: var(--mm-surface-3); }
+.connection-progress li[data-complete] { border-color: currentColor; }
 .connection-steps .connection-instructions {
   margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: plaintext; line-height: 1.55;
   user-select: text; -webkit-user-select: text; color: var(--mm-ink-secondary);

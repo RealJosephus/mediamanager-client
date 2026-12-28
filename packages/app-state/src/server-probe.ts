@@ -1,9 +1,9 @@
 import type { SourceFetch, SourcePlugin } from '@mediamanager/plugin-sdk';
 
-type Candidate = { id: string; names: readonly string[]; product?: string; name?: string };
+type Candidate = { id: string; names: readonly string[]; product?: string; name?: string; setupComplete?: string };
 type Transport = (address: string, pluginId: string) => SourceFetch;
 type ProbeDescriptor = Pick<SourcePlugin['manifest'], 'id' | 'serverProbe'>;
-export type ServerMatch = { id: string; address: string; serverName?: string };
+export type ServerMatch = { id: string; address: string; serverName?: string; setupRequired?: true };
 
 const maxProbeBytes = 65536;
 
@@ -52,8 +52,12 @@ async function publicInfo(transport: SourceFetch, url: URL, signal: AbortSignal)
   finally { signal.removeEventListener('abort', stop); }
 }
 
+function own(data: unknown, key: string) {
+  return data && typeof data === 'object' && Object.hasOwn(data, key) ? (data as Record<string, unknown>)[key] : undefined;
+}
+
 function field(data: unknown, key: string) {
-  const value = data && typeof data === 'object' && Object.hasOwn(data, key) ? (data as Record<string, unknown>)[key] : undefined;
+  const value = own(data, key);
   return typeof value === 'string' ? value.trim() : undefined;
 }
 
@@ -90,7 +94,8 @@ export async function detectServer(address: string, plugins: readonly ProbeDescr
     paths.set(path, list);
   }
   for (const { id, serverProbe: probe } of plugins) {
-    if (probe?.info) add(probe.info.path, { id, names: probe.names, product: probe.info.product, name: probe.info.name });
+    if (probe?.info) add(probe.info.path, { id, names: probe.names, product: probe.info.product,
+      name: probe.info.name, setupComplete: probe.info.setupComplete });
   }
   for (const { id, serverProbe: probe } of plugins) {
     if (probe) add(probe.path, { id, names: probe.names });
@@ -131,8 +136,9 @@ export async function detectServer(address: string, plugins: readonly ProbeDescr
         });
         if (found.length > 1) return;
         if (found.length) {
-          const id = found[0]!.id, serverName = labels.get(id);
-          return { id, address: attempt.address, ...serverName && { serverName } };
+          const { id, setupComplete } = found[0]!, serverName = labels.get(id);
+          const needsSetup = setupComplete && own(info, setupComplete) === false;
+          return { id, address: attempt.address, ...serverName && { serverName }, ...needsSetup && { setupRequired: true } };
         }
       }
     }

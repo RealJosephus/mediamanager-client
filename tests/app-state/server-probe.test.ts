@@ -132,6 +132,26 @@ test('oversized anonymous replies are cancelled before trying a smaller advertis
   }
 });
 
+test('only an explicit boolean on the matched public product advertises first use', async () => {
+  const first = source('first', 'Alpha');
+  const info = first.serverProbe!.info!;
+  info.setupComplete = 'ready';
+  const declared = [first, plugins[1]!];
+  assert.equal(validatePluginManifest(first).valid, true);
+  const match = { id: 'first', address: base };
+  for (const ready of [false, true, 'false', 0, null, undefined]) {
+    const body = JSON.stringify({ product: 'Alpha', ready });
+    assert.deepEqual((await probe(base, { '/sub/public': body }, declared)).result,
+      ready === false ? { ...match, setupRequired: true } : match);
+    assert.deepEqual((await probe(base, { '/sub/public': body })).result, match);
+  }
+  assert.deepEqual((await probe(base, { '/sub/public': '{"ready":false}', '/sub/ping': 'Alpha' }, declared)).result, match);
+  assert.deepEqual((await probe(base, { '/sub/public': '{"product":"Beta","ready":false}' }, declared)).result,
+    { id: 'second', address: base });
+  info.setupComplete = 'nested.ready';
+  assert.equal(validatePluginManifest(first).valid, false);
+});
+
 test('server probes reject unsafe endpoints and manifest paths', async () => {
   for (const address of [base + '?q=1', base + '#x', 'ftp://example.test', 'https://user@example.test']) {
     await assert.rejects(detectServer(address, plugins, () => { throw Error('unexpected network request'); }), /address/);

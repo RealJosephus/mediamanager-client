@@ -38,6 +38,14 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     || page.submitLabel !== undefined && !validText(page.submitLabel, 128)) throw Error('response');
   let schema: UiSchemaDocument | undefined;
   let externalUrl: string | undefined;
+  let progress: SourceConnectionPage['progress'];
+  if (page.progress !== undefined) {
+    const { labels, current } = page.progress ?? {};
+    if (!Array.isArray(labels) || !labels.length || labels.length > 8
+      || !Number.isInteger(current) || current < 0 || current >= labels.length
+      || Array.from(labels).some(label => !validText(label, 96))) throw Error('response');
+    progress = { labels: [...labels], current };
+  }
   if (page.externalUrl !== undefined) {
     const raw = page.externalUrl;
     if (page.schema !== undefined || page.submitLabel !== undefined || typeof raw !== 'string' || raw.length > 4096 ||
@@ -59,7 +67,8 @@ function checkedPage(page: SourceConnectionPage, revision: number): ConnectionSt
     if (fields.length > 128 || fields.some(field => !inputs.has(field.kind)
       || field.kind === 'secret' && field.defaultValue !== undefined)) throw Error('response');
   }
-  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl };
+  return { revision, title: page.title, description: page.description, submitLabel: page.submitLabel, schema, externalUrl,
+    ...progress && { progress } };
 }
 
 function endpoint(input: string) {

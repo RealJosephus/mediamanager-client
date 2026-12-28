@@ -21,6 +21,11 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const emby = family === 'emby', own = family === 'mediamanager';
   const upnp = emby || (family === 'jellyfin' && !atLeast(info.Version, '10.11'));
   const configPath = 'Startup/Configuration', libraries = 'Library/VirtualFolders';
+  const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
+  /** @param {number} current @returns {Setup['step']} */
+  function stage(current) {
+    return (page, submit) => step({ ...page, progress: { labels: [...labels], current } }, submit);
+  }
   /** @param {string} path @param {AbortSignal | undefined} signal */
   const read = async (path, signal) => (await request(path, { signal })).json();
   /** @param {AbortSignal | undefined} signal */
@@ -70,7 +75,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   }
   /** @param {string} [problem] @returns {Page} */
   function preferences(problem) {
-    return step(form(tr('Set up server'), [target, problem].filter(Boolean).join('\n'), tr('Continue'),
+    return stage(0)(form(tr('Set up server'), [target, problem].filter(Boolean).join('\n'), tr('Continue'),
       fields.map(field => ({ ...field, defaultValue: settings[field.id] ?? field.defaultValue }))), async (values, signal) => {
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
@@ -83,7 +88,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {string} [message] @returns {Page} */
   function libraryPage(message) {
     const description = [message, summary() || tr('No media folders'), tr('New libraries will be created when you finish setup.')];
-    return step(form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
+    return stage(1)(form(tr('Media libraries'), description.filter(Boolean).join('\n'), tr('Continue'), [
       choice(tr('Action'), 'account', [
         { value: 'account', label: tr('Set up administrator') },
         { value: 'browse', label: tr('Browse server folders') },
@@ -114,7 +119,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     if (!Array.isArray(rows)) throw Error('response');
     const folders = rows.filter(row => ['Directory', 'NetworkShare'].includes(row?.Type)
       && typeof row.Path === 'string' && row.Path && row.Path.length <= 4096 && !stack.includes(row.Path));
-    return step(form(tr('Browse server folders'), path || target, tr('Continue'), [
+    return stage(1)(form(tr('Browse server folders'), path || target, tr('Continue'), [
       choice(tr('Media folder'), path ? 'use' : folders.length ? '0' : 'cancel', [
         ...path ? [{ value: 'use', label: tr('Use this folder') }, { value: 'parent', label: tr('Parent folder') }] : [],
         ...folders.map((row, i) => ({ value: String(i), label: String(row.Name || row.Path) })),
@@ -132,7 +137,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {string} [path] @returns {Page} */
   function addFolder(path) {
     const when = { fieldId: 'action', equals: 'add' };
-    return step(form(tr('Add a library'), path || target, tr('Continue'), [
+    return stage(1)(form(tr('Add a library'), path || target, tr('Continue'), [
       choice(tr('Action'), 'add', [{ value: 'add', label: tr('Add library') }, { value: 'cancel', label: tr('Back to libraries') }]),
       { id: 'libraryName', kind: 'text', label: tr('Library name'), required: true, visibleWhen: when },
       { id: 'collection', kind: 'select', label: tr('Content type'), required: true, defaultValue: 'movies', visibleWhen: when,
@@ -160,7 +165,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const when = { fieldId: 'action', equals: 'finish' };
     const description = [message, target, ...details, summary(), configured && originalName,
       tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n');
-    return step(form(tr('Review server setup'), description, tr('Continue'), [
+    return stage(2)(form(tr('Review server setup'), description, tr('Continue'), [
       choice(tr('Action'), 'finish', [
         { value: 'finish', label: configured ? tr('Keep the existing administrator and finish') : tr('Create administrator and finish') },
         { value: 'back', label: tr('Back to libraries') },

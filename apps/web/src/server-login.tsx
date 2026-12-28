@@ -1,4 +1,5 @@
 import type { ProfileRenewal } from '@mediamanager/app-state/profile-lock';
+import type { ServerMatch } from '@mediamanager/app-state/server-probe';
 import { withoutSecrets, type ConnectionFlowRequest, type ConnectionForm } from '@mediamanager/app-state/connection-form';
 import { schemaFieldError, schemaText } from '@mediamanager/app-state/schema-fields';
 import { useMessages } from '@mediamanager/i18n/react';
@@ -13,7 +14,6 @@ import { ChoiceMenu } from './selection-controls';
 import { Icon } from './icon';
 
 type Plugin = RegisteredSourcePluginInfo;
-type Match = { id: string; address: string; serverName?: string };
 
 function serverAddress(input: string) {
   const value = input.trim();
@@ -36,7 +36,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   detect, connect, assist }: {
   plugins: Plugin[]; locale: string; renewing?: ProfileRenewal; adding: boolean; busy: boolean;
   error?: MessageKey; challenge?: ReactNode; allowCode: boolean; clearError(): void;
-  detect(address: string, signal: AbortSignal): Promise<Match | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
+  detect(address: string, signal: AbortSignal, pluginId?: string): Promise<ServerMatch | undefined>; connect(request: ConnectSlotRequest, code: boolean): void;
   assist(request: ConnectionFlowRequest): void;
 }) {
   const t = useMessages(), id = useId();
@@ -44,10 +44,11 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   const [manual, select] = useState(renewing?.pluginId ?? (automatic ? undefined : plugins[0]!.id));
   const [result, identify] = useState<string>(), [checking, check] = useState(false);
   const [serverName, setServerName] = useState<string>();
+  const [setupRequired, setSetupRequired] = useState(false);
   const [waiting, wait] = useState(false), [invalid, invalidate] = useState(false);
   const [invalidField, report] = useState<{ id: string; message: string }>();
   const [review, reviewAddress] = useReducer(value => value + 1, 0);
-  const pending = useRef<{ address: string; controller: AbortController; request: Promise<Match | undefined> }>(undefined);
+  const pending = useRef<{ address: string; controller: AbortController; request: Promise<ServerMatch | undefined> }>(undefined);
   const plugin = plugins.find(item => item.id === (manual ?? result)) ?? automatic ?? plugins[0]!;
   const [values, set] = useState<PluginFieldValues>(() => ({ ...defaultValuesForSchema(plugin.uiSchema),
     ...renewing?.address && { address: renewing.address }, ...renewing?.username && { username: renewing.username },
@@ -62,6 +63,9 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   const endpoint = plugin.serverProbe && schema?.sections.flatMap(section => section.fields).find(field => field.id === 'address');
   const current = typeof values.address === 'string' ? values.address : '';
   const failed = !manual && result === '';
+  const supportsSetup = (source: Plugin) => !renewing && allowCode && source.capabilities.includes('connectionFlow')
+    && !!source.serverProbe?.info?.setupComplete;
+  const canProbe = !manual || supportsSetup(plugin);
   const issue = useMemo(() => {
     if (error !== 'library:loginError') return invalidField;
     const field = schema?.sections.flatMap(section => section.fields).find(field =>
@@ -109,7 +113,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   function resetProbe() {
     pending.current?.controller.abort();
     pending.current = undefined;
-    identify(undefined); check(false); invalidate(false); setServerName(undefined);
+    identify(undefined); check(false); invalidate(false); setServerName(undefined); setSetupRequired(false);
   }
   function changePlugin(next: string) {
     const target = plugins.find(item => item.id === next) ?? automatic!;
@@ -118,21 +122,25 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     set({ ...defaultValuesForSchema(target.uiSchema), ...target.serverProbe && plugin.serverProbe && {
       address: current, username: values.username ?? '', password: values.password ?? '',
     } });
-    if (!next && current) void probe(current);
+    if (current && (!next || supportsSetup(target))) void probe(current, next || undefined);
   }
-  function probe(value: string) {
+  function probe(value: string, selected?: string) {
     const url = serverAddress(value);
     if (!url) { invalidate(true); return; }
     if (pending.current?.address === url) return pending.current;
     pending.current?.controller.abort();
     identify(undefined); check(true);
     const controller = new AbortController();
-    const request = detect(url, controller.signal).catch(() => undefined);
+    const request = detect(url, controller.signal, selected).catch(() => undefined);
     const entry = pending.current = { address: url, controller, request };
     void request.then(found => {
       if (pending.current !== entry) return;
       identify(found?.id ?? ''); check(false);
       setServerName(found?.serverName);
+      const source = found && plugins.find(item => item.id === found.id);
+      const setup = !!(source && supportsSetup(source) && found?.setupRequired);
+      setSetupRequired(setup);
+      if (setup) set(previous => withoutSecrets(source?.uiSchema, withoutSecrets(schema, previous)));
       if (found && found.address !== url) {
         entry.address = found.address;
         change('address', found.address);
@@ -153,22 +161,26 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
       else if (accessField) report({ id: accessField.id, message: t('library:addressError') });
       return;
     }
-    if (url && !manual && !result) {
-      const entry = probe(url)!;
+    if (url && endpoint && canProbe && (result === undefined || failed)) {
+      const entry = probe(url, manual)!;
       wait(true);
       const found = await entry.request;
       wait(false);
-      if (!found) { reviewAddress(); return; }
-      if (pending.current !== entry) return;
-      // Show a corrected API base before credentials are sent to it.
-      if (found.address !== url) { reviewAddress(); return; }
-      const match = plugins.find(item => item.id === found.id);
-      if (!match || !form.current) return;
-      target = match;
-      detectedName = found.serverName;
+      if (!form.current || entry.controller.signal.aborted) return;
+      if (found) {
+        if (pending.current !== entry) return;
+        // Show a corrected API base before credentials are sent to it.
+        if (found.address !== url) { reviewAddress(); return; }
+        const match = plugins.find(item => item.id === found.id);
+        if (!match) return;
+        target = match;
+        detectedName = found.serverName;
+        if (supportsSetup(match) && found.setupRequired) code = 'assist';
+      } else if (!manual) { reviewAddress(); return; }
     }
-    if (code === 'assist') {
+    if (code === 'assist' || setupRequired) {
       if (!url || !allowCode || !target.capabilities.includes('connectionFlow')) return;
+      resetProbe();
       set(previous => withoutSecrets(target.uiSchema, previous));
       assist({ id: createDeviceId(), address: url, pluginId: target.id, deviceId: device.current ??= createDeviceId() });
       return;
@@ -209,19 +221,20 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
           resetProbe(); clear();
           if (!manual) set(prev => ({ address: value, username: prev.username ?? '', password: prev.password ?? '' }));
           else change('address', value);
-          if (!manual && (event.nativeEvent as InputEvent).inputType === 'insertFromPaste' && serverAddress(value)) void probe(value);
+          if (canProbe && (event.nativeEvent as InputEvent).inputType === 'insertFromPaste' && serverAddress(value)) void probe(value, manual);
         }}
         onBlur={() => {
           if (!current || locked) return;
           const url = serverAddress(current);
           if (!url) { invalidate(true); return; }
           if (current !== url) change('address', url);
-          if (!manual && !failed) void probe(url);
+          if (canProbe && !failed) void probe(url, manual);
         }}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           if (!serverAddress(current)) { invalidate(true); reviewAddress(); }
+          else if (setupRequired) void submit('assist');
           else form.current?.querySelector<HTMLInputElement>('.login-credentials input')?.focus();
         }} />
       <div className="server-address-status">
@@ -234,11 +247,12 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
               : null}
       </div>
     </div> : picker}
-    {schema && <div className="login-credentials">
+    {setupRequired && <p className="setup-notice" role="status">{t('library:setupNeeded')}</p>}
+    {!setupRequired && schema && <div className="login-credentials">
       <PluginFields {...props} login schema={endpoint ? partition(schema, false) : schema} />
     </div>}
     {renewing && <p dir="auto">{[renewing.serverName, renewing.username].filter(Boolean).join(' · ')}</p>}
-    {(!renewing || !!extra?.sections.length) && <details ref={advanced} className="login-options" onToggle={event => {
+    {!setupRequired && (!renewing || !!extra?.sections.length) && <details ref={advanced} className="login-options" onToggle={event => {
       const options = event.currentTarget;
       if (!options.open || options.querySelector('input:focus')) return;
       const body = options.closest('.connection-body');
@@ -255,11 +269,11 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     {failure && <p role="alert" className="login-error"><Icon name="warning" size={17} />{failure}</p>}
     <div className="login-actions">
       <button className="primary" disabled={locked}>{locked ? <span role="status">{t(waiting ? 'library:detecting' : 'library:connecting')}</span>
-        : t(renewing ? 'home:reconnect' : adding ? 'library:addSource' : 'library:signIn')}</button>
-      {allowCode && plugin.capabilities.includes('deviceSignIn') && <button type="button" className="secondary"
+        : t(setupRequired ? 'library:setupServer' : renewing ? 'home:reconnect' : adding ? 'library:addSource' : 'library:signIn')}</button>
+      {!setupRequired && allowCode && plugin.capabilities.includes('deviceSignIn') && <button type="button" className="secondary"
         disabled={locked} onClick={() => void submit(true)}>{t('library:deviceSignIn')}</button>}
     </div>
-    {allowCode && accessField && plugin.capabilities.includes('connectionFlow') && (
+    {!setupRequired && allowCode && accessField && plugin.capabilities.includes('connectionFlow') && (
       <button type="button" className="connection-assist" disabled={locked} onClick={() => void submit('assist')}>
         {t('library:connectionFlow')}
       </button>
@@ -287,6 +301,14 @@ export function ConnectionSteps({ flow, locale }: { flow: ConnectionForm; locale
     {busy && <p role="status">{t('library:loading')}</p>}
     {page && <>
       <h3 dir="auto" tabIndex={-1}>{page.title}</h3>
+      {page.progress && <ol className="connection-progress">
+        {page.progress.labels.map((label, index) => <li key={index}
+          aria-current={index === page.progress!.current ? 'step' : undefined}
+          data-complete={index < page.progress!.current || undefined}>
+          <span aria-hidden="true">{index < page.progress!.current ? <Icon name="check" size={14} /> : index + 1}</span>
+          <bdi>{label}</bdi>
+        </li>)}
+      </ol>}
       {page.description && <p className="connection-instructions" dir="auto">{page.description}</p>}
       {page.externalUrl && <div className="mm-connect-qr-card connection-portal">
         {externalImage && <img alt={t('library:externalPageQr', { host: new URL(page.externalUrl).hostname })}

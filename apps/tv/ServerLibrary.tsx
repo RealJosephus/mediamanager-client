@@ -249,6 +249,30 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const credentials = useRef(new Map<string, TextInputHandle>());
   const loginFields = (assistance.active ? assistancePage?.schema : login?.uiSchema)?.sections.flatMap(section => section.fields)
     .filter(field => isUiFieldVisible(field, assistance.form?.values ?? values)) ?? [];
+  const urlField = loginFields.find(field => field.format === 'url');
+  const urlValue = urlField && values[urlField.id];
+  const loginUrl = typeof urlValue === 'string' ? urlValue.trim() : '';
+  const setupProbe = useRef<{ url: string; request: Promise<boolean> } | undefined>(undefined);
+  const [setupAddress, setSetupAddress] = useState<string>();
+  const needsSetup = !!loginUrl && setupAddress === loginUrl;
+  useLayoutEffect(() => {
+    setSetupAddress(undefined);
+    return () => { setupProbe.current = undefined; };
+  }, [hub, login, loginUrl, assistance.active]);
+  function checkSetup(url: string) {
+    if (!hub || !login || renewing || assistance.active || !login.serverProbe?.info?.setupComplete
+      || !login.capabilities.includes('connectionFlow') || !url || url !== loginUrl) return;
+    if (setupProbe.current?.url === url) return setupProbe.current.request;
+    const request = hub.detectSource(url, login.id).then(result => result?.id === login.id && result.setupRequired === true, () => false);
+    setupProbe.current = { url, request };
+    void request.then(required => {
+      if (setupProbe.current?.request !== request || !required) return;
+      setError('');
+      setValues(previous => withoutSecrets(login.uiSchema, previous));
+      setSetupAddress(url);
+    });
+    return request;
+  }
   const firstFieldId = loginFields[0]?.id;
   const [formEntry, setFormEntry] = useState<number>();
   useLayoutEffect(() => {
@@ -1018,8 +1042,17 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     setLegacy(true);
     focus.current = null; setCatalog(undefined); setSearch(''); setQuery(''); setShelf(next);
   };
+  const startAssistance = () => {
+    if (!hub || !login || !loginUrl) { setError(t('library:addressError')); return; }
+    setError('');
+    setValues(previous => withoutSecrets(login.uiSchema, previous));
+    assistance.begin(hub, { pluginId: login.id, deviceId: device.current ??= createLibraryDeviceId(),
+      address: loginUrl, id: createLibraryDeviceId() });
+  };
   const signIn = (withCode = false, submitted = values) => {
     if (!hub || !login) return;
+    const probe = checkSetup(loginUrl);
+    if (needsSetup) { startAssistance(); return; }
     let inputs: SourcePluginFieldValues;
     try { inputs = pluginInputValues(login.uiSchema, submitted, !withCode); }
     catch (error) { setError(error instanceof Error ? error.message : localText('library:formError')); return; }
@@ -1027,6 +1060,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const request = { pluginId: login.id, deviceId: device.current, values: inputs, reauthenticateSlotId: renewing?.slotId,
       serverName: renewing ? undefined : alias.trim() || undefined };
     void run(async () => {
+      if (probe && (await probe || setupProbe.current?.request !== probe)) return;
       const connected = login.directDiscovery ? await hub.openDiscoveryCatalog(login.id, { values: inputs, slotId: renewing?.slotId, reset: resetDiscovery })
         : withCode ? await deviceSignIn.connect(hub, request) : await hub.connectSlot(request);
       if (!connected) return;
@@ -1346,6 +1380,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     {visibleError}
     {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
     {assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
+      {assistancePage?.progress && <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite"
+        accessibilityValue={{ min: 1, now: assistancePage.progress.current + 1, max: assistancePage.progress.labels.length }}
+        className="text-ink text-xl">{assistancePage.progress.current + 1} / {assistancePage.progress.labels.length}
+        {' · '}{assistancePage.progress.labels[assistancePage.progress.current]}</Text>}
       {assistance.form.busy && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
       {!!assistancePage?.description && <Text className="text-secondary text-xl">{assistancePage.description}</Text>}
       {assistancePage?.externalUrl && <ConnectionPortal url={assistancePage.externalUrl} image={assistance.form.externalImage} />}
@@ -1384,7 +1422,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </View> : hub && login ? <FormScroll>
       {!resetDiscovery && renewing && login.discoverySlotsWithKey?.includes(renewing.slotId) &&
         <Text className="text-secondary text-lg">{t('library:discoveryKeySaved')}</Text>}
-      {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])} schema={login.uiSchema} locale={locales.uiLocale}
+      {login.uiSchema && <PluginFields key={login.id} scope={JSON.stringify([login.id, device.current])}
+        schema={needsSetup ? { ...login.uiSchema, sections: login.uiSchema.sections.map(section => ({ ...section,
+          fields: section.fields.filter(field => field === urlField) })).filter(section => section.fields.length) } : login.uiSchema}
+        locale={locales.uiLocale} endEditing={(id, text) => { if (id === urlField?.id) checkSetup(text.trim()); }}
         values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))}
         inputRef={(id, input) => { if (input) credentials.current.set(id, input); else credentials.current.delete(id); }}
         nativeCredentials={!login.directDiscovery} lastInput={inputFields.at(-1)?.id} submit={(id, text) => {
@@ -1392,28 +1433,23 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const current = inputFields.find(field => field.id === id);
           const useText = current?.kind === 'text' || current?.kind === 'secret';
           if (useText) setValues(prev => ({ ...prev, [id]: text }));
-          if (next) credentials.current.get(next.id)?.focus();
+          if (needsSetup && text.trim() === loginUrl) startAssistance();
+          else if (next) credentials.current.get(next.id)?.focus();
           else signIn(false, useText ? { ...values, [id]: text } : values);
         }} />}
-      {!renewing && !login.directDiscovery && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
+      {needsSetup && <Text accessibilityLiveRegion="polite" className="text-ink text-xl">{t('library:setupNeeded')}</Text>}
+      {!needsSetup && !renewing && !login.directDiscovery && <TextInput accessibilityLabel={t('library:sourceLabel')} placeholder={t('library:sourceLabel')}
         className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
         value={alias} editable={!busy} onChangeText={setAlias} onSubmitEditing={() => signIn()} />}
       <View className="flex-row flex-wrap gap-2">
-        {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
-        <Action label={t(login.directDiscovery ? 'common:apply' : renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />
+        {!needsSetup && !renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('deviceSignIn') && <Action primary label={t('library:deviceSignIn')} disabled={busy} press={() => signIn(true)} />}
+        {!needsSetup && <Action label={t(login.directDiscovery ? 'common:apply' : renewing ? 'home:reconnect' : 'library:signIn')} disabled={busy} press={() => signIn()} />}
         {login.directDiscovery && <Action label={t('library:restoreDefaults')} disabled={busy} press={() => {
           setResetDiscovery(true); setValues(restoreSchemaValues(login.uiSchema, undefined)); setError('');
         }} />}
         {!renewing?.isApiKeyAdmin && !(renewing && profile.enabled(renewing.slotId)) && login.capabilities.includes('connectionFlow')
-          && loginFields.some(field => field.format === 'url') && <Action label={t('library:connectionFlow')} disabled={busy} press={() => {
-            const field = loginFields.find(field => field.format === 'url');
-            const address = field && values[field.id];
-            if (typeof address !== 'string' || !address.trim()) { setError(t('library:addressError')); return; }
-            setError('');
-            setValues(previous => withoutSecrets(login.uiSchema, previous));
-            assistance.begin(hub, { pluginId: login.id, deviceId: device.current ??= createLibraryDeviceId(),
-              address: address.trim(), id: createLibraryDeviceId() });
-          }} />}
+          && urlField && <Action label={t(needsSetup ? 'library:setupServer' : 'library:connectionFlow')} primary={needsSetup}
+            preferred={needsSetup} disabled={busy} press={startAssistance} />}
       </View>
     </FormScroll> : hub && sources ? <ScrollView contentContainerStyle={actionListContent}>
       <View className="flex-row flex-wrap gap-3 pb-1">

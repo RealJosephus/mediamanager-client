@@ -514,6 +514,81 @@ async function playIndexedMovie(t, scenario) {
   await page.locator('.detail-start .start:enabled:focus').waitFor();
 }
 for (const engine of [chromium, webkit, firefox]) {
+  test(engine.name() + ' switches from sign-in to first setup and verifies the server before returning', { timeout: 60000 }, async t => {
+    const player = await listen(t, await createPlayerServer());
+    const posts = [];
+    let completed = false;
+    const api = await listen(t, createServer(async (req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', player);
+      res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
+      res.setHeader('Access-Control-Expose-Headers', 'etag');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+      if (req.method === 'POST') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        posts.push([req.url, chunks.length ? JSON.parse(Buffer.concat(chunks)) : null, req.headers['if-match']]);
+        if (req.url === '/Startup/Complete') completed = true;
+        return res.writeHead(204).end();
+      }
+      if (req.url === '/System/Info/Public') return json({
+        ProductName: 'MediaManager', Version: '13.0.0', ServerName: 'Cinema', Id: 'f'.repeat(32), StartupWizardCompleted: completed,
+      });
+      if (req.url === '/Startup/Configuration') { res.setHeader('ETag', '"draft"'); return json({ ServerName: 'Cinema' }); }
+      if (req.url === '/Localization/Options') return json([{ Value: 'en-US', Name: 'English' }]);
+      if (req.url === '/Localization/Cultures') return json([{ TwoLetterISOLanguageName: 'en', DisplayName: 'English' }]);
+      if (req.url === '/Localization/Countries') return json([{ TwoLetterISORegionName: 'US', DisplayName: 'United States' }]);
+      if (req.url === '/Library/VirtualFolders') return json([]);
+      if (req.url === '/Startup/User') return json({ Name: '' });
+      return res.writeHead(404).end();
+    }));
+    const browser = await engine.launch();
+    t.after(() => browser.close());
+    const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const steps = page.locator('.connection-steps');
+    const active = steps.locator('[aria-current=step]');
+    const address = page.getByLabel('Server URL');
+    const password = page.getByLabel('Password', { exact: true });
+    await page.goto(player);
+    await button('Media library').click();
+    await password.fill('never-forward');
+    await address.fill(api);
+    await address.press('Tab');
+    await button('Set up server').waitFor();
+    assert.equal(await password.count(), 0);
+    await button('Set up server').click();
+    await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
+    assert.match(await active.innerText(), /Server settings/);
+    await steps.getByLabel('Server name', { exact: true }).fill('Family');
+    await button('Continue').click();
+    await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
+    assert.match(await active.innerText(), /Media libraries/);
+    await button('Continue').click();
+    await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
+    assert.match(await active.innerText(), /Set up administrator/);
+    assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+    assert.deepEqual(posts, []);
+    await steps.getByLabel('Username', { exact: true }).fill('Owner');
+    await steps.getByLabel('New password', { exact: true }).fill('first-secret');
+    await steps.getByLabel('Repeat new password', { exact: true }).fill('first-secret');
+    await button('Continue').click();
+    await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+    assert.deepEqual(posts.map(row => row[0]), ['/Startup/User', '/Startup/Configuration', '/Startup/Complete']);
+    assert.deepEqual(posts[0][1], { Name: 'Owner', Password: 'first-secret' });
+    assert.equal(posts[1][1].ServerName, 'Family');
+    assert.equal(posts[1][2], '"draft"');
+    assert.doesNotMatch(JSON.stringify(posts), /never-forward/);
+    await button('Done').click();
+    assert.equal(await address.inputValue(), api);
+    assert.equal(await password.inputValue(), '');
+    await address.focus();
+    await address.press('Tab');
+    await page.locator('.server-name').getByText('Cinema').waitFor();
+    await button('Sign in').waitFor();
+  });
+
   test(engine.name() + ' isolates recovery, clears rejected codes and returns to a blank password', { timeout: 60000 }, async t => {
     const player = await listen(t, await createPlayerServer());
     const posts = [];

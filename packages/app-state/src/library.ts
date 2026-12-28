@@ -2344,8 +2344,9 @@ export function createLibraryHub(
       return pluginInfos();
     },
 
-    async detectSource(address: string) {
-      const available = (id: string) => !closed && enabledPlugins.has(id) && !disabling.has(id);
+    async detectSource(address: string, pluginId?: string) {
+      const available = (id: string) => !closed && enabledPlugins.has(id) && !disabling.has(id)
+        && (pluginId === undefined || pluginId === id);
       const candidates = plugins.filter(plugin => available(plugin.manifest.id)).map(plugin => plugin.manifest);
       const detected = await detectServer(address, candidates, options.fetchSource);
       return detected && available(detected.id) ? detected : undefined;
