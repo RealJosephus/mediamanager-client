@@ -432,6 +432,42 @@ export type SourceSubtitleFont =
   | { url: string; attachment: true; fileName?: string; size?: number }
   | { url: string; attachment?: false; size: number };
 
+/** HTTP response field names for a source that distinguishes original bytes
+ * from filtered windows. Names are local to the prepared stream. They never
+ * grant request headers, disclose browser credentials or change CORS. */
+export interface SourceMediaRangeHeaders {
+  /** Source extent in Content-Range syntax and its decimal byte count. */
+  windowRange: string;
+  rawBytes: string;
+  /** Source validators refer to the unmodified file. */
+  sourceTag: string;
+  sourceModified: string;
+  /** Ordered track numbers, optional sparse layout and normalized delivery mode. */
+  tracks: string;
+  layout: string;
+  delivery: string;
+  /** Full-stream statistics must not appear on an indexed window. */
+  retainedBytes: string;
+  removedBytes: string;
+  removedTracks: string;
+}
+
+export function validMediaRangeHeaders(value: unknown): value is SourceMediaRangeHeaders {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const keys: (keyof SourceMediaRangeHeaders)[] = ['windowRange', 'rawBytes', 'sourceTag', 'sourceModified',
+    'tracks', 'layout', 'delivery', 'retainedBytes', 'removedBytes', 'removedTracks'];
+  if (Object.keys(value).length !== keys.length) return false;
+  const seen = new Set(['accept-ranges', 'content-range', 'content-length', 'content-type', 'content-encoding',
+    'etag', 'last-modified', 'location', 'set-cookie', 'authorization', 'cookie']);
+  return keys.every(key => {
+    const name = (value as Record<string, unknown>)[key];
+    if (!Object.hasOwn(value, key) || typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9._-]{0,126}$/u.test(name)
+      || seen.has(name.toLowerCase())) return false;
+    seen.add(name.toLowerCase());
+    return true;
+  });
+}
+
 export interface SourceMatroskaWindows {
   /** Base stream URL returned by the source's negotiated delivery route. */
   endpoint: string;
@@ -511,6 +547,9 @@ export interface SourcePreparedStream {
   qualities: readonly QualityOption[];
   selectedQualityId: string;
   streamStripStats?: SourceStreamStripStats;
+  /** Required with matroskaWindows. Also guards original video, chapter,
+   * font and subtitle ranges when a prepared source bypasses filtering. */
+  rangeHeaders?: SourceMediaRangeHeaders;
   matroskaWindows?: SourceMatroskaWindows;
 }
 

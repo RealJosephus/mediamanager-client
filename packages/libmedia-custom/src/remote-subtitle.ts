@@ -1,5 +1,5 @@
 import { checkMediaStatus, discardMedia, fetchMediaResponse, mediaVersion, parseContentRange, rangeValidator,
-  readMediaRange } from './media-range.ts';
+  readMediaRange, unfilteredMedia, type RangeHeaders } from './media-range.ts';
 import { maxVobSubBytes } from './vobsub-index.ts';
 
 export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx' | 'ttml' | 'sami';
@@ -65,7 +65,7 @@ async function whole(response: Response, limit: number, signal: AbortSignal, app
 
 /** Fetch only a selected track. A separate range probe would waste both an
  * extraction and a round trip, so the first response is also window zero. */
-export async function readRemoteSubtitle(url: string, format: RemoteSubtitleFormat | 'sub', owner: AbortSignal,
+export async function readRemoteSubtitle(url: string, format: RemoteSubtitleFormat | 'sub', owner: AbortSignal, fields?: RangeHeaders,
   onChunk?: (block: Uint8Array) => void, fetcher: typeof fetch = fetch, budget = maxVobSubBytes) {
   const bitmap = format === 'sup' || format === 'mks' || format === 'sub';
   const limit = Math.min(budget, bitmap ? maxVobSubBytes : textLimit);
@@ -100,6 +100,10 @@ export async function readRemoteSubtitle(url: string, format: RemoteSubtitleForm
       headers: start !== undefined ? { Range: 'bytes=' + start + '-' + end } : undefined });
     progress();
     checkMediaStatus(response);
+    if (!unfilteredMedia(response.headers, fields)) {
+      discardMedia(response);
+      throw Error('Unexpected filtered subtitle byte range');
+    }
     return response;
   }
   try {
@@ -115,7 +119,7 @@ export async function readRemoteSubtitle(url: string, format: RemoteSubtitleForm
         for (let start = 0; start < version.size; start += step) {
           const end = Math.min(start + step, version.size) - 1;
           if (start) response = await get(start, end);
-          const part = await readMediaRange(response, start, end, version, () => progress(), signal);
+          const part = await readMediaRange(response, start, end, version, () => progress(), signal, fields);
           append(part.bytes);
         }
         return new File(parts, 'subtitle.' + format);

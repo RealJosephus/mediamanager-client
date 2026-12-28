@@ -31,7 +31,7 @@ import type { MaskFrameSource } from './video-mask-plan';
 import { prepareSubtitleFiles, readRemoteSubtitleFonts, readSubtitleFonts, withSubtitleOverlays, type RemoteCaption } from './subtitle-overlays';
 import type { AssDialogueUpdate } from '@mediamanager/libmedia-custom/ass-overlay';
 import { readFallbackSubtitleFonts, type SubtitleFontList } from '@mediamanager/libmedia-custom/subtitle-fonts';
-import type { SourceAudioTrack, SourceExternalAudioFile, SourceMatroskaWindows, SourceSpatialVideo, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
+import type { SourceAudioTrack, SourceExternalAudioFile, SourceMatroskaWindows, SourceMediaRangeHeaders, SourceSpatialVideo, SourceStreamStripStats } from '@mediamanager/plugin-sdk';
 
 import type { SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 
@@ -437,6 +437,7 @@ export interface NetworkMovie {
   isLive?: boolean;
   url: string; title: string; hasAudio: boolean; contentType?: string; extension?: string; startTime: number;
   fallbackUrl?: string; streamStripStats?: SourceStreamStripStats;
+  rangeHeaders?: SourceMediaRangeHeaders;
   matroskaWindows?: SourceMatroskaWindows;
   renewMatroskaWindows?: () => Promise<SourceMatroskaWindows | undefined>;
   subtitleFonts?: SubtitleFontList;
@@ -474,11 +475,11 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
   const companions = movie.playMethod === 'DirectPlay' && !movie.protectedContent && !movie.isLive ? movie.decoderTracks?.audioFiles : undefined;
   const selectedFile = companions && audioFileAt(companions, movie.audioIndex);
   let cluster: Awaited<ReturnType<typeof openMatroskaWindows>>;
-  if (!files?.length && movie.matroskaWindows && movie.extension === 'mkv' && movie.playMethod === 'DirectPlay' && !movie.contentType) {
+  if (!files?.length && movie.matroskaWindows && movie.rangeHeaders && movie.extension === 'mkv' && movie.playMethod === 'DirectPlay' && !movie.contentType) {
     try {
       const engine = await loadPlaybackDecoder();
       if (engine.IOLoader?.CustomIOLoader) cluster = await openMatroskaWindows({
-        descriptor: movie.matroskaWindows, audioIndices: movie.audioIndices, selectedAudioIndex: movie.audioIndex, signal,
+        descriptor: movie.matroskaWindows, rangeHeaders: movie.rangeHeaders, audioIndices: movie.audioIndices, selectedAudioIndex: movie.audioIndex, signal,
         originalUrl: movie.url, renew: movie.renewMatroskaWindows,
       });
     } catch (error) {
@@ -496,6 +497,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
       // thumbnails. A single missing sheet may need one of these keyframes.
       cuePreviews: !split && !movie.protectedContent && !movie.isLive && !movie.hidePreviews && !movie.isHls && movie.playMethod === 'DirectPlay' && movie.extension === 'mkv'
         && typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function',
+      rangeHeaders: movie.rangeHeaders,
       rangeFallback: !filtered && !split && movie.fallbackUrl && input !== movie.fallbackUrl
         ? { url: movie.fallbackUrl, selected() {
             streamStripStats = { deliveryMode: 'server', fallbackReason: 'Preferred stream route unavailable during a range read' };
@@ -558,7 +560,7 @@ export async function playNetworkMovie(surface: HTMLDivElement, stage: HTMLEleme
     };
   }
   const remoteCaptions: RemoteCaption[] = (movie.externalSubtitles ?? []).map((entry, position) => ({
-    index: entry.index, url: entry.url, format: entry.format, language: entry.language, vobSub: entry.vobSub,
+    index: entry.index, url: entry.url, format: entry.format, language: entry.language, vobSub: entry.vobSub, rangeHeaders: movie.rangeHeaders,
     label: mediaTrackLabel({ title: entry.title, language: entry.format === 'sami' ? undefined : entry.language }, position + 1),
   }));
   const list = movie.subtitleFonts;
@@ -599,6 +601,7 @@ interface MediaInput {
   groupTransport?: PresentationTransport;
   startPaused?: boolean;
   cuePreviews?: boolean;
+  rangeHeaders?: SourceMediaRangeHeaders;
   rangeFallback?: DirectRangeFallback;
   isLive?: boolean;
   input: File | string; title: string; startTime?: number; extension?: string; audioTrackCount?: number; audioIndex?: number;
@@ -658,7 +661,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     // An unseekable source can still play sequentially. A stalled probe must
     // release this session before the source offers another signed stream.
     try {
-      direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback);
+      direct = await openDirectMatroska(input, Engine.IOLoader.FetchIOLoader, signal, fetch, media.rangeFallback, media.rangeHeaders);
     } catch (reason) {
       signal.throwIfAborted();
       if (reason instanceof MediaHttpError) throw reason;
@@ -699,7 +702,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
       ? (fontSignal: AbortSignal) => readSubtitleFonts(file, streams(), fontSignal)
       : (typeof input === 'string' && !media.isLive && !media.isHls
         ? (fontSignal: AbortSignal) => readRemoteSubtitleFonts(
-            media.cluster?.readAttachmentRange ?? direct?.readAttachmentRange ?? input, streams(), fontSignal)
+            media.cluster?.readAttachmentRange ?? direct?.readAttachmentRange ?? input, streams(), fontSignal, undefined, media.rangeHeaders)
         : undefined);
   const textTracks = captions.map(({ input, label, language }) => {
     const url = () => /\.srt$/i.test(input.name) ? subRipToWebVtt(input) : utf8WebVtt(input);

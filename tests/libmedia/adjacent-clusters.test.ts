@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from './alternate-headers.ts';
 import test from 'node:test';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
@@ -24,15 +25,15 @@ test('a trailing SeekHead target never downloads an evicted video Cluster again'
   const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
     concat(seek(start + media.length), tracks, media, cues)));
   const starts: number[] = [];
-  const windows = await openMatroskaWindows({ descriptor: source, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+  const windows = await openMatroskaWindows({ rangeHeaders, descriptor: source, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(input, init) {
       const url = new URL(String(input)), extent = url.searchParams.get('extent');
       const [lo, hi] = (extent ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
       const range = 'bytes ' + lo + '-' + Math.min(file.length - 1, hi) + '/' + file.length;
       if (!extent) return new Response(file.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': range } });
       starts.push(lo);
-      return new Response(compactWindow.slice(), { headers: { 'X-Stream-Window-Range': range, 'X-Stream-Keep-Tracks': '1,3',
-        'X-Stream-Raw-Bytes': String(hi - lo + 1), ...url.searchParams.has('layout') && { 'X-Stream-Window-Layout': 'sparse' } } });
+      return new Response(compactWindow.slice(), { headers: { 'Test-File-Window-Range': range, 'Test-File-Keep-Tracks': '1,3',
+        'Test-File-Raw-Bytes': String(hi - lo + 1), ...url.searchParams.has('layout') && { 'Test-File-Window-Layout': 'sparse' } } });
     } });
   assert.ok(windows);
   const io = windows.createLoader(class {});
@@ -66,7 +67,7 @@ test('only verified Cluster boundaries advance sparse stripping beyond the cue i
     const second = file.length - sibling.length - tail.length, third = file.length - tail.length;
     assert.deepEqual(parseMatroskaHeaderIndex(file)!.clusterOffsets, [first, second, third]);
     const starts: number[] = [];
-    const windows = await openMatroskaWindows({ descriptor: source, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    const windows = await openMatroskaWindows({ rangeHeaders, descriptor: source, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
         const url = new URL(String(input)), extent = url.searchParams.get('extent');
         const [lo, hi] = (extent ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
@@ -78,8 +79,8 @@ test('only verified Cluster boundaries advance sparse stripping beyond the cue i
         const gap = Uint8Array.of(0xec, 0x84, 0, length >>> 16, length >>> 8, length);
         const encoded = lo === first ? compactWindow : concat(Uint8Array.of(...cluster, 0xff), time, gap,
           lo === second ? sound : new Uint8Array());
-        return new Response(encoded.slice(), { headers: { 'X-Stream-Window-Range': range, 'X-Stream-Keep-Tracks': '1,3',
-          'X-Stream-Raw-Bytes': String(hi - lo + 1), ...lo !== first && { 'X-Stream-Window-Layout': 'sparse' } } });
+        return new Response(encoded.slice(), { headers: { 'Test-File-Window-Range': range, 'Test-File-Keep-Tracks': '1,3',
+          'Test-File-Raw-Bytes': String(hi - lo + 1), ...lo !== first && { 'Test-File-Window-Layout': 'sparse' } } });
       } });
     assert.ok(windows);
     const readers = [windows.createLoader(class {}), windows.createLoader(class {})];

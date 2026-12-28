@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -78,7 +79,7 @@ export async function verifyWideTracks(t, { load, listen, proxy }) {
   for (const [i, id] of [257, 65540].entries()) {
     assert.deepEqual(decode(bytes, i), audio[i]);
     const selected = [];
-    const windows = await openMatroskaWindows({ descriptor: { endpoint: server + '/movie?streamDelivery=auto',
+    const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: server + '/movie?streamDelivery=auto',
       windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' },
       signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: i ? 7 : 3,
       async fetcher(input, init) {

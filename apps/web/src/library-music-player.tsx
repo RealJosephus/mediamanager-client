@@ -85,7 +85,7 @@ export function LibraryMusicPlayer({ entry, library, remote, listening, playback
       || output.stream.playMethod !== 'DirectPlay' || output.stream.protectedContent) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 15000);
-    void inspectBookChapters(output.stream.url, controller.signal).then(chapters => {
+    void inspectBookChapters(output.stream.url, controller.signal, output.stream.rangeHeaders).then(chapters => {
       if (!controller.signal.aborted && chapters?.length) setBook({ stream: output.stream.id, chapters });
     }).catch(() => undefined).finally(() => window.clearTimeout(timer));
     return () => { controller.abort(); window.clearTimeout(timer); };

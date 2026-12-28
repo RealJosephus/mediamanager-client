@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { rangeHeaders } from '../media-range-headers.mjs';
 import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
@@ -318,7 +319,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const response = await transport(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store',
           referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2500) });
         if (!response.ok) continue;
-        const mode = response.headers.get('X-Stream-Strip-Mode');
+        const mode = response.headers.get(rangeHeaders.delivery);
         const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
           : response.redirected ? 'redirect-302' : undefined;
         if (!deliveryMode) return { url: original.href };
@@ -505,7 +506,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         else playback = music;
         const quality = direct ? options.qualityId === 'auto' && source.SupportsTranscoding ? 'auto' : 'original'
           : rate ? 'mp3:' + Math.min(rate, ceiling) : 'auto';
-        return { id: music.id, mediaSourceId: music.sourceId, ...(direct ? await resolveDelivery(url) : { url: url.href }), playMethod: music.playMethod,
+        return { id: music.id, mediaSourceId: music.sourceId, rangeHeaders, ...(direct ? await resolveDelivery(url) : { url: url.href }), playMethod: music.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
           externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs, ...timeline,
@@ -882,7 +883,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
-            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, ...delivery, matroskaWindows,
+            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, ...delivery, matroskaWindows,
             recovery: recovery(source, playback.playMethod, metadata.protectedContent),
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio),
@@ -906,7 +907,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: String(source.Id), playMethod,
           activeEncoding: true, started: false, position, paused: false };
         return {
-          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
+          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
           audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
           ...(associatedTracks.length ? { serverAudioSelection: true } : {}),

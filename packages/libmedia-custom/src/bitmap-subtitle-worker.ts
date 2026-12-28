@@ -5,10 +5,11 @@ import { initWasm, DvbParser, VobSubParserLowLevel } from 'libbitsub';
 import { SupTimeline } from './sup-timeline.ts';
 import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { readRemoteSubtitle } from './remote-subtitle.ts';
+import type { RangeHeaders } from './media-range.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 import type { BroadcastTrack } from './broadcast-subtitle.ts';
 
-export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
+export interface BitmapRemote { url: string; format: 'sup' | 'mks'; rangeHeaders?: RangeHeaders }
 export type BitmapRequest = (({ file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote }
   | { embedded: true }) & { pgsModule: string }) | { index: number; phase?: number; time?: number } | { update: BitmapUpdate; position: number };
 interface HistoryMask {
@@ -192,7 +193,7 @@ async function loadPgs(source: File | BitmapRemote) {
     } finally { reader.releaseLock(); }
   } else {
     let published = 0, last = 0;
-    file = await readRemoteSubtitle(source.url, source.format, new AbortController().signal, block => {
+    file = await readRemoteSubtitle(source.url, source.format, new AbortController().signal, source.rangeHeaders, block => {
       sup.feed(block);
       const now = performance.now(), count = sup.timeline.displays.length;
       if (count > published && (!published || now - last >= 100)) {
@@ -263,7 +264,7 @@ async function handle(data: BitmapRequest) {
     if (!('index' in data)) {
       let file: File | undefined;
       if ('remote' in data && data.remote.format === 'mks') {
-        file = await readRemoteSubtitle(data.remote.url, 'mks', new AbortController().signal);
+        file = await readRemoteSubtitle(data.remote.url, 'mks', new AbortController().signal, data.remote.rangeHeaders);
       } else if ('remote' in data) {
         await loadPgs(data.remote);
         return;

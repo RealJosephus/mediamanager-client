@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
 import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
@@ -71,7 +72,7 @@ test('a trailing file cannot supply an indexed Cluster for an earlier track tabl
   otherTrack[index.firstCluster! - 4] = 9;
   for (const file of [altered, otherTrack, movie.slice(0, -1), linked]) {
     const calls: string[] = [];
-    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {

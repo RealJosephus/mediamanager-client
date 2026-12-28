@@ -22,7 +22,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  isMediaAddress, scopedMediaLink, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  isMediaAddress, scopedMediaLink, validMediaRangeHeaders, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -1591,7 +1591,14 @@ export function createLibraryHub(
     return output;
   }
 
+  function sameRangeHeaders(previous: SourcePreparedStream, next: SourcePreparedStream) {
+    const fields = previous.rangeHeaders, renewed = next.rangeHeaders;
+    if (!fields || !renewed) return fields === renewed;
+    return (Object.keys(fields) as (keyof typeof fields)[]).every(key => fields[key].toLowerCase() === renewed[key].toLowerCase());
+  }
+
   function currentStream(stream: SourcePreparedStream) {
+    if ((stream.matroskaWindows !== undefined || stream.rangeHeaders !== undefined) && !validMediaRangeHeaders(stream.rangeHeaders)) return false;
     if (stream.timelineStartMs !== undefined && !playbackMilliseconds(stream.timelineStartMs)) return false;
     if (stream.segments !== undefined && (!Array.isArray(stream.segments) || !stream.segments.every(segment =>
       segment && ['intro', 'outro', 'preview', 'commercial', 'recap'].includes(segment.kind)
@@ -3422,6 +3429,7 @@ export function createLibraryHub(
         if (!current()) throw new Error('request');
         await grant.verify();
         if (!current() || next.id !== binding.sourceSessionId || !currentStream(next) || !sameDecoderFiles(previous, next)
+          || !sameRangeHeaders(previous, next)
           || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
           || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
           || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod

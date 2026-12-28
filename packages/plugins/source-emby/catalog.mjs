@@ -1,5 +1,6 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
+import { rangeHeaders } from '../media-range-headers.mjs';
 import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
@@ -610,7 +611,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         else playback = music;
         const quality = direct ? options.qualityId === 'auto' && source.SupportsTranscoding ? 'auto' : 'original'
           : rate ? 'mp3:' + rate : 'auto';
-        return { id: music.id, mediaSourceId: music.sourceId, url: url.href, playMethod: music.playMethod,
+        return { id: music.id, mediaSourceId: music.sourceId, rangeHeaders, url: url.href, playMethod: music.playMethod,
           contentType: direct ? direct.contentType : 'audio/mpeg', isHls: false, hasAudio: true,
           audioIndex, audioIndices, audioTracks: audioIndices.map(index => ({ index })),
           externalSubtitles: [], subtitleIndices: [], selectedQualityId: quality, qualities, timelineStartMs, ...timeline,
@@ -936,7 +937,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
             playMethod: streamUrl ? 'Transcode' : directStream ? 'DirectStream' : 'DirectPlay',
             activeEncoding: !!streamUrl || playlist, started: false, position, paused: false, tracks: { audio: audioIndex } };
           return {
-            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
+            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
             recovery: recovery(playback.playMethod, url),
             ...(originalFile && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
@@ -968,7 +969,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
-          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, url: url.href,
+          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
           recovery: recovery(playback.playMethod, url),
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),

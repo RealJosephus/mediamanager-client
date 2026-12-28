@@ -44,7 +44,7 @@ export async function verifyLibraryVobSub(t, viewer, id, types, packets) {
       assert.ok(url.pathname.endsWith('/Subtitles/' + track.index + '/0/Stream.dvdsub'));
       url.search = '';
       assert.ok([401, 403].includes((await fetch(url)).status));
-      const file = await readRemoteSubtitle(track.url, track.format, t.signal);
+      const file = await readRemoteSubtitle(track.url, track.format, t.signal, stream.rangeHeaders);
       const bytes = Buffer.from(await file.arrayBuffer());
       assert.deepEqual(probe('pipe:0', bytes), [packets[index]]);
       const slice = await fetch(track.url, { headers: { Range: 'bytes=8-47' } });

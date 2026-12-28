@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
 import { openDirectMatroska } from '../../packages/libmedia-custom/src/direct-matroska.ts';
 
@@ -129,7 +130,7 @@ test('a direct font must match the playing edition and its recovery cannot switc
     if (fault.startsWith('hidden')) headers.delete('Content-Range');
     if (fault === 'filtered') headers.set('X-Stream-Window-Layout', 'sparse');
     return new Response(new Uint8Array(fault === 'short' ? 15 : 16).fill(primary ? 1 : 2), { status: 206, headers });
-  }, { url: backup, selected: () => { switched++; } });
+  }, { url: backup, selected: () => { switched++; } }, rangeHeaders);
   assert.ok(source?.readAttachmentRange && source.previewRange);
   const video = source.createLoader(class {});
   assert.equal(await video.read(new Uint8Array(8)), 8);
@@ -221,7 +222,7 @@ test('indexed playback pins the first GET validators without another size probe 
   for (const mismatch of changed) {
     requests.length = 0;
     headers = new Headers(normal);
-    const opened = await openDirectMatroska(url, Input, t.signal, request);
+    const opened = await openDirectMatroska(url, Input, t.signal, request, undefined, rangeHeaders);
     assert.ok(opened?.previewRange);
     const a = opened.createLoader(class {}), b = opened.createLoader(class {});
     await assert.rejects(opened.previewRange(0, 9, t.signal), /Unavailable/);
@@ -321,7 +322,7 @@ test('a stalled origin resumes the exact suffix while a paused decoder keeps its
         pull() { ready.resolve(); },
         cancel() { releases++; return new Promise(() => {}); },
       }, { highWaterMark: 0 }), { status: 206, headers });
-    }, { url: backup, selected: () => { switched++; } });
+    }, { url: backup, selected: () => { switched++; } }, rangeHeaders);
     assert.ok(source);
     const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
     if (phase === 'body') {
@@ -415,7 +416,7 @@ test('a direct route needs a strong tag or date before resuming the same movie a
       if (date) headers.set('Last-Modified', 'Sun, 06 Nov 1994 08:49:37 GMT');
       if (weak) headers.set('ETag', 'W/"cut"');
       return new Response(new Uint8Array(8).fill(entry === url ? 1 : 2), { status: 206, headers });
-    }, { url: backup, selected: () => { switched++; } });
+    }, { url: backup, selected: () => { switched++; } }, rangeHeaders);
     assert.ok(source?.readAttachmentRange);
     const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
     assert.equal(await decoder.read(sample), 8);
@@ -444,7 +445,7 @@ test('a failed first response cannot bind the edition before any media bytes arr
     const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
     if (entry === url) headers.set('ETag', '"unused"');
     return new Response(new Uint8Array(entry === url ? 0 : 8).fill(start), { status: 206, headers });
-  }, { url: backup, selected: () => { switched++; } });
+  }, { url: backup, selected: () => { switched++; } }, rangeHeaders);
   assert.ok(source);
   const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
   for (const start of [0, 8]) {
@@ -531,7 +532,7 @@ test('a rotated redirect resumes the missing suffix and shares the validated rou
     return new Response(body, { status: 206, headers: {
       'Content-Range': 'bytes ' + start + '-' + limit + '/' + length, ETag: etag,
     } });
-  }, { url: backup, selected: () => { switched++; } });
+  }, { url: backup, selected: () => { switched++; } }, rangeHeaders);
   assert.ok(source?.previewRange);
   const a = source.createLoader(class {}), b = source.createLoader(class {}), sample = new Uint8Array(8);
   assert.equal(await a.read(sample), 8);
@@ -568,7 +569,7 @@ test('a seek abandons a pending fallback body and keeps the original playback ro
     return new Response(body, { status: 206, headers: {
       'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length, ETag: '"cut"',
     } });
-  }, { url: backup, selected: () => { switched = true; } });
+  }, { url: backup, selected: () => { switched = true; } }, rangeHeaders);
   assert.ok(source);
   const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
   assert.equal(await decoder.read(sample), 8);
@@ -630,7 +631,7 @@ test('authorization failures and changed fallback bytes cannot silently reroute 
       if (fail && problem === 'layout') headers.set('X-Stream-Window-Layout', 'sparse');
       if (fail && problem === 'missing') headers.delete('Content-Range');
       return new Response(new Uint8Array(8), { status: 206, headers });
-    }, { url: backup, selected: () => { switched = true; } });
+    }, { url: backup, selected: () => { switched = true; } }, rangeHeaders);
     assert.ok(source);
     const errors: string[] = [];
     const decoder = source.createLoader(class {}, error => errors.push(error.message)), sample = new Uint8Array(8);
@@ -690,7 +691,7 @@ test('a direct decoder rejects transformed or inconsistently framed responses be
     const source = await openDirectMatroska(url, Input, t.signal, async () => new Response(new ReadableStream<Uint8Array>({
       pull() { assert.fail('Unexpected media body read'); },
       cancel() { cancelled = true; },
-    }, { highWaterMark: 0 }), { status, headers }));
+    }, { highWaterMark: 0 }), { status, headers }), undefined, rangeHeaders);
     assert.ok(source);
     const out = new Uint8Array(4).fill(42);
     assert.ok(await source.createLoader(class {}).read(out) < 0);

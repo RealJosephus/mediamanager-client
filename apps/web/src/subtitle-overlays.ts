@@ -1,6 +1,7 @@
 import { mediaTrackLabel, message as t } from '@mediamanager/i18n';
 import { inspectBitmapSidecar, maxVobSubBytes, readVobSubTracks, type LocalCaption } from '@mediamanager/libmedia-custom/local-library';
 import { readRemoteSubtitle, type RemoteSubtitleFormat } from '@mediamanager/libmedia-custom/remote-subtitle';
+import type { SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
 import { subRipToWebVtt } from '@mediamanager/libmedia-custom/subrip';
 import { readRemoteSubtitleFonts, readSubtitleFonts } from '@mediamanager/libmedia-custom/subtitle-fonts';
 import { parseWebVttCues, readSubtitleText, utf8WebVtt, type TextCue } from '@mediamanager/libmedia-custom/subtitle-text';
@@ -14,6 +15,7 @@ import { createCueDelay, createTimedCueReader } from './video-cues';
 export { parseWebVttCues, readRemoteSubtitleFonts, readSubtitleFonts };
 
 export interface RemoteCaption {
+  rangeHeaders?: SourceMediaRangeHeaders;
   index: number;
   label: string;
   language?: string;
@@ -318,7 +320,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       } else if (binding && remoteEntry && (remoteEntry.format === 'sami' || remoteEntry.format === 'ttml')) {
         const [{ createDocumentOverlay, inspectSami }, input] = await Promise.all([
           import('@mediamanager/libmedia-custom/document-subtitles'),
-          cachedRemote.get(binding.owner) ?? readRemoteSubtitle(remoteEntry.url, remoteEntry.format, request.signal),
+          cachedRemote.get(binding.owner) ?? readRemoteSubtitle(remoteEntry.url, remoteEntry.format, request.signal, remoteEntry.rangeHeaders),
         ]);
         if (!live()) return;
         remember(binding.owner, input);
@@ -352,10 +354,10 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         const { createBitmapOverlay } = await import('@mediamanager/libmedia-custom/bitmap-overlay');
         const { url, vobSub } = remoteEntry;
         if (!vobSub || new URL(url).origin !== new URL(vobSub.url).origin) throw Error('Invalid VobSub file pair');
-        const index = cachedRemote.get(url) ?? await readRemoteSubtitle(url, 'idx', request.signal);
+        const index = cachedRemote.get(url) ?? await readRemoteSubtitle(url, 'idx', request.signal, remoteEntry.rangeHeaders);
         const entry = (await readVobSubTracks(index, request.signal))[vobSub.track];
         if (!entry) throw Error('VobSub track unavailable');
-        const data = cachedRemote.get(vobSub.url) ?? await readRemoteSubtitle(vobSub.url, 'sub', request.signal,
+        const data = cachedRemote.get(vobSub.url) ?? await readRemoteSubtitle(vobSub.url, 'sub', request.signal, remoteEntry.rangeHeaders,
           undefined, fetch, maxVobSubBytes - index.size);
         if (request.signal.aborted || signal.aborted) return;
         if (data.size + index.size > maxVobSubBytes) throw Error('VobSub file pair exceeds size limit');
@@ -369,11 +371,11 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
         const cached = cachedRemote.get(id);
         if (cached) remember(id, cached);
         overlay = await createBitmapOverlay({ ...surface, onInk, video, signal: request.signal,
-          ...(cached ? { file: cached } : { remote: { url: remoteEntry.url, format: remoteEntry.format } }),
+          ...(cached ? { file: cached } : { remote: { url: remoteEntry.url, format: remoteEntry.format, rangeHeaders: remoteEntry.rangeHeaders } }),
           onComplete: file => { if (!request.signal.aborted && !signal.aborted) remember(id, file); },
           onError: () => { if (!request.signal.aborted) reportUnreadable(remoteEntry.label); } });
       } else if (remoteEntry) {
-        const remoteFile = cachedRemote.get(id) ?? await readRemoteSubtitle(remoteEntry.url, remoteEntry.format, request.signal);
+        const remoteFile = cachedRemote.get(id) ?? await readRemoteSubtitle(remoteEntry.url, remoteEntry.format, request.signal, remoteEntry.rangeHeaders);
         if (request.signal.aborted || signal.aborted) return;
         remember(id, remoteFile);
         if (remoteEntry.format === 'vtt' || remoteEntry.format === 'srt') {

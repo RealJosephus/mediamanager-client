@@ -1,3 +1,6 @@
+import type { SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
+export type RangeHeaders = Readonly<SourceMediaRangeHeaders>;
+
 /** Keep the status of an actual media response. The address, reason phrase
  * and response body must never become part of a playback diagnostic. */
 export class MediaHttpError extends Error {
@@ -122,18 +125,20 @@ export function singleMediaBody(headers: Headers) {
     && !/(?:^|,)\s*multipart\//iu.test(headers.get('Content-Type') ?? '');
 }
 
-const transformHeaders = ['X-Stream-Raw-Bytes', 'X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks',
-  'X-Stream-Keep-Tracks', 'X-Stream-Window-Range', 'X-Stream-Window-Layout',
-  'X-Stream-Source-ETag', 'X-Stream-Source-Last-Modified'];
-
-export function originalMediaBytes(headers: Headers) {
+export function originalMediaBytes(headers: Headers, fields?: RangeHeaders) {
   return singleMediaBody(headers) && validVersionFields(headers.get('ETag'), headers.get('Last-Modified'))
-    && (headers.get('X-Stream-Stripped-Bytes') ?? '0') === '0'
-    && !transformHeaders.some(name => headers.has(name));
+    && unfilteredMedia(headers, fields);
+}
+
+export function unfilteredMedia(headers: Headers, fields?: RangeHeaders) {
+  if (!fields) return true;
+  return /^0+$/u.test(headers.get(fields.removedBytes) ?? '0')
+    && ![fields.rawBytes, fields.retainedBytes, fields.removedTracks, fields.tracks, fields.windowRange,
+      fields.layout, fields.sourceTag, fields.sourceModified].some(name => headers.has(name));
 }
 
 export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion,
-  received?: (bytes: number) => void, signal?: AbortSignal) {
+  received?: (bytes: number) => void, signal?: AbortSignal, fields?: RangeHeaders) {
   if (signal?.aborted) { discardMedia(response); signal.throwIfAborted(); }
   checkMediaStatus(response);
   const range = parseContentRange(response.headers.get('Content-Range'));
@@ -141,7 +146,7 @@ export async function readMediaRange(response: Response, start: number, end: num
   const date = response.headers.get('Last-Modified');
   const modified = modificationDate(date);
   const length = response.headers.get('Content-Length');
-  if (response.status !== 206 || !originalMediaBytes(response.headers)
+  if (response.status !== 206 || !originalMediaBytes(response.headers, fields)
     || !range || range.start !== start || range.end !== Math.min(end, range.size - 1)
     || (length !== null && (!/^\d+$/.test(length) || Number(length) !== range.end - range.start + 1))
     || (expected && (range.size !== expected.size || !matchesMediaVersion(expected, etag, date)))) {
@@ -156,11 +161,11 @@ export async function readMediaRange(response: Response, start: number, end: num
 /** A direct font request may have a CORS-hidden Content-Range. A visible
  * extent must be exact, including the total if playback already knows it. */
 export async function readAttachmentResponse(response: Response, start: number, end: number, signal: AbortSignal,
-  progress: (count: number) => void, expected?: MediaVersion) {
+  progress: (count: number) => void, expected?: MediaVersion, fields?: RangeHeaders) {
   const headers = response.headers, extent = headers.get('Content-Range');
   const range = parseContentRange(extent), length = headers.get('Content-Length');
   const version = mediaVersion(range?.size ?? 0, headers);
-  if (response.status !== 206 || !originalMediaBytes(headers)
+  if (response.status !== 206 || !originalMediaBytes(headers, fields)
     || (extent !== null && (range?.start !== start || range.end !== end))
     || (length !== null && (!/^\d+$/.test(length) || Number(length) !== end - start + 1))
     || expected && (expected.size !== version.size || !matchesMediaVersion(expected, headers.get('ETag'), headers.get('Last-Modified')))) {

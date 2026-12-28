@@ -13,7 +13,11 @@ async function collectFiles(dir: string): Promise<string[]> {
   for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name === '.expo' || entry.name === 'node_modules' || entry.name === 'dist' || entry.name === 'target' || entry.name === 'android' || entry.name === 'ios') continue;
+      if (['.expo', 'node_modules', 'dist', 'target'].includes(entry.name)) continue;
+      // Expo generates projects at the app root. The platform directories
+      // inside each native module contain the actual shipped host code.
+      if (dir === join(repoRoot, 'apps', 'tv') && ['android', 'ios'].includes(entry.name)) continue;
+      if (dir.startsWith(join(repoRoot, 'apps')) && ['.gradle', '.build', 'build', 'Pods', 'gen'].includes(entry.name)) continue;
       files.push(...await collectFiles(full));
     } else {
       files.push(full);
@@ -32,20 +36,19 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
     join(repoRoot, 'packages', 'sqlite-engine', 'schema'),
     join(repoRoot, 'packages', 'app-state', 'src'),
     join(repoRoot, 'packages', 'i18n', 'src'),
+    join(repoRoot, 'packages', 'libmedia-custom', 'src'),
+    join(repoRoot, 'packages', 'broadcast-subtitles'),
+    join(repoRoot, 'packages', 'subtitle-layout'),
     join(repoRoot, 'apps', 'web', 'src'),
     join(repoRoot, 'apps', 'tv'),
-    join(repoRoot, 'apps', 'tauri', 'desktop', 'src'),
-    join(repoRoot, 'apps', 'tauri', 'mobile', 'src'),
-    join(repoRoot, 'apps', 'tauri', 'mobile', 'android'),
-    join(repoRoot, 'apps', 'tauri', 'mobile', 'ios'),
-    join(repoRoot, 'apps', 'tauri', 'playback'),
-    join(repoRoot, 'apps', 'tauri', 'storage', 'src'),
+    join(repoRoot, 'apps', 'tauri'),
   ];
 
   const plugins = await readdir(join(repoRoot, 'packages', 'plugins'), { withFileTypes: true });
   const ids = plugins.filter(entry => entry.isDirectory()).map(entry => entry.name.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
   const forbiddenIds = new RegExp('\\b(?:' + ids.join('|') + ')\\b', 'i');
-  const forbiddenTokens = /\b(jellyfin|emby|bilibili|youtube|dandanplay|x-stream-strip-mode|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb|sourceBilibili|sourceYoutube|BlockedChannels|BlockedMediaFolders|EnableLyricManagement)\b/i;
+  const forbiddenTokens = /\b(jellyfin|emby|bilibili|youtube|dandanplay|alist|x-stream-[\w-]+|x-connect-usertoken|misaka_danmu|serverKind|server_kind|sourceMediaManager|sourceJellyfin|sourceEmby|sourceTmdb|sourceBilibili|sourceYoutube|BlockedChannels|BlockedMediaFolders|EnableLyricManagement)\b/i;
+  const sourceFields = /\b(?:PlaybackPositionTicks|RunTimeTicks|StartPositionTicks|PositionTicks|MediaSourceId|UserViews|PlaySessionId|AudioStreamIndex|SubtitleStreamIndex|MediaStreams|DateLastMediaAdded)\b/;
   const forbiddenPluginImport = /packages\/plugins\/[a-z0-9-]+/i;
   const forbiddenNativeControls = /<select\b|type=['"]checkbox['"]/i;
   const forbiddenPreReleaseMigration = /user_version|001-vertical|002-multi|ALTER\s+TABLE/i;
@@ -53,13 +56,12 @@ test('host packages and apps remain strictly protocol-neutral with zero hardcode
   for (const root of hostRoots) {
     for (const file of await collectFiles(root)) {
       const rel = relative(repoRoot, file).replaceAll('\\', '/');
-      if (rel.startsWith('apps/tauri/')) {
-        if (!/\.(rs|kt|swift|m|mm)$/.test(rel) || rel.includes('/tests/')) continue;
-      } else if (!/\.(ts|tsx|js|mjs|json|sql)$/.test(file)) continue;
+      if (rel.includes('/tests/') || !/\.(?:ts|tsx|js|mjs|json|sql|rs|kt|java|swift|m|mm|h|hpp|inc|c|cpp|frag|vert)$/.test(file)) continue;
       const content = await readFile(file, 'utf8');
       assert.equal(forbiddenIds.test(content), false, 'Plugin identity in host file: ' + rel);
 
       assert.equal(forbiddenTokens.test(content), false, `Protocol/plugin name leak in host file: ${rel}`);
+      assert.equal(sourceFields.test(content), false, `Source response field in host file: ${rel}`);
       assert.equal(forbiddenPluginImport.test(content), false, `Hardcoded plugin directory import in host file: ${rel}`);
       assert.equal(forbiddenPreReleaseMigration.test(content), false, `Pre-release schema migration artifact in: ${rel}`);
       if (rel.startsWith('apps/web/src/')) {

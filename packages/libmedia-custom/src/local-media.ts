@@ -1,4 +1,4 @@
-import { fetchMediaResponse, rangeValidator, readMediaRange, type MediaVersion } from './media-range.ts';
+import { fetchMediaResponse, rangeValidator, readMediaRange, type MediaVersion, type RangeHeaders } from './media-range.ts';
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
 import { inspectStandaloneAudio } from './standalone-audio.ts';
@@ -163,7 +163,7 @@ async function mp4Tracks(file: Pick<Blob, 'size'> & { slice(start: number, end: 
 
 /** Older catalogs may omit M4B chapters. Skip the audio payload by
  * following MP4 box extents and cache only the pages that contain metadata. */
-export async function inspectBookChapters(address: string, signal: AbortSignal) {
+export async function inspectBookChapters(address: string, signal: AbortSignal, fields?: RangeHeaders) {
   const url = new URL(address);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return;
   const block = 64 * 1024;
@@ -179,7 +179,7 @@ export async function inspectBookChapters(address: string, signal: AbortSignal) 
     const validator = rangeValidator(version);
     if (validator) headers.set('If-Range', validator);
     const response = await fetchMediaResponse(fetch, url, { signal, headers, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
-    const data = await readMediaRange(response, start, end, version, undefined, signal);
+    const data = await readMediaRange(response, start, end, version, undefined, signal, fields);
     version ??= { size: data.size, etag: data.etag, modified: data.modified };
     pages.set(index, data.bytes);
     return data.bytes;

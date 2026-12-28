@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
 import { readFallbackSubtitleFonts, readRemoteSubtitleFonts, readSubtitleFontFaces, webFontBudget } from '../../packages/libmedia-custom/src/subtitle-fonts.ts';
 
@@ -268,7 +269,7 @@ test('font reads reject transformed bodies, malformed lengths and cross-edition 
     }), { status: 206, headers });
   });
   const fonts = await readRemoteSubtitleFonts('https://library.example/movie.mkv',
-    variants.map((_, i) => attachment(10000 * i, 3)), t.signal);
+    variants.map((_, i) => attachment(10000 * i, 3)), t.signal, undefined, rangeHeaders);
   assert.deepEqual(fonts, [Uint8Array.of(1, 2, 5), Uint8Array.of(1, 2, 8)]);
   assert.deepEqual(cancelled, [0, 1, 2, 3, 4, 6, 7]);
 });

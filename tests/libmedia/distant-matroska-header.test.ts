@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { matroskaElementHeader, parseMatroskaHeaderIndex, readMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
@@ -27,7 +28,7 @@ test('distant track tables and clocks use only verified segment boundaries and p
     const start = file.length - cluster.length;
     const requests: string[] = [];
     let filtered = 0;
-    const windows = await openMatroskaWindows({
+    const windows = await openMatroskaWindows({ rangeHeaders,
       descriptor: { endpoint: 'https://library.example/media', windowParameter: 'extent', tracksParameter: 'retain' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {

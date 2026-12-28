@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
 import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import {
@@ -19,7 +20,7 @@ test('out-of-range Matroska numbers and ambiguous source stream indices cannot s
     const file = concat(ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array()), ebmlElement([0x18, 0x53, 0x80, 0x67],
       concat(tracks, cues(tracks.length + cues(0).length), compactWindow)));
     let reads = 0;
-    const result = await openMatroskaWindows({ descriptor, audioIndices: indices, selectedAudioIndex: indices[0], signal: t.signal,
+    const result = await openMatroskaWindows({ rangeHeaders, descriptor, audioIndices: indices, selectedAudioIndex: indices[0], signal: t.signal,
       async fetcher() {
         reads++;
         return new Response(file.slice(), { status: 206, headers: { 'Content-Range': 'bytes 0-' + (file.length - 1) + '/' + file.length } });
@@ -44,7 +45,7 @@ test('extended headers serve playback and font slices even when the track table 
       concat(fields, cues(fields.length + cues(0).length), ebmlElement([0x1f, 0x43, 0xb6, 0x75], compactWindow.subarray(5)), attachments)));
     const ranges: string[] = [];
     let replaced = false;
-    const windows = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(_, init) {
         const headers = new Headers(init?.headers), range = headers.get('Range')!;
@@ -79,7 +80,7 @@ test('extended headers serve playback and font slices even when the track table 
 test('a cued keyframe within a partial playback prefix needs no additional timeline read', async t => {
   const file = indexedMovie();
   const ranges: string[] = [];
-  const windows = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+  const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
     windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(_, init) {
       ranges.push(new Headers(init?.headers).get('Range')!);
@@ -122,7 +123,7 @@ test('relative subtitle and video Cues survive sparse audio removal, arbitrary r
     'gap-limit', 'relay-cutoff', 'small-declaration', 'excess-body']) {
     let filtered = 0, raw = 0, pulls = 0, cancelled = 0;
     const validators: (string | null)[] = [];
-    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
@@ -314,7 +315,7 @@ test('unknown-size Clusters stop at indexed siblings and malformed compact respo
     const original = concat(file, tags);
     if (sparse) original.set([0x3f, 0xff, 0xff], start + 4);
     let requested = 0;
-    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
       windowParameter: 'extent', tracksParameter: 'retain', layoutParameter: 'layout' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
@@ -368,7 +369,7 @@ test('seeking or stopping one decoder releases its pending reads without consumi
   let release!: () => void, entered!: () => void, windows = 0;
   const delayed = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { entered = resolve; });
-  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
     windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(input, init) {
       const request = new Headers(init?.headers);
@@ -418,7 +419,7 @@ test('slow continuous prefix, probe, Cluster and preview reads keep their route 
   const file = indexedMovie();
   const requests: AbortSignal[] = [];
   let windows = 0;
-  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
     fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
     audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(input, init) {
@@ -467,7 +468,7 @@ test('late headers, empty chunks and missing EOF cannot keep a window open', { t
   for (const phase of ['headers', 'first-byte', 'eof']) {
     const late = Promise.withResolvers<Response>(), ready = Promise.withResolvers<void>();
     let cancelled = 0, pulls = 0;
-    const open = openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    const open = openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
       windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher() {
         if (phase === 'headers') { ready.resolve(); return late.promise; }
@@ -499,7 +500,7 @@ test('only the last reader cancels a shared probe or Cluster body and the next s
   for (const phase of ['probe', 'headers', 'body']) {
     const entered = Promise.withResolvers<void>();
     let cancellations = 0, probes = 0, windows = 0, fallbacks = 0;
-    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
       fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
@@ -558,7 +559,7 @@ test('a refused media range reaches only the active decoder and cannot start ano
     windowParameter: 'extent', tracksParameter: 'retain' };
   for (const phase of ['prefix', 'probe', 'compact', 'raw']) {
     const requested: string[] = [], failures: string[] = [];
-    const opened = openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+    const opened = openMatroskaWindows({ rangeHeaders, descriptor, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
         const url = new URL(String(input)), compact = url.searchParams.get('extent');
         const range = compact ?? new Headers(init?.headers).get('Range')!.slice(6);
@@ -587,7 +588,7 @@ test('a refused media range reaches only the active decoder and cannot start ano
 test('a transient Cluster probe failure is not cached for the rest of the session', async t => {
   const file = indexedMovie();
   let probes = 0;
-  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/media',
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/media',
     windowParameter: 'extent', tracksParameter: 'retain' }, audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(input, init) {
       const window = new URL(String(input)).searchParams.get('extent');
@@ -614,7 +615,7 @@ test('a superseded raw read cancels HTTP without retiring the preferred route', 
   let started!: () => void, cancelled = false;
   const waiting = new Promise<void>(resolve => { started = resolve; });
   const routes: string[] = [];
-  const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
     fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
     audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
     async fetcher(input, init) {
@@ -660,7 +661,7 @@ test('a seek during fallback cannot move another cursor to an unverified server 
     const calls: string[] = [];
     const waiting = Promise.withResolvers<void>();
     let restored = false, cancelled = false;
-    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
       fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'retain' },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
@@ -716,7 +717,7 @@ test('a failed origin read or mismatched compact edition switches to the validat
     'duplicate-prefix', 'duplicate-date',
     'X-Stream-Retained-Bytes', 'X-Stream-Stripped-Tracks', 'X-Stream-Stripped-Bytes', 'encoded', 'multipart', 'both-replaced']) {
     const calls: string[] = [];
-    const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
       signal: new AbortController().signal,
       async fetcher(input, init) {
         const url = new URL(String(input)), request = new Headers(init?.headers);
@@ -774,7 +775,7 @@ test('unversioned windows retain their original route and reject storage changes
   const bytes = indexedMovie();
   for (const weak of [true, false]) {
     const calls: string[] = [];
-    const source = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    const source = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
       fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'tracks' },
       signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
       async fetcher(input, init) {
@@ -813,7 +814,7 @@ test('a delegated preview cannot cross to an unversioned original, and a failed 
   const originalUrl = 'https://library.example/media';
   for (const versioned of [true, false]) {
     let replaced = true, originals = 0;
-    const source = await openMatroskaWindows({ descriptor, originalUrl, renew: async () => descriptor,
+    const source = await openMatroskaWindows({ rangeHeaders, descriptor, originalUrl, renew: async () => descriptor,
       signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
       async fetcher(input, init) {
         const [start, end] = new Headers(init?.headers).get('Range')!.slice(6).split('-').map(Number) as [number, number];
@@ -849,7 +850,7 @@ test('each route verifies dates even alongside strong tags, counts rejected bodi
   for (const tag of [undefined, '"cut"']) for (const fault of ['stale', 'missing', 'incomplete', 'appearing-tag']) {
     let replaced = false, windowLength = 0;
     const calls: (string | null)[] = [];
-    const stream = await openMatroskaWindows({ descriptor: { endpoint: 'https://library.example/auto',
+    const stream = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: 'https://library.example/auto',
       fallbackEndpoint: 'https://library.example/server', windowParameter: 'extent', tracksParameter: 'tracks' },
       signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
       async fetcher(input, init) {
@@ -899,7 +900,7 @@ for (const delegated of [true, false]) test('subtitle attachment fallback keeps 
   const calls: string[] = [];
   const cursor = new AbortController();
   let state = 'refuse';
-  const stream = await openMatroskaWindows({ descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
     signal: new AbortController().signal, renew: async () => descriptor,
     async fetcher(input, init) {
       const url = new URL(String(input)), headers = new Headers(init?.headers);
@@ -944,7 +945,7 @@ test('cancelling a font while waiting for consent leaves a shared renewal usable
   const lease = Promise.withResolvers<typeof descriptor>();
   const calls: string[] = [];
   let renewals = 0, opening = true;
-  const stream = await openMatroskaWindows({ descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor, audioIndices: [3, 7], selectedAudioIndex: 7,
     signal: owner.signal, originalUrl: 'https://library.example/media',
     async renew() {
       if (opening) return descriptor;
@@ -980,7 +981,7 @@ test('ending playback releases the opening probe even if the source ignores its 
     tracksParameter: 'keepTracks', windowParameter: 'window' };
   const lease = Promise.withResolvers<typeof descriptor>();
   let reads = 0;
-  const opening = openMatroskaWindows({ descriptor, signal: owner.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
+  const opening = openMatroskaWindows({ rangeHeaders, descriptor, signal: owner.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
     renew: () => lease.promise, fetcher: async () => { reads++; return new Response(null, { status: 403 }); } });
   owner.abort();
   await assert.rejects(opening, { name: 'AbortError' });
@@ -994,10 +995,10 @@ test('renews a window lease, retires a refused endpoint and validates raw source
   const descriptor = { endpoint: 'https://proxy.example/stream?ticket=old', expiresAtMs: Date.now() + 100,
     tracksParameter: 'keepTracks', windowParameter: 'window' };
   const originalUrl = 'https://library.example/media?key=source';
-  assert.equal(await openMatroskaWindows({ descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
+  assert.equal(await openMatroskaWindows({ rangeHeaders, descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
     signal: new AbortController().signal, fetcher: () => assert.fail('A delegated read requires the owning slot') }), undefined);
   let approvalChecks = 0, proxyReads = 0, originalReads = 0, refused = false, etag = '"edition"';
-  const stream = await openMatroskaWindows({ descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
+  const stream = await openMatroskaWindows({ rangeHeaders, descriptor, originalUrl, audioIndices: [3, 7], selectedAudioIndex: 7,
     signal: new AbortController().signal,
     async renew() {
       approvalChecks++;
@@ -1144,7 +1145,7 @@ test('rejects ignored, mismatched and oversized Range responses without consumin
     ['X-Stream-Stripped-Bytes', '0, 2'], ['X-Stream-Stripped-Tracks', '3'],
     ['X-Stream-Keep-Tracks', '1,2'], ['X-Stream-Window-Layout', 'sparse'], ['X-Stream-Window-Range', 'bytes 2-4/10']] as const) {
     const headers = { 'Content-Range': 'bytes 2-4/10', [key]: value };
-    await assert.rejects(readMatroskaRange(new Response(new Uint8Array(3), { status: 206, headers }), 2, 4));
+    await assert.rejects(readMatroskaRange(new Response(new Uint8Array(3), { status: 206, headers }), 2, 4, undefined, undefined, undefined, rangeHeaders));
   }
   const response = (bytes: number) => new Response(new Uint8Array(bytes), {
     status: 206, headers: { 'Content-Range': 'bytes 2-4/10', 'X-Stream-Stripped-Bytes': '0' },

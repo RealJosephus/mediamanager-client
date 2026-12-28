@@ -35,7 +35,7 @@ export async function verifySamiDocument(t, { editor, viewer, id, read, types, e
         route: offered && new URL(offered.url).pathname.split('/').pop() }));
       assert.equal(stream.subtitleIndex, track.Index);
       assert.equal(offered?.format, 'sami');
-      const file = await readRemoteSubtitle(offered.url, offered.format, t.signal);
+      const file = await readRemoteSubtitle(offered.url, offered.format, t.signal, stream.rangeHeaders);
       const doc = parseSami(await documentText(file, true, t.signal));
       assert.deepEqual(doc.tracks.map(channel => channel.language), ['en', 'fr']);
       const english = samiStates(doc, 'encc'), french = samiStates(doc, 'frcc');

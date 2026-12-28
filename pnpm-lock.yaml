@@ -329,6 +329,9 @@ importers:
         specifier: 6.0.0
         version: 6.0.0(patch_hash=6f488e7079b508fdc93945457d253e8b153203ea4f1c381d3ec495a7c73b50aa)
     devDependencies:
+      '@mediamanager/plugin-sdk':
+        specifier: workspace:*
+        version: link:../plugin-sdk
       '@types/css-tree':
         specifier: 3.2.0
         version: 3.2.0

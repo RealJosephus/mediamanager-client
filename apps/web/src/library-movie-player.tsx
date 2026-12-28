@@ -402,7 +402,7 @@ type LocalTracks = ReturnType<typeof trackSelection> & {
 };
 
 // Only the player uses these extra fields. Providers and session reports
-// retain their existing single SubtitleStreamIndex contract.
+// continue to describe only the primary subtitle track.
 function localTracks(player: LibraryPlayer, stream: LibraryStream, rewind?: RewindSubtitles): LocalTracks {
   const menu = captionMenu(player, stream), secondaryId = menu?.menu.secondary?.selected();
   const secondary = secondaryId === -1 ? -1 : menu && [...menu.byIndex].find(([, id]) => id === secondaryId)?.[0];

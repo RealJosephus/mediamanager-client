@@ -1165,7 +1165,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       assert.equal(new URL(stream.matroskaWindows.endpoint).origin, env.CLIENT_PROXY_PUBLIC_URL);
       await opted.update(stream.id, 'start', 0, false, { audio: audioStreamIndex });
       const layouts = [], windowsRead = [];
-      const windows = await openMatroskaWindows({ descriptor: stream.matroskaWindows, originalUrl: stream.url, signal: t.signal,
+      const windows = await openMatroskaWindows({ rangeHeaders: stream.rangeHeaders, descriptor: stream.matroskaWindows, originalUrl: stream.url, signal: t.signal,
         audioIndices: stream.audioIndices, selectedAudioIndex: audioStreamIndex,
         renew: () => opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint),
         async fetcher(input, init) {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rangeHeaders } from '../libmedia/alternate-headers.ts';
 import { readdir, readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
@@ -776,6 +777,47 @@ test('a sign-in input cannot grant font access when the plugin did not declare a
   await hub.update(id, 'stop', 0, true);
 });
 
+test('a source must bind unambiguous response fields before publishing a filtered stream', async t => {
+  const stopped: string[] = [];
+  const expiry = Date.now() + 120_000;
+  let renewFields: SourcePreparedStream['rangeHeaders'];
+  const fields = [undefined, { ...rangeHeaders, delivery: '' }, { ...rangeHeaders, delivery: 'x-\nvalue' },
+    { ...rangeHeaders, sourceTag: rangeHeaders.rawBytes.toLowerCase() }, { ...rangeHeaders, windowRange: 'Content-Range' },
+    { ...rangeHeaders, sourceModified: 'ETag' }, { ...rangeHeaders, tracks: 'bad header' }];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'alternate', name: 'Alternate', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {},
+        async prepare(id) {
+          if (id === 'plain') return authorizedStream(id);
+          return { ...authorizedStream(id), expiresAtMs: expiry, rangeHeaders: id === 'valid' ? rangeHeaders : fields[Number(id)],
+            matroskaWindows: { endpoint: 'https://media.test/windows', windowParameter: 'extent', tracksParameter: 'select' } };
+        },
+        async refreshStream(id) {
+          return { ...authorizedStream(id), expiresAtMs: expiry + 60_000, rangeHeaders: renewFields,
+            matroskaWindows: { endpoint: 'https://media.test/windows', windowParameter: 'extent', tracksParameter: 'select' } };
+        },
+        async update(id, event) { if (event === 'stop') stopped.push(id); } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  for (const index of fields.keys()) await assert.rejects(hub.prepare(String(index), 0, [], true, { slotId }), /request/);
+  assert.deepEqual(stopped, fields.map((_, index) => String(index)));
+  const valid = await hub.prepare('valid', 0, [], true, { slotId });
+  assert.deepEqual(valid.rangeHeaders, rangeHeaders);
+  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  renewFields = { ...rangeHeaders, sourceTag: 'Changed-Tag' };
+  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  renewFields = { ...rangeHeaders, sourceTag: rangeHeaders.sourceTag.toUpperCase() };
+  assert.deepEqual((await hub.refreshStream(valid.id, expiry)).rangeHeaders, renewFields);
+  await hub.update(valid.id, 'stop', 0, true);
+  const plain = await hub.prepare('plain', 0, [], true, { slotId });
+  assert.equal(plain.rangeHeaders, undefined);
+  await hub.update(plain.id, 'stop', 0, true);
+});
+
 test('lease, font and window reads cannot return private URLs after another window removes the account', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const lease = Promise.withResolvers<void>(), windows = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
@@ -787,7 +829,7 @@ test('lease, font and window reads cannot return private URLs after another wind
     manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
     async connect() {
       return { serverId: 's', serverName: 'Media', address: 'https://media.test', userId: 'u', playable: true, async signOut() {}, async update() {},
-        async prepare(id) { return { ...authorizedStream(id), expiresAtMs: expiry, matroskaWindows: descriptor }; },
+        async prepare(id) { return { ...authorizedStream(id), expiresAtMs: expiry, rangeHeaders, matroskaWindows: descriptor }; },
         async subtitleFonts() {
           requests++; fonts.resolve(); await finish.promise;
           return [{ url: 'https://media.test/font?grant=old', attachment: true }];

@@ -661,7 +661,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     }
     assert.equal(upstreamReads.length, beforeInvalid);
     const sparseReads = [], windowsRead = [];
-    const windows = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+    const windows = await openMatroskaWindows({ rangeHeaders: negotiated.rangeHeaders, descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
       selectedAudioIndex: negotiated.audioIndex, signal: t.signal,
       async fetcher(input, init) {
         const response = await fetch(input, init);
@@ -720,7 +720,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal((await eof.arrayBuffer()).byteLength, 0);
     for (const fault of ['misaligned', 'false-eof']) {
       prefixFault = fault;
-      const retry = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+      const retry = await openMatroskaWindows({ rangeHeaders: negotiated.rangeHeaders, descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
         selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
       assert.ok(retry);
       assert.equal(prefixFault, undefined);
@@ -735,7 +735,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       } finally { await recovered.stop(); }
     }
     dateOnly = true;
-    const dated = await openMatroskaWindows({ descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+    const dated = await openMatroskaWindows({ rangeHeaders: negotiated.rangeHeaders, descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
       selectedAudioIndex: negotiated.audioIndex, signal: t.signal });
     assert.ok(dated);
     const datedReader = dated.createLoader(class {});

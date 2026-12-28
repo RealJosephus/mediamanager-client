@@ -106,7 +106,7 @@ test('a remote SUP publishes complete displays across range boundaries and repla
   const step = 1024 * 1024;
   let offset = 0;
   const file = await readRemoteSubtitle('https://media.example/selected.sup', 'sup',
-    new AbortController().signal, chunk => remote.feed(chunk), async (_url, init) => {
+    new AbortController().signal, undefined, chunk => remote.feed(chunk), async (_url, init) => {
       if (offset) {
         assert.ok(remote.timeline.displays.length > 0 && remote.timeline.displays.length < 380);
         assert.equal(remote.timeline.displays[0]!.time, 0);

@@ -1,6 +1,6 @@
 import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, mediaVersion, originalMediaBytes,
   parseContentRange, rangeValidator, readAttachmentResponse, readMediaRange, storageOrigin, withMediaReadDeadline,
-  type MediaVersion } from './media-range.ts';
+  type MediaVersion, type RangeHeaders } from './media-range.ts';
 
 class InvalidRange extends Error {}
 
@@ -11,7 +11,7 @@ export interface DirectRangeFallback {
 
 /** Share the actual representation observed by the main cursors with the
  * preview reader. HEAD may have no validators, or describe a redirect. */
-export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal, fallback?: DirectRangeFallback) {
+export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal, fallback?: DirectRangeFallback, fields?: RangeHeaders) {
   // Keep the source-issued entry point, never a response's temporary redirect.
   let active = url;
   const origins = new Map<string, string | undefined>();
@@ -87,7 +87,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       const expected = whole ? size : range ? range.end + 1 - offset : undefined;
       const invalidLength = length !== null && (!/^\d+$/u.test(length) || !Number.isSafeInteger(count) || count === 0
         || (expected === undefined ? count > end + 1 - offset : count !== expected));
-      if (opening.aborted || !response.body || !originalMediaBytes(response.headers) || invalidLength || whole && raw !== null
+      if (opening.aborted || !response.body || !originalMediaBytes(response.headers, fields) || invalidLength || whole && raw !== null
         || switching && (whole || !range || unknownSize) || !whole && (response.status !== 206 ||
           raw !== null && (!range || range.start !== offset || range.end > end || range.size !== size))) {
         discardMedia(response);
@@ -177,13 +177,13 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     const entry = active;
     const response = await request(entry, start, end, signal, true);
     const current = mediaVersion(size, response.headers);
-    if (blocked || !originalMediaBytes(response.headers) || origins.get(entry) !== storageOrigin(entry, response)
+    if (blocked || !originalMediaBytes(response.headers, fields) || origins.get(entry) !== storageOrigin(entry, response)
       || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;
       discardMedia(response);
       throw Error('Changed Matroska preview source');
     }
-    const { bytes } = await readMediaRange(response, start, end, { size }, undefined, signal);
+    const { bytes } = await readMediaRange(response, start, end, { size }, undefined, signal, fields);
     signal.throwIfAborted();
     if (blocked) throw Error('Changed Matroska preview source');
     return { status: response.status, bytes };
@@ -208,7 +208,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
         }
         // A different route needs visible proof of the complete file length.
         const hidden = entry === initial && !response.headers.has('Content-Range');
-        const part = await readAttachmentResponse(response, start, end, signal, progress, { size: hidden ? 0 : size });
+        const part = await readAttachmentResponse(response, start, end, signal, progress, { size: hidden ? 0 : size }, fields);
         signal.throwIfAborted();
         if (!version || !matches(version)) throw new InvalidRange('Matroska attachment source changed');
         return part.bytes;

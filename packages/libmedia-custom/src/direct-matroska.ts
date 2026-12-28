@@ -1,5 +1,5 @@
 import { byteWindow, createMatroskaLoader } from './cluster-window.ts';
-import { awaitMedia, type MediaHttpError } from './media-range.ts';
+import { awaitMedia, type MediaHttpError, type RangeHeaders } from './media-range.ts';
 import { directRanges, type DirectRangeFallback } from './direct-ranges.ts';
 export type { DirectRangeFallback };
 
@@ -18,7 +18,7 @@ const indexSize = 64 * 1024;
 // Each demuxer has its own cursor, but opening the same MKV twice should
 // only read its bytes once. Keep libmedia's size and seekability detection.
 export async function openDirectMatroska(url: string, FetchInput: FetchInputConstructor, owner: AbortSignal,
-  rangeFetch?: typeof fetch, fallback?: DirectRangeFallback) {
+  rangeFetch?: typeof fetch, fallback?: DirectRangeFallback, fields?: RangeHeaders) {
   owner.throwIfAborted();
   const lifetime = new AbortController();
   const signal = AbortSignal.any([owner, lifetime.signal]);
@@ -49,7 +49,7 @@ export async function openDirectMatroska(url: string, FetchInput: FetchInputCons
 
   // The generic demuxer input does not expose response headers. For indexed
   // previews, observe the same GETs that fill the shared playback windows.
-  const tracked = rangeFetch && directRanges(url, size, rangeFetch, signal, fallback);
+  const tracked = rangeFetch && directRanges(url, size, rangeFetch, signal, fallback, fields);
   if (tracked) stop(first);
   function segment(start: number, input = tracked ? undefined : new FetchInput({ disableSegment: true, retryCount: 3 })) {
     const limit = Math.min(size, start + segmentSize);

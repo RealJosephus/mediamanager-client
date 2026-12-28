@@ -1,4 +1,4 @@
-import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, withMediaReadDeadline, type MediaVersion } from './media-range.ts';
+import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from './media-range.ts';
 
 export interface SubtitleFontFace {
   names: string[];
@@ -290,20 +290,20 @@ export async function readSubtitleFonts(file: Blob, streams: FontStreams, signal
   return fonts;
 }
 
-function remoteRanges(url: string): ReadRange {
+function remoteRanges(url: string, fields?: RangeHeaders): ReadRange {
   let version: MediaVersion | undefined;
   return (start, end, owner) => withMediaReadDeadline(owner, async (signal, progress) => {
     const response = await fetchMediaResponse(fetch, url, { headers: { Range: `bytes=${start}-${end}` },
       credentials: 'omit', referrerPolicy: 'no-referrer', signal });
-    const part = await readAttachmentResponse(response, start, end, signal, progress, version);
+    const part = await readAttachmentResponse(response, start, end, signal, progress, version, fields);
     version ??= part.version;
     return part.bytes;
   });
 }
 
 export async function readRemoteSubtitleFonts(source: string | ReadRange, streams: FontStreams, signal: AbortSignal,
-  maxBytes = maxSubtitleFontBytes): Promise<Uint8Array[]> {
-  const read: ReadRange = typeof source === 'string' ? remoteRanges(source) : source;
+  maxBytes = maxSubtitleFontBytes, fields?: RangeHeaders): Promise<Uint8Array[]> {
+  const read: ReadRange = typeof source === 'string' ? remoteRanges(source, fields) : source;
   const fonts: Uint8Array[] = [];
   const ranges = fontRanges(streams, maxBytes);
   for (let i = 0; i < ranges.length; i++) {
