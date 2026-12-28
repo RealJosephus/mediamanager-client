@@ -65,6 +65,11 @@ test('the selected server imports stopped Emby data and returns it to a new offi
   const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), newPassword = randomUUID(), readerPassword = randomUUID();
+  const choices = { AudioLanguagePreference: 'fr', SubtitleLanguagePreference: 'ja', SubtitleMode: 'Smart',
+    PlayDefaultAudioTrack: false, RememberSubtitleSelections: false, EnableNextEpisodeAutoPlay: false };
+  function checkPlayback(user) {
+    for (const [key, value] of Object.entries(choices)) assert.equal(user.Configuration[key], value, key);
+  }
   let originalId, account, readerId;
   await withEmby(original, async (request, info) => {
     originalId = info.Id;
@@ -83,6 +88,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     const signedIn = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
     assert.equal(signedIn.Id, reader.Id);
     assert.equal(signedIn.Policy.IsAdministrator, false);
+    await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
+    checkPlayback(await (await request('Users/' + readerId)).json());
   });
   // Only inspect our two freshly created test users. Never publish account
   // data, identifiers, native verifier values or policy contents.
@@ -238,6 +245,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.equal(login.status, 200);
     const auth = await login.json();
     assert.ok(auth.User.Policy.IsAdministrator);
+    for (const key of ['EnableAudioPlaybackTranscoding', 'EnableVideoPlaybackTranscoding', 'EnablePlaybackRemuxing'])
+      assert.equal(auth.User.Policy[key], account.Policy[key], key);
     const config = await fetch(url + '/Startup/Configuration', { signal: t.signal, headers: {
       Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
     assert.deepEqual(await config.json(), { ServerName: 'Cinema & TV', UICulture: 'de-DE',
@@ -255,6 +264,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     const readerSession = await userLogin.json();
     assert.equal(readerSession.User.Id, reader.Id);
     assert.equal(readerSession.User.Policy.IsAdministrator, false);
+    checkPlayback(readerSession.User);
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
   await withEmby(returned, async (request, info) => {
@@ -266,6 +276,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     const reader = await request('Users/AuthenticateByName', { Username: 'Reader', Pw: readerPassword });
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
+    checkPlayback(reader);
   });
   assert.deepEqual(await sourceHashes(), initial);
 });
