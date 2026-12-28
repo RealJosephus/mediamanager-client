@@ -121,7 +121,8 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const external = { Id: 'c'.repeat(32), Key: 'custom-task', Name: name };
   const updates = { Id: 'd'.repeat(32), Key: 'PluginUpdates', Name: 'Update Plugins' };
   const ExecutionRevision = '"' + 'e'.repeat(64) + '"';
-  const permissions = { EnableLyricManagement: true, EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] };
+  const permissions = { EnableLyricManagement: true, EnableEmbySubtitleDownloading: false, EnableEmbySubtitleDeletion: true,
+    EnabledFolders: [], BlockedMediaFolders: [], EnabledChannels: [], BlockedChannels: [] };
   const user = { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: false, ...permissions } };
   let tag = '"viewer,1"';
   const session = await connect({ address: 'https://server.example', loginMethod: 'api-key', apiKey: 'key' }, {
@@ -143,10 +144,10 @@ test('server vocabulary is opt-in and survives task detail, account selection an
         case '/Channels': return Response.json({ Items: [] });
         case '/Library/SelectableMediaFolders': return Response.json([]);
         case '/Users/' + id:
-          assert.equal(new URL(String(url)).search, '');
+          assert.equal(new URL(String(url)).search, '?includeSubtitlePermissions=true');
           return Response.json({ ...user, Id: id, Name: name }, { headers: { ETag: tag } });
         case '/Users/' + id + '/Policy':
-          assert.equal(new URL(String(url)).search, '');
+          assert.equal(new URL(String(url)).search, '?includeSubtitlePermissions=true');
           assert.equal(new Headers(init?.headers).get('if-match'), tag);
           user.Policy = JSON.parse(String(init?.body));
           tag = '"viewer,2"';
@@ -196,6 +197,8 @@ test('server vocabulary is opt-in and survives task detail, account selection an
   const option = form.schema.sections[0]!.fields[0]!.options!.find(entry => entry.value === 'OnlyForced')!;
   assert.equal(serverSchemaText(option.labelKey!, option.label), chinese.choice_OnlyForced);
   const permission = form.schema.sections[1]!.fields[0]!;
+  assert.equal(form.values['policy.EnableEmbySubtitleDownloading'], false);
+  assert.equal(form.values['policy.EnableEmbySubtitleDeletion'], true);
   assert.equal(serverSchemaText(permission.labelKey!, permission.label), chinese.setting_IsAdministrator);
   await session.saveAdminState!({ [permission.id]: true }, form.baselineSnapshot);
   assert.deepEqual(user, { Configuration: { SubtitleMode: 'OnlyForced' }, Policy: { IsAdministrator: true, ...permissions } });
