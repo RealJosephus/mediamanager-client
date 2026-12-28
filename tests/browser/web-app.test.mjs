@@ -3383,9 +3383,17 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     await delay.fill('0');
     const swapped = await expectPair();
     assert.deepEqual(swapped.sort((a, b) => a.red - b.red), first.sort((a, b) => a.red - b.red));
+    // Pausing is asynchronous. Anchor the Japanese clear in the middle
+    // of [4100, 6100), even when the first play advanced past 1500 ms.
+    const paused = await page.evaluate(() => Number(AVPlayer.Instances[0].currentTime));
+    assert.ok(paused >= 200 && paused < 2200, 'Both scripts must cover the paused frame at ' + paused);
+    const clearDelay = Math.round(paused - 5000);
     await delay.fill('-3000');
-    await secondary.fill('-4600');
+    await secondary.fill(String(clearDelay));
     await settled();
+    assert.equal(await delay.inputValue(), '-3000');
+    assert.equal(await secondary.inputValue(), String(clearDelay));
+    assert.equal(await page.evaluate(() => Number(AVPlayer.Instances[0].currentTime)), paused);
     await page.waitForFunction(selector => !document.querySelector(selector), visible);
     await delay.fill('0');
     await secondary.fill('0');
