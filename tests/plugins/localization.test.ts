@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
+import ts from 'typescript';
 import { resolveSchemaText, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { applyLocaleEnvironment, pluginLabel, supportedLocaleCatalog } from '../../packages/i18n/src/index.ts';
 import { createMessageLookup } from '../../packages/plugin-sdk/src/locale.ts';
@@ -14,6 +15,24 @@ import { nodePackages } from '../../packages/plugins/source-mediamanager/node-ad
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { localize } from '../../packages/plugins/localize.mjs';
 
+function translationKeys(code: string) {
+  const keys: string[] = [];
+  function visit(node: ts.Node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'tr') {
+      const key = node.arguments[0];
+      if (key && ts.isStringLiteralLike(key)) keys.push(key.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(ts.createSourceFile('plugin.mjs', code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS));
+  return keys;
+}
+
+test('translation coverage reads decoded literal keys and ignores comments and dynamic expressions', () => {
+  assert.deepEqual(translationKeys("tr('Title\\n{tracks}'); tr(\"It\\u2019s done\"); /* tr('ignored') */ tr(key)"),
+    ['Title\n{tracks}', 'It’s done']);
+});
+
 test('shared administrator translations preserve placeholders, user data and server command identifiers', async () => {
   const fields = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? [];
   const dictionary: Record<string, readonly string[]> = adminLabels;
@@ -26,13 +45,13 @@ test('shared administrator translations preserve placeholders, user data and ser
   }
   for (const module of ['access', 'setup']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
-    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(accessLabels[match[1]!] ?? dictionary[match[1]!], match[1]);
+    for (const key of translationKeys(code)) assert.ok(accessLabels[key] ?? dictionary[key], key);
   }
   for (const module of ['accounts', 'profile', 'admin', 'backups', 'clients', 'keys', 'libraries', 'library-options', 'library-providers',
     'channels', 'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'policy-access', 'policy-choices',
     'provider-defaults', 'schedules', 'server-lists', 'system', 'user-choice']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
-    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
+    for (const key of translationKeys(code)) assert.ok(dictionary[key], module + ' ' + key);
     if (['system', 'packages', 'policy', 'schedules', 'library-options'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
       for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(dictionary[match[1]!], match[1]);
     }
@@ -40,7 +59,8 @@ test('shared administrator translations preserve placeholders, user data and ser
   for (const module of ['quick-connect', 'media-browser-metadata', 'metadata-form', 'metadata-refresh', 'metadata-images', 'artwork-fields', 'artwork-remote',
     'metadata-subtitles', 'subtitle-search', 'metadata-lyrics', 'metadata-identification']) {
     const code = await readFile(new URL('../../packages/plugins/' + module + '.mjs', import.meta.url), 'utf8');
-    for (const pattern of [/\btr\('([^']+)'/g, /\bsection\('[^']+', '([^']+)'/g,
+    for (const key of translationKeys(code)) assert.ok(dictionary[key], module + ' ' + key);
+    for (const pattern of [/\bsection\('[^']+', '([^']+)'/g,
       /\b(?:line|numeric|date|select|names)\(\w+, '[^']+', '([^']+)'/g]) {
       for (const match of code.matchAll(pattern)) assert.ok(dictionary[match[1]!], module + ' ' + match[1]);
     }
@@ -48,19 +68,19 @@ test('shared administrator translations preserve placeholders, user data and ser
   const manager = { ...dictionary, ...managerLabels };
   for (const module of ['storage-model', 'storage-instances', 'storage-mounts', 'storage-management']) {
     const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '.mjs', import.meta.url), 'utf8');
-    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(manager[match[1]!], module + ' ' + match[1]);
+    for (const key of translationKeys(code)) assert.ok(manager[key], module + ' ' + key);
     if (module === 'storage-model') for (const match of code.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(manager[match[1]!], match[1]);
   }
   for (const module of ['account', 'library', 'node', 'storage']) {
     const code = await readFile(new URL('../../packages/plugins/source-mediamanager/' + module + '-admin.mjs', import.meta.url), 'utf8');
-    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(manager[match[1]!], module + ' ' + match[1]);
+    for (const key of translationKeys(code)) assert.ok(manager[key], module + ' ' + key);
     if (module === 'storage' || module === 'node') for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {
       for (const match of map[1]!.matchAll(/\['[\w-]+', '([^']+)'\]/g)) assert.ok(manager[match[1]!], match[1]);
     }
   }
   for (const module of ['admin', 'generic-edit', 'network-admin', 'encoder-pages', 'hardware', 'image-tonemapping']) {
     const code = await readFile(new URL('../../packages/plugins/source-emby/' + module + '.mjs', import.meta.url), 'utf8');
-    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(Object.hasOwn(embyLabels, match[1]!), match[1]);
+    for (const key of translationKeys(code)) assert.ok(Object.hasOwn(embyLabels, key), key);
   }
   const id = 'a'.repeat(32);
   const source = adminOperations(async path => {
@@ -219,7 +239,7 @@ test('browser translations cover all locales, keys and interpolation fields', as
   }
   for (const file of ['browser', 'controls', 'preferences']) {
     const code = await readFile(new URL(file + '.mjs', root), 'utf8');
-    for (const match of code.matchAll(/\btr\('([^']+)'/g)) assert.ok(english[match[1]!], file + ' ' + match[1]);
+    for (const key of translationKeys(code)) assert.ok(english[key], file + ' ' + key);
   }
   const locales = { 'en-US': english, 'zh-TW': await read('zh-TW'), 'zh-HK': await read('zh-HK') };
   assert.equal(createMessageLookup(locales, 'zh-MO')('privacyAndData'), locales['zh-HK'].privacyAndData);
