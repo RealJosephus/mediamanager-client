@@ -2,7 +2,7 @@
 import { trackSummaries } from './video-metadata.mjs';
 import { identifier, identity, matches, receiverQueue, queueReview, applyQueueEdit } from './device-queue.mjs';
 
-/** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceCommand} Command */
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceRequest} Command */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueModeCommand} ModeCommand */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceQueueEditCommand} QueueEdit */
 /** @typedef {'PlaybackOrder' | 'Shuffle'} OrderField */
@@ -348,6 +348,12 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       return request(path, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
     };
   }
+  /** @param {unknown} value */
+  function previewId(value) {
+    const itemId = commandItems([value], numericItemIds)?.[0];
+    if (!itemId || /^0+$/.test(identity(itemId)) || !numericItemIds && !/^[a-f0-9]{32}$/i.test(identity(itemId))) return;
+    return itemId;
+  }
   /** @param {import('../plugin-sdk/src/index.ts').SourceDeviceMedia} [media] */
   function listPlaybackDevices(media = 'video') {
     if (media !== 'audio' && media !== 'video') throw Error('unsupported');
@@ -397,6 +403,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       devices.push({
         id: session.Id, name: session.DeviceName.trim().slice(0, 160),
         client: typeof session.Client === 'string' ? session.Client.slice(0, 100) : '',
+        ...!item && Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes('DisplayContent') && { canPreview: true },
         playing: item && identifier(item.Id) && state ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
@@ -445,12 +452,28 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
   /** @param {string} id @param {Command} command @param {string} [revision] @param {AbortSignal} [signal] */
   async function sendDeviceCommand(id, command, revision, signal) {
     if (!identifier(id)) throw Error('device');
-    const sending = command.type === 'play' || command.type === 'enqueue';
+    const sending = command.type === 'play' || command.type === 'enqueue' || command.type === 'preview';
     if (sending && command.media !== undefined && command.media !== 'video' && command.media !== 'audio') throw Error('unsupported');
     const send = authorized(signal);
+    // Resolve the sender's current canonical metadata before the final
+    // device check. Never forward title, type or image URLs from the picker.
+    let preview;
+    if (command.type === 'preview') {
+      const itemId = previewId(command.itemId);
+      if (!itemId) throw Error('item');
+      const path = 'Users/' + encodeURIComponent(userId) + '/Items/' + encodeURIComponent(itemId);
+      const row = await (await send(path, { cache: 'no-store' })).json();
+      if (!matches(row?.Id, itemId) || typeof row.Name !== 'string' || !row.Name.trim() || !identifier(row.Type)) throw Error('item');
+      preview = { Name: 'DisplayContent', Arguments: { ItemId: row.Id, ItemName: row.Name, ItemType: row.Type } };
+    }
     const target = (await discover(sending ? command.media ?? 'video' : 'all', signal)).find(device => device.id === id);
     if (!target) throw Error('device');
     if (revision !== undefined && revision !== target.playing?.revision) throw Error('configuration-changed');
+    if (command.type === 'preview') {
+      if (!target.canPreview || target.playing || !preview) throw Error('configuration-changed');
+      await send('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(preview) });
+      return;
+    }
     let path = 'Sessions/' + encodeURIComponent(id) + '/Playing';
     if (command.type === 'play') {
       if (command.media === 'audio' && (command.audio !== undefined || command.subtitle !== undefined)) throw Error('track');
@@ -547,9 +570,8 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
     if (!matches(data.ControllingUserId, userId)) return;
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayContent') {
-      const itemId = commandItems([data.Arguments?.ItemId], numericItemIds)?.[0];
-      if (!itemId || /^0+$/.test(identity(itemId)) || !numericItemIds && !/^[a-f0-9]{32}$/i.test(identity(itemId))) return;
-      return { type: 'preview', itemId };
+      const itemId = previewId(data.Arguments?.ItemId);
+      return itemId ? { type: 'preview', itemId } : undefined;
     }
     if (MessageType === 'GeneralCommand') return decodeSound(data) ?? decodeTrack(data) ?? decodeMode(data, orderField)
       ?? (acceptQueueEdits ? decodeQueueEdit(data) : undefined);

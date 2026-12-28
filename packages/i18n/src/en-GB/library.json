@@ -22,6 +22,7 @@
   "noReceivers": "No receivers available.",
   "continueCast": "Resume",
   "castNext": "Play next",
+  "castPreview": "Show details on device",
   "castLast": "Add to end",
   "castDefaults": "For queued items, the receiver chooses the version and tracks.",
   "castQueueRestart": "This receiver will restart playback from the beginning. Continue?",

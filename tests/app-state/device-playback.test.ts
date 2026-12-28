@@ -15,6 +15,7 @@ test('playlist sends retain the reviewed occurrence and cannot outlive the picke
     async editDeviceQueue() { assert.fail(); },
     async playbackDevices() { return [screen]; },
     async playOnDevice(...args) { calls.push(args); },
+    async previewOnDevice() { assert.fail(); },
     async controlDevice() { assert.fail(); },
     async enqueueOnDevice() { assert.fail(); },
   };
@@ -30,6 +31,7 @@ test('playlist sends retain the reviewed occurrence and cannot outlive the picke
   await request;
   await assert.rejects(sendPlaybackRequest(client, movie, {}, screen, 'playlist'), /configuration-changed/);
   await assert.rejects(sendPlaybackRequest(client, entry, {}, screen, 0), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(client, entry, {}, { ...screen, canPreview: true }, 'preview'), /configuration-changed/);
   await assert.rejects(sendPlaybackRequest(client, entry, {}, { ...screen, slotId: 'private' }, 'playlist'), /forbidden/);
   const first = { ...order, index: 0 };
   await sendPlaybackRequest(client, { slotId, id: movie.id, preparePlaylist: async () => first }, {}, screen, 'playlist');
@@ -46,11 +48,16 @@ test('TV and Web route starts with the selected edition and use the receiver rev
     async editDeviceQueue() { assert.fail(); },
     async playbackDevices() { return [screen]; },
     async playOnDevice(...args) { calls.push(['play', ...args]); },
+    async previewOnDevice(...args) { calls.push(['preview', ...args]); },
     async enqueueOnDevice(...args) { calls.push(['queue', ...args]); },
     async controlDevice(...args) { calls.push(['control', ...args]); },
   };
   const tracks = { audio: 4, subtitle: -1 };
   const device = { ...screen, playing };
+  await assert.rejects(sendPlaybackRequest(controller, movie, tracks, screen, 'preview'), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, tracks, { ...device, canPreview: true }, 'preview'), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, tracks, { ...screen, slotId: 'private', canPreview: true }, 'preview'), /forbidden/);
+  await sendPlaybackRequest(controller, movie, tracks, { ...screen, canPreview: true }, 'preview');
   await sendPlaybackRequest(controller, movie, tracks, screen, 32);
   await sendPlaybackRequest(controller, movie, tracks, device, 'next');
   await sendPlaybackRequest(controller, movie, tracks, device, { type: 'repeat', mode: 'one' });
@@ -60,6 +67,7 @@ test('TV and Web route starts with the selected edition and use the receiver rev
     'last'), /configuration-changed/);
   const target = { slotId, id: screen.id };
   assert.deepEqual(calls, [
+    ['preview', target, { id: movie.id, slotId }],
     ['play', target, movie, 32, tracks],
     ['queue', { ...target, revision: playing.revision }, { id: movie.id, slotId }, 'next'],
     ['control', { ...target, revision: playing.revision }, { type: 'repeat', mode: 'one' }],

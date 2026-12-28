@@ -1014,6 +1014,7 @@ export type SourceQueueEditCommand =
 export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand;
 /** A controller may identify an item. Only the receiving source supplies its content. */
 export interface SourceReceiverPreview { type: 'preview'; itemId: string }
+export type SourceDeviceRequest = SourceDeviceCommand | (SourceReceiverPreview & { media?: SourceDeviceMedia });
 export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage | SourceReceiverPreview;
 /** Resolve a remote item under the receiving account. No playback grant is
  * issued until the host chooses the appropriate preparation method. */
@@ -1043,6 +1044,8 @@ export interface SourcePlaybackDevice {
   id: string;
   name: string;
   client: string;
+  /** The idle receiver can show details without starting playback. */
+  canPreview?: boolean;
   playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
     /** The source can forward a signed skip interval to the receiver. */
     relativeSeek?: boolean;
@@ -1174,7 +1177,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   setProfileLock?(enabled: boolean): Promise<void>;
   verifyProfilePin?(pin: string): Promise<'accepted' | 'rejected' | 'unconfigured' | 'unsupported'>;
   /** Recheck cancellation between discovery and the command. A revoked grant cannot publish a new command. */
-  sendDeviceCommand?(device: string, command: SourceDeviceCommand, revision?: string, signal?: AbortSignal): Promise<void>;
+  sendDeviceCommand?(device: string, command: SourceDeviceRequest, revision?: string, signal?: AbortSignal): Promise<void>;
   setPlaybackReceiver?(enabled: boolean, controls?: SourceReceiverControls, signal?: AbortSignal): Promise<void>;
   decodeDeviceCommand?(message: unknown): SourceReceiverEvent | undefined | Promise<SourceReceiverEvent | undefined>;
   approveDeviceSignIn?(code: string, signal?: AbortSignal): Promise<void>;

@@ -2107,7 +2107,7 @@ test('switches between movie versions with independent resume positions and chap
     SupportsRemoteControl: true, PlayableMediaTypes: ['Video'], NowPlayingItem: { Id: primaryId, Name: 'Dual Cut', RunTimeTicks: 350000000,
       MediaStreams: [{ Type: 'Audio', Index: 1, Title: 'Original mix' }, { Type: 'Audio', Index: 7, Title: 'Commentary' },
         { Type: 'Subtitle', Index: 11, Title: 'Captions', IsExternal: true }] },
-    SupportedCommands: ['SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'SetShuffleQueue',
+    SupportedCommands: ['DisplayContent', 'SetVolume', 'Mute', 'Unmute', 'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'SetShuffleQueue',
       'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'],
     PlayState: { IsPaused: false, CanSeek: true, PositionTicks: 200000000, VolumeLevel: 63, IsMuted: false,
       AudioStreamIndex: 1, SubtitleStreamIndex: -1, RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' } };
@@ -2213,12 +2213,17 @@ test('switches between movie versions with independent resume positions and chap
       else if (body.Name === 'SetSubtitleStreamIndex') livingRoom.PlayState.SubtitleStreamIndex = Number(body.Arguments.Index);
       else if (body.Name === 'SetRepeatMode') livingRoom.PlayState.RepeatMode = body.Arguments.RepeatMode;
       else if (body.Name === 'SetShuffleQueue') livingRoom.PlayState.PlaybackOrder = body.Arguments.ShuffleMode === 'Shuffle' ? 'Shuffle' : 'Default';
+      else if (body.Name === 'DisplayContent') {
+        assert.equal(receivers[0].NowPlayingItem, undefined);
+        assert.deepEqual(body.Arguments, { ItemId: primaryId, ItemType: 'Movie', ItemName: 'Dual Cut' });
+      }
       else assert.fail('Unexpected receiver command');
       res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/receiver/Playing')) {
       assert.equal(req.method, 'POST');
       if (url.pathname.endsWith('/NextTrack')) livingRoom.PlaylistItemId = 'second';
       if (url.pathname.endsWith('/PreviousTrack')) livingRoom.PlaylistItemId = 'first';
+      if (url.pathname.endsWith('/Stop')) receivers = [{ ...livingRoom, NowPlayingItem: undefined, NowPlayingQueue: [] }];
       res.writeHead(204).end();
     } else if (url.pathname.startsWith('/media/Sessions/Playing')) {
       if (url.pathname.endsWith('/Stopped')) saved.set(body.MediaSourceId, body.PositionTicks);
@@ -2409,8 +2414,17 @@ test('switches between movie versions with independent resume positions and chap
   await page.waitForFunction(() => document.activeElement?.matches('.playback-devices .transport-skip:not([aria-disabled=true])'));
   await receiver.getByRole('button', { name: 'Pause' }).click();
   const stopped = page.waitForResponse(response => response.url().endsWith('/receiver/Playing/Stop') && response.status() === 204);
+  const mirror = receiver.getByRole('button', { name: 'Show details on device' });
+  assert.equal(await mirror.count(), 0);
   await receiver.getByRole('button', { name: 'Stop' }).click();
   await stopped;
+  await mirror.waitFor();
+  await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/receiver/Command') &&
+      response.request().postDataJSON().Name === 'DisplayContent' && response.status() === 204),
+    mirror.press('Enter'),
+  ]);
+  await receiver.getByText('Request sent to Living room.').waitFor();
   await receiver.getByRole('button', { name: 'Close' }).click();
   const playingRequests = requests.filter(r => r.url.pathname.startsWith('/media/Sessions/receiver/Playing'));
   assert.deepEqual(playingRequests.slice(0, 2).map(r => Object.fromEntries(r.url.searchParams)),

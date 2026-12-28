@@ -265,6 +265,9 @@ if (!sqlite) {
   }
   assert.equal(receivedBook.at(-1).muted, false);
   const cast = requests.filter(row => row.cast);
+  const previews = requests.filter(row => row.preview);
+  assert.deepEqual(previews.map(row => row.preview), ['Network television']);
+  assert.ok(requests.indexOf(previews[0]) < requests.indexOf(cast[0]));
   assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode',
     'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist', 'Playing/Stop',
     'PlayNow', 'Playing/Stop']);

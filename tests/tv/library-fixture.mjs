@@ -99,7 +99,7 @@ let networkRevision = 1;
 let position = 32 * 10_000_000;
 const screen = { Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
   ServerId: 'native-tv-library', UserId: userId, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'],
-  SupportedCommands: ['SetRepeatMode', 'SetShuffleQueue', 'SetVolume', 'Mute', 'Unmute',
+  SupportedCommands: ['DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetVolume', 'Mute', 'Unmute',
     'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
@@ -319,6 +319,12 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith('Sessions/lounge/') && req.method === 'POST') {
     const operation = path.slice('Sessions/lounge/'.length);
+    if (operation === 'Command' && body.Name === 'DisplayContent') {
+      if (screen.NowPlayingItem || body.Arguments.ItemId !== movie.Id || body.Arguments.ItemName !== movie.Name ||
+          body.Arguments.ItemType !== movie.Type) return json(400, {});
+      record({ preview: body.Arguments.ItemName });
+      return res.writeHead(204).end();
+    }
     if (operation === 'Playing' && query.get('playCommand') === 'PlayNow') {
       const items = query.get('itemIds') === movieId ? [movie] : shorts;
       const index = Number(query.get('startIndex'));

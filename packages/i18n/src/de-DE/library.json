@@ -22,6 +22,7 @@
   "noReceivers": "Keine Empfänger verfügbar.",
   "continueCast": "Fortsetzen",
   "castNext": "Als Nächstes abspielen",
+  "castPreview": "Details auf dem Gerät anzeigen",
   "castLast": "Am Ende einfügen",
   "castDefaults": "Bei Einträgen in der Warteschlange wählt der Empfänger die Version und die Spuren aus.",
   "castQueueRestart": "Der Empfänger startet die Wiedergabe von vorn. Fortfahren?",

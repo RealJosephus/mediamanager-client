@@ -22,6 +22,7 @@
   "noReceivers": "Aucun récepteur disponible.",
   "continueCast": "Reprendre",
   "castNext": "Lire ensuite",
+  "castPreview": "Afficher les détails sur l’appareil",
   "castLast": "Ajouter à la fin",
   "castDefaults": "Pour les éléments en attente, le récepteur choisit la version et les pistes.",
   "castQueueRestart": "Le récepteur reprendra la lecture depuis le début. Continuer ?",

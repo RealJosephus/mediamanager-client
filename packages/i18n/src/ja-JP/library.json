@@ -22,6 +22,7 @@
   "noReceivers": "受信できる端末がありません。",
   "continueCast": "再開",
   "castNext": "次に再生",
+  "castPreview": "デバイスに詳細を表示",
   "castLast": "末尾に追加",
   "castDefaults": "キュー内の項目のバージョンとトラックは受信側で選択されます。",
   "castQueueRestart": "受信デバイスで先頭から再生し直します。続けますか？",

@@ -22,6 +22,7 @@
   "noReceivers": "No hay receptores disponibles.",
   "continueCast": "Reanudar",
   "castNext": "Reproducir a continuación",
+  "castPreview": "Mostrar detalles en el dispositivo",
   "castLast": "Añadir al final",
   "castDefaults": "El receptor elige la versión y las pistas de los elementos de la cola.",
   "castQueueRestart": "El receptor reiniciará la reproducción desde el principio. ¿Continuar?",

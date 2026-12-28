@@ -1127,8 +1127,8 @@ export function createLibraryHub(
     return runtime.session;
   }
 
-  function sendDeviceCommand(slotId: string, id: string, command: SourceDeviceCommand, revision?: string) {
-    const media = command.type === 'play' || command.type === 'enqueue' ? command.media : undefined;
+  function sendDeviceCommand(slotId: string, id: string, command: import('@mediamanager/plugin-sdk').SourceDeviceRequest, revision?: string) {
+    const media = command.type === 'play' || command.type === 'enqueue' || command.type === 'preview' ? command.media : undefined;
     return withRevocableWrite(slotId, 'device', (_, signal) =>
       deviceSession(slotId, media).sendDeviceCommand(id, command, revision, signal));
   }
@@ -2789,6 +2789,10 @@ export function createLibraryHub(
       } else if (edit.type !== 'select-entry' || !queue.select || !reviewed.has(edit.queueId)) throw Error('forbidden');
       await withRevocableWrite(queue.slotId, 'device', (_, signal) =>
         owner.editDeviceQueue!(queue.deviceId, queue.deviceRevision, queue.revision, edit, signal));
+    },
+    previewOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'>, item: Pick<DeviceItem, 'id' | 'slotId' | 'media'>) {
+      if (!item.slotId || item.slotId !== target.slotId || !item.id) throw Error('forbidden');
+      return sendDeviceCommand(target.slotId, target.id, { type: 'preview', itemId: item.id, ...item.media && { media: item.media } });
     },
     enqueueOnDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision: string },
       movie: Pick<DeviceItem, 'id' | 'slotId' | 'media'>, placement: 'next' | 'last') {

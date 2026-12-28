@@ -226,6 +226,7 @@ export function openLibrarySource(host?: LibraryHost) {
       readDeviceQueue: (...args) => call('readDeviceQueue', ...args),
       editDeviceQueue: (...args) => call('editDeviceQueue', ...args),
       playOnDevice: (...args) => call('playOnDevice', ...args),
+      previewOnDevice: (...args) => call('previewOnDevice', ...args),
       enqueueOnDevice: (...args) => call('enqueueOnDevice', ...args),
       controlDevice: (...args) => call('controlDevice', ...args),
     } satisfies PlaybackController,

@@ -12,6 +12,40 @@ const target = { Id: 'receiver', DeviceName: 'Living room', Client: 'TV', Device
   NowPlayingItem: { Id: movie, Name: 'Film', RunTimeTicks: 900000000, Path: 'private' },
   PlayState: { IsPaused: true, CanSeek: true, PositionTicks: 10000000 } };
 
+test('displaying details reads the current catalog and rechecks the idle session and account before sending', async () => {
+  const idle = { ...target, SupportedCommands: ['DisplayContent'], NowPlayingItem: undefined };
+  let rows: unknown[] = [idle], item = movie;
+  const log: string[] = [], writes: unknown[] = [];
+  const api = devicePlayback(async (path, init) => {
+    log.push(path.split('?')[0]!);
+    if (path === 'Users/' + user + '/Items/' + movie) {
+      assert.equal(init?.cache, 'no-store');
+      return Response.json({ Id: item, Name: 'Current title', Type: 'Movie', Path: 'private', ImageUrl: 'ignored' });
+    }
+    if (path.startsWith('Sessions?')) return Response.json(rows);
+    assert.equal(path, 'Sessions/receiver/Command');
+    assert.equal(init?.method, 'POST');
+    writes.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'controller')!;
+  const send = (itemId = movie) => api.sendDeviceCommand(target.Id, { type: 'preview', itemId });
+  assert.ok((await api.listPlaybackDevices())[0]?.canPreview);
+  log.length = 0;
+  await send();
+  assert.deepEqual(log, ['Users/' + user + '/Items/' + movie, 'Sessions', 'Sessions/receiver/Command']);
+  await assert.rejects(send('../private'), /item/);
+  item = version;
+  await assert.rejects(send(), /item/);
+  item = movie;
+  for (const changed of [{ ...idle, SupportedCommands: [] }, { ...target, SupportedCommands: idle.SupportedCommands },
+    { ...idle, UserId: version }, { ...idle, ServerId: 'elsewhere' }, { ...idle, IsActive: false }]) {
+    rows = [changed];
+    assert.equal((await api.listPlaybackDevices())[0]?.canPreview, undefined);
+    await assert.rejects(send(), /configuration-changed|device/);
+  }
+  assert.deepEqual(writes, [{ Name: 'DisplayContent', Arguments: { ItemId: movie, ItemName: 'Current title', ItemType: 'Movie' } }]);
+});
+
 test('receiver reviews expire across repeated queue entries, live leases, reordered reads and reconnects', async () => {
   const receiver = { ...target, PlaylistItemId: 'first-private',
     PlayState: { ...target.PlayState, MediaSourceId: movie, PlaySessionId: '', LiveStreamId: '' } };

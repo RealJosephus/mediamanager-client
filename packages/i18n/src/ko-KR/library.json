@@ -22,6 +22,7 @@
   "noReceivers": "사용 가능한 수신 기기가 없습니다.",
   "continueCast": "이어서 재생",
   "castNext": "다음에 재생",
+  "castPreview": "기기에 상세 정보 표시",
   "castLast": "맨 끝에 추가",
   "castDefaults": "대기열에 추가한 항목의 버전과 트랙은 수신 기기에서 선택합니다.",
   "castQueueRestart": "수신 기기에서 처음부터 다시 재생합니다. 계속할까요?",

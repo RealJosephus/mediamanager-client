@@ -82,6 +82,9 @@ export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
         {(!movie.preparePlaylist || movie.allowIndividualPlayback) &&
           <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />}
+        {(!movie.preparePlaylist || movie.allowIndividualPlayback) && !current && device.canPreview &&
+          <div className="receiver-insert"><button type="button" className="secondary" aria-disabled={pending}
+            onClick={() => void send(device, 'preview')}>{localText('library:castPreview')}</button></div>}
         {movie.preparePlaylist && <>
           <div className="detail-start"><button className="start primary" type="button" aria-disabled={pending}
             onClick={() => void send(device, 'playlist')}><Icon name="play" /><span>{localText('library:playFromHere')}</span></button></div>

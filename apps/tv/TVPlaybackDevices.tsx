@@ -52,6 +52,7 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
             <Action primary icon="play" label={resume > 0 ? t('library:resumeDevice', { time: formatPlaybackTime(resume) }) : t('common:play')}
               pending={pending} press={() => void send(device, resume)} />
             {resume > 0 && <Action icon="restart" label={t('library:startOver')} pending={pending} press={() => void send(device, 0)} />}
+            {!current && device.canPreview && <Action label={t('library:castPreview')} pending={pending} press={() => void send(device, 'preview')} />}
           </>}
           {movie.preparePlaylist && <Action primary={!movie.allowIndividualPlayback} icon="play" label={t('library:playFromHere')}
             pending={pending} press={() => void send(device, 'playlist')} />}

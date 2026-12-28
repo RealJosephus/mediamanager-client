@@ -24,8 +24,9 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
   try {
     await receiver.setPlaybackReceiver(true, options);
     assert.equal(await lookup(), undefined);
-    await receiver.setPlaybackReceiver(true, { ...options, audioPlayback: true });
-    const { id } = await until(lookup, 'Audio device discovery');
+    await receiver.setPlaybackReceiver(true, { ...options, audioPlayback: true, itemPreviews: true });
+    const { id, canPreview } = await until(lookup, 'Audio device discovery');
+    assert.equal(canPreview, true);
     const songs = await until(async () => {
       const { entries } = await controller.browseTracks('', 0);
       const pair = ['Clock change', 'Clock return'].map(title => entries.find(row => row.title === title));
@@ -33,6 +34,19 @@ export async function verifyAudioReceiver(t, { root, kind, version, plugin, user
     }, 'Both scanned FLAC recordings');
     const [first, second] = songs.map(song => song.id);
     assert.notEqual(first, second);
+    await t.test('an idle receiver resolves mirrored music from its own account without starting playback', async () => {
+      const offset = commands.length;
+      await controller.sendDeviceCommand(id, { type: 'preview', itemId: first, media: 'audio' });
+      const frame = await until(() => commands[offset], 'Preview command on the receiver socket');
+      assert.equal(frame.MessageType, 'GeneralCommand');
+      assert.equal(frame.Data.Name, 'DisplayContent');
+      const event = await receiver.decodeDeviceCommand(frame);
+      assert.deepEqual(event, { type: 'preview', itemId: first });
+      const card = await receiver.receiverPreview(event.itemId);
+      assert.equal(card.title, songs[0].title);
+      assert.equal(card.kind, 'track');
+      assert.equal((await lookup()).playing, undefined);
+    });
     async function send(command, revision) {
       const offset = commands.length;
       await controller.sendDeviceCommand(id, { media: 'audio', ...command }, revision);

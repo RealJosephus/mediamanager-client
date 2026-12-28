@@ -22,6 +22,7 @@
   "noReceivers": "没有可用的接收设备。",
   "continueCast": "继续播放",
   "castNext": "接下来播放",
+  "castPreview": "在设备上显示详情",
   "castLast": "添加到队尾",
   "castDefaults": "加入队列的媒体由接收设备选择版本和音轨、字幕。",
   "castQueueRestart": "接收设备将从头开始播放。要继续吗？",

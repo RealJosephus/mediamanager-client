@@ -5,14 +5,14 @@ import type { VideoPlaylist } from './home.ts';
 import type { Preselection } from './video.ts';
 
 export type PlaybackController = Pick<ReturnType<typeof createLibraryHub>,
-  'playbackDevices' | 'playOnDevice' | 'enqueueOnDevice' | 'controlDevice' | 'readDeviceQueue' | 'editDeviceQueue'>;
+  'playbackDevices' | 'playOnDevice' | 'previewOnDevice' | 'enqueueOnDevice' | 'controlDevice' | 'readDeviceQueue' | 'editDeviceQueue'>;
 type DeviceSelection = DeviceItem & {
   preparePlaylist?(current: () => boolean): Promise<VideoPlaylist | undefined>;
   /** A track can be sent independently of its album or queue. */
   allowIndividualPlayback?: boolean;
 };
 export type DeviceMedia = DeviceSelection & Pick<LibraryMovie, 'title'>;
-type Request = DeviceTransport | number | 'next' | 'last' | 'playlist';
+type Request = DeviceTransport | number | 'next' | 'last' | 'playlist' | 'preview';
 type QueueRequest = { type: 'queue-edit'; review: ReviewedDeviceQueue; edit: DeviceQueueEdit };
 type Playing = NonNullable<PlaybackDevice['playing']>;
 const nextRepeat = { none: 'all', all: 'one', one: 'none' } as const;
@@ -49,6 +49,11 @@ export async function sendPlaybackRequest(client: PlaybackController, movie: Dev
     return;
   }
   if (movie.preparePlaylist && !movie.allowIndividualPlayback && typeof command !== 'object') throw Error('configuration-changed');
+  if (command === 'preview') {
+    if (device.playing || !device.canPreview) throw Error('configuration-changed');
+    await client.previewOnDevice(target, item);
+    return;
+  }
   if (typeof command === 'number') {
     await client.playOnDevice(target, { ...item, versionId: movie.versionId }, command, tracks);
     return;
