@@ -12,7 +12,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{id:string,name:string}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
- * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,
+ * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
 /** @param {unknown} value */
@@ -87,6 +87,7 @@ export function migrationFlow(context, send) {
   }
   /** @param {string} problem */
   function reason(problem) {
+    if (problem === 'receiver') return tr('Check the SSH receiver, destination, server ID and connection. Keep any existing files.');
     if (problem === 'recovery') return tr('Keep the SQLite recovery files together. Let Jellyfin recover the database and shut down cleanly before trying again.');
     if (problem === 'incompatible') return tr('The Jellyfin database structure or migration history is incompatible. Keep the original and check a copy with Jellyfin.');
     if (problem === 'startup') return tr('Switch failed. The previous server is still selected.');
@@ -107,6 +108,14 @@ export function migrationFlow(context, send) {
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
     const okay = result.verified === true && result.ready !== false;
+    if (result.databaseOnly) {
+      if (!okay || direction !== 'to-jellyfin' || !result.receiver || !/^[0-9a-f]{64}$/.test(result.streamSha256))
+        throw Error('response');
+      return show(4, 'Verification complete', ['SSH · ' + clean(result.receiver) + '\n' + clean(result.output),
+        'ID · ' + clean(result.serverId), 'SHA-256 · ' + result.streamSha256,
+        tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
+        tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
+    }
     const lines = [
       tr('New folder') + '\n' + clean(result.output),
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
@@ -183,6 +192,8 @@ export function migrationFlow(context, send) {
     }
     users.forEach((user, i) => fields.push(person('user' + i, clean(user.name) + ' · ' + clean(user.id) + ' → Emby')));
     const reused = plan.metadataMode === 'reuse';
+    const remote = plan.receiver;
+    if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
     fields.push(toggle('maintenance', 'I approve a temporary interruption of this server for conversion.'));
     fields.push(toggle('confirm', 'I checked the paths and approve writing to the new destination.'));
@@ -192,7 +203,8 @@ export function migrationFlow(context, send) {
     return show(3, 'Review migration', [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
-      tr('New folder') + '\n' + clean(plan.output) + '\nPostgreSQL · ' + clean(plan.schema),
+      remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
+      (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output) + '\nPostgreSQL · ' + clean(plan.schema),
       tr('Available space') + ' · ' + capacity(plan.availableBytes) + (plan.databaseBytes ? '\nSQLite · ' + capacity(plan.databaseBytes) : ''),
       plan.metadata ? tr('Metadata') + '\n' + clean(plan.metadata) + '\n' + tr(reused ? 'Reuse the original metadata folder'
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
@@ -200,6 +212,7 @@ export function migrationFlow(context, send) {
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       tr('MediaManager will be offline during conversion. Check progress again after it restarts.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
+      if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || !values.maintenance || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
       if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'));
       const pairs = users.map((user, i) => [user.id, values['user' + i]]);
@@ -208,6 +221,7 @@ export function migrationFlow(context, send) {
       reviewed = '';
       try {
         const started = await send({ action: 'execute', id, confirm: true, stopped: true, maintenance: true, exclusive: reused,
+          ...remote && { transfer: true },
           owner: values.owner, password: values.password, repeat: values.repeat, users: Object.fromEntries(pairs) }, signal);
         if (started.problem) return outcome(started);
         if (started.id !== id || started.direction !== direction) throw Error('response');
@@ -218,14 +232,20 @@ export function migrationFlow(context, send) {
       }
     });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {{schema:string,workspace:string}} settings
+  /** @param {ReturnType<typeof migrationRoute>} route @param {{schema:string,workspace:string,receiver?:string}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
     const fields = [];
+    const receiver = direction === 'to-jellyfin' && route.remote && settings.receiver;
+    if (receiver) fields.push({ ...toggle('receiver', 'Build the database on the SSH receiver'),
+      description: 'SSH · ' + clean(receiver) + '\n' +
+        tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
+      defaultValue: prior.receiver === true });
     if (route.inbound) fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
       defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
     fields.push({ id: 'name', kind: 'text', label: tr('New folder'), required: true,
+      ...receiver && { visibleWhen: { fieldId: 'receiver', equals: false } },
       defaultValue: String(prior.name ?? route.targetName + '-new') });
     if (route.inbound || fresh) fields.push({ id: 'schema', kind: 'text', label: tr('New PostgreSQL schema'),
       required: true, defaultValue: String(prior.schema ?? settings.schema.slice(0, 36) + '_new') });
@@ -238,6 +258,7 @@ export function migrationFlow(context, send) {
       const data = await send({ ...values, schema: values.schema ?? settings.schema, action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), values);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
+      if (data.plan.receiver !== (receiver && values.receiver === true ? receiver : undefined)) throw Error('response');
       return mapFolders(route, data.id, data.plan);
     });
   }

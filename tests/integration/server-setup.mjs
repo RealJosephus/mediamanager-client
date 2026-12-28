@@ -13,6 +13,7 @@ import { migrationServer } from './migration-server.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { localizeConnectionGuide, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationRoute } from '../../packages/plugins/source-mediamanager/migration-route.mjs';
+import { migrationFlow } from '../../packages/plugins/source-mediamanager/migration-flow.mjs';
 
 const manifest = JSON.parse(await readFile('packages/plugins/source-mediamanager/manifest.json', 'utf8'));
 const guide = manifest.connectionGuide;
@@ -38,6 +39,47 @@ test('all four directions distinguish the two deployments, operator access and s
   assert.equal(keys.size, 128);
 });
 
+test('database-only SSH delivery is opt-in and bound to the receiver advertised by the server', async () => {
+  const receiver = 'remote-library', output = '/private/returned.db', id = randomUUID(), serverId = randomUUID();
+  const signal = new AbortController().signal;
+  for (const location of ['local', 'transfer', 'ssh']) {
+    let sent = false;
+    const flow = migrationFlow({ guideTopic: 'to-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return sent ? { direction: 'to-jellyfin', id, state: 'done',
+        receipt: { verified: true, serverId, output, receiver, streamSha256: 'a'.repeat(64), databaseOnly: true } }
+        : { state: 'idle', schema: 'media', workspace: '/local', receiver };
+      if (body.action === 'review') {
+        assert.equal(body.receiver, true);
+        assert.equal(body.schema, 'media');
+        return { id, plan: { direction: body.direction, receiver, output, source: '/source', serverId,
+          availableBytes: '10737418240', schema: 'media', embyAccounts: [], managerAccounts: [] } };
+      }
+      if (body.action === 'acknowledge') return { state: 'idle' };
+      assert.equal(body.action, 'execute');
+      assert.equal(body.id, id);
+      assert.equal(body.transfer, true);
+      sent = true;
+      return { id, state: 'running', direction: 'to-jellyfin' };
+    });
+    const paths = await flow.submit({ location, storage: 'disk', source: 'host', target: 'host' }, signal);
+    const option = paths.schema.sections[0].fields.find(field => field.id === 'receiver');
+    if (location === 'local') { assert.equal(option, undefined); continue; }
+    assert.equal(option.defaultValue, false);
+    const review = await flow.submit({ stopped: true, receiver: true }, signal);
+    assert.match(review.description, /SSH · remote-library/);
+    assert.match(review.description, /10.00 GiB/);
+    const approve = { confirm: true, maintenance: true };
+    assert.match((await flow.submit(approve, signal)).description, /Confirm the SSH destination/);
+    assert.equal(sent, false);
+    assert.equal((await flow.submit({ ...approve, transfer: true }, signal)).title, 'Migration in progress');
+    const result = await flow.submit({}, signal);
+    assert.ok(sent);
+    assert.match(result.description, /only the database/);
+    assert.match(result.description, /SHA-256/);
+    assert.doesNotMatch(result.description, /Emby|MEDIAMANAGER_INSTANCE/);
+  }
+});
+
 test('all guide translations cover the same offline instructions and command examples', () => {
   const parsed = validatePluginManifest(manifest);
   assert.ok(parsed.valid, JSON.stringify(parsed.errors));
@@ -61,6 +103,7 @@ test('all guide translations cover the same offline instructions and command exa
   assert.deepEqual(JSON.parse(guide.steps.map.example), { users: { sourceGUID: 'targetGUID' } });
   assert.match(guide.steps['import-em'].example, /--admin-password-env MM_NEW_PASSWORD$/);
   assert.match(guide.steps['export-em'].example, /--template .* --identity-map /);
+  assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
 test('production setup from the client survives a stopped database export and a second verified import', {

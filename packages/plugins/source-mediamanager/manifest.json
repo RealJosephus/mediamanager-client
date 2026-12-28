@@ -105,6 +105,7 @@
           "backup",
           "source",
           "return-instance",
+          "stream",
           "export-jf",
           "restore",
           "check"
@@ -245,6 +246,10 @@
       "mounts": {
         "text": "Check media paths as the service account. For an existing rclone control session, save the mount list privately and pass its file to instance:storage with --rclone-mounts. Restore mounts before scanning.",
         "example": "rclone rc mount/listmounts"
+      },
+      "stream": {
+        "text": "If the source has little space, use a byte-preserving pipe from the receiving host. Verify the SSH host key, replace both ID values with the same server ID and set the source database environment privately. Keep stderr separate. This builds only returned.db. Skip the local database export.",
+        "example": "ssh -a -T -o StrictHostKeyChecking=yes -o ClearAllForwardings=yes operator@media-host \"cd /opt/mediamanager && npm --silent run db:send -- --schema media --postgres-url-env MEDIAMANAGER_POSTGRES --expect-server-id ID\" | npm --silent run db:receive -- --output D:/exchange/returned.db --expect-server-id ID"
       }
     },
     "i18n": {
@@ -291,7 +296,8 @@
         "step.ssh": "可选的 SSH 连接。先独立核验主机密钥，替换主机和端口。在运行隧道的设备上打开 http://127.0.0.1:18096。所有路径以服务器为准。",
         "step.compact": "空间不足时可改用紧凑迁入，跳过下面的复制流程。需要已停服的本机 SQLite 和 PostgreSQL 空间。核对服务器 ID 和路径，追加 --expect-server-id ID --stopped confirmed 再执行。以返回的 instancePath 和新 schema 启动。",
         "step.return-instance": "完整迁回时，先核对新目录和服务器 ID，追加 --expect-server-id ID --stopped confirmed 再执行。使用回执中的 Jellyfin 启动参数，跳过下面的单独导库步骤。",
-        "step.mounts": "以服务账号检查媒体路径。已有 rclone 控制会话时，私下保存挂载清单，用 --rclone-mounts 把文件交给 instance:storage。扫描前先恢复挂载。"
+        "step.mounts": "以服务账号检查媒体路径。已有 rclone 控制会话时，私下保存挂载清单，用 --rclone-mounts 把文件交给 instance:storage。扫描前先恢复挂载。",
+        "step.stream": "源机空间不足时，在接收机用原样传递字节的管道运行示例。先核验 SSH 主机密钥，两处 ID 填同一个服务器 ID，在源机私下配置数据库环境变量。错误输出须单独保留。这里只生成 returned.db，跳过本地导库。"
       },
       "zh-TW": {
         "title": "建立或遷移伺服器",
@@ -336,7 +342,8 @@
         "step.ssh": "如需 SSH，先獨立核驗主機金鑰，替換主機和連接埠。在執行通道的裝置上開啟 http://127.0.0.1:18096。所有路徑以伺服器為準。",
         "step.compact": "空間不足時可改用精簡匯入，跳過下方的複製流程。需要已停用的本機 SQLite 和 PostgreSQL 空間。核對伺服器 ID 和路徑，附加 --expect-server-id ID --stopped confirmed 再執行。以傳回的 instancePath 和新 schema 啟動。",
         "step.return-instance": "完整移回時，先核對新資料夾和伺服器 ID，附加 --expect-server-id ID --stopped confirmed 再執行。使用傳回的 Jellyfin 啟動參數，跳過下方單獨匯出資料庫的步驟。",
-        "step.mounts": "以服務帳號檢查媒體路徑。已有 rclone 控制工作階段時，私下儲存掛載清單，用 --rclone-mounts 把檔案交給 instance:storage。掃描前先恢復掛載。"
+        "step.mounts": "以服務帳號檢查媒體路徑。已有 rclone 控制工作階段時，私下儲存掛載清單，用 --rclone-mounts 把檔案交給 instance:storage。掃描前先恢復掛載。",
+        "step.stream": "來源主機空間不足時，在接收端用保留原始位元組的管線執行範例。先核驗 SSH 主機金鑰，兩處 ID 填入相同伺服器 ID，私下設定來源資料庫環境變數。錯誤輸出須分開。只產生 returned.db，跳過本機匯出。"
       },
       "zh-HK": {
         "title": "建立或遷移伺服器",
@@ -381,7 +388,8 @@
         "step.ssh": "如需 SSH，先獨立核驗主機金鑰，替換主機和連接埠。在執行通道的裝置上開啟 http://127.0.0.1:18096。所有路徑以伺服器為準。",
         "step.compact": "空間不足時可改用精簡匯入，跳過下方的複製流程。需要已停用的本機 SQLite 和 PostgreSQL 空間。核對伺服器 ID 和路徑，附加 --expect-server-id ID --stopped confirmed 再執行。以傳回的 instancePath 和新 schema 啟動。",
         "step.return-instance": "完整移回時，先核對新資料夾和伺服器 ID，附加 --expect-server-id ID --stopped confirmed 再執行。使用傳回的 Jellyfin 啟動參數，跳過下方單獨匯出資料庫的步驟。",
-        "step.mounts": "以服務帳號檢查媒體路徑。已有 rclone 控制工作階段時，私下儲存掛載清單，用 --rclone-mounts 把檔案交給 instance:storage。掃描前先恢復掛載。"
+        "step.mounts": "以服務帳號檢查媒體路徑。已有 rclone 控制工作階段時，私下儲存掛載清單，用 --rclone-mounts 把檔案交給 instance:storage。掃描前先恢復掛載。",
+        "step.stream": "來源主機空間不足時，在接收端用保留原始位元組的管線執行範例。先核驗 SSH 主機金鑰，兩處 ID 填入相同伺服器 ID，私下設定來源資料庫環境變數。錯誤輸出須分開。只產生 returned.db，跳過本機匯出。"
       },
       "ja-JP": {
         "title": "サーバーの作成と移行",
@@ -426,7 +434,8 @@
         "step.ssh": "SSH を使う場合は別の手段でホスト鍵を確認し、ホストとポートを置き換えます。トンネルを実行する端末で http://127.0.0.1:18096 を開きます。パスはサーバー側のものです。",
         "step.compact": "空き容量が少ない場合は次のコピーを省き、コンパクトな取り込みを確認します。停止済みのローカル SQLite と PostgreSQL 用の容量が必要です。ID とパスを確認し、--expect-server-id ID --stopped confirmed を追加して実行します。返された instancePath と新しいスキーマで起動します。",
         "step.return-instance": "すべて戻すには新しいフォルダーとサーバー ID を確認し、--expect-server-id ID --stopped confirmed を追加します。出力された Jellyfin 起動引数を使い、次のデータベース単体の手順は省きます。",
-        "step.mounts": "サービスアカウントでメディアのパスを確認します。既存の rclone 制御セッションがあればマウント一覧を非公開で保存し、--rclone-mounts で instance:storage に渡します。スキャン前にマウントを復元します。"
+        "step.mounts": "サービスアカウントでメディアのパスを確認します。既存の rclone 制御セッションがあればマウント一覧を非公開で保存し、--rclone-mounts で instance:storage に渡します。スキャン前にマウントを復元します。",
+        "step.stream": "空き容量が足りない場合は受信側でバイト列を保持するパイプを使います。SSH ホスト鍵を確認し、両方の ID に同じサーバー ID を入れ、送信側で接続用の環境変数を設定します。標準エラーは別にします。returned.db のみを生成するためローカル出力は省きます。"
       },
       "de-DE": {
         "title": "Server erstellen oder umziehen",
@@ -471,7 +480,8 @@
         "step.ssh": "Optionaler SSH-Zugang. Prüfen Sie den Hostschlüssel separat und passen Sie Host und Ports an. Öffnen Sie http://127.0.0.1:18096 auf dem Gerät mit dem Tunnel. Die Pfade gelten auf dem Server.",
         "step.compact": "Bei Platzmangel können Sie die folgende Kopie überspringen und den kompakten Import prüfen. Er benötigt eine lokale SQLite-Datei des gestoppten Servers und Platz für PostgreSQL. Nach Prüfung von ID und Pfaden --expect-server-id ID --stopped confirmed ergänzen. Mit dem gemeldeten instancePath und dem neuen Schema starten.",
         "step.return-instance": "Zur vollständigen Rückgabe neuen Ordner und Server-ID prüfen und --expect-server-id ID --stopped confirmed ergänzen. Verwenden Sie die ausgegebenen Jellyfin-Startparameter und überspringen Sie den reinen Datenbankexport.",
-        "step.mounts": "Medienpfade als Dienstkonto prüfen. Bei bestehender rclone-Steuerverbindung die Liste privat speichern und mit --rclone-mounts an instance:storage übergeben. Vor dem Scan alle Einbindungen wiederherstellen."
+        "step.mounts": "Medienpfade als Dienstkonto prüfen. Bei bestehender rclone-Steuerverbindung die Liste privat speichern und mit --rclone-mounts an instance:storage übergeben. Vor dem Scan alle Einbindungen wiederherstellen.",
+        "step.stream": "Bei Platzmangel auf der Quelle eine binäre Pipe auf dem Empfänger verwenden. SSH-Hostschlüssel prüfen, beide ID-Werte durch dieselbe Server-ID ersetzen und die Datenbankvariable der Quelle privat setzen. Standardfehler getrennt halten. Es entsteht nur returned.db. Den lokalen Export überspringen."
       },
       "es-ES": {
         "title": "Crear o migrar un servidor",
@@ -516,7 +526,8 @@
         "step.ssh": "Si usas SSH, verifica la clave del host por separado y adapta el host y los puertos. Abre http://127.0.0.1:18096 en el dispositivo donde se ejecuta el túnel. Las rutas son las del servidor.",
         "step.compact": "Si hay poco espacio, revisa la importación compacta en lugar de la copia siguiente. Necesitas el SQLite local detenido y espacio para PostgreSQL. Verifica el ID y las rutas, añade --expect-server-id ID --stopped confirmed y usa el instancePath devuelto y el esquema nuevo para iniciar.",
         "step.return-instance": "Para volver con todos los datos, verifica la carpeta nueva y el ID del servidor y añade --expect-server-id ID --stopped confirmed. Usa los parámetros de Jellyfin indicados y omite la exportación de la base por separado.",
-        "step.mounts": "Comprueba las rutas con la cuenta del servicio. Si ya hay una sesión de control de rclone, guarda en privado la lista de montajes y pásala a instance:storage con --rclone-mounts. Restaura los montajes antes de analizar."
+        "step.mounts": "Comprueba las rutas con la cuenta del servicio. Si ya hay una sesión de control de rclone, guarda en privado la lista de montajes y pásala a instance:storage con --rclone-mounts. Restaura los montajes antes de analizar.",
+        "step.stream": "Si falta espacio en el origen, usa una tubería binaria desde el receptor. Verifica la clave SSH, sustituye ambos ID por el mismo ID de servidor y configura en privado la variable de conexión en el origen. Mantén separada la salida de errores. Solo se crea returned.db. Omite la exportación local."
       },
       "fr-FR": {
         "title": "Créer ou migrer un serveur",
@@ -561,7 +572,8 @@
         "step.ssh": "Pour utiliser SSH, vérifiez la clé de l’hôte séparément et adaptez l’hôte et les ports. Ouvrez http://127.0.0.1:18096 sur l’appareil qui établit le tunnel. Les chemins concernent le serveur.",
         "step.compact": "Si l’espace manque, préférez l’import compact à la copie ci-dessous. Il faut un fichier SQLite local à l’arrêt et de la place pour PostgreSQL. Vérifiez l’identifiant et les chemins puis ajoutez --expect-server-id ID --stopped confirmed. Démarrez avec le chemin instancePath obtenu et le nouveau schéma.",
         "step.return-instance": "Pour un retour complet, vérifiez le nouveau dossier et l’identifiant du serveur, puis ajoutez --expect-server-id ID --stopped confirmed. Utilisez les paramètres Jellyfin obtenus et sautez les étapes d’export de la base seule.",
-        "step.mounts": "Vérifiez les chemins avec le compte du service. Si une session de contrôle rclone existe, gardez la liste des montages privée et passez-la à instance:storage avec --rclone-mounts. Rétablissez les montages avant l’analyse."
+        "step.mounts": "Vérifiez les chemins avec le compte du service. Si une session de contrôle rclone existe, gardez la liste des montages privée et passez-la à instance:storage avec --rclone-mounts. Rétablissez les montages avant l’analyse.",
+        "step.stream": "Si la source manque d’espace, utilisez un tube binaire sur le destinataire. Vérifiez la clé SSH, remplacez les deux ID par le même identifiant de serveur et configurez la variable de connexion à la source en privé. Séparez la sortie d’erreur. Seul returned.db est créé. Sautez l’export local."
       },
       "ko-KR": {
         "title": "서버 만들기 또는 이전",
@@ -606,7 +618,8 @@
         "step.ssh": "SSH를 사용하려면 호스트 키를 별도로 확인하고 호스트와 포트를 바꾸세요. 터널을 실행하는 기기에서 http://127.0.0.1:18096 을 여세요. 경로는 서버 기준입니다.",
         "step.compact": "공간이 부족하면 아래 복사 대신 간소화된 가져오기를 검토하세요. 중지된 로컬 SQLite와 PostgreSQL 공간이 필요합니다. ID와 경로를 확인하고 --expect-server-id ID --stopped confirmed 를 추가하세요. 반환된 instancePath와 새 스키마로 시작하세요.",
         "step.return-instance": "전체를 되돌리려면 새 폴더와 서버 ID를 확인하고 --expect-server-id ID --stopped confirmed 를 추가하세요. 출력된 Jellyfin 시작 인수를 사용하고 아래 데이터베이스만 내보내는 단계는 건너뛰세요.",
-        "step.mounts": "서비스 계정으로 미디어 경로를 확인하세요. 기존 rclone 제어 세션이 있으면 마운트 목록을 비공개로 저장하고 instance:storage 에 --rclone-mounts 로 전달하세요. 스캔 전에 마운트를 복원하세요."
+        "step.mounts": "서비스 계정으로 미디어 경로를 확인하세요. 기존 rclone 제어 세션이 있으면 마운트 목록을 비공개로 저장하고 instance:storage 에 --rclone-mounts 로 전달하세요. 스캔 전에 마운트를 복원하세요.",
+        "step.stream": "원본 공간이 부족하면 수신 호스트에서 바이트가 보존되는 파이프를 사용하세요. SSH 호스트 키를 확인하고 두 ID를 같은 서버 ID로 바꾸고 원본 데이터베이스 환경 변수를 비공개로 설정하세요. 표준 오류를 분리하세요. returned.db만 생성되며 로컬 내보내기는 건너뜁니다."
       },
       "he-IL": {
         "title": "יצירה או העברה של שרת",
@@ -651,7 +664,8 @@
         "step.ssh": "לחיבור SSH יש לאמת את מפתח המארח בנפרד ולהחליף את שם המארח והיציאות. יש לפתוח http://127.0.0.1:18096 במכשיר שבו פועלת המנהרה. הנתיבים מתייחסים לשרת.",
         "step.compact": "אם המקום מוגבל ניתן לבחור בייבוא חסכוני ולדלג על ההעתקה שבהמשך. דרושים קובץ SQLite מקומי מושבת ומקום ל־PostgreSQL. יש לבדוק את המזהה והנתיבים ולהוסיף --expect-server-id ID --stopped confirmed ולהפעיל עם instancePath שהתקבל והסכמה החדשה.",
         "step.return-instance": "להחזרה מלאה יש לבדוק את התיקייה החדשה ואת מזהה השרת ואז להוסיף --expect-server-id ID --stopped confirmed. יש להשתמש בפרמטרים שהוחזרו עבור Jellyfin ולדלג על ייצוא מסד הנתונים בנפרד.",
-        "step.mounts": "יש לבדוק נתיבי מדיה מחשבון השירות. אם כבר קיים חיבור שליטה ב־rclone יש לשמור את רשימת העיגונים באופן פרטי ולהעביר אותה אל instance:storage באמצעות --rclone-mounts. יש לשחזר עיגונים לפני הסריקה."
+        "step.mounts": "יש לבדוק נתיבי מדיה מחשבון השירות. אם כבר קיים חיבור שליטה ב־rclone יש לשמור את רשימת העיגונים באופן פרטי ולהעביר אותה אל instance:storage באמצעות --rclone-mounts. יש לשחזר עיגונים לפני הסריקה.",
+        "step.stream": "כשאין מספיק מקום במקור יש להשתמש בצינור בינרי במחשב המקבל. יש לאמת את מפתח SSH, להחליף את שני ערכי ID באותו מזהה שרת ולהגדיר במקור את משתנה החיבור באופן פרטי. יש להפריד את פלט השגיאות. נוצר רק returned.db ויש לדלג על הייצוא המקומי."
       },
       "ar-EG": {
         "title": "إنشاء خادم أو ترحيله",
@@ -696,7 +710,8 @@
         "step.ssh": "عند استخدام SSH تحقّق من مفتاح المضيف بشكل مستقل واضبط المضيف والمنافذ. افتح http://127.0.0.1:18096 على الجهاز الذي يشغّل النفق. المسارات تخص الخادم.",
         "step.compact": "عندما تكون المساحة محدودة، راجع الاستيراد المضغوط وتخطّ النسخ أدناه. يلزم ملف SQLite محلي متوقف ومساحة لـ PostgreSQL. تحقّق من المعرّف والمسارات وأضف --expect-server-id ID --stopped confirmed ثم شغّل باستخدام instancePath الناتج والمخطط الجديد.",
         "step.return-instance": "للعودة الكاملة تحقّق من المجلد الجديد ومعرّف الخادم ثم أضف --expect-server-id ID --stopped confirmed. استخدم معاملات Jellyfin الناتجة وتخطّ تصدير قاعدة البيانات المنفصل أدناه.",
-        "step.mounts": "تحقّق من المسارات بحساب الخدمة. عند وجود جلسة تحكم rclone احفظ قائمة نقاط الربط بشكل خاص ومرّر الملف إلى instance:storage باستخدام --rclone-mounts. أعد نقاط الربط قبل الفحص."
+        "step.mounts": "تحقّق من المسارات بحساب الخدمة. عند وجود جلسة تحكم rclone احفظ قائمة نقاط الربط بشكل خاص ومرّر الملف إلى instance:storage باستخدام --rclone-mounts. أعد نقاط الربط قبل الفحص.",
+        "step.stream": "عند نقص المساحة في المصدر استخدم أنبوبًا يحفظ البايتات على المستقبِل. تحقّق من مفتاح SSH واستبدل ID في الموضعين بمعرّف الخادم نفسه واضبط متغيّر اتصال المصدر بشكل خاص. افصل مخرجات الخطأ. سيُنشأ returned.db فقط. تخطّ التصدير المحلي."
       }
     },
     "details": {
