@@ -48,6 +48,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
   let pendingIndex: Float64Array | undefined;
   let generation = -1, indexing = false;
   let flashPhase: number | undefined;
+  let held = false, awaitingClock = false;
   let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
   const animation = subtitleFrameClock(container);
   let videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
@@ -57,7 +58,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
     update();
   });
   function update(presented?: number) {
-    if (!starts || closed) return;
+    if (!starts || closed || held || awaitingClock) return;
     const picture = video ? { time: video.currentTime, width: video.videoWidth, height: video.videoHeight } : frame();
     const time = (presented ?? picture.time) * 1000 - delayMs, index = cueAt(starts, time);
     const extent = boxHeight * (container.hasAttribute('data-subtitle-band') ? 0.75 : 1);
@@ -100,8 +101,9 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
     if (read) {
       // The drawing clock can be paused while a newly sought packet is
       // still in flight. Limit the worker queue to one update at a time.
-      if (!indexing) {
+      if (!indexing && !held) {
         const batch = read(generation);
+        awaitingClock = false;
         if (batch) {
           if (batch.generation !== generation) {
             generation = batch.generation;
@@ -168,9 +170,19 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
       if (data.type === 'ready') {
         indexing = false;
         if (data.file) onComplete?.(data.file);
-        // A newly received clear composition can shorten the last cue.
-        if (renderedIndex === (starts?.length ?? 0) - 1 || starts?.[renderedIndex] !== data.starts[renderedIndex]) renderedIndex = -1;
-        starts = data.starts;
+        // Another language or a repeated header may contribute no display.
+        // Keep the frame (and pending paints) until its pixels actually change.
+        if (data.unchangedBefore !== Infinity || starts?.length !== data.starts.length) {
+          if (data.unchangedBefore !== undefined) {
+            const start = starts?.[renderedIndex];
+            if (start === undefined || start !== data.starts[renderedIndex] || start >= data.unchangedBefore) renderedIndex = -1;
+            else cueEnd = data.starts[renderedIndex + 1] ?? Infinity;
+          } else if (renderedIndex === (starts?.length ?? 0) - 1 || starts?.[renderedIndex] !== data.starts[renderedIndex]) {
+            // A newly received clear composition can shorten the last cue.
+            renderedIndex = -1;
+          }
+          starts = data.starts;
+        }
         update();
         return;
       }
@@ -213,7 +225,18 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
     band.observe(container, { attributes: true, attributeFilter: ['data-subtitle-band'] });
     for (const event of events) video?.addEventListener(event, sync);
     update(); tick();
-    return { destroy, delay(milliseconds: number) {
+    return { destroy, hold(active: boolean) {
+      held = active;
+      if (active) {
+        canvas.hidden = true;
+        publish();
+      } else {
+        // First poll the engine for a new generation. A reply still in
+        // flight from before the seek must never uncover the old pixels.
+        awaitingClock = !!read;
+        update();
+      }
+    }, delay(milliseconds: number) {
       delayMs = milliseconds;
       if (ink) ink = { ...ink, started: cueStart + delayMs };
       update();

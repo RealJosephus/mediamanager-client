@@ -2916,6 +2916,11 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
     const pixel = await page.locator('.bitmap-subtitles canvas').evaluate(canvas =>
       [...canvas.getContext('2d').getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data]);
     assert.ok(pixel.every(value => value >= 220), 'A PGS rectangle must be visible while the second response is stalled');
+    const painting = await page.locator('.bitmap-subtitles canvas').elementHandle();
+    await chooseTrack(subtitles, /Team East/);
+    assert.ok(await painting.evaluate(canvas => canvas.isConnected && !canvas.hidden));
+    await painting.dispose();
+    assert.equal(rangeHeaders.length, 2, 'Reselecting an active track must preserve its in-flight download');
   } finally { tail.resolve(); }
   assert.equal((await received).status(), 206);
   assert.deepEqual(rangeHeaders, ['bytes=0-1048575', 'bytes=1048576-' + (graphics.length - 1)]);

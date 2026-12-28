@@ -6,6 +6,7 @@ interface BroadcastFrame {
 }
 
 export interface BroadcastTrack {
+  readonly unchangedBefore: number;
   push(update: BitmapUpdate, position: number): Float64Array<ArrayBuffer>;
   time(index: number): number | undefined;
   display(index: number, phase: number): Promise<{
@@ -18,6 +19,7 @@ export interface BroadcastTrack {
 export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
   private displays: Display<Screen>[] = [];
   private bytes = 0;
+  unchangedBefore = Infinity;
   protected abstract cost(screen: Screen): number;
   private surface?: OffscreenCanvas;
   protected abstract decode(data: Uint8Array, time: number): void;
@@ -27,6 +29,7 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
 
   protected replace(time: number, screen?: Screen) {
     if (!Number.isSafeInteger(time)) throw Error('Invalid broadcast subtitle timestamp');
+    this.unchangedBefore = Math.min(this.unchangedBefore, time);
     while (this.displays.length && this.displays.at(-1)!.time >= time) this.bytes -= this.displays.pop()!.cost;
     const cost = screen ? this.cost(screen) : 0;
     this.bytes += cost;
@@ -41,12 +44,14 @@ export abstract class BroadcastTimeline<Screen> implements BroadcastTrack {
   time(index: number) { return this.displays[index]?.time; }
 
   push(update: BitmapUpdate, position: number) {
+    this.unchangedBefore = Infinity;
     if (update.invalid) throw Error('Invalid broadcast subtitle packet');
     for (const packet of update.packets) {
       this.decode(packet.data, packet.time);
       // Retain the active picture and its predecessor for gap placement.
       // Keep short backwards clock corrections inside the same generation.
       if (this.displays.length > 2 && this.displays[2]!.time < position - 5000) {
+        this.unchangedBefore = -Infinity;
         const keep = this.displays.findLastIndex(display => display.time < position - 5000);
         for (const display of this.displays.splice(0, keep - 1)) this.bytes -= display.cost;
       }

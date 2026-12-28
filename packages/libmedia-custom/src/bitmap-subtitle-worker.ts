@@ -16,7 +16,7 @@ interface HistoryMask {
   rects: Int32Array<ArrayBuffer>;
 }
 export type BitmapReply =
-  | { type: 'ready'; starts: Float64Array; file?: File }
+  | { type: 'ready'; starts: Float64Array; file?: File; unchangedBefore?: number }
   | { type: 'error'; message: string }
   | { type: 'frame'; index: number; end: number; phase?: number; history?: HistoryMask; image?: {
     rects: Int32Array<ArrayBuffer>; reserveHeight: number;
@@ -211,7 +211,10 @@ async function loadPgs(source: File | BitmapRemote) {
 // Serialize messages so it cannot read the next generation's canvas.
 let pending = Promise.resolve();
 self.onmessage = ({ data }: MessageEvent<BitmapRequest>) => {
-  pending = pending.then(() => handle(data));
+  // A streaming SUP loader publishes complete displays before the next
+  // range arrives. A frame request must never wait for the rest of the file.
+  if ('remote' in data && data.remote.format === 'sup') void handle(data);
+  else pending = pending.then(() => handle(data));
 };
 
 async function handle(data: BitmapRequest) {
@@ -235,7 +238,7 @@ async function handle(data: BitmapRequest) {
           generation = data.update.generation;
         }
         const starts = broadcast.push(data.update, data.position);
-        self.postMessage({ type: 'ready', starts } satisfies BitmapReply, { transfer: [starts.buffer] });
+        self.postMessage({ type: 'ready', starts, unchangedBefore: broadcast.unchangedBefore } satisfies BitmapReply, { transfer: [starts.buffer] });
         return;
       }
       broadcast = undefined;

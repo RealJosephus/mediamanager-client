@@ -179,7 +179,8 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       cachedRemote.delete(oldest);
     }
   }
-  type Overlay = { destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void>; text?: CaptionSlot['text'] };
+  let seeking = 0;
+  type Overlay = { hold?(active: boolean): void; destroy(): void | Promise<void>; delay(milliseconds: number): void | Promise<void>; text?: CaptionSlot['text'] };
   const tracks: NonNullable<FilePlayback['captions']>['tracks'] = [...(original?.tracks ?? []), ...fileTracks, ...remoteTracks];
   const clock = () => session.video?.currentTime ?? session.subtitleFrame?.().time ?? session.state().time;
   const scene = createSubtitleScene(container, clock);
@@ -197,7 +198,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   const engine = (index: Slot) => index ? original?.secondary : original;
   const createState = (index: Slot) => ({
     index, selected: engine(index)?.selected() ?? -1, milliseconds: original?.delayMs?.(index) ?? 0,
-    pending: Promise.resolve(), active: undefined as AbortController | undefined,
+    pending: Promise.resolve(), active: undefined as AbortController | undefined, target: undefined as number | undefined,
     overlay: undefined as Overlay | undefined, ink: undefined as SubtitleInk | undefined,
   });
   const slots = [createState(0), createState(1)] as const;
@@ -336,6 +337,7 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
       if (!live()) { await overlay.destroy(); return; }
       if (state.milliseconds) await overlay.delay(state.milliseconds);
       if (!live()) { await overlay.destroy(); return; }
+      if (seeking) overlay.hold?.(true);
       state.overlay = overlay;
       state.selected = id;
       feed?.delegate(true);
@@ -354,6 +356,11 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
     if (id !== -1 && !tracks.some(track => track.id === id)) return Promise.reject(Error(t('player:subtitleUnavailable')));
     if (!rebind && id !== -1 && stateFor(index ? 0 : 1).selected === id) return swap();
     const state = stateFor(index);
+    // The engine delivers embedded packets once per generation. Reselecting
+    // an active track must keep the worker that already owns those packets.
+    // Share an in-flight selection too, but never suppress an explicit rebind.
+    if (!rebind && state.active && !state.active.signal.aborted && state.target === id) return state.pending;
+    state.target = id;
     const previous = state.selected;
     state.active?.abort();
     const request = state.active = new AbortController();
@@ -374,7 +381,12 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
           else state.selected = actual;
         }
         throw reason;
-      } finally { if (!request.signal.aborted) refresh(); }
+      } finally {
+        if (!request.signal.aborted) {
+          state.target = state.selected;
+          refresh();
+        }
+      }
     });
     return state.pending;
   }
@@ -421,12 +433,22 @@ export async function withSubtitleOverlays(session: FilePlayback, container: HTM
   observeSeek();
   original?.observeDisabled?.(index => {
     const state = stateFor(index);
-    if (!state.overlay && state.selected !== -1) { state.selected = -1; refresh(); }
+    if (!state.overlay && state.selected !== -1) { state.selected = -1; state.target = undefined; refresh(); }
   });
   const dual = tracks.length > 1 && (!original?.tracks.length || !!original.secondary);
   const result: FilePlayback = { ...session,
     ...subtitleOutput(container, session, dual && documentOutput, loaders.signal, onError, () => paired, scene.reset),
-    async seek(seconds) { scene.reset(); await session.seek(seconds); scene.reset(); },
+    async seek(seconds) {
+      // Both workers have independent frame callbacks. Invalidate the pair
+      // before advancing the player clock, including for a paused seek.
+      if (++seeking === 1) for (const slot of slots) slot.overlay?.hold?.(true);
+      scene.reset();
+      try { await session.seek(seconds); }
+      finally {
+        if (!--seeking && !closed) for (const slot of slots) slot.overlay?.hold?.(false);
+        scene.reset();
+      }
+    },
     captions: {
       tracks, ...bind(0), secondary: dual ? bind(1) : undefined,
       delayMs: index => stateFor(index).milliseconds, swap,
