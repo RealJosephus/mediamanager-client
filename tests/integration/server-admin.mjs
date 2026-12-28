@@ -979,14 +979,17 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   const preferences = await view(added.value);
   const audio = 'preferences.AudioLanguagePreference', subtitle = 'preferences.SubtitleLanguagePreference';
   const english = kind === 'emby' ? 'en' : 'eng', japanese = kind === 'emby' ? 'ja' : 'jpn';
+  const ranked = kind === 'emby';
+  const codes = (...values) => ranked ? values : values[0] ?? '';
   for (const [key, code] of [[audio, english], [subtitle, japanese]]) {
     const option = preferences.schema.sections.flatMap(row => row.fields).find(row => row.id === key);
-    assert.equal(option?.kind, 'select', kind + ' must offer track language choices for ' + key);
+    assert.equal(option?.kind, ranked ? 'multiselect' : 'select', kind + ' must offer track language choices for ' + key);
+    assert.equal(!!option.ordered, ranked);
     assert.ok(option.options.some(row => row.value === code));
   }
-  const assigned = await session.saveAdminState({ [audio]: english, [subtitle]: japanese }, preferences.baselineSnapshot);
-  assert.equal(assigned.values[audio], english);
-  assert.equal(assigned.values[subtitle], japanese);
+  const assigned = await session.saveAdminState({ [audio]: codes(english, japanese), [subtitle]: codes(japanese, english) }, preferences.baselineSnapshot);
+  assert.deepEqual(assigned.values[audio], codes(english, japanese));
+  assert.deepEqual(assigned.values[subtitle], codes(japanese, english));
   const listener = await signIn(name, initialPassword ? password : '');
   try {
     const model = await listener.presentation({ television: false });
@@ -994,16 +997,27 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     assert.equal(model.settings.subtitleLanguage, japanese);
     const editor = await listener.homeEditor(model.revision);
     assert.ok(editor.trackLanguages.audioLanguage.some(row => row.value === japanese));
-    const changed = await listener.updatePresentation(model.revision, { settings: { audioLanguage: japanese, subtitleLanguage: english } });
+    if (ranked) {
+      assert.deepEqual(model.settings.audioLanguageFallbacks, [japanese]);
+      assert.deepEqual(model.settings.subtitleLanguageFallbacks, [english]);
+      assert.ok(editor.subtitleModes.includes('HearingImpaired'));
+    }
+    const changed = await listener.updatePresentation(model.revision, { settings: { audioLanguage: japanese, subtitleLanguage: english,
+      ...ranked && { audioLanguageFallbacks: [english], subtitleLanguageFallbacks: [japanese],
+        showSubtitlesOnSkipBack: true, subtitleMode: 'HearingImpaired' } } });
     assert.equal(changed.settings.audioLanguage, japanese);
     assert.equal(changed.settings.subtitleLanguage, english);
   } finally { await listener.signOut(); }
   const reread = await view(added.value);
-  assert.equal(reread.values[audio], japanese);
-  assert.equal(reread.values[subtitle], english);
-  const any = await session.saveAdminState({ [audio]: '', [subtitle]: '' }, reread.baselineSnapshot);
-  assert.equal(any.values[audio], '');
-  assert.equal(any.values[subtitle], '');
+  assert.deepEqual(reread.values[audio], codes(japanese, english));
+  assert.deepEqual(reread.values[subtitle], codes(english, japanese));
+  if (ranked) {
+    assert.equal(reread.values['preferences.SubtitleMode'], 'HearingImpaired');
+    assert.equal(reread.values['preferences.ShowSubtitlesOnSkipBack'], true);
+  }
+  const any = await session.saveAdminState({ [audio]: codes(), [subtitle]: codes() }, reread.baselineSnapshot);
+  assert.deepEqual(any.values[audio], codes());
+  assert.deepEqual(any.values[subtitle], codes());
   const policy = await view(added.value);
   const schedule = 'policy.AccessSchedules', tags = 'policy.BlockedTags', unrated = 'policy.BlockUnratedItems';
   const lyric = 'policy.EnableLyricManagement';

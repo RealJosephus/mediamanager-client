@@ -194,6 +194,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
           error: ErrorCode ?? null, sources: MediaSources?.length ?? 0, session: Boolean(PlaySessionId),
           videoRoutes: MediaSources?.filter(source => source.MediaStreams?.some(track => track.Type === 'Video')).map(source => ({
             file: source.SupportsDirectPlay, direct: source.SupportsDirectStream,
+            ...kind === 'emby' && { fullSubtitle: source.FullSubtitleStreamIndex, subtitle: source.DefaultSubtitleStreamIndex },
             supplied: Boolean(source.DirectStreamUrl), preselected: Boolean(source.StreamUrl),
             static: /[?&]static=true(?:&|$)/i.test(source.DirectStreamUrl ?? ''),
             original: /\/original(?:\.|[?]|$)/i.test(source.DirectStreamUrl ?? ''),
@@ -228,6 +229,32 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id, fontSettings }));
+  if (kind === 'emby') await t.test('a skipped-back viewer receives the English sidecar independently of forced-only selection', async child => {
+    const path = 'Users/' + reader.userId;
+    const initial = (await (await admin(path)).json()).Configuration;
+    const settings = { SubtitleLanguagePreference: 'ja,en', SubtitleMode: 'OnlyForced', RememberSubtitleSelections: false,
+      ShowSubtitlesOnSkipBack: true };
+    try {
+      await admin(path + '/Configuration/Partial', 'POST', settings);
+      const current = (await (await admin(path)).json()).Configuration;
+      for (const [field, expected] of Object.entries(settings)) assert.equal(current[field], expected, field);
+      const stream = await reader.prepare(indexed.Id, 135, plugin.playbackTypes);
+      try {
+        const tracks = stream.externalSubtitles;
+        child.diagnostic(JSON.stringify({ kind, version, rewind: stream.rewindSubtitles ?? null, indices: stream.subtitleIndices,
+          external: tracks.map(track => ({ index: track.index, language: track.language, forced: track.isForced })) }));
+        assert.equal(tracks.length, 1);
+        assert.equal(tracks[0].language, 'en');
+        assert.equal(stream.rewindSubtitles?.fullIndex, tracks[0].index);
+        assert.deepEqual(stream.rewindSubtitles.forcedIndices, []);
+        await verifyRange(root, stream, file);
+      } finally { await reader.update(stream.id, 'stop', 135, true); }
+    } finally {
+      await admin(path + '/Configuration', 'POST', initial);
+      const restored = (await (await admin(path)).json()).Configuration;
+      for (const field of Object.keys(settings)) assert.equal(restored[field], initial[field], field);
+    }
+  });
   if (kind === 'jellyfin') await t.test('a viewer pairs a new device, restores the account and signs it out independently', async child => {
     const storage = createScopedStorage(createMemoryBackend(), 'source-jellyfin', 'paired-device');
     const requests = [];
