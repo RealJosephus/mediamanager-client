@@ -96,6 +96,10 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     ] {
         player.option(name, value);
     }
+    if let Some(log) = std::env::var_os("MEDIAMANAGER_MPV_LOG") {
+        let log = Path::new(&log).with_file_name("subtitle-pair.log");
+        player.option("log-file", log.to_str().unwrap());
+    }
     success(unsafe { mpv::mpv_initialize(player.0.as_ptr()) });
     player.run(&["loadfile", &movie, "replace", "-1", "start=2"]);
     let red = [0, 0, 255];
@@ -269,25 +273,29 @@ fn closed_captions(surface: &Surface, player: &Player, movie: &Path) {
             let count = player.get("track-list/count")?.parse::<usize>().ok()?;
             (0..count).find(|&n| prop(n, "title").as_deref() == Some(name))
         };
+        let mut last = String::new();
         until(&format!("missing caption tracks in {name}"), || {
+            let tracks = player.get("track-list").unwrap_or_default();
+            if tracks != last {
+                last = tracks;
+                println!("{name} at {:?}: {last}", player.get("time-pos"));
+            }
             player.get("path").as_deref() == Some(path)
                 && find("CC1").is_some()
                 && find("SERVICE9").is_some()
-                && (name != "cc.mp4" || prop(find("SERVICE9").unwrap(), "lang").is_none())
         });
         let first = prop(find("CC1").unwrap(), "id").unwrap();
         let second = prop(find("SERVICE9").unwrap(), "id").unwrap();
         assert_ne!(first, second);
-        if name == "cc.ts" {
-            assert_eq!(
-                prop(find("SERVICE9").unwrap(), "lang").as_deref(),
-                Some("spa")
-            );
-        }
+        assert_eq!(
+            prop(find("SERVICE9").unwrap(), "lang").as_deref(),
+            (name == "cc.ts").then_some("spa")
+        );
         let seek = |time: f64, red: bool, cyan: bool| {
             let description = format!("{name} at {time}s CC1={red} SERVICE9={cyan}");
             player.run(&["seek", &time.to_string(), "absolute+exact"]);
             let mut counts = [0; 2];
+            let mut last = None;
             until(&description, || {
                 counts = [0; 2];
                 for [b, g, r] in frame(surface) {
@@ -298,8 +306,12 @@ fn closed_captions(surface: &Surface, player: &Player, movie: &Path) {
                         counts[1] += 1;
                     }
                 }
-                player
-                    .get("time-pos")
+                let current = player.get("time-pos");
+                if last != Some(counts) {
+                    println!("{description} visible {counts:?} at {current:?}");
+                    last = Some(counts);
+                }
+                current
                     .and_then(|v| v.parse::<f64>().ok())
                     .is_some_and(|pts| (pts - time).abs() < 0.1)
                     && (if red { counts[0] > 28 } else { counts[0] == 0 })

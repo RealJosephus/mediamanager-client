@@ -312,6 +312,7 @@ jobs:
           include-hidden-files: true
           path: |
             .test-output/native-player.log
+            .test-output/subtitle-pair.log
             .test-output/x11-player.log
             .test-output/x11-workspace.log
             .test-output/x11-trace-*.log
