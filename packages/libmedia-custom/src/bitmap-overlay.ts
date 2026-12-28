@@ -68,9 +68,12 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
       layer.style.width = width + 'px'; layer.style.height = height + 'px';
       lastWidth = width; lastHeight = height;
     }
-    const hidden = !hasPixels || !scale || video?.seeking === true || index !== renderedIndex || time >= cueEnd;
-    if (canvas.hidden !== hidden) canvas.hidden = hidden;
+    // Both indexes are -1 when a replay has invalidated a painted cue and
+    // the replacement timeline has no display at this clock yet. Matching
+    // sentinels must not make the old pixels visible for a frame.
     const live = scale > 0 && !video?.seeking && index >= 0 && index === renderedIndex;
+    const hidden = !live || !hasPixels || time >= cueEnd;
+    if (canvas.hidden !== hidden) canvas.hidden = hidden;
     if (live && hidden && !previous && placement && ink?.flags === 8 && cueEnd <= time && time - cueEnd < 350) {
       // The canvas is display:none after its explicit end. Measure against
       // the original picture plane instead of reading a zero-sized rectangle.

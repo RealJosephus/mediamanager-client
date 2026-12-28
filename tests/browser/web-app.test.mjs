@@ -3310,6 +3310,36 @@ test('DVB Teletext maintains two boxed subtitle pages and ignores the programme 
 test('one television PID paints two B24 languages, a downloaded glyph and an indexed PNG through the real player',
   { timeout: 90000 }, async t => {
     const { page, group, delay, secondary, errors, visible } = await openBroadcast(t, aribProgram());
+    // Keep a bounded record of the real demux epochs and canvas changes.
+    // The independently clocked languages can drain in either order.
+    const trace = await page.evaluateHandle(() => {
+      const player = AVPlayer.Instances[0], read = player.readBitmapSubtitles;
+      const log = [];
+      function record(entry) {
+        log.push([Number(player.currentTime), player.getSubtitleDelay(0), player.getSubtitleDelay(1), ...entry]);
+        if (log.length > 40) log.shift();
+      }
+      player.readBitmapSubtitles = function (generation, slot) {
+        const batch = read.call(this, generation, slot);
+        if (batch) record(['packets', slot, batch.generation, batch.preroll, batch.ended, batch.packets.map(row => row.time)]);
+        return batch;
+      };
+      const observer = new MutationObserver(changes => {
+        for (const change of changes) {
+          const node = change.target;
+          if (node.parentElement?.classList.contains('bitmap-subtitles')) {
+            record([change.attributeName, node.lang, node.dataset.subtitleSlot, node.hidden, node.width, node.height]);
+          }
+        }
+      });
+      observer.observe(document.querySelector('.surface'), { attributes: true, subtree: true,
+        attributeFilter: ['hidden', 'data-subtitle-slot'] });
+      return { log, close() { observer.disconnect(); player.readBitmapSubtitles = read; } };
+    });
+    const report = async error => {
+      if (!page.isClosed()) t.diagnostic(JSON.stringify({ replay: await trace.evaluate(state => state.log) }));
+      throw error;
+    };
     await chooseTrack(group, /Japanese/);
     await chooseTrack(group, /Portuguese/, /^Secondary subtitles/);
     // Both delay controls accept new input while their previous generation
@@ -3319,7 +3349,7 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
       await group.locator('.track-delay[aria-busy="true"]').first().waitFor({ state: 'detached' });
       assert.equal(await group.getByRole('alert').count(), 0);
     };
-    const expectPair = async () => {
+    const inspectPair = async () => {
       await settled();
       await page.waitForFunction(selector => {
         const canvases = [...document.querySelectorAll(selector)];
@@ -3365,6 +3395,7 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
       assert.ok(colours.some(c => c.cyan > 80 && c.green === 0 && c.red === 0));
       return colours;
     };
+    const expectPair = () => inspectPair().catch(report);
     const first = await expectPair();
     const pair = await page.evaluateHandle(selector => [...document.querySelectorAll(selector)], visible);
     await chooseTrack(group, /Japanese/);
@@ -3398,6 +3429,22 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     await delay.fill('0');
     await secondary.fill('0');
     await expectPair();
+    // Both delays now point before the first statement. No retained image
+    // may reappear, even while the replay queue is still arriving.
+    await delay.fill('5000');
+    await secondary.fill('5000');
+    await settled();
+    await page.evaluate(async () => {
+      for (let frame = 0; frame < 5; frame++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (document.querySelector('.surface .bitmap-subtitles canvas:not([hidden])')) {
+          throw Error('A previous B24 display was painted before its start');
+        }
+      }
+    }).catch(report);
+    await delay.fill('0');
+    await secondary.fill('0');
+    await expectPair();
     const flashed = await page.evaluateHandle(() => {
       const shown = [];
       const observer = new MutationObserver(() => {
@@ -3411,7 +3458,7 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     const seek = page.getByRole('slider', { name: 'Seek' }), box = await seek.boundingBox();
     await seek.click({ position: { x: box.width * 5 / 12, y: box.height / 2 } });
     await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) >= 4400);
-    await page.waitForFunction(selector => !document.querySelector(selector), visible);
+    await page.waitForFunction(selector => !document.querySelector(selector), visible).catch(report);
     assert.deepEqual(await flashed.evaluate(({ shown, observer }) => { observer.disconnect(); return shown; }), []);
     await seek.press('Home');
     await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) < 400);
@@ -3419,6 +3466,8 @@ test('one television PID paints two B24 languages, a downloaded glyph and an ind
     await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) >= 400);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expectPair();
+    await trace.evaluate(state => state.close());
+    await trace.dispose();
     assert.deepEqual(errors, []);
   });
 
