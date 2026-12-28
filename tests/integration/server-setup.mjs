@@ -42,18 +42,43 @@ test('all four directions distinguish the two deployments, operator access and s
   assert.equal(keys.size, 128);
 });
 
+test('deployment asks only for applicable settings and labels both ends of a transfer', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'to-jellyfin', 'from-emby', 'to-emby', 'create']) {
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async () => {
+      assert.fail('an account-only review must not open the migration workspace');
+    });
+    const { schema } = flow.page;
+    assert.ok(validateUiSchema(schema).valid);
+    const fields = schema.sections[0].fields;
+    if (direction === 'create') {
+      assert.deepEqual(fields.map(f => f.id), ['location', 'target']);
+      continue;
+    }
+    const names = ['MediaManager', direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby'];
+    if (direction.startsWith('from-')) names.reverse();
+    assert.deepEqual(fields.slice(1, 3).map(f => f.label), ['Source · ' + names[0], 'Destination · ' + names[1]]);
+    const values = pluginInputValues(schema, { ...defaultValuesForSchema(schema), location: 'account' });
+    assert.deepEqual(values, { location: 'account' });
+    const info = await flow.submit(values, signal);
+    assert.equal(info.title, 'Administrator');
+    assert.match(info.description, /permission to the stopped files/);
+  }
+});
+
 test('one detected installation is preselected and competing installations require an explicit choice', async () => {
   const signal = new AbortController().signal;
   for (const direction of ['from-jellyfin', 'from-emby']) for (const installations of [['/one'], ['/one', '/two']]) {
     let request;
     const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
-      if (body.action === 'status') return { state: 'idle', workspace: '/transfer', installations };
+      if (body.action === 'status') return { state: 'idle', workspace: '/transfer', installations, suggestedName: 'MediaManager-new-3' };
       request = body;
       return { problem: 'exists' };
     });
     const { schema } = await flow.submit({ source: 'host', target: 'host', location: 'local', storage: 'disk' }, signal);
     assert.ok(validateUiSchema(schema).valid);
     const fields = { ...defaultValuesForSchema(schema), stopped: true };
+    assert.equal(fields.name, 'MediaManager-new-3');
     if (installations.length === 1) assert.equal(fields.installation, installations[0]);
     else assert.throws(() => pluginInputValues(schema, fields), /Source/);
     const chosen = installations.at(-1);
@@ -65,7 +90,26 @@ test('one detected installation is preselected and competing installations requi
     assert.equal(request.installation, undefined);
     assert.equal(request.source, 'copy');
     assert.equal(defaultValuesForSchema(retry.schema).installation, 'manual');
+    assert.equal(defaultValuesForSchema(retry.schema).stopped, true);
   }
+});
+
+test('correcting one media path keeps other paths until a new plan is returned', async () => {
+  const signal = new AbortController().signal;
+  const id = randomUUID(), direction = 'from-jellyfin';
+  const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+    if (body.action === 'status') return { state: 'idle', workspace: '/transfer' };
+    if (body.action === 'review') return { id, plan: { direction, storage: { ready: false,
+      folders: ['/a', '/b'].map(root => ({ root, identityRoot: root, status: 'missing' })) } } };
+    assert.equal(body.action, 'folders');
+    assert.deepEqual(body.paths, ['/mnt/first', 'second']);
+    return { problem: 'source' };
+  });
+  await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+  const page = await flow.submit({ name: 'new', stopped: true }, signal);
+  const paths = { folder0: '/mnt/first', folder1: 'second' };
+  const retry = await flow.submit(pluginInputValues(page.schema, paths), signal);
+  assert.deepEqual(defaultValuesForSchema(retry.schema), paths);
 });
 
 test('mounted media can use compact local import and review failures preserve the choices', async () => {
@@ -82,6 +126,7 @@ test('mounted media can use compact local import and review failures preserve th
   assert.equal(fields().compact, false);
   page = await flow.submit(draft, signal);
   assert.match(page.description, /not enough space/);
+  assert.equal(fields().stopped, false);
   for (const reason of [/media can stay on rclone/, /old artwork folder/]) {
     page = await flow.submit({ ...draft, compact: true, reuse: true }, signal);
     assert.match(page.description, reason);

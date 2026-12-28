@@ -219,8 +219,9 @@ export function migrationFlow(context, send, firstRun = false) {
         return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), signIn, actions, ...details]);
       });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
-  function mapFolders(route, id, plan, problem = '') {
+  /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem]
+   * @param {string[]} [draft] @returns {Page} */
+  function mapFolders(route, id, plan, problem = '', draft = []) {
     reviewed = id;
     const folders = plan.storage?.folders ?? [];
     if (!route.inbound || !folders.length || !problem && !route.reviewPaths && plan.storage?.ready &&
@@ -232,11 +233,11 @@ export function migrationFlow(context, send, firstRun = false) {
       tr('Do not start a scan until all missing mounts are restored.')],
     folders.map((f, index) => ({ id: 'folder' + index, kind: 'text', label: clean(f.identityRoot),
       description: [tr(f.status), f.rcloneMount && 'rclone · ' + clean(f.rcloneMount)].filter(Boolean).join(' · '),
-      defaultValue: f.root, required: true })), 'Review', async (values, signal) => {
+      defaultValue: draft[index] ?? f.root, required: true })), 'Review', async (values, signal) => {
       const paths = folders.map((_, i) => String(values['folder' + i] ?? ''));
       const data = await send({ action: 'folders', id, paths }, signal);
       if (data.problem === 'changed') return show(2, 'Review on the server', [reason(data.problem)]);
-      if (data.problem) return mapFolders(route, id, plan, reason(data.problem));
+      if (data.problem) return mapFolders(route, id, plan, reason(data.problem), paths);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (!data.plan.storage?.ready && folders.some((f, i) => paths[i] !== f.root))
         return mapFolders(route, data.id, data.plan, tr('Resolve all issues and mount original paths before scanning.'));
@@ -342,7 +343,7 @@ export function migrationFlow(context, send, firstRun = false) {
       }
     });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,installations?:string[]}} settings
+  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,installations?:string[],suggestedName?:string}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -368,22 +369,26 @@ export function migrationFlow(context, send, firstRun = false) {
       fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
         defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
     }
+    const suggested = settings.suggestedName;
+    if (suggested !== undefined && (typeof suggested !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$/.test(suggested))) throw Error('response');
     fields.push({ id: 'name', kind: 'text', label: tr('New folder'), required: true,
       ...receiver && { visibleWhen: { fieldId: 'receiver', equals: false } },
-      defaultValue: String(prior.name ?? route.targetName + '-new') });
+      defaultValue: String(prior.name ?? suggested ?? route.targetName + '-new') });
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
     if (route.canCompact) fields.push({ ...toggle('compact', 'Save space by reading the original database in place'),
       description: tr('Use a stopped local database. PostgreSQL still needs space. Your media can stay mounted.'),
       defaultValue: prior.compact === true });
     if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'), defaultValue: prior.reuse === true });
     const external = route.inbound || direction === 'to-emby' && settings.template === true;
-    if (external) fields.push(toggle('stopped', 'The other server is stopped'));
+    if (external) fields.push({ ...toggle('stopped', 'The other server is stopped'), defaultValue: prior.stopped === true });
     return show(2, 'Folders', [problem, clean(settings.workspace), ...tips], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
       const { installation, ...input } = values;
       const data = await send({ ...input, ...installation !== undefined && installation !== 'manual' && { installation },
         action: 'review', direction }, signal);
-      if (data.problem) return paths(route, settings, tips, reason(data.problem), values);
+      if (data.problem) return paths(route, settings, tips, reason(data.problem), {
+        ...values, stopped: external && values.stopped === true && ['name', 'exists'].includes(data.problem),
+      });
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (data.plan.receiver !== (receiver && values.receiver === true ? receiver : undefined)) throw Error('response');
       return mapFolders(route, data.id, data.plan);
@@ -391,12 +396,23 @@ export function migrationFlow(context, send, firstRun = false) {
   }
   /** @type {Field[]} */
   const fields = [select('location', 'Access', fresh ? ['local', 'ssh'] : ['local', 'ssh', 'transfer', 'account'])];
-  if (!fresh) fields.push(select('source', 'Source', ['host', 'docker']));
-  fields.push(select('target', 'Destination', ['host', 'docker']), select('storage', 'Media folders', ['disk', 'mount']));
+  const product = direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby';
+  const inbound = direction.startsWith('from-');
+  if (fresh) fields.push(select('target', 'Destination', ['host', 'docker']));
+  else {
+    const source = select('source', 'Source', ['host', 'docker']);
+    const target = select('target', 'Destination', ['host', 'docker']);
+    source.label += ' · ' + (inbound ? product : 'MediaManager');
+    target.label += ' · ' + (inbound ? 'MediaManager' : product);
+    for (const field of [source, target, select('storage', 'Media folders', ['disk', 'mount'])]) {
+      field.conditions = [{ effect: 'visible', fieldId: 'location', operator: 'notEqual', value: 'account' }];
+      fields.push(field);
+    }
+  }
   const page = show(0, 'Deployment', [clean(context.address), tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue',
     async (values, signal) => {
-      const route = migrationRoute(direction, { source: String(values.source ?? 'host'), target: String(values.target),
-        storage: String(values.storage), location: String(values.location) });
+      const route = migrationRoute(direction, { source: String(values.source ?? 'host'), target: String(values.target ?? 'host'),
+        storage: String(values.storage ?? 'disk'), location: String(values.location) });
       const heading = [route.sourceName, route.targetName].filter(Boolean).join(' → ');
       if (route.account) return show(0, 'Administrator', [heading,
         tr('Use the admin dashboard to review users, libraries and available backups. A full conversion needs permission to the stopped files.')]);
