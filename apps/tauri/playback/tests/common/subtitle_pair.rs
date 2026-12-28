@@ -187,6 +187,7 @@ pub(super) fn check(surface: &Surface) -> Result<(), Box<dyn Error>> {
     teletext(surface, &player, Path::new(&movie));
     arib(surface, &player, Path::new(&movie));
     closed_captions(surface, &player, Path::new(&movie));
+    documents(surface, &player, Path::new(&movie));
     Ok(())
 }
 
@@ -493,6 +494,158 @@ fn gap_seek(surface: &Surface, player: &Player, dir: &Path) -> Result<(), Box<dy
     // At 2.5 a later line occupies those pixels but never met that caption.
     println!("Verified gap seeks with isolated frame {alone:?} and stacked frame {stacked:?}");
     Ok(())
+}
+
+// Real MP4 samples and external documents share the same video clock.
+// Verify the text API as well as independently visible, sampled X11 output.
+fn documents(surface: &Surface, player: &Player, movie: &Path) {
+    let path = movie.with_file_name("documents.mp4");
+    let path = path.to_str().unwrap();
+    player.run(&[
+        "loadfile",
+        path,
+        "replace",
+        "-1",
+        "pause=yes,start=0.4,sid=1,secondary-sid=2",
+    ]);
+    until("missing timed document tracks", || {
+        player.get("path").as_deref() == Some(path)
+            && player.get("track-list/count").as_deref() == Some("3")
+            && player.get("track-list/2/codec").as_deref() == Some("ttml")
+    });
+    let position = |time: f64| {
+        player
+            .get("time-pos")
+            .and_then(|v| v.parse::<f64>().ok())
+            .is_some_and(|pts| (pts - time).abs() < 0.1)
+    };
+    let at = |time: f64, first: &str, second: &str| {
+        let description = format!("MP4 documents at {time}: {first} / {second}");
+        player.run(&["seek", &time.to_string(), "absolute+exact"]);
+        let mut last = None;
+        until(&description, || {
+            let item = (
+                player.get("sub-text").unwrap_or_default(),
+                player.get("secondary-sub-text").unwrap_or_default(),
+                frame(surface)
+                    .iter()
+                    .filter(|p| p[0] > 80 && p[1] > 80 && p[2] > 80)
+                    .count(),
+            );
+            let ok = position(time)
+                && item.0.trim() == first
+                && item.1.trim() == second
+                && (if first.is_empty() && second.is_empty() {
+                    item.2 == 0
+                } else {
+                    item.2 > 5
+                });
+            if last.as_ref() != Some(&item) {
+                println!("{description} visible {item:?}");
+                last = Some(item);
+            }
+            ok
+        });
+    };
+    at(1.5, "First", "Reply");
+    at(4.5, "", "");
+    at(5.5, "", "Again");
+    at(7.5, "Last", "Again");
+    at(3.5, "First", "");
+    player.run(&["set", "secondary-sub-delay", "3"]);
+    at(1.5, "First", "");
+    player.run(&["set", "secondary-sub-delay", "0"]);
+    at(7.5, "Last", "Again");
+    player.run(&["set", "sid", "no"]);
+    player.run(&["set", "secondary-sid", "no"]);
+    let sami = movie.with_file_name("sides.smi");
+    player.run(&["sub-add", sami.to_str().unwrap(), "auto"]);
+    until("missing SAMI channels", || {
+        player.get("track-list/count").as_deref() == Some("5")
+    });
+    let track = |i: usize, k: &str| player.get(&format!("track-list/{i}/{k}"));
+    assert_eq!(track(3, "title").as_deref(), Some("EnglishVoice"));
+    assert_eq!(track(4, "title").as_deref(), Some("FrenchVoice"));
+    let en = track(3, "id").unwrap();
+    let fr = track(4, "id").unwrap();
+    let ttml = movie.with_file_name("regions.dfxp");
+    player.run(&["sub-add", ttml.to_str().unwrap(), "auto"]);
+    until("missing DFXP", || {
+        player.get("track-list/count").as_deref() == Some("6")
+    });
+    let side = track(5, "id").unwrap();
+    let check = |time: f64, expected: [bool; 4]| {
+        let description = format!("SAMI and TTML at {time}: red/cyan/yellow/green = {expected:?}");
+        player.run(&["seek", &time.to_string(), "absolute+exact"]);
+        let mut last = None;
+        until(&description, || {
+            let mut n = [0; 4];
+            let mut left = 320;
+            let mut right = 0;
+            let mut top = 180;
+            let mut bottom = 0;
+            let mut opaque = 0;
+            for (i, [b, g, r]) in frame(surface).into_iter().enumerate() {
+                let x = i % 320;
+                let y = i / 320;
+                if r > 90 && b < 60 && g < 60 {
+                    n[0] += 1;
+                }
+                if r < 60 && b > 90 && g > 90 {
+                    n[1] += 1;
+                }
+                if r > 90 && b < 60 && g > 90 {
+                    n[2] += 1;
+                    left = left.min(x);
+                    right = right.max(x);
+                    top = top.min(y);
+                    bottom = bottom.max(y);
+                }
+                if r < 60 && b < 60 && g > 90 {
+                    n[3] += 1;
+                }
+                if (115..175).contains(&x) && (44..100).contains(&y) && r.max(g).max(b) > 30 {
+                    opaque += 1;
+                }
+            }
+            if last != Some(n) {
+                println!(
+                    "{description} visible {n:?}, vertical bounds ({left}, {top})-({right}, {bottom}), opaque={opaque}"
+                );
+                last = Some(n);
+            }
+            position(time)
+                && n.iter()
+                    .zip(expected)
+                    .all(|(&count, visible)| if visible { count > 6 } else { count == 0 })
+                && (!expected[2]
+                    || (left >= 220 && right < 292 && bottom - top > (right - left) * 2))
+                && (!expected[3] || (opaque == 0 && n[3] > 1600))
+        });
+    };
+    player.run(&["set", "sid", &en]);
+    player.run(&["set", "secondary-sid", &fr]);
+    check(1.5, [true, true, false, false]);
+    assert!(
+        player
+            .get("sub-text")
+            .unwrap()
+            .contains("Host\nNorth & South")
+    );
+    assert_eq!(player.get("secondary-sub-text").as_deref(), Some("Nord"));
+    check(4.5, [false; 4]);
+    check(7.5, [true, true, false, false]);
+    assert!(player.get("sub-text").unwrap().contains("Host\nReprise"));
+    player.run(&["set", "sid", &side]);
+    check(1.5, [false, true, true, false]);
+    check(6.5, [false, true, false, true]);
+    player.run(&["set", "secondary-sid", "no"]);
+    check(6.5, [false, false, false, true]);
+    player.run(&["set", "sid", &en]);
+    player.run(&["set", "secondary-sid", &side]);
+    check(1.5, [true, false, true, false]);
+    check(4.5, [false; 4]);
+    assert_eq!(player.get("pause").as_deref(), Some("yes"));
 }
 
 type Frame = Vec<[u8; 3]>;

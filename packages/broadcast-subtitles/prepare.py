@@ -87,7 +87,9 @@ def prepare(work: Path):
                  "cc_708.c", "cc_708.h", "sd_cea708.c", "caption_paint.c", "caption_paint.h",
                  "arib_transport.h", "arib_transport.c", "arib_charset.h", "arib_charset.c",
                  "arib_bitmap.h", "arib_bitmap.c", "arib_decoder.h", "arib_decoder.c",
-                 "arib_tables.h", "sd_b24.c"):
+                 "arib_tables.h", "sd_b24.c", "document.h", "document.c", "ttml.c",
+                 "sami.c", "tx3g.c", "demux_document.c", "sd_documents.c",
+                 "document_render.c", "document_render.h"):
         shutil.copyfile(Path(__file__).with_name(name), folder / name)
 
 

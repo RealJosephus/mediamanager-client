@@ -25,7 +25,7 @@ diff --git a/demux/stheader.h b/demux/stheader.h
      struct mp_codec_params *codec;
  
      char *title;
-@@ -147,6 +151,11 @@
+@@ -147,6 +151,14 @@
  
      // Timestamp granularity for converting double<->rational timestamps.
      int native_tb_num, native_tb_den;
@@ -34,6 +34,9 @@ diff --git a/demux/stheader.h b/demux/stheader.h
 +    bool mm_collect_cc, mm_cc_wide;
 +    int mm_b24_service;
 +    bool mm_b24_mobile;
++    bool mm_document_file;
++    unsigned mm_document_channel;
++    int mm_parent_w, mm_parent_h;
  
      // Used by an obscure bug workaround mechanism. As an exception to the usual
      // rules, demuxers are allowed to set this after adding the sh_stream, but
@@ -89,7 +92,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          sh = demux_alloc_sh_stream(STREAM_SUB);
  
          if (codec->extradata_size) {
-@@ -879,6 +893,8 @@
+@@ -879,9 +893,22 @@
      mp_assert(priv->num_streams == i); // directly mapped
      MP_TARRAY_APPEND(priv, priv->streams, priv->num_streams, info);
  
@@ -98,7 +101,21 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      if (sh) {
          sh->ff_index = st->index;
          mp_codec_info_from_avcodecpar(codec, sh->codec);
-@@ -925,8 +941,13 @@
++        if (codec->codec_id == AV_CODEC_ID_MOV_TEXT || codec->codec_id == AV_CODEC_ID_TTML) {
++            for (unsigned j = 0; j < avfc->nb_streams; j++) {
++                AVStream *video = avfc->streams[j];
++                if (video->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
++                    !(video->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
++                    sh->codec->mm_parent_w = video->codecpar->width;
++                    sh->codec->mm_parent_h = video->codecpar->height;
++                    break;
++                }
++            }
++        }
+         sh->codec->codec_tag = codec->codec_tag;
+         AVCodecParameters **lavp = talloc_ptrtype(sh->codec, lavp);
+         talloc_set_destructor(lavp, avcodec_par_destructor);
+@@ -925,8 +952,13 @@
          while ((prog = av_find_program_from_stream(avfc, prog, i)))
              MP_TARRAY_APPEND(sh, sh->program_ids, sh->num_program_ids, prog->id);
          sh->missing_timestamps = !!(priv->avif_flags & AVFMT_NOTIMESTAMPS);
@@ -112,7 +129,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
  
          // DVD routes the menu's button-graphics through an SPU
          // substream lavf only discovers once the first SPU PES arrives
-@@ -1640,6 +1661,7 @@
+@@ -1640,6 +1672,7 @@
          for (int i = 0; i < nb_streams; i++)
              av_dict_set_int(&opts[i], "max_pixels", 2048 * 2048, 0);
  #endif
@@ -120,7 +137,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          int r = avformat_find_stream_info(avfc, opts);
          for (int i = 0; i < nb_streams; i++)
              av_dict_free(&opts[i]);
-@@ -1662,6 +1684,10 @@
+@@ -1662,6 +1695,10 @@
      }
  
      add_new_streams(demuxer);
@@ -131,7 +148,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      build_editions(demuxer);
  #if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(60, 19, 100)
      handle_stream_groups(demuxer);
-@@ -1755,6 +1781,9 @@
+@@ -1755,6 +1792,9 @@
  {
      lavf_priv_t *priv = demux->priv;
  
@@ -141,7 +158,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      // Companion EL packet queued by the Dolby Vision splitter on a prior call.
      if (priv->pending_pkt) {
          *mp_pkt = priv->pending_pkt;
-@@ -1768,8 +1797,14 @@
+@@ -1768,8 +1808,14 @@
      update_read_stats(demux);
      if (r < 0) {
          av_packet_free(&pkt);
@@ -158,7 +175,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          if (demux_read_interrupted(demux)) {
              MP_VERBOSE(demux, "read interrupted: %s.\n", av_err2str(r));
              return false;
-@@ -1791,6 +1826,13 @@
+@@ -1791,6 +1837,13 @@
      struct stream_info *info = priv->streams[pkt->stream_index];
      struct sh_stream *stream = info->sh;
      AVStream *st = priv->avfc->streams[pkt->stream_index];
@@ -172,7 +189,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
  
      // Keep BL packets flowing to feed the Dolby Vision splitter when its
      // virtual EL is selected, even if the BL itself isn't selected. The
-@@ -1799,7 +1841,7 @@
+@@ -1799,7 +1852,7 @@
                                      ? mp_dovi_split_el_stream(info->dovi_split)
                                      : NULL;
      bool need_for_split = split_el && demux_stream_is_selected(split_el);
@@ -181,7 +198,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
          av_packet_free(&pkt);
          return true; // don't signal EOF if skipping a packet
      }
-@@ -1861,6 +1903,10 @@
+@@ -1861,6 +1914,10 @@
          }
      }
  
@@ -192,7 +209,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      // Dispatch the EL view of this packet via the splitter.
      if (info->dovi_split) {
          struct sh_stream *el = mp_dovi_split_el_stream(info->dovi_split);
-@@ -1884,6 +1930,7 @@
+@@ -1884,6 +1941,7 @@
  {
      lavf_priv_t *priv = demuxer->priv;
      TA_FREEP(&priv->pending_pkt);
@@ -200,7 +217,7 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
      for (int n = 0; n < priv->num_streams; n++) {
          if (priv->streams[n] && priv->streams[n]->dovi_split)
              mp_dovi_split_reset(priv->streams[n]->dovi_split);
-@@ -2008,6 +2055,7 @@
+@@ -2008,6 +2066,7 @@
  {
      lavf_priv_t *priv = demuxer->priv;
      if (priv) {
@@ -211,7 +228,23 @@ diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
 diff --git a/demux/demux.c b/demux/demux.c
 --- a/demux/demux.c
 +++ b/demux/demux.c
-@@ -2440,7 +2440,21 @@
+@@ -58,6 +58,7 @@
+ extern const demuxer_desc_t demuxer_desc_mf;
+ extern const demuxer_desc_t demuxer_desc_matroska;
+ extern const demuxer_desc_t demuxer_desc_lavf;
++extern const demuxer_desc_t demuxer_desc_mm_documents;
+ extern const demuxer_desc_t demuxer_desc_playlist;
+ extern const demuxer_desc_t demuxer_desc_directory;
+ extern const demuxer_desc_t demuxer_desc_disc;
+@@ -83,6 +84,7 @@
+ #if HAVE_SUBRANDR
+     &demuxer_desc_sbr,
+ #endif
++    &demuxer_desc_mm_documents,
+     &demuxer_desc_lavf,
+     &demuxer_desc_mf,
+     &demuxer_desc_playlist,
+@@ -2440,7 +2442,21 @@
  
      if (pkt) {
          mp_assert(pkt->stream >= 0 && pkt->stream < in->num_streams);
@@ -234,7 +267,7 @@ diff --git a/demux/demux.c b/demux/demux.c
      }
  
      if (!in->seeking) {
-@@ -3502,7 +3516,7 @@
+@@ -3502,7 +3518,7 @@
      mp_mutex_lock(&in->lock);
      for (int n = 0; n < in->num_streams; n++) {
          struct sh_stream *sh = in->streams[n];
@@ -243,7 +276,7 @@ diff --git a/demux/demux.c b/demux/demux.c
              demuxer_get_cc_track_locked(sh);
      }
      mp_mutex_unlock(&in->lock);
-@@ -4244,6 +4258,9 @@
+@@ -4244,6 +4260,9 @@
          start_ts -= 1.0; // small offset to get correct overlap
      }
  
@@ -256,13 +289,14 @@ diff --git a/demux/demux.c b/demux/demux.c
 diff --git a/sub/dec_sub.c b/sub/dec_sub.c
 --- a/sub/dec_sub.c
 +++ b/sub/dec_sub.c
-@@ -36,11 +36,17 @@
+@@ -36,11 +36,19 @@
  
  extern const struct sd_functions sd_ass;
  extern const struct sd_functions sd_lavc;
 +extern const struct sd_functions sd_broadcast;
 +extern const struct sd_functions sd_cea708;
 +extern const struct sd_functions sd_b24;
++extern const struct sd_functions sd_documents;
  #if HAVE_SUBRANDR
  extern const struct sd_functions sd_sbr;
  #endif
@@ -271,6 +305,7 @@ diff --git a/sub/dec_sub.c b/sub/dec_sub.c
 +    &sd_broadcast,
 +    &sd_cea708,
 +    &sd_b24,
++    &sd_documents,
      &sd_lavc,
  #if HAVE_SUBRANDR
      &sd_sbr,
@@ -308,3 +343,60 @@ diff --git a/filters/f_decoder_wrapper.c b/filters/f_decoder_wrapper.c
          struct demux_packet *ccpkt = new_demux_packet_from_buf(p->public.f->packet_pool,
                                                                 mpi->a53_cc);
          if (ccpkt) {
+diff --git a/options/options.c b/options/options.c
+--- a/options/options.c
++++ b/options/options.c
+@@ -1126,6 +1126,9 @@
+         "sbv",
+         "scc",
+         "smi",
++        "sami",
++        "ttml",
++        "dfxp",
+         "srt",
+         "srv3",
+         "ssa",
+diff --git a/sub/ass_mp.h b/sub/ass_mp.h
+--- a/sub/ass_mp.h
++++ b/sub/ass_mp.h
+@@ -49,6 +49,8 @@
+ 
+ void mp_ass_configure_fonts(ASS_Renderer *priv, struct osd_style_opts *opts,
+                             struct mpv_global *global, struct mp_log *log);
++struct sd;
++void mm_ass_add_fonts(struct sd *sd, ASS_Library *library);
+ ASS_Library *mp_ass_init(struct mpv_global *global,
+                          struct osd_style_opts *opts, struct mp_log *log);
+ 
+diff --git a/sub/sd_ass.c b/sub/sd_ass.c
+--- a/sub/sd_ass.c
++++ b/sub/sd_ass.c
+@@ -178,16 +178,15 @@
+     return false;
+ }
+ 
+-static void add_subtitle_fonts(struct sd *sd)
+-{
+-    struct sd_ass_priv *ctx = sd->priv;
++void mm_ass_add_fonts(struct sd *sd, ASS_Library *library)
++{
+     struct mp_subtitle_opts *opts = sd->opts;
+     if (!opts->ass_enabled || !opts->use_embedded_fonts || !sd->attachments)
+         return;
+     for (int i = 0; i < sd->attachments->num_entries; i++) {
+         struct demux_attachment *f = &sd->attachments->entries[i];
+         if (attachment_is_font(sd->log, f))
+-            ass_add_font(ctx->ass_library, f->name, f->data, f->data_size);
++            ass_add_font(library, f->name, f->data, f->data_size);
+     }
+ }
+ 
+@@ -254,7 +253,7 @@
+     ctx->ass_library = mp_ass_init(sd->global, sd->opts->sub_style, sd->log);
+     ass_set_extract_fonts(ctx->ass_library, opts->use_embedded_fonts);
+ 
+-    add_subtitle_fonts(sd);
++    mm_ass_add_fonts(sd, ctx->ass_library);
+ 
+     if (shared_opts->ass_style_override[sd->order])
+         ass_set_style_overrides(ctx->ass_library, opts->ass_style_override_list);

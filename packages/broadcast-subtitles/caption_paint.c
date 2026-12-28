@@ -35,6 +35,11 @@ struct mm_painter *mm_painter_new(struct sd *sd)
 {
     struct mm_painter *p = talloc_zero(sd, struct mm_painter);
     p->library = mp_ass_init(sd->global, sd->opts->sub_style, sd->log);
+    if (!p->library) {
+        talloc_free(p);
+        return NULL;
+    }
+    mm_ass_add_fonts(sd, p->library);
     p->renderer = ass_renderer_init(p->library);
     p->track = ass_new_track(p->library);
     if (!p->renderer || !p->track || (p->style = ass_alloc_style(p->track)) < 0) {
@@ -63,9 +68,32 @@ struct mm_painter *mm_painter_new(struct sd *sd)
 void mm_letters(struct mm_painter *p, int width, int height)
 {
     ass_flush_events(p->track);
+    p->track->styles[p->style].BorderStyle = 1;
+    ass_set_line_spacing(p->renderer, 0);
     p->track->PlayResX = width;
     p->track->PlayResY = height;
     ass_set_frame_size(p->renderer, width, height);
+}
+
+// Returned glyphs belong to the renderer until the next shaping call.
+ASS_Image *mm_shape(struct mm_painter *p, int width, int height,
+                    const char *event, double spacing, bool background)
+{
+    mm_letters(p, width, height);
+    ass_set_line_spacing(p->renderer, spacing);
+    p->track->styles[p->style].BorderStyle = background ? 3 : 1;
+    int id = ass_alloc_event(p->track);
+    if (id < 0)
+        return NULL;
+    ASS_Event *e = &p->track->events[id];
+    e->Style = p->style;
+    e->ReadOrder = id;
+    e->Start = 0;
+    e->Duration = 1000;
+    e->Text = strdup(event);
+    if (!e->Text)
+        return NULL;
+    return ass_render_frame(p->renderer, p->track, 0, NULL);
 }
 
 static unsigned bgr(uint32_t c)
@@ -98,9 +126,10 @@ static void letter(struct mm_painter *p, struct mm_letter l, int dx, int dy,
     if (l.code == '\\')
         mp_append_utf8_bstr(NULL, &glyph, 0x2060);
     snprintf(text, sizeof(text),
-        "{\\an5\\pos(%d,%d)\\fn%s\\b%d\\i%d\\u%d\\fs%d\\fscx%d\\shad0\\bord%d"
+        "{\\an5\\pos(%d,%d)\\fn%s\\b%d\\i%d\\u%d\\s%d\\frz%d\\fs%d\\fscx%d\\shad0\\bord%d"
         "\\1c&H%06X&\\1a&H%02X&\\3c&H%06X&\\3a&H%02X&}%.*s",
-        l.x + dx, l.y + dy, l.font, l.bold, l.italic, l.underline, l.size, l.stretch, stroke,
+        l.x + dx, l.y + dy, l.font, l.bold, l.italic, l.underline, l.strike,
+        l.rotation, l.size, l.stretch, stroke,
         bgr(color), 255 - (color >> 24), bgr(l.edge_color), 255 - (l.edge_color >> 24),
         BSTR_P(glyph));
     e->Text = strdup(text);
