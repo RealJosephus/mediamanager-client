@@ -22,6 +22,37 @@ function clean(value) {
 /** @param {string} bytes */
 function capacity(bytes) { return (Number(bytes) / 1073741824).toFixed(2) + ' GiB'; }
 
+// Only the sealed report on the server contains identifiers, paths and
+// evidence. Render a fixed vocabulary, even for an untrusted response.
+const reviewActions = {
+  conflict: 'Conflicting edits. Compare both copies before choosing which to keep.',
+  missing: 'Missing files. Restore the files or correct the mount paths.',
+  external: 'External references. Check access from the destination service.',
+  'origin-only': 'Only in the original. Keep the original data for a return transfer.',
+  'requires-action': 'Manual changes. Review the affected fields in the private report.',
+  inferred: 'Estimated values. Check the chapter and credit markers.',
+  retained: 'Preserved values. Check the imported markers in playback.',
+};
+const accountAdvice = 'Set passwords and check library access before enabling these accounts.';
+const accountConsent = 'I will review the disabled accounts after signing in as the owner.';
+
+/** @param {any} result @param {(key:string)=>string} tr */
+function exchangeReview(result, tr) {
+  const counts = result.issueCounts;
+  const entries = Object.entries(reviewActions);
+  if (!counts || Object.keys(counts).length !== entries.length ||
+    !entries.every(([key]) => Number.isSafeInteger(counts[key]) && counts[key] >= 0) ||
+    !Number.isSafeInteger(result.issues) || entries.reduce((sum, [key]) => sum + counts[key], 0) !== result.issues ||
+    counts.conflict !== result.conflicts || !Number.isSafeInteger(result.loginReviews) ||
+    result.loginReviews < 0 || result.loginReviews > counts['requires-action']) throw Error('response');
+  const rows = result.loginReviews ? [result.loginReviews + ' · ' + tr(accountAdvice)] : [];
+  for (const [key, message] of entries) {
+    const count = counts[key] - (key === 'requires-action' ? result.loginReviews : 0);
+    if (count) rows.push(count + ' · ' + tr(message));
+  }
+  return rows.join('\n');
+}
+
 /** @param {string} locale */
 export function importChoice(locale) {
   const tr = localize(messages, locale);
@@ -110,7 +141,9 @@ export function migrationFlow(context, send) {
       async (_, signal) => outcome(await status(signal)));
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
-    const okay = result.verified === true && result.ready !== false;
+    const emby = direction?.endsWith('-emby');
+    const actions = emby ? exchangeReview(result, tr) : '';
+    const okay = result.verified === true && result.ready !== false && !actions;
     if (result.databaseOnly) {
       if (!okay || direction !== 'to-jellyfin' || !result.receiver || !/^[0-9a-f]{64}$/.test(result.streamSha256))
         throw Error('response');
@@ -119,19 +152,22 @@ export function migrationFlow(context, send) {
         tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
         tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
     }
+    const target = data.activation;
+    const accounts = direction === 'from-emby' && result.loginReviews > 0 && result.loginReviews === result.issues &&
+      result.ready === true && target?.disabledAccounts === result.loginReviews;
     const lines = [
+      actions,
       tr('New folder') + '\n' + clean(result.output),
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
-      direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
+      !okay && !accounts ? '' : direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
-      !okay ? tr('Resolve all issues and mount original paths before scanning.') : '',
+      !okay && !accounts ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
     ];
-    const target = data.activation;
-    if (!target || !okay || !direction?.startsWith('from-'))
+    if (!target || !okay && !accounts || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
     const details = [clean(target.serverName) + ' · ' + clean(target.serverId),
       'HTTP · ' + clean(target.httpPort) + (target.httpsPort ? '  HTTPS · ' + clean(target.httpsPort) : '') +
@@ -141,18 +177,21 @@ export function migrationFlow(context, send) {
       defaultValue: !!problem };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
       visibleWhen: { fieldId: 'switchServer', equals: true } };
-    return show(4, 'Verification complete', [problem, ...details, ...lines], [change, ...target.remote ? [network] : []],
+    const review = { ...toggle('reviewAccounts', accountConsent), visibleWhen: network.visibleWhen };
+    const heading = accounts ? 'Account review required' : 'Verification complete';
+    return show(4, heading, [problem, ...details, ...lines], [change, ...accounts ? [review] : [], ...target.remote ? [network] : []],
       'Continue', async (values, signal) => {
         if (!values.switchServer) {
           await send({ action: 'acknowledge', id: running }, signal);
-          return show(4, 'Verification complete', [tr('The current server is unchanged.'), ...lines]);
+          return show(4, heading, [tr('The current server is unchanged.'), ...lines]);
         }
+        if (accounts && values.reviewAccounts !== true) return outcome(data, tr(accountConsent));
         if (target.remote && !values.remote)
           return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'));
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
-          confirm: true, remote: values.remote === true }, signal);
+          confirm: true, remote: values.remote === true, ...accounts && { reviewAccounts: true } }, signal);
         if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);
-        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), ...details]);
+        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), actions, ...details]);
       });
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */

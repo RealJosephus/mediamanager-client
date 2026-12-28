@@ -92,7 +92,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: selected.MEDIAMANAGER_POSTGRES,
         schema: selected.MEDIAMANAGER_POSTGRES_SCHEMA })));
     }
-    const server = await migrationServer(t, selected);
+    const server = await migrationServer(t, selected, inbound ? workspace : undefined);
     const deviceId = randomUUID();
     async function performRequest(path, body) {
       const result = await fetch(server.base + '/' + path, { method: body ? 'POST' : 'GET', signal: t.signal,
@@ -152,8 +152,21 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       }
       assert.ok(page.description.includes(join(workspace, folder)), page.description);
       const report = JSON.parse(await readFile(join(workspace, folder, '.mediamanager-exchange/report.json'), 'utf8'));
+      for (const [status, count] of Object.entries(report.issueCounts))
+        assert.equal(count, report.issues.filter(row => row.status === status).length);
+      if (inbound) {
+        assert.equal(report.loginReviews, 1);
+        assert.equal(page.title, 'Account review required', page.description);
+        assert.match(page.description, /1 · Set passwords/);
+        await submit({ switchServer: true });
+        assert.match(page.description, /I will review the disabled accounts/);
+        await submit({ switchServer: false });
+        assert.match(page.description, /current server is unchanged/);
+        assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
+          selected.MEDIAMANAGER_INSTANCE);
+      }
       t.diagnostic(JSON.stringify({ direction, records: report.sourceRecords, changes: report.changes,
-        issues: report.issues.length, conflicts: report.issues.filter(row => row.status === 'conflict').length }));
+        issueCounts: report.issueCounts, loginReviews: report.loginReviews }));
     } finally {
       await flow?.dispose?.();
       await server.close();
@@ -171,7 +184,14 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1"' },
       body: JSON.stringify({ Username: name, Pw: newPassword }) });
     assert.equal(login.status, 200);
-    assert.ok((await login.json()).User.Policy.IsAdministrator);
+    const auth = await login.json();
+    assert.ok(auth.User.Policy.IsAdministrator);
+    const accounts = await fetch(url + '/Users', { signal: t.signal, headers: {
+      Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
+    assert.equal(accounts.status, 200);
+    const reader = (await accounts.json()).find(user => user.Name === 'Reader');
+    assert.equal(reader.Policy.IsDisabled, true);
+    assert.equal(reader.Policy.IsAdministrator, false);
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
   await withEmby(returned, async (request, info) => {
