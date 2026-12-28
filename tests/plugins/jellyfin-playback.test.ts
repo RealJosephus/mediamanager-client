@@ -49,6 +49,36 @@ const tracks = [dialogue, signs].map(track => ({ ...track, DeliveryMethod: 'Exte
   DeliveryUrl: '/Videos/' + movie + '/' + edition + '/Subtitles/' + track.Index + '/0/Stream.' +
     (track.Codec === 'ass' ? 'ass' : 'pgssub') + '?sig=One%2btwo%20three' }));
 
+test('Jellyfin requests the SAMI document reader only for ordinary session URLs', async () => {
+  const uri = (i: number) => '/Videos/' + movie + '/' + edition + '/Subtitles/' + i + '/0/Stream.';
+  const captions = ['Show.smi', 'Show.SAMI', 'Signed.smi', 'Direct.smi', 'Other.smi'].map((Path, i) => ({
+    Type: 'Subtitle', Codec: 'sami', Index: i + 2, Path, IsExternal: true, IsExternalUrl: i === 3,
+    DeliveryMethod: 'External', DeliveryUrl: uri(i + 2) + 'sami' +
+      (i === 2 ? '?sig=a%2bb%20c' : i === 4 ? '?ApiKey=different' : '?ApiKey=' + token),
+  }));
+  const { client } = await fixture([{ ...file, Id: edition, MediaStreams: [...file.MediaStreams, ...captions] }]);
+  const stream = await client.prepare(movie, 0, [], true, { subtitleStreamIndex: 2 });
+  assert.deepEqual(stream.externalSubtitles.map(t => [t.format, t.url]), [
+    ['sami', address + uri(2) + 'smi?ApiKey=' + token],
+    ['vtt', address + uri(3) + 'vtt?ApiKey=' + token],
+    ...captions.slice(2).map(t => ['sami', address + t.DeliveryUrl]),
+  ]);
+  assert.equal(stream.subtitleIndex, 2);
+});
+
+test('subtitle URLs cannot override the negotiated item, edition, track or format through query aliases', async () => {
+  const prefix = '/Videos/' + movie + '/' + edition + '/Subtitles/';
+  const captions = ['?ItemId=' + edition, '?inDex=3&index=2', '?Format=srt', '?MediaSourceId=' + movie,
+    '?format=', '?Index=7&Format=vtt&ItemId=' + movie].map((query, i) => ({
+    Type: 'Subtitle', Index: i + 2, Codec: 'vtt', IsExternal: true, DeliveryMethod: 'External',
+    DeliveryUrl: prefix + (i + 2) + '/Stream.vtt' + query,
+  }));
+  captions.push({ ...captions[0]!, Index: 8, DeliveryUrl: '/Items/' + movie + '/' + movie + '/Subtitles/8/Stream.vtt' });
+  const { client } = await fixture([{ ...file, Id: edition, MediaStreams: [...file.MediaStreams, ...captions] }]);
+  const stream = await client.prepare(movie, 0, [], true);
+  assert.deepEqual(stream.subtitleIndices, [7]);
+});
+
 test('Jellyfin reuses original streams and sends no local subtitle preferences on the wire', async () => {
   const { client, calls } = await fixture([{ ...file, Id: edition, MediaStreams: [...file.MediaStreams, ...tracks] }]);
   const stream = await client.prepare(movie, 0, [], true, { preferSeparateSubtitles: true, subtitleStreamIndex: 12 });

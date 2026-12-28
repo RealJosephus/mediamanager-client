@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/upstream-library.yml'
       - 'tests/integration/upstream-library.mjs'
+      - 'packages/libmedia-custom/src/sami*.ts'
+      - 'packages/libmedia-custom/src/document-text.ts'
+      - 'packages/libmedia-custom/src/remote-subtitle.ts'
       - 'tests/integration/jellyfin-packages.mjs'
       - 'tests/integration/PackageFixture.cs'
       - 'tests/integration/headset-movies.mjs'
@@ -161,9 +164,9 @@ jobs:
           path: ${{ runner.temp }}/emby-image.json
           if-no-files-found: error
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      - name: Install the account hub and its workspace dependencies
+      - name: Install the account hub and subtitle readers
         run: |
-          filters=(--filter @mediamanager/app-state...)
+          filters=(--filter @mediamanager/app-state... --filter @mediamanager/libmedia-custom...)
           if [[ "${{ matrix.version }}" == latest ]]; then
             filters+=(--filter mediamanager-client)
           fi

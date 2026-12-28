@@ -727,7 +727,19 @@ export async function connectJellyfin({ address, username, password, deviceId, v
           const remux = !direct && allowDirectStream && (allowDirectPlay || stage === 'remux') && source.SupportsDirectStream === true && !!container && canDirectPlayLocally;
           const transcode = direct || remux ? undefined : transcodedVideo(source, resolveMedia,
             options.qualityId === 'original', useDecoder, supported.includes(hlsMime) ? hlsMime : undefined);
-          const subtitles = subtitleDelivery(streams, resolveMedia, { item: itemId, edition: String(source.Id),
+          const subtitles = subtitleDelivery(streams, (path, stream) => {
+            const url = resolveMedia(path);
+            // FFmpeg calls both sidecars "sami". Jellyfin reads a .smi file
+            // as a complete document, but its .sami fallback produces SRT.
+            // Only adapt ordinary API URLs issued for the current session.
+            if (stream.IsExternal && !stream.IsExternalUrl && /^sa?mi$/i.test(stream.Codec ?? '')
+                && /^Videos\/[^/]+\/[^/]+\/Subtitles\/\d+\/(?:0\/)?Stream\.sami$/i.test(url.pathname.slice(new URL(root).pathname.length))
+                && [...url.searchParams].every(([field, value]) => /^api_?key$/i.test(field) && value === token)) {
+              const format = /\.sami$/i.test(stream.Path ?? '') ? 'vtt' : 'smi';
+              url.pathname = url.pathname.replace(/\.sami$/i, '.' + format);
+            }
+            return url;
+          }, { item: itemId, edition: String(source.Id),
             selected: separate ? -1 : requestedSubtitle ?? source.DefaultSubtitleStreamIndex ?? undefined,
             original: direct && !playlist, decoder: transcode ? useDecoder : Boolean(matchedDecoder && !matchedFormat), remux: remux ? container : undefined,
             supplied: transcode?.url ?? (playlist ? http : undefined) });

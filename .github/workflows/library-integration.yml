@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'packages/libmedia-custom/src/sami*.ts'
+      - 'packages/libmedia-custom/src/document-text.ts'
+      - 'packages/libmedia-custom/src/remote-subtitle.ts'
       - 'tests/integration/server-admin.mjs'
       - 'tests/integration/remote-session.mjs'
       - 'tests/integration/remote-audio.mjs'
@@ -111,7 +114,7 @@ jobs:
           node-version: 24.16.0
           package-manager-cache: false
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-      - run: pnpm --filter @mediamanager/app-state... install --frozen-lockfile
+      - run: pnpm --filter @mediamanager/app-state... --filter @mediamanager/libmedia-custom... install --frozen-lockfile
       - run: |
           bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg fonts-dejavu-core
       - run: npm ci --bin-links=false --ignore-scripts && npm run build

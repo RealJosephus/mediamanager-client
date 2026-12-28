@@ -31,7 +31,7 @@ import { verifyFolderClassification, verifyIdentification, verifyMetadata, verif
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyShelfEditing } from './books.mjs';
-import { verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
+import { verifySamiDocument, verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
@@ -1841,6 +1841,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(subtitleWrites.length, 2);
         assert.notEqual(subtitleWrites[0], subtitleWrites[1]);
       });
+      for (const extension of ['smi', 'sami']) await child.test('a viewer receives both language classes of an uploaded .' + extension, scenario =>
+        verifySamiDocument(scenario, { editor: manager, viewer: catalog, types: playbackTypes, id: movie.id, read, extension }));
       await child.test('a restored subtitle manager loses write access after revocation', scenario =>
         verifySubtitleGrant(scenario, { kind: 'mediamanager', plugin: { connectSource, restoreSource }, address,
           provision, account: manager, id: movie.id, read }));

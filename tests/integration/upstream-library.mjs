@@ -31,7 +31,7 @@ import { verifyFolderClassification, verifyIdentification, verifyMetadata, verif
 import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
-import { subtitleSample, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
+import { subtitleSample, verifySamiDocument, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
 import { verifyLyrics } from './lyrics.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -985,6 +985,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
       if (kind === 'emby') await assert.rejects(readFile(sidecar), { code: 'ENOENT' });
       assert.ok(before.equals(await readFile(file)), 'Subtitle management changed the movie');
     });
+    if (kind === 'jellyfin') await child.test('a negotiated SAMI document keeps independent language classes', scenario =>
+      verifySamiDocument(scenario, { editor: account, viewer: reader, id: indexed.Id, types: plugin.playbackTypes, extension: 'smi',
+        read: async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json() }));
     if (kind === 'jellyfin' && songFile) await child.test('the original server saves and removes timed lyrics for a scanned song', scenario =>
       verifyLyrics(scenario, account));
     if (kind === 'jellyfin') await child.test('a subtitle manager can upload without elevation and loses access on revocation', scenario =>

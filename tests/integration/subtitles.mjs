@@ -6,9 +6,48 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { readRemoteSubtitle } from '../../packages/libmedia-custom/src/remote-subtitle.ts';
+import { parseSami, samiStates } from '../../packages/libmedia-custom/src/sami.ts';
+import { documentText } from '../../packages/libmedia-custom/src/document-text.ts';
 import subtitleLabels from '../../packages/plugins/subtitle-labels.mjs';
 
 export const subtitleSample = '1\r\n00:00:01,000 --> 00:00:04,000\r\nAt the observatory\r\n\r\n';
+
+export async function verifySamiDocument(t, { editor, viewer, id, read, types, extension }) {
+  const page = 'metadata:subtitles:' + id;
+  const open = () => editor.loadAdminState(page, 'form');
+  const before = await open();
+  const script = '<SAMI>\r\n<HEAD><STYLE><!-- .ENCC {Name: English; lang:en} .FRCC {Name: French; lang:fr} --></STYLE></HEAD>\r\n'
+    + '<BODY>\r\n<SYNC Start=1000><P Class=ENCC>Opening</P><P Class=FRCC>Ouverture</P>\r\n'
+    + '<SYNC Start=3000><P Class=ENCC>&nbsp;</P><P Class=FRCC>Encore</P>\r\n'
+    + '<SYNC Start=5000><P Class=ENCC>&nbsp;</P><P Class=FRCC>&nbsp;</P>\r\n</BODY></SAMI>';
+  assert.equal((await editor.performAdminAction('uploadSubtitle', {
+    subtitleLanguage: 'eng', forced: false, hearingImpaired: false,
+    uploadSubtitle: extension + ':' + Buffer.from(script).toString('base64'),
+  }, before.baselineSnapshot)).outcome, 'completed');
+  const [track] = await externalTracks(read, id, 1);
+  try {
+    const stream = await viewer.prepare(id, 0, types, true, { mediaSourceId: id, subtitleStreamIndex: track.Index });
+    try {
+      const offered = stream.externalSubtitles.find(entry => entry.index === track.Index);
+      t.diagnostic(JSON.stringify({ extension, codec: track.Codec, selected: stream.subtitleIndex, format: offered?.format,
+        route: offered && new URL(offered.url).pathname.split('/').pop() }));
+      assert.equal(stream.subtitleIndex, track.Index);
+      assert.equal(offered?.format, 'sami');
+      const file = await readRemoteSubtitle(offered.url, offered.format, t.signal);
+      const doc = parseSami(await documentText(file, true, t.signal));
+      assert.deepEqual(doc.tracks.map(channel => channel.language), ['en', 'fr']);
+      const english = samiStates(doc, 'encc'), french = samiStates(doc, 'frcc');
+      assert.deepEqual(english.times, [1000, 3000, 5000]);
+      assert.deepEqual(french.times, english.times);
+      assert.deepEqual(english.states.map(lines => lines.flatMap(line => line.children)), [['Opening'], [], []]);
+      assert.deepEqual(french.states.map(lines => lines.flatMap(line => line.children)), [['Ouverture'], ['Encore'], []]);
+    } finally { await viewer.update(stream.id, 'stop', 0, true); }
+  } finally {
+    assert.equal((await editor.performAdminAction('removeTrack' + track.Index, {}, (await open()).baselineSnapshot)).outcome, 'completed');
+    await externalTracks(read, id, 0);
+  }
+}
 
 export async function verifySubtitleGrant(t, { kind, plugin, address, provision, account, id, read }) {
   const username = 'Caption editor', password = randomUUID();

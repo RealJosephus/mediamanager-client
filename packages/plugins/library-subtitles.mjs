@@ -43,17 +43,19 @@ function subtitleFormat(pathname, codec) {
  * @param {URL} url @param {string} item @param {string} edition @param {number} index */
 function sameTrack(url, item, edition, index) {
   if (url.username || url.password || url.hash) return false;
-  const route = /\/videos\/([^/]+)\/([^/]+)\/subtitles\/([^/]+)\//i.exec(url.pathname);
-  if (route && (key(decodeURIComponent(route[1] ?? '')) !== key(item) || key(decodeURIComponent(route[2] ?? '')) !== key(edition)
+  const route = /\/(?:videos|items)\/([^/]+)\/([^/]+)\/subtitles\/([^/]+)\//i.exec(decodeURIComponent(url.pathname));
+  if (route && (key(route[1]) !== key(item) || key(route[2]) !== key(edition)
       || route[3] !== String(index))) return false;
   for (const [field, value] of url.searchParams) {
+    if (route && /^itemid$/i.test(field) && key(value) !== key(item)) return false;
     if (/^mediasourceid$/i.test(field) && key(value) !== key(edition)) return false;
-    if (/^subtitlestreamindex$/i.test(field) && value !== String(index)) return false;
+    if ((/^subtitlestreamindex$/i.test(field) || route && /^index$/i.test(field)) && value !== String(index)) return false;
+    if (route && /^format$/i.test(field) && (!value || subtitleFormat(url.pathname) !== subtitleFormat('', value))) return false;
   }
   return true;
 }
 
-/** @typedef {{ Type?: string, Index?: number, IsExternal?: boolean, DeliveryMethod?: string, DeliveryUrl?: string,
+/** @typedef {{ Type?: string, Index?: number, IsExternal?: boolean, IsExternalUrl?: boolean, Path?: string, DeliveryMethod?: string, DeliveryUrl?: string,
  *   Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean }} Stream */
 /** @typedef {{ method: 'Embed' | 'Encode', index: number, codec?: string }} OutputSubtitle */
 
@@ -93,7 +95,7 @@ function suppliedSubtitle(url, selected, streams) {
   if (force || (method ?? stream?.DeliveryMethod?.toLowerCase()) === 'encode') return { index, method: 'Encode' };
 }
 
-/** @param {Stream[]} streams @param {(path: string) => URL} resolve
+/** @param {Stream[]} streams @param {(path: string, stream: Stream) => URL} resolve
  * @param {{ item: string, edition: string, selected?: number, original: boolean, decoder: boolean,
  *   remux?: string, supplied?: URL }} video */
 export function subtitleDelivery(streams, resolve, video) {
@@ -121,7 +123,7 @@ export function subtitleDelivery(streams, resolve, video) {
     if (!target) continue;
     let url;
     try {
-      url = resolve(target);
+      url = resolve(target, stream);
       if (!sameTrack(url, item, edition, index) || urls.has(url.href)) continue;
     } catch { continue; }
     const format = subtitleFormat(url.pathname, stream.Codec);
