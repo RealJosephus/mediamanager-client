@@ -6,6 +6,27 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
 
+export async function verifyLinkedLyrics(account, viewer, id, first) {
+  const details = await account.loadAdminState('metadata:' + id, 'form');
+  const page = details.pages.find(row => row.value === 'metadata:lyrics:' + id);
+  assert.ok(page, 'the audio item links to the lyric stream editor');
+  const view = await account.loadAdminState(page.value, 'form');
+  assert.ok(validateUiSchema(view.schema).valid);
+  const fields = view.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.find(field => field.id === 'line0')?.description, first);
+  assert.equal(fields.find(field => field.id === 'line0')?.label, '00:00.500');
+  assert.ok(fields.find(field => field.id === 'deleteLyrics')?.confirmMessage);
+  for (const action of ['uploadLyrics', 'searchLyrics', 'downloadLyrics']) assert.ok(!fields.some(field => field.id === action));
+  assert.equal((await viewer.lyrics(id))[0]?.text, first);
+  const result = await account.performAdminAction('deleteLyrics', {}, view.baselineSnapshot);
+  assert.equal(result.outcome, 'completed', result.message);
+  const deadline = Date.now() + 30_000;
+  while ((await viewer.lyrics(id)).length && Date.now() < deadline) await delay(250);
+  assert.deepEqual(await viewer.lyrics(id), []);
+  const cleared = await account.loadAdminState(page.value, 'form');
+  assert.ok(!cleared.schema.sections.some(section => section.fields.some(field => field.id === 'deleteLyrics')));
+}
+
 export async function verifyLyricGrant(t, { plugin, address, provision, account, runtime }) {
   const username = 'Lyric editor', password = randomUUID();
   const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
@@ -134,19 +155,23 @@ export async function verifyLyrics(t, account, server) {
   const empty = await open();
   assert.ok(empty.field('emptyMatches'));
   await empty.act('currentLyrics');
-  const bytes = Buffer.from('[00:00.50]Evening begins\r\n[00:02.30]The train is here\r\n');
+  const first = server ? 'Evening <begins> &amp; ends' : 'Evening begins';
+  const bytes = Buffer.from('[00:00.50]' + first + '\r\n[00:02.30]The train is here\r\n');
   await (await open()).act('uploadLyrics', { uploadLyrics: 'lrc:' + bytes.toString('base64') });
-  await waitForLyrics([['Evening begins', 0.5], ['The train is here', 2.3]]);
+  await waitForLyrics([[first, 0.5], ['The train is here', 2.3]]);
   const uploaded = await open();
   assert.equal(uploaded.field('line0').label, '00:00.500');
   assert.equal(uploaded.field('line1').description, 'The train is here');
   if (server) {
     const alternate = await server.emby.lyrics(id);
-    assert.deepEqual(alternate.map(({ text, start }) => [text, start]), [['Evening begins', 0.5], ['The train is here', 2.3]]);
+    assert.deepEqual(alternate.map(({ text, start }) => [text, start]), [[first, 0.5], ['The train is here', 2.3]]);
     assert.equal(alternate[0].end, 2.3);
+    await verifyLinkedLyrics(server.emby.admin, server.emby, id, first);
+    await waitForLyrics([]);
+  } else {
+    await remove();
+    return;
   }
-  await remove();
-  if (!server) return;
   const enhanced = Buffer.from('[00:01.00]<00:01.00>North <00:01.75>bound<00:02.30>\n');
   await (await open()).act('uploadLyrics', { uploadLyrics: 'elrc:' + enhanced.toString('base64') });
   await waitForLyrics([['North bound', 1]]);

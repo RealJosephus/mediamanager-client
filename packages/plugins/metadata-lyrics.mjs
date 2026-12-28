@@ -51,6 +51,15 @@ function lyricText(row) {
   return [row.Text || '♪', ...words].join('\n');
 }
 
+/** @param {Translate} tr @param {Row[]} rows @param {number} start @param {number} size
+ * @param {boolean} [timed] @returns {Field[]} */
+export function lyricFields(tr, rows, start, size, timed = true) {
+  return rows.slice(start, start + size).map((row, index) => ({
+    kind: 'status-card', id: 'line' + (start + index),
+    label: timed && timestamp(row.Start) || tr.number(start + index + 1), description: lyricText(row),
+  }));
+}
+
 /** @param {Translate} tr @param {Request} request @param {() => Promise<string>} authorize @param {Review} [reviewConfiguration]
  * @param {boolean} [native] */
 export function lyricEditor(tr, request, authorize, reviewConfiguration, native = false) {
@@ -171,10 +180,7 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration, native 
           tr('Delete all external lyrics for {title} from the server?', { title })));
       }
       fields.push({ kind: 'status-card', id: 'lyricDetails', label: selected?.label ?? (data ? description(data) : tr('No lyrics found.')) });
-      for (const [index, row] of rows.slice(start, start + size).entries()) {
-        fields.push({ kind: 'status-card', id: 'line' + (start + index),
-          label: data?.Metadata?.IsSynced !== false && timestamp(row.Start) || tr.number(start + index + 1), description: lyricText(row) });
-      }
+      fields.push(...lyricFields(tr, rows, start, size, data?.Metadata?.IsSynced !== false));
     }
     if (start + size < count) link('nextLyrics', tr('Next page'), { ...cursor, start: start + size });
     return { id, page, title, version, remote, current, fields, transitions, cursor, used: false };

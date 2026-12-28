@@ -9,6 +9,81 @@ import { configurationEditor } from '../../packages/plugins/source-mediamanager/
 const user = '1'.repeat(32), id = '2'.repeat(32);
 const page = 'metadata:lyrics:' + id, local = 'Audio/' + id + '/Lyrics', remote = 'Audio/' + id + '/RemoteSearch/Lyrics';
 
+test('linked lyric review follows the preferred edition, pages text and only removes a freshly reviewed local track', async () => {
+  const policy = { IsAdministrator: true, EnableSubtitleManagement: true };
+  const local = { Type: 'Subtitle', Index: 3, IsExternal: true, Path: 'Concert.lrc', Codec: 'lrc' };
+  const source = { Id: 'mediasource_17', ItemId: id, DefaultSubtitleStreamIndex: 5, MediaStreams: [
+    { Type: 'Audio', Index: 0 }, local, { Type: 'Subtitle', Index: 5, IsExternal: false },
+    { Type: 'Subtitle', Index: 7, IsExternal: true, Path: 'https://example.test/remote.lrc' },
+  ] };
+  let first = 'Harbour &lt;b&gt;lights&lt;/b&gt; &amp;amp;';
+  const writes: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Users/' + user) return Response.json({ Id: user, Policy: policy });
+    if (path === 'Users/' + user + '/Items/' + id + '?Fields=MediaSources,MediaStreams') {
+      return Response.json({ Id: id, Type: 'Audio', Name: 'Concert', MediaSources: [
+        { Id: 'other', ItemId: user, MediaStreams: [local] }, source,
+      ] });
+    }
+    if (path.startsWith('Items/' + id + '/mediasource_17/Subtitles/')) {
+      assert.equal(init?.cache, 'no-store');
+      if (path.endsWith('/5/Stream.js')) return Response.json({ TrackEvents: [{ Text: 'Embedded lyrics' }] });
+      if (path.endsWith('/7/Stream.js')) return Response.json({ TrackEvents: [{ Text: 'Remote lyrics' }] });
+      assert.ok(path.endsWith('/3/Stream.js'));
+      return Response.json({ TrackEvents: Array.from({ length: 25 }, (_, n) =>
+        ({ Text: n ? 'Line ' + n : first, StartPositionTicks: (n + 1) * 10_000_000 })) });
+    }
+    assert.equal(init?.method, 'POST');
+    writes.push(path);
+    return new Response(null, { status: 204 });
+  }, 'https://library.invalid', { currentUser: user, metadataFormat: 'linked' });
+  const load = async () => {
+    const state = await session.loadAdminState(page);
+    assert.ok(validateUiSchema(state.schema).valid);
+    assert.doesNotMatch(JSON.stringify(state), /Concert\.lrc|mediasource_17|remote\.lrc/);
+    const fields = state.schema.sections.flatMap(section => section.fields);
+    return { field: (name: string) => fields.find(field => field.id === name),
+      act: (name: string) => session.performAdminAction(name, {}, state.baselineSnapshot) };
+  };
+  const embedded = await load();
+  assert.equal(embedded.field('line0')?.description, 'Embedded lyrics');
+  for (const name of ['searchLyrics', 'uploadLyrics', 'deleteLyrics']) {
+    assert.equal(embedded.field(name), undefined);
+    await assert.rejects(embedded.act(name), /forbidden/);
+  }
+  await embedded.act('previewLyrics2');
+  const remote = await load();
+  assert.equal(remote.field('line0')?.description, 'Remote lyrics');
+  assert.equal(remote.field('deleteLyrics'), undefined);
+  await remote.act('previewLyrics0');
+  const timed = await load();
+  assert.equal(timed.field('line0')?.description, 'Harbour <b>lights</b> &amp;');
+  assert.equal(timed.field('line0')?.label, '00:01.000');
+  assert.equal(timed.field('line24'), undefined);
+  await timed.act('nextLyrics');
+  const tail = await load();
+  assert.equal(tail.field('line24')?.description, 'Line 24');
+  assert.match(tail.field('deleteLyrics')!.confirmMessage!, /Concert/);
+  policy.EnableSubtitleManagement = false;
+  await assert.rejects(tail.act('deleteLyrics'), /forbidden/);
+  policy.EnableSubtitleManagement = true;
+  first = 'Changed since review';
+  await assert.rejects(tail.act('deleteLyrics'), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  await (await load()).act('previewLyrics0');
+  const renewed = await load();
+  local.Path = 'Replacement.lrc';
+  await assert.rejects(renewed.act('deleteLyrics'), /configuration-changed/);
+  assert.deepEqual(writes, []);
+  await (await load()).act('previewLyrics0');
+  const current = await load();
+  await current.act('deleteLyrics');
+  await assert.rejects(current.act('deleteLyrics'), /configuration-changed/);
+  assert.deepEqual(writes, ['Videos/' + id + '/Subtitles/3/Delete?MediaSourceId=mediasource_17']);
+  policy.IsAdministrator = false;
+  await assert.rejects(load(), /forbidden/);
+});
+
 test('a lyric grant is specific to the signed-in user and audio sidecars', async () => {
   for (const self of [true, false]) {
     const policy = { IsAdministrator: false, EnableLyricManagement: true, EnableSubtitleManagement: false };

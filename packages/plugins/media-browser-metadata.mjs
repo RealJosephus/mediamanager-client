@@ -9,6 +9,7 @@ import { folderContentType } from './metadata-content-type.mjs';
 import { imageEditor } from './metadata-images.mjs';
 import { subtitleEditor } from './metadata-subtitles.mjs';
 import { lyricEditor } from './metadata-lyrics.mjs';
+import { linkedLyricEditor } from './metadata-linked-lyrics.mjs';
 import { identificationEditor } from './metadata-identification.mjs';
 import { versionEditor } from './metadata-versions.mjs';
 import { deletionEditor } from './metadata-deletion.mjs';
@@ -62,7 +63,12 @@ export function metadataEditor(tr, request, options) {
     if (!options.itemOnly && policy.IsAdministrator !== true || !grants.download && !grants.remove) throw new Error('forbidden');
     return { user: currentUser, download: grants.download, remove: grants.remove && (linked || !options.itemOnly) };
   }, linked, reviewConfiguration, options.itemOnly);
-  const lyrics = linked ? undefined : lyricEditor(tr, request, () => authorize('EnableLyricManagement'), reviewConfiguration, options.selfPolicy);
+  const lyrics = !linked ? lyricEditor(tr, request, () => authorize('EnableLyricManagement'), reviewConfiguration, options.selfPolicy)
+    : options.itemOnly ? undefined : linkedLyricEditor(tr, request, async () => {
+      const policy = await currentPolicy();
+      if (policy.IsAdministrator !== true) throw Error('forbidden');
+      return { user: currentUser, remove: subtitleGrants(policy, true).remove };
+    });
   const identify = options.itemOnly ? undefined : identificationEditor(tr, request, authorize, linked, reviewConfiguration);
   const versions = options.itemOnly ? undefined : versionEditor(tr, request, authorize, linked, reviewConfiguration);
   const removal = deletionEditor(tr, request, options, (item, policy) => {

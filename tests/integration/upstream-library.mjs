@@ -32,7 +32,7 @@ import { verifyVersions } from './video-versions.mjs';
 import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyArtwork, verifyArtworkProtocol } from './artwork.mjs';
 import { subtitleSample, verifyLinkedSubtitleGrants, verifySamiDocument, verifySubtitles, verifySubtitleGrant } from './subtitles.mjs';
-import { verifyLyrics } from './lyrics.mjs';
+import { verifyLinkedLyrics, verifyLyrics } from './lyrics.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import * as jellyfin from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
@@ -63,6 +63,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   const headset = observeHeadset();
   await makeLibraryAudioFixture(media);
   const songFile = process.env.SOURCE_MUSIC && await makeMusicFixture(process.env.SOURCE_MUSIC, true);
+  const lyricsFile = kind === 'emby' && songFile && songFile.replace(/\.flac$/iu, '.lrc');
+  if (lyricsFile) await writeFile(lyricsFile, '[00:00.50]Evening begins\r\n[00:02.30]The train is here\r\n', { flag: 'wx' });
   const photos = process.env.SOURCE_PHOTOS;
   assert.ok(photos, 'Expected a separate directory for the photo library');
   await makePhotoFixture(photos);
@@ -992,6 +994,14 @@ test('upstream source plays real media and persists per-account sessions', { tim
         read: async () => (await admin('Users/' + account.userId + '/Items/' + indexed.Id)).json() }));
     if (kind === 'jellyfin' && songFile) await child.test('the original server saves and removes timed lyrics for a scanned song', scenario =>
       verifyLyrics(scenario, account));
+    if (lyricsFile) await child.test('the original server serves and removes a lyric track from the selected source', async () => {
+      const before = await readFile(songFile);
+      const track = (await account.browseTracks('', 0)).entries.find(track => track.title === 'Clock change');
+      assert.ok(track);
+      await verifyLinkedLyrics(account, reader, track.id, 'Evening begins');
+      await assert.rejects(readFile(lyricsFile), { code: 'ENOENT' });
+      assert.deepEqual(await readFile(songFile), before);
+    });
     if (kind === 'jellyfin') await child.test('a subtitle manager can upload without elevation and loses access on revocation', scenario =>
       verifySubtitleGrant(scenario, { kind, plugin, address, account, id: indexed.Id,
         provision: (path, body) => admin(path.slice(1), 'POST', body),

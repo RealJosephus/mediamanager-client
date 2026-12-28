@@ -21,6 +21,7 @@ import { isManagementIdentity, requirePlayback, restoreUserAccess, accessReview,
 import { accountHistory, embyAdmin, embyAdminFeeds } from './admin.mjs';
 import { itemOperations } from '../media-browser-admin.mjs';
 import { deletionGrant, subtitleGrants } from '../metadata-page.mjs';
+import { lyricEvents } from '../lyric-events.mjs';
 import { sectionEditor } from './home-sections.mjs';
 
 const androidClient = { name: 'Emby for Android', version: '3.5.82', device: 'Android' };
@@ -736,20 +737,9 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const preferred = source.DefaultSubtitleStreamIndex ?? item.DefaultSubtitleStreamIndex;
         const track = tracks.find(stream => stream.Index === preferred) ?? tracks[0];
         if (!track) return [];
-        const result = await (await request('Items/' + id + '/' + encodeURIComponent(source.Id) + '/Subtitles/' + track.Index + '/Stream.js')).json();
-        if (!Array.isArray(result?.TrackEvents)) throw new Error('response');
-        /** @param {unknown} ticks */
-        function time(ticks) {
-          const value = typeof ticks === 'string' && /^\d+$/.test(ticks) ? Number(ticks) : ticks;
-          return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value / 10_000_000 : undefined;
-        }
-        /** @type {import('../../plugin-sdk/src/index.ts').SourceLyricLine[]} */
-        const lines = [];
-        for (const event of result.TrackEvents) {
-          if (typeof event?.Text !== 'string') continue;
-          const start = time(event.StartPositionTicks), end = time(event.EndPositionTicks);
-          lines.push({ text: event.Text, start, end: start !== undefined && end !== undefined && end > start ? end : undefined });
-        }
+        const events = await lyricEvents(authorized, trackId, source.Id, track.Index);
+        const lines = events.map(({ Text: text, Start, End }) => ({ text,
+          start: Start === undefined ? undefined : Start / 10_000_000, end: End === undefined ? undefined : End / 10_000_000 }));
         return lines.some(line => line.text.trim()) ? lines : [];
       } catch (error) {
         if (/** @type {{ status?: number }} */ (error)?.status === 404) return [];
