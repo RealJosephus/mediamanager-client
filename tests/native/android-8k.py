@@ -66,9 +66,14 @@ def inspect(codec):
     adb("logcat", "-c")
     print(adb("shell", "am", "start", "-W", "-n", PACKAGE + "/dev.mediamanager.playback.ProjectionActivity",
               "--es", "eightK", codec))
+    # A native abort in an unrelated system daemon (e.g. traced) is not
+    # a decoder crash. Follow only the original activity process, including
+    # its render and codec threads. A restart cannot complete this inspection.
+    pid = adb("shell", "pidof", "-s", PACKAGE)
+    assert pid.isdecimal(), pid
     deadline = time.monotonic() + 140
     while True:
-        log = adb("logcat", "-d", "-s", "MM8K:I", "AndroidRuntime:E", "libc:F")
+        log = adb("logcat", "--pid=" + pid, "-d", "-s", "MM8K:I", "AndroidRuntime:E", "libc:F")
         finished = "Finished Android codec inspection" in log
         crashed = "FATAL EXCEPTION" in log or "Fatal signal" in log
         if finished or crashed or time.monotonic() >= deadline:
