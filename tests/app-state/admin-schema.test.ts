@@ -9,6 +9,21 @@ import { AdminPathGrants, createMemoryBackend, createScopedStorage } from '../..
 import { adminActionMessage, applyLocaleEnvironment, i18n, serverSchemaText } from '../../packages/i18n/src/index.ts';
 import chinese from '../../packages/i18n/src/zh-CN/contracts.json' with { type: 'json' };
 
+test('only a multiselect can declare priority, and storage preserves unique choices in their selected order', () => {
+  const options = ['en', 'fr', 'es'].map(value => ({ value, label: value.toUpperCase() }));
+  const field = { id: 'choices', kind: 'multiselect' as const, label: 'Choices', options, ordered: true };
+  const schema = { version: 1 as const, sections: [{ id: 'group', title: 'Settings', fields: [field] }] };
+  assert.ok(validateUiSchema(schema).valid);
+  for (const change of [{ kind: 'select' }, { kind: 'text', options: undefined }, { ordered: 'true' }]) {
+    assert.equal(validateUiSchema({ version: 1, sections: [{ ...schema.sections[0], fields: [{ ...field, ...change }] }] }).valid, false);
+  }
+  const values = { choices: ['es', 'fr', 'en'] };
+  assert.deepEqual(restoreSchemaValues(schema, values), values);
+  assert.ok(fieldValueIssue(field, ['fr', 'fr']));
+  assert.ok(fieldValueIssue(field, ['fr', 'unknown']));
+  assert.equal(fieldValueIssue(field, ['fr', 'en']), undefined);
+});
+
 test('raw attachment uploads recover all validated bytes in runtimes without browser codecs', () => {
   for (const length of [1, 2, 3, 254, 255, 256, 4097]) {
     const original = Uint8Array.from({ length }, (_, i) => (i * 73 + 17) & 255);

@@ -69,6 +69,8 @@ For a list of HTTP or HTTPS origins, declare a `text` field with `multiline: tru
 
 Use `multiselect` for library choices. Fetch the current allowed options in the source plugin, keep private paths out of option labels, and refresh the list before accepting edits. Retain stored values outside the editor's scope when applying a full configuration update.
 
+Set `ordered: true` on a `multiselect` to let users rank the selected options. The first entry has the highest priority. Return unique option values in priority order, keep the same order when persisting changes, and compare the entire list on readback. The host shows that order in both the editor and conflict summaries. Convert server-specific representations inside the plugin.
+
 For a single optional account, use a `select` with `required: false` and an empty value to clear the selection. Only send the account names and option values to the host. Keep a private record of the reviewed identities, refresh the server list before saving and reject a selected account whose identity or name changed. Preserve an unavailable saved account when other settings change.
 
 | Operation | Plugin behavior |

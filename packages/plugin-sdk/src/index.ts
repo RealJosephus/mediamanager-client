@@ -1932,6 +1932,9 @@ export interface UiSchemaField {
   max?: number;
   step?: number;
   options?: readonly UiSchemaOption[];
+  /** Multiselect entries are unique. Preserve the user's explicit priority
+   * order and provide reordering controls when this is true. */
+  ordered?: boolean;
   /** Only record-list fields declare columns. Duplicates and row order are significant. */
   columns?: readonly UiRecordColumn[];
   /** Optional non-display row identity. The source supplies a unique opaque
@@ -2156,6 +2159,9 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
           }
         } else if (field.columns !== undefined || field.recordKey !== undefined || field.fixedRows !== undefined) {
           errors.push('Unexpected columns for ' + String(field.id) + '.');
+        }
+        if (field.ordered !== undefined && (field.kind !== 'multiselect' || typeof field.ordered !== 'boolean')) {
+          errors.push('Invalid selection order for ' + String(field.id) + '.');
         }
         if (field.kind === 'select' || field.kind === 'multiselect' || field.options !== undefined) {
           validateOptions(field, errors);

@@ -9,6 +9,22 @@ function baseline(values: Record<string, unknown>, editableFields = Object.keys(
     values, editableFields, baselineSnapshot: {} };
 }
 
+test('refresh refuses to reinterpret a ranked draft when the source changes the choice set or order semantics', () => {
+  const state = (ordered: boolean, codes = ['fr', 'es', 'en']): SourceAdminState => ({
+    ...baseline({ codes: ['en', 'fr'] }),
+    schema: { version: 1, sections: [{ id: 'group', title: 'Settings', fields: [
+      { id: 'codes', kind: 'multiselect', label: 'Preferences', ordered, options: codes.map(value => ({ value, label: value })) },
+    ] }] },
+  });
+  const draft = { codes: ['fr', 'en'] };
+  assert.deepEqual(refreshDraft(state(true), draft, state(true)).pending, ['codes']);
+  for (const changed of [state(false), state(true, ['en', 'es'])]) {
+    const next = refreshDraft(state(true), draft, changed);
+    assert.deepEqual(next.locked, ['codes']);
+    assert.deepEqual(next.values.codes, ['en', 'fr']);
+  }
+});
+
 test('a disputed save drops submitted secrets before refresh and preserves independent drafts', () => {
   const before = baseline({ name: 'one', note: '', key: '', token: '' });
   const state: SourceAdminState = { ...before, schema: { version: 1, sections: [

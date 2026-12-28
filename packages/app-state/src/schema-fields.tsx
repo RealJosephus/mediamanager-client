@@ -2,6 +2,7 @@ import { formatNumber, message as t, resolvedUiLocale, serverSchemaText } from '
 import { fieldValueIssue, schemaInputIssue, type FieldValueIssue, type SourcePluginFieldValues, isInputField, isPathRuleList, isStringMap, isUiFieldEnabled, isUiFieldVisible, resolveSchemaText, validRuleText,
   fileAttachment, imageAttachment, isRecordList, maxFileBytes, type SourceAdminPathEntry, type UiFieldValue, type UiSchemaDocument, type UiSchemaField, type UiSchemaOption } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { moved } from './reorder.ts';
 
 export function schemaText(schema: UiSchemaDocument | undefined, key: string | undefined, fallback: string,
   locale: string, args?: UiSchemaField['textParameters']) {
@@ -138,6 +139,16 @@ export function selectionSummary(field: UiSchemaField, value: unknown, schema: U
   if (field.kind === 'switch' && typeof value === 'boolean') return t(value ? 'common:on' : 'common:off');
   if (field.kind !== 'select' && field.kind !== 'multiselect') return;
   const selected = new Set(Array.isArray(value) ? value : value == null ? [] : [value]);
+  if (field.ordered) {
+    const choices = new Map(field.options?.map(option => [option.value, option] as const));
+    const labels = [];
+    for (const key of selected) {
+      const option = choices.get(key);
+      if (!option) return t('admin:private');
+      labels.push(schemaText(schema, option.labelKey, option.label, locale));
+    }
+    return labels.join(', ') || '—';
+  }
   const labels = field.options?.filter(option => selected.has(option.value))
     .map(option => schemaText(schema, option.labelKey, option.label, locale)) ?? [];
   return labels.length === selected.size ? labels.join(', ') || '—' : t('admin:private');
@@ -402,7 +413,19 @@ function SchemaField(props: FieldProps) {
     case 'select': return <Choices label={label} choices={choices} disabled={disabled} selected={typeof value === 'string' ? [value] : []} choose={set} />;
     case 'multiselect': {
       const selected: string[] = Array.isArray(value) ? value.filter(id => choices.some(option => option.value === id)) : [];
-      return <Choices label={label} choices={choices} disabled={disabled} selected={selected} multiple choose={set} />;
+      const input = <Choices label={label} choices={choices} disabled={disabled} selected={selected} multiple choose={set} />;
+      if (!field.ordered || selected.length < 2) return input;
+      const { Group } = controls;
+      const byId = new Map(choices.map(option => [option.value, option]));
+      return <>{input}{selected.map((id, index) => {
+        const movable = (to: number) => !disabled && !byId.get(id)?.disabled && to >= 0 && to < selected.length &&
+          !byId.get(selected[to]!)?.disabled;
+        const move = (to: number) => { if (movable(to)) set(moved(selected, index, to)); };
+        return <Group key={id} label={(index + 1) + '. ' + byId.get(id)!.label}>
+          <Button label={t('library:moveUp')} disabled={!movable(index - 1)} press={() => move(index - 1)} />
+          <Button label={t('library:moveDown')} disabled={!movable(index + 1)} press={() => move(index + 1)} />
+        </Group>;
+      })}</>;
     }
     case 'key-value-table': return <MapField {...props} />;
     case 'record-list': return <Records {...props} />;

@@ -80,7 +80,8 @@ function draftFieldTypes(state: Baseline) {
     const type = field.kind === 'record-list' ? JSON.stringify([field.kind, field.recordKey, !!field.fixedRows,
       field.recordKey && state.values[field.id], field.columns?.map(column => [
       column.id, !!column.required, !!column.readOnly, column.options?.map(option => [option.value, !!option.disabled]),
-    ])]) : field.kind;
+    ])]) : field.ordered ? JSON.stringify([field.kind, 'ordered',
+      field.options?.map(option => [option.value, !!option.disabled])]) : field.kind;
     return [field.id, type] as const;
   })));
 }
