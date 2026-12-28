@@ -29,7 +29,10 @@ export function importChoice(locale) {
   const field = { id: 'initialLibrary', kind: 'select', label: tr('Starting library'), defaultValue: 'empty', required: true,
     options: [{ value: 'empty', label: tr('Start with an empty library') },
       { value: 'from-jellyfin', label: tr('Import from Jellyfin') }, { value: 'from-emby', label: tr('Import from Emby') }] };
-  return { field, approval: tr('Finish setup and sign in once as this administrator to review the import. Migration needs a separate confirmation.') };
+  return { field,
+    preserved: tr('Existing libraries stay with this server. Import skips your unsaved folders. Go back to keep editing them.'),
+    resume: tr('Sign in with the existing administrator account, then open Create or migrate a server in Manage server.'),
+    approval: tr('Finish setup and sign in once as this administrator to review the import. Migration needs a separate confirmation.') };
 }
 
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context

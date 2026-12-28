@@ -8,7 +8,7 @@ import { libraryTypes, newLibrary } from './media-browser-libraries.mjs';
 /** @typedef {import('./media-browser-access.mjs').Info} Info */
 /** @typedef {import('./media-browser-access.mjs').Flow['submit']} Submit */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
-/** @typedef {{ field: Field, approval: string, start(direction:string, serverId:string, username:string,
+/** @typedef {{ field: Field, approval: string, preserved: string, resume: string, start(direction:string, serverId:string, username:string,
  *   password:string, signal:AbortSignal):Promise<Page> }} ImportChoice */
 /** @typedef {{ request: import('./media-browser-admin.mjs').AdminRequest, info: Info,
  *   imports?: ImportChoice,
@@ -29,7 +29,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
   /** @param {number} current @returns {Setup['step']} */
   function stage(current) {
-    return (page, submit) => step({ ...page, progress: { labels: [...labels], current } }, submit);
+    return (page, submit) => step({ ...page, progress: current === 2 && importing()
+      ? { labels: labels.filter((_, index) => index !== 1), current: 1 } : { labels: [...labels], current } }, submit);
   }
   /** @param {string} path @param {AbortSignal | undefined} signal */
   const read = async (path, signal) => (await request(path, { signal })).json();
@@ -89,7 +90,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
       existing = await list(signal);
       if (importing()) {
-        if (existing.length || additions.length) return preferences(tr('Back to libraries'));
         await verify(signal);
         const user = await read('Startup/User', signal);
         if (typeof user?.Name !== 'string') throw Error('response');
@@ -185,8 +185,10 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         (typeof value === 'boolean' ? tr(value ? 'Enabled' : 'Disabled') : value));
     });
     const when = { fieldId: 'action', equals: 'finish' };
-    const description = [message, target, ...details, summary(), configured && originalName,
+    const description = [message, target, ...details,
+      importing() ? (existing.length || additions.length) && imports?.preserved : summary(), configured && originalName,
       !configured && importing() && imports?.approval,
+      configured && importing() && imports?.resume,
       tr('Some changes may already be saved if setup is interrupted.')].filter(Boolean).join('\n');
     return stage(2)(form(tr('Review server setup'), description, tr('Continue'), [
       choice(tr('Action'), 'finish', [
@@ -207,8 +209,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       await verify(signal);
       const [current, user, rows] = await Promise.all([configuration(signal), read('Startup/User', signal), list(signal)]);
       if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName
-        || importing() && rows.length
-        || additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase()))) throw Error('configuration-changed');
+        || (importing() ? JSON.stringify(rows) !== JSON.stringify(existing)
+          : additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase())))) throw Error('configuration-changed');
       if (!configured) {
         if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
         try {
@@ -225,7 +227,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       for (const field of fields) if (field.kind !== 'switch' && field.id !== 'initialLibrary') updated[field.id] = settings[field.id];
       await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
         ...current.tag && { headers: { 'If-Match': current.tag } } });
-      for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
+      if (!importing()) for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
       const network = { ...!emby && { EnableRemoteAccess: settings.remote === true },
         ...upnp && { EnableAutomaticPortMapping: settings.mapping === true } };
       if (settings.network === true) await request('Startup/RemoteAccess', { method: 'POST', signal, body: JSON.stringify(network) });
@@ -237,7 +239,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (!configured && importing() && imports) {
         return imports.start(String(settings.initialLibrary), info.Id, String(values.username).trim(), String(values.password), signal);
       }
-      return { title: tr('Server setup complete'), description: tr('Sign in with the administrator account.') };
+      return { title: tr('Server setup complete'), description: importing() && imports
+        ? imports.resume : tr('Sign in with the administrator account.') };
     });
   }
   return preferences();

@@ -120,8 +120,20 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       }
       if (inbound) {
         assert.equal(page.title, 'Set up server');
+        await submit({ initialLibrary: 'empty' });
+        await submit({ action: 'manual' });
+        await submit({ libraryName: 'Unsubmitted folder', libraryPath: '/private/draft', action: 'add' });
+        assert.match(page.description, /Unsubmitted folder/);
+        await submit({ action: 'settings' });
+        await submit({ initialLibrary: direction });
+        assert.match(page.description, /Import skips your unsaved folders/);
+        await submit({ action: 'back' });
+        await submit({ initialLibrary: 'empty' });
+        assert.match(page.description, /Unsubmitted folder/);
+        await submit({ action: 'settings' });
         await submit({ initialLibrary: direction });
         assert.equal(page.title, 'Review server setup');
+        assert.deepEqual(page.progress, { labels: ['Server settings', 'Set up administrator'], current: 1 });
         await submit({ username: name, password: newPassword, confirm: newPassword });
         assert.equal(page.title, 'Deployment');
         assert.equal(await storage.get('session'), null);
