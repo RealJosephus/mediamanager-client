@@ -249,7 +249,7 @@ export async function inspectLocalMedia(file: Blob): Promise<{
   const tracks = webm ? await webmTracks(file) : await mp4Tracks(file);
   if (tracks) return { hasAudio: tracks.audioTrackCount > 0, audioTrackCount: tracks.audioTrackCount,
     ...(tracks.chapters && { chapters: tracks.chapters }),
-    ...(tracks.subtitleDecoder && { subtitleDecoder: tracks.subtitleDecoder }),
+    ...('subtitleDecoder' in tracks && tracks.subtitleDecoder && { subtitleDecoder: tracks.subtitleDecoder }),
     contentType: (tracks.video ? 'video/' : 'audio/') + (webm ? 'webm' : 'mp4') + '; codecs="' + [...new Set(tracks.codecs)].join(',') + '"' };
   if (!webm) {
     const audio = await inspectStandaloneAudio(file, head);
