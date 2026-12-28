@@ -175,6 +175,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
     if (locked) return;
     clear();
     let target = plugin;
+    let setup = setupRequired;
     let detectedName = serverName;
     const url = endpoint ? serverAddress(current) : code === 'assist' && accessField
       ? serverAddress(String(inputs[accessField.id] ?? '')) : undefined;
@@ -197,12 +198,14 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
         if (!match) return;
         target = match;
         detectedName = found.serverName;
-        if (supportsSetup(match) && found.setupRequired) code = 'assist';
+        if (supportsSetup(match) && found.setupRequired) setup = true;
       } else if (!manual) { reviewAddress(); return; }
     }
-    if (code === 'assist' || setupRequired) {
+    if (code === 'assist' || setup) {
       if (!url || !allowCode || !target.capabilities.includes('connectionFlow')) return;
-      resetProbe();
+      // Recovery keeps the detected product and status row in place when
+      // focus returns. Setup can change that server's public startup state.
+      if (setup) resetProbe();
       set(previous => withoutSecrets(target.uiSchema, previous));
       assist({ id: createDeviceId(), address: url, pluginId: target.id, deviceId: device.current ??= createDeviceId() });
       return;
@@ -241,13 +244,6 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
   return <form ref={form} className="server-login connection-form" noValidate onSubmit={event => {
     event.preventDefault(); void submit(false);
   }}>
-    {!renewing && !setupRequired && plugins.map(item => item.connectionGuide && (!manual || manual === item.id) &&
-      <button key={item.id} type="button" disabled={locked} className="guide-row"
-        onClick={event => openGuide(item.id, event.currentTarget)}>
-        <Icon name="server" size={19} />
-        <span><bdi>{resolveSchemaText(item.connectionGuide, 'title', item.connectionGuide.title, locale)}</bdi>
-          <small dir="auto">{item.name}</small></span><Icon name="chevron-right" size={16} />
-      </button>)}
     {endpoint ? <div className="server-address" data-manual={manual ? true : undefined}>
       <div className="server-address-heading">
         <label htmlFor={id}>{schemaText(schema, endpoint.labelKey, endpoint.label, locale)}</label>
@@ -270,7 +266,7 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
           const url = serverAddress(current);
           if (!url) { invalidate(true); return; }
           if (current !== url) change('address', url);
-          if (canProbe && !failed) void probe(url, manual);
+          if (canProbe && result === undefined) void probe(url, manual);
         }}
         onKeyDown={event => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -320,6 +316,13 @@ export function ServerLogin({ plugins, locale, renewing, adding, busy, error, ch
         {t('library:connectionFlow')}
       </button>
     )}
+    {!renewing && !setupRequired && plugins.map(item => item.connectionGuide && (!manual || manual === item.id) &&
+      <button key={item.id} type="button" disabled={locked} className="guide-row"
+        onClick={event => openGuide(item.id, event.currentTarget)}>
+        <Icon name="server" size={19} />
+        <span><bdi>{resolveSchemaText(item.connectionGuide, 'title', item.connectionGuide.title, locale)}</bdi>
+          <small dir="auto">{item.name}</small></span><Icon name="chevron-right" size={16} />
+      </button>)}
   </form>;
 }
 
