@@ -6,6 +6,8 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'tests/integration/library-vobsub.mjs'
+      - 'tests/subtitles/bitmap-fixture.mjs'
       - 'packages/libmedia-custom/src/sami*.ts'
       - 'packages/libmedia-custom/src/document-text.ts'
       - 'packages/libmedia-custom/src/remote-subtitle.ts'

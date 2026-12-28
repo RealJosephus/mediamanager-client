@@ -414,6 +414,7 @@ test('collects external subtitle deliveries under base paths and skips untrusted
     assert.ok(profiles.some(p => p.Method === 'Embed' && p.Format === 'ass'));
     assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'vtt'));
     assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'dvdsub' && p.Container === 'mks'));
+    assert.ok(profiles.some(p => p.Method === 'External' && p.Format === 'dvdsub' && !p.Container));
     for (const format of ['sami', 'smi', 'ttml', 'dfxp'])
       assert.ok(profiles.some(p => p.Method === 'External' && p.Format === format));
     // Embedded MKV index 2 is handled by AVPlayer (not duplicated); cross-origin index 5 is rejected.

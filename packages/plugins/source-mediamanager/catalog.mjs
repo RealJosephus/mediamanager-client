@@ -782,7 +782,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
                   .map(([Property, limit]) => ({ Property, Condition: 'LessThanEqual', Value: String(limit), IsRequired: false })),
               }],
               TranscodingProfiles: canPlayHls ? transcodingProfiles : [],
-              SubtitleProfiles: subtitleProfiles(useDecoder && !separate),
+              // The server can also remux each language of a paired IDX/SUB
+              // source. Keep MKS-only negotiation intact on other providers.
+              SubtitleProfiles: [...subtitleProfiles(useDecoder && !separate), { Format: 'dvdsub', Method: 'External' }],
             },
           }) })).json();
           /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, LiveStreamId?: string, Protocol?: string, SupportsDirectPlay?: boolean, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, DefaultSubtitleStreamIndex?: number | null, MediaStreams?: unknown[], MediaAttachments?: unknown[] }} NegotiatedSource */

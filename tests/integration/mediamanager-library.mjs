@@ -23,6 +23,7 @@ import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-
 import { verifyClusterCoverage } from './cluster-coverage.mjs';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
+import { makeLibraryVobSub, verifyLibraryVobSub } from './library-vobsub.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
@@ -88,6 +89,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
   const sidecars = await makeLibraryAudioFixture(media);
+  const dvdPackets = await makeLibraryVobSub(root, sidecars.movie);
   const stereo = [
     { title: 'Mountain viewpoint', suffix: 'mk3d', extension: 'mkv' },
     { title: 'River crossing', suffix: 'm2ts', extension: 'ts' },
@@ -324,6 +326,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           return response.json();
         },
       }));
+    await t.test('an ordinary viewer reads two independent DVD subtitle tracks alongside external audio', async child => {
+      const [movie] = (await catalog.browse(sidecarTitle, 0)).entries;
+      await verifyLibraryVobSub(child, catalog, movie.id, playbackTypes, dvdPackets);
+    });
     await t.test('ordinary user opens three indexed physical soundtracks and reports the second MKA stream', async () => {
       const [movie] = (await catalog.browse(sidecarTitle, 0)).entries;
       const options = { supportsExternalAudio: true };

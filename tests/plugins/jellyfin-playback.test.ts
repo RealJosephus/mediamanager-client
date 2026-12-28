@@ -167,6 +167,8 @@ test('Jellyfin retries an automatic burn with one pinned, unburned session and t
   assert.equal(second.AlwaysBurnInSubtitleWhenTranscoding, false);
   const profile = second.DeviceProfile as { SubtitleProfiles: { Method: string }[] };
   assert.ok(profile.SubtitleProfiles.length && profile.SubtitleProfiles.every(track => track.Method === 'External'));
+  assert.deepEqual(profile.SubtitleProfiles.filter(track => 'Format' in track && track.Format === 'dvdsub'),
+    [{ Format: 'dvdsub', Method: 'External', Container: 'mks' }]);
   assert.equal(stream.id, secondSession);
   assert.equal(stream.mediaSourceId, edition);
   assert.equal(stream.url, address + hls.TranscodingUrl);
