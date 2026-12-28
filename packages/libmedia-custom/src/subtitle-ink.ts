@@ -49,27 +49,68 @@ export function bitmapInk(rgba: Uint8ClampedArray, width: number, height: number
   return Int32Array.from(runs);
 }
 
+const screens = new WeakMap<Window, ReturnType<typeof observeScreen>>();
+
+function observeScreen(owner: Window) {
+  const viewers = new Set<() => void>();
+  let query: MediaQueryList | undefined;
+  let density = 0;
+  function check() {
+    const ratio = owner.devicePixelRatio || 1;
+    if (density === ratio) return;
+    density = ratio;
+    query?.removeEventListener('change', check);
+    query = owner.matchMedia('(resolution: ' + ratio + 'dppx)');
+    query.addEventListener('change', check);
+    for (const listener of viewers) listener();
+  }
+  check();
+  owner.addEventListener('resize', check);
+  owner.document.addEventListener('visibilitychange', check);
+  // Some display overrides update devicePixelRatio without dispatching
+  // either event. Share a single idle check across all paused layers.
+  const timer = owner.setInterval(check, 1000);
+  return { viewers, close() {
+    owner.clearInterval(timer);
+    query?.removeEventListener('change', check);
+    owner.removeEventListener('resize', check);
+    owner.document.removeEventListener('visibilitychange', check);
+    screens.delete(owner);
+  } };
+}
+
 /** A monitor switch need not change any CSS dimensions or present a new
- * video frame. Re-arm the query on the window that now owns the surface. */
+ * video frame. Subscribe to the window actually showing this surface. */
 export function watchSubtitleDensity(element: HTMLElement, changed: () => void) {
   const surface = element.closest('.surface') ?? element;
-  let query: MediaQueryList | undefined;
   let density = element.ownerDocument.defaultView?.devicePixelRatio || 1;
-  function subscribe() {
-    query?.removeEventListener('change', subscribe);
-    const owner = element.ownerDocument.defaultView;
-    const next = owner?.devicePixelRatio || 1;
-    query = owner?.matchMedia('(resolution: ' + next + 'dppx)');
-    query?.addEventListener('change', subscribe);
-    if (next === density) return;
-    density = next;
+  let screen: ReturnType<typeof observeScreen> | undefined;
+  function update() {
+    const ratio = element.ownerDocument.defaultView?.devicePixelRatio || 1;
+    if (density === ratio) return;
+    density = ratio;
     changed();
   }
-  subscribe();
-  surface.addEventListener('subtitle-window-changed', subscribe);
+  function detach() {
+    if (!screen) return;
+    screen.viewers.delete(update);
+    if (!screen.viewers.size) screen.close();
+    screen = undefined;
+  }
+  function attach() {
+    detach();
+    const owner = element.ownerDocument.defaultView;
+    if (!owner) return;
+    screen = screens.get(owner) ?? observeScreen(owner);
+    screens.set(owner, screen);
+    screen.viewers.add(update);
+    update();
+  }
+  attach();
+  surface.addEventListener('subtitle-window-changed', attach);
   return () => {
-    query?.removeEventListener('change', subscribe);
-    surface.removeEventListener('subtitle-window-changed', subscribe);
+    surface.removeEventListener('subtitle-window-changed', attach);
+    detach();
   };
 }
 

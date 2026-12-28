@@ -1,12 +1,43 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bitmapInk } from '../../packages/libmedia-custom/src/subtitle-ink.ts';
+import { bitmapInk, watchSubtitleDensity } from '../../packages/libmedia-custom/src/subtitle-ink.ts';
 import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from '../../packages/libmedia-custom/src/embedded-bitmap.ts';
 import { matroskaBitmaps, matroskaBitmapTimeline } from '../../packages/libmedia-custom/src/matroska-subtitles.ts';
 import { matroskaElementHeader, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { concat, ebmlElement, ebmlUint } from './ebml.ts';
 
 const pgs: BitmapUpdate = { generation: 1, format: 'pgs', packets: [], ended: false, invalid: false };
+
+test('paused layers share one display observer and release it after moving to another window', () => {
+  function display() {
+    const ticks = new Set<() => void>();
+    return Object.assign(new EventTarget(), {
+      document: new EventTarget(), devicePixelRatio: 1, ticks, matchMedia: () => new EventTarget(),
+      setInterval(callback: () => void) { ticks.add(callback); return callback; },
+      clearInterval(callback: () => void) { ticks.delete(callback); },
+    });
+  }
+  const first = display(), next = display();
+  const surface = Object.assign(new EventTarget(), { closest: () => null, ownerDocument: { defaultView: first } });
+  const counts = [0, 0];
+  const stop = counts.map((_, i) => watchSubtitleDensity(surface as unknown as HTMLElement, () => { counts[i] = counts[i]! + 1; }));
+  assert.equal(first.ticks.size, 1);
+  first.devicePixelRatio = 2;
+  for (const tick of first.ticks) tick();
+  first.dispatchEvent(new Event('resize'));
+  assert.deepEqual(counts, [1, 1]);
+  stop[0]!();
+  surface.ownerDocument.defaultView = next;
+  surface.dispatchEvent(new Event('subtitle-window-changed'));
+  assert.deepEqual(counts, [1, 2]);
+  assert.equal(first.ticks.size, 0);
+  assert.equal(next.ticks.size, 1);
+  stop[1]!();
+  assert.equal(next.ticks.size, 0);
+  next.devicePixelRatio = 2;
+  next.dispatchEvent(new Event('resize'));
+  assert.deepEqual(counts, [1, 2]);
+});
 const pcs = (visible = true) => Uint8Array.of(0x16, 0, visible ? 19 : 11, 0x02, 0xd0, 0x01, 0xe0, 0x20, 0, 0,
   visible ? 0x80 : 0, 0, 0, visible ? 1 : 0, ...(visible ? [0, 0, 0, 0, 0, 100, 0, 10] : []));
 const end = Uint8Array.of(0x80, 0, 0);

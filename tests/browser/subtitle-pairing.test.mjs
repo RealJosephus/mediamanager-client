@@ -307,7 +307,15 @@ test('paused ASS and PGS change display density without changing the viewport or
   for (const density of [1, 2, 1.25, 1]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { ...viewport, mobile: false, deviceScaleFactor: density });
     const size = viewport.width * density + 'x' + viewport.height * density;
-    await page.locator('[data-fixture="drawing"][data-ink-size="' + size + '"]').waitFor({ timeout: 6000 });
+    try {
+      await page.locator('[data-fixture="drawing"][data-ink-size="' + size + '"]').waitFor({ timeout: 6000 });
+    } catch (reason) {
+      t.diagnostic(JSON.stringify({ density, errors, state: await page.evaluate(() => ({
+        ratio: devicePixelRatio, layers: Array.from(document.querySelectorAll('canvas'), node =>
+          [node.dataset.fixture, node.dataset.inkSize, node.width, node.height, node.hidden, node.style.translate]),
+      })) }));
+      throw reason;
+    }
     assert.deepEqual(await page.evaluate(() => {
       const video = document.querySelector('video');
       return [innerWidth, innerHeight, devicePixelRatio, video.currentTime, video.paused];
