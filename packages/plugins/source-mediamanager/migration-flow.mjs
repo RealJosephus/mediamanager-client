@@ -407,7 +407,7 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
       }
     });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,installations?:string[],suggestedName?:string}} settings
+  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,templatePath?:string,installations?:string[],suggestedName?:string}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -417,18 +417,24 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
       description: 'SSH · ' + clean(receiver) + '\n' +
         tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
       defaultValue: prior.receiver === true });
-    const sources = route.inbound ? settings.installations ?? [] : [];
+    const template = direction === 'to-emby' && settings.template === true;
+    const chooseTemplate = template && !settings.templatePath;
+    const pathField = chooseTemplate ? 'templateFolder' : 'source';
+    const sources = route.inbound || chooseTemplate ? settings.installations ?? [] : [];
     if (!Array.isArray(sources) || sources.length > 32 || sources.some(s =>
       typeof s !== 'string' || !s.trim() || clean(s) !== s || ['choose', 'manual'].includes(s))) throw Error('response');
     if (sources.length) {
       const selected = typeof prior.installation === 'string' ? prior.installation : sources.length === 1 ? sources[0] : undefined;
-      fields.push({ id: 'installation', kind: 'select', label: tr('Source'), required: true,
+      fields.push({ id: 'installation', kind: 'select', label: tr(chooseTemplate ? 'Emby program data folder' : 'Source'), required: true,
         ...selected && { defaultValue: selected },
         options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an installation'), disabled: true }],
           ...sources.map(path => ({ value: path, label: path })),
           { value: 'manual', label: tr('Another folder in the workspace') }] },
-      { id: 'source', label: tr('Path'), kind: 'text', required: true, defaultValue: String(prior.source ?? ''),
+      { id: pathField, label: tr('Path'), kind: 'text', required: true, defaultValue: String(prior[pathField] ?? ''),
         visibleWhen: { fieldId: 'installation', equals: 'manual' } });
+    } else if (chooseTemplate) {
+      fields.push({ id: pathField, label: tr('Emby program data folder'), kind: 'text', required: true,
+        defaultValue: String(prior[pathField] ?? ''), description: tr('Another folder in the workspace') });
     } else if (route.inbound) {
       fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
         defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
@@ -443,9 +449,11 @@ export function migrationFlow(context, send, firstRun = false, inventory) {
       description: tr('Use a stopped local database. PostgreSQL still needs space. Your media can stay mounted.'),
       defaultValue: prior.compact === true });
     if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'), defaultValue: prior.reuse === true });
-    const external = route.inbound || direction === 'to-emby' && settings.template === true;
+    const external = route.inbound || template;
     if (external) fields.push({ ...toggle('stopped', 'The other server is stopped'), defaultValue: prior.stopped === true });
-    return show(2, 'Folders', [problem, clean(settings.workspace), ...tips], fields, 'Review', async (values, signal) => {
+    const preparation = template ? [tr('Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),
+      settings.templatePath ? tr('Emby program data folder') + '\n' + clean(settings.templatePath) : ''] : [];
+    return show(2, 'Folders', [problem, clean(settings.workspace), ...tips, ...preparation], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
       const { installation, ...input } = values;
       const data = await send({ ...input, ...installation !== undefined && installation !== 'manual' && { installation },

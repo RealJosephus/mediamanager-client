@@ -183,6 +183,38 @@ test('mounted media can use compact local import and review failures preserve th
   }
 });
 
+test('only a first Emby export needs an installation and the workspace selection never replaces the source', async () => {
+  const signal = new AbortController().signal;
+  for (const [settings, choice, expected] of [
+    [{}, {}, {}],
+    [{ template: true, templatePath: '/approved' }, {}, { stopped: true }],
+    [{ template: true, installations: ['/detected'] }, {}, { installation: '/detected', stopped: true }],
+    [{ template: true }, { templateFolder: 'native' }, { templateFolder: 'native', stopped: true }],
+    [{ template: true, installations: ['/one', '/two'] }, { installation: 'manual', templateFolder: 'native' },
+      { templateFolder: 'native', stopped: true }],
+  ]) {
+    const sent = [];
+    const flow = migrationFlow({ guideTopic: 'to-emby', address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/work', ...settings };
+      sent.push(body);
+      return { problem: 'name' };
+    });
+    const page = await flow.submit({ location: 'local' }, signal);
+    assert.ok(validateUiSchema(page.schema).valid);
+    const ids = page.schema.sections[0].fields.map(f => f.id);
+    assert.equal(ids.includes('stopped'), !!settings.template);
+    assert.equal(ids.includes('templateFolder'), !!settings.template && !settings.templatePath);
+    assert.equal(ids.includes('source'), false);
+    if (settings.templatePath) assert.ok(page.description.includes(settings.templatePath));
+    if (settings.template) assert.match(page.description, /matching users in Emby/);
+    const values = pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...choice, name: 'Result', ...settings.template && { stopped: true } });
+    const retry = await flow.submit(values, signal);
+    assert.deepEqual(sent, [{ action: 'review', direction: 'to-emby', name: 'Result', ...expected }]);
+    if (choice.templateFolder) assert.equal(defaultValuesForSchema(retry.schema).templateFolder, choice.templateFolder);
+    await flow.dispose();
+  }
+});
+
 test('Emby account choices use confirmed roles and identities, never the first account or a name alone', async () => {
   const child = { name: 'Child', id: randomUUID() }, owner = { name: 'Owner', id: randomUUID(), administrator: true };
   const other = { name: 'Other', id: randomUUID(), administrator: true };
