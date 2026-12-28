@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, realpath, rm, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues,
+  validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
+import { migrationAssistant } from '../../packages/plugins/source-mediamanager/migration-assistant.mjs';
+
+const image = 'emby/embyserver@sha256:dfe2866d411fe6de66dad1c6aa756bfbff39a6549e79549b6d335f43da6c6dc8';
+function docker(...args) {
+  return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
+}
+async function withEmby(folder, run) {
+  const name = 'exchange-' + randomUUID();
+  docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::8096', '--mount', 'type=bind,source=' + folder + ',target=/config',
+    '--env', 'UID=' + process.getuid(), '--env', 'GID=' + process.getgid(), image);
+  try {
+    const root = 'http://' + docker('port', name, '8096/tcp') + '/emby/';
+    let token;
+    const client = 'MediaBrowser Client="Migration", Device="CI", DeviceId="' + name + '", Version="1"';
+    async function request(route, body) {
+      const headers = { 'X-Emby-Authorization': client + (token ? ', Token="' + token + '"' : '') };
+      if (token) headers['X-Emby-Token'] = token;
+      if (body) headers['Content-Type'] = 'application/json';
+      const response = await fetch(root + route, { headers, signal: AbortSignal.timeout(10000),
+        method: body === undefined ? 'GET' : 'POST', body: JSON.stringify(body) });
+      assert.ok(response.ok, route + ' returned ' + response.status);
+      if (route === 'Users/AuthenticateByName') {
+        const result = await response.json();
+        token = result.AccessToken;
+        assert.ok(token);
+        return result.User;
+      }
+      return response;
+    }
+    for (let attempt = 0; attempt < 90; attempt++) {
+      const info = await request('System/Info/Public').catch(() => undefined);
+      if (info) return await run(request, await info.json());
+      await sleep(500);
+    }
+    assert.fail('Emby did not open the isolated volume.');
+  } finally { docker('stop', '--time', '60', name); }
+}
+
+test('the client assistant imports stopped Emby data and returns it to a new official container', {
+  timeout: 300000,
+}, async t => {
+  const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
+  assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
+  const read = file => import(pathToFileURL(resolve(cwd, file)).href);
+  const { startAssistant } = await read('tools/database/assistant.ts');
+  const { startProductionInstance } = await read('src/main.js');
+  const { PostgresDatabase } = await read('src/database/postgres.js');
+  const { dropPostgresTestDatabase } = await read('tests/database/postgres-fixture.ts');
+  const { fileHash } = await read('src/migration/emby/files.js');
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), 'mm-emby-')));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const original = join(workspace, 'native'), media = join(workspace, 'media'), returned = join(workspace, 'returned');
+  await mkdir(original);
+  const name = 'Owner', oldPassword = randomUUID(), newPassword = randomUUID();
+  let originalId, account;
+  await withEmby(original, async (request, info) => {
+    originalId = info.Id;
+    assert.ok(originalId);
+    await request('Startup/User');
+    await request('Startup/User', { Name: name, Password: oldPassword });
+    await request('Startup/Complete', {});
+    account = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
+    assert.ok(account.Policy.IsAdministrator);
+    await request('Users/New', { Name: 'Reader' });
+  });
+  const sourceHashes = () => Promise.all(['library.db', 'users.db'].map(db => fileHash(join(original, 'data', db))));
+  const initial = await sourceHashes();
+  const schema = 'emby_' + randomUUID().replaceAll('-', '').slice(0, 20);
+  const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
+    MEDIAMANAGER_POSTGRES_SCHEMA: schema, MEDIAMANAGER_INSTANCE: media };
+  async function perform(direction, folder) {
+    const inbound = direction === 'from-emby';
+    const { server, code } = await startAssistant(['--workspace', workspace, '--emby', original, '--instance', media],
+      environment, 17747, e => t.diagnostic('Assistant failure ' + e.name));
+    const flow = migrationAssistant({ address: 'http://127.0.0.1:17747', guideTopic: direction, deviceId: randomUUID(),
+      appVersion: '1.0', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'temporary', randomUUID()) });
+    let page = flow.page;
+    async function submit(input) {
+      assert.ok(page.submitLabel);
+      if (page.schema) assert.ok(validateUiSchema(page.schema).valid, 'Invalid ' + page.title + ' schema');
+      const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
+      page = await flow.submit(values, AbortSignal.timeout(40000));
+      const serialized = JSON.stringify(page);
+      for (const secret of [newPassword, oldPassword, code, environment.MEDIAMANAGER_POSTGRES]) assert.ok(!serialized.includes(secret));
+    }
+    try {
+      await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
+      await submit({ code });
+      await submit({ name: folder, stopped: true });
+      assert.equal(page.title, 'Review migration', page.description);
+      const owner = page.schema.sections[0].fields.find(f => f.id === 'owner');
+      if (inbound) assert.ok(owner);
+      await submit({ confirm: true, ...inbound && { owner: owner.options.find(o => o.label.startsWith(name + ' · ')).value,
+        password: newPassword, repeat: newPassword } });
+      for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
+        await sleep(250);
+        await submit({});
+      }
+      assert.ok(page.description.includes(join(workspace, folder)), page.description);
+      const report = JSON.parse(await readFile(join(workspace, folder, '.mediamanager-exchange/report.json'), 'utf8'));
+      t.diagnostic(JSON.stringify({ direction, records: report.sourceRecords, changes: report.changes,
+        issues: report.issues.length, conflicts: report.issues.filter(row => row.status === 'conflict').length }));
+    } finally {
+      await flow.dispose?.();
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+  await perform('from-emby', 'media');
+  t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: environment.MEDIAMANAGER_POSTGRES, schema })));
+  const network = join(media, 'config/network.xml');
+  await writeFile(network, (await readFile(network, 'utf8')).replace('8096', '0').replace('</NetworkConfiguration>',
+    '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>'));
+  const server = await startProductionInstance({ environment });
+  try {
+    const url = 'http://127.0.0.1:' + server.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+    const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1"' },
+      body: JSON.stringify({ Username: name, Pw: newPassword }) });
+    assert.equal(login.status, 200);
+    assert.ok((await login.json()).User.Policy.IsAdministrator);
+  } finally { await server.close(); }
+  await perform('to-emby', 'returned');
+  await withEmby(returned, async (request, info) => {
+    assert.equal(info.Id, originalId);
+    const user = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
+    assert.equal(user.Id, account.Id);
+    assert.equal(user.Policy.IsAdministrator, true);
+    assert.ok((await (await request('Users')).json()).some(row => row.Name === 'Reader' && !row.Policy.IsAdministrator));
+  });
+  assert.deepEqual(await sourceHashes(), initial);
+});

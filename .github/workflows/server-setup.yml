@@ -14,6 +14,7 @@ on:
       - 'packages/plugins/source-mediamanager/manifest.json'
       - 'packages/plugins/source-mediamanager/migration-*.mjs'
       - 'tests/integration/server-setup.mjs'
+      - 'tests/integration/emby-migration.mjs'
   workflow_dispatch:
 
 permissions:
@@ -55,7 +56,7 @@ jobs:
           persist-credentials: false
       - run: npm ci --bin-links=false --ignore-scripts && npm run build
         working-directory: .test-input/server
-      - run: node --test tests/integration/server-setup.mjs
+      - run: node --test --test-concurrency=1 tests/integration/server-setup.mjs tests/integration/emby-migration.mjs
         env:
           MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
           MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-setup-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
