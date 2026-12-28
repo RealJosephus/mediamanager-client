@@ -22,6 +22,19 @@ diff --git a/demux/demux.c b/demux/demux.c
                  MP_VERBOSE(in, "...using this range for in-cache seek.\n");
                  res = r;
                  break;
+@@ -4057,6 +4071,12 @@ static void switch_to_fresh_cache_range(struct demux_internal *in)
+ {
+     if (!in->seekable_cache && in->current_range) {
+         clear_cached_range(in, in->current_range);
++        // A track refresh drops packets up to the last returned position.
++        // A full seek supersedes it and has just cleared those positions.
++        // Match switch_current_range() or the first packet of each pending
++        // stream (including the PGS presentation segment) is discarded.
++        for (int n = 0; n < in->num_streams; n++)
++            in->streams[n]->ds->refreshing = false;
+         return;
+     }
+ 
 diff --git a/demux/demux_lavf.c b/demux/demux_lavf.c
 --- a/demux/demux_lavf.c
 +++ b/demux/demux_lavf.c

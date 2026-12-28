@@ -303,6 +303,23 @@ int main(int argc, char **argv)
                     property("sub-layout-rows").intValue != 0;
             });
         }
+        // Replace either track and immediately seek before its refresh has
+        // necessarily reached the old queue cursor. The other PGS track must
+        // receive the complete display, including the first packet at zero.
+        const char *replaced = vectorSecond ? "secondary-sid" : "sid";
+        for (int round = 0; round < 3; round++) {
+            set(replaced, "2");
+            mpvOK(mpv_command(player, (const char *[]){ "seek", "1.25", "absolute+exact", NULL }), "seek mixed pair");
+            expectFrame("switch-mixed", 1.25, BothCaptions);
+            set(replaced, "4");
+            mpvOK(mpv_command(player, (const char *[]){ "seek", "0.125", "absolute+exact", NULL }), "seek graphic pair");
+            waitFor("both PGS displays after refresh", ^bool {
+                return [property("sub-layout-collision") isEqualToString:@"yes"] &&
+                    property("sub-start").length && property("secondary-sub-start").length &&
+                    fabs(property("time-pos").doubleValue - 0.125) < 0.01;
+            });
+            expectFrame("switch-pgs", 0.125, OverlappingGraphics);
+        }
         set("sub-layout", "auto");
         expectFrame("pgs-auto", 0.125, StackedGraphics);
         if (![property("sub-layout-collision") isEqualToString:@"no"]) return 1;
