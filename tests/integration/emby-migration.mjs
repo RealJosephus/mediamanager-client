@@ -71,6 +71,9 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.ok(originalId);
     await request('Startup/User');
     await request('Startup/User', { Name: name, Password: oldPassword });
+    await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
+    await request('Startup/Configuration', { ServerName: 'Cinema & TV', UICulture: 'de-DE',
+      PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' });
     await request('Startup/Complete', {});
     account = await request('Users/AuthenticateByName', { Username: name, Pw: oldPassword });
     assert.ok(account.Policy.IsAdministrator);
@@ -129,6 +132,8 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
       flow = await beginConnectionFlow({ address: server.base, ...!inbound && { guideTopic: direction },
         async fetch(url, init) {
+          if (inbound && init?.method === 'POST')
+            assert.ok(!['/Startup/Configuration', '/Startup/RemoteAccess'].includes(new URL(url).pathname));
           const response = await fetch(url, init);
           if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'execute') {
             const body = JSON.parse(init.body);
@@ -154,21 +159,28 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       }
       if (inbound) {
         assert.equal(page.title, 'Set up server');
-        await submit({ initialLibrary: 'empty' });
+        await submit({ initialLibrary: 'empty', ServerName: 'Draft server', network: true, remote: true });
         await submit({ action: 'manual' });
         await submit({ libraryName: 'Unsubmitted folder', libraryPath: '/private/draft', action: 'add' });
         assert.match(page.description, /Unsubmitted folder/);
         await submit({ action: 'settings' });
+        const draft = defaultValuesForSchema(page.schema);
+        assert.deepEqual(pluginInputValues(page.schema, { ...draft, initialLibrary: direction }), { initialLibrary: direction });
         await submit({ initialLibrary: direction });
         assert.match(page.description, /Import skips your unsaved folders/);
+        assert.doesNotMatch(page.description, /Draft server|Allow remote access/);
         await submit({ action: 'back' });
+        assert.equal(defaultValuesForSchema(page.schema).ServerName, 'Draft server');
         await submit({ initialLibrary: 'empty' });
         assert.match(page.description, /Unsubmitted folder/);
         await submit({ action: 'settings' });
         await submit({ initialLibrary: direction });
         assert.equal(page.title, 'Review server setup');
         assert.deepEqual(page.progress, { labels: ['Server settings', 'Set up administrator'], current: 1 });
-        await submit({ username: name, password: newPassword, confirm: newPassword });
+        await submit({ username: name, password: newPassword, confirm: randomUUID() });
+        assert.equal(defaultValuesForSchema(page.schema).username, name);
+        assert.equal(defaultValuesForSchema(page.schema).password, '');
+        await submit({ password: newPassword, confirm: newPassword });
         assert.equal(page.title, 'Deployment');
         assert.equal(await storage.get('session'), null);
       }
@@ -226,6 +238,10 @@ test('the selected server imports stopped Emby data and returns it to a new offi
     assert.equal(login.status, 200);
     const auth = await login.json();
     assert.ok(auth.User.Policy.IsAdministrator);
+    const config = await fetch(url + '/Startup/Configuration', { signal: t.signal, headers: {
+      Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
+    assert.deepEqual(await config.json(), { ServerName: 'Cinema & TV', UICulture: 'de-DE',
+      PreferredMetadataLanguage: 'it', MetadataCountryCode: 'IT' });
     const accounts = await fetch(url + '/Users', { signal: t.signal, headers: {
       Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
     assert.equal(accounts.status, 200);

@@ -66,6 +66,11 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   if (upnp) fields.push({ id: 'mapping', kind: 'switch', label: tr('Enable automatic port mapping'), defaultValue: false, visibleWhen: enabled });
   if (emby) fields.push({ id: 'terms', kind: 'switch', defaultValue: false, label: tr('I accept the Emby terms of use'),
     description: 'https://emby.media/terms\nhttps://emby.media/privacy' });
+  if (own && imports) {
+    for (const field of fields) if (field.id !== imports.field.id) {
+      field.conditions = [{ fieldId: imports.field.id, effect: 'visible', operator: 'equal', value: 'empty' }];
+    }
+  }
 
   /** @type {ReturnType<typeof newLibrary>[]} */
   const additions = [];
@@ -73,6 +78,10 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   let existing = [];
   /** @type {Values} */
   let settings = {};
+  /** @type {Values} */
+  let draft = {};
+  /** @type {string | undefined} */
+  let draftName;
   const importing = () => imports && typeof settings.initialLibrary === 'string' &&
     settings.initialLibrary !== 'empty' && imports.field.options?.some(o => o.value === settings.initialLibrary);
   /** @param {AbortSignal} signal */
@@ -85,7 +94,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   /** @param {string} [problem] @returns {Page} */
   function preferences(problem) {
     return stage(0)(form(tr('Set up server'), [target, problem].filter(Boolean).join('\n'), tr('Continue'),
-      fields.map(field => ({ ...field, defaultValue: settings[field.id] ?? field.defaultValue }))), async (values, signal) => {
+      fields.map(field => ({ ...field, defaultValue: draft[field.id] ?? field.defaultValue }))), async (values, signal) => {
+      draft = { ...draft, ...values };
       settings = values;
       if (emby && values.terms !== true) return preferences(tr('Review and accept the terms before continuing.'));
       existing = await list(signal);
@@ -196,13 +206,14 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         { value: 'back', label: tr(importing() ? 'Server settings' : 'Back to libraries') },
       ]),
       ...configured ? [] : /** @type {Field[]} */ ([
-        { id: 'username', kind: 'text', label: tr('Username'), required: true, defaultValue: originalName, visibleWhen: when },
+        { id: 'username', kind: 'text', label: tr('Username'), required: true, defaultValue: draftName ?? originalName, visibleWhen: when },
         { id: 'password', kind: 'secret', label: tr('New password'), required: true, visibleWhen: when },
         { id: 'confirm', kind: 'secret', label: tr('Repeat new password'), required: true, visibleWhen: when },
       ]),
     ]), async (values, signal) => {
       if (values.action === 'back') return importing() ? preferences() : libraryPage();
       if (values.action !== 'finish') throw Error('invalid-setting');
+      if (!configured && typeof values.username === 'string') draftName = values.username;
       if (!configured && (typeof values.password !== 'string' || !values.password.trim() || values.password !== values.confirm)) {
         return review(originalName, tr('Enter the same non-empty password twice.'));
       }
@@ -223,14 +234,16 @@ export async function setupServer({ request, info, family, tr, target, step, cho
           throw error;
         }
       }
-      const updated = { ...current.data };
-      for (const field of fields) if (field.kind !== 'switch' && field.id !== 'initialLibrary') updated[field.id] = settings[field.id];
-      await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
-        ...current.tag && { headers: { 'If-Match': current.tag } } });
-      if (!importing()) for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
-      const network = { ...!emby && { EnableRemoteAccess: settings.remote === true },
-        ...upnp && { EnableAutomaticPortMapping: settings.mapping === true } };
-      if (settings.network === true) await request('Startup/RemoteAccess', { method: 'POST', signal, body: JSON.stringify(network) });
+      if (!importing()) {
+        const updated = { ...current.data };
+        for (const field of fields) if (field.kind !== 'switch' && field.id !== 'initialLibrary') updated[field.id] = settings[field.id];
+        await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
+          ...current.tag && { headers: { 'If-Match': current.tag } } });
+        for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
+        const network = { ...!emby && { EnableRemoteAccess: settings.remote === true },
+          ...upnp && { EnableAutomaticPortMapping: settings.mapping === true } };
+        if (settings.network === true) await request('Startup/RemoteAccess', { method: 'POST', signal, body: JSON.stringify(network) });
+      }
       await request('Startup/Complete', { method: 'POST', signal });
       const result = await read('System/Info/Public', signal);
       if (result?.Id !== info.Id || (result?.StartupWizardCompleted !== true && !(emby && result?.StartupWizardCompleted == null))) {

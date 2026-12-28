@@ -62,7 +62,7 @@ export function importChoice(locale) {
   return { field,
     preserved: tr('Existing libraries stay with this server. Import skips your unsaved folders. Go back to keep editing them.'),
     resume: tr('Sign in with the existing administrator account, then open Create or migrate a server in Manage server.'),
-    approval: tr('Finish setup and sign in once as this administrator to review the import. Migration needs a separate confirmation.') };
+    approval: tr('This administrator will review the import. Nothing is imported until you confirm the plan.') };
 }
 
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
@@ -128,6 +128,8 @@ export function migrationFlow(context, send, firstRun = false) {
     if (problem === 'active') return tr('Another migration is active. Check its result first.');
     if (problem === 'schema') return tr('Choose an unused PostgreSQL schema.');
     if (problem === 'stopped') return tr('Stop the other server and confirm before continuing.');
+    if (problem === 'owner') return tr('Choose a unique administrator account and set a password.');
+    if (problem === 'password') return tr('Enter the same non-empty password twice.');
     if (problem === 'confirm') return tr('Check the migration details and confirm before continuing.');
     if (problem === 'exists' || problem === 'name' || problem === 'overlap') return tr('Choose an unused folder name outside the source.');
     if (problem === 'template' || problem === 'accounts') return tr('Provide a stopped Emby template with matching accounts.');
@@ -279,7 +281,11 @@ export function migrationFlow(context, send, firstRun = false) {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'), values);
       const retain = current && values.keepOwner === true;
-      if (!retain && values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'), values);
+      if (direction === 'from-emby' && accounts.length && !retain) {
+        if (typeof values.password !== 'string' || !values.password.trim())
+          return review(route, id, plan, reason('password'), values);
+        if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'), values);
+      }
       const pairs = users.map((user, i) => [user.id, values['user' + i]]);
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length)
         return review(route, id, plan, tr('Choose a different Emby account for each person.'), values);
@@ -291,6 +297,11 @@ export function migrationFlow(context, send, firstRun = false) {
           ...retain ? { keepOwner: true, owner: current.id } : {
             owner: values.owner, password: values.password, repeat: values.repeat },
           users: Object.fromEntries(pairs) }, signal);
+        if (['owner', 'password', 'accounts'].includes(started.problem)) {
+          running = '';
+          reviewed = id;
+          return review(route, id, plan, reason(started.problem), { ...values, keepOwner: false });
+        }
         if (started.problem) return outcome(started);
         if (started.id !== id || started.direction !== direction) throw Error('response');
         return outcome(started);
