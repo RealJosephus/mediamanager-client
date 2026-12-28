@@ -149,7 +149,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         const values = page.schema ? pluginInputValues(page.schema, { ...defaultValuesForSchema(page.schema), ...input }) : {};
         page = await flow.submit(values, AbortSignal.timeout(40000));
         const serialized = JSON.stringify(page);
-        for (const secret of [newPassword, oldPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
+        for (const secret of [newPassword, oldPassword, readerPassword, login?.AccessToken, environment.MEDIAMANAGER_POSTGRES])
           if (secret) assert.ok(!serialized.includes(secret));
       }
       if (inbound) {
@@ -195,9 +195,9 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       for (const [status, count] of Object.entries(report.issueCounts))
         assert.equal(count, report.issues.filter(row => row.status === status).length);
       if (inbound) {
-        assert.equal(report.loginReviews, 1);
-        assert.equal(page.title, 'Account review required', page.description);
-        assert.match(page.description, /1 · Set passwords/);
+        assert.equal(report.loginReviews, 0, page.description);
+        assert.equal(page.title, 'Verification complete', page.description);
+        assert.doesNotMatch(page.description, /Set passwords/);
         await submit({ switchServer: false });
         assert.match(page.description, /current server is unchanged/);
         assert.equal(JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8')).instancePath,
@@ -230,8 +230,15 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1", Token="' + auth.AccessToken + '"' } });
     assert.equal(accounts.status, 200);
     const reader = (await accounts.json()).find(user => user.Name === 'Reader');
-    assert.equal(reader.Policy.IsDisabled, true);
+    assert.equal(reader.Policy.IsDisabled, false);
     assert.equal(reader.Policy.IsAdministrator, false);
+    const userLogin = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="reader", Version="1"' },
+      body: JSON.stringify({ Username: 'Reader', Pw: readerPassword }) });
+    assert.equal(userLogin.status, 200);
+    const readerSession = await userLogin.json();
+    assert.equal(readerSession.User.Id, reader.Id);
+    assert.equal(readerSession.User.Policy.IsAdministrator, false);
   } finally { await server.close(); }
   await perform('to-emby', 'returned');
   await withEmby(returned, async (request, info) => {

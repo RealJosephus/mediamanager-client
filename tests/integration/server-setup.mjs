@@ -48,14 +48,16 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
     let sent = false;
     const flow = migrationFlow({ guideTopic: 'to-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
       if (body.action === 'status') return sent ? { direction: 'to-jellyfin', id, state: 'done',
-        receipt: { verified: true, serverId, output, receiver, streamSha256: 'a'.repeat(64), databaseOnly: true } }
+        receipt: { verified: true, serverId, output, receiver, streamSha256: 'a'.repeat(64), databaseOnly: true,
+          pendingLogins: location === 'ssh' ? 2 : 0 } }
         : { state: 'idle', schema: 'media', workspace: '/local', receiver };
       if (body.action === 'review') {
         assert.equal(body.receiver, true);
         assert.equal(body.schema, undefined);
         assert.equal(body.stopped, undefined);
         return { id, plan: { direction: body.direction, receiver, output, source: '/source', serverId,
-          availableBytes: '10737418240', schema: 'media', embyAccounts: [], managerAccounts: [] } };
+          availableBytes: '10737418240', schema: 'media', embyAccounts: [], managerAccounts: [],
+          pendingLogins: location === 'ssh' ? 2 : 0 } };
       }
       if (body.action === 'acknowledge') return { state: 'idle' };
       assert.equal(body.action, 'execute');
@@ -71,6 +73,7 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
     const review = await flow.submit({ receiver: true }, signal);
     assert.match(review.description, /SSH · remote-library/);
     assert.match(review.description, /10.00 GiB/);
+    assert.equal(review.description.includes('2 · These Emby users'), location === 'ssh');
     const approve = { confirm: true };
     assert.match((await flow.submit(approve, signal)).description, /Confirm the SSH destination/);
     assert.equal(sent, false);
@@ -79,7 +82,8 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
     assert.ok(sent);
     assert.match(result.description, /only the database/);
     assert.match(result.description, /SHA-256/);
-    assert.doesNotMatch(result.description, /Emby|MEDIAMANAGER_INSTANCE/);
+    assert.equal(result.description.includes('2 · These Emby users'), location === 'ssh');
+    assert.doesNotMatch(result.description, /MEDIAMANAGER_INSTANCE/);
   }
 });
 

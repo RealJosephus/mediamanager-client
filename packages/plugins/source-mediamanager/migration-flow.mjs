@@ -12,7 +12,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{id:string,name:string}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
- * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,
+ * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
 /** @param {unknown} value */
@@ -77,6 +77,9 @@ export function migrationFlow(context, send, firstRun = false) {
     return text === key && Object.hasOwn(messages, key) ? messages[key][0] : text;
   };
   const fresh = direction === 'create';
+  /** @param {number | undefined} count */
+  const pendingLogins = count => direction === 'to-jellyfin' && count && Number.isSafeInteger(count) && count > 0
+    ? count + ' · ' + tr('These Emby users need to sign in to MediaManager once before export or reset their passwords in Jellyfin.') : '';
   const labelsForSteps = ['Deployment', 'Folders', 'Review', 'Result'].map(label => tr(label));
   /** @type {Flow['submit']} */
   let submit = async () => { throw Error('configuration-changed'); };
@@ -149,6 +152,7 @@ export function migrationFlow(context, send, firstRun = false) {
         throw Error('response');
       return show(4, 'Verification complete', ['SSH · ' + clean(result.receiver) + '\n' + clean(result.output),
         'ID · ' + clean(result.serverId), 'SHA-256 · ' + result.streamSha256,
+        pendingLogins(result.pendingLogins),
         tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
         tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
     }
@@ -157,6 +161,7 @@ export function migrationFlow(context, send, firstRun = false) {
       result.ready === true && target?.disabledAccounts === result.loginReviews;
     const lines = [
       actions,
+      pendingLogins(result.pendingLogins),
       tr('New folder') + '\n' + clean(result.output),
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
@@ -247,6 +252,7 @@ export function migrationFlow(context, send, firstRun = false) {
     return show(3, 'Review migration', [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
+      pendingLogins(plan.pendingLogins),
       remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
       (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
       tr('Available space') + ' · ' + capacity(plan.availableBytes) + (plan.databaseBytes ? '\nSQLite · ' + capacity(plan.databaseBytes) : ''),
