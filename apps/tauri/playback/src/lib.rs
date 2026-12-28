@@ -35,6 +35,7 @@ pub struct NativePlayer<S> {
     presentation_delay: Cell<f64>,
     previews: RefCell<timeline::Previews>,
     paused_audio_seek: Cell<Option<f64>>,
+    paused_open: Cell<Option<(i64, f64)>>,
     paused_picture: Cell<Option<PausedPicture>>,
     playlist_entry: Cell<i64>,
     music_mode: Cell<bool>,
@@ -372,6 +373,7 @@ impl<S> NativePlayer<S> {
             presentation_delay: Cell::new(0.0),
             previews: RefCell::default(),
             paused_audio_seek: Cell::new(None),
+            paused_open: Cell::new(None),
             paused_picture: Cell::new(None),
             playlist_entry: Cell::new(-1),
             music_mode: Cell::new(false),
@@ -627,6 +629,16 @@ impl<S> NativePlayer<S> {
         self.set_paused(paused)?;
         self.drain_events();
         self.command(&["loadfile", source, "replace", "-1", &options])?;
+        // A replacement surface loads at the last confirmed position. A
+        // paused audio decoder may land just before that sample. Keep the
+        // requested position tied to this entry, never to its successor.
+        self.paused_open.set(if paused && seconds > 0.0 {
+            self.property(c"playlist/0/id")
+                .and_then(|id| id.parse().ok())
+                .map(|id| (id, seconds))
+        } else {
+            None
+        });
         self.presentation_delay.set(delay);
         self.set_track_revision(0);
         Ok(())
@@ -759,6 +771,7 @@ impl<S> NativePlayer<S> {
     pub fn set_paused(&self, paused: bool) -> Result<(), String> {
         self.command(&["set", "pause", if paused { "yes" } else { "no" }])?;
         if !paused {
+            self.paused_open.set(None);
             self.paused_audio_seek.set(None);
             self.paused_picture.set(None);
         }
@@ -1252,6 +1265,17 @@ impl<S> NativePlayer<S> {
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_FILE_LOADED {
                 self.opening_http_status.set(None);
                 self.set_track_revision(NEXT_TRACK_REVISION.fetch_add(1, Ordering::Relaxed));
+                if let Some((id, target)) = self.paused_open.get()
+                    && id == self.playlist_entry.get()
+                {
+                    self.paused_open.set(None);
+                    if self.property(c"pause").as_deref() == Some("yes")
+                        && self.property(c"current-tracks/video/id").is_none()
+                        && self.property(c"current-tracks/audio/id").is_some()
+                    {
+                        self.paused_audio_seek.set(Some(target));
+                    }
+                }
             }
             if event.event_id == mpv::mpv_event_id_MPV_EVENT_PLAYBACK_RESTART {
                 // FILE_LOADED can precede the new VO frame and its color parameters.

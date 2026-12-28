@@ -437,6 +437,43 @@ fn check_renditions(surface: &Surface) -> Result<(), Box<dyn Error>> {
         }
     }
     player.queue_music(next.track_revision, "", 0.0, "")?;
+    // Reopen between samples as on a TV surface transition. Rounding down
+    // must not move the lyric to its predecessor or accumulate on reopen.
+    for rate in [1.5, 0.75] {
+        let target = 2.000007;
+        let options = PlaybackOptions {
+            levels: mediamanager_native_playback::PlaybackLevels {
+                rate: Some(rate),
+                ..Default::default()
+            },
+            source_plugin_id: Some(music_source.to_owned()),
+            ..Default::default()
+        };
+        player.open_at_with_options(
+            &format!("{url}/second.flac"),
+            target,
+            true,
+            None,
+            None,
+            options,
+        )?;
+        until("the paused song did not reopen at its lyric", || {
+            let state = player.status();
+            state.track_revision != 0
+                && state.paused
+                && !state.buffering
+                && state.levels.rate == Some(rate)
+                && state.position == Some(target)
+        });
+        for _ in 0..6 {
+            sleep(Duration::from_millis(50));
+            assert_eq!(player.status().position, Some(target));
+        }
+        player.set_paused(false)?;
+        until("the reopened song kept a stale paused position", || {
+            player.status().position.is_some_and(|p| p > target + 0.1)
+        });
+    }
     player.stop()?;
     until("music output did not close", || player.status().idle);
     Ok(())
