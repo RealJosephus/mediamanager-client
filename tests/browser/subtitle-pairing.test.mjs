@@ -320,7 +320,7 @@ test('paused ASS and PGS change display density without changing the viewport or
       const video = document.querySelector('video');
       return [innerWidth, innerHeight, devicePixelRatio, video.currentTime, video.paused];
     }), [320, 180, density, clock, true]);
-    await compareEmbeddedPair(t, page, 'display change', ['PGS', 'ASS']);
+    await compareEmbeddedPair(t, page, 'display change', ['PGS', 'ASS'], false, cdp);
     assert.equal(page.workers().length, workers.size);
     assert.ok(page.workers().every(worker => workers.has(worker)));
   }

@@ -4,7 +4,7 @@ import { PNG } from 'pngjs';
 /** Observe the same two paused layers before and after the player's placement.
  * The worker-owned ASS surfaces cannot be read with getImageData. Isolate
  * their browser-composited pixels on black, without changing either decoder. */
-export async function compareEmbeddedPair(t, page, path, kinds, inside = false) {
+export async function compareEmbeddedPair(t, page, path, kinds, inside = false, display) {
   const slots = ['canvas[data-subtitle-slot="0"]', 'canvas[data-subtitle-slot="1"]'];
   const geometry = () => page.evaluate(selectors => selectors.map(selector => {
     const node = document.querySelector(selector);
@@ -33,18 +33,32 @@ export async function compareEmbeddedPair(t, page, path, kinds, inside = false) 
     [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio), devicePixelRatio]);
   const read = async slot => {
     const selector = slot === undefined ? slots.join(',') : slots[slot];
-    const image = PNG.sync.read(await page.screenshot({ style: [
+    const style = [
       'html,body,dialog::backdrop{background:#000!important}',
       'body *{visibility:hidden!important}',
       selector + '{visibility:visible!important;' + (slot === undefined ? '' : 'translate:none!important;') + '}',
-    ].join('') }));
+    ].join('');
+    // Ink geometry arrives from the ASS worker before its canvas has
+    // necessarily been committed to the compositor. Allow a full frame
+    // with the requested layers visible before capturing the surface.
+    const override = await page.addStyleTag({ content: style });
+    let image;
+    try {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      // Playwright's own CDP session clips against the context's original
+      // density. Capture the full surface in the session that moved it.
+      image = PNG.sync.read(display ? Buffer.from((await display.send('Page.captureScreenshot', {
+        format: 'png', fromSurface: true, captureBeyondViewport: false,
+      })).data, 'base64') : await page.screenshot());
+    } finally { await override.evaluate(node => node.remove()); }
     assert.deepEqual([image.width, image.height], [width, height]);
     const ink = new Map();
     for (let i = 0; i < width * height; i++) {
       const rgba = image.data.readUInt32BE(i * 4);
       if (rgba >>> 8) ink.set(i, rgba);
     }
-    assert.ok(ink.size > 200 && ink.size < width * height / 2, 'Expected a visible caption on black');
+    assert.ok(ink.size > 200 && ink.size < width * height / 2, 'Expected a visible caption on black ' +
+      JSON.stringify({ path, kinds, inside, slot, pixels: ink.size, width, height, density, offsets }));
     return ink;
   };
   const primary = await read(0), secondary = await read(1);
