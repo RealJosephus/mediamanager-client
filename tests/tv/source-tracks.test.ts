@@ -233,6 +233,28 @@ test('TV restoration verifies a companion track after a paused subtitle restart 
   await assert.rejects(restoreLibraryAudio(index, 3, audio, () => true, read, async () => {}), /track-unavailable/);
 });
 
+test('TV waits for a delayed audio selection and stops polling when a decoder is replaced', async () => {
+  const index = audioFileIndex(0, 0), writes: number[] = [];
+  let revision = 3, reads = 0, active = true;
+  const audio = nativeCompanionAudio(audioFiles, async () => '[8]');
+  const read = async () => {
+    const selected = ++reads >= 4;
+    return { revision, tracks: [track('audio', 1, !selected, 0), track('audio', 8, selected)] };
+  };
+  await restoreLibraryAudio(index, 3, audio, () => active, read, async id => { writes.push(id); });
+  assert.deepEqual(writes, [8]);
+  assert.equal(reads, 4);
+  reads = 0;
+  await assert.rejects(restoreLibraryAudio(index, 3, audio, () => active, read, async () => { revision++; }), /configuration-changed/);
+  assert.equal(reads, 2);
+  reads = 0;
+  revision = 3;
+  await restoreLibraryAudio(index, 3, audio, () => active, read, async () => { active = false; });
+  assert.equal(reads, 1);
+  await restoreLibraryAudio(index, 3, audio, () => active, read, async () => assert.fail('retired attachment'));
+  assert.equal(reads, 1);
+});
+
 test('indexed native audio rebinds by stream, shares pending files and drops obsolete decoder IDs', async () => {
   const files = [{ ...audioFiles[0], tracks: [{ index: 10 }, { index: 11 }] },
     { ...audioFiles[1], tracks: [{ index: 12 }] }];

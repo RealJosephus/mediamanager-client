@@ -1472,6 +1472,20 @@ def test_directory_source():
     for track in companions:
         select_button(track, activate=False, scroll=True)
         wait_checked_track(track)
+    # A subsequent embedded selection must replace the saved companion,
+    # while the external subtitle is still rebound on the next surface.
+    select_button("Commentary · French", activate=False, scroll=True)
+    press_track("Commentary · French")
+    remote("BACK")
+    wait_focus("Audio and subtitles")
+    cycle_foreground()
+    wait_button("Play")
+    wait_pixel("directory-embedded-restore", (0, 255, 0))
+    select_button("Audio and subtitles")
+    wait_focus("Close")
+    for track in ["Commentary · French", companions[1]]:
+        select_button(track, activate=False, scroll=True)
+        wait_checked_track(track)
     remote("BACK")
     wait_focus("Audio and subtitles")
     remote("BACK")

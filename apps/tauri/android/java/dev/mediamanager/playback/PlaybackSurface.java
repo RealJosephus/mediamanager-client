@@ -105,6 +105,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         muted = levels != null && levels.getBoolean("muted");
     }
     private int audioTrack = -1, subtitleTrack = -1;
+    private long attachedAudioRevision;
+    private final java.util.Set<Integer> attachedAudio = new java.util.HashSet<>();
     private SubtitleState subtitles;
     private long subtitleRevision;
     private final java.util.Map<Integer, String> attachedSubtitles = new java.util.HashMap<>();
@@ -332,6 +334,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void releaseDecoder() {
         main.removeCallbacks(sampleTvOutput);
+        attachedAudio.clear();
+        attachedAudioRevision = 0;
         attachedSubtitles.clear();
         subtitleRevision = 0;
         queuedMusic = null;
@@ -669,7 +673,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         requireOpen();
         chooseTrack(player, revision, subtitle, id);
         if (subtitle) syncSubtitles(revision);
-        else audioTrack = id;
+        // A companion file gets fresh mpv ids on every open. Only embedded
+        // ids can be passed to loadfile before the owner reattaches sidecars.
+        else audioTrack = revision == attachedAudioRevision && attachedAudio.contains(id) ? -1 : id;
     }
 
     public int subtitleControl(long revision, String request) {
@@ -750,7 +756,18 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     public String loadLibraryAudio(long revision, String url) {
         requireOpen();
         if (protectedSource) throw new IllegalStateException("Protected media");
-        return libraryAudio(player, revision, url);
+        String result = libraryAudio(player, revision, url);
+        if (revision != attachedAudioRevision) {
+            attachedAudio.clear();
+            attachedAudioRevision = revision;
+        }
+        try {
+            org.json.JSONArray tracks = new org.json.JSONArray(result);
+            for (int i = 0; i < tracks.length(); i++) attachedAudio.add(tracks.getInt(i));
+        } catch (JSONException error) {
+            throw new IllegalStateException("Invalid audio attachment", error);
+        }
+        return result;
     }
 
     public int loadRemoteSubtitle(long revision, String source, String name, String language) {

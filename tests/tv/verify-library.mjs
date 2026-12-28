@@ -356,6 +356,11 @@ if (sqlite) {
   const restored = reads.findIndex((r, i) => r.index === 0 && i > firstSubtitle);
   assert.ok(restored > 0 && [1, 2].every(index => reads.slice(restored + 1).some(r => r.index === index)),
     'After the launcher closes, read the current file and reattach both selected companions');
+  const companion = reads.findIndex((r, i) => i > restored && r.index === 1);
+  const embedded = reads.findIndex((r, i) => i > companion && r.index === 0);
+  assert.ok(companion > restored && embedded > companion);
+  assert.ok(reads.slice(embedded + 1).some(r => r.index === 2));
+  assert.ok(!reads.slice(embedded + 1).some(r => r.index === 1), 'Do not reattach a deselected audio file');
   assert.ok(directory.slice(directory.lastIndexOf(reads.at(-1)) + 1).some(r => r.path === 'directory/api/fs/list'));
   assert.ok(requests.slice(requests.indexOf(directory[0])).every(r => !r.path.startsWith(start)),
     'A directory playback must never write to the other media server');

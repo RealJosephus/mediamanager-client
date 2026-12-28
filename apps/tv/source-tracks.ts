@@ -55,17 +55,28 @@ type AudioSelection = {
 export async function restoreLibraryAudio(index: number, revision: number, audio: {
   selected(list: PlaybackTracks): number | undefined; resolve(index: number, list: PlaybackTracks): Promise<number>;
 }, active: () => boolean, read: () => Promise<PlaybackTracks>, select: (id: number) => Promise<void>) {
-  for (let attempt = 0; attempt <= 2; attempt++) {
-    if (!active()) return;
-    const list = await read();
+  if (!active()) return;
+  let list = await read();
+  for (let attempt = 0; attempt < 2; attempt++) {
     if (!active()) return;
     if (list.revision !== revision) throw new Error('configuration-changed');
     if (audio.selected(list) === index) return;
-    if (attempt === 2) throw new Error('track-unavailable');
     const id = await audio.resolve(index, list);
     if (!active()) return;
     await select(id);
+    // The command can return while the audio output is being restarted.
+    // Give that selection time to become visible before issuing another
+    // one. A replacement decoder must never receive the old numeric id.
+    for (const delay of [0, 16, 32, 64, 128]) {
+      if (delay) await new Promise<void>(resolve => setTimeout(resolve, delay));
+      if (!active()) return;
+      list = await read();
+      if (!active()) return;
+      if (list.revision !== revision) throw new Error('configuration-changed');
+      if (audio.selected(list) === index) return;
+    }
   }
+  throw new Error('track-unavailable');
 }
 
 /** Do not advertise a reduced decoder list as a choice of all source tracks. */
