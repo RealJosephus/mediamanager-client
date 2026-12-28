@@ -311,7 +311,7 @@ test('Emby ranked playback languages preserve the first preference, fallback ord
   languages[2]!.DisplayName = old;
   config.AudioLanguagePreference = 'fr,es';
   await assert.rejects(save({ audioLanguageFallbacks: ['old'] }), /configuration-changed/);
-  assert.equal(calls.filter(call => call.method === 'POST').length, 0);
+  assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
   config.AudioLanguagePreference = 'fr,old,es';
   const next = await save({ audioLanguage: 'pt', audioLanguageFallbacks: ['es', 'old', 'fr'],
     subtitleLanguageFallbacks: ['es', 'fr'], subtitleMode: 'Smart' });
@@ -346,7 +346,7 @@ test('ranked language preferences require a capable source and an exact server r
     assert.equal((await session.homeEditor!(revision)).subtitleModes, undefined);
     await assert.rejects(session.updatePresentation!(revision, { settings: { audioLanguageFallbacks: ['eng'] } }), /unsupported/);
     await assert.rejects(session.updatePresentation!(revision, { settings: { subtitleMode: 'HearingImpaired' } }), /request/);
-    assert.ok(!calls.some(call => call.method === 'POST'));
+    assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => call.path), ['Users/AuthenticateByName']);
   }
   const { session } = await fixture(emby, {
     config: { AudioLanguagePreference: 'en', SubtitleLanguagePreference: 'en,old' },
