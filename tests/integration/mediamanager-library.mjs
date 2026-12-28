@@ -1869,7 +1869,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await child.test('timed lyrics round trip through a scanned track and an independent provider', async scenario => {
         const emby = await connectEmby({ address, username, password, deviceId: randomUUID(), version: '1' });
         scenario.after(() => emby.signOut());
-        await verifyLyrics(scenario, manager, { runtime, root, emby });
+        await verifyLyrics(scenario, manager, { runtime, root, emby, request: requestSubtitle, provision });
       });
       await child.test('a lyric editor loses and regains access in the same restored account', scenario =>
         verifyLyricGrant(scenario, { plugin: { connectSource, restoreSource }, address, provision, account: manager, runtime }));

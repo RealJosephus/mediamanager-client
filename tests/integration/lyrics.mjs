@@ -95,13 +95,14 @@ async function installLyrics(t, { runtime, root }) {
     '  const song = () => ({ format: "lrc", bytes: new TextEncoder().encode("[00:01.25]Concert opening\\n[00:03.50]The last train\\n") });',
     '  const teaser = text => ({ format: "lrc", bytes: new TextEncoder().encode("[00:01.25]" + text + "\\n") });',
     '  await context.register("lyric", { name: "Concert Lyrics", order: 10,',
-    '    search() { return [{ id: "evening", providerName: "Archive", metadata: null, lyrics: teaser("Archive preview") }]; },',
+    '    search(input) { return input.songName === "Clock change"',
+    '      ? [{ id: "evening", providerName: "Archive", metadata: null, lyrics: teaser("Archive preview") }] : []; },',
     '    getLyrics() { throw Error("Unexpected lower-priority download"); },',
     '  });',
     '  await context.register("lyric", { name: "Concert Lyrics", order: 1,',
     '    async search(input, { signal }) {',
     '      signal.throwIfAborted();',
-    '      if (input.isAutomated || input.songName !== "Clock change") return [];',
+    '      if (input.songName !== "Clock change") return [];',
     '      return [{ id: "evening", providerName: "Concert Lyrics", metadata: { IsSynced: true, Title: input.songName }, lyrics: teaser("Concert opening") }];',
     '    },',
     '    async getLyrics(id, { signal }) {',
@@ -113,6 +114,84 @@ async function installLyrics(t, { runtime, root }) {
   ].join('\n'));
   assert.equal((await runtime.plugins.install(directory)).status, 'active');
   t.after(() => runtime.plugins.uninstall(name));
+}
+
+async function verifyLyricTask(t, account, { runtime, root, request, provision }, waitForLyrics, remove) {
+  const name = 'ferry-lyrics', directory = join(root, name);
+  await mkdir(directory);
+  await writeFile(join(directory, 'package.json'), JSON.stringify({
+    name, version: '1.0.0', license: 'GPL-3.0-only', type: 'module',
+    mediamanager: { id: name, name: 'Ferry Lyrics', entry: 'index.js' },
+  }));
+  await writeFile(join(directory, 'index.js'), [
+    'export async function activate(context) {',
+    '  const song = () => ({ format: "lrc", bytes: new TextEncoder().encode("[00:02.25]Harbour departure\\n") });',
+    '  await context.register("lyric", { name: "Ferry Lyrics", order: 4,',
+    '    search(input) {',
+    '      if (!input.isAutomated || input.songName !== "Clock change") return [];',
+    '      return [{ id: "evening", providerName: "Ferry Lyrics", metadata: null, lyrics: song() }];',
+    '    },',
+    '    getLyrics(id) { return id === "evening" ? song() : null; },',
+    '  });',
+    '}',
+  ].join('\n'));
+  assert.equal((await runtime.plugins.install(directory)).status, 'active');
+  t.after(() => runtime.plugins.uninstall(name));
+  const library = (await account.loadAdminState('libraries')).pages.find(page => page.label === 'Music');
+  const task = (await account.loadAdminState('tasks')).pages.find(page => page.labelKey === 'server:TaskDownloadMissingLyrics');
+  assert.ok(library && task);
+  const read = async () => (await (await request('Library/VirtualFolders')).json()).find(folder => folder.Name === 'Music');
+  const original = await read();
+  const field = 'options.LyricFetchers';
+  const start = async () => {
+    const id = task.value.slice(5);
+    const view = await account.loadAdminState(task.value);
+    const complete = Promise.withResolvers();
+    const done = ({ Result }) => { if (Result.Id === id) complete.resolve(Result.Status); };
+    const signal = AbortSignal.timeout(60_000);
+    const timeout = () => complete.resolve(signal.reason);
+    runtime.tasks.on('completed', done);
+    signal.addEventListener('abort', timeout, { once: true });
+    try {
+      const action = await account.performAdminAction('startTask:' + id, {}, view.baselineSnapshot);
+      assert.equal(action.messageCode, 'task.start');
+      assert.equal(await complete.promise, 'Completed');
+      assert.equal((await runtime.tasks.get(id)).LastExecutionResult.Status, 'Completed');
+    } finally {
+      runtime.tasks.off('completed', done);
+      signal.removeEventListener('abort', timeout);
+    }
+  };
+  try {
+    const view = await account.loadAdminState(library.value);
+    assert.ok(validateUiSchema(view.schema).valid);
+    const rows = view.values[field];
+    assert.deepEqual(rows.map(row => [row.name, row.enabled]), [['Concert Lyrics', 'yes'], ['Ferry Lyrics', 'yes']]);
+    const [concert, ferry] = rows;
+    const preferred = await account.saveAdminState({ [field]: [ferry, concert] }, view.baselineSnapshot);
+    assert.deepEqual(preferred.values[field].map(row => row.name), ['Ferry Lyrics', 'Concert Lyrics']);
+    assert.deepEqual((await read()).LibraryOptions.LyricFetcherOrder, ['Ferry Lyrics', 'Concert Lyrics']);
+    await start();
+    await waitForLyrics([['Harbour departure', 2.25]]);
+    const edited = [{ ...ferry, enabled: 'no' }, concert];
+    const disabled = await account.saveAdminState({ [field]: edited }, preferred.baselineSnapshot);
+    assert.deepEqual(disabled.values[field], edited);
+    const { LibraryOptions } = await read();
+    assert.deepEqual(LibraryOptions.DisabledLyricFetchers, ['Ferry Lyrics']);
+    assert.deepEqual(LibraryOptions.PathInfos, original.LibraryOptions.PathInfos);
+    await start();
+    await waitForLyrics([['Harbour departure', 2.25]]);
+    await remove();
+    await start();
+    await waitForLyrics([['Concert opening', 1.25], ['The last train', 3.5]]);
+    await remove();
+    const beforeDisable = await account.loadAdminState(library.value);
+    await runtime.plugins.setEnabled(name, false);
+    await assert.rejects(account.saveAdminState({ [field]: rows }, beforeDisable.baselineSnapshot), /configuration-changed/);
+    assert.deepEqual((await read()).LibraryOptions.DisabledLyricFetchers, ['Ferry Lyrics']);
+  } finally {
+    await provision('/Library/VirtualFolders/LibraryOptions', original);
+  }
 }
 
 export async function verifyLyrics(t, account, server) {
@@ -194,6 +273,8 @@ export async function verifyLyrics(t, account, server) {
   await preview.act('downloadLyrics');
   await waitForLyrics([['Concert opening', 1.25], ['The last train', 3.5]]);
   await remove();
+  await t.test('library provider order and exclusions control the missing lyrics task without overwriting existing lines',
+    child => verifyLyricTask(child, account, server, waitForLyrics, remove));
   await server.runtime.plugins.setEnabled('concert-lyrics', false);
   await (await open()).act('searchLyrics');
   assert.ok((await open()).field('emptyMatches'));
