@@ -130,5 +130,5 @@ export function writePolicyChoice(field, selection, prior, fresh, before, target
   if (saved.keys.some(key => target[key] !== before[key])
     || JSON.stringify(latest.choices.get(String(selection))) !== JSON.stringify(choice)) throw Error('configuration-changed');
   Object.assign(target, choice.patch);
-  return true;
+  return Object.keys(choice.patch);
 }

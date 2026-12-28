@@ -26,6 +26,22 @@ function mediaKey(value) {
     ? value.replaceAll('-', '').toLowerCase() : value;
 }
 
+// Device IDs and path selectors are opaque, even when they resemble a GUID.
+/** @param {string} field */
+function opaqueId(field) { return field === 'EnabledDevices' || field === 'ExcludedSubFolders'; }
+
+/** @param {string} name @param {unknown} expected @param {unknown} actual */
+export function verifyAccess(name, expected, actual) {
+  const key = opaqueId(name) ? identifier : mediaKey;
+  // Some servers omit an empty allowlist. Order is not part of a grant.
+  if (!Array.isArray(expected)) throw Error('configuration-unverified');
+  const required = new Set(expected.map(key));
+  const saved = rows(actual ?? []).map(value => key(identifier(value)));
+  if (saved.length !== expected.length || saved.some(id => !required.delete(id)) || required.size) {
+    throw Error('configuration-unverified');
+  }
+}
+
 /** @param {unknown} value @returns {any[]} */
 function rows(value) {
   if (!Array.isArray(value)) throw Error('response');
@@ -71,7 +87,7 @@ function devices(source, reported) {
 
 /** @param {Candidate[]} candidates @param {unknown} selected @param {Translate} tr @param {string} field */
 function selections(candidates, selected, tr, field) {
-  const opaque = field === 'EnabledDevices' || field === 'ExcludedSubFolders';
+  const opaque = opaqueId(field);
   const key = opaque ? (/** @type {string} */ id) => id : mediaKey;
   /** @type {Map<string, Candidate>} */
   const byId = new Map();

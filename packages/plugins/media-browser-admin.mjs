@@ -8,7 +8,7 @@ import { accountAdmin } from './media-browser-accounts.mjs';
 import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
 import { policyChoices, writePolicyChoice } from './media-browser-policy-choices.mjs';
-import { accessChoices, checkAccessPolicies, writeAccessChoice } from './media-browser-policy-access.mjs';
+import { accessChoices, checkAccessPolicies, verifyAccess, writeAccessChoice } from './media-browser-policy-access.mjs';
 import { networkInput, networkRecords } from './media-browser-network.mjs';
 import { checkResumeRange, serverInput, serverRecords } from './media-browser-server-lists.mjs';
 import { accountLanguages, serverLanguages } from './media-browser-locales.mjs';
@@ -777,7 +777,10 @@ export function adminOperations(request, root, options = {}) {
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
       record = editor ? editor.record : review ? review.document : await get('Users/' + page.slice(5));
-      if (!record?.Configuration || !record.Policy) throw new Error('response');
+      if (!record?.Configuration || !record.Policy || record.Id != null && (typeof record.Id !== 'string'
+          || !adminGuid.test(record.Id) || record.Id.replaceAll('-', '').toLowerCase() !== page.slice(5).replaceAll('-', '').toLowerCase())) {
+        throw new Error('response');
+      }
       const [choices, languages] = await Promise.all([
         policyChoices(request, settingsRecord(record.Policy), values, tr, options.policy),
         accountLanguages(request, settingsRecord(record.Configuration), options.shortLibraryLanguages === true),
@@ -926,6 +929,7 @@ export function adminOperations(request, root, options = {}) {
       if (typeof changes.configuration !== 'string') throw new Error('invalid-setting');
       const next = settingsRecord(JSON.parse(changes.configuration));
       const merged = new Map(Object.entries(record));
+      /** @type {string[]} */
       const edited = [];
       for (const key of new Set([...Object.keys(original), ...Object.keys(next)])) {
         if (sameSetting(original[key], next[key])) continue;
@@ -939,7 +943,7 @@ export function adminOperations(request, root, options = {}) {
     }
     const user = page.startsWith('user:');
     if (page === 'Branding' && baseline.displayed !== latest.baselineSnapshot.displayed) throw new Error('configuration-changed');
-    if (user && original.Name !== record.Name) throw new Error('configuration-changed');
+    if (user && (original.Name !== record.Name || (original.Id == null) !== (record.Id == null))) throw new Error('configuration-changed');
     const policy = user && section.id === 'policy.';
     const part = policy ? 'Policy' : 'Configuration';
     // Keep source credentials inside the adapter. A full live TV settings write
@@ -954,13 +958,27 @@ export function adminOperations(request, root, options = {}) {
       throw new Error('lyric-permission-required');
     }
     const custom = libraries.owns(page) ? libraries.extraFields(latest.baselineSnapshot) : undefined;
+    /** @type {string[]} */
+    const direct = [];
+    /** @type {string[]} */
+    const grants = [];
     for (const field of section.fields) {
       if (!Object.prototype.hasOwnProperty.call(changes, field.id) || custom && Object.hasOwn(custom.values, field.id)) continue;
       const clear = field.id.startsWith(clearPrefix);
       const id = clear ? field.id.slice(clearPrefix.length) : field.id;
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
-      if (policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target)) continue;
-      if (policy && writeAccessChoice(key, changes[id], baseline.accessBindings, latest.baselineSnapshot.accessBindings, target)) continue;
+      const paired = policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target);
+      if (paired) {
+        direct.push(...paired);
+        continue;
+      }
+      if (policy && writeAccessChoice(key, changes[id], baseline.accessBindings, latest.baselineSnapshot.accessBindings, target)) {
+        grants.push(key);
+        continue;
+      }
+      // The write-only lyric selector warns about the missing server value.
+      // Sources reporting the actual permission use the switch and verify it.
+      if (!(policy && key === 'EnableLyricManagement' && field.kind === 'select')) direct.push(key);
       if (!Object.prototype.hasOwnProperty.call(before, key) || !sameSetting(before[key], target[key])) throw new Error('configuration-changed');
       if (clear) {
         if (changes[field.id] !== true || Object.hasOwn(changes, id)) throw new Error('invalid-setting');
@@ -991,10 +1009,25 @@ export function adminOperations(request, root, options = {}) {
     }
     if (user) return commitForm(page, baseline,
       () => (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) }),
-      () => loadPage(page, presentation));
-    if (libraries.owns(page)) return commitForm(page, baseline,
-      () => libraries.save(baseline, latest.baselineSnapshot, target, changes, review), () => loadPage(page, presentation));
-    const edited = keys.map(key => key.startsWith(clearPrefix) ? key.slice(clearPrefix.length) : key);
+      async () => {
+        const state = await loadPage(page, presentation);
+        const account = settingsRecord(state.baselineSnapshot.record);
+        if (account.Name !== record.Name || (account.Id == null) !== (record.Id == null)) throw Error('configuration-unverified');
+        const saved = settingsRecord(account[part]);
+        for (const key of grants) verifyAccess(key, target[key], saved[key]);
+        verifySettings(target, saved, direct.filter(key => !(policy && (key === 'MaxParentalRating' || key === 'MaxParentalSubRating')
+          && target[key] === null && saved[key] == null)));
+        return state;
+      });
+    if (libraries.owns(page)) {
+      const send = libraries.prepareSave(baseline, latest.baselineSnapshot, target, changes, review);
+      return commitForm(page, baseline, send, async () => {
+        const state = await confirmSettings(target, direct);
+        libraries.verify(latest.baselineSnapshot, changes, state.baselineSnapshot);
+        return state;
+      });
+    }
+    const edited = direct;
     return commitForm(page, baseline, async () => {
       if (type === 'plugin' || type === 'html') return savePlugin(target);
       const document = page === 'trickplay' ? { ...settingsRecord(latest.baselineSnapshot.document), TrickplayOptions: target }

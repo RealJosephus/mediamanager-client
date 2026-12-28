@@ -1,5 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
+import { sameSetting } from './media-browser-configuration.mjs';
 import { libraryChoices } from './media-browser-library-options.mjs';
 import { validMetadataId } from './metadata-page.mjs';
 import { metadataRefresh } from './metadata-refresh.mjs';
@@ -318,7 +319,7 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
   function extraFields(latest) { return /** @type {LibraryFields | undefined} */ (latest.extras); }
 
   /** @param {Snapshot} before @param {Snapshot} latest @param {Record<string, unknown>} options @param {Snapshot} changes @param {Review} [snapshot] */
-  async function save(before, latest, options, changes, snapshot) {
+  function prepareSave(before, latest, options, changes, snapshot) {
     const target = /** @type {ReturnType<typeof identity>} */ (latest.target);
     if (!target?.id || before.page !== latest.page || JSON.stringify(before.target) !== JSON.stringify(target)) throw new Error('configuration-changed');
     const extras = extraFields(latest);
@@ -330,10 +331,28 @@ export function libraryAdmin(tr, request, fields, postDeletes, validateDirectory
       }
       extras.merge(options, previous.values, changes);
     }
-    await writer(snapshot)(endpoint + '/LibraryOptions', { method: 'POST', body: JSON.stringify({ Id: target.id, LibraryOptions: options }) });
+    const body = JSON.stringify({ Id: target.id, LibraryOptions: options });
+    return () => writer(snapshot)(endpoint + '/LibraryOptions', { method: 'POST', body });
   }
 
-  return { load, act, save, review, extraFields, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
+  // Check edited controls in their own representation. A provider order can
+  // span several lists and a cleared override can disappear from the DTO.
+  /** @param {Snapshot} previous @param {Snapshot} changes @param {Snapshot} saved */
+  function verify(previous, changes, saved) {
+    if (!sameSetting(previous.target, saved.target)) throw Error('configuration-unverified');
+    const before = extraFields(previous), after = extraFields(saved);
+    for (const [id, value] of Object.entries(changes)) {
+      if (!before || !Object.hasOwn(before.values, id)) continue;
+      const field = before.fields.find(field => field.id === id);
+      const current = after?.values[id];
+      if (field?.kind === 'multiselect' && Array.isArray(value) && Array.isArray(current)) {
+        if (sameSetting([...value].sort(), [...current].sort())) continue;
+      } else if (sameSetting(value, current)) continue;
+      throw Error('configuration-unverified');
+    }
+  }
+
+  return { load, act, prepareSave, verify, review, extraFields, owns: (/** @type {string} */ page) => page === 'libraries' || page.startsWith('library:') };
 }
 
 /** @param {LibraryFields | undefined} common @param {LibraryFields | undefined} specific

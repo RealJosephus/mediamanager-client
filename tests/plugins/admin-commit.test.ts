@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
+import { libraryEditor } from '../../packages/plugins/source-mediamanager/library-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
 
 const address = 'https://library.example/subpath';
@@ -110,4 +111,83 @@ test('a replaced form cannot write, publish a late response or retry an uncertai
     const receipt = await admin.saveAdminState({ ServerName: 'Second' }, next.baselineSnapshot);
     assert.equal(receipt.values.ServerName, 'Second');
   }
+});
+
+test('account receipts bind both rating scores, access membership and preferences to the reviewed account', async () => {
+  const first = 'b'.repeat(32), second = 'c'.repeat(32);
+  const account = { Id: id, Name: 'Reader', Configuration: { PlayDefaultAudioTrack: true },
+    Policy: { MaxParentalRating: 7, MaxParentalSubRating: 1, EnabledFolders: [] as string[] } };
+  let writes = 0;
+  const admin = adminOperations(async (route, init) => {
+    if (route === 'Users/' + id) return Response.json(account);
+    if (route === 'Localization/ParentalRatings') return Response.json([
+      { Name: 'General', RatingScore: { score: 7, subScore: 1 } }, { Name: 'Fantasy', RatingScore: { score: 7, subScore: 2 } },
+    ]);
+    if (route === 'Library/MediaFolders?IsHidden=false') return Response.json({ Items: [
+      { Id: first, Name: 'Family' }, { Id: second, Name: 'Sports' },
+    ] });
+    assert.equal(init?.method, 'POST');
+    const body = JSON.parse(String(init.body));
+    writes++;
+    if (writes <= 3) {
+      assert.equal(route, 'Users/' + id + '/Policy');
+      if (writes === 1) assert.equal(body.MaxParentalSubRating, 2);
+      if (writes === 2) account.Policy.EnabledFolders = [second];
+      if (writes === 3) Object.assign(account.Policy, body, { EnabledFolders: [second, first.toUpperCase()] });
+    } else {
+      assert.equal(route, 'Users/' + id + '/Configuration');
+      if (writes === 5) Object.assign(account, { Configuration: body, Id: second });
+    }
+    return new Response(null, { status: 204 });
+  }, address);
+  const apply = async (changes: Record<string, unknown>) => {
+    const view = await admin.loadAdminState('user:' + id);
+    return admin.saveAdminState(changes, view.baselineSnapshot);
+  };
+  const rating = { 'policy.MaxParentalRating': 'rating.7.2' };
+  const folders = { 'policy.EnabledFolders': [first, second] };
+  await assert.rejects(apply(rating), /configuration-unverified/);
+  await assert.rejects(apply(folders), /configuration-unverified/);
+  const verified = await apply({ ...rating, ...folders });
+  assert.equal(verified.values['policy.MaxParentalRating'], 'rating.7.2');
+  await assert.rejects(apply({ 'preferences.PlayDefaultAudioTrack': false }), /configuration-unverified/);
+  await assert.rejects(apply({ 'preferences.PlayDefaultAudioTrack': false }), /configuration-unverified/);
+  assert.equal(writes, 5);
+});
+
+test('library receipts distinguish omitted overrides, ignored image rules and a replacement with the same name', async () => {
+  const root = 'Library/VirtualFolders';
+  const options = { EnableRealtimeMonitor: false, TypeOptions: [] };
+  const folder = { ItemId: id, Name: 'Films', CollectionType: 'movies', Locations: ['/videos'], LibraryOptions: options };
+  let writes = 0;
+  const request = async (route: string, init?: RequestInit) => {
+    if (route === root) return Response.json([folder]);
+    if (route.startsWith('Libraries/AvailableOptions?')) return Response.json({
+      TypeOptions: [{ Type: 'Movie', SupportedImageTypes: ['Primary'] }],
+    });
+    if (route.startsWith('Localization/')) return Response.json([]);
+    if (route === 'System/Configuration') return Response.json({ MinResumePct: 7 });
+    assert.equal(route, root + '/LibraryOptions');
+    assert.equal(init?.method, 'POST');
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.Id, id);
+    writes++;
+    if (writes === 1) assert.equal(body.LibraryOptions.MinResumePct, 7);
+    if (writes === 2) assert.equal(body.LibraryOptions.TypeOptions[0].ImageOptions[0].Limit, 4);
+    if (writes === 4) {
+      Object.assign(options, body.LibraryOptions);
+      folder.ItemId = 'c'.repeat(32);
+    }
+    return new Response(null, { status: 204 });
+  };
+  const admin = adminOperations(request, address, { libraryEditor: libraryEditor(request) });
+  const apply = async (changes: Record<string, unknown>, page = 'library:Films') => {
+    const view = await admin.loadAdminState(page);
+    return admin.saveAdminState(changes, view.baselineSnapshot);
+  };
+  await assert.rejects(apply({ 'options.MinResumePct': 7 }), /configuration-unverified/);
+  await assert.rejects(apply({ 'options.image.Primary.Limit': 4 }, 'library:Films:type:Movie'), /configuration-unverified/);
+  await assert.rejects(apply({ 'options.EnableRealtimeMonitor': true }), /configuration-unverified/);
+  await assert.rejects(apply({ 'options.EnableRealtimeMonitor': true }), /configuration-unverified/);
+  assert.equal(writes, 4);
 });
