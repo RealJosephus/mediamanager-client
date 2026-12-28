@@ -568,7 +568,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             EnablePlaybackRemuxing: policy?.EnablePlaybackRemuxing,
             EnableVideoPlaybackTranscoding: policy?.EnableVideoPlaybackTranscoding } } },
     })),
-    ...videos, downloadSource,
+    ...videos, downloadRangeHeaders: rangeHeaders, downloadSource,
     liveTv: policy?.EnableLiveTvAccess === false && !policy.IsAdministrator ? undefined : {
       ...liveTv.guide,
       /** @param {string} id */
@@ -1136,7 +1136,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ingestCrossSourceWatchEvents: client.ingestCrossSourceWatchEvents,
     listCrossSourceWatchStates: client.listCrossSourceWatchStates,
     browseBooks: client.browseBooks,
-    downloadSource: client.downloadSource, openDownload: client.openDownload,
+    downloadRangeHeaders: client.downloadRangeHeaders, downloadSource: client.downloadSource, openDownload: client.openDownload,
     browseArtists: client.browseArtists,
     browseMusicGenres: client.browseMusicGenres,
     browseGenreTracks: client.browseGenreTracks,

@@ -1,7 +1,8 @@
+import type { SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
 import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media.ts';
 import { downloadChannel } from './offline-media.ts';
 
-type DownloadSource = { url: string; headers: Record<string, string> };
+type DownloadSource = { url: string; headers: Record<string, string>; rangeHeaders?: SourceMediaRangeHeaders };
 
 export type NativeTransferCommand =
   | { operation: 'available' }

@@ -434,7 +434,7 @@ export type SourceSubtitleFont =
   | { url: string; attachment?: false; size: number };
 
 /** HTTP response field names for a source that distinguishes original bytes
- * from filtered windows. Names are local to the prepared stream. They never
+ * from filtered windows. Names are local to a prepared stream or a download session. They never
  * grant request headers, disclose browser credentials or change CORS. */
 export interface SourceMediaRangeHeaders {
   /** Source extent in Content-Range syntax and its decimal byte count. */
@@ -459,7 +459,7 @@ export function validMediaRangeHeaders(value: unknown): value is SourceMediaRang
     'tracks', 'layout', 'delivery', 'retainedBytes', 'removedBytes', 'removedTracks'];
   if (Object.keys(value).length !== keys.length) return false;
   const seen = new Set(['accept-ranges', 'content-range', 'content-length', 'content-type', 'content-encoding',
-    'etag', 'last-modified', 'location', 'set-cookie', 'authorization', 'cookie']);
+    'etag', 'last-modified', 'date', 'location', 'set-cookie', 'authorization', 'cookie']);
   return keys.every(key => {
     const name = (value as Record<string, unknown>)[key];
     if (!Object.hasOwn(value, key) || typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9._-]{0,126}$/u.test(name)
@@ -467,6 +467,14 @@ export function validMediaRangeHeaders(value: unknown): value is SourceMediaRang
     seen.add(name.toLowerCase());
     return true;
   });
+}
+
+/** Only delivery hints and a zero removed-byte count can accompany original file bytes. */
+export function unfilteredMedia(headers: Headers, fields?: Readonly<SourceMediaRangeHeaders>) {
+  if (!fields) return true;
+  return /^0+$/u.test(headers.get(fields.removedBytes) ?? '0')
+    && ![fields.rawBytes, fields.retainedBytes, fields.removedTracks, fields.tracks, fields.windowRange,
+      fields.layout, fields.sourceTag, fields.sourceModified].some(name => headers.has(name));
 }
 
 export interface SourceMatroskaWindows {
@@ -1320,9 +1328,11 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   browseBooks?(search: string, offset: number): Promise<SourceCatalogPage>;
   /** One open owns the manifest and its progress. Honor revocation before publishing local state. */
   bookManifest?(itemId: string, signal?: AbortSignal): Promise<SourceBookManifest>;
-  /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
+  /** Declare transformation metadata for both native and streamed original-file downloads. */
+  readonly downloadRangeHeaders?: SourceMediaRangeHeaders;
   /** One short-lived request for a native transfer. Never persist these transport credentials. */
   downloadSource?(itemId: string, versionId: string): Promise<{ url: string; headers: Record<string, string> }>;
+  /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
   openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput, signal?: AbortSignal): Promise<void>;
   photo?(id: string): Promise<SourcePhotoEntry>;

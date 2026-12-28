@@ -34,7 +34,7 @@ music.transcode = (wave, rate, ticks) => {
 const pluginId = 'e'.repeat(32);
 let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
-let transfers = 0;
+let transfers = 0, nextOffset;
 
 const api = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -81,8 +81,17 @@ const api = createServer(async (req, res) => {
       const start = Number(/^bytes=(\d+)-$/.exec(req.headers.range)?.[1]);
       assert.ok(start > 0 && start < movie.length);
       assert.equal(req.headers['if-range'], headers.ETag);
-      return res.writeHead(206, { ...headers, 'Content-Length': movie.length - start,
-        'Content-Range': `bytes ${start}-${movie.length - 1}/${movie.length}` }).end(movie.subarray(start));
+      if (transfers === 2) {
+        nextOffset = start;
+        // A transformed reply must fail without advancing the durable prefix.
+        return res.writeHead(206, { ...headers, 'X-Stream-Stripped-Bytes': '21', 'Content-Length': movie.length - start,
+          'Content-Range': `bytes ${start}-${movie.length - 1}/${movie.length}` }).end(movie.subarray(start));
+      }
+      assert.equal(start, nextOffset);
+      nextOffset = transfers < 5 ? start + Math.ceil((movie.length - start) / 2) : movie.length;
+      return res.writeHead(206, { ...headers, 'X-Stream-Stripped-Bytes': '000',
+        ...(transfers === 4 ? {} : { 'Content-Length': nextOffset - start }),
+        'Content-Range': `bytes ${start}-${nextOffset - 1}/${movie.length}` }).end(movie.subarray(start, nextOffset));
     }
     case 'Users/Me':
     case 'Users/' + userId: return json(200, {
@@ -381,8 +390,10 @@ try {
   await page.waitForFunction(() => document.querySelector('progress[aria-label="Download progress"]')?.value > 0);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await page.getByRole('button', { name: 'Resume download' }).click();
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByRole('button', { name: 'Play offline' }).waitFor();
-  assert.equal(transfers, 2);
+  assert.equal(transfers, 5);
+  assert.equal(nextOffset, movie.length);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await playNativeMusic(page, music);
   // Reopening must use native storage even with an empty browser origin.

@@ -1,4 +1,5 @@
-import type { SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
+import { unfilteredMedia, type SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
+export { unfilteredMedia };
 export type RangeHeaders = Readonly<SourceMediaRangeHeaders>;
 
 /** Keep the status of an actual media response. The address, reason phrase
@@ -128,13 +129,6 @@ export function singleMediaBody(headers: Headers) {
 export function originalMediaBytes(headers: Headers, fields?: RangeHeaders) {
   return singleMediaBody(headers) && validVersionFields(headers.get('ETag'), headers.get('Last-Modified'))
     && unfilteredMedia(headers, fields);
-}
-
-export function unfilteredMedia(headers: Headers, fields?: RangeHeaders) {
-  if (!fields) return true;
-  return /^0+$/u.test(headers.get(fields.removedBytes) ?? '0')
-    && ![fields.rawBytes, fields.retainedBytes, fields.removedTracks, fields.tracks, fields.windowRange,
-      fields.layout, fields.sourceTag, fields.sourceModified].some(name => headers.has(name));
 }
 
 export async function readMediaRange(response: Response, start: number, end: number, expected?: MediaVersion,

@@ -6,7 +6,7 @@ type SessionContract = {
 };
 export const sourceMembers = {
   reviewAccess: 'method',
-  discoverySettings: 'value', discoveryCredentialKey: 'value',
+  discoverySettings: 'value', discoveryCredentialKey: 'value', downloadRangeHeaders: 'value',
   serverId: 'value', serverName: 'value', address: 'value', userId: 'value', username: 'value', playable: 'value',
   playbackAllowed: 'value',
   catalogScope: 'value',

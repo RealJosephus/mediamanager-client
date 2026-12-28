@@ -216,7 +216,7 @@ export class OfflineDownloads {
         }));
         if (!replacement) break;
         response = replacement;
-      } finally { await current.body.cancel().catch(() => undefined); }
+      } finally { void current.body.cancel().catch(() => undefined); }
     }
     // EOF was verified. Retrying an interrupted decoder install can now reuse the complete original.
     await checkpoint(() => { record.total = record.bytes; record.phase = 'stored'; });

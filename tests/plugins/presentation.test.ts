@@ -2508,6 +2508,7 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
 test('native transfer credentials target the selected backing original and never enter a playback URL', async () => {
   const { session } = await fixture(mediaManager);
   const grant = await session.downloadSource!(a, b);
+  assert.equal(session.downloadRangeHeaders?.removedBytes, 'X-Stream-Stripped-Bytes');
   assert.equal(grant.url, 'https://home.invalid/base/Items/' + b + '/Download');
   assert.match(grant.headers.authorization!, /Token="test-token"/);
   assert.deepEqual(Object.keys(grant.headers), ['authorization']);

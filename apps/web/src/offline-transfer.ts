@@ -1,3 +1,4 @@
+import { awaitMedia, discardMedia, originalMediaBytes } from '@mediamanager/libmedia-custom/media-range';
 import type { SourceDownloadRequest } from '@mediamanager/plugin-sdk';
 
 type OpenDownload = (request: SourceDownloadRequest) => Promise<Response>;
@@ -13,8 +14,10 @@ function byteValidator(headers: Headers) {
   // An HTTP date can be used in If-Range only when it qualifies as a strong validator.
   const modified = headers.get('Last-Modified');
   const time = Date.parse(modified ?? '');
-  const sent = Date.parse(headers.get('Date') ?? '');
-  return Number.isFinite(time) && modified === new Date(time).toUTCString() && sent - time >= 60000 ? modified : null;
+  const date = headers.get('Date');
+  const sent = Date.parse(date ?? '');
+  return Number.isFinite(time) && modified === new Date(time).toUTCString()
+    && sent - time >= 60000 && date === new Date(sent).toUTCString() ? modified : null;
 }
 
 function byteLength(value: string | null) {
@@ -49,7 +52,7 @@ function resumeRange(response: Response, checkpoint: ByteCheckpoint) {
 export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheckpoint, signal: AbortSignal): Promise<DownloadBody> {
   signal.throwIfAborted();
   const resume = checkpoint.bytes > 0 && checkpoint.validator ? { offset: checkpoint.bytes, validator: checkpoint.validator } : undefined;
-  let response = await open({ resume, signal });
+  let response = await awaitMedia(open({ resume, signal }), signal, discardMedia);
   try {
     signal.throwIfAborted();
     const range = resume && response.status === 206 ? resumeRange(response, checkpoint) : undefined;
@@ -57,19 +60,19 @@ export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheck
     // Never infer completion from a 416 or append an unverifiable 206.
     if (resume && (response.status === 416 || response.status === 412
       || (response.status === 206 && !range))) {
-      await response.body?.cancel();
+      discardMedia(response);
       signal.throwIfAborted();
-      response = await open({ signal });
+      response = await awaitMedia(open({ signal }), signal, discardMedia);
       signal.throwIfAborted();
       if (response.status === 206) throw new Error('response');
     }
     if (response.status === 401 || response.status === 403 || response.status === 400) throw new Error('forbidden');
     if (!range && response.status !== 200) throw new Error('request');
-    const encoding = response.headers.get('Content-Encoding');
-    const contentType = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase() || 'application/octet-stream';
-    if (!response.body || (encoding && encoding.toLowerCase() !== 'identity')
-      || /^(text\/|application\/(?:[\w.+-]*\+)?(?:json|xml)$)/.test(contentType)
-      || contentType.startsWith('multipart/') || (!range && response.headers.has('Content-Range'))) throw new Error('response');
+    const mime = response.headers.get('Content-Type') ?? 'application/octet-stream';
+    const contentType = mime.split(';')[0]!.trim().toLowerCase();
+    if (!response.body || !originalMediaBytes(response.headers) || /,\s*[^,;\s/]+\//u.test(mime)
+      || !/^[^\s,;/]+\/[^\s,;/]+$/u.test(contentType) || /^(?:text\/|audio\/x-scpls$)|(?:json|xml)$|mpegurl/u.test(contentType)
+      || (!range && response.headers.has('Content-Range'))) throw new Error('response');
     const total = range?.total ?? byteLength(response.headers.get('Content-Length'));
     if (total === 0) throw new Error('response');
     const next = range && range.end < range.total
@@ -78,7 +81,7 @@ export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheck
     return { body: response.body, append: !!range, total, end: range?.end ?? total,
       validator: byteValidator(response.headers), contentType, next };
   } catch (error) {
-    await response.body?.cancel().catch(() => undefined);
+    discardMedia(response);
     throw error;
   }
 }
@@ -121,7 +124,7 @@ export async function writeDownloadBody(response: DownloadBody, checkpoint: Byte
       if (response.end !== null && bytes !== response.end) throw new Error('response');
     } finally {
       signal.removeEventListener('abort', abort);
-      await reader.cancel().catch(() => undefined);
+      void reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
     signal.throwIfAborted();

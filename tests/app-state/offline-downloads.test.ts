@@ -202,6 +202,85 @@ test('resume verifies strong validators, range boundaries, totals and body lengt
   await assert.rejects(openDownloadBody(async () => new Response('<html>Login</html>', { headers: { 'Content-Type': 'text/html' } }), checkpoint, signal), /response/);
 });
 
+test('full and resumed downloads reject playlists, encoded responses and ambiguous original metadata', async t => {
+  for (const [name, value] of [
+    ['Content-Type', 'application/vnd.apple.mpegurl'], ['Content-Type', 'application/dash+xml'],
+    ['Content-Type', 'audio/x-scpls'], ['Content-Type', 'multipart/byteranges; boundary=a'],
+    ['Content-Type', 'video/mp4; charset=UTF-8, text/html'], ['Content-Encoding', 'gzip'],
+    ['Last-Modified', 'Sun, 06 Nov 1994 08:49:37 GMT, Sun, 06 Nov 1994 08:49:38 GMT'],
+  ] as const) {
+    for (const bytes of [0, 3]) {
+      const response = bytes ? ranged('defgh', 3, 7, 8) : full('abcdefgh');
+      response.headers.set(name, value);
+      await assert.rejects(openDownloadBody(async () => response, { bytes, total: 8, validator: '"first"' }, t.signal), /response/);
+      assert.ok(response.bodyUsed);
+    }
+  }
+  const ambiguous = full('bytes', '"one", "two"');
+  await assert.rejects(openDownloadBody(async () => ambiguous, { bytes: 0, total: null, validator: null }, t.signal), /response/);
+});
+
+test('pause and restart do not wait for a late open or a stalled transport cleanup', { timeout: 5000 }, async t => {
+  const checkpoint = { bytes: 3, total: 8, validator: '"first"' };
+  const cancelled = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<Response>();
+  const owner = new AbortController();
+  const opened = openDownloadBody(() => pending.promise, checkpoint, owner.signal);
+  owner.abort();
+  await assert.rejects(opened, { name: 'AbortError' });
+  pending.resolve(new Response(new ReadableStream({ cancel() { cancelled.resolve(); } })));
+  await cancelled.promise;
+  const stalled = () => new Promise<void>(() => {});
+  const fresh = await openDownloadBody(async ({ resume }) => resume
+    ? new Response(new ReadableStream({ cancel: stalled }), { status: 416 }) : full('new'), checkpoint, t.signal);
+  assert.equal(fresh.append, false);
+  await fresh.body.cancel();
+  const broken = await openDownloadBody(async () => new Response(new ReadableStream({
+    start(c) { c.enqueue(new Uint8Array(4)); }, cancel: stalled,
+  }), { headers: { 'Content-Length': '3' } }), { bytes: 0, total: null, validator: null }, t.signal);
+  await assert.rejects(writeDownloadBody(broken, { ...broken, bytes: 0 }, t.signal, async () => assert.fail('overflow')), /response/);
+});
+
+test('source-defined transformation metadata protects both streamed and native offline transfers', async t => {
+  const { store } = await fixture(t);
+  for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('session', id);
+  const fields = { windowRange: 'X-Frame', rawBytes: 'X-Input', sourceTag: 'X-Tag', sourceModified: 'X-Time',
+    tracks: 'X-Tracks', layout: 'X-Map', delivery: 'X-Mode', retainedBytes: 'X-Kept', removedBytes: 'X-Cut', removedTracks: 'X-Dropped' };
+  let response = full('data');
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Fixture', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw new Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      const userId = await storage.get('session');
+      assert.ok(userId);
+      return { userId, serverId: 'same-server', serverName: 'Server', playable: true, accountKind: 'user',
+        downloadRangeHeaders: userId === 'alice' ? fields : { ...fields, rawBytes: 'Content-Length' },
+        async openDownload() { return response; },
+        async downloadSource() { return { url: 'https://media.example/original', headers: {} }; },
+        async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const open = (slot: string) => hub.openDownload(slot, 'movie', 'cut', { signal: t.signal });
+  await assert.rejects(open('bob'), /response/);
+  await assert.rejects(hub.downloadSource('bob', 'movie', 'cut'), /response/);
+  assert.deepEqual((await hub.downloadSource('alice', 'movie', 'cut')).rangeHeaders, fields);
+  for (const [key, name] of Object.entries(fields)) {
+    if (key === 'delivery') continue;
+    response = full('data');
+    response.headers.set(name, key === 'removedBytes' ? '1' : '0');
+    await assert.rejects(open('alice'), /response/);
+    assert.ok(response.bodyUsed);
+  }
+  response = full('data');
+  response.headers.set(fields.removedBytes, '000');
+  response.headers.set(fields.delivery, 'direct');
+  assert.equal(await (await open('alice')).text(), 'data');
+});
+
 function ranged(text: string, start: number, last: number, total: number, tag = '"first"') {
   return new Response(text, { status: 206, headers: {
     'Content-Range': 'bytes ' + start + '-' + last + '/' + total, ETag: tag, 'Content-Type': 'video/mp4',

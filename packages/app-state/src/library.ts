@@ -22,7 +22,7 @@ import {
 import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
-  isMediaAddress, scopedMediaLink, validMatroskaWindows, validMediaRangeHeaders, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  isMediaAddress, scopedMediaLink, unfilteredMedia, validMatroskaWindows, validMediaRangeHeaders, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -2943,7 +2943,12 @@ export function createLibraryHub(
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.downloadSource) {
         throw new Error('forbidden');
       }
-      return readOffline(slotId, () => session.downloadSource!(itemId, versionId));
+      const fields = session.downloadRangeHeaders;
+      if (fields !== undefined && !validMediaRangeHeaders(fields)) throw new Error('response');
+      return readOffline(slotId, async () => {
+        const { url, headers } = await session.downloadSource!(itemId, versionId);
+        return { url, headers, ...(fields && { rangeHeaders: fields }) };
+      });
     },
 
     async openDownload(slotId: string, itemId: string, versionId: string, request: SourceDownloadRequest) {
@@ -2951,9 +2956,16 @@ export function createLibraryHub(
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.openDownload) {
         throw new Error('forbidden');
       }
+      const fields = session.downloadRangeHeaders;
+      if (fields !== undefined && !validMediaRangeHeaders(fields)) throw new Error('response');
       return readOffline(slotId, async () => {
         request.signal.throwIfAborted();
-        return session.openDownload!(itemId, versionId, request);
+        const response = await session.openDownload!(itemId, versionId, request);
+        if (response.ok && !unfilteredMedia(response.headers, fields)) {
+          void response.body?.cancel().catch(() => undefined);
+          throw new Error('response');
+        }
+        return response;
       }, response => { void response.body?.cancel().catch(() => undefined); });
     },
 

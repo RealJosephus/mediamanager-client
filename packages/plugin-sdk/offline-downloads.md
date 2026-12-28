@@ -1,0 +1,33 @@
+# Original file downloads
+
+A source with `offlineDownload` exposes the accessible editions of a personal
+account through `versions[].downloadable`. Only offer editions whose original
+file the account can save. Keep authorization checks in the source and on the
+server for every request, including retries.
+
+Implement `openDownload(itemId, versionId, request)` for streaming hosts.
+Return the original response with its HTTP status, headers and streaming body.
+Pass the abort signal through to the transport. When `request.resume` is set,
+send an open-ended range from `offset` and the supplied validator in
+`If-Range`. A server may cap each response. The host checks every interval
+against the file length and resumes at its exclusive end. A full 200 replaces
+the previous bytes. An unverifiable range can trigger one fresh request.
+
+For native transfers implement `downloadSource(itemId, versionId)`. Return a
+short-lived URL and request headers within the plugin's download policy.
+The host sets the range and encoding headers. Keep request credentials out
+of catalog items, download records, playback addresses and diagnostics.
+
+If a delivery route supports filtered streams, declare `downloadRangeHeaders`
+on the session using the same ten distinct field names as
+`SourceMediaRangeHeaders` and expose the fields to cross-origin readers.
+The host permits a delivery hint and a decimal zero count of removed bytes.
+Window metadata, changed track lists, retained byte counts and nonzero or
+ambiguous removal counts invalidate an original file. These names grant no
+additional network permissions.
+
+Expose `Content-Range`, `Content-Length`, `Content-Encoding`, `Content-Type`,
+`ETag`, `Last-Modified` and `Date` on cross-origin downloads. Use an identity
+body and a strong entity tag when available. With no entity tag, a valid HTTP
+modification date at least 60 seconds before the response date can authorize
+resumption. Otherwise an interrupted download restarts from byte zero.

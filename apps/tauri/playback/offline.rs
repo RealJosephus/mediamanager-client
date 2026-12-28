@@ -1,13 +1,12 @@
 use super::{library_http::LibraryHttp, network::media_url};
-use mediamanager_plugin_policy::download::{range_total, valid_body, validator};
+use mediamanager_plugin_policy::download::{
+    decimal, original_field, partial_range, valid_body, valid_version, validator,
+};
 use mediamanager_storage::{
     LibraryDatabase as Database, MediaStore,
     offline::{DownloadItem, DownloadKey, Transfer},
 };
-use reqwest::{
-    Response,
-    header::{self, HeaderMap, HeaderName, HeaderValue},
-};
+use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -23,6 +22,8 @@ use tauri::{
 pub struct Source {
     url: String,
     headers: BTreeMap<String, String>,
+    #[serde(rename = "rangeHeaders")]
+    range_headers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -190,51 +191,23 @@ async fn checkpoint(
 
 async fn download(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Result<(), String> {
     if !task.stored {
-        let mut response = receive(webview, task, source).await?;
-        let mut buffer = Vec::new();
-        const CHUNK: usize = 2 * 1024 * 1024;
-        let mut first = true;
-        let mut last = Instant::now();
-        while let Some(bytes) = response.chunk().await.map_err(|_| "request")? {
-            let mut input = bytes.as_ref();
-            while !input.is_empty() {
-                let size = input.len().min(CHUNK - buffer.len());
-                buffer.extend_from_slice(&input[..size]);
-                input = &input[size..];
-                if first
-                    || buffer.len() == CHUNK
-                    || (buffer.len() >= 65536 && last.elapsed() >= Duration::from_secs(1))
-                {
-                    let chunk = std::mem::take(&mut buffer);
-                    checkpoint(webview, task, move |store, task| {
-                        store.append_download(task, &chunk)
-                    })
-                    .await?;
-                    first = false;
-                    last = Instant::now();
-                }
-            }
-        }
-        if !buffer.is_empty() {
-            checkpoint(webview, task, move |store, task| {
-                store.append_download(task, &buffer)
-            })
-            .await?;
-        }
+        receive(webview, task, source).await?;
         checkpoint(webview, task, MediaStore::store_download).await?;
     }
     checkpoint(webview, task, MediaStore::prepare_download).await
 }
 
-fn field<'a>(headers: &'a HeaderMap, name: HeaderName) -> Option<&'a str> {
-    headers.get(name)?.to_str().ok()
+fn field(headers: &HeaderMap, name: HeaderName) -> Result<Option<&str>, String> {
+    if headers.get_all(&name).iter().count() > 1 {
+        return Err("response".into());
+    }
+    headers
+        .get(name)
+        .map(|value| value.to_str().map_err(|_| "response".into()))
+        .transpose()
 }
 
-async fn receive(
-    webview: &Webview,
-    task: &Arc<Transfer>,
-    source: Source,
-) -> Result<Response, String> {
+async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Result<(), String> {
     let base = media_url(&task.base).map_err(|_| "forbidden")?;
     let url = media_url(&source.url).map_err(|_| "forbidden")?;
     let policy =
@@ -264,60 +237,137 @@ async fn receive(
     );
     let http = webview.state::<LibraryHttp>();
     let client = http.download_client().map_err(|_| "request")?.clone();
-    let mut resume = task.validator.as_deref().filter(|_| task.bytes > 0);
+    let mut fields = Vec::new();
+    if let Some(names) = source.range_headers {
+        if names.len() != 10 {
+            return Err("forbidden".into());
+        }
+        for (key, name) in names {
+            fields.push((
+                key,
+                HeaderName::from_bytes(name.as_bytes()).map_err(|_| "forbidden")?,
+            ));
+        }
+    }
+
+    // The network cursor can run ahead of the durable checkpoint. Coalesce
+    // short 206 responses without persisting an offset before its bytes.
+    const CHUNK: usize = 2 * 1024 * 1024;
+    let mut buffer = Vec::new();
+    let mut first = true;
+    let mut last = Instant::now();
+    let mut offset = task.bytes;
+    let mut total = task.total;
+    let mut resume = task.validator.as_deref().filter(|_| offset > 0);
+    let mut begun = false;
     loop {
         let mut request = client.get(url.clone()).headers(headers.clone());
         if let Some(tag) = resume {
             request = request
-                .header(header::RANGE, format!("bytes={}-", task.bytes))
+                .header(header::RANGE, format!("bytes={offset}-"))
                 .header(header::IF_RANGE, tag);
         }
-        let response = http.send(request, true).await.map_err(|_| "request")?;
+        let mut response = http.send(request, true).await.map_err(|_| "request")?;
         let status = response.status().as_u16();
-        let reply = response.headers();
-        let tag = validator(
-            field(reply, header::ETAG),
-            field(reply, header::LAST_MODIFIED),
-            field(reply, header::DATE),
-        );
-        let range = field(reply, header::CONTENT_RANGE)
-            .and_then(|value| range_total(value, task.bytes, task.total));
-        if resume.is_some()
-            && (matches!(status, 412 | 416)
-                || status == 206 && (range.is_none() || tag.as_deref() != resume))
-        {
-            resume = None;
-            continue;
-        }
         if matches!(status, 400 | 401 | 403) {
             return Err("forbidden".into());
         }
+        if resume.is_some() && matches!(status, 412 | 416) {
+            resume = None;
+            continue;
+        }
+        let reply = response.headers();
         let append = status == 206 && resume.is_some();
-        if !append && status != 200
-            || !append && reply.contains_key(header::CONTENT_RANGE)
+        if (!append && (status != 200 || reply.contains_key(header::CONTENT_RANGE)))
             || !valid_body(
-                field(reply, header::CONTENT_TYPE),
-                field(reply, header::CONTENT_ENCODING),
+                field(reply, header::CONTENT_TYPE)?,
+                field(reply, header::CONTENT_ENCODING)?,
             )
         {
             return Err("response".into());
         }
-        let length = field(reply, header::CONTENT_LENGTH)
-            .map(|value| value.parse::<u64>())
-            .transpose()
-            .map_err(|_| "response")?;
-        let total = if append {
-            if length.is_some_and(|len| task.bytes.checked_add(len) != range) {
-                return Err("response".into());
+        for (key, name) in &fields {
+            let values = reply.get_all(name);
+            let mut values = values.iter();
+            if let Some(value) = values.next() {
+                if values.next().is_some() || !original_field(key, value.as_bytes()) {
+                    return Err("response".into());
+                }
             }
-            range
+        }
+        let etag = field(reply, header::ETAG)?;
+        let modified = field(reply, header::LAST_MODIFIED)?;
+        if !valid_version(etag, modified) {
+            return Err("response".into());
+        }
+        let tag = validator(etag, modified, field(reply, header::DATE)?);
+        let length = field(reply, header::CONTENT_LENGTH)?
+            .map(|value| decimal(value).ok_or("response"))
+            .transpose()?;
+        let end = if append {
+            let range = field(reply, header::CONTENT_RANGE)?
+                .and_then(|value| partial_range(value, offset, total));
+            let Some((end, size)) = range.filter(|(end, _)| {
+                tag.as_deref() == resume && length.is_none_or(|len| *end - offset == len)
+            }) else {
+                // A stale validator or mismatched range permits one fresh GET.
+                resume = None;
+                continue;
+            };
+            total = Some(size);
+            Some(end)
         } else {
+            // A server can switch to 200 even after several valid ranges.
+            // Replace both the buffered tail and the persisted prefix.
+            buffer.clear();
+            first = true;
+            offset = 0;
+            total = length;
             length
         };
+        if !begun || !append {
+            checkpoint(webview, task, move |store, task| {
+                store.begin_response(task, append, total, tag)
+            })
+            .await?;
+            begun = true;
+        }
+        while let Some(bytes) = response.chunk().await.map_err(|_| "request")? {
+            offset = offset.checked_add(bytes.len() as u64).ok_or("response")?;
+            if end.is_some_and(|limit| offset > limit) {
+                return Err("response".into());
+            }
+            let mut input = bytes.as_ref();
+            while !input.is_empty() {
+                let size = input.len().min(CHUNK - buffer.len());
+                buffer.extend_from_slice(&input[..size]);
+                input = &input[size..];
+                if first
+                    || buffer.len() == CHUNK
+                    || (buffer.len() >= 65536 && last.elapsed() >= Duration::from_secs(1))
+                {
+                    let chunk = std::mem::take(&mut buffer);
+                    checkpoint(webview, task, move |store, task| {
+                        store.append_download(task, &chunk)
+                    })
+                    .await?;
+                    first = false;
+                    last = Instant::now();
+                }
+            }
+        }
+        if end.is_some_and(|limit| offset != limit) {
+            return Err("response".into());
+        }
+        if !append || total == Some(offset) {
+            break;
+        }
+    }
+    if !buffer.is_empty() {
         checkpoint(webview, task, move |store, task| {
-            store.begin_response(task, append, total, tag)
+            store.append_download(task, &buffer)
         })
         .await?;
-        return Ok(response);
     }
+    Ok(())
 }
