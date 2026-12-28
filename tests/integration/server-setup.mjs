@@ -42,6 +42,32 @@ test('all four directions distinguish the two deployments, operator access and s
   assert.equal(keys.size, 128);
 });
 
+test('one detected installation is preselected and competing installations require an explicit choice', async () => {
+  const signal = new AbortController().signal;
+  for (const direction of ['from-jellyfin', 'from-emby']) for (const installations of [['/one'], ['/one', '/two']]) {
+    let request;
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/transfer', installations };
+      request = body;
+      return { problem: 'exists' };
+    });
+    const { schema } = await flow.submit({ source: 'host', target: 'host', location: 'local', storage: 'disk' }, signal);
+    assert.ok(validateUiSchema(schema).valid);
+    const fields = { ...defaultValuesForSchema(schema), stopped: true };
+    if (installations.length === 1) assert.equal(fields.installation, installations[0]);
+    else assert.throws(() => pluginInputValues(schema, fields), /Source/);
+    const chosen = installations.at(-1);
+    await flow.submit(pluginInputValues(schema, { ...fields, installation: chosen, source: 'discard' }), signal);
+    assert.equal(request.installation, chosen);
+    assert.equal(request.source, undefined);
+    assert.throws(() => pluginInputValues(schema, { ...fields, installation: 'manual' }), /Path/);
+    const retry = await flow.submit(pluginInputValues(schema, { ...fields, installation: 'manual', source: 'copy' }), signal);
+    assert.equal(request.installation, undefined);
+    assert.equal(request.source, 'copy');
+    assert.equal(defaultValuesForSchema(retry.schema).installation, 'manual');
+  }
+});
+
 test('mounted media can use compact local import and review failures preserve the choices', async () => {
   const signal = new AbortController().signal;
   const issues = ['space', 'mounted-database', 'metadata'];

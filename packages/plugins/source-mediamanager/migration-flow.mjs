@@ -321,7 +321,7 @@ export function migrationFlow(context, send, firstRun = false) {
       }
     });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean}} settings
+  /** @param {ReturnType<typeof migrationRoute>} route @param {{workspace:string,receiver?:string,template?:boolean,installations?:string[]}} settings
    * @param {string[]} tips @param {string} [problem] @param {Values} [prior] @returns {Page} */
   function paths(route, settings, tips, problem = '', prior = {}) {
     /** @type {Field[]} */
@@ -331,8 +331,22 @@ export function migrationFlow(context, send, firstRun = false) {
       description: 'SSH · ' + clean(receiver) + '\n' +
         tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.'),
       defaultValue: prior.receiver === true });
-    if (route.inbound) fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
-      defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
+    const sources = route.inbound ? settings.installations ?? [] : [];
+    if (!Array.isArray(sources) || sources.length > 32 || sources.some(s =>
+      typeof s !== 'string' || !s.trim() || clean(s) !== s || ['choose', 'manual'].includes(s))) throw Error('response');
+    if (sources.length) {
+      const selected = typeof prior.installation === 'string' ? prior.installation : sources.length === 1 ? sources[0] : undefined;
+      fields.push({ id: 'installation', kind: 'select', label: tr('Source'), required: true,
+        ...selected && { defaultValue: selected },
+        options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an installation'), disabled: true }],
+          ...sources.map(path => ({ value: path, label: path })),
+          { value: 'manual', label: tr('Another folder in the workspace') }] },
+      { id: 'source', label: tr('Path'), kind: 'text', required: true, defaultValue: String(prior.source ?? ''),
+        visibleWhen: { fieldId: 'installation', equals: 'manual' } });
+    } else if (route.inbound) {
+      fields.push({ id: 'source', label: tr('Source folder in the workspace (optional)'), kind: 'text',
+        defaultValue: String(prior.source ?? ''), description: tr('Leave blank to detect an installation on this server.') });
+    }
     fields.push({ id: 'name', kind: 'text', label: tr('New folder'), required: true,
       ...receiver && { visibleWhen: { fieldId: 'receiver', equals: false } },
       defaultValue: String(prior.name ?? route.targetName + '-new') });
@@ -345,7 +359,9 @@ export function migrationFlow(context, send, firstRun = false) {
     if (external) fields.push(toggle('stopped', 'The other server is stopped'));
     return show(2, 'Folders', [problem, clean(settings.workspace), ...tips], fields, 'Review', async (values, signal) => {
       if (external && !values.stopped) return paths(route, settings, tips, reason('stopped'), values);
-      const data = await send({ ...values, action: 'review', direction }, signal);
+      const { installation, ...input } = values;
+      const data = await send({ ...input, ...installation !== undefined && installation !== 'manual' && { installation },
+        action: 'review', direction }, signal);
       if (data.problem) return paths(route, settings, tips, reason(data.problem), values);
       if (!data.id || !data.plan || data.plan.direction !== direction) throw Error('response');
       if (data.plan.receiver !== (receiver && values.receiver === true ? receiver : undefined)) throw Error('response');
