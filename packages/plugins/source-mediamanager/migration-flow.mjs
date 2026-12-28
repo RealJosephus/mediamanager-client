@@ -9,7 +9,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionFlow} Flow */
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
-/** @typedef {{id:string,name:string,administrator?:boolean}} Account */
+/** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
@@ -77,6 +77,9 @@ export function migrationFlow(context, send, firstRun = false) {
     return text === key && Object.hasOwn(messages, key) ? messages[key][0] : text;
   };
   const fresh = direction === 'create';
+  const signIn = direction === 'to-emby'
+    ? tr('Existing Emby accounts keep their Emby passwords and access rules. Password changes in MediaManager stay here.')
+    : direction === 'from-jellyfin' ? tr('After switching, sign in with a Jellyfin account from the imported server.') : '';
   /** @param {number | undefined} count */
   const pendingLogins = count => direction === 'to-jellyfin' && count && Number.isSafeInteger(count) && count > 0
     ? count + ' · ' + tr('These Emby users need to sign in to MediaManager once before export or reset their passwords in Jellyfin.') : '';
@@ -174,6 +177,7 @@ export function migrationFlow(context, send, firstRun = false) {
     }
     const lines = [
       actions,
+      signIn,
       pendingLogins(result.pendingLogins),
       tr('New folder') + '\n' + clean(result.output),
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
@@ -207,7 +211,7 @@ export function migrationFlow(context, send, firstRun = false) {
         const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
           confirm: true, remote: values.remote === true }, signal);
         if (reply.id !== running || reply.state !== 'switching') return show(4, 'Review on the server', [reason(reply.problem)]);
-        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), actions, ...details]);
+        return show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'), signIn, actions, ...details]);
       });
   }
   /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
@@ -255,10 +259,20 @@ export function migrationFlow(context, send, firstRun = false) {
           ...ordered.map(a => ({ label: clean(a.name) + ' · ' + clean(a.id), value: a.id }))] };
     }
     const current = direction === 'from-emby' ? admins.find(a => a.id === plan.currentOwner) : undefined;
+    const original = admins.filter(a => a.canKeepPassword === true);
     if (direction === 'from-emby' && accounts.length) {
-      if (current) fields.push({ ...toggle('keepOwner', 'Keep my MediaManager administrator login'),
-        description: clean(current.name), defaultValue: prior.keepOwner ?? firstRun });
-      const visibleWhen = current ? { fieldId: 'keepOwner', equals: false } : undefined;
+      const chooseLogin = current || original.length > 0;
+      if (chooseLogin) {
+        const selected = typeof prior.ownerLogin === 'string' ? prior.ownerLogin :
+          current && firstRun ? 'current' : admins.length === 1 ? original[0]?.id ?? 'current' : undefined;
+        fields.push({ id: 'ownerLogin', kind: 'select', label: tr('Administrator login'), required: true,
+          ...selected && { defaultValue: selected },
+          options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
+            ...current ? [{ value: 'current', label: clean(current.name) + ' · ' + tr('Keep my MediaManager administrator login') }] : [],
+            ...original.map(a => ({ value: a.id, label: clean(a.name) + ' · ' + tr('Use the original Emby password') })),
+            { value: 'new', label: tr('Set a new administrator password') }] });
+      }
+      const visibleWhen = chooseLogin ? { fieldId: 'ownerLogin', equals: 'new' } : undefined;
       fields.push({ ...person('owner', tr('Administrator'), current ?? (admins.length === 1 ? admins[0] : undefined)), visibleWhen },
         { id: 'password', label: tr('New password'), kind: 'secret', required: true, visibleWhen },
         { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', required: true, visibleWhen });
@@ -285,13 +299,15 @@ export function migrationFlow(context, send, firstRun = false) {
       plan.metadata ? tr('Metadata') + '\n' + clean(plan.metadata) + '\n' + tr(reused ? 'Reuse the original metadata folder'
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
+      signIn,
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'), values);
-      const retain = current && values.keepOwner === true;
-      if (direction === 'from-emby' && accounts.length && !retain) {
+      const retain = current && values.ownerLogin === 'current';
+      const existing = direction === 'from-emby' && original.find(a => a.id === values.ownerLogin);
+      if (direction === 'from-emby' && accounts.length && !retain && !existing) {
         if (typeof values.password !== 'string' || !values.password.trim())
           return review(route, id, plan, reason('password'), values);
         if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'), values);
@@ -304,13 +320,13 @@ export function migrationFlow(context, send, firstRun = false) {
       try {
         const started = await send({ action: 'execute', id, confirm: true, maintenance: true, exclusive: reused,
           ...remote && { transfer: true },
-          ...retain ? { keepOwner: true, owner: current.id } : {
+          ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } : {
             owner: values.owner, password: values.password, repeat: values.repeat },
           users: Object.fromEntries(pairs) }, signal);
         if (['owner', 'password', 'accounts'].includes(started.problem)) {
           running = '';
           reviewed = id;
-          return review(route, id, plan, reason(started.problem), { ...values, keepOwner: false });
+          return review(route, id, plan, reason(started.problem), { ...values, ownerLogin: 'new' });
         }
         if (started.problem) return outcome(started);
         if (started.id !== id || started.direction !== direction) throw Error('response');

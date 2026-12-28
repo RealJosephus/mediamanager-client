@@ -198,11 +198,12 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       assert.equal(page.title, 'Review migration', page.description);
       if (inbound) {
         const fields = page.schema.sections[0].fields;
-        const retain = fields.find(f => f.id === 'keepOwner');
-        assert.equal(retain.defaultValue, true);
-        assert.equal(retain.description, name);
+        const retain = fields.find(f => f.id === 'ownerLogin');
+        assert.equal(retain.defaultValue, 'current');
+        assert.ok(retain.options.find(o => o.value === 'current').label.includes(name));
+        assert.ok(retain.options.some(o => o.label.includes(name) && o.label.includes('original Emby password')));
         for (const id of ['owner', 'password', 'repeat'])
-          assert.deepEqual(fields.find(f => f.id === id).visibleWhen, { fieldId: 'keepOwner', equals: false });
+          assert.deepEqual(fields.find(f => f.id === id).visibleWhen, { fieldId: 'ownerLogin', equals: 'new' });
       }
       await submit({ confirm: true });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
