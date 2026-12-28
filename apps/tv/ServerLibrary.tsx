@@ -14,7 +14,7 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { canPlayVideo, currentVideoSources, discoveryWork, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, videoSelection, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  editionFor, episodeHeading, mediaHeading, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, videoSelection, videoStartFailure, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, refreshVisiblePages, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
@@ -611,19 +611,20 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (groupPlaying) { sync.resume(); return; }
     setIssue(undefined);
     void run(async () => {
+      let step: VideoStep | undefined;
       try {
         const queue = next ?? { main, tracks, index: 0, playlist, steps: await videoPlan(hub, main, position,
-          mode === 'all' && (await hub.readPreference('cinema_mode').catch(() => null)) === 'true', mode === 'main') };
-        const step = queue.steps[queue.index]!;
+          mode === 'all' && (await hub.readPreference('cinema_mode').catch(() => null)) === 'true', mode === 'main', () => mounted.current) };
+        step = queue.steps[queue.index]!;
         const target = await resolveVideoStep(hub, main, step);
         const defaults = preferredTracks(target.versions.find(version => version.id === target.versionId)?.tracks, localePrefs.values);
         return { queue, target, preference: step.role === 'main' ? { ...defaults, ...tracks } : defaults };
       } catch (reason) {
         const code = reason instanceof Error ? reason.message : '';
         if (['unauthorized', 'configuration-changed', 'forbidden'].includes(code)) throw reason;
-        const stage = next ? next.steps[next.index]?.role === 'intro' ? 'intros' : 'parts' : code;
-        const failure: VideoIssue = { stage, retry: () => begin(main, position, tracks, mode, next, playlist),
-          skip: ['parts', 'intros'].includes(stage) ? () => begin(main, position, tracks, stage === 'parts' ? 'main' : 'skip', undefined, playlist) : undefined };
+        const issue = videoStartFailure(reason, step);
+        const failure: VideoIssue = { ...issue, retry: () => begin(main, position, tracks, mode, next, playlist),
+          skip: issue.fallback ? () => begin(main, position, tracks, issue.fallback, undefined, playlist) : undefined };
         return { failure };
       }
     }, result => {
@@ -921,7 +922,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         media.movie.slotId !== receiver.slotId || media.movie.missing || entry.versionId && media.movie.versionId !== entry.versionId)) {
       throw Error('Unavailable edition');
     }
-    const steps = media.kind === 'video' ? await videoPlan(hub, media.movie, position, false) : undefined;
+    const steps = media.kind === 'video' ? await videoPlan(hub, media.movie, position, false, false, active) : undefined;
     if (!active() || operation.current || previous !== playerRef.current || previous?.stopped || music !== remoteAudio.current) return;
     if (music) await stopAudio(music);
     if (previous) {

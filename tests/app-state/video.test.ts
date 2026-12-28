@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { accountChoices, sourceAlias, sourceBadge, sourceLabels, sourceNames, sourceRemovalReview } from '../../packages/app-state/src/accounts.ts';
 import test from 'node:test';
 import { searchChoices, trackMenuOptions } from '../../packages/app-state/src/choice-search.ts';
-import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, watchHistoryTarget, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, trailerLinks, videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
+import { audioTrackLabels, describeTrack, displayTrack, episodeTitle, firstSeasonId, finishTime, followingEpisode, watchHistoryTarget, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resolveEpisodeSource, resolveVideoStep, trailerLinks, videoPlan, videoStartFailure, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../packages/i18n/src/index.ts';
 import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDetail } from '../../packages/app-state/src/playlists.ts';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
@@ -399,6 +399,43 @@ test('continuations use the selected catalog record and recheck the requested ed
   for (const page of [{ entries, next: 2 }, { entries, total: 3, next: null },
     { entries: [part('independent'), part('third')], next: null }]) {
     await assert.rejects(videoPlan({ ...client, videoExtras: async () => page }, movie, 0, false), /parts/);
+  }
+});
+
+test('a standard source can page both ordered lists without preauthorizing later playback', async () => {
+  const calls: string[] = [];
+  const client: VideoClient = {
+    async videoExtras(slot, id, kind, offset = 0) {
+      calls.push([slot, id, kind, offset].join('/'));
+      return { entries: [part(kind + offset)], start: offset, total: 2, next: offset ? null : 1 };
+    },
+    async details() { return assert.fail('A playback plan must not authorize later steps'); },
+  };
+  const steps = await videoPlan(client, feature, 0, true);
+  assert.deepEqual(steps.map(row => row.id), ['intros0', 'intros1', 'film', 'parts0', 'parts1']);
+  assert.deepEqual(calls, ['owner/edition/parts/0', 'owner/edition/parts/1', 'owner/film/intros/0', 'owner/film/intros/1']);
+  for (const invalid of [{ start: 0 }, { total: 3 }, { next: 1 }, { next: 3 }, { entries: [] }]) {
+    await assert.rejects(videoPlan({ ...client, async videoExtras(...args) {
+      const page = await client.videoExtras(...args);
+      return page.start ? { ...page, ...invalid } : page;
+    } }, feature, 0, true), /parts/);
+  }
+  calls.length = 0;
+  await assert.rejects(videoPlan(client, feature, 0, true, false, () => !calls.length), /cancelled/);
+  assert.deepEqual(calls, ['owner/edition/parts/0']);
+});
+
+test('a failed continuation retries in place without offering to replay the first file', () => {
+  const intro = { role: 'intro' as const, id: 'leader', position: 0 };
+  const later = { role: 'part' as const, id: 'second', position: 0 };
+  assert.equal(videoStartFailure(Error('parts')).fallback, 'main');
+  assert.equal(videoStartFailure(Error('request'), intro).fallback, 'skip');
+  assert.equal(videoStartFailure(Error('parts'), later).fallback, undefined);
+  assert.equal(videoStartFailure(Error('request'), later).problem, 'diagnostics:networkFailed');
+  for (const step of [intro, later]) {
+    assert.equal(videoStartFailure(Error('forbidden'), step).problem, 'library:forbidden');
+    assert.equal(videoStartFailure(Error('unauthorized'), step).problem, 'library:expired');
+    assert.equal(videoStartFailure(Error('configuration-changed'), step).fallback, undefined);
   }
 });
 

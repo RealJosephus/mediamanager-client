@@ -150,7 +150,7 @@ export function LibraryReceiver({ slotId, name, source, playback, close }: {
       // the active decoder. Each part still needs fresh details at its turn.
       const replacement = media.kind === 'audio' ? new ReceivedAudio(media, position, queue, remote, failed)
         : new ReceivedVideo({ ...media.movie, position }, queue, remote, failed,
-          await videoPlan(source.video, media.movie, position, false));
+          await videoPlan(source.video, media.movie, position, false, false, valid));
       if (!valid() || !active || playing.current !== previous) return;
       if (previous) {
         try { await previous.stop(); }

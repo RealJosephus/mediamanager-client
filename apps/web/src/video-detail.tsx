@@ -9,7 +9,7 @@ import { chapterName, resumeChapterIndex } from '@mediamanager/app-state/timelin
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
-  trailerLinks, useCredits, videoParts, videoPlan, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
+  trailerLinks, useCredits, videoParts, videoPlan, videoStartFailure, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
@@ -1027,7 +1027,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
   const cinema = useContext(VideoPreferences)!.cinema;
   const { automatic } = useDevicePreferences();
   const [sequence, play] = useState<Sequence>(), [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<{ stage: string; retry(): void; position: number }>();
+  const [problem, setProblem] = useState<ReturnType<typeof videoStartFailure> & { retry(): void; position: number }>();
   const t = useMessages(), request = useRef(0), once = useRef(false);
   const position = resumeAt(movie, settings);
   const pending = useRef<((continueEpisode?: boolean) => Promise<boolean>) | null>(null);
@@ -1072,11 +1072,14 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       void loadPlaybackDecoder().catch(() => {});
     const serial = ++request.current;
     setBusy(true); setProblem(undefined);
+    let step: VideoStep | undefined;
     try {
-      const steps = next?.steps ?? await videoPlan(source.video, movie, at, cinema.value === 'true' && mode === 'all', mode === 'main');
+      const steps = next?.steps ?? await videoPlan(source.video, movie, at, cinema.value === 'true' && mode === 'all', mode === 'main',
+        () => serial === request.current);
       if (serial !== request.current) return;
       const index = next?.index ?? 0;
-      const playing = await resolveVideoStep(source.video, movie, steps[index]!);
+      step = steps[index]!;
+      const playing = await resolveVideoStep(source.video, movie, step);
       if (serial !== request.current) return;
       if (!next && automatic.value === 'true' && screen && !screen.active) {
         screen.setActive(true);
@@ -1087,8 +1090,7 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
     } catch (reason) {
       if (serial === request.current) {
         screen?.setActive(false);
-        const stage = next ? next.steps[next.index]?.role === 'intro' ? 'intros' : 'parts' : reason instanceof Error ? reason.message : '';
-        setProblem({ stage, retry: () => void begin(at, mode, next), position: at });
+        setProblem({ ...videoStartFailure(reason, step), retry: () => void begin(at, mode, next), position: at });
       }
     } finally { if (serial === request.current) setBusy(false); }
   }
@@ -1123,11 +1125,11 @@ export function EditionPlayer({ movie, settings, source, release, disabled, play
       label={t(movie.position > 0 ? 'library:resume' : 'player:start')} start={restart => void begin(restart ? 0 : position)}>
       {busy && <p role="status">{t('library:loading')}</p>}
     </PlaybackStart>, source)}
-    {problem && <Confirmation title={t(problem.stage === 'parts' ? 'library:partsUnavailable' :
-      problem.stage === 'intros' ? 'library:introsUnavailable' : 'library:requestError')} onCancel={() => setProblem(undefined)}
+    {problem && <Confirmation title={problem.problem ? typeof problem.problem === 'string' ? t(problem.problem) : t('diagnostics:mediaHttp', problem.problem)
+      : t(problem.stage === 'parts' ? 'library:partsUnavailable' : 'library:introsUnavailable')} onCancel={() => setProblem(undefined)}
       action={{ label: t('common:retry'), run: problem.retry }}
-      alternative={problem.stage === 'parts' ? { label: t('library:playHere'), run: () => void begin(problem.position, 'main') }
-        : problem.stage === 'intros' ? { label: t('library:noIntro'), run: () => void begin(problem.position, 'skip') } : undefined} />}
+      alternative={problem.fallback ? { label: t(problem.fallback === 'main' ? 'library:playHere' : 'library:noIntro'),
+        run: () => void begin(problem.position, problem.fallback) } : undefined} />}
     {!movie.spoilerHidden && movie.chapters.length > 0 && <ChapterRail movie={movie} disabled={busy || disabled}
       jump={time => void begin(time, 'skip')} />}
   </>;

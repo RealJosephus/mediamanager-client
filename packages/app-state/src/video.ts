@@ -612,23 +612,62 @@ export interface VideoStep {
   version?: string;
   position: number;
 }
+
+/** A missing part list can be bypassed before playback. Once a later file
+ * fails to open, retry only that step, never restart an already played film. */
+export function videoStartFailure(reason: unknown, step?: VideoStep):
+  | { stage: 'parts'; fallback: 'main'; problem?: never }
+  | { stage: 'intros'; fallback: 'skip'; problem?: never }
+  | { stage: 'playback'; problem: PlaybackFailure; fallback?: never } {
+  const code = reason instanceof Error ? reason.message : reason;
+  if (code !== 'forbidden' && code !== 'unauthorized' && code !== 'configuration-changed') {
+    if (step?.role === 'intro' || (!step && code === 'intros')) return { stage: 'intros', fallback: 'skip' };
+    if (!step && code === 'parts') return { stage: 'parts', fallback: 'main' };
+  }
+  return { stage: 'playback', problem: playbackFailure(reason) };
+}
+
+async function sequenceEntries(client: VideoClient, slot: string, id: string, kind: 'intros' | 'parts',
+  active: () => boolean, expected?: number) {
+  const entries: SourceMediaCard[] = [];
+  let total = expected;
+  for (;;) {
+    if (!active()) throw Error('cancelled');
+    const offset = entries.length;
+    const page = await (offset ? client.videoExtras(slot, id, kind, offset) : client.videoExtras(slot, id, kind))
+      .catch(rethrow(kind));
+    if (!active()) throw Error('cancelled');
+    if (!page || !Array.isArray(page.entries) || page.start !== undefined && page.start !== offset
+      || page.total !== undefined && (!Number.isSafeInteger(page.total) || page.total < 0 || total !== undefined && total !== page.total)) throw Error(kind);
+    total ??= page.total;
+    const end = offset + page.entries.length;
+    if (page.next == null ? total !== undefined && end !== total
+      : page.next !== end || end <= offset || total !== undefined && end >= total) throw Error(kind);
+    for (const row of page.entries) {
+      if (!row || typeof row.id !== 'string' || !row.id.trim()) throw Error(kind);
+      entries.push(row);
+    }
+    if (page.next == null) return entries;
+  }
+}
+
 export async function videoPlan(client: VideoClient, movie: LibraryMovie, position: number, cinema: boolean,
-  onlyCurrent = false): Promise<VideoStep[]> {
+  onlyCurrent = false, active: () => boolean = () => true): Promise<VideoStep[]> {
   const main: VideoStep = { role: 'main', id: movie.id, version: movie.versionId, position };
   if (onlyCurrent || !movie.slotId) return [main];
   const parts = videoParts(movie);
   const plan: VideoStep[] = [];
   if (parts) {
-    const { entries, next, total } = await client.videoExtras(movie.slotId, parts.id, 'parts').catch(rethrow('parts'));
-    if (next != null || total !== undefined && total !== entries.length || entries.length !== parts.count - 1 ||
-        entries.some(row => !row.playable || row.missing || row.id === movie.id || row.id === parts.id))
+    if (!Number.isSafeInteger(parts.count)) throw Error('parts');
+    const entries = await sequenceEntries(client, movie.slotId, parts.id, 'parts', active, parts.count - 1);
+    if (entries.some(row => !row.playable || row.missing || row.id === movie.id || row.id === parts.id))
       throw Error('parts');
     plan.push(...entries.map(row => ({ role: 'part' as const, id: row.id, version: row.versionId, position: 0 })));
   }
   plan.unshift(main);
   if (cinema && position === 0 && !movie.isSupplement) {
-    const { entries } = await client.videoExtras(movie.slotId, movie.id, 'intros').catch(rethrow('intros'));
-    plan.unshift(...entries.filter(row => row.playable && row.id !== movie.id).map(row =>
+    const entries = await sequenceEntries(client, movie.slotId, movie.id, 'intros', active);
+    plan.unshift(...entries.filter(row => row.playable && !row.missing && row.id !== movie.id && row.id !== movie.versionItemId).map(row =>
       ({ role: 'intro' as const, id: row.id, version: row.versionId, position: 0 })));
   }
   return plan;

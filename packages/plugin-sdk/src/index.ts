@@ -1279,6 +1279,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;
   details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean): Promise<SourceVideoDetail>;
+  /** Parts and intros form an ordered playback sequence. For those two kinds return
+   * contiguous pages with the next absolute offset or null. Parts exclude the first file. */
   videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number, filter?: SourceVideoFilter): Promise<SourceVideoExtraPage>;
   prepare?(
     itemId: string,
