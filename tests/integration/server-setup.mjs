@@ -112,6 +112,35 @@ test('correcting one media path keeps other paths until a new plan is returned',
   assert.deepEqual(defaultValuesForSchema(retry.schema), paths);
 });
 
+test('only an intentionally empty import asks for mount confirmation before maintenance', async () => {
+  const signal = new AbortController().signal;
+  for (const status of ['empty', 'readable']) {
+    const id = randomUUID(), direction = 'from-jellyfin', sent = [];
+    const folder = { identityRoot: '/movies', root: '/movies', status };
+    const plan = { direction, output: '/new', source: '/old', serverId: randomUUID(), availableBytes: '1024',
+      managerAccounts: [], embyAccounts: [], storage: { folders: [folder], ready: true } };
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/transfer' };
+      if (body.action === 'review') return { id: 'initial', plan: { ...plan, storage: { folders: [folder], ready: false } } };
+      if (body.action === 'folders') return { id, plan };
+      sent.push(body);
+      return { id, direction, state: 'running' };
+    });
+    await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
+    await flow.submit({ name: 'new', stopped: true }, signal);
+    const review = await flow.submit({ folder0: '/movies' }, signal);
+    const defaults = defaultValuesForSchema(review.schema);
+    assert.equal(defaults.allowEmpty, status === 'empty' ? false : undefined);
+    if (status === 'empty') {
+      const unchanged = await flow.submit({ confirm: true }, signal);
+      assert.equal(unchanged.title, 'Review migration');
+      assert.deepEqual(sent, []);
+    }
+    await flow.submit({ confirm: true, allowEmpty: true }, signal);
+    assert.equal(sent[0].allowEmpty, status === 'empty' ? true : undefined);
+  }
+});
+
 test('mounted media can use compact local import and review failures preserve the choices', async () => {
   const signal = new AbortController().signal;
   const issues = ['space', 'mounted-database', 'metadata'];

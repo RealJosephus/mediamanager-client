@@ -306,8 +306,10 @@ export function migrationFlow(context, send, firstRun = false) {
     });
     const reused = plan.metadataMode === 'reuse';
     const remote = plan.receiver;
+    const empty = route.inbound && storage?.ready && storage.folders.some(folder => folder.status === 'empty');
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
+    if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
     fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(mediaPath);
     return show(3, 'Review migration', [
@@ -325,7 +327,8 @@ export function migrationFlow(context, send, firstRun = false) {
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
-      if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'), values);
+      if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
+        return review(route, id, plan, reason('confirm'), values);
       const retain = current && values.ownerLogin === 'current';
       const existing = direction === 'from-emby' && original.find(a => a.id === values.ownerLogin);
       if (direction === 'from-emby' && accounts.length && !retain && !existing) {
@@ -341,6 +344,7 @@ export function migrationFlow(context, send, firstRun = false) {
       try {
         const started = await send({ action: 'execute', id, confirm: true, maintenance: true, exclusive: reused,
           ...remote && { transfer: true },
+          ...empty && { allowEmpty: true },
           ...retain ? { keepOwner: true, owner: current.id } : existing ? { useEmbyLogin: true, owner: existing.id } : {
             owner: values.owner, password: values.password, repeat: values.repeat },
           users: Object.fromEntries(pairs) }, signal);
