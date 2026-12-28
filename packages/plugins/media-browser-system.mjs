@@ -41,7 +41,7 @@ function bytes(tr, count) {
 
 /** @param {string} page */
 export function systemPage(page) {
-  return page === 'system' || page === 'activity' || /^activity:[1-9]\d{0,9}$/.test(page)
+  return page === 'system' || page === 'migration-inventory' || page === 'activity' || /^activity:[1-9]\d{0,9}$/.test(page)
     || page === 'counts' || /^counts:[a-f0-9]{32}$/.test(page);
 }
 
@@ -152,6 +152,46 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
   /** @param {string} page @param {State['values']} [query] @returns {Promise<State>} */
   async function load(page, query) {
     if (!systemPage(page)) throw Error('forbidden');
+    if (page === 'migration-inventory') {
+      // Check an administrator-only resource before reading the other lists.
+      // Do not retain activity entries, accounts, remote URLs or policy objects.
+      await events(0, 1);
+      const [server, users, libraries] = await Promise.all([info(), request('Users').then(r => r.json()),
+        request('Library/VirtualFolders').then(r => r.json())]);
+      if (!Array.isArray(users) || !Array.isArray(libraries)) throw Error('response');
+      const current = await info();
+      if (current.Id !== server.Id || current.Version !== server.Version) throw Error('configuration-changed');
+      /** @param {unknown} value */
+      const physical = value => typeof value === 'string' && /^(?:[a-z]:[\\/]|\/(?!\/))/iu.test(value)
+        && !/[?@#\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]|:\/\//u.test(value)
+        && value.length < 2048 && privateLogText(value) === value ? value : tr('Verify on host');
+      /** @param {string} flag */
+      const count = flag => users.every(user => typeof user?.Policy?.[flag] === 'boolean')
+        ? users.filter(user => user.Policy[flag]).length : tr('Unknown');
+      /** @type {Record<string, string>} */
+      const values = {
+        overview: tr('This is a live inventory. Stop the service and verify these paths on the host before converting files.'),
+        accounts: [tr('User accounts') + ' · ' + users.length, tr('Administrators') + ' · ' + count('IsAdministrator'),
+          tr('Disabled') + ' · ' + count('IsDisabled')].join('\n'),
+        folders: tr('Media libraries') + ' · ' + libraries.length,
+      };
+      /** @type {Field[]} */
+      const fields = ['overview', 'accounts', 'folders'].map((id, i) => ({ id, kind: 'status-card',
+        label: tr(['Migration inventory', 'User accounts', 'Media libraries'][i]) }));
+      for (const [key, title] of paths) {
+        if (!server[key + 'Path']) continue;
+        fields.push({ id: key, kind: 'status-card', label: tr(title) });
+        values[key] = physical(server[key + 'Path']);
+      }
+      for (const [index, library] of libraries.entries()) {
+        const id = 'library.' + index;
+        const locations = Array.isArray(library?.Locations) ? library.Locations : [];
+        fields.push({ id, kind: 'status-card', label: tr('Media library') + ' ' + (index + 1) });
+        values[id] = [...new Set(locations.map(physical))].join('\n') || tr('Verify on host');
+      }
+      return { schema: { version: 1, sections: [{ id: 'inventory', title: tr('Migration inventory'), fields }] },
+        values, editableFields: [], baselineSnapshot: { page } };
+    }
     if (page.startsWith('counts')) return statistics(page);
     if (page !== 'system') return activity(page, query);
     const [server, capacity] = await Promise.all([info(), storage()]);

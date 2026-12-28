@@ -177,7 +177,7 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
       { id: 'EnableHevcEncoding', label: 'Allow HEVC encoding', labelKey: 'server:setting_AllowHevcEncoding', kind: 'switch' },
     ],
   });
-  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'plugins', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
+  const sharedPages = () => settingsPages(clientLocale).filter(page => ['system', 'migration-inventory', 'counts', 'activity', 'logs', 'users', 'libraries', 'sessions', 'devices', 'keys', 'tasks', 'plugins', 'server', 'encoding', 'network', 'LiveTv', 'Branding'].includes(page.value));
   /** @type {SourceAdminState | undefined} */
   let settings;
   /** @type {Awaited<ReturnType<typeof readTranscoding>> | undefined} */

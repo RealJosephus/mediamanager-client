@@ -545,6 +545,13 @@ test('upstream source plays real media and persists per-account sessions', { tim
     await child.test('edit multiline branding and restore the original settings', () =>
       verifyBranding(account, async () => (await admin('System/Configuration/branding')).json(),
         original => admin('System/Configuration/branding', 'POST', original), kind, version));
+    await child.test('review accounts and physical folders with administrator access only', async () => {
+      const inventory = await account.loadAdminState('migration-inventory');
+      assert.ok(validateUiSchema(inventory.schema).valid);
+      assert.deepEqual(inventory.editableFields, []);
+      assert.ok(Object.values(inventory.values).includes(process.env.SOURCE_SERVER_MEDIA ?? '/media'));
+      assert.ok(!JSON.stringify(inventory).includes(token));
+    });
     const tasks = await account.loadAdminState('tasks');
     assert.ok(tasks.pages.length > 0);
     const schedule = await account.loadAdminState(tasks.pages[0].value);

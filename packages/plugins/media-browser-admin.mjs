@@ -115,6 +115,7 @@ export function settingsPages(locale) {
   const tr = localize(adminLabels, locale ?? 'en-US');
   return [
     { value: 'system', label: tr('Server information') },
+    { value: 'migration-inventory', label: tr('Migration inventory') },
     { value: 'counts', label: tr('Library statistics') },
     { value: 'activity', label: tr('Activity') },
     { value: 'logs', label: tr('Server logs') },

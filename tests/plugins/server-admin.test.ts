@@ -14,6 +14,34 @@ import { configurationEditor, deviceReview, executionReview } from '../../packag
 import { checkedActionDraftKeys, refreshDraft } from '../../packages/app-state/src/admin-draft.ts';
 
 const address = 'https://library.example/subpath';
+
+test('migration inventory rechecks admin rights and does not retain private accounts, URLs or access secrets', async () => {
+  let allowed = false, details = 0;
+  const session = adminOperations(async (path, init) => {
+    assert.equal(init?.method ?? 'GET', 'GET');
+    if (path.startsWith('System/ActivityLog/Entries?')) {
+      if (!allowed) throw Error('forbidden');
+      return Response.json({ Items: [{ Name: 'private' }], TotalRecordCount: 1 });
+    }
+    details++;
+    if (path === 'System/Info') return Response.json({ ServerName: 'Media', Id: 'home', ProgramDataPath: '/config' });
+    if (path === 'Users') return Response.json([{ Name: 'private', Policy: { IsAdministrator: true, IsDisabled: false } }]);
+    if (path === 'Library/VirtualFolders') return Response.json([{ Locations: ['/movies', 'smb://user:private@host/films',
+      '/remote?token=private', 'https://private', '/password=private', 'R:\\Shows'] }]);
+    throw Error(path);
+  }, address);
+  await assert.rejects(session.loadAdminState('migration-inventory'), /forbidden/);
+  assert.equal(details, 0);
+  allowed = true;
+  const result = await session.loadAdminState('migration-inventory');
+  assert.ok(validateUiSchema(result.schema).valid);
+  assert.deepEqual(result.editableFields, []);
+  assert.match(String(result.values.accounts), /Administrators · 1/);
+  assert.match(String(result.values['library.0']), /movies.*Verify on host.*Shows/s);
+  assert.doesNotMatch(JSON.stringify(result), /private|smb:|password=|token=/);
+  allowed = false;
+  await assert.rejects(session.loadAdminState('migration-inventory'), /forbidden/);
+});
 const id = 'a'.repeat(32);
 
 test('managed pairing reviews delegated permissions and only opts in on servers that return them', async () => {
