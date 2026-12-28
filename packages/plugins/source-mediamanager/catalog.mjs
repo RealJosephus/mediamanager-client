@@ -4,6 +4,7 @@ import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
+import { migrationAssistant } from './migration-assistant.mjs';
 import { accountApprovals, approveQuickConnect, beginQuickConnect } from '../quick-connect.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
 import { adminFeeds, adminOperations, connectAdminKey, itemOperations } from '../media-browser-admin.mjs';
@@ -980,6 +981,7 @@ async function openAdminKey(address, token, context, storedServerId) {
 
 /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourcePlugin['beginConnectionFlow']>} */
 export async function beginConnectionFlow(context) {
+  if (context.guideTopic) return migrationAssistant(context);
   const root = serverRoot(context.address ?? '');
   const request = createRequest(root, authorizationHeader(context.deviceId, context.appVersion), context.fetch ?? fetch);
   return connectionFlow(request, context, 'mediamanager');

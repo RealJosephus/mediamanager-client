@@ -35,7 +35,11 @@
           "storage",
           "launch",
           "setup"
-        ]
+        ],
+        "action": {
+          "label": "Open setup assistant",
+          "address": "http://127.0.0.1:17747"
+        }
       },
       {
         "id": "from-jellyfin",
@@ -52,7 +56,11 @@
           "storage",
           "launch",
           "check"
-        ]
+        ],
+        "action": {
+          "label": "Open migration assistant",
+          "address": "http://127.0.0.1:17747"
+        }
       },
       {
         "id": "from-emby",
@@ -70,7 +78,11 @@
           "storage",
           "launch",
           "check"
-        ]
+        ],
+        "action": {
+          "label": "Open migration assistant",
+          "address": "http://127.0.0.1:17747"
+        }
       },
       {
         "id": "to-jellyfin",
@@ -83,7 +95,11 @@
           "export-jf",
           "restore",
           "check"
-        ]
+        ],
+        "action": {
+          "label": "Open migration assistant",
+          "address": "http://127.0.0.1:17747"
+        }
       },
       {
         "id": "to-emby",
@@ -99,7 +115,11 @@
           "export-em",
           "exchange",
           "check"
-        ]
+        ],
+        "action": {
+          "label": "Open migration assistant",
+          "address": "http://127.0.0.1:17747"
+        }
       }
     ],
     "steps": {
@@ -223,7 +243,12 @@
         "step.export-em": "首次导出时同时指定模板和映射。核对交换报告后，才可将新输出目录用作 Emby 程序数据目录。",
         "step.storage": "启动前可选。如果想在设置时浏览本机只读文件夹，请将示例保存为 D:/exchange/storage.json，并将 MEDIAMANAGER_STORAGE 指向该文件。替换两处文件夹路径。Linux 或 macOS 请用 posix，区分大小写的磁盘设 caseSensitive=true。已有映射时请合并配置。也可以登录后再添加存储连接和挂载。",
         "step.empty-em": "如果副本中没有用户，请省略下方两项管理员参数，启动后用向导创建管理员。已有账号时，启动后用新密码登录。",
-        "step.accounts": "首次导出时，先初始化目标版本的 Emby 并创建账号。停服后将程序数据复制到 D:/exchange/emby-template。在私密终端核对双方账号。"
+        "step.accounts": "首次导出时，先初始化目标版本的 Emby 并创建账号。停服后将程序数据复制到 D:/exchange/emby-template。在私密终端核对双方账号。",
+        "action.create": "使用创建向导",
+        "action.from-jellyfin": "使用迁移助手",
+        "action.from-emby": "使用迁移助手",
+        "action.to-jellyfin": "使用迁移助手",
+        "action.to-emby": "使用迁移助手"
       },
       "zh-TW": {
         "title": "建立或遷移伺服器",
@@ -256,7 +281,12 @@
         "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式資料目錄。",
         "step.storage": "啟動前可選。若要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。",
         "step.empty-em": "若副本沒有使用者，請省略下方兩個管理員參數，啟動後用精靈建立管理員。已有帳號時，啟動後用新密碼登入。",
-        "step.accounts": "首次匯出時，先初始化目標版本的 Emby 並建立帳號。停止服務後將程式資料複製到 D:/exchange/emby-template。在私人終端機核對雙方帳號。"
+        "step.accounts": "首次匯出時，先初始化目標版本的 Emby 並建立帳號。停止服務後將程式資料複製到 D:/exchange/emby-template。在私人終端機核對雙方帳號。",
+        "action.create": "使用建立精靈",
+        "action.from-jellyfin": "使用移轉助手",
+        "action.from-emby": "使用移轉助手",
+        "action.to-jellyfin": "使用移轉助手",
+        "action.to-emby": "使用移轉助手"
       },
       "zh-HK": {
         "title": "建立或遷移伺服器",
@@ -289,7 +319,12 @@
         "step.export-em": "首次匯出時同時指定範本和對應檔。核對交換報告後，才可將新輸出目錄用作 Emby 程式數據目錄。",
         "step.storage": "啟動前可選。如要在設定時瀏覽本機唯讀資料夾，請將範例儲存為 D:/exchange/storage.json，並將 MEDIAMANAGER_STORAGE 指向該檔案。替換兩處資料夾路徑。Linux 或 macOS 請用 posix，區分大小寫的磁碟設為 caseSensitive=true。已有對應時請合併設定。也可以登入後再新增儲存連線和掛載。",
         "step.empty-em": "若副本沒有用戶，請略去下方兩個管理員參數，啟動後用精靈建立管理員。已有帳戶時，啟動後用新密碼登入。",
-        "step.accounts": "首次匯出時，先初始化目標版本的 Emby 並建立帳戶。停止服務後將程式資料複製到 D:/exchange/emby-template。在私人終端機核對雙方帳戶。"
+        "step.accounts": "首次匯出時，先初始化目標版本的 Emby 並建立帳戶。停止服務後將程式資料複製到 D:/exchange/emby-template。在私人終端機核對雙方帳戶。",
+        "action.create": "使用建立精靈",
+        "action.from-jellyfin": "使用移轉助手",
+        "action.from-emby": "使用移轉助手",
+        "action.to-jellyfin": "使用移轉助手",
+        "action.to-emby": "使用移轉助手"
       },
       "ja-JP": {
         "title": "サーバーの作成と移行",
@@ -322,7 +357,12 @@
         "step.export-em": "初回はテンプレートと対応表を一緒に指定します。レポートを確認した後に、新しい出力先を Emby のプログラムデータとして使用します。",
         "step.storage": "起動前の任意の手順です。設定中にローカルの読み取り専用フォルダーを参照する場合は、例を D:/exchange/storage.json に保存し、MEDIAMANAGER_STORAGE で指定します。フォルダーのパスを両方置き換えます。Linux と macOS では posix を使い、大文字と小文字を区別する場合は caseSensitive=true にします。既存の設定には統合してください。サインイン後にも接続とマウントを追加できます。",
         "step.empty-em": "ユーザーがいない場合は次の管理者オプションを両方省略し、起動後にウィザードで管理者を作成します。アカウントがある場合は新しいパスワードでログインします。",
-        "step.accounts": "初回のエクスポートでは、対象バージョンの Emby を初期化してアカウントを作成します。停止してプログラムデータを D:/exchange/emby-template にコピーし、非公開の端末で両方の一覧を確認します。"
+        "step.accounts": "初回のエクスポートでは、対象バージョンの Emby を初期化してアカウントを作成します。停止してプログラムデータを D:/exchange/emby-template にコピーし、非公開の端末で両方の一覧を確認します。",
+        "action.create": "作成ウィザードを開く",
+        "action.from-jellyfin": "移行アシスタントを開く",
+        "action.from-emby": "移行アシスタントを開く",
+        "action.to-jellyfin": "移行アシスタントを開く",
+        "action.to-emby": "移行アシスタントを開く"
       },
       "de-DE": {
         "title": "Server erstellen oder umziehen",
@@ -355,7 +395,12 @@
         "step.export-em": "Verwende beim ersten Export die Vorlage zusammen mit der Zuordnung. Prüfe den Bericht, bevor du die Ausgabe als Emby-Programmdaten öffnest.",
         "step.storage": "Optional vor dem Start. Speichere das Beispiel für einen lokalen, schreibgeschützten Ordner als D:/exchange/storage.json und setze MEDIAMANAGER_STORAGE auf die Datei. Ersetze beide Ordnerpfade. Nutze unter Linux oder macOS posix und bei Unterscheidung der Groß- und Kleinschreibung caseSensitive=true. Ergänze bestehende Zuordnungen. Verbindung und Einhängepunkt kannst du auch nach der Anmeldung anlegen.",
         "step.empty-em": "Gibt es keine Benutzer, lasse beide Admin-Optionen unten weg und erstelle nach dem Start ein Administratorkonto mit dem Assistenten. Andernfalls melde dich mit dem neuen Passwort an.",
-        "step.accounts": "Richte für den ersten Export die Zielversion von Emby mit ihren Konten ein. Stoppe den Server und kopiere die Programmdaten nach D:/exchange/emby-template. Vergleiche beide Kontolisten in einem privaten Terminal."
+        "step.accounts": "Richte für den ersten Export die Zielversion von Emby mit ihren Konten ein. Stoppe den Server und kopiere die Programmdaten nach D:/exchange/emby-template. Vergleiche beide Kontolisten in einem privaten Terminal.",
+        "action.create": "Einrichtungsassistent öffnen",
+        "action.from-jellyfin": "Migrationsassistent öffnen",
+        "action.from-emby": "Migrationsassistent öffnen",
+        "action.to-jellyfin": "Migrationsassistent öffnen",
+        "action.to-emby": "Migrationsassistent öffnen"
       },
       "es-ES": {
         "title": "Crear o migrar un servidor",
@@ -388,7 +433,12 @@
         "step.export-em": "En la primera exportación, indica la plantilla y las correspondencias juntas. Revisa el informe antes de usar la salida como directorio de datos de Emby.",
         "step.storage": "Antes de iniciar, puedes habilitar una carpeta local de solo lectura. Guarda el ejemplo en D:/exchange/storage.json y asigna ese archivo a MEDIAMANAGER_STORAGE. Sustituye ambas rutas de carpeta. En Linux o macOS usa posix y, si el disco distingue mayúsculas, caseSensitive=true. Integra los ajustes existentes. También puedes añadir una conexión y un montaje tras iniciar sesión.",
         "step.empty-em": "Si no hay usuarios, omite ambas opciones de administrador del comando siguiente y crea la cuenta en el asistente tras el inicio. En caso contrario, inicia sesión con la nueva contraseña.",
-        "step.accounts": "Para la primera exportación, inicializa la versión de destino de Emby y crea las cuentas. Detén el servidor y copia los datos del programa a D:/exchange/emby-template. Compara ambas listas en una terminal privada."
+        "step.accounts": "Para la primera exportación, inicializa la versión de destino de Emby y crea las cuentas. Detén el servidor y copia los datos del programa a D:/exchange/emby-template. Compara ambas listas en una terminal privada.",
+        "action.create": "Abrir asistente de creación",
+        "action.from-jellyfin": "Abrir asistente de migración",
+        "action.from-emby": "Abrir asistente de migración",
+        "action.to-jellyfin": "Abrir asistente de migración",
+        "action.to-emby": "Abrir asistente de migración"
       },
       "fr-FR": {
         "title": "Créer ou migrer un serveur",
@@ -421,7 +471,12 @@
         "step.export-em": "Pour le premier export, fournissez le modèle et la table de correspondance ensemble. Vérifiez le rapport avant d’utiliser la sortie comme dossier de données Emby.",
         "step.storage": "Avant le démarrage, vous pouvez rendre un dossier local accessible en lecture seule. Enregistrez cet exemple dans D:/exchange/storage.json et indiquez ce fichier dans MEDIAMANAGER_STORAGE. Remplacez les deux chemins. Sous Linux ou macOS utilisez posix, avec caseSensitive=true si le disque distingue la casse. Fusionnez avec les réglages existants. Vous pouvez aussi ajouter une connexion et un montage après connexion.",
         "step.empty-em": "Si la copie ne contient aucun utilisateur, omettez les deux options d’administration ci-dessous et créez le compte dans l’assistant au démarrage. Sinon, connectez-vous avec le nouveau mot de passe.",
-        "step.accounts": "Pour le premier export, initialisez la version cible d’Emby et créez les comptes. Arrêtez le serveur et copiez les données du programme dans D:/exchange/emby-template. Comparez les deux listes dans un terminal privé."
+        "step.accounts": "Pour le premier export, initialisez la version cible d’Emby et créez les comptes. Arrêtez le serveur et copiez les données du programme dans D:/exchange/emby-template. Comparez les deux listes dans un terminal privé.",
+        "action.create": "Ouvrir l’assistant de création",
+        "action.from-jellyfin": "Ouvrir l’assistant de migration",
+        "action.from-emby": "Ouvrir l’assistant de migration",
+        "action.to-jellyfin": "Ouvrir l’assistant de migration",
+        "action.to-emby": "Ouvrir l’assistant de migration"
       },
       "ko-KR": {
         "title": "서버 만들기 또는 이전",
@@ -454,7 +509,12 @@
         "step.export-em": "처음 내보낼 때 템플릿과 매핑을 함께 지정하세요. 보고서를 확인한 후 새 출력 디렉터리를 Emby 프로그램 데이터로 사용하세요.",
         "step.storage": "시작 전 선택 사항입니다. 설정 중에 로컬 읽기 전용 폴더를 탐색하려면 예시를 D:/exchange/storage.json에 저장하고 MEDIAMANAGER_STORAGE로 지정하세요. 두 폴더 경로를 바꾸세요. Linux 또는 macOS에서는 posix를 사용하고 대소문자를 구분하면 caseSensitive=true로 설정하세요. 기존 매핑과 병합하세요. 로그인 후 연결과 마운트를 추가할 수도 있습니다.",
         "step.empty-em": "사용자가 없으면 아래 관리자 옵션 두 개를 생략하고 시작 후 마법사에서 관리자를 만드세요. 계정이 있으면 새 비밀번호로 로그인하세요.",
-        "step.accounts": "처음 내보낼 때는 대상 버전의 Emby를 초기화하고 계정을 만드세요. 서버를 중지하고 프로그램 데이터를 D:/exchange/emby-template에 복사한 다음 비공개 터미널에서 두 계정 목록을 확인하세요."
+        "step.accounts": "처음 내보낼 때는 대상 버전의 Emby를 초기화하고 계정을 만드세요. 서버를 중지하고 프로그램 데이터를 D:/exchange/emby-template에 복사한 다음 비공개 터미널에서 두 계정 목록을 확인하세요.",
+        "action.create": "생성 도우미 열기",
+        "action.from-jellyfin": "이전 도우미 열기",
+        "action.from-emby": "이전 도우미 열기",
+        "action.to-jellyfin": "이전 도우미 열기",
+        "action.to-emby": "이전 도우미 열기"
       },
       "he-IL": {
         "title": "יצירה או העברה של שרת",
@@ -487,7 +547,12 @@
         "step.export-em": "בייצוא הראשון יש לציין יחד את התבנית ואת קובץ המיפוי. בדקו את הדוח לפני השימוש בתיקיית הפלט החדשה כתיקיית הנתונים של Emby.",
         "step.storage": "לפני ההפעלה אפשר לאפשר עיון בתיקייה מקומית לקריאה בלבד. שמרו את הדוגמה בקובץ D:/exchange/storage.json והגדירו אותו ב־MEDIAMANAGER_STORAGE. החליפו את שני נתיבי התיקייה. ב־Linux או macOS השתמשו ב־posix ובדיסק שמבחין בין אותיות גדולות וקטנות הגדירו caseSensitive=true. שלבו את המיפויים הקיימים. ניתן גם להוסיף חיבור ונקודת עיגון לאחר הכניסה.",
         "step.empty-em": "אם בעותק אין משתמשים, יש להשמיט את שתי אפשרויות המנהל בפקודה הבאה וליצור מנהל באשף לאחר ההפעלה. אחרת יש להיכנס עם הסיסמה החדשה.",
-        "step.accounts": "בייצוא הראשון יש לאתחל את גרסת היעד של Emby וליצור בה חשבונות. לאחר עצירת השרת יש להעתיק את נתוני התוכנית אל D:/exchange/emby-template ולהשוות את הרשימות במסוף פרטי."
+        "step.accounts": "בייצוא הראשון יש לאתחל את גרסת היעד של Emby וליצור בה חשבונות. לאחר עצירת השרת יש להעתיק את נתוני התוכנית אל D:/exchange/emby-template ולהשוות את הרשימות במסוף פרטי.",
+        "action.create": "פתיחת אשף ההקמה",
+        "action.from-jellyfin": "פתיחת אשף ההעברה",
+        "action.from-emby": "פתיחת אשף ההעברה",
+        "action.to-jellyfin": "פתיחת אשף ההעברה",
+        "action.to-emby": "פתיחת אשף ההעברה"
       },
       "ar-EG": {
         "title": "إنشاء خادم أو ترحيله",
@@ -520,7 +585,12 @@
         "step.export-em": "في التصدير الأول استخدم القالب وملف الربط معًا. راجع التقرير قبل استخدام مجلد الإخراج الجديد لبيانات برنامج Emby.",
         "step.storage": "قبل التشغيل يمكنك إتاحة مجلد محلي للقراءة فقط. احفظ المثال في D:/exchange/storage.json واضبط MEDIAMANAGER_STORAGE على هذا الملف. استبدل مساري المجلد. في Linux أو macOS استخدم posix واضبط caseSensitive=true إذا كان القرص يميز حالة الأحرف. ادمج الإعداد مع التعيينات الحالية. يمكنك أيضًا إضافة اتصال ونقطة تحميل بعد تسجيل الدخول.",
         "step.empty-em": "إذا لم يكن هناك مستخدمون، احذف خياري المسؤول من الأمر التالي وأنشئ حساب المسؤول عبر المعالج بعد التشغيل. وإلا فسجّل الدخول بكلمة المرور الجديدة.",
-        "step.accounts": "عند التصدير لأول مرة، هيّئ إصدار Emby المستهدف وأنشئ الحسابات. أوقف الخادم وانسخ بيانات البرنامج إلى D:/exchange/emby-template ثم قارن القائمتين في نافذة طرفية خاصة."
+        "step.accounts": "عند التصدير لأول مرة، هيّئ إصدار Emby المستهدف وأنشئ الحسابات. أوقف الخادم وانسخ بيانات البرنامج إلى D:/exchange/emby-template ثم قارن القائمتين في نافذة طرفية خاصة.",
+        "action.create": "فتح معالج الإنشاء",
+        "action.from-jellyfin": "فتح مساعد الترحيل",
+        "action.from-emby": "فتح مساعد الترحيل",
+        "action.to-jellyfin": "فتح مساعد الترحيل",
+        "action.to-emby": "فتح مساعد الترحيل"
       }
     }
   },
