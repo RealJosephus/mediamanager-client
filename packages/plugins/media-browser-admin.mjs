@@ -3,7 +3,7 @@ import { fieldValueIssue } from '../plugin-sdk/src/ui-values.ts';
 import { localize, localTimestamp } from './localize.mjs';
 import adminLabels from './media-browser-labels.mjs';
 import { adminGuid, configurationPath } from './media-browser-controls.mjs';
-import { readConfiguration, writeConfiguration } from './media-browser-configuration.mjs';
+import { readConfiguration, sameSetting, verifySettings, writeConfiguration } from './media-browser-configuration.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { accountChoices, accountField, accountValue } from './media-browser-user-choice.mjs';
 import { policyInput, policyRecords } from './media-browser-policy.mjs';
@@ -456,7 +456,7 @@ export function adminOperations(request, root, options = {}) {
   // revision per fixed settings page and one per kind of record editor.
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let revision = 0;
-  /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'], actions?: Map<string, Set<string>> }>} */
+  /** @type {Map<string, { revision: string, snapshot: AdminState['baselineSnapshot'], actions?: Map<string, Set<string>>, writing?: boolean }>} */
   const forms = new Map();
   /** @param {string} page */
   const slot = page => configurationPages.has(page) || page === 'trickplay' || page === 'repositories' || page === packages?.local?.link.value || page === 'installed' ? page
@@ -500,8 +500,40 @@ export function adminOperations(request, root, options = {}) {
     const key = typeof page === 'string' && slot(page);
     if (!key) return baseline;
     const form = forms.get(key);
-    if (!form || form.revision !== baseline.revision || form.snapshot.page !== page) throw new Error('configuration-changed');
+    if (!form || form.writing || form.revision !== baseline.revision || form.snapshot.page !== page) throw new Error('configuration-changed');
     return form.snapshot;
+  }
+  // A page can be replaced during its final asynchronous permission check.
+  // Claim that exact page before sending a write, and never publish an old
+  // response over the account or plugin that the user has since opened.
+  /** @param {string} page @param {AdminState['baselineSnapshot']} baseline
+   * @param {() => Promise<unknown>} send @param {() => Promise<AdminState>} confirm */
+  async function commitForm(page, baseline, send, confirm) {
+    const key = slot(page);
+    const form = key && forms.get(key);
+    if (!key || !form || form.writing || form.snapshot !== baseline) throw Error('configuration-changed');
+    form.writing = true;
+    let accepted = false;
+    try {
+      await send();
+      accepted = true;
+      if (forms.get(key) !== form) throw Error('configuration-unverified');
+      const state = await confirm();
+      if (forms.get(key) !== form) throw Error('configuration-unverified');
+      return publish(state);
+    } catch (reason) {
+      const code = reason instanceof Error ? reason.message : '';
+      const status = /** @type {{status?: number} | null} */ (reason)?.status;
+      const denied = code === 'unauthorized' || code === 'forbidden';
+      if (!accepted && (denied || code === 'configuration-changed' || code === 'invalid-setting' ||
+          status === 400 || status === 409 || status === 412 || status === 422)) {
+        form.writing = false;
+        throw reason;
+      }
+      if (forms.get(key) === form) forms.delete(key);
+      if (denied) throw reason;
+      throw Error('configuration-unverified');
+    }
   }
   // Check again after the last asynchronous read. Consume before the write,
   // including when a server accepts a command but the response is lost.
@@ -821,6 +853,11 @@ export function adminOperations(request, root, options = {}) {
       const live = livePage(page);
       return publish(live ? { ...state, live } : state);
     }
+    return publish(await loadOverview());
+  }
+
+  /** @returns {Promise<AdminState>} */
+  async function loadOverview() {
     copy?.reset();
     // Older servers do not expose the backup API. Never suppress account or transport errors.
     const [configuration, extra, backups] = await Promise.all([get('System/Configuration'), extension?.load(tr), backup.load()]);
@@ -845,15 +882,15 @@ export function adminOperations(request, root, options = {}) {
     /** @type {import('../plugin-sdk/src/index.ts').UiSchemaOption[]} */
     const pages = settingsPages(locale);
     if (extension?.pages) pages.push(extension.pages.link(tr));
-    return publish({ schema: { version: 1, sections }, values, editableFields, pages,
+    return { schema: { version: 1, sections }, values, editableFields, pages,
       baselineSnapshot: { page: 'overview', configuration: selected, ...(extra && { storage: extra.baseline }),
-        ...(backups && { archives: backups.archives, backupTag: backups.tag }) } });
+        ...(backups && { archives: backups.archives, backupTag: backups.tag }) } };
   }
 
   /** @param {string} page @param {Readonly<Record<string, unknown>>} baseline @param {Readonly<Record<string, unknown>>} changes @param {'form'} [presentation] */
   async function savePage(page, baseline, changes, presentation) {
-    if (metadata.owns(page)) return metadata.save(page, baseline, changes);
-    if (defaults.owns(page)) return defaults.save(page, baseline, changes);
+    if (metadata.owns(page)) return publish(await metadata.save(page, baseline, changes));
+    if (defaults.owns(page)) return publish(await defaults.save(page, baseline, changes));
     const original = settingsRecord(baseline.record);
     const [type, id] = page.split(':');
     const resource = configurationPages.has(page) || page === 'trickplay' ? settingsPath(page)
@@ -865,7 +902,10 @@ export function adminOperations(request, root, options = {}) {
     const latest = await loadPage(page, presentation, review, selected);
     const record = settingsRecord(latest.baselineSnapshot.record);
     const keys = Object.keys(changes);
-    if (!keys.length) return latest;
+    if (!keys.length) {
+      if (forms.get(slot(page) ?? '')?.snapshot !== baseline) throw Error('configuration-changed');
+      return publish(latest);
+    }
     const section = latest.schema.sections.find(group => keys.every(key => group.fields.some(field => field.id === key)));
     if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
     /** @param {Record<string, unknown>} values */
@@ -875,18 +915,27 @@ export function adminOperations(request, root, options = {}) {
       if (review) await review.commit(values);
       else await post('Plugins/' + id + '/Configuration', values);
     }
+    /** @param {Record<string, unknown>} expected @param {string[]} fields */
+    async function confirmSettings(expected, fields) {
+      const state = await loadPage(page, presentation);
+      if (state.baselineSnapshot.selection !== baseline.selection) throw Error('configuration-unverified');
+      verifySettings(expected, settingsRecord(state.baselineSnapshot.record), fields);
+      return state;
+    }
     if (latest.document) {
       if (typeof changes.configuration !== 'string') throw new Error('invalid-setting');
       const next = settingsRecord(JSON.parse(changes.configuration));
       const merged = new Map(Object.entries(record));
+      const edited = [];
       for (const key of new Set([...Object.keys(original), ...Object.keys(next)])) {
-        if (JSON.stringify(original[key]) === JSON.stringify(next[key])) continue;
-        if (JSON.stringify(original[key]) !== JSON.stringify(record[key])) throw new Error('configuration-changed');
+        if (sameSetting(original[key], next[key])) continue;
+        if (!sameSetting(original[key], record[key])) throw new Error('configuration-changed');
+        edited.push(key);
         if (Object.prototype.hasOwnProperty.call(next, key)) merged.set(key, next[key]);
         else merged.delete(key);
       }
-      await savePlugin(Object.fromEntries(merged));
-      return loadPage(page);
+      const expected = Object.fromEntries(merged);
+      return commitForm(page, baseline, () => savePlugin(expected), () => confirmSettings(expected, edited));
     }
     const user = page.startsWith('user:');
     if (page === 'Branding' && baseline.displayed !== latest.baselineSnapshot.displayed) throw new Error('configuration-changed');
@@ -912,7 +961,7 @@ export function adminOperations(request, root, options = {}) {
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
       if (policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target)) continue;
       if (policy && writeAccessChoice(key, changes[id], baseline.accessBindings, latest.baselineSnapshot.accessBindings, target)) continue;
-      if (!Object.prototype.hasOwnProperty.call(before, key) || JSON.stringify(before[key]) !== JSON.stringify(target[key])) throw new Error('configuration-changed');
+      if (!Object.prototype.hasOwnProperty.call(before, key) || !sameSetting(before[key], target[key])) throw new Error('configuration-changed');
       if (clear) {
         if (changes[field.id] !== true || Object.hasOwn(changes, id)) throw new Error('invalid-setting');
         target[key] = '';
@@ -940,19 +989,21 @@ export function adminOperations(request, root, options = {}) {
       await paths(baseline).validateFile({ kind: 'file-picker', id: 'CertificatePath' }, target.CertificatePath);
       if (forms.get(page)?.snapshot !== baseline) throw Error('configuration-changed');
     }
-    if (user) await (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) });
-    else if (libraries.owns(page)) await libraries.save(baseline, latest.baselineSnapshot, target, changes, review);
-    else if (page.startsWith('plugin:') || page.startsWith('html:')) await savePlugin(target);
-    else {
+    if (user) return commitForm(page, baseline,
+      () => (review?.write ?? request)('Users/' + id + '/' + part, { method: 'POST', body: JSON.stringify(target) }),
+      () => loadPage(page, presentation));
+    if (libraries.owns(page)) return commitForm(page, baseline,
+      () => libraries.save(baseline, latest.baselineSnapshot, target, changes, review), () => loadPage(page, presentation));
+    const edited = keys.map(key => key.startsWith(clearPrefix) ? key.slice(clearPrefix.length) : key);
+    return commitForm(page, baseline, async () => {
+      if (type === 'plugin' || type === 'html') return savePlugin(target);
       const document = page === 'trickplay' ? { ...settingsRecord(latest.baselineSnapshot.document), TrickplayOptions: target }
         : page === 'network' && options.inlineNetwork
-        ? options.inlineNetwork.merge(settingsRecord(latest.baselineSnapshot.document), target,
-          keys.map(key => key.startsWith(clearPrefix) ? key.slice(clearPrefix.length) : key))
+        ? options.inlineNetwork.merge(settingsRecord(latest.baselineSnapshot.document), target, edited)
         : target;
       if (review) await review.commit(document);
       else await post(settingsPath(page), document);
-    }
-    return loadPage(page, presentation);
+    }, () => confirmSettings(target, edited));
   }
 
   return {
@@ -1024,7 +1075,7 @@ export function adminOperations(request, root, options = {}) {
           if (forms.has(editor.page)) throw Error('configuration-changed');
           return publish(next);
         }
-        return publish(await savePage(baseline.page, form, changes, form.presentation === 'form' ? 'form' : undefined));
+        return savePage(baseline.page, form, changes, form.presentation === 'form' ? 'form' : undefined);
       }
       const grant = { ...baseline };
       const form = resolveForm(grant);
@@ -1046,10 +1097,11 @@ export function adminOperations(request, root, options = {}) {
           if (field.kind === 'switch' ? typeof value !== 'boolean' : typeof value !== 'string' || !value.trim()) throw new Error('response');
           latest[key] = value;
         }
-        resolveForm(grant);
-        forms.delete('overview');
-        if (review) await review.commit(latest);
-        else await post('System/Configuration', latest);
+        return commitForm('overview', form, () => review ? review.commit(latest) : post('System/Configuration', latest), async () => {
+          const state = await loadOverview();
+          verifySettings(proposal, settingsRecord(state.baselineSnapshot.configuration), keys);
+          return state;
+        });
       }
       return loadAdminState();
     },

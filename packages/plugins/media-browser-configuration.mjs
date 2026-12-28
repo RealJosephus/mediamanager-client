@@ -1,5 +1,28 @@
 // @ts-check
 
+// JSON object member order has no meaning. In contrast, ordering of entries
+// in rules, providers and similar arrays is part of the stored setting.
+/** @param {unknown} a @param {unknown} b @returns {boolean} */
+export function sameSetting(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameSetting(value, b[i]));
+  if (Array.isArray(b)) return false;
+  const entries = Object.entries(a);
+  return entries.length === Object.keys(b).length && entries.every(([key, value]) =>
+    Object.hasOwn(b, key) && sameSetting(value, /** @type {Record<string, unknown>} */ (b)[key]));
+}
+
+/** @param {Record<string, unknown>} expected @param {Record<string, unknown>} actual @param {Iterable<string>} keys */
+export function verifySettings(expected, actual, keys) {
+  for (const key of keys) {
+    if (Object.hasOwn(expected, key) !== Object.hasOwn(actual, key) || !sameSetting(expected[key], actual[key])) {
+      // Neither the error nor the public revision may contain a private value.
+      throw Error('configuration-unverified');
+    }
+  }
+}
+
 /** @param {Response} response */
 export function strongETag(response) {
   const tag = response.headers.get('etag');
