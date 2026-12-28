@@ -707,7 +707,7 @@ test('only an active video can read in-scope subtitle fonts under its current pl
   const plugin: SourcePlugin = {
     manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback', 'liveTvDvr', 'music'] },
     async connect() {
-      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
+      return { serverId: 's', serverName: 'Media', address: root, userId: 'u', playable: true, async signOut() {}, async update() {},
         async listChannels() { return []; }, async epgGrid() { return []; },
         async browseArtists() { return { entries: [], next: null }; },
         async browseAlbums() { return { entries: [], next: null }; },
@@ -757,6 +757,25 @@ test('only an active video can read in-scope subtitle fonts under its current pl
   assert.deepEqual(calls, ['film', 'film']);
 });
 
+test('a sign-in input cannot grant font access when the plugin did not declare a session address', async t => {
+  let requests = 0;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
+        async prepare(id) { return authorizedStream(id); },
+        async subtitleFonts() { requests++; return [{ url: 'https://media.test/font', attachment: true }]; } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: { address: 'https://media.test' } });
+  const { id } = await hub.prepare('film', 0, [], true, { slotId });
+  assert.deepEqual(await hub.subtitleFonts(id), []);
+  assert.equal(requests, 0);
+  await hub.update(id, 'stop', 0, true);
+});
+
 test('lease, font and window reads cannot return private URLs after another window removes the account', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const lease = Promise.withResolvers<void>(), windows = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
@@ -767,7 +786,7 @@ test('lease, font and window reads cannot return private URLs after another wind
   const plugin: SourcePlugin = {
     manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
     async connect() {
-      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
+      return { serverId: 's', serverName: 'Media', address: 'https://media.test', userId: 'u', playable: true, async signOut() {}, async update() {},
         async prepare(id) { return { ...authorizedStream(id), expiresAtMs: expiry, matroskaWindows: descriptor }; },
         async subtitleFonts() {
           requests++; fonts.resolve(); await finish.promise;
