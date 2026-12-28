@@ -1,7 +1,7 @@
 import type { SourceDownloadRequest, SourceVideoDetail } from '@mediamanager/plugin-sdk';
 import type { ClientMediaStore, SqlExecutor } from '@mediamanager/sqlite-engine';
 import type { OfflineFiles } from './offline-files.ts';
-import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from './offline-transfer.ts';
+import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from '@mediamanager/libmedia-custom/offline-transfer';
 
 export interface DownloadKey { slotId: string; itemId: string; versionId: string }
 export interface DownloadItem extends DownloadKey {

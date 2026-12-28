@@ -8,6 +8,7 @@
     "./bitmap-overlay": "./src/bitmap-overlay.ts",
     "./chapters": "./src/chapters.ts",
     "./media-range": "./src/media-range.ts",
+    "./offline-transfer": "./src/offline-transfer.ts",
     "./cluster-window": "./src/cluster-window.ts",
     "./seekable-input": "./src/seekable-input.ts",
     "./direct-matroska": "./src/direct-matroska.ts",

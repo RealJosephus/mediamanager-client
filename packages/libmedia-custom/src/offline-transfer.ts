@@ -1,4 +1,4 @@
-import { awaitMedia, discardMedia, originalMediaBytes } from '@mediamanager/libmedia-custom/media-range';
+import { awaitMedia, discardMedia, originalMediaBytes } from './media-range.ts';
 import type { SourceDownloadRequest } from '@mediamanager/plugin-sdk';
 
 type OpenDownload = (request: SourceDownloadRequest) => Promise<Response>;

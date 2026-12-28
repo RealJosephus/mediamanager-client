@@ -62,6 +62,8 @@ on:
       - 'packages/plugins/playlists.mjs'
       - 'packages/plugins/home-layout.mjs'
       - 'packages/libmedia-custom/src/media-range.ts'
+      - 'packages/libmedia-custom/src/offline-transfer.ts'
+      - 'packages/app-state/src/video.ts'
       - 'packages/libmedia-custom/src/local-media.ts'
       - 'packages/libmedia-custom/src/quicktime-chapters.ts'
       - 'packages/app-state/src/music-profiles.ts'
