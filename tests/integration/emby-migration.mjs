@@ -130,6 +130,11 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       flow = await beginConnectionFlow({ address: server.base, ...!inbound && { guideTopic: direction },
         async fetch(url, init) {
           const response = await fetch(url, init);
+          if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'execute') {
+            const body = JSON.parse(init.body);
+            assert.equal(body.keepOwner, true);
+            assert.ok(!('password' in body) && !('repeat' in body));
+          }
           if (inbound && new URL(url).pathname === '/System/Migrations' && JSON.parse(init.body).action === 'review') {
             const { plan } = await response.clone().json();
             if (plan) environment.MEDIAMANAGER_POSTGRES_SCHEMA = plan.schema;
@@ -172,10 +177,15 @@ test('the selected server imports stopped Emby data and returns it to a new offi
       await submit({ name: folder, ...inbound && { stopped: true } });
       if (page.title === 'Media folders') await submit({});
       assert.equal(page.title, 'Review migration', page.description);
-      const owner = page.schema.sections[0].fields.find(f => f.id === 'owner');
-      if (inbound) assert.ok(owner);
-      await submit({ confirm: true, ...inbound && { owner: owner.options.find(o => o.label.startsWith(name + ' · ')).value,
-        password: newPassword, repeat: newPassword } });
+      if (inbound) {
+        const fields = page.schema.sections[0].fields;
+        const retain = fields.find(f => f.id === 'keepOwner');
+        assert.equal(retain.defaultValue, true);
+        assert.equal(retain.description, name);
+        for (const id of ['owner', 'password', 'repeat'])
+          assert.deepEqual(fields.find(f => f.id === id).visibleWhen, { fieldId: 'keepOwner', equals: false });
+      }
+      await submit({ confirm: true });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
         await sleep(250);
         await submit({});

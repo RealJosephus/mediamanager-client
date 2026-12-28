@@ -986,14 +986,14 @@ export async function beginConnectionFlow(context) {
   let token = '';
   const request = createRequest(root, headers, context.fetch ?? fetch, () => token);
   /** @param {string} direction */
-  function start(direction) {
+  function start(direction, firstRun = false) {
     if (!/^[\w.-]+$/.test(token)) throw Error('unauthorized');
     return migrationFlow({ ...context, guideTopic: direction }, async (input, signal) => {
       const response = await request('System/Migrations', { method: 'POST', body: JSON.stringify(input),
         signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) });
       if (response.redirected) throw Error('address');
       return response.json();
-    });
+    }, firstRun);
   }
   if (context.guideTopic) {
     const saved = await context.storage.get('admin-key') || await context.storage.get('session');
@@ -1016,7 +1016,7 @@ export async function beginConnectionFlow(context) {
       if (typeof login?.AccessToken !== 'string' || !/^[\w.-]+$/.test(login.AccessToken)) throw Error('unauthorized');
       token = login.AccessToken;
       if (login.ServerId !== serverId || login.User?.Policy?.IsAdministrator !== true) throw Error('forbidden');
-      migration = start(direction);
+      migration = start(direction, true);
       return migration.page;
     },
   });

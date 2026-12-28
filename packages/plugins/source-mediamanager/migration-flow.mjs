@@ -12,7 +12,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{id:string,name:string}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
- * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,
+ * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
 /** @param {unknown} value */
@@ -66,8 +66,8 @@ export function importChoice(locale) {
 }
 
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
- * @param {(body:object, signal:AbortSignal) => Promise<any>} send @returns {Flow} */
-export function migrationFlow(context, send) {
+ * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun] @returns {Flow} */
+export function migrationFlow(context, send, firstRun = false) {
   const direction = context.guideTopic;
   if (!direction || !context.address) throw Error('address');
   const translate = localize({ ...labels, ...access, ...messages }, context.locale);
@@ -226,10 +226,14 @@ export function migrationFlow(context, send) {
     /** @param {string} key @param {string} title @returns {Field} */
     const person = (key, title) => ({ kind: 'select', id: key, label: title, required: true,
       options: accounts.map(a => ({ label: clean(a.name) + ' · ' + clean(a.id), value: a.id })) });
+    const current = direction === 'from-emby' ? accounts.find(a => a.id === plan.currentOwner) : undefined;
     if (direction === 'from-emby' && accounts.length) {
-      fields.push(person('owner', tr('Administrator')),
-        { id: 'password', label: tr('New password'), kind: 'secret', required: true },
-        { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', required: true });
+      if (current) fields.push({ ...toggle('keepOwner', 'Keep my MediaManager administrator login'),
+        description: clean(current.name), defaultValue: firstRun });
+      const visibleWhen = current ? { fieldId: 'keepOwner', equals: false } : undefined;
+      fields.push({ ...person('owner', tr('Administrator')), visibleWhen, ...current && { defaultValue: current.id } },
+        { id: 'password', label: tr('New password'), kind: 'secret', required: true, visibleWhen },
+        { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', required: true, visibleWhen });
     }
     users.forEach((user, i) => fields.push(person('user' + i, clean(user.name) + ' · ' + clean(user.id) + ' → Emby')));
     const reused = plan.metadataMode === 'reuse';
@@ -254,7 +258,8 @@ export function migrationFlow(context, send) {
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
-      if (values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'));
+      const retain = current && values.keepOwner === true;
+      if (!retain && values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'));
       const pairs = users.map((user, i) => [user.id, values['user' + i]]);
       if (new Set(pairs.map(pair => pair[1])).size !== pairs.length) return review(route, id, plan, reason('accounts'));
       running = id;
@@ -262,7 +267,9 @@ export function migrationFlow(context, send) {
       try {
         const started = await send({ action: 'execute', id, confirm: true, maintenance: true, exclusive: reused,
           ...remote && { transfer: true },
-          owner: values.owner, password: values.password, repeat: values.repeat, users: Object.fromEntries(pairs) }, signal);
+          ...retain ? { keepOwner: true, owner: current.id } : {
+            owner: values.owner, password: values.password, repeat: values.repeat },
+          users: Object.fromEntries(pairs) }, signal);
         if (started.problem) return outcome(started);
         if (started.id !== id || started.direction !== direction) throw Error('response');
         return outcome(started);
