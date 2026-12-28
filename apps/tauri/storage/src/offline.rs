@@ -90,6 +90,8 @@ pub struct DownloadItem {
     slot_id: String,
     item_id: String,
     version_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_source_id: Option<String>,
     pub title: String,
     edition: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +116,10 @@ impl DownloadItem {
             && self.version_id == key.version_id
             && !self.item_id.is_empty()
             && !self.version_id.is_empty()
+            && self
+                .media_source_id
+                .as_ref()
+                .is_none_or(|id| !id.trim().is_empty())
             && !self.title.trim().is_empty()
             && self.title.len() <= 8192
             && matches!(self.media_type.as_str(), "movie" | "episode")
@@ -593,7 +599,11 @@ impl MediaStore {
         }
         let mut item = row.item;
         if let Some(record) = self
-            .watch_progress(&key.slot_id, &key.item_id, &key.version_id)
+            .watch_progress(
+                &key.slot_id,
+                &key.item_id,
+                item.media_source_id.as_ref().unwrap_or(&key.version_id),
+            )
             .map_err(database)?
         {
             item.position = if record.played && record.position_seconds >= record.duration_seconds {
@@ -614,11 +624,11 @@ impl MediaStore {
         now: i64,
     ) -> Result<()> {
         let transaction = self.download_transaction()?;
-        self.open_download(key)?;
+        let (_, item) = self.open_download(key)?;
         self.upsert_watch_progress(&WatchProgress {
             slot_id: key.slot_id.clone(),
             item_id: key.item_id.clone(),
-            media_source_id: key.version_id.clone(),
+            media_source_id: item.media_source_id.unwrap_or(item.version_id),
             position_seconds: if ended { duration } else { position },
             duration_seconds: duration,
             played: ended,
@@ -689,7 +699,12 @@ mod tests {
     fn only_a_current_owner_can_publish_or_resume_a_download() {
         let (dir, db, key) = fixture();
         db.downloads_available().unwrap();
-        let task = start(&db, &key);
+        let mut original = item(&key);
+        original.media_source_id = Some("stream".into());
+        let task = db
+            .claim_download(key.clone(), Some(original))
+            .unwrap()
+            .unwrap();
         let tag = Some("\"tag\"".to_owned());
         db.begin_response(&task, false, Some(8), tag.clone())
             .unwrap();
@@ -732,6 +747,21 @@ mod tests {
             .unwrap();
         let (file, data) = again.open_download(&key).unwrap();
         assert_eq!(data.position, 17.);
+        assert_eq!(data.media_source_id.as_deref(), Some("stream"));
+        assert!(
+            again
+                .watch_progress("a", "movie", "edition")
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            again
+                .watch_progress("a", "movie", "stream")
+                .unwrap()
+                .unwrap()
+                .position_seconds,
+            17.
+        );
         assert_eq!(data.segments[0].kind, "intro");
         assert_eq!(fs::read(&file).unwrap(), b"abcdefgh");
         db.save_download_position(&key, 48., 50., true, 1100)

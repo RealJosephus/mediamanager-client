@@ -504,7 +504,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
               <span className="mm-scope-item-title">{card.metadataPageLabel || t('catalog:editMetadata')}</span>
             </button>}
             {downloadable && <DownloadAction menu disabled={saving} source={source}
-              target={{ slotId: slot.slotId, itemId: card.id, versionId: card.versionId }}
+              target={{ slotId: slot.slotId, itemId: card.id, mediaSourceId: card.versionId }}
               save={() => activate('download')} manage={item => { setDialog(undefined); actions.download?.(item); }} />}
             {card.canHideFromResume && (
               <button type="button" className="mm-scope-item" disabled={saving}

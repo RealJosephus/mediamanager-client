@@ -90,6 +90,19 @@ async function fixture(t: TestContext) {
   return { db, files, chunks, store, worker };
 }
 
+test('resuming a saved original uses its stored playback source across workers', async t => {
+  const { store, worker } = await fixture(t);
+  const copy = { ...item, versionId: 'original', mediaSourceId: 'stream' };
+  await worker().start(copy, async () => full('original bytes'), copy);
+  const key = { slotId: copy.slotId, itemId: copy.itemId, versionId: copy.versionId };
+  await worker().savePosition(key, 17, 100, false);
+  assert.equal((await worker().open(key)).item.position, 17);
+  assert.equal((await store.getWatchProgress(copy.slotId, copy.itemId, 'stream'))?.positionSeconds, 17);
+  assert.equal(await store.getWatchProgress(copy.slotId, copy.itemId, 'original'), null);
+  await worker().savePosition(key, 96, 100, true);
+  assert.equal((await worker().open(key)).item.position, 0);
+});
+
 test('download rows, bytes and local playback positions stay with their account and edition through deletion and logout', async t => {
   const { store, chunks, worker } = await fixture(t);
   const downloads = worker(), anotherTab = worker();

@@ -5,6 +5,8 @@ import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from './offl
 
 export interface DownloadKey { slotId: string; itemId: string; versionId: string }
 export interface DownloadItem extends DownloadKey {
+  /** Watch history uses the playback source, which can differ from the offline file key. */
+  mediaSourceId?: string;
   title: string;
   edition: string;
   extension?: string;
@@ -295,7 +297,7 @@ export class OfflineDownloads {
         throw new Error('missing');
       }
       const item = record.item;
-      const progress = await this.watch.getWatchProgress(key.slotId, key.itemId, key.versionId);
+      const progress = await this.watch.getWatchProgress(key.slotId, key.itemId, item.mediaSourceId ?? item.versionId);
       const position = progress ? (progress.played && progress.positionSeconds >= progress.durationSeconds ? 0 : progress.positionSeconds) : item.position;
       return { item: { ...item, position }, file };
     });
@@ -303,8 +305,10 @@ export class OfflineDownloads {
 
   async savePosition(key: DownloadKey, position: number, duration: number, ended: boolean) {
     await this.withSlot(key.slotId, async () => {
-      if ((await this.read(key))?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
-      await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId: key.itemId, mediaSourceId: key.versionId,
+      const record = await this.read(key);
+      if (record?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
+      await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId: key.itemId,
+        mediaSourceId: record.item.mediaSourceId ?? record.item.versionId,
         positionSeconds: Math.max(0, ended ? duration : position), durationSeconds: Math.max(0, duration), played: ended, synced: false });
     });
   }
