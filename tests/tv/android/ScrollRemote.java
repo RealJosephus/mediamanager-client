@@ -10,8 +10,10 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 
 public final class ScrollRemote extends Instrumentation {
+    private boolean reverse;
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        reverse = arguments != null && "up".equals(arguments.getString("direction"));
         start();
     }
 
@@ -24,7 +26,7 @@ public final class ScrollRemote extends Instrumentation {
                 SystemClock.sleep(Math.max(0, next - SystemClock.uptimeMillis()));
                 long down = SystemClock.uptimeMillis();
                 for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
-                    KeyEvent key = new KeyEvent(down, SystemClock.uptimeMillis(), action, KeyEvent.KEYCODE_DPAD_DOWN,
+                    KeyEvent key = new KeyEvent(down, SystemClock.uptimeMillis(), action, reverse ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN,
                         0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_DPAD);
                     if (!input.injectInputEvent(key, true)) throw new IllegalStateException("The remote key was rejected");
                 }

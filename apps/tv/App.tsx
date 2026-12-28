@@ -22,6 +22,7 @@ type Screen = { kind: "library" } | { kind: "server-library" } | { kind: "add" }
   | { kind: "manage" } | { kind: "confirm"; version: CachedVersion; from: 'manage' | 'library' }
   | { kind: "stream"; item: CachedMedia } | { kind: "notices"; text: string };
 const keyForItem = (item: CachedMedia) => item.uri;
+const AndroidGrid = Platform.OS === "android" ? requireNativeView<ViewProps & { count: number; columns: number }>("TVGridFocus") : null;
 const AndroidThumbnail = Platform.OS === "android" ? requireNativeView<ViewProps & { source?: string }>("TVThumbnail") : null;
 const nativeNotices = requireOptionalNativeModule<{ thirdPartyNotices?(): string }>("TVPlayback");
 const styles = StyleSheet.create({
@@ -44,9 +45,10 @@ function MediaGrid({ items, kind, returnTo, open, manage }: {
 }) {
   const index = Math.max(0, items.findIndex(item => item.uri === returnTo));
   const preferred = items[index]?.uri;
-  const tile = useCallback(({ item, target }: ListRenderItemInfo<CachedMedia>) => {
+  const tile = useCallback(({ item, target, index: cellIndex }: ListRenderItemInfo<CachedMedia>) => {
     const cell = target === "Cell";
     return <Pressable accessibilityRole="imagebutton" accessibilityLabel={item.name} focusable={cell}
+      nativeID={AndroidGrid && cell ? "tv-grid-item-" + cellIndex : undefined}
       scrollSnapAlign={Platform.OS === "android" && cell ? "center" : undefined}
       hasTVPreferredFocus={cell && item.uri === preferred} onPress={() => open(item)}
       onLongPress={() => manage(item)}
@@ -58,11 +60,12 @@ function MediaGrid({ items, kind, returnTo, open, manage }: {
       <Text numberOfLines={1} className="pt-2 text-ink text-lg font-medium">{item.name}</Text>
     </Pressable>;
   }, [kind, open, preferred, manage]);
-  return <FlashList data={items} renderItem={tile} keyExtractor={keyForItem}
+  const list = <FlashList data={items} renderItem={tile} keyExtractor={keyForItem}
     snapToAlignment={Platform.OS === "android" ? "item" : undefined}
     scrollAnimationDuration={Platform.OS === "android" ? 180 : undefined}
     scrollAnimationEasing={Platform.OS === "android" ? "ease-out" : undefined}
     numColumns={4} initialScrollIndex={index} drawDistance={480} />;
+  return AndroidGrid ? <AndroidGrid count={items.length} columns={4} style={{ flex: 1 }}>{list}</AndroidGrid> : list;
 }
 
 export function App() {

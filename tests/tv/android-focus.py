@@ -1009,10 +1009,15 @@ def test_cached_media():
         assert abs(focused_width - resting_width * 1.035) <= 2, (focused_width, resting_width)
     delivered = adb("shell", "am", "instrument", "-w", "dev.mediamanager.tv.fixtures/.ScrollRemote")
     assert b"Delivered 36 D-pad presses" in delivered, delivered
-    name = wait_focus(r"Photo \d{3}\.png")
-    index = int(name[6:9])
-    assert index == 2 + 36 * 4, (index, name)
+    index = 2 + 36 * 4
+    name = wait_focus(re.escape(f"Photo {index:03d}.png"))
     check_thumbnail(index, centered=True)
+    for direction, expected in (("up", 2), ("down", index)):
+        delivered = adb("shell", "am", "instrument", "-w", "-e", "direction", direction,
+                        "dev.mediamanager.tv.fixtures/.ScrollRemote")
+        assert b"Delivered 36 D-pad presses" in delivered, delivered
+        wait_focus(re.escape(f"Photo {expected:03d}.png"))
+        check_thumbnail(expected, centered=expected == index)
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_CENTER")
     wait_focus("Back to photos")
     pixel = wait_pixel("photo", color(index))

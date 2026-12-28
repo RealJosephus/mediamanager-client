@@ -1,5 +1,5 @@
 {
   "platforms": ["android", "apple"],
   "apple": { "modules": ["TVPlaybackModule", "TVDanmakuModule", "TVTypographyModule", "TVMediaCacheModule", "TVNetworkModule"], "podspecPath": "apple/TVPlayback.podspec" },
-  "android": { "modules": ["dev.mediamanager.tv.playback.TVPlaybackModule", "dev.mediamanager.tv.playback.TVThumbnailModule", "dev.mediamanager.tv.playback.TVDanmakuModule", "dev.mediamanager.tv.playback.TVTypographyModule", "dev.mediamanager.tv.playback.TVMediaCacheModule", "dev.mediamanager.tv.playback.TVNetworkModule"] }
+  "android": { "modules": ["dev.mediamanager.tv.playback.TVPlaybackModule", "dev.mediamanager.tv.playback.TVThumbnailModule", "dev.mediamanager.tv.playback.TVGridFocusModule", "dev.mediamanager.tv.playback.TVDanmakuModule", "dev.mediamanager.tv.playback.TVTypographyModule", "dev.mediamanager.tv.playback.TVMediaCacheModule", "dev.mediamanager.tv.playback.TVNetworkModule"] }
 }
