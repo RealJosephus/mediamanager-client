@@ -35,7 +35,7 @@ for (const [engine, secure, backend] of [
       Alice: { id: 'a'.repeat(32), token: 'c'.repeat(32), title: 'Alice’s movie' },
       Bob: { id: 'b'.repeat(32), token: 'd'.repeat(32), title: 'Bob’s movie' },
     };
-    const signIns = [], logouts = [], transfers = [];
+    const signIns = [], logouts = [], transfers = [], sent = [];
     let mode = 'complete';
     const downloading = Promise.withResolvers(), cancelled = Promise.withResolvers();
     let programsChecked = 0, escaped = 0, probes = 0, authRequests = 0;
@@ -84,6 +84,10 @@ for (const [engine, secure, backend] of [
         const size = Number(new URL(request.url, 'http://localhost').searchParams.get('Size'));
         if (request.method !== 'GET' || ![131072, 524288, 1048576, 2097152].includes(size)) return json(400, {});
         transfers.push({ account: account.id, size });
+        const packet = { size, mode, closed: false, finished: false };
+        sent.push(packet);
+        response.once('finish', () => { packet.finished = true; });
+        response.once('close', () => { packet.closed = true; });
         const headers = { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' };
         if (mode === 'short') return response.writeHead(200, headers).end(Buffer.alloc(size - 1));
         response.writeHead(200, { ...headers, 'Content-Length': size });
@@ -273,10 +277,34 @@ for (const [engine, secure, backend] of [
       assert.deepEqual(transfers.splice(0), Array.from({ length: 2 }, () => ({ account: accounts.Alice.id, size: 131072 })));
       mode = 'complete';
     }
+    // HTTP 200 alone does not distinguish an interrupted worker body from
+    // a completed download that failed validation. Record only sizes and
+    // timings for the synthetic samples, never account IDs or request data.
+    const received = [], timings = [];
+    pages[0].on('requestfinished', request => {
+      if (new URL(request.url()).pathname !== '/media/Playback/BitrateTest') return;
+      const completion = { duration: Math.round(request.timing().responseEnd), bytes: null };
+      received.push(completion);
+      void request.sizes().then(sizes => { completion.bytes = sizes.responseBodySize; }, () => {});
+    });
     await observeStep(t, 'account speed measurement', [pages[0]], async () => {
       await start.click();
-      await alice.getByRole('status').filter({ hasText: /Mbps · .* MiB downloaded/ }).waitFor();
-    }, () => ({ engine: engine.name(), backend, sizes: transfers.map(entry => entry.size) }));
+      const result = alice.getByRole('status').filter({ hasText: /Mbps · .* MiB downloaded/ });
+      try {
+        await result.or(alice.getByRole('alert')).first().waitFor();
+        assert.ok(await result.isVisible(), 'The server speed test failed after clicking Test speed');
+      } catch (error) {
+        for (const worker of pages[0].workers().filter(worker => worker.url().includes('library-worker'))) {
+          timings.push(await Promise.race([
+            worker.evaluate(() => performance.getEntriesByType('resource')
+              .filter(entry => new URL(entry.name).pathname === '/media/Playback/BitrateTest')
+              .map(entry => [Math.round(entry.duration), entry.encodedBodySize, entry.decodedBodySize])).catch(() => []),
+            new Promise(resolve => setTimeout(() => resolve('unresponsive'), 1500)),
+          ]));
+        }
+        throw error;
+      }
+    }, () => ({ engine: engine.name(), backend, sent, received, timings }));
     const sizes = [131072, 524288, 1048576, 2097152, 2097152];
     assert.ok(transfers.length >= 1 && transfers.length <= sizes.length);
     assert.deepEqual(transfers, sizes.slice(0, transfers.length).map(size => ({ account: accounts.Alice.id, size })));
