@@ -958,9 +958,16 @@ def test_live_guide():
     # accessibility tree. Submit the query before inspecting the results.
     remote("ENTER")
     wait_focus("Director 12", keyboard_closed=True)
-    wait_button("Director 12")
-    wait_button("Director 5", present=False)
-    wait_button("Off", present=False)
+    # Filtering the primary menu can reveal the secondary menu's Off
+    # option below it. Inspect the complete primary radio group in order.
+    snapshot = window()
+    primary = next(i for i, node in enumerate(snapshot) if node.get("content-desc") == "Search · Subtitle track")
+    secondary = next(i for i, node in enumerate(snapshot) if node.get("content-desc") == "Search · Secondary subtitles")
+    results = [control_label(node) for node in snapshot[primary + 1:secondary]
+               if node.get("class") == "android.widget.RadioButton"]
+    assert results == ["Director 12"], results
+    assert snapshot[primary].get("text") == "12"
+    assert snapshot[secondary].get("text") != "12"
     wait_button("Clear search")
     remote("BACK")
     wait_focus("Audio and subtitles")
