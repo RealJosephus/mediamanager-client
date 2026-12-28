@@ -13,7 +13,8 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
-import { localizeConnectionGuide, validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
+import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
+  validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationRoute } from '../../packages/plugins/source-mediamanager/migration-route.mjs';
 import { migrationFlow } from '../../packages/plugins/source-mediamanager/migration-flow.mjs';
 
@@ -39,6 +40,40 @@ test('all four directions distinguish the two deployments, operator access and s
     }
   }
   assert.equal(keys.size, 128);
+});
+
+test('Emby account choices use confirmed roles and identities, never the first account or a name alone', async () => {
+  const child = { name: 'Child', id: randomUUID() }, owner = { name: 'Owner', id: randomUUID(), administrator: true };
+  const other = { name: 'Other', id: randomUUID(), administrator: true };
+  const signal = new AbortController().signal;
+  const form = async (direction, embyAccounts, managerAccounts = [], currentOwner) => {
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/local', template: true };
+      assert.equal(body.action, 'review');
+      return { id: randomUUID(), plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+        availableBytes: '1024', managerAccounts, embyAccounts, currentOwner } };
+    }, true);
+    await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+    const page = await flow.submit({ stopped: true, name: 'new' }, signal);
+    assert.ok(validateUiSchema(page.schema).valid);
+    return { flow, schema: page.schema, values: defaultValuesForSchema(page.schema) };
+  };
+  const single = await form('from-emby', [child, owner], [], child.id);
+  assert.equal(single.values.owner, owner.id);
+  assert.equal(single.values.keepOwner, undefined);
+  const many = await form('from-emby', [child, owner, other]);
+  assert.throws(() => pluginInputValues(many.schema, { ...many.values, password: 'a', repeat: 'a' }), /Administrator/);
+  const retry = await many.flow.submit({ owner: other.id, password: 'secret-one', repeat: 'secret-two', confirm: true }, signal);
+  assert.equal(defaultValuesForSchema(retry.schema).owner, other.id);
+  assert.doesNotMatch(JSON.stringify(retry), /secret-/);
+  const outbound = await form('to-emby', [child, owner, other], [owner, { name: other.name, id: randomUUID() }]);
+  assert.equal(outbound.values.user0, owner.id);
+  assert.throws(() => pluginInputValues(outbound.schema, outbound.values), /Other/);
+  const choices = outbound.schema.sections[0].fields.find(field => field.id === 'user1').options;
+  assert.equal(choices.find(option => !option.disabled).value, other.id);
+  const duplicate = await outbound.flow.submit({ ...outbound.values, confirm: true, user1: owner.id }, signal);
+  assert.match(duplicate.description, /different Emby account/);
+  assert.equal(defaultValuesForSchema(duplicate.schema).user1, owner.id);
 });
 
 test('database-only SSH delivery is opt-in and bound to the receiver advertised by the server', async () => {

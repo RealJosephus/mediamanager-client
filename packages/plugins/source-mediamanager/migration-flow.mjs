@@ -9,7 +9,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceConnectionFlow} Flow */
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
-/** @typedef {{id:string,name:string}} Account */
+/** @typedef {{id:string,name:string,administrator?:boolean}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,metadata?:string,metadataMode:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
@@ -222,26 +222,39 @@ export function migrationFlow(context, send, firstRun = false) {
       return review(route, data.id, data.plan);
     });
   }
-  /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan @param {string} [problem] @returns {Page} */
-  function review(route, id, plan, problem = '') {
+  /** @param {ReturnType<typeof migrationRoute>} route @param {string} id @param {Review} plan
+   * @param {string} [problem] @param {Values} [prior] @returns {Page} */
+  function review(route, id, plan, problem = '', prior = {}) {
     const { embyAccounts: accounts, managerAccounts: users, storage } = plan;
     if (users.length > 110 || accounts.length > 1000)
       return show(3, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     /** @type {Field[]} */
     const fields = [];
-    /** @param {string} key @param {string} title @returns {Field} */
-    const person = (key, title) => ({ kind: 'select', id: key, label: title, required: true,
-      options: accounts.map(a => ({ label: clean(a.name) + ' · ' + clean(a.id), value: a.id })) });
-    const current = direction === 'from-emby' ? accounts.find(a => a.id === plan.currentOwner) : undefined;
+    const admins = accounts.filter(a => a.administrator === true);
+    // The host normally defaults a select to its first option. An arbitrary
+    // account must never acquire administrator rights or another user's data.
+    /** @param {string} key @param {string} title @param {Account} [match] @param {string} [hint] @returns {Field} */
+    function person(key, title, match, hint) {
+      const selected = accounts.find(a => a.id === prior[key]) ?? match;
+      const ordered = hint ? [...accounts.filter(a => a.name === hint), ...accounts.filter(a => a.name !== hint)] : accounts;
+      return { kind: 'select', id: key, label: title, required: true,
+        ...selected && { defaultValue: selected.id },
+        options: [...selected ? [] : [{ value: 'choose', label: tr('Choose an Emby account'), disabled: true }],
+          ...ordered.map(a => ({ label: clean(a.name) + ' · ' + clean(a.id), value: a.id }))] };
+    }
+    const current = direction === 'from-emby' ? admins.find(a => a.id === plan.currentOwner) : undefined;
     if (direction === 'from-emby' && accounts.length) {
       if (current) fields.push({ ...toggle('keepOwner', 'Keep my MediaManager administrator login'),
-        description: clean(current.name), defaultValue: firstRun });
+        description: clean(current.name), defaultValue: prior.keepOwner ?? firstRun });
       const visibleWhen = current ? { fieldId: 'keepOwner', equals: false } : undefined;
-      fields.push({ ...person('owner', tr('Administrator')), visibleWhen, ...current && { defaultValue: current.id } },
+      fields.push({ ...person('owner', tr('Administrator'), current ?? (admins.length === 1 ? admins[0] : undefined)), visibleWhen },
         { id: 'password', label: tr('New password'), kind: 'secret', required: true, visibleWhen },
         { id: 'repeat', label: tr('Repeat new password'), kind: 'secret', required: true, visibleWhen });
     }
-    users.forEach((user, i) => fields.push(person('user' + i, clean(user.name) + ' · ' + clean(user.id) + ' → Emby')));
+    users.forEach((user, i) => {
+      const match = accounts.find(a => a.id === user.id && a.name === user.name);
+      fields.push(person('user' + i, clean(user.name) + ' · ' + clean(user.id) + ' → Emby', match, user.name));
+    });
     const reused = plan.metadataMode === 'reuse';
     const remote = plan.receiver;
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
@@ -261,14 +274,15 @@ export function migrationFlow(context, send, firstRun = false) {
         : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
-      tr('MediaManager will be offline during conversion. Check progress again after it restarts.'),
+      tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ], fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
-      if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'));
+      if (!values.confirm || reused && !values.exclusive) return review(route, id, plan, reason('confirm'), values);
       const retain = current && values.keepOwner === true;
-      if (!retain && values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'));
+      if (!retain && values.password !== values.repeat) return review(route, id, plan, tr('Passwords do not match.'), values);
       const pairs = users.map((user, i) => [user.id, values['user' + i]]);
-      if (new Set(pairs.map(pair => pair[1])).size !== pairs.length) return review(route, id, plan, reason('accounts'));
+      if (new Set(pairs.map(pair => pair[1])).size !== pairs.length)
+        return review(route, id, plan, tr('Choose a different Emby account for each person.'), values);
       running = id;
       reviewed = '';
       try {
@@ -302,8 +316,8 @@ export function migrationFlow(context, send, firstRun = false) {
       ...receiver && { visibleWhen: { fieldId: 'receiver', equals: false } },
       defaultValue: String(prior.name ?? route.targetName + '-new') });
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
-    if (route.canCompact) fields.push(toggle('compact', 'Reserve the stopped local SQLite database to save space'));
-    if (route.inbound && route.canReuse) fields.push(toggle('reuse', 'Reuse the original metadata folder'));
+    if (route.canCompact) fields.push({ ...toggle('compact', 'Reserve the stopped local SQLite database to save space'), defaultValue: prior.compact === true });
+    if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'), defaultValue: prior.reuse === true });
     const external = route.inbound || direction === 'to-emby' && settings.template === true;
     if (external) fields.push(toggle('stopped', 'The other server is stopped'));
     return show(2, 'Folders', [problem, clean(settings.workspace), ...tips], fields, 'Review', async (values, signal) => {
