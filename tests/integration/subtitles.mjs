@@ -10,7 +10,7 @@ import { readRemoteSubtitle } from '../../packages/libmedia-custom/src/remote-su
 import { parseSami, samiStates } from '../../packages/libmedia-custom/src/sami.ts';
 import { documentText } from '../../packages/libmedia-custom/src/document-text.ts';
 import subtitleLabels from '../../packages/plugins/subtitle-labels.mjs';
-import { downloadTask } from './download-task.mjs';
+import { downloadTask, restoreDownloadOptions } from './download-task.mjs';
 
 export const subtitleSample = '1\r\n00:00:01,000 --> 00:00:04,000\r\nAt the observatory\r\n\r\n';
 
@@ -427,7 +427,8 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
       assert.deepEqual(updated.MediaStreams.filter(row => row.Type === 'Subtitle' && row.IsExternal)
         .map(row => [row.Language, row.IsHearingImpaired]), [['jpn', true]]);
     } finally {
-      await provision('/Library/VirtualFolders/LibraryOptions', original);
+      await restoreDownloadOptions({ request, provision }, original,
+        ['SubtitleDownloadLanguages', 'SubtitleFetcherOrder', 'DisabledSubtitleFetchers']);
     }
     await verify(manager, 'jpn', /At the observatory/);
   });

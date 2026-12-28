@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
-import { downloadTask } from './download-task.mjs';
+import { downloadTask, restoreDownloadOptions } from './download-task.mjs';
 
 export async function verifyLinkedLyrics(account, viewer, id, first) {
   const details = await account.loadAdminState('metadata:' + id, 'form');
@@ -172,7 +172,7 @@ async function verifyLyricTask(t, account, { runtime, root, request, provision }
     await assert.rejects(account.saveAdminState({ [field]: rows }, beforeDisable.baselineSnapshot), /configuration-changed/);
     assert.deepEqual((await read()).LibraryOptions.DisabledLyricFetchers, ['Ferry Lyrics']);
   } finally {
-    await provision('/Library/VirtualFolders/LibraryOptions', original);
+    await restoreDownloadOptions({ request, provision }, original, ['LyricFetcherOrder', 'DisabledLyricFetchers']);
   }
 }
 
