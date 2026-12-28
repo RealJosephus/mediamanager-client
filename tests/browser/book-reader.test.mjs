@@ -297,9 +297,31 @@ for (const { engine, crossOrigin } of cases) test(engine.name() + (crossOrigin ?
   await page.getByText(/^[1-9]\d*% read$/).waitFor();
   await back();
   assert.ok(saves.some(entry => entry.format === 'epub' && entry.body.PlaybackPositionTicks > 0 && entry.body.PlaybackPositionTicks <= 10000000));
+  // Hold actual worker calls, keeping the real storage, values and decode path.
+  await page.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    const pending = window.readerPreferences = new Map();
+    Worker.prototype.postMessage = function (...args) {
+      const [command] = args;
+      if (command?.method === 'readPreference' && ['reader_theme', 'reader_spread'].includes(command.args[0])) {
+        pending.set(command.args[0], () => send.apply(this, args));
+        if (pending.size === 2) Worker.prototype.postMessage = send;
+      } else send.apply(this, args);
+    };
+  });
   await open('EPUB Text');
-  await chapter('The second chapter');
+  await page.waitForFunction(() => window.readerPreferences.size === 2);
+  await page.evaluate(() => window.readerPreferences.get('reader_spread')());
+  await volume.locator('.reader-progress').waitFor();
+  assert.equal(await volume.getAttribute('data-paper'), null);
+  assert.equal(await content.locator('foliate-view').count(), 0);
+  await page.evaluate(() => {
+    window.readerPreferences.get('reader_theme')();
+    delete window.readerPreferences;
+  });
+  const reopened = await chapter('The second chapter');
   assert.equal(await volume.getAttribute('data-paper'), 'sepia');
+  assert.equal(await reopened.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(246, 244, 238)');
   await back();
   for (const title of ['Ranged Comic', 'RAR Comic', 'Solid Archive Comic', 'TAR Comic']) {
     fileUnavailable = title === 'Ranged Comic' && !crossOrigin;

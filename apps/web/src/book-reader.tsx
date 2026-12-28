@@ -133,7 +133,8 @@ export default function BookReader({ book, source, release, back }: {
   const paperPreference = usePreference(source, 'reader_theme', 'light');
   const { cjk, formatLocale } = useDeviceFormats();
   const pageMode = usePreference(source, 'reader_spread', 'auto');
-  const theme = paperPreference.value;
+  const ready = paperPreference.loaded && pageMode.loaded;
+  const theme = paperPreference.loaded ? paperPreference.value : 'dark';
   const [height, setHeight] = useState(0);
   const [viewport, setViewport] = useState(() => [innerWidth, innerHeight] as const);
   const { stage, expanded, explicit, inactive, toggle, wake, hide } = useReaderDisplay(
@@ -198,6 +199,9 @@ export default function BookReader({ book, source, release, back }: {
   }, [book.signal, back]);
 
   useEffect(() => {
+    // Both paper and spread affect the first layout and its saved position.
+    // Do not start a rendition in the fallback style while storage is opening.
+    if (!ready) return;
     const controller = new AbortController();
     const signal = book.signal ? AbortSignal.any([controller.signal, book.signal]) : controller.signal;
     const host = surface.current;
@@ -256,7 +260,7 @@ export default function BookReader({ book, source, release, back }: {
       }
     })();
     return () => { void shutdown().catch(() => undefined); };
-  }, [book, wake, accept, openAttempt]);
+  }, [book, wake, accept, openAttempt, ready]);
 
   // Comics scale in CSS. Loading a new blob on resize would re-read the archive
   // even when a keyboard or a sync notice is all that changed.
@@ -423,7 +427,7 @@ export default function BookReader({ book, source, release, back }: {
   }
   const location = reader?.mode === 'epub' ? reader.book.view.lastLocation : undefined;
   return <article ref={stage} className={'book-reader' + (expanded ? ' expanded' : '') + (inactive ? ' inactive' : '')}
-    data-paper={theme} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
+    data-paper={ready ? theme : undefined} data-theme={expanded ? theme : 'dark'} style={{ '--paper': paper, '--paper-ink': ink } as CSSProperties}
     aria-busy={busy} onPointerDownCapture={event => { event.currentTarget.dataset.input = 'pointer'; }}
     onKeyDownCapture={event => { event.currentTarget.dataset.input = event.key === 'Tab' ? 'tab' : 'keyboard'; }}
     onKeyDown={event => keyboard.current(event.nativeEvent)}>
