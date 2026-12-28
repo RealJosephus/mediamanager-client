@@ -10,6 +10,7 @@ import { readRemoteSubtitle } from '../../packages/libmedia-custom/src/remote-su
 import { parseSami, samiStates } from '../../packages/libmedia-custom/src/sami.ts';
 import { documentText } from '../../packages/libmedia-custom/src/document-text.ts';
 import subtitleLabels from '../../packages/plugins/subtitle-labels.mjs';
+import { downloadTask } from './download-task.mjs';
 
 export const subtitleSample = '1\r\n00:00:01,000 --> 00:00:04,000\r\nAt the observatory\r\n\r\n';
 
@@ -236,6 +237,8 @@ async function externalTracks(read, sourceId, count) {
 export async function verifySubtitleProvider(t, { runtime, root, id, read, request, provision, manager, emby,
   address, connectLinked, restoreLinked }) {
   const directory = join(root, 'caption-provider'), name = 'observatory-captions';
+  const film = (await read()).Name;
+  assert.ok(film);
   const page = 'metadata:subtitles:' + id, query = { queryLanguage: 'jpn', exactMatch: true, queryForced: 'no', queryImpaired: 'yes' };
   const bytes = Buffer.from(subtitleSample);
   let downloads = 0, concurrentFailure;
@@ -270,6 +273,7 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
     '  await context.register("subtitle", { name: "Observatory Captions", supportedMediaTypes: ["Movie"],',
     '    async search(request, { signal }) {',
     '      signal.throwIfAborted();',
+    '      if (request.IsAutomated && request.Name !== ' + JSON.stringify(film) + ') return [];',
     '      if (request.TwoLetterISOLanguageName !== "ja" || !request.IsPerfectMatch) return [];',
     '      return [{ id: "evening", Name: "Evening edition", Format: "srt", IsHashMatch: true,',
     '        ThreeLetterISOLanguageName: "jpn", Forced: false, HearingImpaired: true },',
@@ -389,6 +393,43 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
     await assert.rejects(open(), /forbidden/);
     assert.deepEqual(rights(await account()), [false, false, false]);
     assert.equal(downloads, 7);
+  });
+  await t.test('subtitle language and provider selection apply to both scheduled downloads and a full movie refresh', async () => {
+    const library = (await manager.loadAdminState('libraries')).pages.find(page => page.label === 'Movies');
+    assert.ok(library);
+    const start = await downloadTask(manager, runtime, 'TaskDownloadMissingSubtitles');
+    const original = (await (await request('Library/VirtualFolders')).json()).find(folder => folder.Name === 'Movies');
+    const field = 'options.SubtitleFetchers', languages = 'options.SubtitleDownloadLanguages';
+    const options = await manager.loadAdminState(library.value);
+    const rows = options.values[field];
+    assert.deepEqual(rows.map(row => [row.name, row.enabled]), [['Observatory Captions', 'yes']]);
+    const refresh = () => runtime.metadata.refresh(id, { MetadataRefreshMode: 'FullRefresh', ImageRefreshMode: 'None' });
+    try {
+      const active = await manager.saveAdminState({ [languages]: ['jpn'] }, options.baselineSnapshot);
+      assert.deepEqual(active.values[languages], ['jpn']);
+      await start();
+      const [track] = await externalTracks(read, id, 1);
+      assert.equal(track.Language, 'jpn');
+      assert.equal(track.IsHearingImpaired, true);
+      await start();
+      assert.equal(downloads, 8, 'The same subtitle is never fetched twice');
+      const off = await manager.saveAdminState({ [field]: [{ ...rows[0], enabled: 'no' }] }, active.baselineSnapshot);
+      assert.equal(off.values[field][0].enabled, 'no');
+      await verify(manager, 'jpn', /At the observatory/);
+      await refresh();
+      await start();
+      assert.equal(downloads, 8);
+      await externalTracks(read, id, 0);
+      await manager.saveAdminState({ [field]: rows }, off.baselineSnapshot);
+      await refresh();
+      assert.equal(downloads, 9);
+      const updated = (await read()).MediaSources.find(source => source.Id === id);
+      assert.deepEqual(updated.MediaStreams.filter(row => row.Type === 'Subtitle' && row.IsExternal)
+        .map(row => [row.Language, row.IsHearingImpaired]), [['jpn', true]]);
+    } finally {
+      await provision('/Library/VirtualFolders/LibraryOptions', original);
+    }
+    await verify(manager, 'jpn', /At the observatory/);
   });
   await runtime.plugins.setEnabled(name, false);
   const disabled = await search(manager);

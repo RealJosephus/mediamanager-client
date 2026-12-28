@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
+import { downloadTask } from './download-task.mjs';
 
 export async function verifyLinkedLyrics(account, viewer, id, first) {
   const details = await account.loadAdminState('metadata:' + id, 'form');
@@ -138,30 +139,11 @@ async function verifyLyricTask(t, account, { runtime, root, request, provision }
   assert.equal((await runtime.plugins.install(directory)).status, 'active');
   t.after(() => runtime.plugins.uninstall(name));
   const library = (await account.loadAdminState('libraries')).pages.find(page => page.label === 'Music');
-  const task = (await account.loadAdminState('tasks')).pages.find(page => page.labelKey === 'server:TaskDownloadMissingLyrics');
-  assert.ok(library && task);
+  assert.ok(library);
   const read = async () => (await (await request('Library/VirtualFolders')).json()).find(folder => folder.Name === 'Music');
   const original = await read();
   const field = 'options.LyricFetchers';
-  const start = async () => {
-    const id = task.value.slice(5);
-    const view = await account.loadAdminState(task.value);
-    const complete = Promise.withResolvers();
-    const done = ({ Result }) => { if (Result.Id === id) complete.resolve(Result.Status); };
-    const signal = AbortSignal.timeout(60_000);
-    const timeout = () => complete.resolve(signal.reason);
-    runtime.tasks.on('completed', done);
-    signal.addEventListener('abort', timeout, { once: true });
-    try {
-      const action = await account.performAdminAction('startTask:' + id, {}, view.baselineSnapshot);
-      assert.equal(action.messageCode, 'task.start');
-      assert.equal(await complete.promise, 'Completed');
-      assert.equal((await runtime.tasks.get(id)).LastExecutionResult.Status, 'Completed');
-    } finally {
-      runtime.tasks.off('completed', done);
-      signal.removeEventListener('abort', timeout);
-    }
-  };
+  const start = await downloadTask(account, runtime, 'TaskDownloadMissingLyrics');
   try {
     const view = await account.loadAdminState(library.value);
     assert.ok(validateUiSchema(view.schema).valid);
