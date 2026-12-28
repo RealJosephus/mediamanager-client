@@ -1847,6 +1847,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(subtitleWrites.length, 2);
         assert.notEqual(subtitleWrites[0], subtitleWrites[1]);
       });
+      await child.test('the editor lists both DVD languages before offering to remove their shared file', async () => {
+        const [film] = (await catalog.browse(sidecarTitle, 0)).entries;
+        const view = await manager.loadAdminState('metadata:subtitles:' + film.id, 'form');
+        const removals = view.schema.sections.flatMap(section => section.fields).filter(field => field.id.startsWith('removeTrack'));
+        assert.equal(removals.length, 1);
+        assert.match(removals[0].confirmMessage, /\ben(?:g)?\b.*\n.*\bfr(?:a|e)?\b/i);
+        assert.ok(!JSON.stringify(view).includes(sidecars.movie));
+      });
       for (const extension of ['smi', 'sami']) await child.test('a viewer receives both language classes of an uploaded .' + extension, scenario =>
         verifySamiDocument(scenario, { editor: manager, viewer: catalog, types: playbackTypes, id: movie.id, read, extension }));
       await child.test('a restored subtitle manager loses write access after revocation', scenario =>

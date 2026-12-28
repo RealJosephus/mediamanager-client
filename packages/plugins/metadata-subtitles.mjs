@@ -110,13 +110,29 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     const local = 'Videos/' + id + '/Subtitles';
     /** @type {Field[]} */
     const fields = [];
+    // Both deletion APIs operate on the underlying file. A container or
+    // DVD index can back several independently selectable languages.
+    /** @type {Map<string | number, Row[]>} */
+    const files = new Map();
+    for (const track of tracks) {
+      if (limited || track.IsExternal !== true || track.IsExternalUrl || /^[a-z][\w+.-]*:\/\//i.test(track.Path ?? '')) continue;
+      const file = track.Path || track.Index;
+      const group = files.get(file) ?? [];
+      group.push(track);
+      files.set(file, group);
+    }
     for (const track of tracks) {
       const label = trackTitle(tr, track), external = track.IsExternal === true;
       fields.push({ kind: 'status-card', id: 'track' + track.Index, label, description: external ? tr('External file') : tr('Embedded track') });
-      if (!limited && external && !track.IsExternalUrl) {
+      const group = files.get(track.Path || track.Index);
+      if (group && group.at(-1) === track) {
         const name = 'removeTrack' + track.Index;
-        fields.push(action(name, tr('Remove subtitle {index}', { index: tr.number(track.Index) }),
-          tr('Delete {track} from {title}? This removes the file from the server.', { track: label, title })));
+        fields.push(group.length > 1
+          ? action(name, tr('Remove subtitle file ({count} tracks)', { count: tr.number(group.length) }),
+            tr('Delete the shared subtitle file for {title}? All of these tracks will be removed.\n{tracks}',
+              { title, tracks: group.map(row => trackTitle(tr, row)).join('\n') }))
+          : action(name, tr('Remove subtitle {index}', { index: tr.number(track.Index) }),
+            tr('Delete {track} from {title}? This removes the file from the server.', { track: label, title })));
         removals.set(name, local + '/' + track.Index + (linked ? '/Delete?MediaSourceId=' + encodeURIComponent(sourceId) : ''));
       }
     }

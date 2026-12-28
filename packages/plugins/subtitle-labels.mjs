@@ -1,6 +1,12 @@
 // Columns follow the language order in localize.mjs.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Any status": ["Any status", "不限", "不限", "不限", "すべて", "모두", "Beliebig", "Tous", "Cualquiera", "أي حالة", "כל מצב"],
+  "Yes": ["Yes", "是", "是", "是", "はい", "예", "Ja", "Oui", "Sí", "نعم", "כן"],
+  "No": ["No", "否", "否", "否", "いいえ", "아니요", "Nein", "Non", "No", "لا", "לא"],
+  "Not reported": ["Not reported", "未标明", "未標示", "未標示", "情報なし", "정보 없음", "Keine Angabe", "Non renseigné", "Sin especificar", "غير محدد", "לא צוין"],
+  "Remove subtitle file ({count} tracks)": ["Remove subtitle file ({count} tracks)", "移除字幕文件（{count} 条轨道）", "移除字幕檔案（{count} 條軌道）", "移除字幕檔案（{count} 條軌道）", "字幕ファイルを削除（{count} トラック）", "자막 파일 삭제(트랙 {count}개)", "Untertiteldatei entfernen ({count} Spuren)", "Supprimer le fichier de sous-titres ({count} pistes)", "Eliminar archivo de subtítulos ({count} pistas)", "إزالة ملف الترجمة ({count} مسارات)", "הסרת קובץ כתוביות ({count} רצועות)"],
+  "Delete the shared subtitle file for {title}? All of these tracks will be removed.\n{tracks}": ["Delete the shared subtitle file for {title}? All of these tracks will be removed.\n{tracks}", "删除《{title}》的共享字幕文件？以下轨道将一并移除。\n{tracks}", "刪除《{title}》的共用字幕檔案？以下軌道將一併移除。\n{tracks}", "刪除《{title}》的共用字幕檔案？以下軌道會一併移除。\n{tracks}", "「{title}」の共有字幕ファイルを削除しますか？次のトラックがすべて削除されます。\n{tracks}", "{title}의 공유 자막 파일을 삭제할까요? 다음 트랙이 모두 삭제됩니다.\n{tracks}", "Gemeinsame Untertiteldatei für „{title}“ löschen? Alle folgenden Spuren werden entfernt.\n{tracks}", "Supprimer le fichier de sous-titres partagé de « {title} » ? Toutes ces pistes seront supprimées.\n{tracks}", "¿Eliminar el archivo de subtítulos compartido de «{title}»? Se eliminarán todas estas pistas.\n{tracks}", "هل تريد حذف ملف الترجمة المشترك لـ {title}؟ ستتم إزالة كل هذه المسارات.\n{tracks}", "למחוק את קובץ הכתוביות המשותף של {title}? כל הרצועות הבאות יוסרו.\n{tracks}"],
   "Manage subtitles": ["Manage subtitles", "管理字幕", "管理字幕", "管理字幕", "字幕を管理", "자막 관리", "Untertitel verwalten", "Gérer les sous-titres", "Gestionar subtítulos", "إدارة الترجمة", "ניהול כתוביות"],
   "Subtitle language": ["Subtitle language", "字幕语言", "字幕語言", "字幕語言", "字幕言語", "자막 언어", "Untertitelsprache", "Langue des sous-titres", "Idioma de los subtítulos", "لغة الترجمة", "שפת הכתוביות"],
   "Forced subtitles": ["Forced subtitles", "强制字幕", "強制字幕", "強制字幕", "強制字幕", "강제 자막", "Erzwungene Untertitel", "Sous-titres forcés", "Subtítulos forzados", "ترجمة إجبارية", "כתוביות מאולצות"],

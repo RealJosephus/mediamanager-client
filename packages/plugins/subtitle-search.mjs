@@ -6,10 +6,22 @@ import { records } from './metadata-values.mjs';
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {import('./media-browser-admin.mjs').AdminField} Field */
-/** @typedef {{language: string, perfect: boolean, start: number}} Search */
+/** @typedef {'any' | 'yes' | 'no' | 'unknown'} Filter */
+/** @typedef {{language: string, perfect: boolean, forced: Filter, impaired: Filter, start: number}} Search */
 /** @typedef {{id: string, label: string, details: string, identity: string}} Candidate */
 
 const pageSize = 12;
+
+/** @param {unknown} value @returns {value is Filter} */
+function isFilter(value) {
+  return value === 'any' || value === 'yes' || value === 'no' || value === 'unknown';
+}
+
+/** Missing provider metadata is distinct from an explicit negative.
+ * @param {Filter} filter @param {unknown} value */
+function matches(filter, value) {
+  return filter === 'any' || filter === (value === true ? 'yes' : value === false ? 'no' : 'unknown');
+}
 
 /** @param {Translate} tr @param {Request} request @param {string} item @param {string} title
  * @param {readonly import('../plugin-sdk/src/index.ts').UiSchemaOption[]} choices
@@ -19,23 +31,32 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
   /** @param {Search} query */
   async function find(query) {
     const params = new URLSearchParams({ IsPerfectMatch: String(query.perfect) });
-    if (sourceId) params.set('MediaSourceId', sourceId);
+    if (sourceId) {
+      params.set('MediaSourceId', sourceId);
+      for (const [field, filter] of Object.entries({ IsForced: query.forced, IsHearingImpaired: query.impaired })) {
+        if (filter === 'yes' || filter === 'no') params.set(field, String(filter === 'yes'));
+      }
+    }
     const response = await request(base + encodeURIComponent(query.language) + '?' + params, { timeoutMs: 120000 });
     const data = await response.json();
     const seen = new Set();
     const results = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(results)) throw new Error('response');
-    return records(results).map(row => {
+    return records(results).flatMap(row => {
       const id = row.Id;
       if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..' || /[\\/\x00-\x1f]/.test(id) || seen.has(id)) {
         throw new Error('response');
       }
       seen.add(id);
+      // Some providers ignore server-side filters. Apply the same selection
+      // before pagination and when rechecking the chosen download.
+      const forced = row.Forced ?? row.IsForced, impaired = row.HearingImpaired ?? row.IsHearingImpaired;
+      if (!matches(query.forced, forced) || !matches(query.impaired, impaired)) return [];
       const label = [row.ProviderName, row.Name, row.Format, row.ThreeLetterISOLanguageName ?? row.Language]
         .filter(value => typeof value === 'string' && value).join(' · ');
       const details = [row.Author, row.Comment, tr.timestamp(row.DateCreated),
-        row.IsHashMatch && tr('Exact match'), (row.Forced || row.IsForced) && tr('Forced subtitles'),
-        (row.HearingImpaired || row.IsHearingImpaired) && tr('Hearing impaired'),
+        row.IsHashMatch && tr('Exact match'), forced === true && tr('Forced subtitles'),
+        impaired === true && tr('Hearing impaired'),
         row.AiTranslated && tr('AI translation'), row.MachineTranslated && tr('Machine translation'),
         Number.isFinite(row.FrameRate) && tr.number(row.FrameRate) + ' fps',
         Number.isFinite(row.CommunityRating) && '★ ' + tr.number(row.CommunityRating),
@@ -43,17 +64,22 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
         .filter(value => typeof value === 'string' && value).join(' · ');
       const identity = JSON.stringify([id, label, row.Author, row.Comment, row.DateCreated, row.IsHashMatch, row.Forced, row.IsForced,
         row.HearingImpaired, row.IsHearingImpaired, row.FrameRate, row.AiTranslated, row.MachineTranslated]);
-      return { id, label, details, identity };
+      return [{ id, label, details, identity }];
     });
   }
 
   const language = search?.language ?? choices.find(entry => entry.value === 'eng')?.value ?? choices[0]?.value;
   if (!language || !choices.some(option => option.value === language)) throw new Error('configuration-changed');
-  const values = { queryLanguage: language, exactMatch: search?.perfect ?? false };
+  const values = { queryLanguage: language, exactMatch: search?.perfect ?? false,
+    queryForced: search?.forced ?? 'any', queryImpaired: search?.impaired ?? 'any' };
+  const options = [{ value: 'any', label: tr('Any status') }, { value: 'yes', label: tr('Yes') },
+    { value: 'no', label: tr('No') }, { value: 'unknown', label: tr('Not reported') }];
   /** @type {Field[]} */
   const fields = [
     { id: 'queryLanguage', kind: 'select', label: tr('Subtitle language'), options: choices, required: true },
     { id: 'exactMatch', kind: 'switch', label: tr('Exact match') },
+    { id: 'queryForced', kind: 'select', label: tr('Forced subtitles'), options, required: true },
+    { id: 'queryImpaired', kind: 'select', label: tr('Hearing impaired'), options, required: true },
     action('searchSubtitles', tr('Search subtitles'), tr('Search subtitle providers for {title}?', { title })),
   ];
   /** @type {Map<string, Candidate>} */
@@ -84,11 +110,14 @@ export async function subtitleSearch(tr, request, item, title, choices, sourceId
 
   /** @param {string} id @param {Readonly<Record<string, unknown>>} draft */
   function command(id, draft) {
-    const { queryLanguage, exactMatch } = draft;
-    if (Object.keys(draft).length !== 2 || typeof exactMatch !== 'boolean' || typeof queryLanguage !== 'string'
+    const { queryLanguage, exactMatch, queryForced, queryImpaired } = draft;
+    if (Object.keys(draft).length !== 4 || !isFilter(queryForced) || !isFilter(queryImpaired)
+      || typeof exactMatch !== 'boolean' || typeof queryLanguage !== 'string'
       || !choices.some(option => option.value === queryLanguage)) throw new Error('invalid-setting');
-    if (id === 'searchSubtitles') return { search: { language: queryLanguage, perfect: exactMatch, start: 0 } };
-    if (!search || queryLanguage !== search.language || exactMatch !== search.perfect) throw new Error('invalid-setting');
+    if (id === 'searchSubtitles') return { search: { language: queryLanguage, perfect: exactMatch,
+      forced: queryForced, impaired: queryImpaired, start: 0 } };
+    if (!search || queryLanguage !== search.language || exactMatch !== search.perfect
+      || queryForced !== search.forced || queryImpaired !== search.impaired) throw new Error('invalid-setting');
     const start = pages.get(id);
     if (start !== undefined) return { search: { ...search, start } };
     const candidate = downloads.get(id);

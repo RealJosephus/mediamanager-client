@@ -81,7 +81,7 @@ export async function verifySubtitleGrant(t, { kind, plugin, address, provision,
   const first = await open();
   assert.ok(validateUiSchema(first.schema).valid);
   assert.equal((await session.performAdminAction('searchSubtitles', {
-    queryLanguage: 'eng', exactMatch: false,
+    queryLanguage: 'eng', exactMatch: false, queryForced: 'any', queryImpaired: 'any',
   }, first.baselineSnapshot)).outcome, 'completed');
   const result = await open();
   assert.ok(result.schema.sections.some(section => section.fields.some(field => field.id === 'emptyResults')));
@@ -120,7 +120,7 @@ async function externalTracks(read, sourceId, count) {
 
 export async function verifySubtitleProvider(t, { runtime, root, id, read, request, provision, manager, emby }) {
   const directory = join(root, 'caption-provider'), name = 'observatory-captions';
-  const page = 'metadata:subtitles:' + id, query = { queryLanguage: 'jpn', exactMatch: true };
+  const page = 'metadata:subtitles:' + id, query = { queryLanguage: 'jpn', exactMatch: true, queryForced: 'no', queryImpaired: 'yes' };
   const bytes = Buffer.from(subtitleSample);
   let downloads = 0, concurrentFailure;
   const origin = createServer(async (req, res) => {
@@ -156,7 +156,9 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
     '      signal.throwIfAborted();',
     '      if (request.TwoLetterISOLanguageName !== "ja" || !request.IsPerfectMatch) return [];',
     '      return [{ id: "evening", Name: "Evening edition", Format: "srt", IsHashMatch: true,',
-    '        ThreeLetterISOLanguageName: "jpn", Forced: false, HearingImpaired: true }];',
+    '        ThreeLetterISOLanguageName: "jpn", Forced: false, HearingImpaired: true },',
+    '        { id: "forced", Name: "Signs", Format: "srt", IsHashMatch: true, Forced: true, HearingImpaired: true },',
+    '        { id: "unmarked", Name: "Unmarked", Format: "srt", IsHashMatch: true, Forced: false }];',
     '    },',
     '    async getSubtitles(id, { signal }) {',
     '      if (id !== "evening") throw Error("Unknown track");',
@@ -178,7 +180,9 @@ export async function verifySubtitleProvider(t, { runtime, root, id, read, reque
   }
   async function download(client) {
     const result = await search(client);
-    const match = result.schema.sections.flatMap(section => section.fields).find(field => field.id === 'match0');
+    const matches = result.schema.sections.flatMap(section => section.fields).filter(field => field.id.startsWith('match'));
+    assert.equal(matches.length, 1);
+    const [match] = matches;
     assert.match(match.label, /Observatory Captions.*Evening edition/);
     assert.match(match.description, /Hearing impaired/);
     return action(client, result, 'downloadSubtitle0');
@@ -227,7 +231,8 @@ export async function verifySubtitles(t, account, kind, id, read, request) {
   const search = await open();
   const languages = fields(search).find(field => field.id === 'queryLanguage').options;
   assert.ok(languages.some(option => option.value === 'eng'));
-  assert.equal((await act(search, 'searchSubtitles', { queryLanguage: 'eng', exactMatch: true })).outcome, 'completed');
+  assert.equal((await act(search, 'searchSubtitles', { queryLanguage: 'eng', exactMatch: true,
+    queryForced: 'any', queryImpaired: 'any' })).outcome, 'completed');
   const result = await open();
   assert.ok(fields(result).some(field => field.id === 'emptyResults'));
   assert.equal(result.values.exactMatch, true);

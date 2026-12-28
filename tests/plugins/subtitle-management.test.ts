@@ -7,7 +7,7 @@ import { configurationEditor } from '../../packages/plugins/source-mediamanager/
 const user = '1'.repeat(32), id = '2'.repeat(32), other = '9'.repeat(32);
 const page = 'metadata:subtitles:' + id, remote = 'Items/' + id + '/RemoteSearch/Subtitles/';
 const item = 'Users/' + user + '/Items/' + id;
-const draft = { queryLanguage: 'zh-tw', exactMatch: true };
+const draft = { queryLanguage: 'zh-tw', exactMatch: true, queryForced: 'any', queryImpaired: 'any' };
 const upload = { uploadSubtitle: 'srt:YQ==', forced: true, hearingImpaired: false, subtitleLanguage: 'eng' };
 
 function setup(kind: 'item' | 'linked' | 'manager', selectedSource = id) {
@@ -16,7 +16,8 @@ function setup(kind: 'item' | 'linked' | 'manager', selectedSource = id) {
     { Index: 2, Type: 'Subtitle', Codec: 'ass', Language: 'jpn', IsExternal: false }];
   const sources = [{ Id: other, MediaStreams: [] }, { Id: selectedSource, ItemId: id, MediaStreams: tracks }];
   const results = Array.from({ length: 14 }, (_, index) => ({ Id: 'private+key&' + index, Name: 'Film ' + index,
-    ProviderName: 'Provider A', Forced: true, IsHashMatch: true, Language: 'zh-tw', Format: 'srt', DownloadCount: 34 }));
+    ProviderName: 'Provider A', Forced: true, IsHashMatch: true, Language: 'zh-tw', Format: 'srt', DownloadCount: 34,
+    HearingImpaired: undefined as boolean | undefined, IsHearingImpaired: undefined as boolean | undefined }));
   const writes: { path: string; method: string; body: unknown }[] = [];
   let searches = 0, tag = '"one"', networkError = false;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
@@ -31,7 +32,8 @@ function setup(kind: 'item' | 'linked' | 'manager', selectedSource = id) {
       ] }, { headers: { ETag: tag } });
     }
     const param = kind === 'linked' ? '&MediaSourceId=' + encodeURIComponent(selectedSource) : '';
-    if (path === remote + 'zh-tw?IsPerfectMatch=true' + param) {
+    if (path === remote + 'zh-tw?IsPerfectMatch=true' + param
+      || kind === 'linked' && path === remote + 'zh-tw?IsPerfectMatch=true' + param + '&IsForced=true&IsHearingImpaired=false') {
       searches++;
       return Response.json(results);
     }
@@ -116,6 +118,57 @@ test('linked sources retain opaque media identifiers for all subtitle actions', 
 });
 
 for (const kind of ['linked', 'item', 'manager'] as const) {
+  test(kind + ' exposes only one reviewed removal per shared file and names every affected language', async () => {
+    const editor = setup(kind);
+    const original = editor.tracks[0]!;
+    original.Codec = 'dvdsub';
+    original.Path = '/private/film.idx';
+    const french = { ...original, Index: 4, Language: 'fra' };
+    editor.tracks.push(french, { ...original, Index: 7, Path: 'https://storage.invalid/film.idx' });
+    const open = async () => editor.loadAdminState(page);
+    const first = await open();
+    assert.ok(validateUiSchema(first.schema).valid);
+    const actions = first.schema.sections.flatMap(section => section.fields).filter(field => field.id.startsWith('removeTrack'));
+    assert.deepEqual(actions.map(action => action.id), ['removeTrack4']);
+    assert.match(actions[0]!.confirmMessage!, /3 .*eng.*\n4 .*fra/);
+    assert.doesNotMatch(JSON.stringify(first), /private|storage\.invalid/);
+    await assert.rejects(editor.performAdminAction('removeTrack3', {}, first.baselineSnapshot), /invalid-setting|forbidden/);
+    french.Path = '/private/other.idx';
+    await assert.rejects(editor.performAdminAction('removeTrack4', {}, first.baselineSnapshot), /configuration-changed/);
+    assert.deepEqual(editor.writes, []);
+    french.Path = original.Path;
+    await editor.performAdminAction('removeTrack4', {}, (await open()).baselineSnapshot);
+    assert.deepEqual(editor.writes.map(row => row.path), ['Videos/' + id + '/Subtitles/4' +
+      (kind === 'linked' ? '/Delete?MediaSourceId=' + id : '')]);
+  });
+
+  test(kind + ' distinguishes missing accessibility flags from false and rechecks them before downloading', async () => {
+    const editor = setup(kind);
+    const open = () => editor.loadAdminState(page);
+    const filter = { ...draft, queryForced: 'yes', queryImpaired: 'no' };
+    const first = await open();
+    const row = editor.results[13]!;
+    const flag = kind === 'linked' ? 'IsHearingImpaired' : 'HearingImpaired';
+    row[flag] = false;
+    editor.results[7]![flag] = true;
+    await assert.rejects(editor.performAdminAction('searchSubtitles', { ...filter, queryForced: true }, first.baselineSnapshot), /invalid-setting/);
+    await editor.performAdminAction('searchSubtitles', filter, first.baselineSnapshot);
+    const found = await open();
+    assert.ok(validateUiSchema(found.schema).valid);
+    assert.equal(found.values.queryImpaired, 'no');
+    const matches = found.schema.sections.flatMap(section => section.fields).filter(field => field.id.startsWith('match'));
+    assert.equal(matches.length, 1);
+    assert.match(matches[0]!.label!, /Film 13/);
+    await assert.rejects(editor.performAdminAction('downloadSubtitle0', { ...filter, queryImpaired: 'unknown' },
+      found.baselineSnapshot), /invalid-setting/);
+    row[flag] = undefined;
+    await assert.rejects(editor.performAdminAction('downloadSubtitle0', filter, found.baselineSnapshot), /configuration-changed/);
+    assert.deepEqual(editor.writes, []);
+    row[flag] = false;
+    await editor.performAdminAction('downloadSubtitle0', filter, found.baselineSnapshot);
+    assert.ok(editor.writes[0]!.path.startsWith(remote + 'private%2Bkey%2613'));
+  });
+
   test(kind + ' rechecks the edition, external track index and privileges before removal', async () => {
     const editor = setup(kind);
     const first = await editor.loadAdminState(page);
