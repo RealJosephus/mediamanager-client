@@ -199,10 +199,10 @@ test('Emby review hides private evidence and distinguishes follow-ups without an
   const signal = new AbortController().signal;
   const counts = { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 1, retained: 0, inferred: 0 };
   const actions = [], id = randomUUID(), serverId = randomUUID();
-  const review = async (issueCounts, locale = 'en-US', loginNames = ['Needs attention']) => {
+  const review = async (issueCounts, locale = 'en-US', loginNames = ['Needs attention'], playbackNotes = 0, loginReviews = 1) => {
     const flow = migrationFlow({ guideTopic: 'from-emby', address: 'https://library.invalid', locale }, async request => {
-      if (request.action === 'status') return { state: 'done', direction: 'from-emby', id, activation: { disabledAccounts: 1, loginNames, serverId },
-        receipt: { output: '/migration/new', report: '/migration/private/report.json', verified: false, ready: true, loginReviews: 1,
+      if (request.action === 'status') return { state: 'done', direction: 'from-emby', id, activation: { disabledAccounts: loginReviews, loginNames, serverId },
+        receipt: { output: '/migration/new', report: '/migration/private/report.json', verified: false, ready: true, loginReviews, playbackNotes,
           issues: Object.values(issueCounts).reduce((a, b) => a + b, 0), conflicts: issueCounts.conflict, issueCounts,
           evidence: 'PRIVATE-EVIDENCE' } };
       actions.push(request);
@@ -224,6 +224,17 @@ test('Emby review hides private evidence and distinguishes follow-ups without an
   await assert.rejects(review({ ...counts, unknown: 1 }), /response/);
   await assert.rejects(review(counts, 'en-US', []), /response/);
   await assert.rejects(review(counts, 'en-US', [{}]), /response/);
+  await assert.rejects(review({ ...counts, missing: 1 }, 'en-US', ['Reader'], 1), /response/);
+  const retained = { ...counts, 'origin-only': 2, retained: 1 };
+  const mixed = (await review(retained, 'en-US', ['Reader'], 3)).result;
+  assert.match(mixed.description, /You can switch now/);
+  assert.match(mixed.description, /• Reader/);
+  assert.doesNotMatch(mixed.description, /Resolve all issues/);
+  assert.deepEqual(mixed.schema.sections[0].fields.map(field => field.id), ['switchServer']);
+  const playback = (await review({ ...retained, 'requires-action': 0 }, 'en-US', [], 3, 0)).result;
+  assert.equal(playback.title, 'Check playback details');
+  assert.doesNotMatch(playback.description, /Set passwords/);
+  assert.equal((await review(retained, 'en-US', ['Reader'], 2)).result.schema, undefined);
   assert.match((await review(counts, 'zh-CN', ['张\n三'])).result.description, /• 张�三/);
   const { flow, result } = await review(counts);
   assert.equal(result.title, 'Account review required');

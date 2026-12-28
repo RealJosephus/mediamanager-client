@@ -38,12 +38,14 @@ const accountAdvice = 'Set passwords and check library access before enabling th
 /** @param {any} result @param {(key:string)=>string} tr */
 function exchangeReview(result, tr) {
   const counts = result.issueCounts;
+  const notes = result.playbackNotes ?? 0;
   const entries = Object.entries(reviewActions);
   if (!counts || Object.keys(counts).length !== entries.length ||
     !entries.every(([key]) => Number.isSafeInteger(counts[key]) && counts[key] >= 0) ||
     !Number.isSafeInteger(result.issues) || entries.reduce((sum, [key]) => sum + counts[key], 0) !== result.issues ||
     counts.conflict !== result.conflicts || !Number.isSafeInteger(result.loginReviews) ||
-    result.loginReviews < 0 || result.loginReviews > counts['requires-action']) throw Error('response');
+    result.loginReviews < 0 || result.loginReviews > counts['requires-action'] ||
+    !Number.isSafeInteger(notes) || notes < 0 || notes > counts['origin-only'] + counts.inferred + counts.retained) throw Error('response');
   const rows = result.loginReviews ? [result.loginReviews + ' · ' + tr(accountAdvice)] : [];
   for (const [key, message] of entries) {
     const count = counts[key] - (key === 'requires-action' ? result.loginReviews : 0);
@@ -166,9 +168,10 @@ export function migrationFlow(context, send, firstRun = false) {
         tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.')]);
     }
     const target = data.activation;
-    const accounts = direction === 'from-emby' && result.loginReviews > 0 && result.loginReviews === result.issues &&
+    const notes = result.playbackNotes ?? 0;
+    const followUps = direction === 'from-emby' && result.issues > 0 && result.loginReviews + notes === result.issues &&
       result.ready === true && target?.disabledAccounts === result.loginReviews;
-    if (accounts) {
+    if (followUps && result.loginReviews) {
       const names = target.loginNames;
       if (!Array.isArray(names) || names.length !== result.loginReviews ||
         names.some(name => typeof name !== 'string' || !name.trim()) || new Set(names).size !== names.length) throw Error('response');
@@ -184,12 +187,12 @@ export function migrationFlow(context, send, firstRun = false) {
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
       result.storage ? 'MEDIAMANAGER_STORAGE\n' + clean(result.storage) : '',
-      target || !okay && !accounts ? '' : direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
+      target || !okay && !followUps ? '' : direction?.startsWith('to-') ? (result.arguments ? result.arguments.map(clean).join('\n') : tr('Use the new folder as Emby program data.'))
         : 'MEDIAMANAGER_INSTANCE\n' + clean(result.output) + '\nMEDIAMANAGER_POSTGRES_SCHEMA\n' + clean(result.schema),
-      !okay && !accounts ? tr('Resolve all issues and mount original paths before scanning.') : '',
+      !okay && !followUps ? tr('Resolve all issues and mount original paths before scanning.') : '',
       tr('Test the new server alone. Check sign-in, playback, images and history before uninstalling. Keep any reused folder.'),
     ];
-    if (!target || !okay && !accounts || !direction?.startsWith('from-'))
+    if (!target || !okay && !followUps || !direction?.startsWith('from-'))
       return show(4, okay ? 'Verification complete' : 'Review on the server', lines);
     const details = [clean(target.serverName) + ' · ' + clean(target.serverId),
       'HTTP · ' + clean(target.httpPort) + (target.httpsPort ? '  HTTPS · ' + clean(target.httpsPort) : '') +
@@ -199,8 +202,10 @@ export function migrationFlow(context, send, firstRun = false) {
       defaultValue: !!problem };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
       visibleWhen: { fieldId: 'switchServer', equals: true } };
-    const heading = accounts ? 'Account review required' : 'Verification complete';
-    return show(4, heading, [problem, ...details, ...lines], [change, ...target.remote ? [network] : []],
+    const heading = followUps ? result.loginReviews ? 'Account review required' : 'Check playback details' : 'Verification complete';
+    const playback = followUps && notes
+      ? tr('You can switch now. Keep the original data and check playback settings and skip markers after signing in.') : '';
+    return show(4, heading, [problem, playback, ...details, ...lines], [change, ...target.remote ? [network] : []],
       'Continue', async (values, signal) => {
         if (!values.switchServer) {
           await send({ action: 'acknowledge', id: running }, signal);
