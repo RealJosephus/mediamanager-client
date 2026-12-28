@@ -320,26 +320,33 @@ export function playlistMethods({ userId, variant, native, root, request, check,
 
   // Emby acknowledges writes before ListItemOrder is always visible. Only
   // repeat reads, keeping the write lock until the occurrence is observable.
+  /** @typedef {{ suffix: (string | undefined)[]; positional: boolean }} AppendOrder */
   /** @param {string} revision @param {string} listId @param {number} index
-   * @param {(page: MediaList, rows: Row[], offset: number) => boolean | Promise<boolean>} confirmed @param {AbortSignal} [signal] */
+   * @param {(page: MediaList, rows: Row[], offset: number) => boolean | Promise<boolean | AppendOrder>} confirmed @param {AbortSignal} [signal] */
   async function confirmOrder(revision, listId, index, confirmed, signal) {
     const offset = Math.floor(index / limit) * limit;
     const delays = [0, 80, 160, 320, 640, 1280, 2560];
     /** @type {string | undefined} */
     let prior;
-    for (let attempt = 0; attempt < delays.length || attempt === delays.length && prior !== undefined; attempt++) {
-      const delay = prior === undefined ? delays[attempt] : 80;
+    let stable = 0;
+    for (let attempt = 0; attempt < delays.length || prior !== undefined && attempt < delays.length + 2; attempt++) {
+      const delay = prior === undefined ? delays[attempt] : stable * 80;
       if (delay) await waitForServerUpdate(delay, signal);
       check(revision);
       const { list, rows } = await readMediaList(revision, listId, offset, signal);
       if (signal?.aborted) throw new Error('forbidden');
       if (!list.editable || list.kind !== 'playlist') throw new Error('forbidden');
-      if (!await confirmed(list, rows, offset)) { prior = undefined; continue; }
+      const match = await confirmed(list, rows, offset);
+      if (!match) { prior = undefined; stable = 0; continue; }
       // Another edit can follow immediately. Do not expose a transient
       // projection or hand its occurrence IDs to the next command.
-      const current = JSON.stringify([list.total, list.membershipRevision,
+      const current = JSON.stringify([list.total, list.membershipRevision, match,
         list.entries.map(row => [row.index, row.card.id, row.entryId])]);
-      if (current === prior) return;
+      stable = current === prior ? stable + 1 : 1;
+      // PlaylistItemId can be reassigned by position after the appended
+      // members first appear. Observe the settled handles again before
+      // allowing another edit that could address a different occurrence.
+      if (stable >= (variant && match !== true && match.positional ? 3 : 2)) return;
       prior = current;
     }
     throw new Error('configuration-changed');
@@ -356,10 +363,14 @@ export function playlistMethods({ userId, variant, native, root, request, check,
     return async (first, rows, offset) => {
       if (first.total === undefined || (result ? first.total !== start + result.count : first.total < start + requested.length)) return false;
       let positions = new Set([0]);
+      /** @type {AppendOrder} */
+      const order = { suffix: [], positional: false };
       for (;;) {
         for (const row of rows.slice(Math.max(0, start - offset))) {
           if (!validId(row.Id)) return false;
           const item = key(row.Id);
+          if (variant && row.ListItemEntryId == null && row.PlaylistItemId != null) order.positional = true;
+          order.suffix.push(item, entryId(variant ? row.ListItemEntryId ?? row.PlaylistItemId : row.PlaylistItemId));
           const parents = [row.ParentId, row.AlbumId, row.SeasonId, row.SeriesId].filter(validId).map(key);
           /** @type {Set<number>} */
           const next = new Set();
@@ -379,7 +390,7 @@ export function playlistMethods({ userId, variant, native, root, request, check,
           positions = next;
         }
         offset += rows.length;
-        if (offset >= first.total) return offset === first.total && (result?.skip || positions.has(requested.length));
+        if (offset >= first.total) return offset === first.total && (result?.skip || positions.has(requested.length)) ? order : false;
         if (!rows.length) return false;
         const page = await readMediaList(revision, first.id, offset, signal);
         if (!page.list.editable || page.list.kind !== 'playlist' || signal?.aborted) throw new Error('forbidden');

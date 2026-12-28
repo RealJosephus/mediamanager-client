@@ -1856,8 +1856,9 @@ test('Emby checks every appended occurrence across pages, including album and se
         song, { ...song, Id: '402' }, song, { ...song, Id: firstPages === 2 ? '999' : '401' },
         episode, { ...episode, Id: '502' },
       ];
-      // The first complete order still has provisional occurrence IDs.
-      const generation = firstPages === 3 ? 2000 : 1000;
+      // The first complete order still has provisional occurrence IDs,
+      // even though all IDs on the first page have already settled.
+      const generation = start === 40 && firstPages === 3 ? 2000 : 1000;
       const rows = [...existing, ...suffix].map((row, i) => ({ ...row, ListItemEntryId: String(generation + i) }));
       return Response.json({ Items: rows.slice(start, start + 40), TotalRecordCount: rows.length, StartIndex: start });
     },
@@ -1866,6 +1867,29 @@ test('Emby checks every appended occurrence across pages, including album and se
   await session.editPlaylist!(revision, { type: 'add', id: set, itemIds: ['400', '401', '401', '500'] });
   assert.equal(firstPages, 5);
   assert.equal(secondPages, 4);
+  assert.equal(writes, 1);
+});
+
+test('Emby waits for positional playlist handles that change after the first two matching projections', async () => {
+  let writes = 0, reads = 0;
+  const { session } = await fixture(emby, {
+    playlistWrite() { writes++; },
+    pager(path) {
+      if (path.endsWith('/' + set)) return Response.json({ Id: set, Name: 'Encore', Type: 'Playlist', CanEditItems: true });
+      if (writes) reads++;
+      const items = (writes ? [a, b, a] : [a]).map((Id, index) => ({
+        Type: 'Movie', Id, Name: 'Film', PlaylistItemId: String((reads <= 2 ? 501 : 701) + index),
+      }));
+      return Response.json({ Items: items, TotalRecordCount: items.length });
+    },
+  });
+  const { revision } = await session.presentation!({ television: false });
+  await session.editPlaylist!(revision, { type: 'add', id: set, itemIds: [b, a] });
+  assert.equal(reads, 5);
+  assert.equal(writes, 1);
+  await assert.rejects(session.editPlaylist!(revision, {
+    type: 'move', id: set, index: 1, entryId: '502', itemId: b, to: 0,
+  }), /configuration-changed/);
   assert.equal(writes, 1);
 });
 
