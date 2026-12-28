@@ -78,7 +78,8 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
 interface EngineConstructor {
   audioContext?: AudioContext;
   new(options: { container: HTMLElement; wasmBaseUrl: string; enableHardware?: boolean; enableWebCodecs?: boolean;
-    delegateBitmapSubtitles?: boolean; delegateDvbSubtitles?: boolean; delegateXsubSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
+    delegateBitmapSubtitles?: boolean; delegateDvbSubtitles?: boolean; delegateAribSubtitles?: boolean;
+    delegateXsubSubtitles?: boolean } & Partial<Omit<Parameters<HybridFactory>[0], 'container'>>): EnginePlayer;
   Events: { ENDED: string; ERROR: string; PLAYED: string; PAUSED: string; SEEKED: string };
   IOLoader?: { CustomIOLoader?: new () => object; FetchIOLoader?: FetchInputConstructor };
 }
@@ -661,6 +662,8 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
     surface.append(host);
     const player = new Engine({ container: host, wasmBaseUrl: engineBase.href.replace(/\/$/, ''), checkUseMSE,
       delegateBitmapSubtitles: !media.protectedContent, delegateDvbSubtitles: !media.protectedContent,
+      delegateAribSubtitles: !media.protectedContent && typeof OffscreenCanvas === 'function'
+        && typeof createImageBitmap === 'function' && typeof Path2D === 'function',
       delegateXsubSubtitles: !media.protectedContent, ...software });
     try {
       await waitForMedia(player.load(decoderInput(Engine), { ...loadOptions,

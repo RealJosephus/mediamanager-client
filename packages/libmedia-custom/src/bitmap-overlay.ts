@@ -47,6 +47,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
   let renderedIndex = -1, cueEnd = 0, hasPixels = false, inFlight = false, delayMs = 0;
   let pendingIndex: Float64Array | undefined;
   let generation = -1, indexing = false;
+  let flashPhase: number | undefined;
   let boxWidth = container.clientWidth, boxHeight = container.clientHeight, lastWidth = 0, lastHeight = 0;
   const animation = subtitleFrameClock(container);
   let videoCallback: number | undefined, closed = false, cancelLoad: (() => void) | undefined;
@@ -84,10 +85,11 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
         publish({ ...history, ended: end + delayMs });
       }
     } else publish(hidden || !ink?.rects.length ? undefined : ink);
-    if (index >= 0 && index !== renderedIndex && !inFlight && !indexing) {
+    const phase = index < 0 ? 0 : Math.floor((time - starts[index]!) / 500) & 1;
+    if (index >= 0 && (index !== renderedIndex || flashPhase !== undefined && phase !== flashPhase) && !inFlight && !indexing) {
       inFlight = true;
       pendingIndex = starts;
-      worker.postMessage({ index } satisfies BitmapRequest);
+      worker.postMessage({ index, phase } satisfies BitmapRequest);
     }
   }
   const sync = () => update();
@@ -175,6 +177,7 @@ export async function createBitmapOverlay({ file, mksTrack, vobSubData, remote, 
       inFlight = false;
       if (pendingIndex !== starts) { update(); return; }
       renderedIndex = data.index;
+      flashPhase = data.phase;
       cueEnd = data.end;
       ink = previous = undefined;
       const image = data.image;

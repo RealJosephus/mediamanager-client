@@ -6,10 +6,11 @@ import { SupTimeline } from './sup-timeline.ts';
 import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { readRemoteSubtitle } from './remote-subtitle.ts';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
+import type { BroadcastTrack } from './broadcast-subtitle.ts';
 
 export interface BitmapRemote { url: string; format: 'sup' | 'mks' }
 export type BitmapRequest = (({ file: File; mksTrack?: number; vobSubData?: File } | { remote: BitmapRemote }
-  | { embedded: true }) & { pgsModule: string }) | { index: number } | { update: BitmapUpdate; position: number };
+  | { embedded: true }) & { pgsModule: string }) | { index: number; phase?: number } | { update: BitmapUpdate; position: number };
 interface HistoryMask {
   width: number; height: number; start: number; end: number;
   rects: Int32Array<ArrayBuffer>;
@@ -17,7 +18,7 @@ interface HistoryMask {
 export type BitmapReply =
   | { type: 'ready'; starts: Float64Array; file?: File }
   | { type: 'error'; message: string }
-  | { type: 'frame'; index: number; end: number; history?: HistoryMask; image?: {
+  | { type: 'frame'; index: number; end: number; phase?: number; history?: HistoryMask; image?: {
     rects: Int32Array<ArrayBuffer>; reserveHeight: number;
     pixels: Uint8ClampedArray<ArrayBuffer>; width: number; height: number;
     x: number; y: number; screenWidth: number; screenHeight: number;
@@ -31,6 +32,7 @@ let pgsModule: string, decodePgs: DecodePgs;
 let parser: DvbParser | VobSubParserLowLevel;
 let timeOrigin = 0;
 let timeline: BitmapTimeline | undefined, generation = -1;
+let broadcast: BroadcastTrack | undefined;
 
 async function prepare(format: BitmapUpdate['format']) {
   if (format === 'pgs') {
@@ -114,13 +116,14 @@ function reserveHeight(index: number, height: number, screenHeight: number) {
   return height;
 }
 
-function precedingDisplay(index: number): HistoryMask | undefined {
+async function precedingDisplay(index: number): Promise<HistoryMask | undefined> {
   if (index <= 0) return;
-  const time = timeline ? timeline.displays[index]?.time : parser.getCueMetadata(index)?.startTime;
-  const start = timeline ? timeline.displays[index - 1]?.time : parser.getCueMetadata(index - 1)?.startTime;
+  const at = (i: number) => broadcast ? broadcast.time(i) : timeline ? timeline.displays[i]?.time : parser.getCueMetadata(i)?.startTime;
+  const time = at(index), start = at(index - 1);
   if (start === undefined || time === undefined) return;
   try {
-    const { frame, end } = timeline ? embeddedFrame(timeline, index - 1) : fileFrame(index - 1);
+    const { frame, end } = broadcast ? await broadcast.display(index - 1, 0)
+      : timeline ? embeddedFrame(timeline, index - 1) : fileFrame(index - 1);
     if (!frame?.bounds || end < time - 350 || frame.imageData.height > frame.screenHeight / 3 ||
         frame.offsetY + frame.imageData.height / 2 < frame.screenHeight / 2) return;
     const rects = bitmapInk(frame.imageData.data, frame.imageData.width, frame.imageData.height);
@@ -130,9 +133,9 @@ function precedingDisplay(index: number): HistoryMask | undefined {
       rects[i + 2] = rects[i + 2]! + frame.offsetX;
       rects[i + 3] = rects[i + 3]! + frame.offsetY;
     }
-    const origin = timeline ? 0 : timeOrigin;
+    const origin = timeline || broadcast ? 0 : timeOrigin;
     return { rects, width: frame.screenWidth, height: frame.screenHeight, start: start + origin,
-      end: Math.min(time, timeline ? end : end - origin) + origin };
+      end: Math.min(time, end - origin) + origin };
   } catch { return; }
 }
 
@@ -204,7 +207,14 @@ async function loadPgs(source: File | BitmapRemote) {
   self.postMessage({ type: 'ready', starts, file } satisfies BitmapReply, { transfer: [starts.buffer] });
 }
 
-self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
+// A frame can be decoding a PNG when the next packet or seek arrives.
+// Serialize messages so it cannot read the next generation's canvas.
+let pending = Promise.resolve();
+self.onmessage = ({ data }: MessageEvent<BitmapRequest>) => {
+  pending = pending.then(() => handle(data));
+};
+
+async function handle(data: BitmapRequest) {
   try {
     if ('pgsModule' in data) pgsModule = data.pgsModule;
     if ('embedded' in data) {
@@ -212,6 +222,18 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
       return;
     }
     if ('update' in data) {
+      if (data.update.format === 'arib') {
+        if (!broadcast || generation !== data.update.generation) {
+          timeline = undefined;
+          const { AribTimeline } = await import('./arib-caption.ts');
+          broadcast = new AribTimeline(data.update.header);
+          generation = data.update.generation;
+        }
+        const starts = broadcast.push(data.update, data.position);
+        self.postMessage({ type: 'ready', starts } satisfies BitmapReply, { transfer: [starts.buffer] });
+        return;
+      }
+      broadcast = undefined;
       if (!timeline || generation !== data.update.generation) {
         if (timeline?.format !== data.update.format) await prepare(data.update.format);
         timeline = new BitmapTimeline(data.update);
@@ -251,17 +273,18 @@ self.onmessage = async ({ data }: MessageEvent<BitmapRequest>) => {
       return;
     }
     const { index } = data;
-    const { frame, end } = timeline ? embeddedFrame(timeline, index) : fileFrame(index);
+    const display = broadcast && await broadcast.display(index, data.phase ?? 0);
+    const { frame, end } = display ?? (timeline ? embeddedFrame(timeline, index) : fileFrame(index));
     const image = frame?.bounds ? {
       rects: bitmapInk(frame.imageData.data, frame.imageData.width, frame.imageData.height),
-      reserveHeight: reserveHeight(index, frame.imageData.height, frame.screenHeight),
+      reserveHeight: display?.reserveHeight ?? reserveHeight(index, frame.imageData.height, frame.screenHeight),
       pixels: frame.imageData.data, width: frame.imageData.width, height: frame.imageData.height,
       x: frame.offsetX, y: frame.offsetY, screenWidth: frame.screenWidth, screenHeight: frame.screenHeight } : undefined;
-    const history = image?.rects.length ? undefined : precedingDisplay(index);
+    const history = image?.rects.length ? undefined : await precedingDisplay(index);
     const transfer = image ? [image.pixels.buffer, image.rects.buffer] : [];
     if (history) transfer.push(history.rects.buffer);
-    self.postMessage({ type: 'frame', index, end, image, history } satisfies BitmapReply, { transfer });
+    self.postMessage({ type: 'frame', index, end, phase: display?.phase, image, history } satisfies BitmapReply, { transfer });
   } catch (reason) {
     self.postMessage({ type: 'error', message: reason instanceof Error ? reason.message : String(reason) } satisfies BitmapReply);
   }
-};
+}

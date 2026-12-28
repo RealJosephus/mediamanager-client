@@ -9,7 +9,7 @@ export interface BitmapPacket {
 
 export interface BitmapUpdate {
   generation: number;
-  format: 'pgs' | 'vobsub' | 'dvb' | 'xsub';
+  format: 'pgs' | 'vobsub' | 'dvb' | 'xsub' | 'arib';
   header?: Uint8Array<ArrayBuffer>;
   packets: BitmapPacket[];
   /** More queued packets are needed to reconstruct this seek position. */
@@ -92,6 +92,7 @@ export class BitmapTimeline {
   readonly format: BitmapUpdate['format'];
   readonly header: Uint8Array;
   constructor(update: BitmapUpdate) {
+    if (update.format === 'arib') throw Error('B24 requires a broadcast subtitle decoder');
     this.format = update.format;
     this.header = update.header ?? new Uint8Array();
   }

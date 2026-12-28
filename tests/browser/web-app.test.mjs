@@ -16,6 +16,7 @@ import arabic from '../../packages/i18n/src/ar-EG/home.json' with { type: 'json'
 import arabicPlayer from '../../packages/i18n/src/ar-EG/player.json' with { type: 'json' };
 import { inspectLocalMedia } from '../../packages/libmedia-custom/src/local-media.ts';
 import { dvdPalette, presentationGraphics, writeBilingualVobSub } from '../subtitles/bitmap-fixture.mjs';
+import { aribProgram } from '../subtitles/transport-fixture.mjs';
 import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats } from './playback-controls.mjs';
 
 test('changes interface language offline, mirrors the live settings panel and restores the selection', async t => {
@@ -3138,6 +3139,109 @@ function changingPgsPalette(y) {
   }
   return Buffer.concat(parts);
 }
+
+test('one television PID paints two B24 languages, a downloaded glyph and an indexed PNG through the real player',
+  { timeout: 90000 }, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'mediamanager-arib-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const input = join(directory, 'Broadcast.ts');
+    await writeFile(input, aribProgram());
+    const server = await createPlayerServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const page = await browser.newPage({ locale: 'en-US', deviceScaleFactor: 1 }), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => { if (message.type() === 'error') t.diagnostic(message.text()); });
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    await page.getByLabel('Media files').setInputFiles(input);
+    await page.getByRole('button', { name: 'Start playback' }).click();
+    await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) > 400);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await openPanel(page, 'tracks');
+    const group = page.getByRole('group', { name: 'Subtitles' });
+    const delay = group.getByRole('spinbutton', { name: 'Subtitle delay (ms)' });
+    const secondary = group.getByRole('spinbutton', { name: 'Secondary delay (ms)' });
+    await chooseTrack(group, /Japanese/);
+    await chooseTrack(group, /Portuguese/, /^Secondary subtitles/);
+    const visible = '.surface .bitmap-subtitles canvas[data-subtitle-slot]:not([hidden])';
+    const expectPair = async () => {
+      await page.waitForFunction(selector => {
+        const canvases = [...document.querySelectorAll(selector)];
+        if (canvases.length !== 2) return false;
+        const [a, b] = canvases.map(c => c.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+        return a.height > 4 && b.height > 4 && a.bottom <= b.top;
+      }, visible);
+      const colours = await page.locator(visible).evaluateAll(canvases => canvases.map(canvas => {
+        const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+        let red = 0, cyan = 0, green = 0, gap = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 200) continue;
+          if (data[i] > 220 && data[i + 1] < 32 && data[i + 2] < 32) red++;
+          if (data[i] < 32 && data[i + 1] > 220) {
+            if (data[i + 2] > 220) cyan++;
+            if (data[i + 2] < 32) green++;
+          }
+        }
+        // The graphic is the rightmost mark. Its four-column transparent
+        // centre must not turn black or be filled by the palette decoder.
+        if (red) {
+          for (let y = 0; y < canvas.height; y++) {
+            const x = canvas.width - 16, at = (y * canvas.width + x) * 4;
+            if (data[at - 4] === 255 && data[at + 16] === 255 && !data[at + 3] && !data[at + 15]) gap++;
+          }
+        }
+        return { red, green, cyan, gap };
+      }));
+      assert.equal(colours.length, 2);
+      const graphic = colours.find(c => c.red);
+      assert.equal(graphic?.red, 24 * 16);
+      assert.equal(graphic.gap, 16);
+      assert.ok(graphic.green > 60 && graphic.cyan === 0);
+      assert.ok(colours.some(c => c.cyan > 80 && c.green === 0 && c.red === 0));
+      return colours;
+    };
+    const first = await expectPair();
+    assert.equal(await page.evaluate(() => AVPlayer.Instances.length), 1);
+    // Advance the UCS track through its scheduled clear while the JIS
+    // picture stays active. Swap the slots with their different offsets.
+    await secondary.fill('-3000');
+    await page.waitForFunction(selector => document.querySelectorAll(selector).length === 1, visible);
+    await group.getByRole('button', { name: 'Swap subtitles' }).click();
+    assert.equal(await delay.inputValue(), '-3000');
+    await delay.fill('0');
+    const swapped = await expectPair();
+    assert.deepEqual(swapped.sort((a, b) => a.red - b.red), first.sort((a, b) => a.red - b.red));
+    await delay.fill('-3000');
+    await secondary.fill('-4600');
+    await page.waitForFunction(selector => !document.querySelector(selector), visible);
+    await delay.fill('0');
+    await secondary.fill('0');
+    await expectPair();
+    const flashed = await page.evaluateHandle(() => {
+      const shown = [];
+      const observer = new MutationObserver(() => {
+        const time = Number(AVPlayer.Instances[0].currentTime);
+        if (time >= 4400 && time < 5650 && document.querySelector('.surface .bitmap-subtitles canvas:not([hidden])')) shown.push(time);
+      });
+      observer.observe(document.querySelector('.surface'), { attributes: true, attributeFilter: ['width', 'height', 'hidden'], subtree: true });
+      return { shown, observer };
+    });
+    await closePanel(page);
+    const seek = page.getByRole('slider', { name: 'Seek' }), box = await seek.boundingBox();
+    await seek.click({ position: { x: box.width * 5 / 12, y: box.height / 2 } });
+    await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) >= 4400);
+    await page.waitForFunction(selector => !document.querySelector(selector), visible);
+    assert.deepEqual(await flashed.evaluate(({ shown, observer }) => { observer.disconnect(); return shown; }), []);
+    await seek.press('Home');
+    await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) < 400);
+    await page.getByRole('button', { name: 'Play', exact: true }).click();
+    await page.waitForFunction(() => Number(AVPlayer.Instances[0].currentTime) >= 400);
+    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expectPair();
+    assert.deepEqual(errors, []);
+  });
 
 test('embedded PGS and external SUP recolor the same object, clear it and restore its previous palette on seek',
   { timeout: 90000 }, async t => {

@@ -1,0 +1,40 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -15,6 +15,10 @@
+       "umd": "./dist/aribb24.umd.js",
+       "import": "./dist/es/index.mjs",
+       "require": "./dist/cjs/index.js"
++    },
++    "./broadcast": {
++      "types": "./dist/types/broadcast.d.ts",
++      "import": "./dist/es/broadcast.mjs"
+     },
+     "./glyph": {
+       "types": "./dist/types/runtime/common/additional-symbols-glyph.d.ts",
+diff --git a/dist/es/broadcast.mjs b/dist/es/broadcast.mjs
+new file mode 100644
+--- /dev/null
++++ b/dist/es/broadcast.mjs
+@@ -0,0 +1,7 @@
++export { default as demuxDatagroup } from './lib/demuxer/b24/datagroup.mjs';
++export { ARIBB24BitmapParsedToken, ARIBB24Parser, ARIBB24ParserOption } from './lib/parser/parser.mjs';
++export { FeederOption, getTokenizeInformation } from './runtime/browser/feeder/feeder.mjs';
++export { default as palette } from './runtime/common/colortable.mjs';
++export { default as render, clear, renderBackground } from './runtime/common/renderer/canvas/renderer-strategy.mjs';
++export { CanvasRendererOption } from './runtime/common/renderer/canvas/renderer-option.mjs';
++export { ARIBB24FlashingControlType } from './lib/tokenizer/token.mjs';
+diff --git a/dist/types/broadcast.d.ts b/dist/types/broadcast.d.ts
+new file mode 100644
+--- /dev/null
++++ b/dist/types/broadcast.d.ts
+@@ -0,0 +1,9 @@
++export { default as demuxDatagroup } from './lib/demuxer/b24/datagroup';
++export { ARIBB24BitmapParsedToken, ARIBB24Parser, ARIBB24ParserOption } from './lib/parser/parser';
++export { FeederOption, getTokenizeInformation } from './runtime/browser/feeder/feeder';
++export { default as palette } from './runtime/common/colortable';
++export { default as render, clear, renderBackground } from './runtime/common/renderer/canvas/renderer-strategy';
++export { CanvasRendererOption } from './runtime/common/renderer/canvas/renderer-option';
++export { ARIBB24FlashingControlType } from './lib/tokenizer/token';
++export type { ARIBB24ParsedToken, ARIBB24ParserState } from './lib/parser/parser';
++export type { ARIBB24CaptionData, CaptionAssociationInformation } from './lib/demuxer/b24/datagroup';

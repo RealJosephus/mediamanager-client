@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { deflateSync, crc32 } from 'node:zlib';
+
+const u16 = n => [n >>> 8 & 255, n & 255];
+const u24 = n => [n >>> 16 & 255, ...u16(n)];
+const u32 = n => [n >>> 24, ...u24(n)];
+export function b24Group(id, data, link = 0, last = 0) {
+  const part = Uint8Array.from([id, link, last, ...u16(data.length), ...data, 0, 0]);
+  let crc = 0;
+  for (const byte of part.subarray(0, -2)) {
+    crc ^= byte << 8;
+    for (let bit = 0; bit < 8; bit++) crc = (crc << 1 ^ (crc & 0x8000 ? 0x1021 : 0)) & 65535;
+  }
+  part.set(u16(crc), part.length - 2);
+  return part;
+}
+const unit = (kind, bytes) => [0x1f, kind, ...u24(bytes.length), ...bytes];
+export const b24Statement = (tag, data, images = []) => {
+  const units = [...unit(0x20, data), ...images.flatMap(image => unit(0x35, image))];
+  return b24Group((tag + 1) << 2, [0x3f, ...u24(units.length), ...units]);
+};
+
+// A broadcast colour-indexed PNG has no PLTE. Its red and transparent
+// entries come from the B24 palette, not a local browser colour table.
+function bitmap() {
+  const chunk = (name, data) => {
+    const bytes = Buffer.from([...Buffer.from(name), ...data]);
+    return [...u32(data.length), ...bytes, ...u32(crc32(bytes))];
+  };
+  const mask = [];
+  for (let y = 0; y < 16; y++) mask.push(0, ...Array(12).fill(1), ...Array(4).fill(8), ...Array(12).fill(1));
+  return [...u16(440), ...u16(452), 0, 137, 80, 78, 71, 13, 10, 26, 10,
+    ...chunk('IHDR', [...u32(28), ...u32(16), 8, 3, 0, 0, 0]), ...chunk('IDAT', deflateSync(Buffer.from(mask))),
+    ...chunk('IEND', [])];
+}
+
+const drcs = unit(0x30, [1, 0x41, 0x21, 1, 0, 0, 8, 8, 255, 129, 165, 165, 129, 189, 129, 255]);
+export const management = b24Group(0, [0x3f, 2, 0x10, ...Buffer.from('jpn'), 0x80,
+  0x70, ...Buffer.from('por'), 0x84, ...u24(drcs.length), ...drcs]);
+const japanese = b24Statement(0, [0x0c, 0x1c, 0x47, 0x48, 0x82, 0x1b, 0x28, 0x20, 0x41, 0x21,
+  0x1b, 0x24, 0x42, 0x46, 0x7c, 0x4b, 0x5c], [bitmap()]);
+const clear = b24Statement(0, [0x0c]);
+const portuguese = b24Statement(3, Buffer.from('\f\x1c\x47\x48\u0086Ol\u00e1\u009d \x54\f'));
+
+function insertStream(packet, descriptors) {
+  const start = 5 + packet[4];
+  assert.equal(packet[start], 2);
+  const length = packet.readUInt16BE(start + 1) & 4095;
+  const stream = Buffer.from([6, 0xe1, 0x20, 0xf0, descriptors.length, ...descriptors]);
+  const end = start + length - 1 + stream.length;
+  assert.ok(end + 4 <= packet.length);
+  stream.copy(packet, start + length - 1);
+  packet.writeUInt16BE(0xb000 | (length + stream.length), start + 1);
+  let crc = 0xffffffff;
+  for (const byte of packet.subarray(start, end)) {
+    crc ^= byte << 24;
+    for (let i = 0; i < 8; i++) crc = crc << 1 ^ (crc < 0 ? 0x04c11db7 : 0);
+  }
+  packet.writeUInt32BE(crc >>> 0, end);
+}
+
+/** Multiplex one private PID into actual H.264 with 90 kHz presentation
+ * clocks. Exercise adaptation fields and captions spanning TS packets. */
+export function transportStream(descriptors, events) {
+  const video = execFileSync('ffmpeg', ['-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=12:d=12',
+    '-map', '0:v', '-c:v', 'libx264', '-g', '12', '-profile:v', 'baseline', '-muxdelay', '0', '-f', 'mpegts', 'pipe:1']);
+  const packets = [];
+  let counter = 0, frame = 0;
+  for (let at = 0; at < video.length; at += 188) {
+    const packet = video.subarray(at, at + 188);
+    assert.equal(packet[0], 0x47);
+    const pid = packet.readUInt16BE(1) & 8191;
+    if (pid === 0x1000) insertStream(packet, descriptors);
+    packets.push(packet);
+    if (pid !== 0x100 || !(packet[1] & 0x40)) continue;
+    for (const [milliseconds, data] of events) {
+      if (Math.floor(milliseconds * 12 / 1000) !== frame) continue;
+      const pts = milliseconds * 90;
+      const pes = Buffer.from([0, 0, 1, 0xbd, ...u16(8 + data.length), 0x84, 0x80, 5,
+        0x21 | (pts >>> 29 & 14), pts >>> 22, 1 | (pts >>> 14 & 254), pts >>> 7, 1 | (pts << 1 & 254), ...data]);
+      for (let offset = 0; offset < pes.length; offset += 184) {
+        const payload = pes.subarray(offset, offset + 184);
+        const unit = Buffer.alloc(188, 0xff);
+        const padding = 184 - payload.length;
+        unit.set([0x47, offset ? 1 : 0x41, 0x20, (padding ? 0x30 : 0x10) | (counter++ & 15)]);
+        if (padding) unit[4] = padding - 1;
+        if (padding > 1) unit[5] = 0;
+        payload.copy(unit, 4 + padding);
+        packets.push(unit);
+      }
+    }
+    frame++;
+  }
+  assert.equal(frame, 144);
+  return Buffer.concat(packets);
+}
+
+export function aribProgram() {
+  const events = [];
+  for (const start of [0, 6000]) {
+    const add = (ms, group) => events.push([start + ms, [0x80, 0xff, 0xf0, ...group]]);
+    add(0, management);
+    add(100, japanese);
+    add(200, portuguese);
+    add(1000, management);
+    add(4100, clear);
+  }
+  return transportStream([0xfd, 2, 0, 8, 0x52, 1, 0x30], events);
+}
