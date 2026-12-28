@@ -89,6 +89,9 @@ let seriesRule = { ...program, Name: 'Studio reruns', ProgramId: program.Id, Id:
   RecordAnyChannel: false, RecordNewOnly: true, RecordAnyTime: true, SkipEpisodesInLibrary: true,
   Days: ['Monday', 'Thursday'], KeepUpTo: 4, PrePaddingSeconds: 30, PostPaddingSeconds: 90 };
 let movieRevision = 0, recordingRevision = 0, encoding;
+// PlaybackInfo can offer more than one subtitle profile for the same
+// edition. Only fetching a master playlist starts an encoding.
+const vodOffers = new Map();
 let lockMetadata = false;
 const certificatePath = '/keys/TV & cinema.pfx';
 const network = { CertificatePath: '', CertificatePassword: 'server-private', InternalHttpPort: 8096 };
@@ -209,7 +212,13 @@ const server = createServer(async (req, res) => {
       'Content-Length': end + 1 - start, 'X-Stream-Strip-Mode': 'server' }).end(req.method === 'HEAD' ? undefined : bytes.subarray(start, end + 1));
   }
   if (/^vod\/(?:(?:movie|main|low)\.m3u8|(?:scene|small)\d\d\.ts)$/.test(path)) {
-    if (!encoding || query.get('ApiKey') !== token || query.get('PlaySessionId') !== encoding || req.method !== 'GET') return json(403, {});
+    const id = query.get('PlaySessionId');
+    if (query.get('ApiKey') !== token || req.method !== 'GET') return json(403, {});
+    if (!encoding && path === 'vod/movie.m3u8' && vodOffers.has(id)) {
+      sessions.get(vodOffers.get(id)).id = encoding = id;
+      vodOffers.clear();
+    }
+    if (!encoding || id !== encoding) return json(403, {});
     record({ session: encoding });
     const data = await readFile(join(media, path.slice(4)));
     if (path.endsWith('.m3u8')) {
@@ -469,10 +478,16 @@ const server = createServer(async (req, res) => {
     if (encoding || body.MediaSourceId !== expectedSource || body.MaxStreamingBitrate !== body.DeviceProfile.MaxStreamingBitrate ||
         (!direct && (body.MaxStreamingBitrate !== 720000 || !body.EnableTranscoding || body.AudioStreamIndex !== 2))) return json(400, {});
     const session = recorded ? (++recordingRevision).toString().padStart(32, '4') : (++movieRevision).toString().padStart(32, '3');
-    sessions.get(recorded ? recording.Id : movieId).id = session;
-    if (!direct) encoding = session;
+    const item = recorded ? recording.Id : movieId;
+    if (direct) {
+      sessions.get(item).id = session;
+      vodOffers.clear();
+    } else {
+      vodOffers.set(session, item);
+    }
     record({ position: body.StartTimeTicks, audio: body.AudioStreamIndex, bitrate: body.MaxStreamingBitrate, session, direct,
-      source: body.MediaSourceId });
+      source: body.MediaSourceId, subtitle: body.SubtitleStreamIndex, burn: body.AlwaysBurnInSubtitleWhenTranscoding,
+      methods: [...new Set(body.DeviceProfile.SubtitleProfiles.map(profile => profile.Method))] });
     return json(200, { PlaySessionId: session, MediaSources: [{
       Id: edition, Container: 'mkv', Bitrate: 1200000, SupportsDirectPlay: direct, SupportsTranscoding: true,
       ...(!direct ? { TranscodingSubProtocol: 'hls', TranscodingUrl: '/vod/movie.m3u8?ApiKey=' + token + '&PlaySessionId=' + session,

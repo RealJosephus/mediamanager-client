@@ -49,7 +49,18 @@ assert.ok(accessChecks.length && accessChecks.every(r => r.method === 'GET' && !
 assert.ok(requests.indexOf(accessChecks[0]) < requests.indexOf(selections[0]), 'Review access before editing server settings');
 if (!sqlite) assert.deepEqual(requests.filter(r => r.path.startsWith('Users/ForgotPassword')).map(r => r.path),
   ['Users/ForgotPassword', 'Users/ForgotPassword/Pin', 'Users/ForgotPassword']);
-const [denied, ...decisions] = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
+const offers = requests.filter(r => r.path === 'Items/' + '2'.repeat(32) + '/PlaybackInfo');
+assert.equal(offers.length, 5);
+const [denied, first, preferred, separate, restored] = offers;
+const decisions = [first, preferred, restored];
+assert.deepEqual(preferred.methods, ['Embed', 'External']);
+assert.deepEqual(separate.methods, ['External']);
+assert.deepEqual([separate.subtitle, separate.burn], [-1, false]);
+assert.equal(separate.direct, false);
+for (const field of ['source', 'audio', 'position', 'bitrate']) assert.equal(separate[field], preferred[field]);
+assert.equal(new Set(offers.map(r => r.session)).size, offers.length);
+assert.ok(!requests.some(r => r !== separate && r.session === separate.session),
+  'A subtitle probe without a better track pair must not start a stream, report playback or stop the chosen session');
 assert.equal(denied.direct, true);
 assert.equal(denied.position, 320000000);
 assert.equal(decisions[0].position, denied.position);
