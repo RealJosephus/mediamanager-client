@@ -1998,6 +1998,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       <div className="connection-body">
         {pluginsPanelOpen && pluginTogglePanel}
         {guide && guidePlugin?.connectionGuide && <ConnectionGuide guide={guidePlugin.connectionGuide} locale={locale}
+          pluginId={guide.id} source={source.current ?? undefined}
           topicId={guide.topic} select={topic => setGuide({ id: guide.id, topic })} close={() => setGuide(undefined)} />}
         <div hidden={pluginsPanelOpen || !!guidePlugin?.connectionGuide}>{connectForm}</div>
         {!enabledPlugins.length && error && <p role="alert">{t(error)}</p>}

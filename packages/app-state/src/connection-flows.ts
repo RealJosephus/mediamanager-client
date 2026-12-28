@@ -5,6 +5,7 @@ import {
 } from '@mediamanager/plugin-sdk';
 
 export interface ConnectionFlowRequest {
+  guideTopic?: string;
   id: string;
   pluginId: string;
   address: string;
@@ -105,17 +106,20 @@ export function connectionFlows(options: {
     return JSON.parse(JSON.stringify(step)) as ConnectionStep;
   }
   const host: ConnectionFlowHost = {
-    async beginConnectionFlow({ id, pluginId, address: input, deviceId }) {
+    async beginConnectionFlow({ id, pluginId, address: input, deviceId, guideTopic }) {
       const plugin = options.resolve(pluginId);
       if (!plugin) throw Error('forbidden');
       if (!plugin.manifest.sourceCapabilities?.includes('connectionFlow') || !plugin.beginConnectionFlow) throw Error('unsupported');
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id) || pending.has(id) || !deviceId || deviceId.length > 256) throw Error('request');
       const address = endpoint(input);
+      if (guideTopic !== undefined && (!guideTopic ||
+        plugin.manifest.connectionGuide?.topics.find(topic => topic.id === guideTopic)?.action?.address !== address))
+        throw Error('forbidden');
       const item: Pending = { pluginId, controller: new AbortController() };
       pending.set(id, item);
       try {
         item.flow = await plugin.beginConnectionFlow({
-          address, deviceId, appVersion: options.version, locale: options.locale(),
+          address, deviceId, appVersion: options.version, locale: options.locale(), ...guideTopic && { guideTopic },
           nativeApi: options.nativeTransport === true && !!plugin.manifest.nativeApiUserAgent,
           signal: item.controller.signal, storage: createScopedStorage(createMemoryBackend(), pluginId, id),
           fetch: options.fetchSource?.(address, pluginId),

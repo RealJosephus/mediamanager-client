@@ -1388,7 +1388,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     </LibraryHeading>
     {visibleError}
     {busy && !paging && <Text accessibilityLiveRegion="polite" className="text-secondary text-lg">{t('library:loading')}</Text>}
-    {reading && guide ? <ConnectionGuide guide={guide} reading={reading} readGuide={readGuide} />
+    {reading && guide ? <ConnectionGuide guide={guide} reading={reading} readGuide={readGuide}
+      hub={hub} pluginId={login?.id} locale={locales.uiLocale} />
       : assistance.form ? <FormScroll key={assistancePage?.revision ?? 'pending'}>
       {assistancePage?.progress && <Text accessibilityRole="progressbar" accessibilityLiveRegion="polite"
         accessibilityValue={{ min: 1, now: assistancePage.progress.current + 1, max: assistancePage.progress.labels.length }}

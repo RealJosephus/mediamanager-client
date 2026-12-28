@@ -80,6 +80,8 @@ export interface SourceRequestInit extends RequestInit {
 export type SourceFetch = (input: Parameters<typeof fetch>[0], options?: SourceRequestInit) => ReturnType<typeof fetch>;
 
 export interface SourcePluginConnectContext {
+  /** Present only after a user invokes the matching guide action. */
+  guideTopic?: string;
   /** Host-selected connection address, including the saved address on restore. */
   address?: string;
   /** Aborted if the host retires the slot before activation finishes. */
@@ -1983,9 +1985,10 @@ export interface UiSchemaDocument {
 /** Readable before connecting. Examples are display-only, never actions or links. */
 export interface SourceConnectionGuide {
   readonly title: string;
-  readonly topics: readonly { readonly id: string; readonly title: string; readonly steps: readonly string[] }[];
+  readonly topics: readonly { readonly id: string; readonly title: string; readonly steps: readonly string[];
+    readonly action?: { readonly label: string; readonly address: string } }[];
   readonly steps: Readonly<Record<string, { readonly text: string; readonly example?: string }>>;
-  /** Translation keys are title, topic.<id> and step.<id>. */
+  /** Translation keys are title, topic.<id>, action.<id> and step.<id>. */
   readonly i18n?: UiSchemaDocument['i18n'];
 }
 
@@ -1994,6 +1997,8 @@ export function localizeConnectionGuide(guide: SourceConnectionGuide, locale: st
     title: resolveSchemaText(guide, 'title', guide.title, locale),
     topics: guide.topics.map(topic => ({
       id: topic.id, title: resolveSchemaText(guide, 'topic.' + topic.id, topic.title, locale),
+      ...topic.action && { action: { address: topic.action.address,
+        label: resolveSchemaText(guide, 'action.' + topic.id, topic.action.label, locale) } },
       steps: topic.steps.map(id => {
         const { text, example } = guide.steps[id]!;
         return { id, text: resolveSchemaText(guide, 'step.' + id, text, locale), example };
@@ -2278,10 +2283,17 @@ function validConnectionGuide(guide: unknown) {
   const used = new Set<string>();
   const steps = guide.steps;
   for (const topic of guide.topics) {
-    if (!only(topic, ['id', 'title', 'steps']) || !identifier(topic.id) || keys.has('topic.' + topic.id)
+    if (!only(topic, ['id', 'title', 'steps', 'action']) || !identifier(topic.id) || keys.has('topic.' + topic.id)
       || !text(topic.title, 160) || !Array.isArray(topic.steps) || !topic.steps.length || topic.steps.length > 24
       || new Set(topic.steps).size !== topic.steps.length) return false;
     keys.set('topic.' + topic.id, 160);
+    if (topic.action !== undefined) {
+      const action = topic.action;
+      if (!only(action, ['label', 'address']) || !text(action.label, 128)
+        || typeof action.address !== 'string' || !/^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(action.address)
+        || Number(action.address.split(':')[2]) < 1024 || Number(action.address.split(':')[2]) > 65535) return false;
+      keys.set('action.' + topic.id, 128);
+    }
     for (const id of topic.steps) {
       if (!identifier(id) || !Object.hasOwn(steps, id)) return false;
       used.add(id);
@@ -2392,7 +2404,9 @@ export function validatePluginManifest(input: unknown): { valid: true; manifest:
     raw.sourceMark !== 'app' && (raw.sourceMark.length > 4096 || !/^[Mm][MmLlHhVvCcQqSsTtAaZz0-9., +\-]+$/.test(raw.sourceMark)))) {
     errors.push('Invalid source mark.');
   }
-  if (raw.connectionGuide !== undefined && (raw.slot !== 'source' || !validConnectionGuide(raw.connectionGuide))) {
+  if (raw.connectionGuide !== undefined && (raw.slot !== 'source' || !validConnectionGuide(raw.connectionGuide)
+    || (raw.connectionGuide as SourceConnectionGuide).topics.some(topic => topic.action) &&
+      (!Array.isArray(raw.sourceCapabilities) || !raw.sourceCapabilities.includes('connectionFlow')))) {
     errors.push('Invalid source connection guide.');
   }
   if (raw.serverProbe !== undefined) {

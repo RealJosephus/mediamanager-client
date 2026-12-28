@@ -1,10 +1,13 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import type { localizeConnectionGuide } from '@mediamanager/plugin-sdk';
-import { View } from 'react-native';
+import { AppState, View } from 'react-native';
+import { useEffect } from 'react';
+import { useConnectionForm } from '@mediamanager/app-state/connection-form';
+import { createLibraryDeviceId, type openLibrary } from './library';
 import { Text } from './LocalizedText';
 import { Action } from './Action';
 import { FormScroll } from './FormScroll';
-import { TVStatusGroup } from './PluginFields';
+import { PluginFields, TVStatusGroup } from './PluginFields';
 
 export type GuidePosition = { topic?: string; step: number; previous?: string };
 
@@ -12,15 +15,41 @@ export function guideBack(reading: GuidePosition) {
   return reading.topic ? { step: 0, previous: reading.topic } : undefined;
 }
 
-export function ConnectionGuide({ light, guide, reading, readGuide }: {
+export function ConnectionGuide({ light, guide, reading, readGuide, hub, pluginId, locale }: {
+  hub?: Awaited<ReturnType<typeof openLibrary>> | null; pluginId?: string; locale: string;
   light?: boolean; guide: ReturnType<typeof localizeConnectionGuide>; reading: GuidePosition;
   readGuide(next?: GuidePosition): void;
 }) {
   const t = useMessages();
   const topic = guide.topics.find(row => row.id === reading.topic);
   const instruction = topic?.steps[reading.step];
+  const flow = useConnectionForm(), { form, cancel, clearSecrets } = flow;
+  useEffect(() => { cancel(); }, [topic?.id, cancel]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', state => { if (state !== 'active') clearSecrets(); });
+    return () => subscription.remove();
+  }, [clearSecrets]);
+  if (form) {
+    const { page, busy, error, values, issue } = form;
+    return <FormScroll key={page?.revision ?? 'pending'}>
+      <TVStatusGroup light={light}>
+        <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-ink text-xl' : 'text-ink text-xl'}>
+          {busy ? t('library:loading') : error ? t(error) : page?.title}
+        </Text>
+        {!!page?.description && <Text className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>{page.description}</Text>}
+      </TVStatusGroup>
+      {page?.schema && <PluginFields light={light} scope={'guide-' + page.revision} schema={page.schema} locale={locale}
+        busy={busy} values={values} change={flow.change} validation={{ issue }} />}
+      {!!issue && <Text accessibilityLiveRegion="assertive" className={light ? 'text-admin-ink text-lg' : 'text-ink text-lg'}>{issue.message}</Text>}
+      {page?.submitLabel && <Action primary light={light} label={page.submitLabel} disabled={busy} press={() => flow.submit()} />}
+      <Action light={light} label={t(busy || page?.submitLabel ? 'common:cancel' : 'common:done')} press={cancel} />
+    </FormScroll>;
+  }
   return <FormScroll key={JSON.stringify(reading)}>
     {topic && instruction ? <>
+      {topic.action && pluginId && hub && !reading.step && <Action primary light={light} label={topic.action.label}
+        press={() => flow.begin(hub, { pluginId, guideTopic: topic.id, address: topic.action!.address,
+          id: createLibraryDeviceId(), deviceId: createLibraryDeviceId() })} />}
       <Text accessibilityLiveRegion="polite" className={light ? 'text-admin-secondary text-lg' : 'text-secondary text-lg'}>
         {reading.step + 1} / {topic.steps.length}
       </Text>

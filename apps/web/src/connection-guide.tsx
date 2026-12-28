@@ -1,4 +1,7 @@
 import { useMessages } from '@mediamanager/i18n/react';
+import { useConnectionForm } from '@mediamanager/app-state/connection-form';
+import { ConnectionSteps } from './server-login';
+import { createDeviceId, type openLibrarySource } from './library-source';
 import { localizeConnectionGuide, type SourceConnectionGuide } from '@mediamanager/plugin-sdk';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './icon';
@@ -29,12 +32,16 @@ function Example({ text }: { text: string }) {
   </div>;
 }
 
-export function ConnectionGuide({ guide, locale, topicId, select, close }: {
+export function ConnectionGuide({ guide, locale, topicId, select, close, source, pluginId }: {
+  source?: ReturnType<typeof openLibrarySource>; pluginId: string;
   guide: SourceConnectionGuide; locale: string; topicId?: string; select(id?: string): void; close(): void;
 }) {
   const t = useMessages();
   const { title, topics } = localizeConnectionGuide(guide, locale);
   const topic = topics.find(row => row.id === topicId);
+  const flow = useConnectionForm();
+  const { cancel } = flow;
+  useLayoutEffect(() => { cancel(); }, [topicId, cancel]);
   const panel = useRef<HTMLElement>(null);
   const previous = useRef<string>(undefined);
   useLayoutEffect(() => {
@@ -46,9 +53,16 @@ export function ConnectionGuide({ guide, locale, topicId, select, close }: {
     if (target) { target.focus(); target.scrollIntoView({ block: 'nearest' }); }
     else node.querySelector('h3')?.focus({ preventScroll: true });
     previous.current = topicId;
-  }, [topicId]);
+  }, [topicId, flow.active]);
+  if (flow.active) return <ConnectionSteps flow={flow} locale={locale} />;
   return <section className="connection-guide" ref={panel}>
     <h3 tabIndex={-1} dir="auto">{topic?.title ?? title}</h3>
+    {topic?.action && source && <button className="primary" type="button" onClick={() => flow.begin({
+      beginConnectionFlow: request => source.call('beginConnectionFlow', request),
+      submitConnectionFlow: (id, revision, values) => source.call('submitConnectionFlow', id, revision, values),
+      cancelConnectionFlow: id => source.call('cancelConnectionFlow', id),
+    }, { id: createDeviceId(), deviceId: createDeviceId(), address: topic.action!.address, pluginId, guideTopic: topic.id })}>
+      {topic.action.label}</button>}
     {topic ? <ol key={topic.id}>
       {topic.steps.map((step, index) => <li key={step.id}>
         <span aria-hidden="true">{index + 1}</span>
