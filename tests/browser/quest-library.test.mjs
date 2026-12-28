@@ -1,6 +1,7 @@
 import { libraryCard } from './library-controls.mjs';
 import { openPanel, closePanel } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
@@ -69,7 +70,9 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   } : {}) });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(({ phone, pair, sami }) => {
+  const font = scenario === 'pairedTracks'
+    ? (await readFile((process.env.TTC_FIXTURE ?? '.test-input/caption.ttc') + '.ttf')).toString('base64') : undefined;
+  await page.addInitScript(({ phone, pair, sami, font }) => {
     const user = 'a'.repeat(32), movie = 'b'.repeat(32), session = 'd'.repeat(32);
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
@@ -80,6 +83,8 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     let activeSlot, revision = 0, externalId = 0, secondaryId = 0, loadedRevision = 0;
     const channelId = source => 100 + 10 * loadedRevision + (JSON.parse(source).sami.channel ?? 0);
     fixture.controls = [];
+    fixture.fonts = [];
+    const fontReads = new Map();
     const defaultLayout = { mode: 'auto', primaryMargin: 0, secondaryMargin: 0, lock: 'none' };
     let layout = defaultLayout, firstMs = 0, secondMs = 0;
     window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
@@ -117,6 +122,20 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           default: return [];
         }
       }
+      if (method === 'library_asset_open' && font) {
+        const url = new URL(args.url);
+        if (url.origin !== location.origin || url.pathname !== '/media/FallbackFont/Fonts/Caption%20Fixture.ttf'
+            || url.searchParams.get('ApiKey') !== token || args.image || args.range) throw Error('Wrong font grant');
+        fontReads.set(args.id, Uint8Array.from(atob(font), c => c.charCodeAt(0)));
+        return { status: 200, headers: [['Content-Length', String(atob(font).length)]] };
+      }
+      if (method === 'library_asset_read' && font) {
+        const bytes = fontReads.get(args.id);
+        if (!bytes) throw Error('Stale font reader');
+        if (bytes.length) fontReads.set(args.id, bytes.slice(127));
+        else fontReads.delete(args.id);
+        return bytes.slice(0, 127).buffer;
+      }
       if (method === 'library_http') {
         const r = args.request, url = new URL(r.url), path = url.pathname.slice('/media/'.length);
         if (url.origin !== location.origin || !url.pathname.startsWith('/media/')) throw Error('Unowned request');
@@ -125,6 +144,8 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         if (path === 'Users/AuthenticateByName') return reply({ User: { Id: user, Name: 'Viewer' }, AccessToken: token });
         if (r.method === 'HEAD') return { status: 200, body: null, headers: [['x-stream-strip-mode', 'server']], redirected: false };
         if (!new Headers(r.headers).get('authorization')?.includes('Token="' + token + '"')) throw Error('Missing source authorization');
+        if (font && path === 'System/Configuration/encoding') return reply({ EnableFallbackFont: true });
+        if (font && path === 'FallbackFont/Fonts') return reply([{ Name: 'Caption Fixture.ttf', Size: atob(font).length }]);
         if (path === 'Users/' + user + '/Items') return reply({ Items: [item], TotalRecordCount: 1 });
         if (path === 'Users/' + user + '/Items/' + movie) return reply(phone ? {
           ...item, Type: 'Episode', Name: 'A very long episode name that must never push a stop button onto a second line',
@@ -185,6 +206,10 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       } else if (method === 'subtitle_control' && pair) {
         const request = JSON.parse(args.request);
         if (args.revision !== loadedRevision) throw Error('Stale subtitle command');
+        if (font && ['fontChunk', 'applyFonts', 'discardFonts'].includes(request.action)) {
+          fixture.fonts.push({ ...request, revision: loadedRevision });
+          return 0;
+        }
         fixture.controls.push({ ...request, revision: loadedRevision });
         if (request.action === 'load') return secondaryId = sami ? channelId(request.source) : 200 + loadedRevision;
         if (request.action === 'layout') layout = request.layout;
@@ -220,7 +245,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       else if (method === 'playback_statistics') return { output: 'gpu-next' };
       else throw Error('Unexpected playback command ' + method);
     } };
-  }, { phone, pair, sami });
+  }, { phone, pair, sami, font });
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin + (phone ? '/?native&mobile' : '/?native'));
   await page.waitForFunction(() => window.fixture.orphanStops === 1);
@@ -341,6 +366,11 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   const enter = page.getByRole('button', { name: 'Enter headset view' });
   await enter.click();
   await page.waitForFunction(() => window.fixture.state.immersiveActive);
+  const fontCommands = revision => [
+    { action: 'fontChunk', index: 0, offset: 0, complete: true, data: font, revision },
+    { action: 'applyFonts', revision },
+  ];
+  if (font) assert.deepEqual(await page.evaluate(() => window.fixture.fonts), fontCommands(1));
   await page.evaluate(() => {
     Object.assign(window.fixture.state, { time: 26.5, paused: true });
     dispatchEvent(new Event('quest-playback-clock'));
@@ -400,6 +430,10 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       }, pair);
       await page.waitForFunction(() => window.fixture.captions.length === 2);
       if (pair) await page.waitForFunction(() => window.fixture.controls.some(item => item.revision === 2 && item.layout?.mode === 'bar'));
+      if (font) {
+        await page.waitForFunction(() => window.fixture.fonts.some(item => item.revision === 2 && item.action === 'applyFonts'));
+        assert.deepEqual(await page.evaluate(() => window.fixture.fonts), [...fontCommands(1), ...fontCommands(2)]);
+      }
     }
     await page.getByRole('button', { name: 'Stop playback' }).click();
     await play.waitFor();
