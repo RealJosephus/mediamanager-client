@@ -112,7 +112,7 @@ public final class SurfaceActivity extends Activity {
             case "Stop":
                 surface.stop();
                 JSONObject empty = status();
-                if (!empty.isNull("title") || empty.optDouble("time") != 0 || empty.optDouble("duration") != 0
+                if (finalClock() != null || !empty.isNull("title") || empty.optDouble("time") != 0 || empty.optDouble("duration") != 0
                         || !empty.optBoolean("paused") || empty.optBoolean("ended") || FixtureDocuments.openHandles(getContentResolver(), document) != 0)
                     throw new IllegalStateException("Stopping did not clear the transport and descriptor: " + empty);
                 report("Stopped document " + empty);
@@ -127,6 +127,12 @@ public final class SurfaceActivity extends Activity {
                 FrameLayout.LayoutParams size = (FrameLayout.LayoutParams) surface.getLayoutParams();
                 stage.removeView(surface);
                 stage.post(() -> {
+                    JSONObject detached = finalClock();
+                    if (status().optLong("trackRevision") != 0 || detached == null || detached.optLong("trackRevision") != revision
+                            || !detached.optBoolean("paused") || detached.optBoolean("ended")
+                            || !(Math.abs(detached.optDouble("time") - 40) < 0.3)
+                            || !(Math.abs(detached.optDouble("duration") - 60) < 0.2))
+                        throw new AssertionError("Lost the detached document's clock: " + detached);
                     stage.addView(surface, 0, size);
                     observeRestoredSurface(0);
                 });
@@ -162,6 +168,11 @@ public final class SurfaceActivity extends Activity {
 
     private JSONObject status() {
         try { return surface.status(); }
+        catch (JSONException error) { throw new IllegalStateException(error); }
+    }
+
+    private JSONObject finalClock() {
+        try { return surface.finalClock(); }
         catch (JSONException error) { throw new IllegalStateException(error); }
     }
 

@@ -62,6 +62,19 @@ public final class HeadsetHandoff extends Instrumentation {
         return null;
     }
 
+    private static boolean hideSurface(View node) {
+        if (node instanceof PlaybackSurface) {
+            node.setVisibility(View.INVISIBLE);
+            return true;
+        }
+        if (node instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)node;
+            for (int i = 0; i < group.getChildCount(); ++i)
+                if (hideSurface(group.getChildAt(i))) return true;
+        }
+        return false;
+    }
+
     private String ready(Activity panel) throws Exception {
         long deadline = SystemClock.uptimeMillis() + 20000;
         while (SystemClock.uptimeMillis() < deadline) {
@@ -105,26 +118,41 @@ public final class HeadsetHandoff extends Instrumentation {
         evaluate(panel, "window.leaseResult=null; (async()=>{" +
             "const invoke=window.__TAURI_INTERNALS__.invoke;" +
             "const media={url:'http://127.0.0.1:17823/lease.mkv',title:'Timed movie',seconds:4,paused:true};" +
-            "const until=Date.now()+15000;" +
+            "const read=()=>invoke('playback_status'),wait=ms=>new Promise(r=>setTimeout(r,ms));" +
+            "const ready=async(seconds,until)=>{while(Date.now()<until){const s=await read();" +
+            "if(s.trackRevision>0&&s.paused&&!s.buffering&&s.duration>0&&Math.abs(s.time-seconds)<0.3)return s;" +
+            "await wait(100);}throw Error('flat decoder unavailable');};" +
+            "for(const detached of [false,true]){" +
+            "const obsolete=Date.now()+6000,until=Date.now()+15000;" +
+            "if(detached)await invoke('open_network',{media:{...media,seconds:1,expiresAtMs:obsolete}});" +
             "await invoke('open_network',{media:{...media,expiresAtMs:until}});" +
-            "const read=()=>invoke('playback_status');let before;" +
-            "while(Date.now()<until){const s=await read();" +
-            "if(s.trackRevision>0&&s.paused&&!s.buffering&&Math.abs(s.time-4)<0.3){before=s;break;}" +
-            "await new Promise(r=>setTimeout(r,100));}" +
-            "if(!before||before.immersiveAvailable)throw Error('flat decoder unavailable');" +
-            "await new Promise(r=>setTimeout(r,Math.max(0,until-Date.now())+300));" +
+            "const before=await ready(4,until);" +
+            "if(before.immersiveAvailable)throw Error('unexpected headset grant');" +
+            "if(detached){window.leaseResult='hide';" +
+            "while((await read()).trackRevision&&Date.now()<until)await wait(100);" +
+            "window.leaseResult=null;await wait(Math.max(0,obsolete-Date.now())+200);" +
+            "const suspended=await read();" +
+            "if(suspended.trackRevision||suspended.title!==media.title||suspended.networkPlaybackError)" +
+            "throw Error('retired grant changed the suspended decoder');}" +
+            "await wait(Math.max(0,until-Date.now())+300);" +
             "const after=await read();" +
             "if(after.networkPlaybackError!=='expired'||after.title||after.trackRevision||!after.paused||" +
             "Math.abs(after.time-before.time)>0.05)throw Error('expiration clock lost');" +
             "const final=await invoke('stop');" +
-            "if(final.trackRevision!==before.trackRevision||final.time!==after.time||!final.paused)throw Error('lost final sample');" +
-            "if((await read()).networkPlaybackError||await invoke('stop'))throw Error('expired grant retained');" +
+            "if(final.trackRevision!==before.trackRevision||final.time!==after.time||!final.paused||" +
+            "final.duration!==before.duration)throw Error('lost final sample');" +
+            "if((await read()).networkPlaybackError||await invoke('stop'))throw Error('expired grant retained');}" +
             "})().then(()=>window.leaseResult='released',e=>window.leaseResult=String(e));void 0");
-        long deadline = SystemClock.uptimeMillis() + 30000;
+        long deadline = SystemClock.uptimeMillis() + 45000;
+        boolean hidden = false;
         while (SystemClock.uptimeMillis() < deadline) {
             String result = evaluate(panel, "window.leaseResult");
-            if (result != null && !"null".equals(result)) {
+            if ("\"hide\"".equals(result)) {
+                if (!hidden) runOnMainSync(() -> require(hideSurface(panel.getWindow().getDecorView()), "No native movie surface"));
+                hidden = true;
+            } else if (result != null && !"null".equals(result)) {
                 require("\"released\"".equals(result), "Flat playback deadline failed: " + result);
+                require(hidden, "Did not detach the authorized decoder");
                 report.putString("flatDeadline", "released");
                 return;
             }

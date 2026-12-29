@@ -358,6 +358,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (host.isDestroyed || video != null) return@post
             parent.setBackgroundColor(Color.BLACK)
             val surface = PlaybackSurface(host, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
+            surface.setBeforeSurfaceResume(::expireIfDue)
             surface.setDocumentLabel(PlaybackRenderer.localMedia(host))
             surface.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -1028,7 +1029,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         if (lease != null) lease.revoke()
         else {
             val surface = video ?: return
-            val state = runCatching { surface.status() }.getOrNull() ?: JSONObject()
+            val state = runCatching { surface.finalClock() }.getOrNull() ?: JSONObject()
             val revision = state.optLong("trackRevision")
             val clock = network?.clock?.takeIf { revision == 0L }
                 ?: QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
@@ -1319,15 +1320,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 val lease = networkView
                 val movie = network
                 val result = if (lease == null) {
-                    expiredClock ?: movie?.clock?.let(::clockResult) ?: runCatching {
-                        val state = video?.status() ?: return@runCatching null
-                        val revision = state.optLong("trackRevision")
-                        if (revision <= 0) return@runCatching null
-                        JSObject().apply {
-                            put("trackRevision", revision)
-                            for (key in listOf("time", "duration", "paused", "ended")) put(key, state.get(key))
-                        }
-                    }.getOrNull()
+                    expiredClock ?: runCatching { video?.finalClock()?.let { JSObject(it.toString()) } }.getOrNull()
+                        ?: movie?.clock?.let(::clockResult)
                 } else null
                 clearNetwork()
                 video?.stop()

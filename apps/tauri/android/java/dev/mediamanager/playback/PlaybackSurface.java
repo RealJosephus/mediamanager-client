@@ -87,6 +87,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private String title;
     private String documentLabel = "MediaManager";
     private double resumeTime;
+    private long resumeRevision;
+    private double resumeDuration;
+    private boolean resumeEnded;
     private double audioDelayMs, subtitleDelayMs;
     private double playbackRate = 1, volume = 100;
     private boolean muted;
@@ -112,6 +115,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private final java.util.Map<Integer, String> attachedSubtitles = new java.util.HashMap<>();
     private boolean paused, closed, surfaceReady, directVideo;
     private boolean pictureReady, subtitlesReady;
+    private Runnable beforeSurfaceResume;
+
+    private void resetClock(double seconds) {
+        resumeTime = seconds;
+        resumeRevision = 0;
+        resumeDuration = 0;
+        resumeEnded = false;
+    }
+
+    public void setBeforeSurfaceResume(Runnable check) {
+        requireOpen();
+        beforeSurfaceResume = check;
+    }
 
     public PlaybackSurface(Context context, boolean allowSoftwareGpu) {
         super(context);
@@ -205,7 +221,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         localRecovery = recovery;
         source = path;
         title = name;
-        resumeTime = position;
+        resetClock(position);
         paused = startPaused;
         scheduleTvCheck();
     }
@@ -252,7 +268,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         source = null;
         documentError = null;
         outputNotice = null;
-        resumeTime = 0;
+        resetClock(0);
         paused = false;
         if (surfaceReady) readDocument();
     }
@@ -350,6 +366,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (colorCheck != null) restoreGpu();
         if (player != 0) pause(player, value);
         paused = value;
+        if (!paused) resumeEnded = false;
         if (tvOutput != null) tvOutput.interrupt();
         scheduleTvCheck();
     }
@@ -360,6 +377,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (colorCheck != null) restoreGpu();
         if (player != 0) seekTo(player, seconds);
         resumeTime = seconds;
+        resumeEnded = false;
         if (tvOutput != null) tvOutput.interrupt();
     }
 
@@ -368,6 +386,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (Double.isNaN(seconds) || Double.isInfinite(seconds) || seconds < 0) throw new IllegalArgumentException("Invalid playback position");
         if (player == 0 || revision <= 0 || !seekOnTrack(player, revision, seconds)) return false;
         resumeTime = seconds;
+        resumeEnded = false;
         if (tvOutput != null) tvOutput.interrupt();
         return true;
     }
@@ -615,12 +634,19 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             mediaReferrer = localRecovery = "";
             audioTrack = subtitleTrack = -1;
             clearSubtitles();
-            audioDelayMs = subtitleDelayMs = resumeTime = 0;
+            audioDelayMs = subtitleDelayMs = 0;
+            resetClock(0);
         }
         // A surface can disappear between the native transition and the
         // first poll by the queue owner. Preserve the predecessor on reopen.
         if (revision > 0 && resumedMusicFrom != 0 && state.isNull("musicFrom"))
             state.put("musicFrom", resumedMusicFrom);
+        if (revision > 0) {
+            resumeRevision = revision;
+            double duration = state.optDouble("duration");
+            if (Double.isFinite(duration) && duration > 0) resumeDuration = duration;
+            resumeEnded = state.optBoolean("ended");
+        }
         if (revision > 0 && !state.optBoolean("buffering") && !state.isNull("time"))
             resumeTime = state.getDouble("time");
         else state.put("time", resumeTime);
@@ -658,6 +684,23 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         String display = document != null && "".equals(title) ? documentLabel : title;
         return state.put("title", display == null ? JSONObject.NULL : display);
     }
+
+    // SurfaceView can destroy its decoder before the owner processes Stop or
+    // a grant deadline. Keep the revision out of status() while no decoder is
+    // present, but pair the saved position with its original revision here.
+    public JSONObject finalClock() throws JSONException {
+        requireOpen();
+        if (title == null) return null;
+        boolean stoppedPaused = paused;
+        if (player != 0) {
+            try { stoppedPaused = status().optBoolean("paused", paused); }
+            catch (IllegalStateException unavailable) { /* Use the last confirmed sample. */ }
+        }
+        if (resumeRevision == 0) return null;
+        return new JSONObject().put("trackRevision", resumeRevision).put("time", resumeTime)
+            .put("duration", resumeDuration).put("paused", stoppedPaused).put("ended", resumeEnded);
+    }
+
     public String statistics() {
         requireOpen();
         if (documentError != null) throw new IllegalStateException(documentError);
@@ -792,6 +835,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         try {
             if (document != null) readDocument();
             else if (source != null) {
+                // A new Surface can precede Activity.onResume after sleep.
+                // Give the owner a chance to revoke the saved URL first.
+                if (beforeSurfaceResume != null) beforeSurfaceResume.run();
+                if (closed || !surfaceReady || source == null) return;
                 attachPlayer();
                 if (certificateAuthorities != null) setCertificateAuthorities(player, certificateAuthorities);
                 loadSource(player, source, resumeTime, paused || colorCheck != null,
@@ -819,7 +866,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 // A failed snapshot leaves the last confirmed pair intact.
                 try { rememberPlayback(new JSONObject(snapshot(player))); }
                 catch (JSONException | IllegalStateException unavailable) { }
-            } else resumeTime = resumePosition(player, resumeTime);
+            } else if (!resumeEnded) resumeTime = resumePosition(player, resumeTime);
         }
         finally { releasePlayer(); }
     }
@@ -840,7 +887,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         audioTrack = subtitleTrack = -1;
         audioDelayMs = subtitleDelayMs = 0;
         restoreLevels(null);
-        resumeTime = 0;
+        resetClock(0);
         paused = true;
         setVisibility(INVISIBLE);
     }
@@ -849,6 +896,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         mainThread();
         if (closed) return;
         stop();
+        beforeSurfaceResume = null;
         closed = true;
         picture.getHolder().removeCallback(this);
         if (subtitleLayer != null) subtitleLayer.getHolder().removeCallback(this);
