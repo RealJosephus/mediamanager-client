@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileRuntime } from '../../packages/plugins/source-emby/file-runtime.mjs';
-import { commonDirector, filmClassification, verifyLibraryFilters, verifyMovieRecommendations, verifyStreamFilters } from './library-filters.mjs';
+import { commonDirector, filmClassification, verifyLibraryFilters, verifyMovieRecommendations, verifyMovieResume, verifyStreamFilters } from './library-filters.mjs';
 import { verifyDuplicateFilter } from './emby-duplicate-filter.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
@@ -1161,6 +1161,7 @@ async function verifyDirectPlayback(t, { root, plugin, reader, file, writes, adm
   assert.equal(untouched.UserData.PlaybackPositionTicks, 0);
   assert.deepEqual(writes, ['Users/AuthenticateByName', 'Items/' + id + '/PlaybackInfo',
     'Sessions/Playing', 'Sessions/Playing/Progress', 'Sessions/Playing/Stopped']);
+  await verifyMovieResume(reader, id, 135);
 }
 
 async function checkProfileWindows(t, root, plugin, reader, username, mkv) {

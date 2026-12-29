@@ -41,7 +41,7 @@ export function suggestionPage(shelves, limit) {
   return { entries: [...entries.values()], start: 0, total: entries.size, next: null, suggestionGroups };
 }
 
-/** @typedef {{id: string; title: string; path?: string; size: number; params: Record<string, string>;
+/** @typedef {{id: string; title: string; path?: string; size?: number; params: Record<string, string>;
  * types: string[]; resume?: boolean; latest?: boolean}} Section */
 /** @param {{variant: boolean; userId: string; view: View; limit: number; locale?: string;
  * settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
@@ -50,31 +50,33 @@ export function suggestionPage(shelves, limit) {
 export async function libraryShelves({ variant, userId, view, limit, locale, settings, get, map }) {
   const tr = localize(labels, locale ?? 'en-US');
   const items = 'Users/' + encodeURIComponent(checkedId(userId)) + '/Items';
+  const resumePath = variant ? items + '/Resume' : 'UserItems/Resume';
+  const latestPath = variant ? items + '/Latest' : 'Items/Latest';
   const descending = { Recursive: 'true', SortOrder: 'Descending' };
   const favorites = { Recursive: 'true', SortBy: 'SortName', SortOrder: 'Ascending', Filters: 'IsFavorite' };
   /** @type {Section[]} */
   const sections = [];
   if (view.kind === 'movies') {
     sections.push(
-      { id: 'resume', title: 'Continue watching', size: variant ? 24 : 5, resume: true, types: ['Movie'],
-        path: variant ? items + '/Resume' : items,
-        params: variant ? { IncludeItemTypes: 'Movie' }
-          : { ...descending, IncludeItemTypes: 'Movie', Filters: 'IsResumable', SortBy: 'DatePlayed', CollapseBoxSetItems: 'false' } },
-      { id: 'latest', title: 'Recently added', size: variant ? 24 : 18, latest: true, types: ['Movie'],
+      { id: 'resume', title: 'Continue watching', resume: true, types: ['Movie'],
+        path: resumePath, params: { IncludeItemTypes: 'Movie' } },
+      { id: 'latest', title: 'Recently added', size: variant ? 24 : undefined, latest: true, types: ['Movie'],
         params: { IncludeItemTypes: 'Movie' } },
     );
   } else if (view.kind === 'series') {
-    sections.push(
-      { id: 'resume', title: 'Continue watching', size: variant ? 24 : 5, resume: true, types: ['Episode'],
-        path: variant ? items + '/Resume' : items,
-        params: variant ? { IncludeItemTypes: 'Episode', IncludeNextUp: 'false' }
-          : { ...descending, IncludeItemTypes: 'Episode', Filters: 'IsResumable', SortBy: 'DatePlayed', CollapseBoxSetItems: 'false' } },
-      { id: 'next', title: 'Next up', size: variant ? 48 : 24, resume: true, path: 'Shows/NextUp', types: ['Episode'],
-        params: variant ? { LegacyNextUp: 'true' } : { EnableResumable: 'false',
-          ...(settings.enableRewatching !== undefined && { EnableRewatching: String(settings.enableRewatching) }) } },
-      { id: 'latest', title: 'Recently added', size: 30, latest: true, types: ['Episode', 'Series', 'Season'],
-        params: { IncludeItemTypes: 'Episode', ...(variant && { GroupItems: 'false' }) } },
-    );
+    sections.push({ id: 'resume', title: 'Continue watching', size: variant ? 24 : undefined,
+      resume: true, types: ['Episode'], path: resumePath,
+      params: { IncludeItemTypes: 'Episode', ...(variant && { IncludeNextUp: 'false' }) } });
+    /** @type {Section} */
+    const next = { id: 'next', title: 'Next up', size: variant ? 48 : 25, resume: true, path: 'Shows/NextUp', types: ['Episode'],
+      params: variant ? { LegacyNextUp: 'true' } : { EnableResumable: 'false',
+        ...(settings.enableRewatching !== undefined && { EnableRewatching: String(settings.enableRewatching) }) } };
+    /** @type {Section} */
+    const latest = { id: 'latest', title: 'Recently added', size: variant ? 30 : undefined,
+      latest: true, types: ['Episode', 'Series', 'Season'],
+      params: { IncludeItemTypes: 'Episode', ...(variant && { GroupItems: 'false' }) } };
+    if (variant) sections.push(next, latest);
+    else sections.push(latest, next);
   } else if (view.kind === 'music') {
     const history = { ...descending, IncludeItemTypes: 'Audio', Filters: 'IsPlayed' };
     const favoritesByType = variant ? { Recursive: 'true', Filters: 'IsFavorite', SortBy: 'Random' } : favorites;
@@ -93,22 +95,26 @@ export async function libraryShelves({ variant, userId, view, limit, locale, set
     const scope = { IncludeItemTypes: types.join(',') };
     sections.push(
       { id: 'resume', title: books ? 'Continue reading' : 'Continue watching', size: 12, resume: true, types,
-        params: { ...scope, ...descending, SortBy: 'DatePlayed', Filters: 'IsResumable' } },
+        path: variant ? items : resumePath,
+        params: variant ? { ...scope, ...descending, SortBy: 'DatePlayed', Filters: 'IsResumable' } : scope },
       { id: 'latest', title: 'Recently added', size: 30, latest: true, types, params: { ...scope, GroupItems: 'false' } },
       { id: 'favorites', title: 'Favorites', size: 12, types, params: { ...scope, ...favorites } },
     );
   }
   const shelves = await Promise.all(sections.map(async section => {
-    const size = Math.min(section.size, limit || section.size);
+    // Let the server select the resume versions and default latest window.
+    // Apply the host's card budget after preserving the order of every row.
+    const size = section.size === undefined ? limit : Math.min(section.size, limit || section.size);
     const hidePlayed = section.latest && view.kind !== 'music' && settings.hidePlayedInLatest;
     const params = new URLSearchParams({
-      UserId: userId, ParentId: checkedId(view.id), Limit: String(size), ImageTypeLimit: '1',
+      UserId: userId, ParentId: checkedId(view.id), ImageTypeLimit: '1',
+      ...(section.size !== undefined && { Limit: String(size) }),
       EnableImageTypes: 'Primary,Backdrop,Thumb,Banner', EnableTotalRecordCount: 'false', EnableUserData: 'true',
       Fields: 'Overview,ProviderIds,PrimaryImageAspectRatio,MediaSourceCount,CanDownload,DateCreated' +
         (view.kind === 'books' ? ',Chapters' : ''), ...section.params,
       ...(hidePlayed && { IsPlayed: 'false' }),
     });
-    const response = await get((section.latest ? items + '/Latest' : section.path ?? items) + '?' + params);
+    const response = await get((section.latest ? latestPath : section.path ?? items) + '?' + params);
     const rows = section.latest ? response : record(response).Items;
     if (!Array.isArray(rows)) throw Error('response');
     /** @type {Card[]} */
@@ -118,7 +124,7 @@ export async function libraryShelves({ variant, userId, view, limit, locale, set
       if (!section.types.includes(row.Type) || row.IsPlaceHolder || row.IsMissing || row.LocationType === 'Virtual') continue;
       const card = map(row, undefined, variant && !!section.resume, !section.resume || settings.useEpisodeImages === true);
       if (card && !card.missing && !(hidePlayed && card.played)) cards.push(card);
-      if (cards.length === size) break;
+      if (size && cards.length === size) break;
     }
     return { id: section.id, label: tr(section.title), cards };
   }));

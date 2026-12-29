@@ -18,9 +18,10 @@ const reasons = new Map([
  *   get(path: string): Promise<unknown>; map(row: Record<string, any>): Card | undefined}} input
  * @returns {Promise<Shelf[]>} */
 export async function movieRecommendationShelves({ variant, userId, viewId, limit, locale, hidePlayed, get, map }) {
-  // Neither endpoint offers a continuation. Fit complete groups into the requested window.
+  // Neither endpoint offers a continuation. Budget after deduplication so
+  // a film in several groups does not crowd out later distinct results.
   const categories = Math.min(6, limit || 6);
-  const size = Math.min(variant ? 12 : 8, limit ? Math.floor(limit / categories) : Infinity);
+  const size = Math.min(variant ? 12 : 20, limit || Infinity);
   const params = new URLSearchParams({
     UserId: checkedId(userId), CategoryLimit: String(categories), ItemLimit: String(size),
     Fields: 'PrimaryImageAspectRatio,ProviderIds,Overview,CanDownload,MediaSourceCount',

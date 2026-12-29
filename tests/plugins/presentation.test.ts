@@ -230,7 +230,7 @@ test('movie recommendations preserve the order of each reason and each edition o
     assert.equal(query.get('UserId'), user);
     assert.equal(query.get('GroupProgramsBySeries'), connect === emby ? 'true' : null);
     assert.equal(query.get('CategoryLimit'), '6');
-    assert.equal(query.get('ItemLimit'), '8');
+    assert.equal(query.get('ItemLimit'), connect === emby ? '12' : '20');
     assert.equal(query.has('SortBy'), false);
     assert.deepEqual(page.entries.map(row => [row.id, row.versionId]), [[episode, undefined], [show, a], [show, b], [song, a]]);
     assert.equal(page.next, null);
@@ -244,7 +244,7 @@ test('movie recommendations preserve the order of each reason and each edition o
     assert.deepEqual(await session.libraryPage!(revision, { ...input, limit: 2 }),
       { entries: [], start: 0, total: 0, next: null, suggestionGroups: [] });
     const small = calls.findLast(row => row.path === 'Movies/Recommendations')!;
-    assert.equal(small.query.get('ItemLimit'), '1');
+    assert.equal(small.query.get('ItemLimit'), '2');
     assert.equal(small.query.get('CategoryLimit'), '2');
     for (response of [{ Items: [] }, [{ Items: {} }], [director, director]]) {
       await assert.rejects(session.libraryPage!(revision, { ...input, limit: 1 }), /response/);
@@ -261,10 +261,10 @@ test('movie history and new releases keep library progress while account suggest
     const movie = { Id: show, Type: 'Movie', Name: 'Film', RunTimeTicks: 900000000, MediaSourceId: b };
     const recent = { ...movie, Id: episode, Name: 'Premiere', MediaSourceId: a };
     const recommendation = [{ RecommendationType: 'SimilarToRecentlyPlayed', BaselineItemName: 'First', Items: [recent, movie] }];
-    const { session, calls } = await fixture(connect, { config: { HidePlayedInLatest: true }, pager(path, query) {
+    const { session, calls } = await fixture(connect, { config: { HidePlayedInLatest: true }, pager(path) {
       if (path === 'Movies/Recommendations') return Response.json(recommendation);
       if (path.endsWith('/Latest')) return Response.json([recent, movie, { ...movie, Id: song, UserData: { Played: true } }]);
-      if (path.endsWith('/Resume') || query.get('Filters') === 'IsResumable')
+      if (path.endsWith('/Resume'))
         return Response.json({ Items: [{ ...movie, UserData: { PlaybackPositionTicks: 250000000 } }] });
       return Response.json({ Items: [] });
     } });
@@ -274,15 +274,15 @@ test('movie history and new releases keep library progress while account suggest
     const page = await session.libraryPage!(revision, request);
     const reads = calls.slice(start);
     assert.equal(reads.length, 3);
-    const resume = reads.find(row => row.path.endsWith(connect === emby ? '/Resume' : '/Items'))!.query;
+    const resume = reads.find(row => row.path === (connect === emby ? 'Users/' + user + '/Items/Resume' : 'UserItems/Resume'))!.query;
     assert.equal(resume.get('IncludeItemTypes'), 'Movie');
     assert.equal(resume.get('ParentId'), a);
-    assert.equal(resume.get('Filters'), connect === emby ? null : 'IsResumable');
-    assert.equal(resume.get('CollapseBoxSetItems'), connect === emby ? null : 'false');
-    const latest = reads.find(row => row.path.endsWith('/Latest'))!.query;
+    assert.equal(resume.get('EnableTotalRecordCount'), 'false');
+    assert.ok(!resume.has('Filters') && !resume.has('Limit') && !resume.has('CollapseBoxSetItems'));
+    const latest = reads.find(row => row.path === (connect === emby ? 'Users/' + user + '/Items/Latest' : 'Items/Latest'))!.query;
     assert.equal(latest.get('ParentId'), a);
     assert.equal(latest.get('IsPlayed'), 'false');
-    assert.equal(latest.get('Limit'), connect === emby ? '24' : '18');
+    assert.equal(latest.get('Limit'), connect === emby ? '24' : null);
     assert.deepEqual(page.suggestionGroups?.map(row => [row.label, row.items.map(item => item.id)]),
       [['Continue watching', [show]], ['Recently added', [episode, show]], ['Because you watched First', [episode, show]]]);
     assert.deepEqual(page.entries.map(row => [row.id, row.versionId]), [[show, b], [episode, a]]);
@@ -309,10 +309,10 @@ test('series suggestions request the current library and keep episode art, progr
     const resume = { ...showCard, Id: b, UserData: { PlaybackPositionTicks: 210000000, Played: false } };
     const second = { ...showCard, Id: song, Name: 'Second' };
     const { session, calls } = await fixture(connect, { views, prefs: { hideEpisodeSpoilerInfo: 'true' },
-      pager(path, query) {
+      pager(path) {
         if (path === 'Shows/NextUp') return Response.json({ Items: [showCard, second] });
         if (path.endsWith('/Latest')) return Response.json([second, { ...showCard, Id: set, UserData: { Played: true } }, showCard]);
-        if (path.endsWith('/Resume') || query.get('Filters') === 'IsResumable') return Response.json({ Items: [resume] });
+        if (path.endsWith('/Resume')) return Response.json({ Items: [resume] });
         return Response.json({ Items: [] });
       } });
     const { revision } = await session.presentation!({ television: false });
@@ -322,20 +322,24 @@ test('series suggestions request the current library and keep episode art, progr
     const reads = calls.slice(start);
     assert.equal(reads.length, 3);
     assert.ok(reads.every(({ query }) => query.get('ParentId') === a && query.get('UserId') === user));
-    const resumeRead = reads.find(row => row.path.endsWith(connect === emby ? '/Resume' : '/Items'))!;
+    const resumeRead = reads.find(row => row.path === (connect === emby ? 'Users/' + user + '/Items/Resume' : 'UserItems/Resume'))!;
     assert.equal(resumeRead.query.get('IncludeItemTypes'), 'Episode');
-    assert.equal(resumeRead.query.get('Filters'), connect === emby ? null : 'IsResumable');
-    assert.equal(reads.find(row => row.path === 'Shows/NextUp')!.query.get('LegacyNextUp'), connect === emby ? 'true' : null);
+    assert.equal(resumeRead.query.get('Filters'), null);
+    assert.equal(resumeRead.query.get('IncludeNextUp'), connect === emby ? 'false' : null);
+    const upcoming = reads.find(row => row.path === 'Shows/NextUp')!.query;
+    assert.equal(upcoming.get('LegacyNextUp'), connect === emby ? 'true' : null);
+    assert.equal(upcoming.get('Limit'), connect === emby ? '48' : '25');
     const latest = reads.find(row => row.path.endsWith('/Latest'))!.query;
     assert.equal(latest.get('IsPlayed'), 'false');
     assert.equal(latest.get('GroupItems'), connect === emby ? 'false' : null);
+    const nextGroup = ['Next up', [episode, song]], latestGroup = ['Recently added', [song, episode]];
     assert.deepEqual(page.suggestionGroups?.map(row => [row.label, row.items.map(item => item.id)]),
-      [['Continue watching', [b]], ['Next up', [episode, song]], ['Recently added', [song, episode]]]);
-    assert.deepEqual(page.entries.map(row => row.id), [b, episode, song]);
+      [['Continue watching', [b]], ...(connect === emby ? [nextGroup, latestGroup] : [latestGroup, nextGroup])]);
+    assert.deepEqual(page.entries.map(row => row.id), connect === emby ? [b, episode, song] : [b, song, episode]);
     assert.equal(page.entries[0]!.position, 21);
     if (connect === emby) assert.ok(page.entries.every(row => row.spoilerHidden && !row.overview));
     const small = await session.libraryPage!(revision, { ...input, limit: 2 });
-    assert.deepEqual(small.entries.map(row => row.id), [b, episode]);
+    assert.deepEqual(small.entries.map(row => row.id), [b, connect === emby ? episode : song]);
     assert.ok(small.suggestionGroups!.every(row => row.items.every(item => small.entries.some(card => item.id === card.id))));
   }
 });

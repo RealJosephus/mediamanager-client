@@ -3254,13 +3254,13 @@ test('movie suggestions retry the source and navigate overlapping reasons withou
     if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
       Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'smalllibrarytiles'])) });
     if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Cinema room', CollectionType: 'movies' }] });
+    if (pathname === '/UserItems/Resume' && searchParams.get('ParentId') === library) return json({ Items: [{
+      ...first, RunTimeTicks: 600000000, UserData: { PlaybackPositionTicks: 210000000 },
+    }] });
     if (pathname.startsWith('/emby/') || pathname.endsWith('/Resume')) return json({ Items: [], TotalRecordCount: 0 });
-    if (pathname === '/Users/' + user + '/Items/Latest' && searchParams.get('ParentId') === library)
+    if (pathname === '/Items/Latest' && searchParams.get('ParentId') === library)
       return json([second, third, first]);
     if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library) {
-      if (searchParams.get('Filters') === 'IsResumable') return json({ Items: [{
-        ...first, RunTimeTicks: 600000000, UserData: { PlaybackPositionTicks: 210000000 },
-      }] });
       return json({ Items: [third], TotalRecordCount: 1 });
     }
     if (pathname === '/Movies/Recommendations') {

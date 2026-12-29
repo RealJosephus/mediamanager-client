@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 export const commonDirector = '<director>Sam Riviera</director>';
 export const filmClassification = commonDirector + '<mpaa>PG</mpaa><genre>Travel</genre><tag>Alpine</tag><tag>Railway</tag>';
 
+export async function verifyMovieResume(source, id, position) {
+  const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
+  const movies = library.views.find(view => view.kind === 'movies' && view.name === 'Movies');
+  assert.ok(movies);
+  const page = await source.libraryPage(revision, { viewId: movies.id, tab: 'suggestions', offset: 0, limit: 48,
+    ...(movies.suggestionScope === 'mixed' && { suggestionScope: 'library' }) });
+  const row = page.suggestionGroups.find(group => group.id === 'resume');
+  assert.deepEqual(row?.items.map(item => item.id), [id]);
+  const card = page.entries.find(entry => entry.id === id && entry.versionId === row.items[0].versionId);
+  assert.equal(card?.position, position);
+}
+
 export async function verifyMovieRecommendations(t, source, watchedTitle, otherTitle, emby = false) {
   const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
   const view = library.views.find(view => view.name === 'Movies');
