@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'tests/integration/active-recording.mjs'
       - 'tests/integration/library-vobsub.mjs'
       - 'tests/subtitles/bitmap-fixture.mjs'
       - 'packages/libmedia-custom/src/sami*.ts'

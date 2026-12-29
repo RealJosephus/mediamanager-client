@@ -12,6 +12,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
+import { activeRecording } from './active-recording.mjs';
 import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyDirectoryAccount } from './directory-account.mjs';
 import { verifyWideTracks } from './wide-track-numbers.mjs';
@@ -789,15 +790,18 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         await provision(path, original);
       }
     });
-    await t.test('manage M3U and XMLTV sources and reject a late duplicate mapping with a restored key', async () => {
+    await t.test('manage M3U and XMLTV, stop a live capture and reject a late duplicate mapping with a restored key', async child => {
       const directory = join(root, 'program');
       const writes = [];
       const username = 'DVR operator', password = randomUUID();
       const operator = await (await provision('/Users/New', { Name: username, Password: password })).json();
       await provision('/Users/' + operator.Id + '/Policy', { ...operator.Policy, IsAdministrator: false,
-        EnableLiveTvAccess: true, EnableLiveTvManagement: true });
+        EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableContentDownloading: true, EnableAllFolders: true });
+      const capture = await activeRecording(child, { address, username, password, file: mkvFile, media,
+        read: () => readConfiguration('/LiveTv'), save: config => provision('/System/Configuration/LiveTv', config) });
       const recorder = await connectSource({ address, username, password }, {
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+        fetch: capture.fetch,
         storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'dvr-operator'),
       });
       const channelLogin = { username: 'Channel manager', password: randomUUID() };
@@ -821,7 +825,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         return fetch(input, init);
       } });
       try {
-        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels);
+        await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels, capture);
         assert.deepEqual(assignments, ['c2', '', 'c1']);
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));

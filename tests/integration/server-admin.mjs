@@ -456,8 +456,8 @@ export async function verifyBranding(owner, read, restore, kind = 'mediamanager'
   }
 }
 
-// Use future broadcasts so the real scheduler plans both episodes without
-// opening the placeholder stream or touching a recording library.
+// The recurring timer uses future broadcasts. Only the dedicated capture
+// check schedules the current program against a real transport stream.
 function recordingListings(kids) {
   const category = kids ? '<category>kids</category>' : '';
   const first = Math.floor(Date.now() / 3600000) * 3600000 + 36 * 3600000;
@@ -473,7 +473,7 @@ function recordingListings(kids) {
   return { first, xml: current + listings.join('') };
 }
 
-async function verifyRecorder(recorder, first, secondGuide) {
+async function verifyRecorder(recorder, first, secondGuide, capture) {
   const start = new Date(first - 3600000).toISOString(), end = new Date(first + 26 * 3600000).toISOString();
   const deadline = Date.now() + 90000;
   let episodes = [];
@@ -588,6 +588,7 @@ async function verifyRecorder(recorder, first, secondGuide) {
   await assert.rejects(recorder.editRecordingTimer(rule.id, true, { ...edit, keepUpTo: 7 }), /timer-changed/);
   await recorder.cancelRecordingTimer(rule.id, true, current);
   assert.deepEqual(await recorder.listRecordingTimers(), []);
+  if (capture) await capture.verify(live.entries[0], recorder, secondGuide);
 }
 
 async function verifyRecordingSettings(owner, read, initial) {
@@ -620,13 +621,14 @@ async function verifyRecordingSettings(owner, read, initial) {
 }
 
 export async function verifyLiveSources(owner, read, directory, serverDirectory, kind = 'mediamanager', competingMapping = false,
-  recorder = owner, embyChannels) {
+  recorder = owner, embyChannels, capture) {
   const playlist = 'controlled-source.m3u', guide = 'controlled-guide.xml';
   const file = name => serverDirectory.replace(/\/$/, '') + '/' + name;
   const initial = await read();
   assert.deepEqual(initial.TunerHosts, []);
   assert.deepEqual(initial.ListingProviders, []);
-  await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\nhttp://127.0.0.1:1/original.ts\n');
+  const stream = capture?.url ?? 'http://127.0.0.1:1/original.ts';
+  await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\n' + stream + '\n');
   const listings = recordingListings(kind === 'mediamanager');
   await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
     '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
@@ -676,7 +678,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(updated.Path, listing.Path);
   if (kind !== 'emby') {
     if (kind === 'mediamanager') assert.ok(embyChannels?.liveTv);
-    await verifyRecorder(recorder, listings.first, embyChannels?.liveTv);
+    await verifyRecorder(recorder, listings.first, embyChannels?.liveTv, capture);
     const sources = await owner.loadAdminState('live-sources');
     const channels = await owner.loadAdminState(sources.pages.find(page => page.value.startsWith('live-map:')).value);
     assert.ok(validateUiSchema(channels.schema).valid);
