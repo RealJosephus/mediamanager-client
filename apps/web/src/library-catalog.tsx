@@ -639,6 +639,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     </AnchoredPopover>}
     {popup === 'filters' && canFilter && <FilterPanel initial={filters} facets={pages.facets} film={film} playbackFilter={playbackFilter}
       video={catalogVideoChoices(pages.targets, t)}
+      duplicates={pages.canFilterDuplicates}
       lyrics={catalogLyricChoices(pages.targets, t)}
       hdr={pages.targets.every(item => item.view?.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
@@ -646,7 +647,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   </section>;
 }
 
-function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video, lyrics, close, apply }: {
+function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video, lyrics, duplicates, close, apply }: {
+  duplicates: boolean;
   initial: Filters; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
   lyrics: ReturnType<typeof catalogLyricChoices>;
   video: ReturnType<typeof catalogVideoChoices>;
@@ -666,6 +668,8 @@ function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video,
           onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
             resumable: value === 'progress' || undefined })} />}
         <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
+        {duplicates && <SettingSwitch label={t('catalog:duplicates')} checked={!!values.duplicates}
+          onChange={value => change({ ...values, duplicates: value || undefined, groupCollections: undefined })} />}
         {facets.loading && !facets.failed.length && <span role="status">{t('library:loading')}</span>}
         {!!facets.failed.length && <RetryNotice message={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
           pending={facets.loading} retry={facets.retry} />}
@@ -684,7 +688,7 @@ function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video,
         {lyrics && <ChoiceMenu<string> label={t('library:lyrics')} choices={lyrics}
           value={lyrics.find(choice => choice.present === values.lyrics)?.value}
           onChange={next => change({ ...values, lyrics: lyrics.find(choice => choice.value === next)?.present })} />}
-        {group && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
+        {group && !values.duplicates && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
           choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
           onChange={value => change({ ...values, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
       </div>

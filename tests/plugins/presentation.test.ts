@@ -205,6 +205,34 @@ test('legacy and current library controllers bind their own facet identifiers an
   }
 });
 
+test('duplicate queries target the current library and never regroup copies as collections', async () => {
+  for (const [connect, version, supported] of [[mediaManager, '', true], [jellyfin, '12.4', false],
+    [emby, '4.9.0.41', false], [emby, '4.9.0.42', true]] as const) {
+    const { session, calls } = await fixture(connect, { version, pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
+    const { revision, library } = await session.presentation!({ television: false });
+    const tab = connect === emby ? 'videos' as const : 'movies' as const;
+    const view = library.views.find(view => view.id === b)!;
+    assert.equal(!!view.duplicateTabs?.includes(tab), supported);
+    const query = { viewId: b, tab, offset: 0, limit: 12, filters: { duplicates: true, groupCollections: true } };
+    const before = calls.length;
+    if (!supported) {
+      await assert.rejects(session.libraryPage!(revision, query), /request/);
+      assert.equal(calls.length, before);
+      continue;
+    }
+    await session.libraryPage!(revision, query);
+    const last = calls.at(-1)!;
+    assert.equal(last.path, (connect === mediaManager ? 'emby/' : '') + 'Users/' + user + '/Items');
+    assert.equal(last.query.get('IsDuplicate'), 'true');
+    assert.equal(last.query.get('GroupItemsIntoCollections'), 'false');
+    assert.equal(last.query.get('ParentId'), b);
+    await assert.rejects(session.libraryPage!(revision, { ...query, tab: 'collections' }), /request/);
+    await session.libraryPage!(revision, { ...query, filters: {} });
+    assert.equal(calls.at(-1)?.path, 'Users/' + user + '/Items');
+    assert.equal(calls.at(-1)?.query.has('IsDuplicate'), false);
+  }
+});
+
 test('song lists preserve the distinction between absent lyrics and an unset filter', async () => {
   for (const connect of [mediaManager, emby, jellyfin]) {
     const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });

@@ -85,6 +85,7 @@
   "videoRanges": "ダイナミックレンジ",
   "subtitleCodecs": "字幕コーデック",
   "ultra": "4K",
+  "duplicates": "各ライブラリ内の重複項目",
   "withLyrics": "歌詞あり",
   "withoutLyrics": "歌詞なし",
   "resolution": "解像度",

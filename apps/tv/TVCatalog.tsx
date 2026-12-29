@@ -216,6 +216,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               choose={value => edit({ ...draft, played: ['played', 'unplayed'].includes(value) ? value === 'played' : undefined,
                 resumable: value === 'progress' || undefined })} />}
             <Action label={t('catalog:favorites')} toggle checked={!!draft.favorite} press={() => edit({ ...draft, favorite: !draft.favorite || undefined })} />
+            {pages.canFilterDuplicates && <Action label={t('catalog:duplicates')} toggle checked={!!draft.duplicates}
+              press={() => edit({ ...draft, duplicates: !draft.duplicates || undefined, groupCollections: undefined })} />}
             {facets.loading && !facets.failed.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
             {!!facets.failed.length && <RetryNotice error={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
               loading={facets.loading} retry={facets.retry} />}
@@ -233,7 +235,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             {lyrics && <TVChoices label={t('library:lyrics')} choices={lyrics} disabled={false}
               selected={lyrics.filter(choice => choice.present === draft.lyrics).map(choice => choice.value)}
               choose={next => edit({ ...draft, lyrics: lyrics.find(choice => choice.value === next[0])?.present })} />}
-            {tab === 'movies' && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
+            {tab === 'movies' && !draft.duplicates && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
               disabled={false} selected={[draft.groupCollections === undefined ? 'auto' : draft.groupCollections ? 'on' : 'off']}
               choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
               choose={value => edit({ ...draft, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}

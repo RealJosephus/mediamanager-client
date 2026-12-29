@@ -1093,7 +1093,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     }));
   }
   if (kind === 'emby') await t.test('compare duplicate movie identities and multi-version films in the user library',
-    child => verifyDuplicateFilter(child, { admin, userId: login.User.Id, media, file, eventually }));
+    child => verifyDuplicateFilter(child, { admin, userId: login.User.Id, media, file, eventually, source: reader }));
 });
 
 async function verifyRange(root, stream, file) {

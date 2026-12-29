@@ -170,6 +170,7 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
   if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
   else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
+  if (filters.duplicates) active.push({ key: 'duplicates', label: t('catalog:duplicates') });
   for (const key of facetNames) {
     const values = filters[key];
     if (!values?.length) continue;
@@ -565,7 +566,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const all = [...known.values()];
     const feed = route.type === 'search' && !options.text && !options.identifiers ? searchFeed(all, historySlots, preferred) : undefined;
     const cards = feed?.cards ?? all;
-    const combined = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId)) : cards;
+    const combined = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId),
+      { duplicates: options.filters?.duplicates }) : cards;
     const entries = targets.length > 1 && route.type !== 'search' ? orderCatalogCards(combined, options.sort, options.descending) : combined;
     const loadingMore = pending.some(target => pages.get(target.id)?.direction === 'more');
     const loadingPrevious = pending.some(target => pages.get(target.id)?.direction === 'previous');
@@ -575,7 +577,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     });
     return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial,
       recent: feed?.selected === 'recent' ? recent : [], both: feed?.both, feed: feed?.selected };
-  }, [pages, sources, preferred]);
+  }, [pages, sources, preferred, options.filters?.duplicates]);
   const [review, setReview] = useState<{ slotId: string; targetId: string; revision: string; label: string }>();
   const [clearing, setClearing] = useState(false);
   const clearingNow = useRef(false);
@@ -645,7 +647,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
-  return { ...result, history, key, targets, facets, mixed, single: only, alphabet, prefixes, total, parents, entries: mixed ? random.entries : result.entries,
+  const canFilterDuplicates = targets.length > 0 && targets.every(target => target.tab && target.view?.duplicateTabs?.includes(target.tab));
+  return { ...result, history, key, targets, facets, mixed, single: only, alphabet, prefixes, total, parents, canFilterDuplicates,
+    entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),
     shuffle: () => shuffle(mixed ? undefined : { key, original: result.entries, entries: shuffled(result.entries) }),

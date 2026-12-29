@@ -149,6 +149,10 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const admin = policy.IsAdministrator === true;
     const views = mapViews(sources, config, prefs, false, admin);
     if (variant && !extendedVideo) for (const view of views) view.canFilterHdr = false;
+    if (native || variant && atLeast(version, '4.9.0.42')) for (const view of views) {
+      const supported = view.tabs.filter(tab => ['movies', 'videos', 'series', 'episodes'].includes(tab));
+      if (supported.length) view.duplicateTabs = supported;
+    }
     const live = policy.EnableLiveTvAccess !== false || admin;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);

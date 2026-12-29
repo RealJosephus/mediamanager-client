@@ -116,7 +116,10 @@ export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySor
 
 // Combine only the loaded results of the user's query. A scoped search must
 // never fetch another account, even to fill in a better poster or title.
-export function mergeCatalogCards(entries: CatalogCard[], order: readonly string[]): CatalogCard[] {
+export function mergeCatalogCards(entries: CatalogCard[], order: readonly string[], options?: { duplicates?: boolean }): CatalogCard[] {
+  // A duplicate search targets individual copies. Combining them by provider
+  // id here would hide the copies and change which item opens for editing.
+  if (options?.duplicates) return entries;
   const slots = new Map<string, ConnectionSlot>();
   const scopes = new Map<string, string | undefined>();
   const byItem = new Map<string, CatalogCard>();

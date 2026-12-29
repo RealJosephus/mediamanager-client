@@ -8395,6 +8395,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await page.setViewportSize({ width: 320, height: 600 });
   await button('Filters').click();
   await favorite.click();
+  await filters.getByRole('switch', { name: 'Duplicates in each library' }).click();
   await chooseFilter('Genres', ['Drama', 'History']);
   await chooseFilter('Tags', ['Alpine'], 'alp');
   await chooseFilter('Year', ['1901']);
@@ -8413,11 +8414,13 @@ test('restores a filtered home, browses the selected library and renews an expir
   await filters.getByRole('button', { name: 'Apply' }).click();
   const chips = page.locator('.catalog-applied');
   await page.locator('.mm-empty-state').waitFor();
-  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Genres Drama, History', 'Tags Alpine',
+  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Duplicates in each library', 'Genres Drama, History', 'Tags Alpine',
     'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)',
     'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT',
     '4K', 'Must include Subtitles, Special features']);
   const combined = reads.find(url => url.pathname === '/emby/Items' && url.searchParams.get('Years') === '1901').searchParams;
+  assert.equal(combined.get('IsDuplicate'), 'true');
+  assert.equal(combined.get('GroupItemsIntoCollections'), 'false');
   assert.deepEqual(['Is4K', 'HasSubtitles', 'HasSpecialFeature', 'HasTrailer'].map(key => combined.get(key)), ['true', 'true', 'true', null]);
   assert.deepEqual(['Containers', 'AudioCodecs', 'AudioLayouts', 'VideoCodecs', 'ExtendedVideoTypes', 'SubtitleCodecs']
     .map(key => combined.get(key)), ['mkv', 'aac', 'stereo', 'hevc', 'Hdr10', 'subrip']);
@@ -8425,6 +8428,8 @@ test('restores a filtered home, browses the selected library and renews an expir
     ['7'.repeat(32) + ',' + '6'.repeat(32), 'Alpine', 'PG|PG-13', 'eng', 'jpn', 'true']);
   assert.ok(await chips.evaluate(node => node.scrollWidth <= node.clientWidth));
   await chips.locator('[data-condition=favorite]').press('Enter');
+  assert.ok(await chips.locator('[data-condition=duplicates]').evaluate(node => node.matches(':focus')));
+  await chips.locator('[data-condition=duplicates]').press('Enter');
   assert.ok(await chips.locator('[data-condition=genres]').evaluate(node => node.matches(':focus')));
   await chips.locator('[data-condition=genres]').press('Enter');
   await chips.locator('[data-condition=tags]').press('Enter');

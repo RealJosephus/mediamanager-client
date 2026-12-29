@@ -81,6 +81,8 @@ export interface SourceLibraryView {
   canListFilters?: boolean;
   canFilterHdr?: boolean;
   canFilterLyrics?: boolean;
+  /** Tabs that can identify distinct copies within their own visible library. */
+  duplicateTabs?: readonly SourceLibraryTab[];
   resolutions?: readonly SourceLibraryResolution[];
   videoFeatures?: readonly SourceLibraryFeature[];
   canHide?: boolean;
@@ -276,6 +278,7 @@ export interface SourceLibraryRequest extends SourceLibraryScope {
     genreId?: string; studioId?: string; tagId?: string; personId?: string; artistId?: string;
     resolution?: SourceLibraryResolution;
     lyrics?: boolean;
+    duplicates?: boolean;
     /** Each selected feature must be present. */
     videoFeatures?: readonly SourceLibraryFeature[];
     hdr?: boolean;

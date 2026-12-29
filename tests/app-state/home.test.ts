@@ -441,6 +441,8 @@ test('multi-account catalog and release rows select a real priority owner withou
   assert.equal(entries[0]?.card.communityRating, 9.8);
   assert.equal(entries[2]?.card.communityRating, 9.8);
   assert.deepEqual(entries[0]?.merged?.playableSources.map(row => [row.slotId, row.itemId]), [['a', 'original'], ['b', 'local']]);
+  assert.deepEqual(mergeCatalogCards([first, second], ['a', 'b'], { duplicates: true }), [first, second]);
+  assert.equal(mergeCatalogCards([first, second], ['a', 'b'], { duplicates: false }).length, 1);
   assert.deepEqual(entries[2]?.merged?.playableSources.map(row => row.episodeOrder?.kind), ['aired', 'dvd']);
   assert.equal(mergeCatalogCards([first, second, { slot: b.slot, card: film('local', 'other') }], ['a', 'b']).length, 3);
   const rows = homeRows([b, a], a, true);

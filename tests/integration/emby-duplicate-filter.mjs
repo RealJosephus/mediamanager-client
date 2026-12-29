@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 // Add these only after the other scenarios have finished with the movie
 // library. Every case uses the same bytes but a separate catalog identity.
-export async function verifyDuplicateFilter(t, { admin, userId, media, file, eventually }) {
+export async function verifyDuplicateFilter(t, { admin, userId, media, file, eventually, source }) {
   const cases = [
     ['matched-a', 'River crossing', 2025, 'tt8910001', '8910001'],
     ['matched-b', 'River crossing', 2025, 'tt8910001', '8910001'],
@@ -57,4 +57,21 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
     assert.equal(page.TotalRecordCount, filtered.TotalRecordCount);
     assert.equal(page.Items[0]?.Id, item.Id);
   }
+  const { revision, library } = await source.presentation({ television: false });
+  const view = library.views.find(row => row.name === 'Movies');
+  assert.ok(view?.duplicateTabs?.includes('videos'));
+  const scoped = await read({ ...scope, ParentId: view.id, GroupItemsIntoCollections: 'false' }, 'Users/' + source.userId + '/Items');
+  const ids = new Set();
+  let offset = 0;
+  do {
+    const page = await source.libraryPage(revision, { viewId: view.id, tab: 'videos', offset, limit: 2, filters: { duplicates: true } });
+    for (const row of page.entries) {
+      assert.ok(!ids.has(row.id));
+      ids.add(row.id);
+    }
+    assert.ok(page.next == null || page.next > offset && page.next <= scoped.TotalRecordCount);
+    offset = page.next;
+  } while (offset != null);
+  assert.deepEqual(ids, new Set(scoped.Items.map(row => row.Id)));
+  assert.ok(ids.size >= 2);
 }

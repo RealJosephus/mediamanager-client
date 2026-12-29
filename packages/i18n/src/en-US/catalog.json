@@ -85,6 +85,7 @@
   "videoRanges": "Dynamic range",
   "subtitleCodecs": "Subtitle codec",
   "ultra": "4K",
+  "duplicates": "Duplicates in each library",
   "withLyrics": "With lyrics",
   "withoutLyrics": "Without lyrics",
   "resolution": "Resolution",

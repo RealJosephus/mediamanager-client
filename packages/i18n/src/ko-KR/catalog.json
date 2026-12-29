@@ -85,6 +85,7 @@
   "videoRanges": "다이내믹 레인지",
   "subtitleCodecs": "자막 코덱",
   "ultra": "4K",
+  "duplicates": "각 라이브러리 내 중복 항목",
   "withLyrics": "가사 있음",
   "withoutLyrics": "가사 없음",
   "resolution": "해상도",

@@ -85,6 +85,7 @@
   "videoRanges": "动态范围",
   "subtitleCodecs": "字幕编码",
   "ultra": "4K",
+  "duplicates": "各媒体库内的重复条目",
   "withLyrics": "有歌词",
   "withoutLyrics": "无歌词",
   "resolution": "分辨率",
