@@ -210,6 +210,22 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.deepEqual([...restored.values.fieldLocks].sort(), [...first.values.fieldLocks].sort());
   assert.equal(restored.values['provider:imdb'], first.values['provider:imdb']);
   assert.equal(await matches({ missingMetadata: ['imdb'] }), !first.values['provider:imdb']);
+  if (kind === 'jellyfin') {
+    const missing = { missingMetadata: ['imdb', 'tmdb'] };
+    const expected = !first.values['provider:imdb'] && !first.values['provider:tmdb'];
+    assert.equal(await matches(missing, 'release'), expected);
+    const query = { viewId: movies.id, tab, filters: missing, sort: 'title', offset: 0 };
+    const full = await source.libraryPage(model.revision, { ...query, limit: 48 });
+    const paged = [];
+    while (query.offset !== null) {
+      const page = await source.libraryPage(model.revision, { ...query, limit: 2 });
+      assert.equal(page.total, full.total);
+      assert.ok(page.next === null || page.next > query.offset);
+      paged.push(...page.entries.map(row => row.id));
+      query.offset = page.next;
+    }
+    assert.deepEqual(paged, full.entries.map(row => row.id));
+  }
   assert.equal(await matches({ missingMetadata: ['overview'] }), !original.Overview);
   return restored;
 }

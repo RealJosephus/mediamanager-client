@@ -249,7 +249,13 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   const libraryPage = async (revision, query) => {
     const state = check(revision);
     const page = await fetchLibrary({ variant, native, modern: state.modernFilters, extendedVideo: state.extendedVideo,
-      userId, query, get, views: state.views, map: state.map, locale: state.options.locale, settings: state.settings,
+      nullableProviderIds: !native && !variant && !atLeast(state.version, '10.11'),
+      userId, query, get: async path => {
+        check(revision);
+        const page = await get(path);
+        check(revision);
+        return page;
+      }, views: state.views, map: state.map, locale: state.options.locale, settings: state.settings,
       hideMissing: state.model.library.hideMissingEpisodes, hidePlayed: state.config.HidePlayedInSuggestions === true });
     check(revision);
     return page;

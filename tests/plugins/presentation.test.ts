@@ -475,6 +475,63 @@ test('administrators can combine required and missing metadata with an explicit 
   }
 });
 
+test('legacy provider filters retain empty external IDs, page across holes and count overlapping requirements', async () => {
+  const rows = Array.from({ length: 270 }, (_, index) => {
+    const ProviderIds = { ...index % 2 === 0 && { ImDb: 'tt' + index }, ...index % 3 === 0 && { Tmdb: String(index) },
+      ...index % 5 === 0 && { Tvdb: String(index) } };
+    return { Id: (index + 200).toString(16).padStart(32, '0'), Type: 'Series', Name: 'Series ' + index,
+      ProviderIds: Object.keys(ProviderIds).length ? ProviderIds : index % 4 === 1 ? undefined : null };
+  });
+  const wanted = rows.filter(row => !row.ProviderIds).map(row => row.Id);
+  for (const version of ['10.9.11', '10.10.7']) {
+    let repeat = false, change = false;
+    const { session, calls } = await fixture(jellyfin, {
+      version, policy: { IsAdministrator: true }, views: [{ Id: show, Name: 'Shows', CollectionType: 'tvshows' }],
+      pager(path, query) {
+        assert.equal(path, 'Users/' + user + '/Items');
+        assert.equal(query.get('ParentId'), show);
+        assert.equal(query.get('IsLocked'), 'false');
+        assert.equal(query.get('HasOverview'), 'true');
+        assert.equal(query.get('CollapseBoxSetItems'), null);
+        const predicates = [['HasImdbId', 'ImDb'], ['HasTmdbId', 'Tmdb'], ['HasTvdbId', 'Tvdb']] as const;
+        const active = predicates.filter(([param]) => query.get(param) === 'true');
+        if (!active.length) {
+          for (const [param] of predicates) assert.equal(query.has(param), false);
+          assert.ok(query.get('Fields')?.includes('ProviderIds'));
+        }
+        const selected = rows.filter(row => active.every(([, name]) => row.ProviderIds?.[name]));
+        const offset = Number(query.get('StartIndex')), limit = Number(query.get('Limit'));
+        const start = repeat ? 0 : offset;
+        return Response.json({ Items: selected.slice(start, start + limit), TotalRecordCount: selected.length + (change && offset ? 1 : 0) });
+      },
+    });
+    const { revision } = await session.presentation!({ television: false });
+    const read = (offset: number, limit: number, sort: 'title' | 'random' = 'title') => session.libraryPage!(revision,
+      { viewId: show, tab: 'series', offset, limit, sort, filters: { hasMetadata: ['overview'], metadataLocked: false,
+        missingMetadata: ['imdb', 'tmdb', 'tvdb'] } });
+    const first = await read(0, 9);
+    assert.equal(first.next, 9);
+    assert.deepEqual(first.entries.map(row => row.id), wanted.slice(0, 9));
+    assert.equal(first.total, wanted.length);
+    assert.equal(calls.filter(call => call.query.get('Limit') === '1').length, 7);
+    const last = await read(wanted.length - 4, 9);
+    assert.equal(last.next, null);
+    assert.equal(last.total, wanted.length);
+    assert.deepEqual(last.entries.map(row => row.id), wanted.slice(-4));
+    const all = await read(0, 0);
+    assert.deepEqual(all.entries.map(row => row.id), wanted);
+    const random = await read(0, 15, 'random');
+    assert.equal(new Set(random.entries.map(row => row.id)).size, 15);
+    assert.ok(random.entries.every(row => wanted.includes(row.id)));
+    assert.equal(random.total, wanted.length);
+    assert.equal(random.next, null);
+    repeat = true;
+    await assert.rejects(read(0, 0), /configuration-changed/);
+    repeat = false; change = true;
+    await assert.rejects(read(0, 0), /configuration-changed/);
+  }
+});
+
 test('movie grouping uses the selected protocol and preserves the server default on every page', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
