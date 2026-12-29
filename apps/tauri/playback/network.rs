@@ -27,12 +27,13 @@ pub struct HeadsetMovie {
     pub session_id: String,
     pub layout_key: String,
     pub allows_depth: bool,
-    pub expires_at_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NetworkMedia {
+    #[serde(rename = "expiresAtMs")]
+    pub expires_at_ms: Option<u64>,
     #[serde(default, rename = "protectedContent")]
     pub protected_content: bool,
     #[serde(rename = "headsetMovie")]
@@ -51,6 +52,14 @@ pub struct NetworkMedia {
 
 impl NetworkMedia {
     pub fn validate(&self) -> Result<tauri::Url, String> {
+        if let Some(deadline) = self.expires_at_ms
+            && (deadline > 9_007_199_254_740_991
+                || std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(true, |now| now.as_millis() >= u128::from(deadline)))
+        {
+            return Err("expired".into());
+        }
         if !self.seconds.is_finite() || self.seconds < 0.0 || self.title.trim().is_empty() {
             return Err("Invalid network playback state".into());
         }

@@ -178,7 +178,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         : undefined : undefined;
     let audioSelection = movie.audioIndex;
     const grant = movie.headsetMovie && !movie.separateVideo && !libraryAudio && !movie.protectedContent && !movie.isLive && !movie.groupTransport ? {
-      sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey, expiresAtMs: movie.expiresAtMs,
+      sessionId: movie.headsetMovie.sessionId, layoutKey: movie.headsetMovie.layoutKey,
       allowsDepth: allowsDepthFromSource(headsetTitle, movie.headsetMovie.spatialVideo?.packing),
     } : undefined;
     const delays = { audio: 0, subtitle: 0, secondary: 0 };
@@ -285,7 +285,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
         throw new Error('expired');
       if (movie.local) await invoke('open_downloaded', movie.local);
       else await invoke('open_network', { site: site && { tabId: site.tabId, url: site.url, video, nativeAgent: navigator.userAgent },
-        media: { url, title: movie.title, seconds, paused: true,
+        media: { url, title: movie.title, seconds, paused: true, expiresAtMs: movie.expiresAtMs,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,
         sourcePluginId: movie.sourcePluginId, localRecovery: movie.localRecovery } });
       const deadline = performance.now() + 20000;

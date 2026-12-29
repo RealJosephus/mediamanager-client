@@ -71,12 +71,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private var stageRevision = 0L
     private val main = Handler(Looper.getMainLooper())
     private var expiry: Runnable? = null
+    private var networkDeadline = Long.MAX_VALUE
+    private var expiredClock: QuestStreamLease.Clock? = null
     private fun wakeLibrary() {
         panel?.evaluateJavascript("window.dispatchEvent(new Event('quest-playback-clock'))", null)
     }
     private fun clearNetwork() {
         expiry?.let(main::removeCallbacks)
         expiry = null
+        networkDeadline = Long.MAX_VALUE
+        expiredClock = null
         network = null
     }
     private fun ownsMovie(args: JSONObject) = network?.sessionId?.let { it == args.optString("sessionId") } ?: args.isNull("sessionId")
@@ -233,6 +237,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     override fun onResume(activity: AppCompatActivity) {
         if (activity === host) {
+            expireIfDue()
             applyBars()
             panel?.let { ViewCompat.requestApplyInsets(it) }
         }
@@ -479,6 +484,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         host.runOnUiThread {
             try {
                 val surface = video ?: throw IllegalStateException("The Android video surface is unavailable")
+                expireIfDue()
                 invoke.resolve(action(surface))
             } catch (error: Exception) {
                 invoke.reject(error.message ?: error.toString())
@@ -735,6 +741,11 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                         put("layout", pair.layout)
                     })
                 }
+            }
+            expiredClock?.let { clock ->
+                put("time", clock.time); put("duration", clock.duration)
+                put("paused", clock.paused); put("ended", clock.ended)
+                put("networkPlaybackError", "expired")
             }
             if (movie?.failed == true) put("networkPlaybackError", movie.failure)
             else if (movie?.expired() == true) put("networkPlaybackError", "expired")
@@ -995,28 +1006,45 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         }
         null
     }
-    private fun scheduleExpiry(movie: LibraryMovie, surface: PlaybackSurface) {
-        val expire = Runnable {
-            if (network !== movie) return@Runnable
-            if (!movie.expired()) { scheduleExpiry(movie, surface); return@Runnable }
-            documentRevision++
-            movie.failure = "expired"
-            val lease = networkView
-            if (lease != null) lease.revoke()
-            else {
-                runCatching { surface.status() }.getOrNull()?.let { state ->
-                    movie.clock = QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
-                        state.optBoolean("paused", true), state.optBoolean("ended"))
-                }
-                surface.stop()
-            }
-            wakeLibrary()
+    // A flat player may have a short-lived URL without a headset grant.
+    // Recheck the wall clock on resume because Handler time excludes deep sleep.
+    private fun expireIfDue() {
+        if (System.currentTimeMillis() < networkDeadline) return
+        expiry?.let(main::removeCallbacks)
+        expiry = null
+        networkDeadline = Long.MAX_VALUE
+        documentRevision++
+        network?.failure = "expired"
+        val lease = networkView
+        if (lease != null) lease.revoke()
+        else {
+            val surface = video ?: return
+            val state = runCatching { surface.status() }.getOrNull() ?: JSONObject()
+            val clock = QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
+                state.optBoolean("paused", true), state.optBoolean("ended"))
+            network?.clock = clock
+            expiredClock = clock
+            surface.stop()
         }
-        expiry = expire
-        main.postDelayed(expire, (movie.expiresAt - System.currentTimeMillis()).coerceAtLeast(0))
+        wakeLibrary()
     }
 
-    @Command fun renewHeadsetStream(invoke: Invoke) = withVideo(invoke) { surface ->
+    private fun scheduleExpiry(until: Long) {
+        expiry?.let(main::removeCallbacks)
+        networkDeadline = until
+        val expire = object : Runnable {
+            override fun run() {
+                if (expiry !== this) return
+                val left = until - System.currentTimeMillis()
+                if (left > 0) main.postDelayed(this, left)
+                else expireIfDue()
+            }
+        }
+        expiry = expire
+        expire.run()
+    }
+
+    @Command fun renewHeadsetStream(invoke: Invoke) = withVideo(invoke) {
         val args = invoke.getArgs()
         val movie = network
         val lease = networkView
@@ -1035,8 +1063,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         movie.subtitleSource = subtitle
         movie.secondarySubtitleSource = secondary
         movie.expiresAt = until
-        expiry?.let(main::removeCallbacks)
-        scheduleExpiry(movie, surface)
+        scheduleExpiry(until)
         result.apply { put("renewed", true) }
     }
 
@@ -1140,6 +1167,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         val url = args.getString("url")
         val title = args.getString("title")
         val protectedContent = args.optBoolean("protectedContent")
+        val until = args.optLong("expiresAtMs", Long.MAX_VALUE)
+        require(until > System.currentTimeMillis()) { "expired" }
         val grant = args.optJSONObject("headsetMovie")
         val sourcePluginId = args.optString("sourcePluginId", "")
         val recovery = args.optString("localRecovery", "")
@@ -1149,19 +1178,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 .joinToString("") { "%02x".format(it) }
             val sessionId = grant.getString("sessionId")
             require(sessionId.isNotBlank()) { "Missing playback session" }
-            LibraryMovie(sessionId, url, title, "library:$key", grant.optLong("expiresAtMs", Long.MAX_VALUE), grant.getBoolean("allowsDepth"), sourcePluginId, referrer, recovery)
-                .also { require(!it.expired()) { "Playback authorization ended" } }
+            LibraryMovie(sessionId, url, title, "library:$key", until, grant.getBoolean("allowsDepth"), sourcePluginId, referrer, recovery)
         } else null
-        clearNetwork()
         documentRevision++
         resetProbe()
         surface.openNetwork(url, title, args.getDouble("seconds"), args.getBoolean("paused"), protectedContent,
             referrer, sourcePluginId, recovery)
+        clearNetwork()
         network = movie
-        if (movie != null) {
-            readLayout(movie.layoutKey)
-            if (movie.expiresAt != Long.MAX_VALUE) scheduleExpiry(movie, surface)
-        }
+        if (until != Long.MAX_VALUE) scheduleExpiry(until)
+        if (movie != null && !movie.failed) readLayout(movie.layoutKey)
         null
     }
     @Command fun playbackLevel(invoke: Invoke) = withVideo(invoke) { surface ->

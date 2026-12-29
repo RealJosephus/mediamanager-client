@@ -65,6 +65,9 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private var pendingMetal: Result<Void, Error>?
     private var activation: NSObjectProtocol?
     private var outputFailure: NativePlaybackError?
+    private var networkDeadline: UInt64?
+    private var expiry: DispatchWorkItem?
+    private var expiredClock: [String: Any]?
     private weak var picker: UIDocumentPickerViewController?
     private var selection: ((Result<Void, Error>) -> Void)?
 
@@ -73,11 +76,14 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         super.init()
         activation = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { [weak self] _ in
-                guard let self, let result = self.pendingMetal else { return }
+                guard let self else { return }
+                self.expireIfDue()
+                guard let result = self.pendingMetal else { return }
                 self.restoreMetal(result)
             }
     }
     deinit {
+        expiry?.cancel()
         if let activation { NotificationCenter.default.removeObserver(activation) }
         if let player { mm_ios_player_destroy(player) }
     }
@@ -94,10 +100,32 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false,
-                     referrer: String = "", sourcePluginId: String = "", localRecovery: String = "") throws {
+                     referrer: String = "", sourcePluginId: String = "", localRecovery: String = "",
+                     expiresAtMs: UInt64? = nil) throws {
+        if let expiresAtMs, Double(expiresAtMs) <= Date().timeIntervalSince1970 * 1000 {
+            throw NativePlaybackError("expired")
+        }
         try openSource(address, title: title, seconds: seconds, paused: paused, protectedContent: protectedContent,
                        referrer: referrer, sourcePluginId: sourcePluginId, localRecovery: localRecovery)
         protectedSource = protectedContent
+        if let expiresAtMs {
+            networkDeadline = expiresAtMs
+            // WKWebView timers can be suspended while AVKit still owns the picture.
+            let work = DispatchWorkItem { [weak self] in self?.expireIfDue() }
+            expiry = work
+            let end = timespec(tv_sec: Int(expiresAtMs / 1000), tv_nsec: Int(expiresAtMs % 1000) * 1_000_000)
+            DispatchQueue.main.asyncAfter(wallDeadline: DispatchWallTime(timespec: end), execute: work)
+            expireIfDue()
+            if expiredClock != nil { throw NativePlaybackError("expired") }
+        }
+    }
+
+    private func expireIfDue() {
+        guard let networkDeadline, Double(networkDeadline) <= Date().timeIntervalSince1970 * 1000 else { return }
+        let last = player.flatMap { try? readJSON(mm_ios_player_snapshot($0, false)) }
+        var clock: [String: Any] = ["networkPlaybackError": "expired"]
+        for key in ["time", "duration", "paused", "ended"] { clock[key] = last?[key] }
+        stop(expiredClock: clock)
     }
 
     private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false,
@@ -142,7 +170,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         guard usingMovieSamples != enabled else { return }
         if enabled {
             let state = try snapshot()
-            guard !protectedSource, mm_ios_player_can_output_samples(player) else {
+            guard self.player == player, !protectedSource, mm_ios_player_can_output_samples(player) else {
                 throw NativePlaybackError("Sample output is unavailable for this movie")
             }
             guard surface.attachMovieSamples(at: state["time"] as? Double ?? 0, paused: state["paused"] as? Bool ?? true)
@@ -282,10 +310,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func snapshot(statistics: Bool = false) throws -> [String: Any] {
+        expireIfDue()
         if let outputFailure { throw outputFailure }
         guard let player else {
             if statistics { return [:] }
-            return ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
+            var idle: [String: Any] = ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
+            if let expiredClock { idle.merge(expiredClock) { _, last in last } }
+            return idle
         }
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
@@ -313,7 +344,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return result
     }
 
-    func stop() {
+    func stop() { stop(expiredClock: nil) }
+
+    private func stop(expiredClock: [String: Any]?) {
+        expiry?.cancel()
+        expiry = nil
+        networkDeadline = nil
+        self.expiredClock = expiredClock
         outputFailure = nil
         pendingMetal = nil
         pipRevision = nil
@@ -330,7 +367,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         file = nil
         title = nil
         surface.isHidden = true
-        finishPiPCommand(.failure(NativePlaybackError("Playback closed")))
+        finishPiPCommand(.failure(NativePlaybackError(expiredClock == nil ? "Playback closed" : "expired")))
     }
 
     func close() {

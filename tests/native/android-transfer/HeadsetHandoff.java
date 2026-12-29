@@ -88,6 +88,49 @@ public final class HeadsetHandoff extends Instrumentation {
         throw new AssertionError("The installed player's interactive WebView did not regain focus");
     }
 
+    private String evaluate(Activity panel, String script) throws Exception {
+        CountDownLatch completed = new CountDownLatch(1);
+        AtomicReference<String> result = new AtomicReference<>();
+        runOnMainSync(() -> webview(panel.getWindow().getDecorView()).evaluateJavascript(script, value -> {
+            result.set(value);
+            completed.countDown();
+        }));
+        require(completed.await(5, TimeUnit.SECONDS), "WebView did not reply");
+        return result.get();
+    }
+
+    private void checkFlatDeadline(Activity panel, Bundle report) throws Exception {
+        // The installed Android player gets an ordinary URL with no headset
+        // capability. Its expiration must still close the paused decoder.
+        evaluate(panel, "window.leaseResult=null; (async()=>{" +
+            "const invoke=window.__TAURI_INTERNALS__.invoke;" +
+            "const media={url:'http://127.0.0.1:17823/lease.mkv',title:'Timed movie',seconds:4,paused:true};" +
+            "const until=Date.now()+15000;" +
+            "await invoke('open_network',{media:{...media,expiresAtMs:until}});" +
+            "const read=()=>invoke('playback_status');let before;" +
+            "while(Date.now()<until){const s=await read();" +
+            "if(s.trackRevision>0&&s.paused&&!s.buffering&&Math.abs(s.time-4)<0.3){before=s;break;}" +
+            "await new Promise(r=>setTimeout(r,100));}" +
+            "if(!before||before.immersiveAvailable)throw Error('flat decoder unavailable');" +
+            "await new Promise(r=>setTimeout(r,Math.max(0,until-Date.now())+300));" +
+            "const after=await read();" +
+            "if(after.networkPlaybackError!=='expired'||after.title||after.trackRevision||!after.paused||" +
+            "Math.abs(after.time-before.time)>0.05)throw Error('expiration clock lost');" +
+            "await invoke('stop');if((await read()).networkPlaybackError)throw Error('expired grant retained');" +
+            "})().then(()=>window.leaseResult='released',e=>window.leaseResult=String(e));void 0");
+        long deadline = SystemClock.uptimeMillis() + 30000;
+        while (SystemClock.uptimeMillis() < deadline) {
+            String result = evaluate(panel, "window.leaseResult");
+            if (result != null && !"null".equals(result)) {
+                require("\"released\"".equals(result), "Flat playback deadline failed: " + result);
+                report.putString("flatDeadline", "released");
+                return;
+            }
+            SystemClock.sleep(150);
+        }
+        throw new AssertionError("Flat network playback timed out");
+    }
+
     private void exercise(Bundle report) throws Exception {
         Context target = getTargetContext();
         String id = target.getPackageName();
@@ -167,5 +210,6 @@ public final class HeadsetHandoff extends Instrumentation {
                 throw new AssertionError("An unavailable display requested media or subtitles");
             } catch (SocketTimeoutException expected) { /* Neither URL was used. */ }
         }
+        checkFlatDeadline(panel, report);
     }
 }

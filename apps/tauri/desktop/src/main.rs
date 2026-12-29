@@ -52,6 +52,8 @@ use serde::Serialize;
 use std::cell::RefCell;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 use tauri::{Manager, WebviewWindow};
 
 struct Playback {
@@ -64,13 +66,71 @@ struct Playback {
     title: Option<String>,
     local_file: Option<PathBuf>,
     window_title: String,
+    deadline: Option<Arc<u64>>,
+    expired_clock: Option<mediamanager_native_playback::PlaybackStatus>,
 }
 
 thread_local! { static PLAYBACK: RefCell<Option<Playback>> = const { RefCell::new(None) }; }
 
+fn remaining(deadline: u64) -> Duration {
+    let now = UNIX_EPOCH.elapsed().unwrap_or(Duration::MAX);
+    Duration::from_millis(deadline).saturating_sub(now)
+}
+
+impl Playback {
+    fn clear_authorization(&mut self) {
+        self.deadline = None;
+        self.expired_clock = None;
+    }
+
+    fn arm_deadline(&mut self, window: WebviewWindow, deadline: u64) {
+        // Keep the timer independent of WebView throttling, including when
+        // only a Picture in Picture window is visible. A new open drops its
+        // predecessor's only strong reference even if both grants end together.
+        let current = Arc::new(deadline);
+        let owner = Arc::downgrade(&current);
+        self.deadline = Some(current);
+        tauri::async_runtime::spawn(async move {
+            while owner.strong_count() > 0 {
+                let left = remaining(deadline);
+                if left.is_zero() {
+                    let _ = window.run_on_main_thread(move || {
+                        if owner.upgrade().is_some() {
+                            let _ = with_player(|_| Ok(()));
+                        }
+                    });
+                    return;
+                }
+                tokio::time::sleep(left.min(Duration::from_secs(1))).await;
+            }
+        });
+    }
+
+    fn expire_if_due(&mut self) -> Result<(), String> {
+        if self
+            .deadline
+            .as_ref()
+            .is_some_and(|at| remaining(**at).is_zero())
+        {
+            let last = self.player.status();
+            #[cfg(target_os = "macos")]
+            let _ = platform::close_picture(self);
+            self.player.surface().present(None);
+            self.player.stop()?;
+            self.deadline = None;
+            self.expired_clock = Some(last);
+            self.title = None;
+        }
+        Ok(())
+    }
+}
+
 fn with_player<T>(action: impl FnOnce(&mut Playback) -> Result<T, String>) -> Result<T, String> {
-    PLAYBACK
-        .with_borrow_mut(|state| action(state.as_mut().ok_or("The native surface is unavailable")?))
+    PLAYBACK.with_borrow_mut(|state| {
+        let player = state.as_mut().ok_or("The native surface is unavailable")?;
+        player.expire_if_due()?;
+        action(player)
+    })
 }
 
 fn mpv_path_string(path: &Path) -> Result<String, String> {
@@ -101,6 +161,7 @@ fn open(path: &Path) -> Result<(), String> {
         state.local_file = None;
         state.title = None;
         state.player.open(&mpv_path)?;
+        state.clear_authorization();
         state.protected_content = false;
         state.title = path
             .file_name()
@@ -149,6 +210,10 @@ fn open_network(
         state.protected_content = media.protected_content;
         state.title = Some(media.title);
         state.local_file = None;
+        state.clear_authorization();
+        if let Some(deadline) = media.expires_at_ms {
+            state.arm_deadline(window, deadline);
+        }
         Ok(())
     })
 }
@@ -157,6 +222,8 @@ fn open_network(
 #[serde(rename_all = "camelCase")]
 struct Status {
     title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_playback_error: Option<&'static str>,
     #[cfg(target_os = "macos")]
     window_fullscreen: Option<bool>,
     #[cfg(target_os = "macos")]
@@ -194,7 +261,13 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
             state.title = None;
             return Err(error);
         }
-        let status = state.player.status();
+        let mut status = state.player.status();
+        if let Some(last) = &state.expired_clock {
+            status.position = last.position;
+            status.duration = last.duration;
+            status.paused = last.paused;
+            status.ended = last.ended;
+        }
         #[cfg(target_os = "macos")]
         let picture_in_picture_available = platform::update_picture(state, &status)?;
         let name = state.title.clone();
@@ -207,6 +280,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
         Ok((
             Status {
                 title: name,
+                network_playback_error: state.expired_clock.is_some().then_some("expired"),
                 #[cfg(target_os = "macos")]
                 window_fullscreen,
                 #[cfg(target_os = "macos")]
@@ -521,6 +595,7 @@ fn stop() -> Result<(), String> {
         platform::close_picture(state)?;
         state.player.surface().present(None);
         state.player.stop()?;
+        state.clear_authorization();
         state.title = None;
         state.local_file = None;
         Ok(())
@@ -610,6 +685,8 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
             title: None,
             local_file: None,
             window_title: String::new(),
+            deadline: None,
+            expired_clock: None,
         })
     });
     if let Some(path) = file {
@@ -633,6 +710,7 @@ fn open_downloaded(
         #[cfg(target_os = "macos")]
         platform::close_picture(state)?;
         state.player.open_at(&path, item.position, true)?;
+        state.clear_authorization();
         state.protected_content = false;
         state.title = Some(item.title);
         state.local_file = None;

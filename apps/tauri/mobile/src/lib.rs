@@ -165,7 +165,7 @@ async fn open_network(webview: Webview, media: NetworkMedia) -> Result<Value, St
     let url = media.validate()?;
     call(webview, "openNetwork", json!({
         "url": url.as_str(), "title": media.title, "seconds": media.seconds, "paused": media.paused, "protectedContent": media.protected_content,
-        "headsetMovie": media.headset_movie,
+        "headsetMovie": media.headset_movie, "expiresAtMs": media.expires_at_ms,
         "mediaReferrer": media.media_referrer.unwrap_or_default(),
         "sourcePluginId": media.source_plugin_id.unwrap_or_default(),
         "localRecovery": media.local_recovery.unwrap_or_default(),

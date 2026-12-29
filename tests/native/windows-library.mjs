@@ -53,7 +53,7 @@ const api = createServer(async (req, res) => {
   if (path === 'Users/AuthenticateByName' && body?.Username === 'Native tester' && body.Pw === 'test-passphrase') {
     return json(200, { User: { Id: userId, Name: 'Native tester', Policy: { IsAdministrator: true } }, AccessToken: token, ServerId: 'native-fixture' });
   }
-  if (path === `Videos/${movieId}/stream` && url.searchParams.get('ApiKey') === token) {
+  if ((path === `Videos/${movieId}/stream` || path === 'lease.mkv') && url.searchParams.get('ApiKey') === token) {
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), movie.length - 1) : movie.length - 1;
@@ -279,6 +279,34 @@ async function connectToPlayer(endpoint) {
   throw new Error(`Timed out ${phase} at ${endpoint}`, { cause: last });
 }
 
+async function checkNetworkDeadline(page) {
+  const url = `http://127.0.0.1:${serverPort}/library/lease.mkv?ApiKey=${token}`;
+  const open = (seconds, expiresAtMs) => page.evaluate(media => window.__TAURI_INTERNALS__.invoke('open_network', { media }),
+    { title: 'Timed movie', url, seconds, paused: true, expiresAtMs });
+  const at = seconds => untilClock(page, state => state.trackRevision > 0 && !state.buffering &&
+    state.paused && Math.abs(state.time - seconds) < 0.3);
+  const reads = () => requests.filter(entry => entry.path === 'lease.mkv').length;
+  await assert.rejects(open(0, Date.now() - 1), /expired/);
+  await assert.rejects(open(0, Number.MAX_SAFE_INTEGER + 1), /expired/);
+  assert.equal(reads(), 0);
+  await open(4, Date.now() + 8000);
+  await at(4);
+  const expired = await untilClock(page, state => state.networkPlaybackError === 'expired' && !state.trackRevision);
+  assert.ok(expired.paused && Math.abs(expired.time - 4) < 0.3);
+  assert.equal(expired.title, null);
+  assert.ok(reads() > 0);
+  const original = Date.now() + 5000;
+  await open(1, original);
+  const first = await at(1);
+  await open(8);
+  const second = await at(8);
+  assert.notEqual(first.trackRevision, second.trackRevision);
+  await sleep(Math.max(0, original - Date.now()) + 300);
+  assert.equal((await at(8)).trackRevision, second.trackRevision);
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('stop'));
+  console.log('Native expiry preserved the paused clock, released the decoder and left the next movie alone.');
+}
+
 async function launch(localFile, sources = 1) {
   const reservation = createServer();
   const port = await openPort(reservation);
@@ -495,6 +523,8 @@ try {
   console.log('The Tauri library restored its SQLite account, played a ranged Matroska stream and reported its selected server subtitle.');
   await stop();
   const reports = playing.length;
+  await checkNetworkDeadline(await launch());
+  await stop();
   await playNativePages(await launch(), local, async () => { await stop(); return launch(undefined, 2); });
   assert.equal(playing.length, reports, 'Playing a video page must not report to the connected library');
   assert.equal(requests.some(entry => entry.path === 'unexpected-address-search'), false);

@@ -94,6 +94,33 @@ final class SurfaceTests: XCTestCase {
 
 #if MM_LIBMPV
     @MainActor
+    func testNativeDeadlineReleasesPausedSamplesWithoutWebViewPolling() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--sample-movie", "--lease-movie"]
+        app.launch()
+        defer { app.terminate() }
+        XCUIDevice.shared.orientation = .portrait
+        let open = app.buttons["Open lease"]
+        waitForInitialControl(open, in: app)
+        open.tap()
+        try waitForPixel("Network movie on Metal", timeout: 15) { $0[1] > 170 && max($0[0], $0[2]) < 65 }
+        app.buttons["Movie samples"].tap()
+        XCTAssertTrue(app.staticTexts["Using movie samples"].waitForExistence(timeout: 6), app.debugDescription)
+        app.buttons["Seek blue"].tap()
+        try waitForPixel("Network movie on the sample layer") { $0[2] > 170 && max($0[0], $0[1]) < 65 }
+        // No playback command or status poll may be needed to remove the image.
+        try waitForPixel("Native expiry cleared the picture", timeout: 25) { max($0[0], $0[1], $0[2]) < 16 }
+        app.buttons["Inspect lease"].tap()
+        XCTAssertTrue(app.staticTexts["Expired sample output released"].waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Replace lease"].tap()
+        XCTAssertTrue(app.staticTexts["Replacement, paused true, width 128"].waitForExistence(timeout: 10), app.debugDescription)
+        try waitForPixel("Replacement stayed visible past the original deadline") { $0[0] > 170 && max($0[1], $0[2]) < 65 }
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.staticTexts["Detached"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testPortraitMasksOnlyTheCommentLayerOnMetal() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

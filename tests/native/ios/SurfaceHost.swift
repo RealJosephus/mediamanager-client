@@ -50,6 +50,9 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         if ProcessInfo.processInfo.arguments.contains("--picture-movie") {
             buttons = "<button>Open FFV1</button> <button>Picture</button> <button>Stale picture</button> <button>Inspect output</button> <button>Close</button>"
         }
+        if ProcessInfo.processInfo.arguments.contains("--lease-movie") {
+            buttons = "<button>Open lease</button> <button>Movie samples</button> <button>Seek blue</button> <button>Inspect lease</button> <button>Replace lease</button> <button>Close</button>"
+        }
         if ProcessInfo.processInfo.arguments.contains("--mask-movie") {
             buttons = "<button>Open portrait</button> <button>Mask on</button> <button>Mask off</button> <button>Seek blue</button> <button>Movie samples</button> <button>Inspect mask</button> <button>Close</button>"
         }
@@ -125,6 +128,38 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         case "Sample":
             presentDecodedFrame(surface)
 #if MM_LIBMPV
+        case "Open lease", "Replace lease":
+            do {
+                let session = player ?? NativePlaybackSession(surface: surface)
+                player = session
+                let replace = message.body as? String == "Replace lease"
+                let expires = UInt64(Date().timeIntervalSince1970 * 1000) + (replace ? 3000 : 20000)
+                let url = "http://127.0.0.1:17823/lease.mkv"
+                try session.openNetwork(url, title: "Short lease", seconds: 0, paused: true, expiresAtMs: expires)
+                if replace {
+                    try session.openNetwork(url, title: "Replacement", seconds: 5, paused: true)
+                    do {
+                        try session.openNetwork(url, title: "Expired", seconds: 0, paused: true, expiresAtMs: 1)
+                        status("Expired movie replaced a valid grant")
+                        return
+                    } catch let error as NativePlaybackError where error.message == "expired" { }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.inspectVideo() }
+                } else { status("Opened lease") }
+            } catch { status(error.localizedDescription) }
+        case "Inspect lease":
+            do {
+                guard let player, surface.isHidden, !player.usingMovieSamples,
+                      surface.sampleLayer.superlayer == nil, surface.sampleLayer.controlTimebase == nil else {
+                    status("Retained expired output"); return
+                }
+                let state = try player.snapshot()
+                guard state["networkPlaybackError"] as? String == "expired", state["title"] is NSNull,
+                      let position = state["time"] as? Double, abs(position - 3) < 0.13,
+                      state["paused"] as? Bool == true, (try player.tracks()["revision"] as? NSNumber)?.uint64Value == 0 else {
+                    status("Lost expiry clock"); return
+                }
+                status("Expired sample output released")
+            } catch { status(error.localizedDescription) }
         case "Open portrait":
             guard let url = Bundle.main.url(forResource: "portrait", withExtension: "mp4") else { status("Missing portrait"); return }
             let session = NativePlaybackSession(surface: surface)

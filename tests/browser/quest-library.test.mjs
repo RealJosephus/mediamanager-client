@@ -178,8 +178,8 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           trackRevision: ++revision, documentRevision: revision, displayAspect: phone ? 4 / 3 : 16 / 9,
           immersiveAvailable: !!args.media.headsetMovie, spatialDepthAvailable: args.media.headsetMovie?.allowsDepth };
       } else if (method === 'renew_headset_stream') {
-        const grant = fixture.grants.at(-1)?.headsetMovie;
-        if (!fixture.state.immersiveActive || !grant || args.previous !== grant.expiresAtMs ||
+        const media = fixture.grants.at(-1), grant = media?.headsetMovie;
+        if (!fixture.state.immersiveActive || !grant || args.previous !== media.expiresAtMs ||
             args.sessionId !== grant.sessionId || args.expiresAtMs <= args.previous) throw Error('Stale renewal');
         fixture.renewals.push(args);
         return { renewed: !fixture.returning };
@@ -341,7 +341,9 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     const [first, second] = result.grants;
     assert.equal(result.profiles.length, 1);
     assert.equal(second.headsetMovie.sessionId, first.headsetMovie.sessionId);
-    assert.ok(second.headsetMovie.expiresAtMs > first.headsetMovie.expiresAtMs);
+    assert.ok(Number.isSafeInteger(first.expiresAtMs));
+    assert.ok(second.expiresAtMs > first.expiresAtMs);
+    assert.equal('expiresAtMs' in second.headsetMovie, false);
     assert.equal(second.seconds, 12.375);
     assert.equal(new URL(second.url).searchParams.get('lease'), 'second');
     if (sami) {
@@ -381,7 +383,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     if (lateTimers) await page.evaluate(() => {
       // Jump the panel's wall clock into the renewal window. Its original
       // 45-second monotonic timer cannot fire within this assertion's timeout.
-      const until = window.fixture.grants[0].headsetMovie.expiresAtMs;
+      const until = window.fixture.grants[0].expiresAtMs;
       const shift = until - 12000 - new Date().getTime();
       Date.now = () => new Date().getTime() + shift;
       for (let i = 0; i < 3; i++) dispatchEvent(new Event('quest-playback-clock'));
@@ -395,12 +397,12 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       assert.equal(current.grants[1].url, current.renewals[0].url);
     } else {
       if (lateTimers) await page.evaluate(() => {
-        const until = window.fixture.grants[0].headsetMovie.expiresAtMs;
+        const until = window.fixture.grants[0].expiresAtMs;
         const shift = until + 500 - new Date().getTime();
         Date.now = () => new Date().getTime() + shift;
         dispatchEvent(new Event('quest-playback-clock'));
       });
-      await page.waitForFunction(() => Date.now() > window.fixture.grants[0].headsetMovie.expiresAtMs + 300);
+      await page.waitForFunction(() => Date.now() > window.fixture.grants[0].expiresAtMs + 300);
       const current = await page.evaluate(() => window.fixture);
       assert.equal(current.grants.length, 1);
       assert.equal(current.state.immersiveActive, true);

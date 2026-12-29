@@ -60,7 +60,7 @@ case "$1" in
     grep -F 'result=browser-proxy-verified' .test-output/android-browser-proxy.txt
     grep -F 'INSTRUMENTATION_CODE: -1' .test-output/android-browser-proxy.txt
     mkdir -p .test-output/quest
-    timeout 110 adb shell am instrument -w "$fixture/dev.mediamanager.playback.HeadsetHandoff" \
+    python3 -B tests/native/mobile-downloads.py android-movie timeout 110 adb shell am instrument -w "$fixture/dev.mediamanager.playback.HeadsetHandoff" \
       | tee .test-output/quest/android-headset-handoff.txt
     grep -F 'result=headset-handoff-verified' .test-output/quest/android-headset-handoff.txt
     grep -F 'INSTRUMENTATION_CODE: -1' .test-output/quest/android-headset-handoff.txt

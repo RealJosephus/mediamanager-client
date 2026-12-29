@@ -1,5 +1,7 @@
 """Serve the same bounded download scenarios to the iOS and Android engines."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -22,7 +24,26 @@ class Transfers(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         self.server.visits.add(path)
-        if path == "/login":
+        if path == "/lease.mkv":
+            movie = self.server.movie.read_bytes()
+            interval = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            start = int(interval[1]) if interval else 0
+            end = min(len(movie) - 1, int(interval[2])) if interval and interval[2] else len(movie) - 1
+            if start > end:
+                self.send_error(416)
+                return
+            self.send_response(206 if interval else 200)
+            self.send_header("Content-Type", "video/x-matroska")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if interval:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{len(movie)}")
+            self.end_headers()
+            try:
+                self.wfile.write(movie[start:end + 1])
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # Seeking and revocation interrupt active requests.
+        elif path == "/login":
             # A real first-party page owns the WebKit cookie partition.
             page = (b'<!doctype html><meta name="viewport" content="width=device-width">'
                     b'<body style="color:white;background:black"><p role="status">Ready</p>'
@@ -72,21 +93,26 @@ class Transfers(BaseHTTPRequestHandler):
 
 
 def main(platform, command):
-    assert platform in ("ios", "android")
+    assert platform in ("ios", "android", "android-movie")
     # The iOS simulator shares the host loopback. Android's reverse tunnel
     # can keep the WebView origin fixed while the runner allocates a free port.
-    host_port = 0 if platform == "android" else DEVICE_PORT
+    android = platform.startswith("android")
+    host_port = 0 if android else DEVICE_PORT
     with ThreadingHTTPServer(("127.0.0.1", host_port), Transfers) as server:
         server.visits = set()
+        server.movie = Path(".test-output/tauri-tracks.mkv" if android else ".test-input/ios-native/software.mkv")
         server.release = threading.Event()
         thread = threading.Thread(target=server.serve_forever)
         forward = ["adb", "reverse"]
         port = f"tcp:{DEVICE_PORT}"
-        if platform == "android":
+        if android:
             subprocess.run([*forward, port, f"tcp:{server.server_port}"], check=True)
         thread.start()
         try:
             subprocess.run(command, check=True)
+            if platform == "android-movie":
+                assert server.visits == {"/lease.mkv"}, server.visits
+                return
             missing = {"/login", "/auth", "/ok", "/redirect", "/short", "/pending", "/release"} - server.visits
             if missing or "/denied" in server.visits:
                 raise AssertionError(f"Unexpected transfer endpoints visited: {sorted(server.visits)}")
@@ -95,7 +121,7 @@ def main(platform, command):
             server.release.set()
             server.shutdown()
             thread.join()
-            if platform == "android":
+            if android:
                 subprocess.run([*forward, "--remove", port], check=True)
 
 
