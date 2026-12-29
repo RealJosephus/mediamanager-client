@@ -1,5 +1,6 @@
 import { useMessages } from '@mediamanager/i18n/react';
-import { downloadStatus, matchesDownload, useDownloadEntries, type DownloadTarget } from './download-entries';
+import { matchesDownload, useDownloadEntries, type DownloadTarget } from './download-entries';
+import { downloadStatus } from '@mediamanager/app-state/offline-model';
 import { downloadSequence } from '@mediamanager/app-state/offline-editions';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
@@ -16,7 +17,7 @@ export function DownloadAction({ source, target, save, manage, disabled, menu, a
   const sequence = first && entries && downloadSequence(first, entries);
   const saved = sequence?.entry;
   const pending = !entries;
-  const label = sequence?.incomplete ? t('library:downloads') + ' · ' + t('library:partsUnavailable')
+  const label = sequence?.incomplete ? t('library:downloads') + ' · ' + t('library:downloadIncomplete')
     : saved ? t('library:downloads') + ' · ' + t(downloadStatus[saved.state])
     : failed ? t('library:downloads') : t('library:saveOffline');
   const open = () => {

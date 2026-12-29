@@ -50,3 +50,17 @@ export interface DownloadEntry {
   state: 'downloading' | 'preparing' | 'paused' | 'ready' | 'failed';
   error?: DownloadFailure;
 }
+
+export const downloadStatus = {
+  downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
+  ready: 'library:downloadReady', failed: 'library:downloadFailed',
+} as const satisfies Record<DownloadEntry['state'], string>;
+
+export const downloadFailure = {
+  space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder',
+  forbidden: 'library:downloadForbidden', response: 'library:downloadResponse', request: 'library:downloadRequest',
+} as const satisfies Record<DownloadFailure, string>;
+
+export function transferring(entry: DownloadEntry) {
+  return entry.state === 'downloading' || entry.state === 'preparing';
+}

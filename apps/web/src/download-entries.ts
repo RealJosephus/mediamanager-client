@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { openLibrarySource } from './library-source';
 import { downloadChannel, type DownloadEntry, type DownloadKey } from './offline-media';
+import { transferring } from '@mediamanager/app-state/offline-model';
 
 type Source = ReturnType<typeof openLibrarySource>;
 type Snapshot = { source: Source; scope: string; entries: DownloadEntry[]; failed: boolean };
@@ -11,15 +12,6 @@ export function matchesDownload(item: DownloadKey & { mediaSourceId?: string }, 
   return item.slotId === target.slotId && item.itemId === target.itemId &&
     (target.versionId === undefined || item.versionId === target.versionId) &&
     (target.mediaSourceId === undefined || (item.mediaSourceId ?? item.versionId) === target.mediaSourceId);
-}
-
-export const downloadStatus = {
-  downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
-  ready: 'library:downloadReady', failed: 'library:downloadFailed',
-} as const;
-
-export function transferring(entry: DownloadEntry) {
-  return entry.state === 'downloading' || entry.state === 'preparing';
 }
 
 /** Downloads, detail actions and local search must see the same transitions, including other tabs. */

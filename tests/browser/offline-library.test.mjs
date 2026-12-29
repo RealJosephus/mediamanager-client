@@ -167,6 +167,7 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
     await page.reload();
     await button(page, 'Downloads').click();
     await button(part(page, 2), 'Play offline').waitFor();
+    await page.getByText('Some parts of this video are missing from your downloads.', { exact: true }).waitFor();
     await button(page, 'Retry').click();
     await button(part(page, 1), 'Play offline').waitFor();
     assert.deepEqual(downloads.slice().sort(), [edition, edition, tailId, tailId]);

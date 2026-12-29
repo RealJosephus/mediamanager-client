@@ -247,6 +247,7 @@
   "downloadSpace": "Gib Speicherplatz frei und versuche es erneut.",
   "downloadMissing": "Die Datei ist unvollständig. Lade sie erneut herunter.",
   "downloadPart": "Teil {part} von {total}",
+  "downloadIncomplete": "Einige Teile dieses Videos fehlen in deinen Downloads.",
   "offlinePartMissing": "Der nächste Teil ist offline nicht verfügbar. Schließe den Download ab und versuche es erneut.",
   "downloadDecoder": "Medien gespeichert. Verbinde dich erneut und wiederhole die Installation des Offline-Decoders.",
   "downloadError": "Download konnte nicht geöffnet oder aktualisiert werden.",

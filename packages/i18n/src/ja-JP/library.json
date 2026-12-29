@@ -247,6 +247,7 @@
   "downloadSpace": "空き容量を増やしてから再試行してください。",
   "downloadMissing": "ファイルが不完全です。もう一度ダウンロードしてください。",
   "downloadPart": "全{total}部の第{part}部",
+  "downloadIncomplete": "この動画には未ダウンロードのパートがあります。",
   "offlinePartMissing": "次のパートはオフラインで再生できません。ダウンロードを完了してから、もう一度お試しください。",
   "downloadDecoder": "メディアは保存済みです。ネットに接続して、オフラインデコーダーのインストールを再試行してください。",
   "downloadError": "ダウンロードを開くか更新することができませんでした。",

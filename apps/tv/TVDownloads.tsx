@@ -6,7 +6,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { downloadRepairs, downloadSequence, followsDownload, type DownloadRequest, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
-import { sameFile, type DownloadEntry, type DownloadItem } from '@mediamanager/app-state/offline-model';
+import { downloadFailure, downloadStatus, sameFile, transferring, type DownloadEntry, type DownloadItem } from '@mediamanager/app-state/offline-model';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { Action, ConfirmationDialog, PanelHeading } from './Action';
 import { VideoPlayer, type PlaybackState } from './VideoPlayer';
@@ -15,11 +15,14 @@ import type { DeviceDownloads as Downloads } from '@mediamanager/app-state/devic
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 type Opened = Awaited<ReturnType<Downloads['open']>>;
 export type DownloadPage = { selection?: DownloadSelection; transfer?: Promise<void> };
-const status = { downloading: 'library:downloading', preparing: 'library:downloadPreparing', paused: 'library:downloadPaused',
-  ready: 'library:downloadReady', failed: 'library:downloadFailed' } as const;
-const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', forbidden: 'library:forbidden',
-  response: 'library:downloadError', request: 'library:downloadError', decoder: 'library:downloadDecoder' } as const;
-const running = (entry: DownloadEntry) => entry.state === 'downloading' || entry.state === 'preparing';
+
+function actionError(reason: unknown) {
+  const code = reason instanceof Error ? reason.message : undefined;
+  if (code === 'download-changed') return 'library:downloadChanged';
+  if (code === 'parts') return 'library:partsUnavailable';
+  if (code === 'forbidden' || code === 'response' || code === 'request') return downloadFailure[code];
+  return 'library:downloadError';
+}
 
 function useEntries(store: Downloads, slot: string) {
   const [snapshot, set] = useState<{ slot: string; entries?: DownloadEntry[] }>();
@@ -67,7 +70,7 @@ export function TVDownloadAction({ store, selection, open, busy }: {
   const start = !!entries && (!found || sequence?.incomplete);
   return <Action icon="download" disabled={busy || (!entries && !failed)}
     label={start ? t('library:saveOffline') : t('library:downloads')}
-    description={sequence ? t(status[sequence.entry.state]) : undefined} press={() => {
+    description={sequence?.incomplete ? t('library:downloadIncomplete') : sequence ? t(downloadStatus[sequence.entry.state]) : undefined} press={() => {
       const transfer = start ? store.start(selection) : undefined;
       // The detail may close before the first catalog lookup settles.
       void transfer?.catch(() => {});
@@ -139,7 +142,7 @@ export function TVDownloads({ store, slots, page, close, insets }: {
   useEffect(() => {
     if (!page.transfer) return;
     let current = true;
-    void page.transfer.catch(() => { if (current) showError(t('library:downloadError')); })
+    void page.transfer.catch(reason => { if (current) showError(t(actionError(reason))); })
       .finally(() => { if (current) startingNow(false); });
     return () => { current = false; };
   }, [page, t]);
@@ -147,8 +150,7 @@ export function TVDownloads({ store, slots, page, close, insets }: {
     const request = turn.current;
     showError('');
     void action.catch(reason => {
-      if (turn.current === request) showError(t(reason instanceof Error && reason.message === 'download-changed'
-        ? 'library:downloadChanged' : 'library:downloadError'));
+      if (turn.current === request) showError(t(actionError(reason)));
     });
   }
   async function open(item: DownloadItem, continuation = false) {
@@ -200,17 +202,17 @@ export function TVDownloads({ store, slots, page, close, insets }: {
       {entries && !entries.length && !starting && <Text className="text-secondary text-xl">{t('library:noDownloads')}</Text>}
       {!starting && repairs.map(item => <Action key={JSON.stringify([item.slotId, item.itemId, item.versionId, item.mediaSourceId])}
         icon="download" label={t('library:saveOffline')} disabled={opening}
-        description={'repair' in item ? [item.title, item.edition, t('library:offlinePartMissing')].join(' · ') : label(item)}
+        description={'repair' in item ? [item.title, item.edition, t('library:downloadIncomplete')].join(' · ') : label(item)}
         press={() => { startingNow(true); manage(store.start(item).finally(() => startingNow(false))); }} />)}
       {entries?.map(entry => {
         const { item, state, bytes, total } = entry;
-        const ready = state === 'ready', active = running(entry);
+        const ready = state === 'ready', active = transferring(entry);
         const size = t('player:cacheSize', { size: formatNumber(bytes, formatLocale) });
         const percent = total && !ready ? ' · ' + formatMeasurement(Math.min(99, Math.floor(100 * bytes / total)) / 100, formatLocale, 0, 'percent') : '';
         return <View key={JSON.stringify([slot, item.itemId, item.versionId])} className="gap-3">
           <Text className="text-ink text-2xl font-semibold">{label(item)}</Text>
-          <Text className="text-secondary text-lg">{t(status[state])} · {size}{percent}</Text>
-          {entry.error && <Text className="text-ink text-lg">{t(failure[entry.error])}</Text>}
+          <Text className="text-secondary text-lg">{t(downloadStatus[state])} · {size}{percent}</Text>
+          {entry.error && <Text className="text-ink text-lg">{t(downloadFailure[entry.error])}</Text>}
           <View className="flex-row flex-wrap gap-3">
             <Action preferred={entry === target} disabled={opening}
               label={t(ready ? 'library:playOffline' : active ? 'common:pause' : entry.error ? 'common:retry' : 'library:resumeDownload')}

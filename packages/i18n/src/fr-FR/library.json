@@ -247,6 +247,7 @@
   "downloadSpace": "Libérez de l’espace, puis réessayez.",
   "downloadMissing": "Le fichier est incomplet. Téléchargez-le à nouveau.",
   "downloadPart": "Partie {part} sur {total}",
+  "downloadIncomplete": "Certaines parties de cette vidéo manquent dans vos téléchargements.",
   "offlinePartMissing": "La partie suivante est indisponible hors ligne. Terminez son téléchargement, puis réessayez.",
   "downloadDecoder": "Média enregistré. Reconnectez-vous et réessayez pour installer le décodeur hors ligne.",
   "downloadError": "Impossible d’ouvrir ou de mettre à jour le téléchargement.",

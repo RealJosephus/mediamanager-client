@@ -247,6 +247,7 @@
   "downloadSpace": "Libera espacio y vuelve a intentarlo.",
   "downloadMissing": "El archivo está incompleto. Vuelve a descargarlo.",
   "downloadPart": "Parte {part} de {total}",
+  "downloadIncomplete": "Faltan algunas partes de este vídeo en tus descargas.",
   "offlinePartMissing": "La siguiente parte no está disponible sin conexión. Completa la descarga y vuelve a intentarlo.",
   "downloadDecoder": "Contenido guardado. Vuelve a conectarte y reintenta instalar el decodificador sin conexión.",
   "downloadError": "No se pudo abrir o actualizar la descarga.",

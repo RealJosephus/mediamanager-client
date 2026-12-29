@@ -247,6 +247,7 @@
   "downloadSpace": "請釋放一些儲存空間後重試。",
   "downloadMissing": "本機檔案不完整。請重試以重新下載。",
   "downloadPart": "第 {part} 段，共 {total} 段",
+  "downloadIncomplete": "這部影片還有片段未下載。",
   "offlinePartMissing": "下一段尚未可供離線播放。請下載完成後再試。",
   "downloadDecoder": "媒體已儲存。請連線後重試以安裝離線解碼器。",
   "downloadError": "無法打開或更新下載內容。",

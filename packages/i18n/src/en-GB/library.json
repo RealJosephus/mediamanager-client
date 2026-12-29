@@ -247,6 +247,7 @@
   "downloadSpace": "Free up storage space, then try again.",
   "downloadMissing": "The file is incomplete. Retry to download it again.",
   "downloadPart": "Part {part} of {total}",
+  "downloadIncomplete": "Some parts of this video are missing from your downloads.",
   "offlinePartMissing": "The next part isn’t available offline. Finish downloading it, then retry.",
   "downloadDecoder": "Media saved. Reconnect and retry to install the offline decoder.",
   "downloadError": "The download could not be opened or updated.",

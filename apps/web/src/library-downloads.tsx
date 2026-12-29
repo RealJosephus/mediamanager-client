@@ -6,7 +6,8 @@ import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import type { DownloadEntry, DownloadItem } from './offline-media';
 import { downloadRepairs, type DownloadRequest } from '@mediamanager/app-state/offline-editions';
-import { downloadStatus, matchesDownload, transferring, useDownloadEntries, type DownloadTarget } from './download-entries';
+import { downloadFailure, downloadStatus, transferring } from '@mediamanager/app-state/offline-model';
+import { matchesDownload, useDownloadEntries, type DownloadTarget } from './download-entries';
 import { focusAndReveal } from './gamepad-navigation';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
 import { ChoiceMenu } from './selection-controls';
@@ -113,8 +114,6 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     } finally { if (active.current) setRemoving(false); }
   }
   useBackAction('page', close);
-  const failure = { space: 'library:downloadSpace', missing: 'library:downloadMissing', decoder: 'library:downloadDecoder', forbidden: 'library:downloadForbidden',
-    response: 'library:downloadResponse', request: 'library:downloadRequest' } as const;
   return <>
     <RetainedPage active={!playing}>
       <section className="server-library library-page download-page">
@@ -128,7 +127,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
           hint={startFailed.item.title} retry={startFailed.retry} />}
         {!loadFailed && !starting && !startFailed && entries && downloadRepairs(entries).map(item =>
           <RetryNotice key={JSON.stringify([item.slotId, item.itemId, item.versionId, item.mediaSourceId])}
-            emptyIcon="download" message={t('library:offlinePartMissing')}
+            emptyIcon="download" message={t('library:downloadIncomplete')}
             hint={item.title + ' · ' + item.edition} retry={() => repair(item)} />)}
         {loadFailed ? <RetryNotice emptyIcon="download" message={t('library:downloadError')} pending={retrying} retry={retry} />
           : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
@@ -139,7 +138,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
             const ready = state === 'ready';
             const running = transferring(entry);
             const id = listId + '-' + index;
-            const problem = error ? t(failure[error]) : actionFailed === key ? t('library:downloadError') : undefined;
+            const problem = error ? t(downloadFailure[error]) : actionFailed === key ? t('library:downloadError') : undefined;
             const description = problem ? id + ' ' + id + '-error' : id;
             const partial = !ready && error !== 'missing' && !!total && bytes < total;
             const showBar = running || partial && bytes > 0;
