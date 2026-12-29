@@ -130,7 +130,7 @@ export function libraryView(row, config, prefs, variant, root, admin = false) {
     defaultSort: 'title', defaultViewShape: kind === 'music' || kind === 'audiobooks' ? 'square'
       : ['home-videos', 'photos', 'live-tv', 'music-videos'].includes(kind) ? 'landscape' : 'poster',
     collectionGrouping: kind === 'movies' ? 'optional' : ['series', 'mixed'].includes(kind) ? variant ? 'optional' : 'server' : 'none',
-    ...kind === 'movies' && { suggestionScope: variant ? 'account' : 'library' },
+    ...kind === 'movies' && { suggestionScope: variant ? 'mixed' : 'library' },
     posterUrl: image(root, id, 'Primary', row.ImageTags?.Primary, 720),
     thumbUrl: image(root, id, 'Thumb', row.ImageTags?.Thumb, 720) ?? image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 720),
     excludeFromHome: included(row, config.LatestItemsExcludes),

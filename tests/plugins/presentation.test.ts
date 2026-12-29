@@ -219,12 +219,12 @@ test('movie recommendations preserve the order of each reason and each edition o
       { RecommendationType: 'SimilarToLikedItem', BaselineItemName: 'A & B', Items: [second] },
       { RecommendationType: 'Future', Items: [{ ...first, Id: song }] }];
     const { session, calls } = await fixture(connect, { config: { HidePlayedInSuggestions: true },
-      pager: () => Response.json(response) });
+      pager: path => Response.json(path === 'Movies/Recommendations' ? response : path.endsWith('/Latest') ? [] : { Items: [] }) });
     const { revision, library } = await session.presentation!({ television: false, locale: 'zh-CN' });
-    assert.equal(library.views.find(view => view.id === a)?.suggestionScope, connect === emby ? 'account' : 'library');
+    assert.equal(library.views.find(view => view.id === a)?.suggestionScope, connect === emby ? 'mixed' : 'library');
     const input = { viewId: a, tab: 'suggestions' as const, offset: 0, limit: 48 };
     const page = await session.libraryPage!(revision, input);
-    const { query, path } = calls.at(-1)!;
+    const { query, path } = calls.findLast(row => row.path === 'Movies/Recommendations')!;
     assert.equal(path, 'Movies/Recommendations');
     assert.equal(query.get('ParentId'), connect === emby ? null : a);
     assert.equal(query.get('UserId'), user);
@@ -243,8 +243,9 @@ test('movie recommendations preserve the order of each reason and each edition o
     response = [];
     assert.deepEqual(await session.libraryPage!(revision, { ...input, limit: 2 }),
       { entries: [], start: 0, total: 0, next: null, suggestionGroups: [] });
-    assert.equal(calls.at(-1)!.query.get('ItemLimit'), '1');
-    assert.equal(calls.at(-1)!.query.get('CategoryLimit'), '2');
+    const small = calls.findLast(row => row.path === 'Movies/Recommendations')!;
+    assert.equal(small.query.get('ItemLimit'), '1');
+    assert.equal(small.query.get('CategoryLimit'), '2');
     for (response of [{ Items: [] }, [{ Items: {} }], [director, director]]) {
       await assert.rejects(session.libraryPage!(revision, { ...input, limit: 1 }), /response/);
     }
@@ -252,6 +253,53 @@ test('movie recommendations preserve the order of each reason and each edition o
     for (const invalid of [{ offset: 1 }, { parentId: song }, { search: 'title' }, { filters: { played: true } }])
       await assert.rejects(session.libraryPage!(revision, { ...input, ...invalid }), /request/);
     assert.equal(calls.length, count);
+  }
+});
+
+test('movie history and new releases keep library progress while account suggestions are requested only once', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const movie = { Id: show, Type: 'Movie', Name: 'Film', RunTimeTicks: 900000000, MediaSourceId: b };
+    const recent = { ...movie, Id: episode, Name: 'Premiere', MediaSourceId: a };
+    const recommendation = [{ RecommendationType: 'SimilarToRecentlyPlayed', BaselineItemName: 'First', Items: [recent, movie] }];
+    const { session, calls } = await fixture(connect, { config: { HidePlayedInLatest: true }, pager(path, query) {
+      if (path === 'Movies/Recommendations') return Response.json(recommendation);
+      if (path.endsWith('/Latest')) return Response.json([recent, movie, { ...movie, Id: song, UserData: { Played: true } }]);
+      if (path.endsWith('/Resume') || query.get('Filters') === 'IsResumable')
+        return Response.json({ Items: [{ ...movie, UserData: { PlaybackPositionTicks: 250000000 } }] });
+      return Response.json({ Items: [] });
+    } });
+    const { revision } = await session.presentation!({ television: false, locale: 'en-US' });
+    const request = { viewId: a, tab: 'suggestions' as const, offset: 0, limit: 48 };
+    const start = calls.length;
+    const page = await session.libraryPage!(revision, request);
+    const reads = calls.slice(start);
+    assert.equal(reads.length, 3);
+    const resume = reads.find(row => row.path.endsWith(connect === emby ? '/Resume' : '/Items'))!.query;
+    assert.equal(resume.get('IncludeItemTypes'), 'Movie');
+    assert.equal(resume.get('ParentId'), a);
+    assert.equal(resume.get('Filters'), connect === emby ? null : 'IsResumable');
+    assert.equal(resume.get('CollapseBoxSetItems'), connect === emby ? null : 'false');
+    const latest = reads.find(row => row.path.endsWith('/Latest'))!.query;
+    assert.equal(latest.get('ParentId'), a);
+    assert.equal(latest.get('IsPlayed'), 'false');
+    assert.equal(latest.get('Limit'), connect === emby ? '24' : '18');
+    assert.deepEqual(page.suggestionGroups?.map(row => [row.label, row.items.map(item => item.id)]),
+      [['Continue watching', [show]], ['Recently added', [episode, show]], ['Because you watched First', [episode, show]]]);
+    assert.deepEqual(page.entries.map(row => [row.id, row.versionId]), [[show, b], [episode, a]]);
+    assert.equal(page.entries[0]!.position, 25);
+    const before = calls.length;
+    if (connect === emby) {
+      const personal = await session.libraryPage!(revision, { ...request, suggestionScope: 'account' });
+      assert.deepEqual(personal.suggestionGroups?.map(row => row.label), ['Because you watched First']);
+      assert.deepEqual(calls.slice(before).map(row => row.path), ['Movies/Recommendations']);
+      const local = await session.libraryPage!(revision, { ...request, suggestionScope: 'library' });
+      assert.deepEqual(local.suggestionGroups?.map(row => row.id), ['resume', 'latest']);
+      assert.equal(calls.length, before + 3);
+      assert.ok(calls.slice(before + 1).every(row => row.query.get('ParentId') === a));
+    } else {
+      await assert.rejects(session.libraryPage!(revision, { ...request, suggestionScope: 'account' }), /request/);
+      assert.equal(calls.length, before);
+    }
   }
 });
 
@@ -346,7 +394,7 @@ test('a late recommendation cannot repopulate the previous viewer settings', asy
   const pending = new Promise<Response>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { begin = resolve; });
   const { session } = await fixture(jellyfin, { pager: (path) => {
-    if (path !== 'Movies/Recommendations') return Response.json([]);
+    if (path !== 'Movies/Recommendations') return Response.json(path.endsWith('/Latest') ? [] : { Items: [] });
     begin();
     return pending;
   } });

@@ -1,8 +1,8 @@
 // @ts-check
 import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 import { applyFilters, fetchFilters } from './library-filters.mjs';
-import { movieRecommendations } from './movie-recommendations.mjs';
-import { librarySuggestions } from './library-suggestions.mjs';
+import { movieRecommendationShelves } from './movie-recommendations.mjs';
+import { libraryShelves, suggestionPage } from './library-suggestions.mjs';
 import { applyMetadataFilters } from './metadata-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
@@ -109,12 +109,18 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
       !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !(variant ? initial(letter) : /^[#A-Z]$/.test(letter))) ||
       query.prefixThreshold !== undefined && (!Number.isSafeInteger(query.prefixThreshold) || query.prefixThreshold < 0))
     throw new Error('request');
+  const scope = query.suggestionScope;
+  if (scope !== undefined && (tab !== 'suggestions' || view.suggestionScope !== 'mixed' ||
+      scope !== 'library' && scope !== 'account')) throw new Error('request');
   if (tab === 'suggestions') {
     if (offset || search?.trim() || letter || query.parentId || Object.values(filters).some(value => value !== undefined))
       throw new Error('request');
-    return view.kind === 'movies'
-      ? movieRecommendations({ variant, userId, viewId: view.id, limit, locale, hidePlayed, get, map })
-      : librarySuggestions({ variant, userId, view, limit, locale, settings, get, map });
+    const [library, recommendations] = await Promise.all([
+      scope === 'account' ? [] : libraryShelves({ variant, userId, view, limit, locale, settings, get, map }),
+      view.kind === 'movies' && scope !== 'library'
+        ? movieRecommendationShelves({ variant, userId, viewId: view.id, limit, locale, hidePlayed, get, map }) : [],
+    ]);
+    return suggestionPage([...library, ...recommendations], limit);
   }
   const params = new URLSearchParams({
     UserId: userId, ParentId: checkedId(query.parentId ?? view.id), StartIndex: String(offset),

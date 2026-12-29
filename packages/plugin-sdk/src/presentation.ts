@@ -82,8 +82,8 @@ export interface SourceLibraryView {
   defaultSort: SourceLibrarySort;
   defaultViewShape: SourceCardShape;
   collectionGrouping: 'server' | 'optional' | 'none';
-  /** Account-wide suggestions need one read when several libraries share a connection. */
-  suggestionScope?: 'account' | 'library';
+  /** Mixed pages have per-library shelves and account shelves shared across libraries of this kind. */
+  suggestionScope?: 'account' | 'library' | 'mixed';
   posterUrl?: string;
   thumbUrl?: string;
   excludeFromHome: boolean;
@@ -289,6 +289,8 @@ export interface SourceLibraryScope {
 export interface SourceLibraryRequest extends SourceLibraryScope {
   offset: number;
   limit: number;
+  /** Request just this part of a mixed suggestions page. Omission requests the whole page. */
+  suggestionScope?: 'account' | 'library';
   sort?: SourceLibrarySort;
   descending?: boolean;
   filters?: {

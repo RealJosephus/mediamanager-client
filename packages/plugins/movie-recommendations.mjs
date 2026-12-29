@@ -1,11 +1,10 @@
 // @ts-check
 import { localize } from './localize.mjs';
 import { checkedId, record } from './presentation-cards.mjs';
-import { suggestionPage } from './library-suggestions.mjs';
 import labels from './recommendation-labels.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
-/** @typedef {import('../plugin-sdk/src/index.ts').SourceCardPage} Page */
+/** @typedef {import('./library-suggestions.mjs').Shelf} Shelf */
 const reasons = new Map([
   ['SimilarToRecentlyPlayed', 'Because you watched {name}'],
   ['SimilarToLikedItem', 'Because you like {name}'],
@@ -17,8 +16,8 @@ const reasons = new Map([
 
 /** @param {{variant: boolean; userId: string; viewId: string; limit: number; locale?: string; hidePlayed: boolean;
  *   get(path: string): Promise<unknown>; map(row: Record<string, any>): Card | undefined}} input
- * @returns {Promise<Page>} */
-export async function movieRecommendations({ variant, userId, viewId, limit, locale, hidePlayed, get, map }) {
+ * @returns {Promise<Shelf[]>} */
+export async function movieRecommendationShelves({ variant, userId, viewId, limit, locale, hidePlayed, get, map }) {
   // Neither endpoint offers a continuation. Fit complete groups into the requested window.
   const categories = Math.min(6, limit || 6);
   const size = Math.min(variant ? 12 : 8, limit ? Math.floor(limit / categories) : Infinity);
@@ -32,7 +31,7 @@ export async function movieRecommendations({ variant, userId, viewId, limit, loc
   const response = await get('Movies/Recommendations?' + params);
   if (!Array.isArray(response) || response.length > categories) throw new Error('response');
   const tr = localize(labels, locale ?? 'en-US');
-  /** @type {Parameters<typeof suggestionPage>[0]} */
+  /** @type {Shelf[]} */
   const shelves = [];
   /** @type {Map<string, number>} */
   const occurrences = new Map();
@@ -59,5 +58,5 @@ export async function movieRecommendations({ variant, userId, viewId, limit, loc
     occurrences.set(identity, occurrence + 1);
     shelves.push({ id: identity + '/' + occurrence, label, cards });
   }
-  return suggestionPage(shelves, limit);
+  return shelves;
 }

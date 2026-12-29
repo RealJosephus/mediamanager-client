@@ -3255,8 +3255,14 @@ test('movie suggestions retry the source and navigate overlapping reasons withou
       Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'smalllibrarytiles'])) });
     if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Cinema room', CollectionType: 'movies' }] });
     if (pathname.startsWith('/emby/') || pathname.endsWith('/Resume')) return json({ Items: [], TotalRecordCount: 0 });
-    if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library)
+    if (pathname === '/Users/' + user + '/Items/Latest' && searchParams.get('ParentId') === library)
+      return json([second, third, first]);
+    if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library) {
+      if (searchParams.get('Filters') === 'IsResumable') return json({ Items: [{
+        ...first, RunTimeTicks: 600000000, UserData: { PlaybackPositionTicks: 210000000 },
+      }] });
       return json({ Items: [third], TotalRecordCount: 1 });
+    }
     if (pathname === '/Movies/Recommendations') {
       calls.push(searchParams.get('ParentId'));
       if (calls.length === 1) return res.writeHead(503).end();
@@ -3287,6 +3293,10 @@ test('movie suggestions retry the source and navigate overlapping reasons withou
   await button('Retry').click();
   await reasons.getByRole('button', { name: 'All', pressed: true }).waitFor();
   assert.deepEqual(await cards.allTextContents(), ['West pier', 'East pier', 'Ferry home']);
+  await reasons.getByRole('button', { name: 'Continue watching', exact: true }).click();
+  assert.deepEqual(await cards.allTextContents(), ['West pier']);
+  await reasons.getByRole('button', { name: 'Recently added', exact: true }).click();
+  assert.deepEqual(await cards.allTextContents(), ['East pier', 'Ferry home', 'West pier']);
   await button('Directed by Lee Kim').click();
   assert.deepEqual(await cards.allTextContents(), ['West pier', 'East pier']);
   await page.keyboard.press('ArrowRight');

@@ -360,6 +360,14 @@ test('recommendation coverage is scoped to the current account and each group re
   assert.deepEqual(targets.map(({ slot, view }) => [slot.slotId, view?.id]),
     [['one', 'local'], ['two', 'local'], ['three', 'local'], ['three', 'extra']]);
   assert.equal(libraryTargets(route, { accounts, views }, { limit: 48, tab: 'movies' }).length, 6);
+  const mixed = views.map(row => ({ ...row, view: { ...row.view, suggestionScope: 'mixed' as const } }));
+  const split = libraryTargets(route, { accounts, views: mixed }, options);
+  assert.equal(new Set(split.map(target => target.id)).size, 9);
+  for (const account of accounts) {
+    const requests = split.filter(target => target.slot.slotId === account.slot.slotId);
+    assert.deepEqual(requests.map(target => [target.view?.id, target.suggestionScope]),
+      [['local', 'library'], ['local', 'account'], ['extra', 'library']]);
+  }
   const entries = [card('film', 'one'), card('film', 'two')];
   const items = [{ id: 'film', versionId: 'two' }, { id: 'film', versionId: 'one' }];
   const group = { id: 'same', label: 'Selected by viewer', items };

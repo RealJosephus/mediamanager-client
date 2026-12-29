@@ -486,6 +486,7 @@ interface Cursor extends SourceCardPage {
 interface Target extends AccountHome {
   id: string;
   identifier?: string;
+  suggestionScope?: SourceLibraryRequest['suggestionScope'];
   view?: CatalogView['view'];
   tab?: SourceLibraryTab;
 }
@@ -516,15 +517,23 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
     return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.catalogScope]) }];
   });
   const accounts = new Set<string>();
-  return routeViews(route, home).flatMap(entry => {
+  return routeViews(route, home).flatMap<Target>(entry => {
     const requested = catalogResultTab(options.tab, options.filters);
     const tab = requested ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === requested) : entry.view.defaultLandingTab;
     if (!tab) return [];
-    if (tab === 'suggestions' && entry.view.suggestionScope === 'account') {
-      if (accounts.has(entry.slot.slotId)) return [];
-      accounts.add(entry.slot.slotId);
+    const identity = [entry.slot.slotId, entry.view.id, entry.model.catalogScope];
+    if (tab === 'suggestions' && (entry.view.suggestionScope === 'account' || entry.view.suggestionScope === 'mixed')) {
+      const account = JSON.stringify([entry.slot.slotId, entry.view.kind, entry.model.catalogScope]);
+      const first = !accounts.has(account);
+      accounts.add(account);
+      if (entry.view.suggestionScope === 'mixed') {
+        const targets: Target[] = [{ ...entry, tab, id: JSON.stringify([...identity, 'library']), suggestionScope: 'library' }];
+        if (first) targets.push({ ...entry, tab, id: JSON.stringify([...identity, 'account']), suggestionScope: 'account' });
+        return targets;
+      }
+      if (!first) return [];
     }
-    return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id, entry.model.catalogScope]) }];
+    return [{ ...entry, tab, id: JSON.stringify(identity) }];
   });
 }
 
@@ -614,6 +623,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         || [filters.hasMetadata, filters.missingMetadata].some(values =>
           values?.some(value => !supported?.fields.some(field => field.value === value)))) throw Error('configuration-changed');
       return client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
+        ...(target.suggestionScope && { suggestionScope: target.suggestionScope }),
         limit: previous ? old!.previous! - start : options.limit,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         ...(!previous && targets.length === 1 && options.sort === 'title' && start === offset && (!old?.pageCount || revalidate)
@@ -673,6 +683,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const recent: { target: Target; revision: string }[] = [];
     const historySlots = new Set<string>();
     const suggestions: ReturnType<typeof suggestionChoices> = [];
+    const multipleViews = targets.filter(target => target.suggestionScope !== 'account').length > 1;
     for (const target of targets) {
       const page = pages.get(target.id);
       // Determine ownership before merging duplicate cards. A suggestion on
@@ -690,14 +701,17 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         if (page.previous) previous.push(target);
       }
       const cards: CatalogCard[] = [];
+      const accountSuggestions = target.tab === 'suggestions'
+        && (target.suggestionScope === 'account' || target.view?.suggestionScope === 'account');
       for (const card of page?.entries ?? []) {
-        const entry = { card, slot: target.slot, viewId: target.view?.id, catalogScope: target.model.catalogScope };
-        known.set(cardKey(entry), entry);
+        const entry = { card, slot: target.slot, viewId: accountSuggestions ? undefined : target.view?.id, catalogScope: target.model.catalogScope };
+        const identity = cardKey(entry);
+        if (!accountSuggestions || !known.has(identity)) known.set(identity, entry);
         if (page?.suggestionGroups?.length) cards.push(entry);
       }
       if (target.tab === 'suggestions' && page?.suggestionGroups?.length) {
-        const scope = targets.length > 1 ? [home.sourceName(target.slot),
-          target.view?.suggestionScope === 'account' ? undefined : target.view?.name].filter(Boolean).join(' · ') : undefined;
+        const scope = multipleViews ? [home.sourceName(target.slot),
+          accountSuggestions ? undefined : target.view?.name].filter(Boolean).join(' · ') : undefined;
         suggestions.push(...suggestionChoices(target.id, page, cards, scope));
       }
     }

@@ -26,6 +26,13 @@ A library with a `suggestions` tab can return a complete ranked page with
 same kind uses the same suggestions on this connection. The default scope is
 the current library. A grouped page starts at zero and has no continuation.
 
+Use `mixed` when some shelves belong to the library and others to the account.
+The host requests `suggestionScope: 'library'` separately for each library and
+`suggestionScope: 'account'` once for that account and library kind. Return
+only the requested shelves. A caller that omits the scope gets a complete
+page with both sets in the same window. Individual scopes can fail or refresh
+independently. The account request carries a visible library's ID for routing.
+
 List each card once in `entries`. Each group needs a distinct opaque `id`, a
 localized `label` and an ordered `items` array of references to those cards.
 Include the exact `versionId` when the card identifies an edition. A title may

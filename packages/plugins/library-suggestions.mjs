@@ -47,14 +47,23 @@ export function suggestionPage(shelves, limit) {
  * settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
  * get(path: string): Promise<unknown>;
  * map(row: Record<string, any>, kind?: Card['kind'], canHide?: boolean, episodeImages?: boolean): Card | undefined}} input */
-export async function librarySuggestions({ variant, userId, view, limit, locale, settings, get, map }) {
+export async function libraryShelves({ variant, userId, view, limit, locale, settings, get, map }) {
   const tr = localize(labels, locale ?? 'en-US');
   const items = 'Users/' + encodeURIComponent(checkedId(userId)) + '/Items';
   const descending = { Recursive: 'true', SortOrder: 'Descending' };
   const favorites = { Recursive: 'true', SortBy: 'SortName', SortOrder: 'Ascending', Filters: 'IsFavorite' };
   /** @type {Section[]} */
   const sections = [];
-  if (view.kind === 'series') {
+  if (view.kind === 'movies') {
+    sections.push(
+      { id: 'resume', title: 'Continue watching', size: variant ? 24 : 5, resume: true, types: ['Movie'],
+        path: variant ? items + '/Resume' : items,
+        params: variant ? { IncludeItemTypes: 'Movie' }
+          : { ...descending, IncludeItemTypes: 'Movie', Filters: 'IsResumable', SortBy: 'DatePlayed', CollapseBoxSetItems: 'false' } },
+      { id: 'latest', title: 'Recently added', size: variant ? 24 : 18, latest: true, types: ['Movie'],
+        params: { IncludeItemTypes: 'Movie' } },
+    );
+  } else if (view.kind === 'series') {
     sections.push(
       { id: 'resume', title: 'Continue watching', size: variant ? 24 : 5, resume: true, types: ['Episode'],
         path: variant ? items + '/Resume' : items,
@@ -113,5 +122,5 @@ export async function librarySuggestions({ variant, userId, view, limit, locale,
     }
     return { id: section.id, label: tr(section.title), cards };
   }));
-  return suggestionPage(shelves, limit);
+  return shelves;
 }

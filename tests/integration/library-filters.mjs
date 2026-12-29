@@ -6,7 +6,7 @@ export const filmClassification = commonDirector + '<mpaa>PG</mpaa><genre>Travel
 export async function verifyMovieRecommendations(t, source, watchedTitle, otherTitle, emby = false) {
   const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
   const view = library.views.find(view => view.name === 'Movies');
-  assert.equal(view.suggestionScope, emby ? 'account' : 'library');
+  assert.equal(view.suggestionScope, emby ? 'mixed' : 'library');
   const scope = { viewId: view.id, offset: 0, limit: 48 };
   const list = () => source.libraryPage(revision, { ...scope, tab: emby ? 'videos' : 'movies' });
   const movies = (await list()).entries;
@@ -20,7 +20,9 @@ export async function verifyMovieRecommendations(t, source, watchedTitle, otherT
     assert.equal(result.next, null);
     assert.equal(result.total, result.entries.length);
     assert.ok(result.entries.some(item => item.id === other.id && item.title === otherTitle));
-    const matching = result.suggestionGroups.filter(group => group.items.some(item => item.id === other.id));
+    assert.ok(result.suggestionGroups.some(group => group.id === 'latest' && group.items.length));
+    const matching = result.suggestionGroups.filter(group => !['latest', 'resume'].includes(group.id)
+      && group.items.some(item => item.id === other.id));
     assert.ok(matching.some(group => group.label === 'Directed by Sam Riviera'));
     assert.ok(!matching.some(group => group.items.some(item => item.id === watched.id)));
   } finally {
