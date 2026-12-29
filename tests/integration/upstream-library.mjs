@@ -1199,7 +1199,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
   const proxy = createNodeProxyServer({ env });
   env.CLIENT_PROXY_PUBLIC_URL = await listen(proxy);
   // Mount the issuer at the media API origin as in a self-hosted reverse proxy.
-  let issued = 0;
+  let issued = 0, forwarded = 0;
   const approvals = [];
   const gateway = await listen(createServer((req, res) => {
     if (req.url === root.pathname + 'mediamanager-proxy/tickets') {
@@ -1207,6 +1207,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       proxy.emit('request', req, res);
       return;
     }
+    forwarded++;
     const upstream = request({ host: root.hostname, port: root.port, path: req.url, method: req.method,
       headers: { ...req.headers, host: root.host } }, reply => { res.writeHead(reply.statusCode, reply.headers); reply.pipe(res); });
     upstream.on('error', () => res.destroy());
@@ -1214,7 +1215,10 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
     req.pipe(upstream);
   }));
   const api = gateway + root.pathname;
-  env.CLIENT_PROXY_PROFILES = JSON.stringify([{ kind, source: api, userId: reader.userId, revision: randomUUID() }]);
+  function rotateProfile() {
+    env.CLIENT_PROXY_PROFILES = JSON.stringify([{ kind, source: api, userId: reader.userId, revision: randomUUID() }]);
+  }
+  rotateProfile();
   const context = { deviceId: randomUUID(), appVersion: '1.0', locale: 'en-US',
     storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'opt-in'),
     async fetch(input, init) {
@@ -1224,6 +1228,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       headers.set('Origin', origin);
       const response = await fetch(url, { ...init, headers });
       if (url.pathname.endsWith('/mediamanager-proxy/tickets')) {
+        assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
         if (!response.ok) t.diagnostic('Proxy ticket issuer returned HTTP ' + response.status);
         else approvals.push((await response.clone().json()).audioStreamIndices);
       }
@@ -1252,6 +1257,7 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       assert.equal(new URL(stream.matroskaWindows.endpoint).origin, env.CLIENT_PROXY_PUBLIC_URL);
       await opted.update(stream.id, 'start', 0, false, { audio: audioStreamIndex });
       const layouts = [], windowsRead = [];
+      let replay;
       const windows = await openMatroskaWindows({ rangeHeaders: stream.rangeHeaders, descriptor: stream.matroskaWindows, originalUrl: stream.url, signal: t.signal,
         audioIndices: stream.audioIndices, selectedAudioIndex: audioStreamIndex,
         renew: () => opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint),
@@ -1262,6 +1268,9 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
           const extent = new URL(input).searchParams.get('window');
           if (extent) windowsRead.push(extent);
           if (new URL(input).searchParams.get('layout') === 'sparse') {
+            assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+            assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin);
+            replay ??= () => fetch(input, { headers, signal: t.signal, redirect: 'error' });
             const condition = headers.get('If-Range');
             if (condition) {
               const header = condition.startsWith('"') ? 'X-Stream-Source-ETag' : 'X-Stream-Source-Last-Modified';
@@ -1297,6 +1306,23 @@ async function checkProfileWindows(t, root, plugin, reader, username, mkv) {
       assert.equal(recovered, captions(mkv));
       const current = await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint);
       assert.equal(current?.endpoint, stream.matroskaWindows.endpoint);
+      // Local withdrawal immediately stops renewal, including for a lease
+      // still inside its validity window. Server revocation independently
+      // invalidates an already issued URL before it reaches the upstream.
+      assert.equal(await opted.matroskaProxyBase(null), null);
+      assert.equal(await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint), undefined);
+      rotateProfile();
+      const before = forwarded;
+      assert.ok(replay);
+      const denied = await replay();
+      assert.equal(denied.status, 403);
+      assert.equal(denied.headers.get('Access-Control-Allow-Origin'), origin);
+      assert.equal(denied.headers.get('Cache-Control'), 'private, no-store');
+      assert.equal((await denied.arrayBuffer()).byteLength, 0);
+      assert.equal(forwarded, before);
+      await opted.matroskaProxyBase(env.CLIENT_PROXY_PUBLIC_URL);
+      assert.equal(await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint), undefined);
+      assert.equal(issued, ordinal + 1);
       await opted.update(stream.id, 'stop', 1, true, { audio: audioStreamIndex });
       assert.equal(await opted.renewMatroskaWindows(stream.id, stream.matroskaWindows.endpoint), undefined);
     }
