@@ -279,6 +279,13 @@ if (!sqlite) {
   assert.equal(receivedBook.at(-1).muted, false);
   const cast = requests.filter(row => row.cast);
   const previews = requests.filter(row => row.preview);
+  const remoteActions = requests.filter(row => row.remoteAction);
+  assert.deepEqual(remoteActions.map(row => [row.remoteAction, row.playing, row.accepted]), [
+    ['MoveUp', false, true], ['SendString', false, false],
+    ['Select', true, true], ['ToggleFullscreen', true, true], ['SendString', true, true],
+  ]);
+  assert.ok(remoteActions.every(row => row.path === 'Sessions/lounge/Command' && row.method === 'POST'));
+  assert.ok(!requests.some(row => row.path === 'Sessions/lounge/Command' && row.status));
   assert.deepEqual(previews.map(row => row.preview), ['Network television']);
   assert.ok(requests.indexOf(previews[0]) < requests.indexOf(cast[0]));
   assert.deepEqual(cast.map(row => row.cast), ['PlayNow', 'PlayNext', 'Playing/Pause', 'SetRepeatMode',
@@ -291,8 +298,10 @@ if (!sqlite) {
     ['encore', 'encore', ['encore', 'opening-0']],
     ['opening-0', 'encore', ['encore']],
   ]);
-  for (const command of cast) {
-    assert.equal(requests.slice(0, requests.indexOf(command)).findLast(row => row.directory || row.cast)?.directory, true);
+  for (const command of [...cast, ...previews, ...remoteActions]) {
+    const previous = requests.slice(0, requests.indexOf(command)).findLast(row =>
+      row.directory || row.cast || row.preview || row.remoteAction);
+    assert.equal(previous?.directory, true);
   }
   const id = 'b4'.repeat(16);
   const opens = requests.filter(r => r.path === 'Items/' + id + '/PlaybackInfo');

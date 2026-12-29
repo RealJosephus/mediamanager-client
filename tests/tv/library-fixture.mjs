@@ -100,7 +100,8 @@ let position = 32 * 10_000_000;
 const screen = { Id: 'lounge', DeviceName: 'Lounge screen', DeviceId: 'lounge-player', Client: 'Projector',
   ServerId: 'native-tv-library', UserId: userId, SupportsRemoteControl: true, IsActive: true, PlayableMediaTypes: ['Video'],
   SupportedCommands: ['DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetVolume', 'Mute', 'Unmute',
-    'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'] };
+    'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist',
+    'MoveUp', 'MoveDown', 'MoveLeft', 'MoveRight', 'Select', 'ToggleFullscreen', 'SendString'] };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (!url.pathname.startsWith('/library/')) return res.writeHead(404).end();
@@ -327,6 +328,16 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith('Sessions/lounge/') && req.method === 'POST') {
     const operation = path.slice('Sessions/lounge/'.length);
+    if (operation === 'Command' && ['MoveUp', 'Select', 'ToggleFullscreen', 'SendString'].includes(body?.Name)) {
+      const playing = screen.NowPlayingItem?.MediaType === 'Video', text = body.Name === 'SendString';
+      if (body.Name === 'ToggleFullscreen' && !playing || Object.keys(body).length !== (text ? 2 : 1) ||
+          text && (body.Arguments?.String !== (playing ? 'tv moon' : 'oak') || Object.keys(body.Arguments).length !== 1))
+        return json(400, {});
+      // Refuse the idle text request. Verify the payload in memory and keep it out of the request log.
+      const accepted = !text || playing;
+      record({ remoteAction: body.Name, playing, accepted });
+      return res.writeHead(accepted ? 204 : 409).end();
+    }
     if (operation === 'Command' && body.Name === 'DisplayContent') {
       if (screen.NowPlayingItem || body.Arguments.ItemId !== movie.Id || body.Arguments.ItemName !== movie.Name ||
           body.Arguments.ItemType !== movie.Type) return json(400, {});
@@ -337,7 +348,7 @@ const server = createServer(async (req, res) => {
       const items = query.get('itemIds') === movieId ? [movie] : shorts;
       const index = Number(query.get('startIndex'));
       if (query.get('itemIds') !== items.map(item => item.Id).join(',') || !items[index]) return json(400, {});
-      screen.NowPlayingItem = items[index];
+      screen.NowPlayingItem = { ...items[index], MediaType: 'Video' };
       screen.PlayState = { PlaySessionId: 'lounge-session', IsPaused: false, CanSeek: true,
         PositionTicks: Number(query.get('startPositionTicks')), IsMuted: false, VolumeLevel: 35,
         RepeatMode: 'RepeatNone', PlaybackOrder: 'Default' };

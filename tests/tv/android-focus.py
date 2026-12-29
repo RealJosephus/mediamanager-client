@@ -393,6 +393,56 @@ def cycle_foreground(*, resume_after=0):
     assert adb("shell", "pidof", "-s", package).strip() == pid, "The TV app restarted"
 
 
+def receiver_text(value):
+    select_button("Text to send", activate=False, scroll=True)
+    wait_button("Send text", present=False)
+    adb("shell", "input", "text", value.replace(" ", "%s"))
+    wait_input("Text to send", value)
+
+
+def receiver_remote(playing):
+    select_button("Remote control", scroll=True)
+    key = "Select" if playing else "Up"
+    select_button(key, scroll=True)
+    wait_focus(key)
+    wait_button("TV guide", present=False)
+    if playing:
+        select_button("Toggle fullscreen", scroll=True)
+        wait_focus("Toggle fullscreen")
+    else:
+        wait_button("Toggle fullscreen", present=False)
+        # A long draft must stay intact for correction, never send a truncated prefix.
+        receiver_text("x" * 513)
+        remote("ENTER")
+        wait_focus("Clear", keyboard_closed=True)
+        wait_button("Send text", present=False)
+        remote("DPAD_CENTER")
+        wait_focus("Remote control")
+        receiver_text("discard")
+        select_button("Remote control", scroll="up")
+        wait_button("Text to send", present=False)
+        select_button("Remote control")
+        receiver_text("background")
+        cycle_foreground()
+        wait_button("Remote control")
+        wait_button("Text to send", present=False)
+        select_button("Remote control")
+    receiver_text("tv moon" if playing else "oak")
+    # Completing the keyboard only moves focus. The button performs the request.
+    remote("ENTER")
+    wait_focus("Send text", keyboard_closed=True)
+    remote("DPAD_CENTER")
+    wait_focus("Remote control")
+    if playing:
+        remote("DPAD_CENTER")
+        wait_button("Text to send", present=False)
+    else:
+        select_button("Refresh devices", activate=False, scroll="up")
+        wait_text(r"Could not send this request\. Check the device and try again\.")
+        # Leave a draft open while playback starts and replaces the receiver revision.
+        receiver_text("stale")
+
+
 def test_network_library():
     address = sys.argv[2]
     reopen_library()
@@ -459,10 +509,13 @@ def test_network_library():
     assert not any("Private screen" in control_label(node) for node in window())
     select_button("Show details on device", scroll=True)
     wait_text(r"Request sent to Lounge screen\.")
-    select_button("Resume at 0:32", scroll=True)
+    receiver_remote(playing=False)
+    select_button("Resume at 0:32", scroll="up")
     wait_text("Network television · 0:32 / 1:00")
     wait_button("Show details on device", present=False)
-    select_button("Play next", scroll=True)
+    wait_button("Text to send", present=False)
+    receiver_remote(playing=True)
+    select_button("Play next", scroll="up")
     select_button("Pause", scroll=True)
     wait_button("Resume")
     # Android exposes only the visible rows of the device panel. Bring
