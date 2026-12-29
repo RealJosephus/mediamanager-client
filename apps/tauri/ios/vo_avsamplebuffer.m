@@ -12,6 +12,7 @@
 struct priv {
     int64_t layer_id;
     AVSampleBufferDisplayLayer *layer;
+    id<AVQueuedSampleBufferRendering> renderer;
     CMTimebaseRef clock;
     struct mp_hwdec_ctx hwctx;
     CMSampleBufferRef pending;
@@ -37,6 +38,12 @@ static int preinit(struct vo *vo)
     if (av_hwdevice_ctx_create(&p->hwctx.av_device_ref, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, NULL, NULL, 0) < 0)
         return -1;
     p->layer = [layer retain];
+    // Keep all queue operations on the same renderer for this output. mpv
+    // submits frames off the UI thread, including redraws while paused.
+    if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *))
+        p->renderer = [layer.sampleBufferRenderer retain];
+    else
+        p->renderer = [layer retain];
     p->clock = (CMTimebaseRef)CFRetain(timebase);
     p->paused = CMTimebaseGetRate(p->clock) == 0;
     p->pixels.options = m_config_cache_alloc(vo, vo->global, &mp_opt_root);
@@ -66,6 +73,16 @@ static bool draw_frame(struct vo *vo, struct vo_frame *frame)
     return p->pending != NULL;
 }
 
+static bool needs_flush(struct priv *p)
+{
+    if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *)) {
+        AVSampleBufferVideoRenderer *renderer = (AVSampleBufferVideoRenderer *)p->renderer;
+        return renderer.status == AVQueuedSampleBufferRenderingStatusFailed || renderer.requiresFlushToResumeDecoding;
+    }
+    AVSampleBufferDisplayLayer *layer = (AVSampleBufferDisplayLayer *)p->renderer;
+    return layer.status == AVQueuedSampleBufferRenderingStatusFailed || layer.requiresFlushToResumeDecoding;
+}
+
 static void flip_page(struct vo *vo)
 {
     struct priv *p = vo->priv;
@@ -73,9 +90,8 @@ static void flip_page(struct vo *vo)
     @autoreleasepool {
         // Paused redraws replace the picture at the same timestamp. Keep the
         // displayed image, but discard any earlier edits still in the queue.
-        if ((p->paused && p->anchored) || p->layer.status == AVQueuedSampleBufferRenderingStatusFailed ||
-            p->layer.requiresFlushToResumeDecoding) {
-            [p->layer flush];
+        if ((p->paused && p->anchored) || needs_flush(p)) {
+            [p->renderer flush];
             p->anchored = false;
         }
         CMTime pts = CMSampleBufferGetPresentationTimeStamp(p->pending);
@@ -96,8 +112,8 @@ static void flip_page(struct vo *vo)
         }
         // Readiness can stay false asynchronously after a flush. A paused
         // final frame has no successor to repair a dropped subtitle update.
-        if (p->paused || p->layer.readyForMoreMediaData)
-            [p->layer enqueueSampleBuffer:p->pending];
+        if (p->paused || p->renderer.readyForMoreMediaData)
+            [p->renderer enqueueSampleBuffer:p->pending];
     }
     discard_pending(p);
 }
@@ -118,7 +134,7 @@ static int control(struct vo *vo, uint32_t request, void *data)
     switch (request) {
     case VOCTRL_RESET:
         discard_pending(p);
-        [p->layer flush];
+        [p->renderer flush];
         p->anchored = false;
         return VO_TRUE;
     case VOCTRL_PAUSE:
@@ -135,12 +151,16 @@ static void uninit(struct vo *vo)
 {
     struct priv *p = vo->priv;
     discard_pending(p);
-    [p->layer flushAndRemoveImage];
+    if (@available(macOS 14.0, iOS 17.0, tvOS 17.0, *))
+        [(AVSampleBufferVideoRenderer *)p->renderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil];
+    else
+        [(AVSampleBufferDisplayLayer *)p->renderer flushAndRemoveImage];
     hwdec_devices_remove(vo->hwdec_devs, &p->hwctx);
     hwdec_devices_destroy(vo->hwdec_devs);
     if (p->pixels.pool) CVPixelBufferPoolRelease(p->pixels.pool);
     av_buffer_unref(&p->hwctx.av_device_ref);
     CFRelease(p->clock);
+    [p->renderer release];
     [p->layer release];
 }
 

@@ -62,20 +62,36 @@ final class PlaybackVideoSurface: UIView {
         CATransaction.commit()
     }
 
+    private func clearSamples() {
+        if #available(iOS 17, *) {
+            sampleLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        } else {
+            sampleLayer.flushAndRemoveImage()
+        }
+    }
+
     @discardableResult
     func present(_ sample: CMSampleBuffer, on clock: CMTimebase) -> Bool {
         guard superview != nil, CMSampleBufferDataIsReady(sample), CMSampleBufferGetImageBuffer(sample) != nil else { return false }
-        if sampleLayer.status == .failed || sampleLayer.requiresFlushToResumeDecoding { sampleLayer.flush() }
+        let queue: any AVQueuedSampleBufferRendering
+        if #available(iOS 17, *) {
+            let renderer = sampleLayer.sampleBufferRenderer
+            if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
+            queue = renderer
+        } else {
+            if sampleLayer.status == .failed || sampleLayer.requiresFlushToResumeDecoding { sampleLayer.flush() }
+            queue = sampleLayer
+        }
         if sampleLayer.controlTimebase !== clock {
-            sampleLayer.flushAndRemoveImage()
+            clearSamples()
             sampleLayer.controlTimebase = clock
         }
-        guard sampleLayer.isReadyForMoreMediaData else { return false }
+        guard queue.isReadyForMoreMediaData else { return false }
         if sampleLayer.superlayer == nil {
             sampleLayer.frame = bounds
             layer.addSublayer(sampleLayer)
         }
-        sampleLayer.enqueue(sample)
+        queue.enqueue(sample)
         return true
     }
 
@@ -87,7 +103,7 @@ final class PlaybackVideoSurface: UIView {
         var clock: CMTimebase?
         guard superview != nil, CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault,
             sourceClock: CMClockGetHostTimeClock(), timebaseOut: &clock) == noErr, let clock else { return false }
-        sampleLayer.flushAndRemoveImage()
+        clearSamples()
         CMTimebaseSetTime(clock, time: CMTime(seconds: seconds, preferredTimescale: 1000000))
         CMTimebaseSetRate(clock, rate: paused ? 0 : 1)
         sampleLayer.controlTimebase = clock
@@ -97,7 +113,7 @@ final class PlaybackVideoSurface: UIView {
     }
 
     func resumeMetal() {
-        sampleLayer.flushAndRemoveImage()
+        clearSamples()
         sampleLayer.controlTimebase = nil
         sampleLayer.removeFromSuperlayer()
     }

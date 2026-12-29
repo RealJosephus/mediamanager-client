@@ -117,7 +117,11 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         controller?.stopPictureInPicture()
         controller?.contentSource = nil
         controller = nil
-        layer.flushAndRemoveImage()
+        if #available(tvOS 17, *) {
+            layer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        } else {
+            layer.flushAndRemoveImage()
+        }
         layer.controlTimebase = nil
         layer.removeFromSuperlayer()
         startup?.reject("ERR_TV_PIP", "Picture in Picture did not start")

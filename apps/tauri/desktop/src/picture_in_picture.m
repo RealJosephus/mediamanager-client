@@ -89,7 +89,10 @@ API_AVAILABLE(macos(12.0))
     controller.delegate = nil;
     [controller stopPictureInPicture];
     controller.contentSource = nil;
-    [self.layer flushAndRemoveImage];
+    if (@available(macOS 14.0, *))
+        [self.layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil];
+    else
+        [self.layer flushAndRemoveImage];
     [self.layer removeFromSuperlayer];
 }
 
