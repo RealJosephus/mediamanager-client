@@ -36,6 +36,9 @@ try {
     await sleep(500);
   }
   browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
+  browser.once('disconnected', () => {
+    if (!fixture.receipts.has('android-home')) console.error('Chrome disconnected before installed playback finished');
+  });
   const pages = browser.contexts()[0].pages().filter(item => item.url() === landing);
   const page = pages.find(item => !item.isClosed());
   assert.ok(page);
@@ -87,6 +90,7 @@ try {
       assert.deepEqual(state.errors, [], 'The installed page reported a startup error');
       const play = installed.getByRole('button', { name: 'Play twenty titles', exact: true });
       if (!await play.isVisible().catch(() => false)) continue;
+      installed.once('crash', () => console.error('The standalone Chrome renderer crashed'));
       try { await play.click({ timeout: 1500 }); }
       catch (error) {
         if (error.name === 'TimeoutError' || installed.isClosed()) continue;
@@ -107,6 +111,11 @@ try {
     const activity = (await adb('shell', 'dumpsys', 'activity', 'activities')).split('\n')
       .filter(line => /mResumedActivity|topResumedActivity/.test(line));
     console.error('Foreground activity', activity);
+    const exits = await adb('shell', 'dumpsys', 'activity', 'exit-info', pkg).catch(() => '');
+    console.error('Recent Chrome process exits', exits.split(/\r?\n/)
+      .filter(line => /ApplicationExitInfo|\b(?:reason|subreason|process|status|timestamp|pss|rss)=/.test(line)).slice(0, 40));
+    const installed = await adb('shell', 'dumpsys', 'package', pkg).catch(() => '');
+    console.error('Chrome package', installed.split(/\r?\n/).filter(line => /versionName=|lastUpdateTime=/.test(line)).slice(0, 4));
     for (const tab of browser?.contexts().flatMap(context => context.pages()) ?? []) {
       if (tab.url() !== target) continue;
       const state = await tab.locator('html').evaluate(() => {
