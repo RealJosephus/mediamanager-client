@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -80,7 +80,7 @@ async function decodeRecordingSegment(t, stream, address, append) {
   t.diagnostic('Decoded H.264 and AAC from a growing fMP4 playlist (' + original.seconds + ' to ' + extended.seconds + ' seconds)');
 }
 
-async function verifyTunedChannel(t, address, recorder, channelId, requests, append) {
+async function verifyTunedChannel(t, address, recorder, channelId, requests, assertInput) {
   const { read, first } = playlistReader(t, address);
   const stream = await recorder.prepareLiveChannel(channelId, ['application/vnd.apple.mpegurl'], false);
   let liveId;
@@ -94,7 +94,7 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, app
     assert.equal(await recorder.liveMedia(stream.id), undefined);
     await recorder.beginLiveStreamRead(stream.id);
     const variant = first(await (await read(master)).text(), master);
-    append();
+    assertInput();
     const playlist = await (await read(variant)).text();
     assert.ok(!playlist.includes('#EXT-X-ENDLIST'));
     const segment = first(playlist, variant);
@@ -109,6 +109,7 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, app
     await recorder.update(stream.id, 'progress', 2, false);
     assert.deepEqual(await recorder.liveMedia(stream.id), stats);
     assert.deepEqual(requests.probes, [{ LiveStreamId: liveId }]);
+    assertInput();
   } finally { await recorder.update(stream.id, 'stop', 2, true); }
   assert.deepEqual(requests.stops, [[channelId, stream.id, stream.mediaSourceId, liveId]]);
   assert.equal(await recorder.liveMedia(stream.id), undefined);
@@ -118,13 +119,15 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, app
 export async function activeRecording(t, { address, username, password, media, file, read, save }) {
   // Give the live encoder regular keyframes while keeping the tuner socket
   // open. No EOF or final duration is available to produce this playlist.
+  const encode = ['-map', '0:v:0', '-map', '0:a:0', '-c:v', 'libx264', '-threads', '1', '-g', '4', '-sc_threshold', '0'];
+  const mux = ['-c:a', 'copy', '-f', 'mpegts', 'pipe:1'];
   const bytes = execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', file, '-t', '36',
-    '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'libx264', '-threads', '1', '-g', '4', '-sc_threshold', '0',
-    '-c:a', 'copy', '-f', 'mpegts', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
+    ...encode, ...mux], { maxBuffer: 4 * 1024 * 1024 });
   assert.ok(bytes.length > 20000 && bytes.length % 188 === 0 && bytes[0] === 0x47);
   const writers = new Set();
   const split = 188 * Math.floor(bytes.length / (2 * 188));
-  let channels, opened = 0;
+  const broadcasts = [];
+  let channels, opened = 0, onAir = false, broadcastFailure;
   const tuner = createServer((request, response) => {
     if (request.url === '/channels.m3u' && channels) {
       response.setHeader('Content-Type', 'audio/x-mpegurl');
@@ -136,14 +139,40 @@ export async function activeRecording(t, { address, username, password, media, f
     opened++;
     writers.add(response);
     response.once('close', () => writers.delete(response));
-    response.write(bytes.subarray(0, split));
+    if (!onAir) {
+      response.write(bytes.subarray(0, split));
+      return;
+    }
+    // The opening probe, HLS encoder and later track inspection join a
+    // live-only input at different points. Each needs fresh packets and PATs.
+    const encoder = spawn('ffmpeg', ['-nostdin', '-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', file,
+      ...encode, '-tune', 'zerolatency', '-flush_packets', '1', ...mux], { stdio: ['ignore', 'pipe', 'inherit'] });
+    let closing = false;
+    response.once('close', () => {
+      closing = true;
+      encoder.stdout.destroy();
+      encoder.kill();
+    });
+    encoder.once('error', error => { broadcastFailure = error; response.destroy(); });
+    broadcasts.push(new Promise(resolve => encoder.once('close', (code, signal) => {
+      if (!closing) {
+        broadcastFailure ??= Error('Live broadcast stopped early (' + (signal ?? code) + ')');
+        response.destroy();
+      }
+      resolve();
+    })));
+    encoder.stdout.pipe(response, { end: false });
   });
   tuner.listen(0, '127.0.0.1');
   await once(tuner, 'listening');
-  t.after(() => new Promise(resolve => {
-    tuner.close(resolve);
-    tuner.closeAllConnections();
-  }));
+  t.after(async () => {
+    await new Promise(resolve => {
+      tuner.close(resolve);
+      tuner.closeAllConnections();
+    });
+    await Promise.all(broadcasts);
+    if (broadcastFailure) throw broadcastFailure;
+  });
   const jellyfin = await connectJellyfin({ address, username, password, deviceId: randomUUID(), version: '1' });
   t.after(() => jellyfin.signOut());
   const deletes = [];
@@ -243,10 +272,10 @@ export async function activeRecording(t, { address, username, password, media, f
         const saved = await recorder.openDownload(id, edition.downloadId ?? edition.id, { signal: t.signal });
         assert.equal(saved.status, 200);
         assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes);
+        onAir = true;
         await verifyTunedChannel(t, address, recorder, channelId, requests, () => {
           assert.equal(opened, 2);
           assert.equal(writers.size, 1);
-          for (const writer of writers) writer.write(bytes.subarray(split));
         });
         await until(() => writers.size === 0, 'Stopping live playback did not release its tuner', t.signal);
         assert.equal(opened, 2, 'Track inspection opened a second tuner');
