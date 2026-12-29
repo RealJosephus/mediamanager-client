@@ -6,7 +6,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -186,9 +186,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   } }));
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
-  // The movie already has a local NFO. Keep the other libraries read-only.
+  // The movie library holds both editable NFOs and the DVR output tree.
+  // Recording creates its own directories. Keep the other libraries read-only.
   storage.mounts.find(mount => mount.instanceId === 'media-fixture').capabilities = {
-    create: true, replace: true, delete: true, rename: true, atomicReplace: true,
+    create: true, replace: true, mkdir: true, delete: true, rename: true, atomicReplace: true,
   };
   for (const [id, folder] of [['music-fixture', music], ['spoken-fixture', spoken], ['photo-fixture', photos], ['series-fixture', series]]) {
     storage.instances.push({ id, type: 'local', config: { root: folder, writable: true } });
@@ -201,6 +202,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   storage.prefixes.push({ identityRoot: delegatedLibrary, accessRoot: '/media-alist',
     style: process.platform === 'win32' ? 'windows' : 'posix', caseSensitive: process.platform !== 'win32',
     returnAccess: 'The configured test library serves its Matroska file through AList.' });
+  // Targeted library refreshes search for .ignore above the media root. Give
+  // that reader its own empty ancestry without exposing the runner's drive.
+  const ancestors = join(root, 'ignore-ancestors');
+  await mkdir(ancestors);
+  storage.instances.push({ id: 'ignore-ancestors', type: 'local', config: { root: ancestors, writable: false } });
+  storage.mounts.push({ path: '/ignore-ancestors', instanceId: 'ignore-ancestors', root: '/', capabilities: {} });
+  storage.ignorePrefixes = [{ identityRoot: parse(root).root, accessRoot: '/ignore-ancestors',
+    style: process.platform === 'win32' ? 'windows' : 'posix', caseSensitive: process.platform !== 'win32',
+    returnAccess: 'The isolated fixture has no inherited ignore files.' }];
   await writeFile(storageConfiguration, JSON.stringify(storage));
   database = await createPostgresTestDatabase(null, 'client_library');
   const guide = guideAccount();
