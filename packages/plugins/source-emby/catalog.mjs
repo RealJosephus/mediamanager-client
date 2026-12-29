@@ -370,7 +370,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return info;
   }
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, duration?: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, input?: Awaited<ReturnType<ReturnType<typeof liveTuner>['tune']>>['input'], activeEncoding: boolean, started: boolean, position: number, duration?: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -455,6 +455,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (queued) queuedMusic = undefined;
     else playback = undefined;
     if (!current) return;
+    current.input?.dispose();
     await releasePlayback(current, { request, deviceId, variant: true,
       stop: () => report(current, 'stop'), close: liveTv.closeTuner });
   }
@@ -668,15 +669,22 @@ export async function connectEmby({ address, username, password, deviceId, versi
         if (!playback?.isLive || playback.id !== id) throw new Error('request');
         playback.readRequested = true;
       },
+      /** @param {string} id */
+      async liveMedia(id) {
+        const owner = playback;
+        if (!owner?.isLive || owner.id !== id || !owner.started && !owner.readRequested) return;
+        const media = await owner.input?.read();
+        return owner === playback ? media : undefined;
+      },
       /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
       prepareLiveChannel(channelId, supported, useDecoder) {
         return serialized(async () => {
           if (!token) throw new Error('unauthorized');
           requirePlayback(login.User);
           await finish();
-          const { stream, sourceId, liveStreamId, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
+          const { stream, sourceId, liveStreamId, input, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
           playback = { id: stream.id, itemId: channelId, sourceId, playMethod: stream.playMethod,
-            isLive: true, liveStreamId, activeEncoding, started: false, position: 0, paused: true };
+            isLive: true, liveStreamId, input, activeEncoding, started: false, position: 0, paused: true };
           return stream;
         });
       },

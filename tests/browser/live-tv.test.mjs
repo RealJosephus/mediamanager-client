@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { toggleStats } from './playback-controls.mjs';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -183,6 +184,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       MediaSources: [{ Id: 'tuner', RequiresOpening: true, OpenToken: 'opening' }] });
     if (path === 'LiveStreams/Open') return json({ MediaSource: { Id: 'stream', LiveStreamId: 'lease', RequiresClosing: true,
       TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8' } });
+    if (path === 'LiveStreams/MediaInfo') return json({ Id: 'stream', LiveStreamId: 'lease', Path: 'sensitive-input',
+      MediaStreams: [{ Type: 'Video', Codec: 'hevc', Width: 1920, Height: 1080, Index: 0 },
+        { Type: 'Audio', Index: 2, Codec: 'ac3', Channels: 6, Language: 'fra' },
+        { Type: 'Subtitle', Index: 6, Codec: 'dvbsub', Language: 'eng' }] });
     if (path.startsWith('Sessions/Playing') || path === 'Videos/ActiveEncodings' || path === 'LiveStreams/Close') return res.writeHead(204).end();
     res.writeHead(404).end();
   });
@@ -726,6 +731,18 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const liveBadge = page.locator('.controls').getByText('LIVE', { exact: true });
     await liveBadge.waitFor();
     assert.equal(await button('Pause').count(), 0);
+    assert.equal(requests.filter(row => row.path === 'LiveStreams/MediaInfo').length, 0);
+    const metrics = page.locator('.playback-stats');
+    await toggleStats(page);
+    await metrics.getByText('Channel input · Audio track 2', { exact: true }).waitFor();
+    await metrics.getByText('Channel input · Subtitle track 6', { exact: true }).waitFor();
+    assert.ok((await metrics.innerText()).includes('HEVC'));
+    assert.ok(!(await metrics.innerText()).includes('sensitive-input'));
+    await toggleStats(page);
+    await toggleStats(page);
+    await metrics.getByText('Channel input', { exact: true }).waitFor();
+    assert.deepEqual(requests.filter(row => row.path === 'LiveStreams/MediaInfo').map(row => row.body), [{ LiveStreamId: 'lease' }]);
+    await toggleStats(page);
     assert.equal(await page.getByRole('slider', { name: 'Seek' }).count(), 0);
     assert.deepEqual(await page.evaluate(() => [...window.mediaKeys].filter(key => /play|pause|seek/.test(key))), []);
     await page.locator('.stage').click({ button: 'right' });

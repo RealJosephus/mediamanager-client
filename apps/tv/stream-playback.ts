@@ -29,6 +29,7 @@ export interface StreamPlayback<State extends StreamClock = StreamClock> {
   localRecovery?: LocalRecovery;
   beginSeek?(): () => void;
   refreshStream?(id: string, deadline: number): Promise<LibraryStream>;
+  liveMedia?(id: string): Promise<import('@mediamanager/plugin-sdk').SourceLiveMedia | undefined>;
   position: number;
   paused?: boolean;
   levels?: PlaybackLevels;

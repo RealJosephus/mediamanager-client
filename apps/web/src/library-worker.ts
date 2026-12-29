@@ -312,6 +312,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'renewMatroskaWindows': return hub.renewMatroskaWindows(...command.args);
     case 'subtitlePair': return hub.subtitlePair(...command.args);
     case 'subtitleFonts': return hub.subtitleFonts(...command.args);
+    case 'liveMedia': return hub.liveMedia(...command.args);
     case 'matroskaProxyBase': return hub.matroskaProxyBase(...command.args);
     case 'update': return hub.update(...command.args);
     case 'browseMerged': return hub.browseMerged(...command.args);

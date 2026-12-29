@@ -1,5 +1,6 @@
 import { diagnosticValue, formatMeasurement, message as localText } from '@mediamanager/i18n';
-import { diagnosticId, streamMetrics } from '@mediamanager/app-state/video';
+import { diagnosticId, streamMetrics, liveMediaMetrics, useLiveMedia } from '@mediamanager/app-state/video';
+import { useState } from 'react';
 import { PlaybackInfo, playbackRows } from './playback-info';
 import { useClosePlayerPanel, usePanelStage } from './player-panels';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
@@ -44,15 +45,18 @@ interface StatisticsProps {
   read(): PlaybackStatistics | Promise<PlaybackStatistics>;
   source?: string;
   stream?: StreamSummary;
+  live?: { id: string; read(id: string): Promise<import('@mediamanager/plugin-sdk').SourceLiveMedia | undefined> };
 }
 
-export function StatisticsPanel({ read, source, stream }: StatisticsProps) {
+export function StatisticsPanel({ read, source, stream, live }: StatisticsProps) {
   const t = useMessages();
   const stage = usePanelStage(), closePanel = useClosePlayerPanel();
   const { formatLocale } = useDeviceFormats();
+  const [visible, setVisible] = useState(false);
+  const input = useLiveMedia(visible ? live?.id : undefined, live?.read);
   const metric = (value: number, precision?: number) => formatMeasurement(value, formatLocale, precision);
   return <PlaybackInfo stage={stage} read={read} metric={metric} label={t('player:statistics')}
-    closeLabel={t('player:closePanel')} closeSettings={closePanel}
+    closeLabel={t('player:closePanel')} closeSettings={closePanel} onVisibilityChange={live ? setVisible : undefined}
     unavailable={t('player:stateUnavailable')} rows={stats => [
       ...playbackRows({ ...stats, fallback: diagnosticValue('fallback', stats.fallback),
         hardwareDecoder: diagnosticValue('decoder', stats.hardwareDecoder) },
@@ -70,6 +74,7 @@ export function StatisticsPanel({ read, source, stream }: StatisticsProps) {
       [t('player:audioTrack'), stream?.audioTrack ?? stats.audioTrack],
       [t('player:syncError'), stats.syncErrorMs === undefined ? undefined : t('player:milliseconds', { value: (stats.syncErrorMs > 0 ? '+' : '') + metric(stats.syncErrorMs, 2) })],
       ...streamMetrics(stats.streamStripStats, formatLocale),
+      ...liveMediaMetrics(input, formatLocale),
       [localText('player:slot'), diagnosticId(stream?.slotId)], [localText('player:mediaSourceId'), diagnosticId(stream?.mediaSourceId)],
     ]} />;
 }

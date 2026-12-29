@@ -48,6 +48,28 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
 
+test('a tuned channel describes its input through the bound session', async () => {
+  const views: TelevisionPlayback[] = [];
+  const hub: Hub = {
+    async details() { throw Error('Unexpected video'); },
+    async prepare() { throw Error('Unexpected recording'); },
+    async refreshStream() { throw Error('Unexpected refresh'); },
+    async update() {},
+    async prepareLiveChannel() {
+      return { id: 'bound-session', url: 'https://media.example/stream.m3u8', mediaSourceId: 'tuner',
+        hasAudio: true, isLive: true, audioIndices: [], audioTracks: [], subtitleIndices: [], externalSubtitles: [],
+        playMethod: 'Transcode', isHls: true, qualities: [], selectedQualityId: 'auto' };
+    },
+    async liveMedia(id) { assert.equal(id, 'bound-session'); return { videoCodec: 'hevc', tracks: [] }; },
+  };
+  const close = tuneTelevision(hub, 'slot', { id: 'station', name: 'Studio' }, view => views.push(view), () => {});
+  await setImmediate();
+  const view = views.at(-1);
+  assert.ok(view?.kind === 'playing');
+  assert.equal((await view.network.liveMedia!(view.network.stream.id))?.videoCodec, 'hevc');
+  await close();
+});
+
 test('a recording that finished in the guide opens the current episode edition and its private resume point', async () => {
   assert.equal(opensGuide({ kind: 'recording', hasVideoDetails: true }), false);
   assert.equal(opensGuide({ kind: 'recording' }), true);

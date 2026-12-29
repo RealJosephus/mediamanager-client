@@ -48,6 +48,16 @@ selects unlocked items. Apply these conditions before paging and counting.
 Reject conflicting, duplicate or unadvertised conditions. Return individual
 matching films when a collection would hide the metadata being reviewed.
 
+## Live input diagnostics
+
+A source may implement `liveMedia(sessionId)` for a channel already in playback.
+Use its existing tuner lease, including when a receiver shares that tuner.
+Return the input codec, dimensions and audio and subtitle summaries. Their
+indices describe the source before encoding. Decoder selection uses its own
+track map. Keep upstream paths, transport headers and lease handles private.
+Drop pending results when playback stops or ownership changes. An unavailable
+inspection must leave playback and decoder statistics running.
+
 ## Revisions and pages
 
 Issue a fresh opaque revision for each presentation, scoped to the current account and presentation request. A new presentation invalidates earlier page and editor requests. Recheck the revision after asynchronous work and fail with `configuration-changed` if it is stale. Use stable section identities within a revision. One source block can expand into several visible sections. Return its origin ID where available.

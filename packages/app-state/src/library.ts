@@ -234,6 +234,7 @@ export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFi
 };
 
 interface PlaybackBinding {
+  liveInput?: boolean;
   subtitles?: ReturnType<typeof subtitleCatalog>;
   access?: AbortController;
   expiresAtMs?: number;
@@ -1688,6 +1689,7 @@ export function createLibraryHub(
       const lease = stream.expiresAtMs !== undefined && session.refreshStream
         ? { stream, selectedQualityId: selected.selectedQualityId, preferredTier: options.music ? undefined : tier } : undefined;
       playbackSessions.set(id, { slotId, sourceSessionId: stream.id, position, paused: true, watch: options.watchFor?.(stream), lease,
+        liveInput: stream.isLive && !stream.protectedContent && !!session.liveMedia,
         subtitles: options.watchFor && !stream.isLive && !stream.protectedContent ? subtitleCatalog(stream) : undefined,
         access: new AbortController(), expiresAtMs: stream.expiresAtMs,
         windowTicket: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows : undefined });
@@ -3539,6 +3541,30 @@ export function createLibraryHub(
       return lease.pending;
     },
 
+    async liveMedia(id: string): Promise<import('@mediamanager/plugin-sdk').SourceLiveMedia | undefined> {
+      const binding = playbackSessions.get(id);
+      if (!binding?.liveInput || !binding.sourceSessionId || binding.stopping) return;
+      const session = liveSession(binding.slotId);
+      if (!session.liveMedia) return;
+      const valid = () => !closed && !binding.stopping && !binding.access?.signal.aborted && playbackSessions.get(id) === binding
+        && !disconnecting.has(binding.slotId) && runtimes.get(binding.slotId)?.session === session
+        && (binding.expiresAtMs === undefined || Date.now() < binding.expiresAtMs);
+      if (!valid()) return;
+      const media = await withPersonalAccess(binding.slotId, 'online', async () => valid()
+        ? session.liveMedia!(binding.sourceSessionId!) : undefined);
+      if (!valid() || !media) return;
+      if (!Array.isArray(media.tracks)) throw Error('response');
+      const name = (value?: string) => typeof value === 'string' && value.trim() ? value.trim() : undefined;
+      const positive = (value?: number) => value && value > 0 && Number.isSafeInteger(value) ? value : undefined;
+      return { videoCodec: name(media.videoCodec), width: positive(media.width), height: positive(media.height),
+        tracks: media.tracks.flatMap(track => {
+          if (!track || !Number.isSafeInteger(track.index) || track.index < 0
+            || track.kind !== 'audio' && track.kind !== 'subtitle') return [];
+          return [{ kind: track.kind, index: track.index, language: name(track.language), title: name(track.title),
+            codec: name(track.codec), channels: positive(track.channels), channelLayout: name(track.channelLayout),
+            forced: track.forced === true, default: track.default === true, hearingImpaired: track.hearingImpaired === true }];
+        }) };
+    },
     async subtitleFonts(id: string): Promise<readonly SourceSubtitleFont[]> {
       const binding = playbackSessions.get(id);
       // Only a regular video binding owns a subtitle catalog. An empty

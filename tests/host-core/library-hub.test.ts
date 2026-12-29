@@ -464,6 +464,53 @@ function authorizedStream(id: string): SourcePreparedStream {
     externalSubtitles: [], isHls: false, playMethod: 'DirectPlay' };
 }
 
+test('a late live input probe cannot describe another account or the next use of the same source session id', async t => {
+  let release!: () => void, entered!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const reads: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback', 'liveTvDvr'] },
+    async connect({ username }) {
+      return { serverId: 's', serverName: 'Media', userId: String(username), accountKind: 'user', playable: true,
+        async signOut() {}, async update() {}, async listChannels() { return []; }, async epgGrid() { return []; },
+        async prepareLiveChannel(id) { return { ...authorizedStream('shared'), protectedContent: id === 'protected' }; },
+        async prepare() { return authorizedStream('shared'); },
+        async liveMedia(id) {
+          reads.push(String(username) + '/' + id);
+          if (reads.length === 1) { entered(); await pending; }
+          return { videoCodec: 'av1', width: -1, height: 1080, raw: 'private', tracks: [
+            { index: -1, kind: 'audio' as const }, { index: 3, kind: 'audio' as const, language: 'eng', path: 'private' }] };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => { release(); return hub.close(); });
+  const connect = (username: string) => hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv-' + username,
+    values: { address: 'https://media.test/', username } });
+  const first = await connect('one'), second = await connect('two');
+  const open = (slot: string, channel: string) => hub.prepareLiveChannel(slot, channel, [], true);
+  const old = await open(first.slotId, 'station');
+  const late = hub.liveMedia(old.id);
+  await started;
+  await hub.update(old.id, 'stop', 0, true);
+  const current = await open(second.slotId, 'station');
+  release();
+  assert.equal(await late, undefined);
+  assert.equal(await hub.liveMedia(old.id), undefined);
+  const input = await hub.liveMedia(current.id);
+  assert.equal(input?.videoCodec, 'av1');
+  assert.equal(input?.width, undefined);
+  assert.deepEqual(input?.tracks.map(track => track.index), [3]);
+  assert.ok(!JSON.stringify(input).includes('private'));
+  await hub.update(current.id, 'stop', 0, true);
+  for (const stream of [await open(second.slotId, 'protected'), await hub.prepare('movie', 0, [], true, { slotId: second.slotId })]) {
+    assert.equal(await hub.liveMedia(stream.id), undefined);
+    await hub.update(stream.id, 'stop', 0, true);
+  }
+  assert.deepEqual(reads, ['one/shared', 'two/shared']);
+});
+
 test('waiting playback work never switches accounts and local resume writes retain their original admission', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const plugin: SourcePlugin = {

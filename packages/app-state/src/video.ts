@@ -316,6 +316,47 @@ export function displayTrack(track: SourceTrackSummary | { label: string; subtit
   return [label, detail].filter(Boolean).join(' · ');
 }
 
+type LiveInput = import('@mediamanager/plugin-sdk').SourceLiveMedia;
+
+/** Source diagnostics have no bearing on the tracks a decoder can select.
+ * Keep the ten-minute input probe independent of fast frame sampling. */
+export function useLiveMedia(id?: string, read?: (id: string) => Promise<LiveInput | undefined>) {
+  const [sample, save] = useState<{ id: string; data?: LiveInput }>();
+  const reader = useRef(read);
+  reader.current = read;
+  const sessionId = read && id;
+  useEffect(() => {
+    if (!sessionId) { save(undefined); return; }
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh(key: string) {
+      let data: LiveInput | undefined;
+      try { data = await reader.current?.(key); }
+      catch { /* Input inspection must not interrupt playback or decoder statistics. */ }
+      if (!active) return;
+      save({ id: key, data });
+      timer = setTimeout(() => { void refresh(key); }, 600000);
+    }
+    void refresh(sessionId);
+    return () => { active = false; clearTimeout(timer); };
+  }, [sessionId]);
+  return sessionId && sample?.id === sessionId ? sample.data : undefined;
+}
+
+export function liveMediaMetrics(media?: LiveInput, locale?: string): [string, string][] {
+  if (!media) return [];
+  const input = message('player:channelInput');
+  const size = media.width && media.height && formatMeasurement(media.width, locale) + ' × ' + formatMeasurement(media.height, locale);
+  const video = [media.videoCodec?.toUpperCase(), size].filter(Boolean).join(' · ');
+  const rows: [string, string][] = [];
+  if (video) rows.push([input, video]);
+  for (const track of media.tracks) {
+    const type = message(track.kind === 'audio' ? 'player:audioTrack' : 'player:subtitleTrack');
+    rows.push([input + ' · ' + type + ' ' + formatMeasurement(track.index, locale), displayTrack(track)]);
+  }
+  return rows;
+}
+
 export function mediaFacts(edition: SourceMediaVersion | undefined, locale?: string) {
   if (!edition) return [];
   return [

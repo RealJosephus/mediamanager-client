@@ -1,6 +1,22 @@
 // @ts-check
+import { label, trackSummaries } from './video-metadata.mjs';
 
 const hls = 'application/vnd.apple.mpegurl';
+
+/** @typedef {import('../plugin-sdk/src/index.ts').SourceLiveMedia} LiveMedia */
+/** @typedef {Record<string, any>} Row */
+/** @param {Row} source @returns {LiveMedia | undefined} */
+function inputMedia(source) {
+  if (!Array.isArray(source.MediaStreams)) return;
+  const streams = source.MediaStreams.filter(row => row && typeof row === 'object' && !row.IsExternal);
+  const video = streams.find(row => row.Type === 'Video' && !row.IsAttachedPic);
+  const tracks = trackSummaries(source, streams);
+  if (!tracks.length && !video) return;
+  return { videoCodec: label(video?.Codec),
+    width: Number.isSafeInteger(video?.Width) && video.Width > 0 ? video.Width : undefined,
+    height: Number.isSafeInteger(video?.Height) && video.Height > 0 ? video.Height : undefined,
+    tracks };
+}
 
 /** @param {unknown} code */
 function checkPlayback(code) {
@@ -46,9 +62,52 @@ function bindStream(url, play, source, live, key, token, transcode) {
 
 /**
  * @param {{ request(path: string, init?: RequestInit): Promise<Response>, userId: string,
- *   resolveUrl(path: string): URL, token(): string, identifier(value: unknown): string, variant?: boolean }} context
+ *   resolveUrl(path: string): URL, token(): string, identifier(value: unknown): string, variant?: boolean, optionalMediaInfo?: boolean }} context
  */
-export function liveTuner({ request, userId, resolveUrl, token, identifier, variant = false }) {
+export function liveTuner({ request, userId, resolveUrl, token, identifier, variant = false, optionalMediaInfo = false }) {
+  /** Probe an already opened tuner, which may have discovered new tracks after tuning.
+   * Modern Emby uses the source supplied by the open response.
+   * @param {Row} source */
+  function liveInput(source) {
+    const liveId = source.LiveStreamId, id = source.Id;
+    const initial = inputMedia(source);
+    const lifetime = new AbortController();
+    /** @type {Promise<LiveMedia | undefined> | undefined} */
+    let pending;
+    /** @type {LiveMedia | undefined} */
+    let saved;
+    let expires = 0, snapshot = variant || !handle(liveId);
+    async function probe() {
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(20000)]);
+      const response = await request('LiveStreams/MediaInfo', { method: 'POST', signal,
+        body: JSON.stringify({ LiveStreamId: liveId }) }).catch(reason => {
+        if (lifetime.signal.aborted) return;
+        // Some Jellyfin releases have a media manager method but no HTTP route.
+        // Limit this decision to the current tuner and preserve authorization failures.
+        if (optionalMediaInfo && reason?.status === 404) { snapshot = true; return; }
+        throw reason;
+      });
+      if (!response) return lifetime.signal.aborted ? undefined : initial;
+      const info = await response.json();
+      if (signal.aborted) return;
+      if (!info || !Array.isArray(info.MediaStreams)
+        || info.LiveStreamId != null && (typeof info.LiveStreamId !== 'string' || info.LiveStreamId.toLowerCase() !== liveId.toLowerCase())
+        || info.Id != null && (typeof info.Id !== 'string' || !sameId(info.Id, id))) throw Error('response');
+      saved = inputMedia(info);
+      expires = Date.now() + 600000;
+      return saved;
+    }
+    return {
+      async read() {
+        if (lifetime.signal.aborted) return;
+        if (snapshot) return initial;
+        if (Date.now() < expires) return saved;
+        pending ??= probe().finally(() => { pending = undefined; });
+        return pending;
+      },
+      dispose() { lifetime.abort(); },
+    };
+  }
   /** @param {string} liveStreamId */
   async function closeTuner(liveStreamId) {
     await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
@@ -103,7 +162,7 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
       const stream = { id, mediaSourceId: sourceId, url: url.href, contentType: isHls && supported.includes(hls) ? hls : undefined,
         extension, isLive: true, isHls: Boolean(isHls), hasAudio: true, audioIndices: [], subtitleIndices: [], audioTracks: [],
         externalSubtitles: [], playMethod: transcode ? 'Transcode' : 'DirectPlay', qualities: [], selectedQualityId: 'auto' };
-      return { stream, sourceId, liveStreamId: source.RequiresClosing !== false && handle(source.LiveStreamId)
+      return { stream, sourceId, input: liveInput(source), liveStreamId: source.RequiresClosing !== false && handle(source.LiveStreamId)
         ? source.LiveStreamId : undefined, activeEncoding: Boolean(transcode) };
     } catch (error) {
       if (source?.RequiresClosing !== false && handle(source?.LiveStreamId)) await closeTuner(source.LiveStreamId);

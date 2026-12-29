@@ -5,7 +5,8 @@ import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts
 import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
 import type { StreamPlayback as NetworkPlayback, StreamClock as PlaybackState } from './stream-playback.ts';
 
-type Hub = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>;
+type Hub = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>
+  & Partial<Pick<ReturnType<typeof createLibraryHub>, 'liveMedia'>>;
 type Stream = NetworkPlayback['stream'];
 type Tracks = Parameters<NetworkPlayback['observe']>[1];
 type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'restoreRendition' | 'paused' | 'position'> &
@@ -136,7 +137,8 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         await open(change ? undefined : stream);
       }
       render({ kind: 'playing', revision: generation, network: {
-        stream, localRecovery, refreshStream: hub.refreshStream, position: restore.position, paused: restore.paused,
+        stream, localRecovery, refreshStream: hub.refreshStream, liveMedia: recording ? undefined : hub.liveMedia,
+        position: restore.position, paused: restore.paused,
         restoreAudio: restore.restoreAudio, restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
         restoreRendition: restore.restoreRendition,
         beginSeek: () => recovery.beginSeek(),

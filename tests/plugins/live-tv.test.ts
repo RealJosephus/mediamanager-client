@@ -830,6 +830,43 @@ for (const profile of profiles) {
     assert.ok(closed.every(id => id === liveId));
   });
 
+  test(profile.name + ' inspects input tracks without confusing them with selectable decoder streams', async t => {
+    const stream = (Codec: string, index: number) => ({ Id: sourceId, LiveStreamId: liveId, Path: 'private-tuner',
+      MediaStreams: [{ Type: 'Video', Codec, Index: 0, Width: 1920, Height: 1080 },
+        { Type: 'Audio', Index: index, Language: 'fra', Codec: 'ac3', Channels: 6, DeliveryUrl: 'private-audio' },
+        { Type: 'Subtitle', Codec: 'dvbsub', Language: 'eng', Index: index + 1 },
+        { Type: 'Audio', Codec: 'aac', IsExternal: true, Index: 33 }, { Type: 'Video', Index: -1 }, null] });
+    const { session, requests } = await fixture(profile, ({ path }) => {
+      if (path === 'Items/' + channelId + '/PlaybackInfo') return Response.json({ PlaySessionId: playId,
+        MediaSources: [{ ...stream('mpeg2video', 11), RequiresClosing: true, TranscodingUrl: '/Videos/channel/master.m3u8' }] });
+      if (path === 'LiveStreams/MediaInfo') return Response.json({ ...stream('hevc', 21), LiveStreamId: liveId.toUpperCase() });
+      if (path === 'Sessions/Playing/Stopped' || path === 'Sessions/Logout') return empty();
+      throw Error('Unexpected request ' + path);
+    });
+    t.after(() => session.signOut());
+    const tuned = await session.prepareLiveChannel!(channelId, ['application/vnd.apple.mpegurl'], false);
+    assert.equal(await session.liveMedia!(tuned.id), undefined);
+    await session.beginLiveStreamRead!(tuned.id);
+    assert.equal(await session.liveMedia!('unknown'), undefined);
+    const [first, second] = await Promise.all([session.liveMedia!(tuned.id), session.liveMedia!(tuned.id)]);
+    const snapshot = profile.name === 'Emby';
+    assert.ok(first);
+    assert.deepEqual(first, second);
+    assert.deepEqual([first.videoCodec, first.width, first.height], [snapshot ? 'mpeg2video' : 'hevc', 1920, 1080]);
+    assert.deepEqual(first.tracks.map(row => [row.index, row.kind, row.language, row.codec]), [
+      [snapshot ? 11 : 21, 'audio', 'fra', 'ac3'], [snapshot ? 12 : 22, 'subtitle', 'eng', 'dvbsub'],
+    ]);
+    assert.equal(JSON.stringify(first).includes('private-'), false);
+    assert.deepEqual(tuned.audioIndices, []);
+    assert.deepEqual(tuned.subtitleIndices, []);
+    assert.deepEqual(await session.liveMedia!(tuned.id), first);
+    const probes = requests.filter(row => row.path === 'LiveStreams/MediaInfo');
+    assert.deepEqual(probes.map(row => [row.method, row.body]), snapshot ? [] : [['POST', { LiveStreamId: liveId }]]);
+    await session.update!(tuned.id, 'stop', 0, true);
+    assert.equal(await session.liveMedia!(tuned.id), undefined);
+    assert.equal(requests.filter(row => row.path.endsWith('/PlaybackInfo')).length, 1);
+  });
+
   test(profile.name + ' cleans up only the current encoder if live stop fails after reading the channel', async t => {
     let status = 503, play = playId, transcode = true, embeddedHandle = false;
     const { session, requests } = await fixture(profile, ({ path, method, url, body }) => {
@@ -937,6 +974,52 @@ for (const profile of profiles) {
     assert.equal(requests.at(-1)?.path, 'Sessions/Logout');
   });
 }
+
+test('Jellyfin remembers a missing live inspection route only for that lease and rejects stale or unauthorized probes', async t => {
+  let state = 'missing', signal: AbortSignal | undefined;
+  let release!: (response: Response) => void, entered!: () => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const { session, requests } = await fixture({ name: 'Jellyfin', connect: jellyfin }, request => {
+    if (request.path === 'Items/' + channelId + '/PlaybackInfo') return Response.json({
+      PlaySessionId: playId, MediaSources: [{ Id: sourceId, LiveStreamId: liveId, RequiresClosing: true,
+        DirectStreamUrl: '/Videos/channel/master.m3u8', MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'av1' }] }],
+    });
+    if (request.path === 'LiveStreams/MediaInfo') {
+      if (state === 'missing') return new Response(null, { status: 404 });
+      if (state === 'denied') return new Response(null, { status: 403 });
+      if (state === 'wrong') return Response.json({ Id: 'different', MediaStreams: [] });
+      entered();
+      signal = request.signal;
+      return pending;
+    }
+    if (request.path === 'Sessions/Playing/Stopped' || request.path === 'Sessions/Logout') return empty();
+    throw Error('Unexpected request ' + request.path);
+  });
+  t.after(() => session.signOut());
+  const open = async () => {
+    const stream = await session.prepareLiveChannel!(channelId, ['application/vnd.apple.mpegurl'], false);
+    await session.beginLiveStreamRead!(stream.id);
+  };
+  await open();
+  for (let i = 0; i < 2; i++) assert.equal((await session.liveMedia!(playId))?.videoCodec, 'av1');
+  assert.equal(requests.filter(row => row.path === 'LiveStreams/MediaInfo').length, 1);
+  await session.update!(playId, 'stop', 0, true);
+  await open();
+  state = 'denied';
+  await assert.rejects(session.liveMedia!(playId), /forbidden/);
+  state = 'wrong';
+  await assert.rejects(session.liveMedia!(playId), /response/);
+  state = 'late';
+  const old = session.liveMedia!(playId);
+  await started;
+  await session.update!(playId, 'stop', 0, true);
+  assert.equal(signal?.aborted, true);
+  await open();
+  release(Response.json({ Id: sourceId, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'old' }] }));
+  assert.equal(await old, undefined);
+  await session.update!(playId, 'stop', 0, true);
+});
 
 test('guide placements sort ties deterministically, clip windows and retain navigation time across lanes and gaps', () => {
   const row = (id: string, a: number, b: number) => ({ id, channelId, title: id,

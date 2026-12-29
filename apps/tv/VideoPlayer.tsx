@@ -21,7 +21,7 @@ import { toBase64 } from '@exodus/bytes/base64.js';
 import { tvPluginHost } from './plugin-native';
 import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import { diagnosticValue, formatMeasurement, formatPlaybackTime, videoOutputNotice } from '@mediamanager/i18n';
-import { diagnosticId, episodeHeading, initialVideoTracks, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, type TrackLabel } from '@mediamanager/app-state/video';
+import { diagnosticId, episodeHeading, initialVideoTracks, liveMediaMetrics, playbackFailureText, playbackLogo, serverStreamFallback, streamMetrics, useLiveMedia, type TrackLabel } from '@mediamanager/app-state/video';
 import { applyDecoderTracks, deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { requireNativeView, requireOptionalNativeModule } from "expo";
@@ -248,6 +248,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const liveDeadline = useRef(0);
   const [commandError, setCommandError] = useState("");
   const [statistics, setStatistics] = useState(false);
+  const liveInput = useLiveMedia(statistics && network?.stream.isLive ? network.stream.id : undefined, network?.liveMedia);
   const [menuOpen, setMenuOpen] = useState(false);
   const [comments, setComments] = useState<CommentDisplay>();
   const [mask, setMask] = useState<{ revision: number; plan: MaskPlan }>();
@@ -1204,6 +1205,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             </Text> : null}
             {statistics && network && <Text style={styles.scrimPill} className="text-osd text-lg px-3 py-1">
               {[diagnosticId(network.stream.slotId), diagnosticId(network.stream.mediaSourceId), diagnosticId(network.stream.selectedQualityId), renditions?.current().label,
+                ...liveMediaMetrics(liveInput, formatLocale).map(([label, value]) => label + ' ' + value),
                 ...streamMetrics(triedFallback.current ? serverStreamFallback() : network.stream.streamStripStats, formatLocale)
                   .map(([label, value]) => label + ' ' + value)].filter(Boolean).join(" · ")}
             </Text>}

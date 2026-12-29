@@ -30,6 +30,7 @@ interface Props {
   rows(value: PlaybackStatistics): Rows;
   metric(value: number): string;
   preference?: { visible: boolean };
+  onVisibilityChange?(visible: boolean): void;
 }
 
 // All surfaces, including a site shadow root, use this switch, keyboard
@@ -49,6 +50,8 @@ export function PlaybackInfo(props: Props) {
     return () => node.removeEventListener('player-action', pressed);
   }, [stage]);
   useLayoutEffect(() => { if (preference) preference.visible = open; }, [open, preference]);
+  const notify = props.onVisibilityChange;
+  useEffect(() => { notify?.(open); }, [open, notify]);
   function dismiss() {
     setOpen(false);
     stage?.current?.querySelector<HTMLElement>('[data-panel=settings]')?.focus({ preventScroll: true });

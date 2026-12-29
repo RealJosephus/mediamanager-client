@@ -31,7 +31,7 @@ export const sourceMembers = {
   listChannels: 'method', listChannelTags: 'method', listFavoriteChannels: 'method',
   epgGrid: 'method', guideRange: 'method', listSuggestedPrograms: 'method',
   programDetails: 'method',
-  prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
+  prepareLiveChannel: 'method', beginLiveStreamRead: 'method', liveMedia: 'method',
   recordingDefaults: 'method', scheduleRecording: 'method', listRecordings: 'method', listRecordingTimers: 'method',
   recordingTimer: 'method', recordingForProgram: 'method',
   editRecordingTimer: 'method', cancelRecordingTimer: 'method',

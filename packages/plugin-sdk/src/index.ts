@@ -169,6 +169,15 @@ export type SourceTimelinePreview =
       intervalSeconds: number; frameCount: number }
   | { kind: 'images'; aspectRatio: number; frames: readonly { time: number; url: string }[] };
 
+/** Source tracks before any remux or transcode. Indices describe the input
+ * and cannot be used to select tracks in the decoder. */
+export interface SourceLiveMedia {
+  videoCodec?: string;
+  width?: number;
+  height?: number;
+  tracks: readonly SourceTrackSummary[];
+}
+
 export interface SourceTrackSummary {
   index: number;
   kind: 'audio' | 'subtitle';
@@ -1399,6 +1408,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;
+  /** Inspect only the active live input. Never open another tuner to probe it. */
+  liveMedia?(sessionId: string): Promise<SourceLiveMedia | undefined>;
   recordingDefaults?(request: Omit<SourceRecordingScheduleRequest, 'options'>): Promise<SourceRecordingDefaults>;
   /** Recheck cancellation between a recorder preflight and its write. Never replay a lost response. */
   scheduleRecording?(request: SourceRecordingScheduleRequest, signal?: AbortSignal): Promise<{ timerId?: string; utcWindowNotice: boolean }>;

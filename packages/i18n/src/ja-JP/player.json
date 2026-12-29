@@ -1,4 +1,5 @@
 {
+  "channelInput": "チャンネル入力",
   "secondarySubtitleTrack": "副字幕",
   "secondarySubtitleDelay": "副字幕の遅延（ミリ秒）",
   "swapSubtitles": "主字幕と副字幕を入れ替える",

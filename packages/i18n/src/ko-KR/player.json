@@ -1,4 +1,5 @@
 {
+  "channelInput": "채널 입력",
   "secondarySubtitleTrack": "보조 자막",
   "secondarySubtitleDelay": "보조 자막 지연(ms)",
   "swapSubtitles": "기본 자막과 보조 자막 바꾸기",
