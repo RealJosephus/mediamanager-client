@@ -751,6 +751,40 @@ test('capped resume ranges assemble one version, coalesce disk chunks and restar
   }
 });
 
+test('a resumed download checks the tag and any known origin date, even when learned on a later range', async t => {
+  const { worker } = await fixture(t);
+  const modified = 'Sun, 06 Nov 1994 08:49:37 GMT';
+  for (const late of [false, true]) for (const change of ['same', 'missing', 'changed']) {
+    const saved = full('abc');
+    saved.headers.set('Content-Length', '8');
+    if (!late) saved.headers.set('Last-Modified', modified);
+    await worker().start(item, async () => saved, item);
+    const downloads = worker();
+    const attempts: (number | undefined)[] = [];
+    await downloads.start(item, async ({ resume }) => {
+      attempts.push(resume?.offset);
+      if (resume?.offset !== 3) throw Error('request');
+      const piece = ranged('d', 3, 3, 8);
+      piece.headers.set('Last-Modified', modified);
+      return piece;
+    }, await revision(downloads));
+    assert.deepEqual(attempts, [3, 4]);
+    const reopened = worker();
+    assert.equal((await reopened.list('alice'))[0]?.bytes, 4);
+    await reopened.start(item, async ({ resume }) => {
+      attempts.push(resume?.offset);
+      if (!resume) return full('new');
+      assert.equal(resume.validator, '"first"');
+      const piece = ranged('efgh', 4, 7, 8);
+      if (change !== 'missing') piece.headers.set('Last-Modified', change === 'same' ? modified : 'Sun, 06 Nov 1994 08:49:38 GMT');
+      return piece;
+    }, await revision(reopened));
+    assert.deepEqual(attempts, change === 'same' ? [3, 4, 4] : [3, 4, 4, undefined]);
+    assert.equal(await (await reopened.open(item)).file.text(), change === 'same' ? 'abcdefgh' : 'new');
+    await reopened.remove(item, await revision(reopened));
+  }
+});
+
 test('truncated or overlong ranges cannot publish an offline edition or request the next range', async t => {
   const { worker } = await fixture(t);
   const downloads = worker();

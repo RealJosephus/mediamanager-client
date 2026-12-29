@@ -247,6 +247,7 @@ struct Manifest {
     bytes: u64,
     total: Option<u64>,
     validator: Option<String>,
+    modified: Option<String>,
     error: Option<String>,
 }
 
@@ -323,6 +324,7 @@ pub struct Transfer {
     pub bytes: u64,
     pub total: Option<u64>,
     pub validator: Option<String>,
+    pub modified: Option<String>,
     pub stored: bool,
     lease: Lease,
 }
@@ -442,6 +444,7 @@ impl MediaStore {
                 row.owner = None;
                 row.bytes = 0;
                 row.validator = None;
+                row.modified = None;
                 self.save_download(&row)?;
             }
             let state = if row.phase == Phase::Ready {
@@ -515,6 +518,7 @@ impl MediaStore {
                     total: None,
                     owner: None,
                     validator: None,
+                    modified: None,
                     error: None,
                 }
             }
@@ -545,6 +549,7 @@ impl MediaStore {
             record.bytes = 0;
             record.total = None;
             record.validator = None;
+            record.modified = None;
             record.phase = Phase::Partial;
         }
         record.generation.clone_from(&lease.owner);
@@ -560,6 +565,7 @@ impl MediaStore {
             bytes: record.bytes,
             total: record.total,
             validator: record.validator,
+            modified: record.modified,
             stored: record.phase == Phase::Stored,
         }))
     }
@@ -613,6 +619,7 @@ impl MediaStore {
                 }
                 File::create_new(path).map_err(disk)?;
                 row.bytes = 0;
+                row.modified = None;
             }
             row.validator = validator;
             row.total = total;
@@ -620,8 +627,17 @@ impl MediaStore {
         })
     }
 
-    pub fn append_download(&self, task: &Transfer, data: &[u8]) -> Result<()> {
+    pub fn append_download(
+        &self,
+        task: &Transfer,
+        data: &[u8],
+        modified: Option<&str>,
+    ) -> Result<()> {
         self.checkpoint(task, |row, path| {
+            if row.modified.is_some() && row.modified.as_deref() != modified {
+                return Err("response".into());
+            }
+            row.modified = modified.map(str::to_owned);
             let size = row.bytes.checked_add(data.len() as u64).ok_or("response")?;
             if row.phase != Phase::Partial || size > row.total.unwrap_or(MAX_BYTES) {
                 return Err("response".into());
@@ -949,7 +965,7 @@ mod tests {
         let task = start(&db, &key);
         db.begin_response(&task, false, Some(8), Some("\"tag\"".into()))
             .unwrap();
-        db.append_download(&task, b"abcd").unwrap();
+        db.append_download(&task, b"abcd", None).unwrap();
         let file = db
             .download_root()
             .unwrap()
@@ -989,6 +1005,40 @@ mod tests {
     }
 
     #[test]
+    fn a_late_modification_date_is_bound_to_the_durable_prefix() {
+        let (dir, db, key) = fixture();
+        let tag = Some("\"tag\"".to_owned());
+        let date = Some("Sun, 06 Nov 1994 08:49:37 GMT");
+        let task = start(&db, &key);
+        db.begin_response(&task, false, Some(8), tag.clone())
+            .unwrap();
+        db.append_download(&task, b"ab", None).unwrap();
+        db.append_download(&task, b"cd", date).unwrap();
+        drop(task);
+        drop(db);
+        let db = MediaStore::open(&dir.path().join("library.sqlite3")).unwrap();
+        let next = resume(&db, &key);
+        assert_eq!(next.bytes, 4);
+        assert_eq!(next.modified.as_deref(), date);
+        db.begin_response(&next, true, Some(8), tag.clone())
+            .unwrap();
+        for invalid in [None, Some("Sun, 06 Nov 1994 08:49:38 GMT")] {
+            assert!(db.append_download(&next, b"bad", invalid).is_err());
+        }
+        db.append_download(&next, b"e", date).unwrap();
+        assert_eq!(db.manifest(&key).unwrap().unwrap().bytes, 5);
+        db.begin_response(&next, false, Some(3), tag).unwrap();
+        db.append_download(&next, b"new", None).unwrap();
+        let saved = db.manifest(&key).unwrap().unwrap();
+        assert_eq!(saved.bytes, 3);
+        assert_eq!(saved.modified, None);
+        assert_eq!(
+            fs::read(db.download_root().unwrap().join(saved.file)).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
     fn only_a_current_owner_can_publish_or_resume_a_download() {
         let (dir, db, key) = fixture();
         db.downloads_available().unwrap();
@@ -1001,7 +1051,7 @@ mod tests {
         let tag = Some("\"tag\"".to_owned());
         db.begin_response(&task, false, Some(8), tag.clone())
             .unwrap();
-        db.append_download(&task, b"abcd").unwrap();
+        db.append_download(&task, b"abcd", None).unwrap();
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "downloading");
         assert!(db.open_download(&key).is_err());
         assert!(db.store_download(&task).is_err());
@@ -1028,14 +1078,14 @@ mod tests {
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "paused");
         let second = resume(&db, &key);
         assert_eq!(second.bytes, 4);
-        assert!(db.append_download(&task, b"late").is_err());
+        assert!(db.append_download(&task, b"late", None).is_err());
         assert!(
             db.begin_response(&second, true, Some(8), Some("\"other\"".to_owned()))
                 .is_err()
         );
         db.begin_response(&second, true, Some(8), tag).unwrap();
-        assert!(db.append_download(&second, b"efghi").is_err());
-        db.append_download(&second, b"efgh").unwrap();
+        assert!(db.append_download(&second, b"efghi", None).is_err());
+        db.append_download(&second, b"efgh", None).unwrap();
         db.store_download(&second).unwrap();
         assert_eq!(again.list_downloads("a").unwrap()[0]["state"], "preparing");
         let preparing = again.list_downloads("a").unwrap();
@@ -1094,7 +1144,7 @@ mod tests {
         assert_eq!(fourth.bytes, 0);
         assert!(!fourth.stored);
         db.begin_response(&fourth, false, Some(4), None).unwrap();
-        db.append_download(&fourth, b"copy").unwrap();
+        db.append_download(&fourth, b"copy", None).unwrap();
         db.store_download(&fourth).unwrap();
         db.prepare_download(&fourth).unwrap();
         assert!(again.play_download(&key, revision).is_err());
@@ -1132,7 +1182,7 @@ mod tests {
             .unwrap()
             .unwrap();
         db.begin_response(&task, false, Some(4), None).unwrap();
-        db.append_download(&task, b"file").unwrap();
+        db.append_download(&task, b"file", None).unwrap();
         db.store_download(&task).unwrap();
         db.prepare_download(&task).unwrap();
         let (_, initial, revision) = db.open_download(&key).unwrap();
@@ -1177,7 +1227,7 @@ mod tests {
         complete.version_id = "other".into();
         let saved = start(&db, &complete);
         db.begin_response(&saved, false, Some(4), None).unwrap();
-        db.append_download(&saved, b"file").unwrap();
+        db.append_download(&saved, b"file", None).unwrap();
         db.store_download(&saved).unwrap();
         db.prepare_download(&saved).unwrap();
         let task = start(&db, &key);
@@ -1185,17 +1235,17 @@ mod tests {
         let tag = Some("\"tag\"".to_owned());
         db.begin_response(&task, false, Some(8), tag.clone())
             .unwrap();
-        db.append_download(&task, b"abcd").unwrap();
+        db.append_download(&task, b"abcd", None).unwrap();
         let again = MediaStore::open(&dir.path().join("library.sqlite3")).unwrap();
         again.pause_downloads("a").unwrap();
-        assert!(db.append_download(&task, b"late").is_err());
+        assert!(db.append_download(&task, b"late", None).is_err());
         assert!(db.fail_download(&task, "request").is_err());
         let resumed = resume(&db, &key);
         assert_eq!(resumed.bytes, 4);
         assert_eq!(resumed.validator, tag);
         assert!(again.open_download(&complete).is_ok());
         db.begin_response(&second, false, None, None).unwrap();
-        db.append_download(&second, b"live").unwrap();
+        db.append_download(&second, b"live", None).unwrap();
         assert_eq!(
             again.list_downloads("b").unwrap()[0]["state"],
             "downloading"
@@ -1213,13 +1263,13 @@ mod tests {
         );
         let second = start(&db, &other);
         db.begin_response(&second, false, None, None).unwrap();
-        db.append_download(&second, b"file").unwrap();
+        db.append_download(&second, b"file", None).unwrap();
         db.store_download(&second).unwrap();
         db.prepare_download(&second).unwrap();
         let second_file = db.open_download(&other).unwrap().0;
         let first = start(&db, &key);
         db.begin_response(&first, false, None, None).unwrap();
-        db.append_download(&first, b"saved").unwrap();
+        db.append_download(&first, b"saved", None).unwrap();
         let path = db
             .download_root()
             .unwrap()
@@ -1239,7 +1289,7 @@ mod tests {
         assert_eq!(reopened.list_downloads("a").unwrap()[0]["error"], "space");
         let last = resume(&db, &key);
         db.delete_connection_slot("a").unwrap();
-        assert!(reopened.append_download(&last, b"late").is_err());
+        assert!(reopened.append_download(&last, b"late", None).is_err());
         assert!(!path.exists());
         assert!(second_file.exists());
         assert!(reopened.open_download(&other).is_ok());

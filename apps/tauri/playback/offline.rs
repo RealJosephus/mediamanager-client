@@ -301,6 +301,7 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
     let mut offset = task.bytes;
     let mut total = task.total;
     let mut resume = task.validator.as_deref().filter(|_| offset > 0);
+    let mut pinned_date = task.modified.clone();
     let mut begun = false;
     loop {
         let mut request = client.get(url.clone()).headers(headers.clone());
@@ -350,7 +351,9 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
             let range = field(reply, header::CONTENT_RANGE)?
                 .and_then(|value| partial_range(value, offset, total));
             let Some((end, size)) = range.filter(|(end, _)| {
-                tag.as_deref() == resume && length.is_none_or(|len| *end - offset == len)
+                tag.as_deref() == resume
+                    && (pinned_date.is_none() || pinned_date.as_deref() == modified)
+                    && length.is_none_or(|len| *end - offset == len)
             }) else {
                 // A stale validator or mismatched range permits one fresh GET.
                 resume = None;
@@ -367,6 +370,7 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
             total = length;
             length
         };
+        pinned_date = modified.map(str::to_owned);
         if !begun || !append {
             checkpoint(webview, task, move |store, task| {
                 store.begin_response(task, append, total, tag)
@@ -402,8 +406,9 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
                     || (buffer.len() >= 65536 && last.elapsed() >= Duration::from_secs(1))
                 {
                     let chunk = std::mem::take(&mut buffer);
+                    let modified = pinned_date.clone();
                     checkpoint(webview, task, move |store, task| {
-                        store.append_download(task, &chunk)
+                        store.append_download(task, &chunk, modified.as_deref())
                     })
                     .await?;
                     first = false;
@@ -423,7 +428,7 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
     }
     if !buffer.is_empty() {
         checkpoint(webview, task, move |store, task| {
-            store.append_download(task, &buffer)
+            store.append_download(task, &buffer, pinned_date.as_deref())
         })
         .await?;
     }

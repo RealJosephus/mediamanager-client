@@ -6,6 +6,8 @@ export interface ByteCheckpoint {
   bytes: number;
   total: number | null;
   validator: string | null;
+  /** Retain the origin modification time even when If-Range uses a strong tag. */
+  modified?: string | null;
 }
 
 function byteValidator(headers: Headers) {
@@ -32,6 +34,7 @@ interface DownloadBody {
   append: boolean;
   total: number | null;
   validator: string | null;
+  modified: string | null;
   contentType: string;
   /** Exclusive end of just this HTTP response, in original file coordinates. */
   end: number | null;
@@ -40,7 +43,8 @@ interface DownloadBody {
 
 function resumeRange(response: Response, checkpoint: ByteCheckpoint) {
   const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(response.headers.get('Content-Range') ?? '');
-  if (!range || !checkpoint.validator || byteValidator(response.headers) !== checkpoint.validator) return;
+  if (!range || !checkpoint.validator || byteValidator(response.headers) !== checkpoint.validator ||
+      checkpoint.modified != null && response.headers.get('Last-Modified') !== checkpoint.modified) return;
   const start = Number(range[1]), last = Number(range[2]), total = Number(range[3]);
   const length = byteLength(response.headers.get('Content-Length'));
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(last) || !Number.isSafeInteger(start)
@@ -75,11 +79,12 @@ export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheck
       || (!range && response.headers.has('Content-Range'))) throw new Error('response');
     const total = range?.total ?? byteLength(response.headers.get('Content-Length'));
     if (total === 0) throw new Error('response');
+    const modified = response.headers.get('Last-Modified');
     const next = range && range.end < range.total
-      ? () => openDownloadBody(open, { bytes: range.end, total: range.total, validator: range.validator }, signal)
+      ? () => openDownloadBody(open, { bytes: range.end, total: range.total, validator: range.validator, modified }, signal)
       : undefined;
     return { body: response.body, append: !!range, total, end: range?.end ?? total,
-      validator: byteValidator(response.headers), contentType, next };
+      validator: byteValidator(response.headers), modified, contentType, next };
   } catch (error) {
     discardMedia(response);
     throw error;
@@ -89,13 +94,13 @@ export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheck
 /** Coalesce capped ranges into the same bounded disk chunks. A full replacement
  * is handed back untouched so the caller can reset the manifest and files. */
 export async function writeDownloadBody(response: DownloadBody, checkpoint: ByteCheckpoint,
-  signal: AbortSignal, commit: (chunk: Uint8Array<ArrayBuffer>) => Promise<void>, chunkSize = 4 * 1024 * 1024): Promise<DownloadBody | undefined> {
+  signal: AbortSignal, commit: (chunk: Uint8Array<ArrayBuffer>, modified: string | null) => Promise<void>, chunkSize = 4 * 1024 * 1024): Promise<DownloadBody | undefined> {
   if (!Number.isSafeInteger(chunkSize) || chunkSize <= 0) throw new RangeError('chunkSize');
   const buffer = new Uint8Array(chunkSize);
   let bytes = checkpoint.bytes, used = 0, first = true, lastCommit = performance.now();
   async function flush() {
     signal.throwIfAborted();
-    await commit(buffer.subarray(0, used));
+    await commit(buffer.subarray(0, used), response.modified);
     signal.throwIfAborted();
     first = false;
     lastCommit = performance.now();

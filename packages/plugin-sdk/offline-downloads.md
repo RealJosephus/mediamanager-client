@@ -45,6 +45,10 @@ of each declared interval is checkpointed only after a clean end of body.
 A full 200 replaces the previous bytes. An unverifiable range can trigger
 one fresh request.
 
+The host retains a valid `Last-Modified` observed with committed bytes even
+when the strong ETag is used for `If-Range`. Every continuation must keep
+both known values, including after a pause or application restart.
+
 Android TV and Apple TV use the streaming method through the isolated
 source runtime. The host writes one private file per original and never
 exports it to the device's shared media browser. Android TV stores originals

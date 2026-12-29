@@ -98,6 +98,7 @@ export class DownloadStore<Media> {
     record.owner = null;
     record.bytes = record.chunks = 0;
     record.validator = null;
+    record.modified = null;
     record.error = 'missing';
     return this.save(record);
   }
@@ -276,8 +277,9 @@ export class DownloadStore<Media> {
           record.validator = current.validator;
           record.contentType = current.contentType;
         });
-        const replacement = await writeDownloadBody(current, record, signal, data => checkpoint(async () => {
+        const replacement = await writeDownloadBody(current, record, signal, (data, modified) => checkpoint(async () => {
           await this.files.write(record.item.slotId, record.fileId, record.chunks, record.bytes, data);
+          record.modified = modified;
           record.chunks++;
           record.bytes += data.byteLength;
         }));
