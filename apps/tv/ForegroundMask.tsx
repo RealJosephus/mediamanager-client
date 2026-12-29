@@ -1,7 +1,7 @@
 import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { playbackPrograms } from './playback-plugins';
+import { playbackPlugins, playbackPrograms } from './playback-plugins';
 import { maskPlan, type MaskPlan } from '@mediamanager/host-core/video-mask';
 import { defaultValuesForSchema, pluginInputValues, schemaInputError,
   type SourcePluginFieldValues, type VideoMaskDescriptor } from '@mediamanager/plugin-sdk';
@@ -24,7 +24,7 @@ export function ForegroundMask({ comments, available, selected, preparing, chang
 }) {
   const t = useMessages();
   const eligible = providers.filter(p => available.includes(p.manifest.id));
-  const [id, setId] = useState(selected?.pluginId ?? eligible[0]?.manifest.id);
+  const [id, setId] = useState(selected?.pluginId ?? (eligible.length === 1 ? eligible[0]?.manifest.id : undefined));
   const provider = eligible.find(p => p.manifest.id === id);
   const schema = provider?.manifest.uiSchema;
   const [values, setValues] = useState<SourcePluginFieldValues>(() => defaultValuesForSchema(schema));
@@ -41,6 +41,8 @@ export function ForegroundMask({ comments, available, selected, preparing, chang
     const generation = ++request.current;
     setBusy(true); setError(false);
     try {
+      await playbackPlugins.activate('video-mask', provider.manifest.id);
+      if (request.current !== generation) return;
       const session = await openComments(provider, scope, locale);
       try {
         if (request.current !== generation) return;

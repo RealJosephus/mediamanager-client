@@ -40,6 +40,7 @@ import type { TVMaskTarget } from './MaskedCommentWindow';
 import type { MaskPlan } from '@mediamanager/host-core/video-mask';
 import type { NativeMaskUpdate } from '../tauri/playback/foreground-mask';
 import { usePlaybackPlugins } from './playback-plugins';
+import { playbackPanelKey } from './playback-policy';
 import { PlaybackFilters } from './PlaybackFilters';
 import type { PlaybackFilterKind } from '@mediamanager/plugin-sdk';
 import { VideoShaders } from './VideoShaders';
@@ -284,15 +285,17 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const liveInput = useLiveMedia(statistics && network?.stream.isLive ? network.stream.id : undefined, network?.liveMedia);
   const [menuOpen, setMenuOpen] = useState(false);
   const [comments, setComments] = useState<CommentDisplay>();
-  const [mask, setMask] = useState<{ revision: number; plan: MaskPlan }>();
+  const [mask, setMask] = useState<{ revision: number; permission: number; plan: MaskPlan }>();
   const [readyMask, setReadyMask] = useState<MaskPlan>();
   const [maskError, setMaskError] = useState(false);
   const maskQueue = useRef(Promise.resolve());
   const maskRevision = state?.trackRevision;
   const { allowed, plugins } = usePlaybackPlugins();
   const eligibleMasks = network?.stream.protectedContent ? undefined : state?.videoMaskProviders?.filter(id => allowed.has(id));
-  const pluginKey = (slot: string) => JSON.stringify(plugins.filter(p => p.slot === slot && allowed.has(p.id)).map(p => p.id));
-  const activePlan = mask && mask.revision === maskRevision && eligibleMasks?.includes(mask.plan.pluginId) ? mask.plan : undefined;
+  const pluginKey = (slot: Parameters<typeof playbackPanelKey>[1]) => playbackPanelKey(plugins, slot);
+  const activePlan = mask && mask.revision === maskRevision && eligibleMasks?.includes(mask.plan.pluginId)
+    && plugins.some(plugin => plugin.id === mask.plan.pluginId && plugin.enabled && plugin.revision === mask.permission)
+    ? mask.plan : undefined;
   useEffect(() => {
     if (mask && !activePlan) {
       setMask(undefined);
@@ -1283,7 +1286,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             ...actions,
             mask: comments && !!maskRevision && !!eligibleMasks?.length && <ForegroundMask key={pluginKey('video-mask') + maskRevision} comments={comments}
                 available={eligibleMasks} scope={commentMedia?.scope ?? 'local'} selected={activePlan} preparing={!!activePlan && activePlan !== readyMask} failed={maskError}
-                change={plan => { setReadyMask(undefined); setMaskError(false); setMask(plan ? { revision: maskRevision, plan } : undefined); }}
+                change={plan => {
+                  const permission = plugins.find(plugin => plugin.id === plan?.pluginId)?.revision;
+                  setReadyMask(undefined); setMaskError(false);
+                  setMask(plan && permission !== undefined ? { revision: maskRevision, permission, plan } : undefined);
+                }}
                 interact={keepOsd} onOpen={setMenuOpen} />,
             comments: commentMedia && !network?.stream.isLive && <DanmakuControls allowed={allowed} maskUnavailable={!eligibleMasks?.length || maskError} key={pluginKey('danmaku') + commentMedia.scope + '/' + item.uri}
                 media={commentMedia} duration={duration} interact={keepOsd} onOpen={setMenuOpen} show={showComments} rendererError={commentError} />,

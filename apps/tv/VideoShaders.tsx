@@ -46,7 +46,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   }, [revision, apply, onOpen, empty]);
   useEffect(() => {
     let active = true;
-    if (catalog && provider && !schemaInputError(schema, applied)) void playbackPlugins.activate('video-shader', provider)
+    if (catalog && provider && !schemaInputError(schema, applied)) void playbackPlugins.resume('video-shader', provider)
       .then(() => active ? catalog.passes(provider, tier, applied, scope) : []).then(items => {
       if (active) { setPlans(items); setError(!items.length); }
     }).catch(() => { if (active) setError(true); });
@@ -59,7 +59,10 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   function choose(plan?: ShaderPlan) {
     interact(); setBusy(true); setError(false);
     const selection = plan ? JSON.stringify({ pluginId: plan.pluginId, assets: plan.glsl }) : empty;
-    sequence.current = (sequence.current ?? Promise.resolve()).then(() => apply(revision, selection)).then(() => {
+    sequence.current = (sequence.current ?? Promise.resolve()).then(async () => {
+      if (plan) await playbackPlugins.resume('video-shader', plan.pluginId);
+      if (current.current) await apply(revision, selection);
+    }).then(() => {
       if (current.current) {
         if (!plan) { catalog?.release(); setProvider(''); setPlans([]); }
         setSelected(plan); setBusy(false); close();
@@ -80,8 +83,12 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
           {catalog.providers.map(p => <Action key={p.id} label={pluginLabel(p)} overlay checked={provider === p.id} disabled={busy} press={() => {
             interact();
             if (provider === p.id) return;
-            const defaults = defaultValuesForSchema(p.uiSchema);
-            setError(false); setPlans([]); setProvider(p.id); setValues(defaults); saveValues(defaults);
+            setBusy(true); setError(false);
+            void playbackPlugins.activate('video-shader', p.id).then(() => {
+              if (!current.current) return;
+              const defaults = defaultValuesForSchema(p.uiSchema);
+              setBusy(false); setPlans([]); setProvider(p.id); setValues(defaults); saveValues(defaults);
+            }, () => { if (current.current) { setBusy(false); setError(true); } });
           }} />)}
           {schema && <PluginFields key={provider} schema={schema} scope={JSON.stringify([provider, scope])} locale={i18n.resolvedLanguage ?? 'en-US'}
             values={values} busy={busy} change={(id, value) => setValues(prev => ({ ...prev, [id]: value }))} />}

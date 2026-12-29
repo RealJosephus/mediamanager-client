@@ -1675,7 +1675,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 function InstalledPlaybackPlugins() {
   const t = useMessages(), { plugins, failed, change } = usePlaybackPlugins();
   const [busy, setBusy] = useState(false), [error, setError] = useState(false);
-  const toggle = (id: string, enabled: boolean) => {
+  const toggle = (id: string, enabled: Parameters<typeof change>[1]) => {
     if (busy) return;
     setBusy(true); setError(false);
     void change(id, enabled).catch(() => setError(true)).finally(() => setBusy(false));
@@ -1687,11 +1687,11 @@ function InstalledPlaybackPlugins() {
     {plugins.map(plugin => <View key={plugin.id} className="gap-2">
       <Text className="text-secondary text-lg">{[t(playbackSlotLabels[plugin.slot]), plugin.version,
         plugin.onDemand && t('library:firstUsePlugin')].filter(Boolean).join(' · ')}</Text>
-      <View className="flex-row flex-wrap gap-3">
-        <Action toggle label={pluginLabel(plugin)} checked={plugin.enabled} disabled={busy} press={() => toggle(plugin.id, !plugin.enabled)} />
-        {plugin.onDemand && <Action label={t('library:blockPlugin')} accessibilityLabel={t('library:blockPlugin') + ' ' + pluginLabel(plugin)}
-          disabled={busy} press={() => toggle(plugin.id, false)} />}
-      </View>
+      <TVChoices label={pluginLabel(plugin)} disabled={busy}
+        selected={[plugin.onDemand ? 'on-demand' : plugin.enabled ? 'on' : 'off']}
+        choices={[{ value: 'on-demand', label: t('library:pluginOnDemand') },
+          { value: 'on', label: t('common:on') }, { value: 'off', label: t('common:off') }]}
+        choose={next => toggle(plugin.id, next === 'on-demand' ? next : next === 'on')} />
     </View>)}
   </View>;
 }

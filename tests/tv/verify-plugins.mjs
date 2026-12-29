@@ -15,7 +15,7 @@ import { tvFilterCatalog } from '../../apps/tv/filter-runtime.ts';
 import { tvPlaybackPrograms } from '../../apps/tv/plugin-capabilities.ts';
 import { commentPort } from '../../apps/tv/danmaku-port.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
-import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
+import { tvPlaybackPolicy } from '../../apps/tv/playback-policy.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { bilibiliEndpoints, bvid, key } from '../plugins/bilibili-endpoints.ts';
 import { directoryFixture } from './directory-fixture.mjs';
@@ -745,7 +745,7 @@ try {
   const retired = opening.close(); gate.resolve(); await retired; await interrupted;
   // Disable while the native constructor is still running. Re-enabling the same ID
   // must not dispatch the previous call into the late heap or strand the VM.
-  const policy = playbackPluginPolicy(programs['playback-filter'], async () => store);
+  const policy = tvPlaybackPolicy(Object.values(programs).flat(), async () => store);
   const held = Promise.withResolvers(), started = Promise.withResolvers(), disposed = Promise.withResolvers();
   await policy.activate('playback-filter', 'stateful-filter');
   let first = true, exchanged = 0;
@@ -762,11 +762,27 @@ try {
   await rejectedPlan;
   await assert.rejects(filterName(revoked), /forbidden/);
   await policy.set('stateful-filter', true);
-  await policy.activate('playback-filter', 'stateful-filter');
+  await policy.resume('playback-filter', 'stateful-filter');
   assert.equal(await filterName(revoked), 'Heap 1');
   held.resolve(); await disposed.promise;
   assert.equal(exchanged, 0);
   await revoked.close();
+  // Resetting to on-demand must leave the saved shader data in SQLite, but
+  // neither a recreated surface nor the old catalog can run that package.
+  const restoredShader = tvShaderCatalog(programs['video-shader'], 'first', host, (id, slot) => store.scopedPluginStorage(id, slot),
+    '1', 'en-US', policy.grant);
+  const grant = await policy.activate('video-shader', 'stateful-shader');
+  assert.equal(await name(restoredShader), 'Heap 1, storage 4');
+  await policy.set('stateful-shader', 'on-demand');
+  assert.ok(grant.aborted);
+  const before = opens;
+  await assert.rejects(policy.resume('video-shader', 'stateful-shader'), /forbidden/);
+  await assert.rejects(name(restoredShader), /forbidden/);
+  assert.equal((await store.listPluginEnabledStates()).has('stateful-shader'), false);
+  assert.equal(opens, before, 'A stale preset must not open another VM');
+  await policy.activate('video-shader', 'stateful-shader');
+  assert.equal(await name(restoredShader), 'Heap 1, storage 5');
+  await restoredShader.close();
   const [mask] = programs['video-mask'];
   const maskPort = commentPort(await open(mask.bytecode()), async () => null, () => {});
   try { await maskPort.call('initialize', { appVersion: '1', locale: 'en-US' }); assert.ok(await maskPort.call('describe', {})); }

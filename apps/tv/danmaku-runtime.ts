@@ -18,7 +18,7 @@ export type CommentProvider = typeof providers[number];
 export async function openComments(provider: CommentProvider, scope: string, locale: string) {
   const slot = provider.manifest.slot;
   if (slot !== 'video-mask' && slot !== 'danmaku') throw Error('unsupported');
-  const grant = await playbackPlugins.activate(slot, provider.manifest.id);
+  const grant = await playbackPlugins.resume(slot, provider.manifest.id);
   const scoped = effectStorage(provider.manifest.id, scope);
   const storage: ScopedStorage = {
     async get(key) { grant.throwIfAborted(); return scoped.get(key); },

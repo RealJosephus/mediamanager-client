@@ -21,6 +21,7 @@ import { canExportRules, canImportRules, exportRuleFile, importRuleFile, PluginF
 import type { CommentDisplay } from './DanmakuOverlay';
 import { commentFiles, readXml, type CommentMedia } from './danmaku-media';
 import { localFingerprint, openComments, providers as installed, type CommentSession } from './danmaku-runtime';
+import { playbackPlugins } from './playback-plugins';
 
 type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server'; reference?: string }
@@ -53,7 +54,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const [presentation, setPresentation] = useState(0);
   const [returning, setReturning] = useState<Panel>();
   const providers = installed.filter(item => allowed.has(item.manifest.id));
-  const [provider, setProvider] = useState(providers[0]);
+  const [provider, setProvider] = useState(providers.length === 1 ? providers[0] : undefined);
+  const selection = useRef(0);
   const schema = provider?.manifest.uiSchema;
   const [fields, setFields] = useState<SourcePluginFieldValues>({});
   const [query, setQuery] = useState(media.fingerprint.title), [episode, setEpisode] = useState(String(media.fingerprint.episodeNumber ?? ''));
@@ -74,6 +76,20 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   const currentSettings = useRef(settings);
   const trigger = useRef<FocusButton>(null);
   const parentAction = useRef<FocusButton>(null);
+
+  useEffect(() => () => { selection.current++; }, []);
+  function chooseProvider(next: typeof installed[number]) {
+    if (busy || enabled && provider === next) return;
+    const request = ++selection.current;
+    setBusy(true); setError(undefined);
+    void playbackPlugins.activate('danmaku', next.manifest.id).then(() => {
+      if (request !== selection.current) return;
+      setProvider(next);
+      enable(true);
+    }, reason => {
+      if (request === selection.current) { setBusy(false); setError(danmakuError(reason)); }
+    });
+  }
 
   function publish(session: CommentSession, prefs: DanmakuSettings) {
     show({ session, revision: revision.current, settings: prefs, toggleMask(key) {
@@ -278,11 +294,16 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
           </TVFocusGuideView>
           <ScrollView key={panel} contentContainerStyle={actionListContent}>
             {panel === 'main' && <>
-              <Action focusable={!restoring} toggle label={t('danmaku:enable')} checked={enabled} press={() => enable(!enabled)}
+              <Action focusable={!restoring} toggle label={t('danmaku:enable')} description={provider && pluginLabel(provider.manifest)}
+                checked={enabled} disabled={!provider || !enabled && busy}
+                press={() => {
+                  if (enabled) { selection.current++; enable(false); setBusy(false); }
+                  else if (provider) chooseProvider(provider);
+                }}
                 nextFocusUp={Platform.OS === 'android' ? headerTarget : undefined} />
-              {enabled && <>
-                {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={pluginLabel(p.manifest)}
-                  checked={p === provider} press={() => setProvider(p)} />)}
+              {providers.length > 1 && providers.map(p => <Action focusable={!restoring} key={p.manifest.id} label={pluginLabel(p.manifest)}
+                disabled={busy} checked={enabled && p === provider} press={() => chooseProvider(p)} />)}
+              {enabled && provider && <>
                 <Action {...menuLink('xml')} label={t('danmaku:openXml')} />
                 {media.readSidecar && (media.serverFiles?.length ?? 0) <= 1 &&
                   <Action focusable={!restoring} label={t('danmaku:sidecar')} disabled={unavailable}
