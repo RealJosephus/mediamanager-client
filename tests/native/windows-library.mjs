@@ -242,6 +242,43 @@ async function stop() {
   }
 }
 
+async function connectToPlayer(endpoint) {
+  const deadline = Date.now() + 60_000;
+  let phase = 'waiting for the WebView2 endpoint', last;
+  while (Date.now() < deadline) {
+    if (app.exitCode !== null || app.signalCode !== null)
+      throw new Error(`Tauri exited with ${app.exitCode ?? app.signalCode} while ${phase}`);
+    try {
+      // The version endpoint can respond before the shell's page is registered.
+      // Only attach to the player, never a blank page from another profile.
+      const response = await fetch(endpoint + '/json/list', { signal: AbortSignal.timeout(1500) });
+      if (!response.ok) throw new Error(`WebView2 target list returned HTTP ${response.status}`);
+      const targets = await response.json();
+      phase = 'waiting for the native player target';
+      if (targets.some(target => target.type === 'page' && target.url.includes('?native'))) {
+        phase = 'connecting to the player';
+        const connection = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
+        const page = connection.contexts().flatMap(context => context.pages()).find(page => page.url().includes('?native'));
+        if (page) { browser = connection; return page; }
+        await connection.close();
+        throw new Error('The native player target disappeared before attachment');
+      }
+      last = undefined;
+    } catch (error) { last = error; }
+    await sleep(100);
+  }
+  // Keep the failure tied to the actual startup stage. Do not expose arguments,
+  // profile paths, media URLs or credentials from the child processes.
+  try {
+    console.error(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      `Get-Process -Id ${app.pid} | Select-Object Name,Responding,CPU,WorkingSet64 | ConvertTo-Json -Compress; ` +
+      `Get-CimInstance Win32_Process -Filter "ParentProcessId=${app.pid} AND Name='msedgewebview2.exe'" | ` +
+      'ForEach-Object { Get-Process -Id $_.ProcessId | Select-Object Name,Version,CPU,WorkingSet64 } | ConvertTo-Json -Compress',
+    ], { encoding: 'utf8', windowsHide: true, timeout: 5000 }));
+  } catch { /* Report the original launch failure even if the process has since exited. */ }
+  throw new Error(`Timed out ${phase} at ${endpoint}`, { cause: last });
+}
+
 async function launch(localFile, sources = 1) {
   const reservation = createServer();
   const port = await openPort(reservation);
@@ -257,16 +294,7 @@ async function launch(localFile, sources = 1) {
   };
   delete env.WEBVIEW2_USER_DATA_FOLDER;
   app = spawn(resolve(exe), localFile ? ['--software-gpu', localFile] : ['--software-gpu'], { stdio: 'inherit', env });
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (app.exitCode !== null) throw new Error(`Tauri exited with ${app.exitCode}`);
-    try { if ((await fetch(endpoint + '/json/version')).ok) break; } catch { /* Wait for WebView2 to start. */ }
-    await sleep(100);
-  }
-  browser = await chromium.connectOverCDP(endpoint, { timeout: 5000 });
-  const context = browser.contexts()[0];
-  const target = context.pages().find(page => page.url().includes('?native')) ?? context.pages()[0];
-  const page = target ?? await context.waitForEvent('page', { timeout: 15000 });
+  const page = await connectToPlayer(endpoint);
   page.setDefaultTimeout(25000);
   if (localFile) {
     const panel = page.locator('.native-stage .danmaku-panel');
