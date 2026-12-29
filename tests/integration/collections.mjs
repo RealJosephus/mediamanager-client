@@ -15,7 +15,7 @@ async function waitForProjection(read, matches) {
 
 export async function verifyCollections(source, kind, first, second) {
   const name = 'Double feature & encore';
-  const { revision, collectionEditing } = await source.presentation({ television: false });
+  const { revision, collectionEditing, library } = await source.presentation({ television: false });
   assert.equal(collectionEditing.onlineMetadata, kind !== 'emby');
   const { id } = await source.editCollection(revision, { type: 'create', name, itemIds: [first],
     ...collectionEditing.onlineMetadata ? { allowOnlineMetadata: false } : {} });
@@ -42,6 +42,15 @@ export async function verifyCollections(source, kind, first, second) {
   await members(revision, [first]);
   await source.editCollection(revision, { type: 'add', id, itemIds: [second] });
   const both = await members(revision, [first, second]);
+  const movies = library.views.find(view => view.kind === 'movies' && view.name === 'Movies');
+  assert.equal(movies?.collectionGrouping, 'optional');
+  const films = async groupCollections => {
+    const page = await source.libraryPage(revision, { viewId: movies.id, tab: movies.tabs.includes('movies') ? 'movies' : 'videos',
+      offset: 0, limit: 100, sort: 'title', filters: { groupCollections } });
+    return page.entries.filter(row => [first, second, id].includes(row.id)).map(row => [row.kind, row.id]);
+  };
+  await waitForProjection(() => films(true), rows => rows.length === 1 && rows[0][0] === 'collection' && rows[0][1] === id);
+  assert.deepEqual((await films(false)).sort(), [['movie', first], ['movie', second]].sort());
   const index = both.find(row => row.id === first).index;
   const remove = { type: 'remove', id, index, itemId: first };
   await source.editCollection(revision, remove);

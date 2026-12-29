@@ -127,7 +127,7 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
       link('reviseVersions', tr('Edit search'));
       const params = new URLSearchParams({ Recursive: 'true', IncludeItemTypes: item.type, Fields: 'MediaSources',
         StartIndex: String(offset), Limit: String(limit), SortBy: 'SortName', SortOrder: 'Ascending',
-        EnableTotalRecordCount: 'true', GroupItemsIntoCollections: 'false', EnableImages: 'false' });
+        EnableTotalRecordCount: 'true', [linked ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems']: 'false', EnableImages: 'false' });
       if (query.trim()) params.set('SearchTerm', query.trim());
       const result = record(await (await request('Users/' + user + '/Items?' + params)).json());
       if (!Array.isArray(result.Items)) throw new Error('response');

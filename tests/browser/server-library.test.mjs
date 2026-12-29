@@ -8457,13 +8457,17 @@ test('restores a filtered home, browses the selected library and renews an expir
     const fields = [...node.querySelectorAll('.choice-trigger, input')];
     const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return fields.length === 15 && fields.every(field => {
+    return fields.length === 16 && fields.every(field => {
       const rect = field.getBoundingClientRect();
       return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
         getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
     }) && node.scrollWidth <= node.clientWidth &&
       buttons.length === 3 && buttons.every(button => button.top === buttons[0].top && button.height >= 44);
   }));
+  const grouping = filters.getByRole('button', { name: 'Group movies into collections Automatic' });
+  await grouping.click();
+  await page.getByRole('listbox', { name: 'Group movies into collections' }).getByRole('option', { name: 'Off', exact: true }).click();
+  await filters.getByRole('button', { name: 'Group movies into collections Off' }).waitFor();
   const watchStatus = filters.getByRole('button', { name: 'Watch status All' });
   await watchStatus.press('Enter');
   const statuses = page.getByRole('listbox', { name: 'Watch status' });
@@ -8489,6 +8493,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await chooseFilter('Year', ['2024', '2023']);
   await filters.getByRole('button', { name: 'Clear filters' }).press('Enter');
   await year.waitFor();
+  await grouping.waitFor();
   assert.equal(await favorite.getAttribute('aria-checked'), 'false');
   assert.ok(await filters.getByRole('button', { name: 'Apply' }).evaluate(node => node.matches(':focus')));
   await chooseFilter('Year', ['2023']);

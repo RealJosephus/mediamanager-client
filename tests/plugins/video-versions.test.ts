@@ -23,6 +23,8 @@ for (const kind of ['jellyfin', 'mediamanager', 'emby']) {
       if (path === 'Users/' + user) return Response.json({ Id: user, Policy: policy });
       if (path.startsWith('Users/' + user + '/Items?')) {
         const query = new URLSearchParams(path.split('?')[1]);
+        assert.equal(query.get(linked ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems'), 'false');
+        assert.equal(query.has(linked ? 'CollapseBoxSetItems' : 'GroupItemsIntoCollections'), false);
         assert.equal(query.get('SearchTerm'), 'Cinema');
         assert.equal(query.get('IncludeItemTypes'), 'Movie');
         const start = Number(query.get('StartIndex'));

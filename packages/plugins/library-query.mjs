@@ -188,8 +188,10 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   }
   if (selection === 'empty') return { entries: [], next: null };
   if (native && (selection === 'media' || filters.lyrics !== undefined || filters.duplicates)) path = 'emby/' + path;
-  if (!filters.duplicates && view.collectionGrouping === 'optional' && typeof filters.groupCollections === 'boolean') {
-    params.set('GroupItemsIntoCollections', String(filters.groupCollections));
+  if (!filters.duplicates && filters.groupCollections !== undefined) {
+    if (view.collectionGrouping !== 'optional' || typeof filters.groupCollections !== 'boolean'
+      || !['movies', 'series', 'mixed'].includes(mainTab)) throw new Error('request');
+    params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', String(filters.groupCollections));
   }
   const alphabetical = sort === 'title' && !['suggestions', 'upcoming'].includes(tab);
   let start = offset;

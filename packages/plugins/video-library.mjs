@@ -202,6 +202,7 @@ export function videoLibrary(options) {
   async function browse(type, search, offset) {
     const query = new URLSearchParams({
       IncludeItemTypes: type, Recursive: 'true', Fields: 'ProviderIds,Overview,CanDownload,ProductionYear,PremiereDate,EndDate',
+      [variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems']: 'false',
       EnableUserData: 'true', EnableImages: 'true', EnableImageTypes: 'Primary', ImageTypeLimit: '1',
       EnableTotalRecordCount: 'true', SortBy: 'PremiereDate,SortName', SortOrder: 'Descending,Ascending',
       StartIndex: String(offset), Limit: String(pageSize),
@@ -550,6 +551,7 @@ export function videoLibrary(options) {
             });
           }
           const domain = typeof filter === 'object' ? filter.domain : filter;
+          params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', 'false');
           params.set('IncludeItemTypes', domain === 'movie' ? 'Movie' : domain === 'series' ? 'Series' : 'Movie,Series');
           params.set('Fields', 'ProductionYear,PremiereDate,EndDate,CanDownload');
           params.set('SortBy', 'PremiereDate,SortName');

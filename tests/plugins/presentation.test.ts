@@ -205,6 +205,27 @@ test('legacy and current library controllers bind their own facet identifiers an
   }
 });
 
+test('movie grouping uses the selected protocol and preserves the server default on every page', async () => {
+  for (const connect of [jellyfin, mediaManager, emby]) {
+    const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
+    const { revision, library } = await session.presentation!({ television: false });
+    const tab = connect === emby ? 'videos' as const : 'movies' as const;
+    const view = library.views.find(view => view.id === b)!;
+    assert.equal(view.collectionGrouping, 'optional');
+    const scope = { viewId: b, tab, limit: 24, offset: 0 };
+    for (const groupCollections of [true, false, undefined]) {
+      await session.libraryPage!(revision, { ...scope, filters: { groupCollections } });
+      const { query } = calls.at(-1)!;
+      assert.equal(query.get(connect === emby ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems'),
+        groupCollections === undefined ? null : String(groupCollections));
+      assert.equal(query.has(connect === emby ? 'CollapseBoxSetItems' : 'GroupItemsIntoCollections'), false);
+    }
+    const count = calls.length;
+    await assert.rejects(session.libraryPage!(revision, { ...scope, tab: 'collections', filters: { groupCollections: true } }), /request/);
+    assert.equal(calls.length, count);
+  }
+});
+
 test('duplicate queries target the current library and never regroup copies as collections', async () => {
   for (const [connect, version, supported] of [[mediaManager, '', true], [jellyfin, '12.4', false],
     [emby, '4.9.0.41', false], [emby, '4.9.0.42', true]] as const) {
