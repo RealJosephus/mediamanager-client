@@ -3,7 +3,7 @@ import { action } from './media-browser-controls.mjs';
 import { sessionViewers } from './media-browser-viewers.mjs';
 import { streamInfo } from './media-browser-stream-info.mjs';
 import { canNavigate, controllableSessions, modePayload, playbackIdentity, playstatePath, queueState, seconds, seekPath, soundControls, soundPayload,
-  trackControls, trackPayload } from './device-playback.mjs';
+  trackControls, trackPayload, videoScreenControls } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
@@ -152,6 +152,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     return {
       duration: duration && duration > 0 ? duration : undefined,
       ...soundControls(row),
+      screen: videoScreenControls(row),
       selection: row.NowPlayingItem?.Id ? trackControls(row) : undefined,
       order: state && row.NowPlayingItem?.Id ? queueState(row, orderField) : undefined,
       notify: Array.isArray(row.SupportedCommands) && row.SupportedCommands.includes('DisplayMessage'),
@@ -229,6 +230,12 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         fields.push(action((target.paused ? 'resume:' : 'pause:') + i, tr(verb),
           tr(target.paused ? 'Resume playback on {name}?' : 'Pause playback on {name}?', { name: title })),
           action('stop:' + i, tr('Stop'), tr('Stop playback on {name}?', { name: title })));
+        if (controls.screen.osd) fields.push(action('osd:' + i, tr('Toggle playback controls'),
+          tr('Show or hide playback controls on {name}?', { name: title })));
+        if (controls.screen.stats) fields.push(action('stats:' + i, tr('Toggle playback stats'),
+          tr('Show or hide playback statistics on {name}?', { name: title })));
+        if (controls.screen.fullscreen) fields.push(action('fullscreen:' + i, tr('Toggle fullscreen'),
+          tr('Enter or exit fullscreen on {name}?', { name: title })));
         if (order && canNavigate(order, 'previous')) fields.push(action('previous:' + i, tr('Previous item'),
           tr('Play the previous item on {name}?', { name: title })));
         if (order && canNavigate(order, 'next')) fields.push(action('next:' + i, tr('Next item'),
@@ -364,6 +371,15 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     if (matches.length !== 1 || !row || JSON.stringify(sessionIdentity(row)) !== JSON.stringify(reviewed)) throw Error('configuration-changed');
     if (!permitted.has(row.Id)) throw Error('forbidden');
     const controls = sessionControls(row);
+    if (command === 'stats' || command === 'osd' || command === 'fullscreen') {
+      if (!reviewed.item || !before.screen[command] || Object.keys(inputs).length) throw Error('forbidden');
+      const name = controls.screen[command];
+      if (!name || name !== before.screen[command]) throw Error('configuration-changed');
+      await request('Sessions/' + encodeURIComponent(row.Id) + '/Command', {
+        method: 'POST', body: JSON.stringify({ Name: name }),
+      });
+      return { outcome: 'completed', message: tr('Playback command sent.') };
+    }
     if (command === 'previous' || command === 'next' || command === 'setRepeat' || command === 'shuffle') {
       if (!reviewed.item || !before.order?.controls.queueControls) throw Error('forbidden');
       if (!controls.order || JSON.stringify(before.order) !== JSON.stringify(controls.order)) throw Error('configuration-changed');

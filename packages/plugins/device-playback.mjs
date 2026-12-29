@@ -35,6 +35,17 @@ function remoteControls({ SupportedCommands: commands, NowPlayingItem: item }) {
   if (keys.length || text) return { keys, ...text && { text } };
 }
 
+/** Limit session administration to the advertised video display commands.
+ * @param {SessionRow} session */
+export function videoScreenControls(session) {
+  const keys = session.NowPlayingItem?.MediaType === 'Video' ? remoteControls(session)?.keys : undefined;
+  return {
+    osd: keys?.includes('osd') ? remoteCommands.osd : undefined,
+    stats: keys?.includes('stats') ? remoteCommands.stats : undefined,
+    fullscreen: keys?.includes('fullscreen') ? remoteCommands.fullscreen : undefined,
+  };
+}
+
 /** @param {Row} data @returns {Notice | undefined} */
 function displayMessage(data) {
   const { Header, Text, TimeoutMs } = data.Arguments ?? {};

@@ -2307,6 +2307,45 @@ test('session output follows the selected streams and live encoder without discl
   assert.doesNotMatch(current, /Unsupported|private/);
 });
 
+test('session display controls require a live video and matching device, occurrence and control grants', async () => {
+  const row = { Id: 'screen', UserId: id, DeviceId: 'desk', DeviceName: 'Cinema', SupportsRemoteControl: true,
+    PlaylistItemId: 'first', PlayState: { PlaySessionId: 'active' }, NowPlayingItem: { Id: 'film', MediaType: 'Video' },
+    SupportedCommands: ['ToggleOsd', 'ToggleStats', 'ToggleFullscreen', 'TakeScreenshot', 'SendKey'] };
+  const writes: unknown[] = [];
+  let allowed = true;
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Sessions') return Response.json([row]);
+    if (path === 'Sessions?controllableByUserId=' + id) return Response.json(allowed ? [row] : []);
+    assert.equal(path, 'Sessions/screen/Command');
+    assert.equal(init?.method, 'POST');
+    writes.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  }, address, { currentUser: id, deviceId: 'this' });
+  const read = () => session.loadAdminState('sessions', undefined, 'zh-CN');
+  for (const [command, label] of [['osd', '显示或隐藏播放控件'], ['stats', '显示或隐藏播放统计'], ['fullscreen', '切换全屏']]) {
+    const view = await read();
+    assert.ok(validateUiSchema(view.schema).valid);
+    const field = view.schema.sections[0]?.fields.find(field => field.id === command + ':0');
+    assert.equal(field?.label, label);
+    await session.performAdminAction(command + ':0', {}, view.baselineSnapshot);
+  }
+  const first = await read();
+  row.PlaylistItemId = 'second';
+  await assert.rejects(session.performAdminAction('stats:0', {}, first.baselineSnapshot), /configuration-changed/);
+  const second = await read();
+  row.SupportedCommands = ['ToggleOsd'];
+  await assert.rejects(session.performAdminAction('stats:0', {}, second.baselineSnapshot), /configuration-changed/);
+  const third = await read();
+  allowed = false;
+  await assert.rejects(session.performAdminAction('osd:0', {}, third.baselineSnapshot), /forbidden/);
+  allowed = true;
+  row.NowPlayingItem.MediaType = 'Audio';
+  const audio = await read();
+  assert.ok(!audio.schema.sections[0]?.fields.some(field => field.id === 'osd:0'));
+  await assert.rejects(session.performAdminAction('osd:0', {}, audio.baselineSnapshot), /forbidden/);
+  assert.deepEqual(writes, [{ Name: 'ToggleOsd' }, { Name: 'ToggleStats' }, { Name: 'ToggleFullscreen' }]);
+});
+
 test('session delivery labels distinguish stream copy, audio conversion and video encoding from the wire method', async () => {
   const rows = [
     { VideoCodec: 'h264', IsVideoDirect: true, IsAudioDirect: true, TranscodeReasons: 5 },

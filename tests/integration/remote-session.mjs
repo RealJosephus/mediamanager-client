@@ -131,10 +131,12 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     assert.deepEqual(overlays.remote.keys, ['osd', 'stats']);
     await deliver(overlays, key('stats'), 'ToggleStats', { type: 'toggle-stats' });
     await deliver(overlays, key('osd'), 'ToggleOsd', { type: 'toggle-osd' });
+    assert.deepEqual(await receiver.decodeDeviceCommand(await send('stats')), { type: 'toggle-stats' });
+    assert.deepEqual(await receiver.decodeDeviceCommand(await send('osd')), { type: 'toggle-osd' });
     await receiver.setPlaybackReceiver(true, controls);
     await screen(true, false);
     await assert.rejects(remoteController.sendDeviceCommand(overlays.id, key('stats'), overlays.remote.revision), /configuration-changed/);
-    assert.equal(commands.length, offset + 3);
+    assert.equal(commands.length, offset + 5);
     async function send(action, ...inputs) {
       let state, index;
       const deadline = Date.now() + 5000;
