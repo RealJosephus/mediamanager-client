@@ -17,6 +17,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const account = { Id: user, ServerId: 'live-guide', Name: 'Viewer', Policy: { IsAdministrator: false,
     EnableMediaPlayback: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true } };
   let holdRestore, revokedReads = 0;
+  const revokedStop = Promise.withResolvers();
   const sockets = new WebSocketServer({ noServer: true });
   let connections = 0;
   let reservation;
@@ -49,6 +50,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     for await (const chunk of req) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
     requests.push({ path, method: req.method, body });
+    if (holdRestore && path === 'Sessions/Playing/Stopped' && body.ItemId === capture.Id) revokedStop.resolve(body);
     if (path === 'LiveTv/Programs' && retryListings) await retryListings.promise;
     if (path === 'LiveTv/Timers/Defaults' && pendingDefaults) {
       const held = pendingDefaults;
@@ -851,6 +853,9 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       await page.waitForFunction(() => !window.mediaKeys.has('pause') && !window.mediaKeys.has('seekto'));
       assert.equal(await page.locator('.stage .surface video, .stage .surface audio').count(), 0);
       assert.ok(revokedReads >= 1);
+      // Teardown removes the video immediately. The HTTP report can arrive
+      // later and must finish while the replacement session is still held.
+      assert.equal((await revokedStop.promise).MediaSourceId, 'capture-Edition-A');
       const after = requests.slice(beforeRevocation);
       assert.equal(after.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
       assert.equal(after.filter(req => req.path.endsWith('/PlaybackInfo')).length, 0);
@@ -894,6 +899,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('On now').click();
     await station.getByRole('button', { name: 'Watch live' }).waitFor();
     assert.equal(requests.slice(beforeRevocation).filter(req => req.path.endsWith('/PlaybackInfo')).length, 0);
+    assert.equal(requests.slice(beforeRevocation).filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
     assert.deepEqual(errors, []);
   } catch (error) {
     t.diagnostic(JSON.stringify({ pending: [...pending.values()], errors }));
