@@ -2172,6 +2172,190 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.deepEqual(mediaRequests(), statisticsRequests);
 });
 
+test('a remote controls only its current receiver and never keeps or retries submitted text', { timeout: 60000 }, async t => {
+  const server = await createPlayerServer(), app = server.listeners('request')[0];
+  const user = 'a'.repeat(32), token = 'b'.repeat(32);
+  const movie = { Id: 'c'.repeat(32), Type: 'Movie', Name: 'Midnight', RunTimeTicks: 600000000 };
+  const screen = { Id: 'screen', DeviceId: 'tv', DeviceName: 'Lounge', UserId: user, ServerId: 'film-server',
+    SupportsRemoteControl: true, PlayableMediaTypes: ['Video'],
+    SupportedCommands: ['MoveUp', 'MoveLeft', 'MoveRight', 'MoveDown', 'Select', 'Back', 'ToggleFullscreen', 'SendString', 'MoveUp', 'Unknown'] };
+  const receivers = [screen,
+    { ...screen, Id: 'study', DeviceId: 'desk', DeviceName: 'Study', SupportedCommands: ['SendString'] },
+    { ...screen, Id: 'kitchen', DeviceId: 'hub', DeviceName: 'Kitchen', SupportedCommands: ['Mute', 'ToggleFullscreen'] },
+    { ...screen, Id: 'visitor', DeviceId: 'guest', DeviceName: 'Visitor', UserId: 'd'.repeat(32) }];
+  const commands = [];
+  const received = Promise.withResolvers(), refuse = Promise.withResolvers();
+  t.after(() => refuse.resolve());
+  server.off('request', app);
+  server.on('request', async (req, res) => {
+    const url = new URL(req.url, 'http://localhost'), path = url.pathname;
+    if (!path.startsWith('/media/')) return app(req, res);
+    const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    if (path === '/media/System/Info/Public') return json({ ProductName: 'MediaManager' });
+    if (path === '/media/Users/AuthenticateByName') return json({ User: { Id: user, Name: 'Viewer' }, AccessToken: token, ServerId: screen.ServerId });
+    if (!req.headers.authorization?.includes('Token="' + token + '"')) return res.writeHead(401).end();
+    if (path === '/media/Users/' + user + '/Items') return json({ Items: [movie], TotalRecordCount: 1 });
+    if (path === '/media/Users/' + user + '/Items/' + movie.Id) return json(movie);
+    if (path === '/media/Sessions' && url.searchParams.get('controllableByUserId') === user) return json(receivers);
+    if (path.startsWith('/media/Sessions/') && path.endsWith('/Command')) {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const body = JSON.parse(Buffer.concat(parts));
+      commands.push([req.method, req.url, body]);
+      if (body.Name === 'SendString' && path.includes('/screen/')) {
+        received.resolve();
+        await refuse.promise;
+        return res.writeHead(500).end();
+      }
+      return res.writeHead(204).end();
+    }
+    res.writeHead(404).end();
+  });
+  const origin = await listen(t, server);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = (root, name) => root.getByRole('button', { name, exact: true });
+  await page.goto(origin);
+  await button(page, 'Media library').click();
+  await page.getByLabel('Server URL').fill(origin + '/media');
+  await page.getByLabel('Username').fill('Viewer');
+  await button(page, 'Sign in').click();
+  await button(page, 'Library').click();
+  await button(page, 'All movies').click();
+  await libraryCard(page, movie.Name).click();
+  await page.setViewportSize({ width: 320, height: 480 });
+  await button(page, 'Play on another device').click();
+  const panel = page.getByRole('dialog', { name: 'Play on another device' });
+  const lounge = panel.getByRole('region', { name: 'Lounge' }), study = panel.getByRole('region', { name: 'Study' });
+  const toggle = button(lounge, 'Remote control'), other = button(study, 'Remote control');
+  const controls = panel.getByRole('group', { name: 'Remote control' });
+  const field = controls.getByRole('textbox', { name: 'Text to send' }), sendText = button(controls, 'Send text');
+  const ready = () => panel.locator('.mm-load-button:enabled:not([aria-busy=true])').waitFor();
+  const refresh = button(panel, 'Refresh devices');
+  const update = async () => {
+    // Keep focus on the active control during a refresh, as in a timed poll.
+    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/media/Sessions'),
+      refresh.evaluate(node => node.click())]);
+    await ready();
+  };
+  const sent = name => page.waitForResponse(response => response.url().endsWith('/Command') &&
+    response.request().postDataJSON().Name === name && response.status() === 204);
+  await toggle.waitFor();
+  assert.equal(await button(panel, 'Remote control').count(), 2);
+  assert.equal(await panel.getByRole('region', { name: 'Visitor' }).count(), 0);
+  assert.equal(await controls.count(), 0);
+  await toggle.press('Enter');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  const labels = () => controls.getByRole('button').evaluateAll(nodes =>
+    nodes.map(node => node.getAttribute('aria-label') ?? node.textContent).sort());
+  const idle = ['Back', 'Down', 'Left', 'Right', 'Select', 'Send text', 'Up'];
+  assert.deepEqual(await labels(), idle);
+  for (const dir of ['rtl', 'ltr']) {
+    await panel.evaluate((node, value) => { node.dir = value; }, dir);
+    assert.ok(await panel.evaluate(node => {
+      const key = name => node.querySelector('.receiver-pad button[aria-label="' + name + '"]');
+      const box = name => key(name).getBoundingClientRect();
+      const center = box('Select');
+      return node.scrollWidth <= node.clientWidth + 1 && center.width >= 44 && center.height >= 44 &&
+        box('Up').bottom <= center.top && box('Down').top >= center.bottom &&
+        box('Left').right <= center.left && box('Right').left >= center.right &&
+        getComputedStyle(key('Left').querySelector('svg')).transform === 'none';
+    }));
+  }
+  for (const [label, command] of [['Up', 'MoveUp'], ['Select', 'Select']]) {
+    const key = button(controls, label);
+    await Promise.all([sent(command), key.press('Enter')]);
+    await ready();
+    assert.ok(await key.evaluate(node => node === document.activeElement));
+  }
+  assert.ok(await field.evaluate(node => node.autocomplete === 'off' && node.form.autocomplete === 'off' && !node.name && !node.spellcheck));
+  for (const invalid of ['a\u2028b', 'あ'.repeat(511) + '🎬']) {
+    await field.fill(invalid);
+    await controls.getByRole('alert').waitFor();
+    assert.equal(await sendText.getAttribute('aria-disabled'), 'true');
+    await field.press('Enter');
+  }
+  const rejected = '  Après le film 🎬  ';
+  await field.fill(rejected);
+  await field.press('Enter');
+  await received.promise;
+  assert.equal(await field.inputValue(), '');
+  assert.ok(await field.evaluate(node => node.readOnly));
+  assert.equal(await button(controls, 'Up').getAttribute('aria-disabled'), 'true');
+  await button(controls, 'Up').press('Enter');
+  refuse.resolve();
+  await panel.getByText('Could not send this request.', { exact: false }).waitFor();
+  await update();
+  assert.equal(await field.inputValue(), '');
+  await field.fill('only for the lounge');
+  await other.click();
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await controls.getByRole('button').count(), 1);
+  assert.equal(await field.inputValue(), '');
+  const accepted = '映'.repeat(510) + '🎬';
+  await field.fill(accepted);
+  await Promise.all([sent('SendString'), sendText.click()]);
+  await ready();
+  assert.equal(await field.inputValue(), '');
+  await field.fill('discard on collapse');
+  await other.click();
+  await other.click();
+  assert.equal(await field.inputValue(), '');
+  await toggle.click();
+  await field.fill('discard on playback change');
+  screen.NowPlayingItem = { ...movie, MediaType: 'Video' };
+  screen.PlayState = { IsPaused: true, PositionTicks: 10000000 };
+  screen.SupportedCommands.push('GoHome', 'GoToSettings', 'GoToSearch', 'PageUp', 'PageDown', 'PreviousLetter', 'NextLetter',
+    'ToggleContextMenu', 'ToggleOsd', 'ToggleOsdMenu', 'ToggleStats', 'Guide', 'ChannelUp', 'ChannelDown');
+  await update();
+  await controls.waitFor({ state: 'detached' });
+  assert.ok(await toggle.evaluate(node => node === document.activeElement));
+  await toggle.click();
+  assert.equal(await field.inputValue(), '');
+  assert.deepEqual(await labels(), [...idle, 'Toggle fullscreen', 'Home', 'Settings', 'Search', 'Page up', 'Page down',
+    'Previous letter', 'Next letter', 'Context menu', 'Toggle playback controls', 'Toggle playback menu', 'Toggle playback stats',
+    'TV guide', 'Channel up', 'Channel down'].sort());
+  assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  await Promise.all([sent('ToggleFullscreen'), button(controls, 'Toggle fullscreen').click()]);
+  await ready();
+  await field.fill('keep this edit');
+  await field.evaluate(node => node.setSelectionRange(2, 6));
+  screen.PlayState.PositionTicks = 50000000;
+  await lounge.locator('.receiver-playing').getByText(/0:05/).waitFor();
+  assert.deepEqual(await field.evaluate(node => [node === document.activeElement, node.value, node.selectionStart, node.selectionEnd]),
+    [true, 'keep this edit', 2, 6]);
+  const previous = await field.elementHandle();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await controls.waitFor({ state: 'detached' });
+  assert.equal(await previous.evaluate(node => node.value), '');
+  await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+  await ready();
+  await toggle.click();
+  assert.equal(await field.inputValue(), '');
+  await field.fill('do not pass to another user');
+  screen.UserId = 'd'.repeat(32);
+  await update();
+  await lounge.waitFor({ state: 'detached' });
+  assert.ok(await refresh.evaluate(node => node === document.activeElement));
+  await other.click();
+  await field.fill('discard on exit');
+  const last = await field.elementHandle();
+  await button(panel, 'Close').click();
+  await panel.waitFor({ state: 'detached' });
+  assert.equal(await last.evaluate(node => node.value), '');
+  assert.deepEqual(commands, [
+    ['POST', '/media/Sessions/screen/Command', { Name: 'MoveUp' }],
+    ['POST', '/media/Sessions/screen/Command', { Name: 'Select' }],
+    ['POST', '/media/Sessions/screen/Command', { Name: 'SendString', Arguments: { String: rejected } }],
+    ['POST', '/media/Sessions/study/Command', { Name: 'SendString', Arguments: { String: accepted } }],
+    ['POST', '/media/Sessions/screen/Command', { Name: 'ToggleFullscreen' }],
+  ]);
+});
+
 test('switches between movie versions with independent resume positions and chapters', { timeout: 90000 }, async t => {
   const player = await listen(t, await createPlayerServer());
   const directory = await mkdtemp(join(tmpdir(), 'mm-library-versions-'));

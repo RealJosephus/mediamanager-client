@@ -1,7 +1,7 @@
 import { formatNumber, formatPlaybackTime, message as localText } from '@mediamanager/i18n';
 import { deviceTrackPreferences } from '@mediamanager/i18n/react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { deviceQueue, useDeviceQueue, usePlaybackDevices, volumeStep, type DeviceMedia, type DeviceQueueProps,
+import { deviceQueue, remoteKeyLabels, useDeviceQueue, usePlaybackDevices, validRemoteText, volumeStep, type DeviceMedia, type DeviceQueueProps,
   type PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
 import { mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
@@ -41,26 +41,42 @@ export function DevicePlayback({ showLabel, ...props }: Props & { showLabel?: bo
 
 export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<Props, 'disabled'>) {
   const [visible, setVisible] = useState(!document.hidden);
+  const [remote, setRemote] = useState<{ id: string; slotId: string; revision: string }>();
   useEffect(() => {
-    const change = () => setVisible(!document.hidden);
+    const hide = () => { setVisible(false); setRemote(undefined); };
+    const change = () => document.hidden ? hide() : setVisible(true);
     document.addEventListener('visibilitychange', change);
-    return () => document.removeEventListener('visibilitychange', change);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', change);
+    return () => {
+      document.removeEventListener('visibilitychange', change);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', change);
+    };
   }, []);
   const reload = useRef<HTMLButtonElement>(null);
-  const restore = useRef<HTMLElement | null>(null);
+  const restore = useRef<{ section: HTMLElement; remote: boolean } | null>(null);
   const { devices, refreshing, busy, pending, failed, error, status, send, refresh, queue, expanded, toggleQueue, queueFailed } =
     usePlaybackDevices(controller, movie, tracks, visible, () => {
       const active = document.activeElement;
       if (active && reload.current?.closest('.playback-devices')?.contains(active)) {
-        restore.current = active.closest<HTMLElement>('.playback-devices > section');
+        const section = active.closest<HTMLElement>('.playback-devices > section');
+        if (section) restore.current = { section, remote: !!active.closest('.receiver-remote') };
       }
     });
+  const selected = remote && visible && !failed && remote.slotId === movie.slotId && devices?.find(device =>
+    device.slotId === remote.slotId && device.id === remote.id && device.remote?.revision === remote.revision);
+  useLayoutEffect(() => {
+    if (remote && !selected) setRemote(undefined);
+  }, [remote, selected]);
 
   useLayoutEffect(() => {
-    const section = restore.current;
+    const previous = restore.current;
     restore.current = null;
-    if (!section || document.activeElement !== document.body) return;
-    const target = section.isConnected ? section.querySelector<HTMLButtonElement>('.inline-toggle') ??
+    if (!previous || document.activeElement !== document.body) return;
+    const { section } = previous;
+    const target = section.isConnected ? (previous.remote ? section.querySelector<HTMLButtonElement>('.receiver-remote-toggle') : null) ??
+      section.querySelector<HTMLButtonElement>('.inline-toggle') ??
       section.querySelector<HTMLButtonElement>('.start') : reload.current;
     if (target) focusAndReveal(target);
   }, [devices]);
@@ -76,9 +92,10 @@ export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<
     {!devices?.length && <EmptyState icon={error ? 'warning' : 'tv'}
       title={status || localText('library:noReceivers')} hint={error || failed ? undefined : localText('library:castHelp')} />}
     {devices?.map(device => {
-      const current = device.playing;
+      const current = device.playing, controls = device.remote;
       const order = current && deviceQueue(current);
-      return <section key={device.id} aria-label={device.name}>
+      return <section key={device.id} aria-label={device.name}
+        onClickCapture={selected && selected !== device ? () => setRemote(undefined) : undefined}>
         <h3><bdi>{device.name}</bdi>{device.client && <small dir="auto">{device.client}</small>}</h3>
         {(!movie.preparePlaylist || movie.allowIndividualPlayback) &&
           <PlaybackStart resume={resume} pending={pending} start={restart => void send(device, restart ? 0 : resume)} />}
@@ -120,9 +137,96 @@ export function DevicePanel({ controller, movie, server, resume, tracks }: Omit<
               : <p role="status">{localText(queueFailed || failed ? 'library:musicRestoreError' : 'library:loading')}</p>)}
           </div>}
         </>}
+        {device.slotId === movie.slotId && controls?.revision && <ReceiverRemote remote={controls} expanded={selected === device} pending={pending}
+          toggle={() => setRemote(selected === device ? undefined :
+            { id: device.id, slotId: device.slotId, revision: controls.revision })}
+          send={command => void send(device, command)} />}
       </section>;
     })}
   </>;
+}
+
+const padIcons = { up: 'up', left: 'chevron-left', select: 'check', right: 'chevron-right', down: 'down' } as const;
+type Remote = NonNullable<PlaybackDevice['remote']>;
+
+function ReceiverRemote({ remote, expanded, pending, toggle, send }: {
+  remote: Remote; expanded: boolean; pending: boolean; toggle(): void; send(command: DeviceTransport): void;
+}) {
+  const id = useId(), disclosure = useRef<HTMLButtonElement>(null);
+  const label = localText('library:castRemote');
+  const keys = new Set(remote.keys.filter(key => Object.hasOwn(remoteKeyLabels, key)));
+  const pad = (Object.keys(padIcons) as (keyof typeof padIcons)[]).filter(key => keys.has(key));
+  const actions = [...keys].filter(key => !Object.hasOwn(padIcons, key));
+  useLayoutEffect(() => {
+    if (expanded) disclosure.current?.scrollIntoView({ block: 'start', inline: 'nearest' });
+  }, [expanded]);
+  function press(key: Remote['keys'][number]) {
+    if (!pending && !document.hidden) send({ type: 'remote-key', key });
+  }
+  if (!keys.size && remote.text !== true) return null;
+  return <div className="receiver-remote">
+    <button ref={disclosure} type="button" className="receiver-remote-toggle secondary" aria-expanded={expanded}
+      aria-controls={expanded ? id : undefined} aria-disabled={!expanded && pending} onClick={event => {
+        if (!expanded && (pending || document.hidden)) return;
+        event.currentTarget.focus({ preventScroll: true });
+        toggle();
+      }}>
+      {label}<Icon name={expanded ? 'up' : 'down'} size={16} />
+    </button>
+    {expanded && <div id={id} role="group" aria-label={label} className="receiver-controls">
+      {!!pad.length && <div className="receiver-pad" dir="ltr">
+        {pad.map(key => <IconButton key={key} icon={padIcons[key]} data-key={key} label={localText(remoteKeyLabels[key])}
+          aria-disabled={pending} onClick={() => press(key)} />)}
+      </div>}
+      {!!actions.length && <div className="receiver-keys">
+        {actions.map(key => <button key={key} type="button" className="secondary" aria-disabled={pending}
+          onClick={() => press(key)}>{localText(remoteKeyLabels[key])}</button>)}
+      </div>}
+      {remote.text === true && <RemoteText pending={pending} submit={text => send({ type: 'remote-text', text })} />}
+    </div>}
+  </div>;
+}
+
+function RemoteText({ pending, submit }: { pending: boolean; submit(text: string): void }) {
+  const label = localText('library:castTypeText'), error = useId();
+  const field = useRef<HTMLInputElement>(null);
+  const [state, setState] = useState<'empty' | 'valid' | 'invalid'>('empty');
+  // Keep the draft only in this device's field. Clear it synchronously before
+  // the browser freezes the page, even if React cannot commit the collapse.
+  useLayoutEffect(() => {
+    const input = field.current!;
+    const clear = () => { input.value = ''; };
+    const change = () => { if (document.hidden) clear(); };
+    window.addEventListener('pagehide', clear);
+    document.addEventListener('visibilitychange', change);
+    return () => {
+      window.removeEventListener('pagehide', clear);
+      document.removeEventListener('visibilitychange', change);
+      clear();
+    };
+  }, []);
+  return <form className="receiver-text" autoComplete="off" aria-label={label} onSubmit={event => {
+    event.preventDefault();
+    const input = field.current;
+    if (pending || document.hidden || state !== 'valid' || !input || !validRemoteText(input.value)) return;
+    const text = input.value;
+    input.value = '';
+    setState('empty');
+    submit(text);
+  }}>
+    <input ref={field} type="text" dir="auto" aria-label={label} placeholder={label} readOnly={pending}
+      autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} enterKeyHint="send"
+      aria-invalid={state === 'invalid'} aria-describedby={state === 'invalid' ? error : undefined}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.repeat)) event.preventDefault();
+      }}
+      onInput={event => {
+        const value = event.currentTarget.value;
+        setState(!value ? 'empty' : validRemoteText(value) ? 'valid' : 'invalid');
+      }} />
+    <button className="primary" type="submit" aria-disabled={pending || state !== 'valid'}>{localText('library:castSendText')}</button>
+    {state === 'invalid' && <small id={error} role="alert">{localText('library:castInvalidText')}</small>}
+  </form>;
 }
 
 function ReceiverQueue(props: DeviceQueueProps) {
