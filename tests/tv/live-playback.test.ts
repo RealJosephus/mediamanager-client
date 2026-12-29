@@ -25,6 +25,7 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
   const reports: Parameters<Hub['update']>[] = [];
   const views: TelevisionPlayback[] = [];
   const resources: string[] = [];
+  const grants: AbortController[] = [];
   let ended = 0;
   let ready: Promise<void> | undefined, released: Promise<void> | undefined;
   const hub: Hub = {
@@ -39,9 +40,12 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     async prepare(...args) {
       calls.push(args);
       const id = 'stream-' + calls.length;
+      const grant = new AbortController();
+      grants.push(grant);
       await ready;
       const options = args[4], low = options?.qualityId === 'low';
-      return { id, url: 'https://media.example/' + id, mediaSourceId: edition, hasAudio: true, ...(live && { isLive: true as const }),
+      return { id, url: 'https://media.example/' + id, mediaSourceId: edition, accessSignal: grant.signal,
+        hasAudio: true, ...(live && { isLive: true as const }),
         audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }], audioIndex: options?.audioStreamIndex ?? 1,
         serverAudioSelection: true, subtitleIndices: [3, 4], externalSubtitles: [],
         playMethod: low ? 'Transcode' : 'DirectPlay', isHls: low,
@@ -58,7 +62,7 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     assert.ok(view?.kind === 'playing');
     return view.network;
   }
-  return { calls, reports, views, network, resources, close, ended: () => ended,
+  return { calls, reports, views, network, resources, grants, close, ended: () => ended,
     holdRelease(promise: Promise<void>) { released = promise; },
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
@@ -314,6 +318,71 @@ test('recording recovery reuses local sessions, retires failed sessions, and dis
   assert.deepEqual(run.reports.at(-1), ['stream-2', 'stop', 23, true]);
   assert.deepEqual(run.reports.map(row => row[1]), ['start', 'stop', 'stop']);
   assert.equal(run.views.filter(view => view.kind === 'playing').length, 2);
+});
+
+test('losing recording access while waiting on Stopped cancels the quality switch and closes the guide player once', async () => {
+  const run = setup();
+  await setImmediate();
+  const released = Promise.withResolvers<void>();
+  const first = run.network();
+  first.observe(state, tracks);
+  run.holdRelease(released.promise);
+  const changing = first.switchStream!({ qualityId: 'low' }, delays);
+  await setImmediate();
+  assert.equal(run.reports.at(-1)?.[1], 'stop');
+  run.grants[0]!.abort();
+  released.resolve();
+  await changing;
+  run.close.background();
+  run.close();
+  assert.equal(run.calls.length, 1);
+  assert.equal(run.ended(), 1);
+  assert.deepEqual(run.reports.map(row => row[1]), ['start', 'stop']);
+});
+
+test('a revoked guide grant retires late server audio results and cannot close a completed replacement', async () => {
+  for (const late of [false, true]) {
+    const run = setup();
+    await setImmediate();
+    const first = run.network();
+    first.observe(state, async () => ({ audio: 1, subtitle: -1 }));
+    const prepared = Promise.withResolvers<void>();
+    run.holdPrepare(prepared.promise);
+    const changing = first.switchStream!({ audioIndex: 2 }, delays);
+    await setImmediate();
+    assert.equal(run.calls.length, 2);
+    if (late) run.grants[0]!.abort();
+    prepared.resolve();
+    await changing;
+    if (!late) {
+      run.grants[0]!.abort();
+      assert.equal(run.ended(), 0);
+      assert.equal(run.network().stream.id, 'stream-2');
+      run.grants[1]!.abort();
+    }
+    await setImmediate();
+    assert.equal(run.views.filter(view => view.kind === 'playing').length, late ? 1 : 2);
+    assert.equal(run.ended(), 1);
+    assert.deepEqual(run.reports.map(row => row.slice(0, 2)),
+      [['stream-1', 'start'], ['stream-1', 'stop'], ['stream-2', 'stop']]);
+    run.close();
+  }
+});
+
+test('revocation during a recording track read never retries the same decoder under another session', async () => {
+  const run = setup();
+  await setImmediate();
+  const read = Promise.withResolvers<Awaited<ReturnType<typeof tracks>>>();
+  const first = run.network();
+  first.observe(state, () => read.promise);
+  first.failed!('media-decoder', delays, levels);
+  run.grants[0]!.abort();
+  read.resolve(await tracks());
+  await setImmediate();
+  assert.equal(run.ended(), 1);
+  assert.equal(run.views.filter(view => view.kind === 'playing').length, 1);
+  assert.deepEqual(run.reports.map(row => row[1]), ['start', 'stop']);
+  run.close();
 });
 
 test('a growing recording cannot switch streams automatically, but a manual retry keeps its position and edition', async () => {

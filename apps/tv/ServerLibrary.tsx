@@ -344,12 +344,34 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const musicSlots = originSlots.filter(slot => slot.capabilities.includes('music'));
   const readerSlots = originSlots.filter(slot => slot.capabilities.includes('reader'));
   const occupied = musicPriority.occupied || !!player || !!receiver;
+  function revokeVideo(session: Run) {
+    if (!hub || playerRef.current !== session) return;
+    session.cancelled = true;
+    if (receiver) remote.current?.output();
+    playerRef.current = null;
+    setPlayer(undefined);
+    if (session.stopped) return;
+    session.stopped = true;
+    void report(hub, session, 'stop', session.seen ?? {
+      time: session.network.position, duration: session.movie.duration, paused: true, ended: false,
+    });
+  }
+  useLayoutEffect(() => {
+    const grant = player?.stream.accessSignal;
+    if (!grant || !player) return;
+    const revoke = () => revokeVideo(player);
+    if (grant.aborted) { revoke(); return; }
+    grant.addEventListener('abort', revoke, { once: true });
+    return () => grant.removeEventListener('abort', revoke);
+  }, [player, hub]);
   useLayoutEffect(() => hub?.subscribeCatalogRevoked(id => {
     invalidateVisibility(value => value + 1);
     setOverview(current => !current || current.unavailable.includes(id) ? current
       : { ...current, unavailable: [...current.unavailable, id] });
     if (lists.route?.slot === id) lists.close();
     if (downloadSlots.some(slot => slot.slotId === id)) closeDownloads();
+    const current = playerRef.current;
+    if (current?.movie.slotId === id) revokeVideo(current);
     if (receiver?.slotId === id) leaveReceiver();
     if (targetCard?.slot.slotId === id) {
       setTargetCard(undefined); setLiveOpen(false); setBooksOpen(false); setPhotosOpen(false); setMusicOpen(false);
@@ -681,7 +703,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (receiver && remote.current && (next || (completed || skipItem) && canStep)) {
       if (session.advancing) return;
       session.advancing = true;
-      const current = () => playerRef.current === session && !session.stopped && mounted.current;
+      const current = () => playerRef.current === session && !session.stopped && mounted.current && !session.stream.accessSignal?.aborted;
       const endpoint = remote.current;
       const transition = next ? endpoint.transition(current, async valid => {
         session.stopped = true;
@@ -695,7 +717,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           }
         }
         changed.current = true;
-        const active = () => valid() && !session.cancelled && mounted.current && remote.current === endpoint;
+        const active = () => valid() && !session.cancelled && !session.stream.accessSignal?.aborted && mounted.current && remote.current === endpoint;
         if (!active()) return;
         const index = queue.index + 1;
         const target = await resolveVideoStep(hub, queue.main, queue.steps[index]!);
@@ -722,10 +744,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     void run(async () => {
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
       try { await report(hub, session, 'stop', state); }
-      finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
+      finally {
+        if (playerRef.current === session) { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
+      }
+      if (session.cancelled || session.stream.accessSignal?.aborted) return;
       if (!receiver && !next && !autoplay && !following)
         return hub.details(queue.main.id, queue.main.growingRecording ? undefined : queue.main.versionId, queue.main.slotId);
     }, detail => {
+      if (session.cancelled || session.stream.accessSignal?.aborted) return;
       changed.current = true;
       if (detail) setMovie(detail);
       else queueMicrotask(() => {
@@ -749,7 +775,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   async function openSession(hub: Hub, queue: Sequence, target: LibraryMovie, position: number, resume: ResumeOptions,
     recovery: PlaybackRecovery, valid?: () => boolean, previous?: Run, localRecovery?: LocalRecovery): Promise<Run> {
-    const cancelled = () => !mounted.current || !!valid && !valid();
+    const cancelled = () => !mounted.current || !!previous?.stream.accessSignal?.aborted || !!valid && !valid();
+    if (cancelled()) throw Error('Playback cancelled');
     if (target.growingRecording && target.slotId) {
       const { video, selection } = await refreshRecording(hub, target.slotId, target.id, target, displayFor(target), localePrefs.values);
       if (cancelled()) throw Error('Playback cancelled');
@@ -773,7 +800,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       }), cancelled)).finally(release);
     const onDemand = !target.growingRecording && !stream.isLive;
     const replaceable = canReplaceStream(stream, onDemand, target.protectedContent);
-    const subtitleChoice = onDemand ? await openSubtitleChoice(hub, stream, resume)
+    const subtitleChoice = onDemand && !cancelled() && !stream.accessSignal?.aborted ? await openSubtitleChoice(hub, stream, resume)
       : { restoreSubtitle: resume.subtitleStreamIndex, delays: resume.delays };
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
@@ -799,7 +826,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const state = session.seen ?? { time: position, duration: target.duration, paused: !!resume.paused, ended: false };
           const retry = replaceable ? recovery.next(stream, reason, true) : undefined;
           if (receiver) remote.current?.output();
-          const continuing = () => mounted.current && playerRef.current === session && !session.cancelled;
+          const continuing = () => mounted.current && playerRef.current === session && !session.cancelled && !stream.accessSignal?.aborted;
           session.replacement = run(async () => {
             await session.running.catch(() => undefined);
             const tracks = await session.readTracks?.().catch(() => undefined) ?? session.lastTracks;
@@ -825,7 +852,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             if (playerRef.current !== session) return;
             playerRef.current = null;
             setPlayer(undefined);
-            if (session.cancelled || !result.restore) return;
+            if (session.cancelled || stream.accessSignal?.aborted || !result.restore) return;
             const problem = playbackFailure(result.reason, !!stream.isLive);
             const transcode = replaceable ? retryTranscode(stream, problem) : undefined;
             const manual = (quality = resume.quality) => {
@@ -843,12 +870,15 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           const state = session.seen;
           session.stopped = true;
           if (receiver) remote.current?.output();
+          const command = session.commandActive;
+          const valid = () => mounted.current && !session.cancelled && !stream.accessSignal?.aborted && (!command || command());
           const selected = await session.readTracks?.().catch(() => undefined) ?? session.lastTracks;
-          const valid = session.commandActive;
           try { await report(hub, session, 'stop', state, selected ? async () => selected : undefined); }
           catch { return; }
-          finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-          if (mounted.current && !session.cancelled && (!valid || valid())) await play(queue, target, state.time, {
+          finally {
+            if (playerRef.current === session) { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
+          }
+          if (valid()) await play(queue, target, state.time, {
             mediaSourceId: stream.mediaSourceId,
             audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
             subtitleStreamIndex: selected?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex,
@@ -872,8 +902,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           }
           if (state.ended) stopPlayback(onDemand);
         } } };
-    if (cancelled()) {
-      await hub.update(stream.id, 'stop', position, true);
+    if (cancelled() || stream.accessSignal?.aborted) {
+      // Local recovery reuses the failed decoder's session. Its caller owns
+      // the single stop, even when revocation wins the subtitle lookup race.
+      if (!localRecovery) await hub.update(stream.id, 'stop', position, true);
       throw Error('Playback cancelled');
     }
     return session;

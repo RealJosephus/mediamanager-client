@@ -37,7 +37,8 @@ function setup(options: { stop?: Promise<void>; prepare?: Promise<void>; pair?: 
       calls.push(args);
       const quality = args[4]?.qualityId ?? 'original';
       if (calls.length > 1) await options.prepare;
-      return { id: 'stream-' + calls.length, mediaSourceId: options.edition ?? movie.versionId, slotId: movie.slotId, accessSignal: grant.signal,
+      return { id: 'stream-' + calls.length, mediaSourceId: options.edition ?? movie.versionId, slotId: movie.slotId,
+        accessSignal: calls.length === 1 ? grant.signal : new AbortController().signal,
         url: 'https://media.test/video', hasAudio: true, isHls: quality !== 'original', playMethod: quality === 'original' ? 'DirectPlay' : 'Transcode',
         audioIndex: args[4]?.audioStreamIndex ?? 1, audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }],
         subtitleIndices: [3, 4], externalSubtitles: [], selectedQualityId: quality,
@@ -158,6 +159,26 @@ test('a TV room cannot reuse previews from another cut or continue switching aft
   assert.equal(hidden.current().timelinePreview, undefined);
   assert.equal(hidden.current().chapters, undefined);
   hidden.close();
+});
+
+test('a late TV room replacement cannot inherit new authorization after its requesting account was revoked', async () => {
+  const pending = Promise.withResolvers<void>();
+  const run = setup({ prepare: pending.promise });
+  await flush();
+  const first = run.current();
+  first.observe(state, tracks);
+  const changing = first.switchStream!({ qualityId: 'mid' }, delays);
+  await flush();
+  assert.equal(run.calls.length, 2);
+  run.grant.abort();
+  pending.resolve();
+  await changing;
+  run.close();
+  await flush();
+  assert.deepEqual(run.failures, ['failed']);
+  assert.equal(run.views.at(-1), undefined);
+  assert.deepEqual(run.events.map(event => event.slice(0, 3)),
+    [['stream-1', 'start', 37], ['stream-1', 'stop', 37], ['stream-2', 'stop', 37]]);
 });
 
 test('a room reaching the current end of a growing file never promotes it to a completed movie', async () => {

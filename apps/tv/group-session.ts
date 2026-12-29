@@ -21,7 +21,7 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
   let closed = false, release: (() => Promise<void>) | undefined;
   const active = () => !closed && group.active;
   const fail = (error: unknown) => { if (active()) group.failed(playbackFailure(error)); };
-  async function open(restore: Restore) {
+  async function open(restore: Restore, previousGrant?: AbortSignal) {
     const { position, mediaSourceId, audio, subtitle, delays, levels, restoreRendition, preferredTier, qualityId } = restore;
     const stream = await hub.prepare(movie.id, position, ['application/vnd.apple.mpegurl'], true, {
       slotId: movie.slotId, mediaSourceId, qualityId, preferredTier, audioStreamIndex: audio, subtitleStreamIndex: subtitle,
@@ -48,11 +48,13 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
     function stop() { return stopping ??= report('stop'); }
     release = stop;
     if (!active()) return stop();
+    const revoked = () => previousGrant?.aborted || stream.accessSignal?.aborted;
+    if (revoked()) { await stop(); throw Error('forbidden'); }
     const choice = !movie.growingRecording && !stream.isLive
       ? await openSubtitleChoice(hub, stream, { mediaSourceId, subtitleStreamIndex: subtitle, delays })
       : { restoreSubtitle: subtitle, delays };
     if (!current()) return stop();
-    if (stream.accessSignal?.aborted) { await stop(); throw Error('forbidden'); }
+    if (revoked()) { await stop(); throw Error('forbidden'); }
     const changeStream: NonNullable<StreamPlayback['switchStream']> = async (change, delays, levels) => {
       const state = previous;
       if (!current() || switching || !state || state.ended) return;
@@ -79,7 +81,7 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
           subtitle: selected?.subtitle ?? choice.restoreSubtitle ?? stream.subtitleIndex,
           restoreRendition: change.qualityId === undefined ? state.rendition : undefined,
           delays, levels: levels ?? state.levels,
-        });
+        }, stream.accessSignal);
       } catch (reason) { fail(reason); }
     };
     render({

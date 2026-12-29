@@ -41,6 +41,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
   let onDemand = !!recording && !recording.inProgress;
   const supported = ['application/vnd.apple.mpegurl'];
   let active: Session | undefined, revision = 0, closed = false;
+  let releaseAccess: (() => void) | undefined;
   let recovery = new PlaybackRecovery();
   let restore: Restore = { position: onDemand ? Math.max(0, recording!.position - (settings?.resumeRewindSeconds ?? 0)) : 0 };
 
@@ -57,6 +58,18 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
   function stop(session: Session) {
     session.stopping ??= report(session, 'stop');
     return session.stopping;
+  }
+  // The decoder unmounts while a replacement is opening. Keep the current
+  // account grant until the next stream has actually been acquired, including
+  // while waiting on a track read, Stopped or a slow quality negotiation.
+  function watchAccess(stream: Stream) {
+    releaseAccess?.();
+    const signal = stream.accessSignal;
+    releaseAccess = undefined;
+    if (!signal) return;
+    if (signal.aborted) return finish();
+    signal.addEventListener('abort', finish, { once: true });
+    releaseAccess = () => signal.removeEventListener('abort', finish);
   }
   function failed(reason: unknown, stream?: Stream) {
     if (closed) return;
@@ -98,6 +111,8 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         if (stale()) { await hub.update(stream.id, 'stop', position, true); return; }
         if (stream.isLive) restore = { position: 0, levels: restore.levels, delays: restore.delays };
         active = { stream, started: false, lastReport: 0, reports: Promise.resolve() };
+        watchAccess(stream);
+        if (stale()) return;
         if (!recording) {
           active.reports = hub.update(stream.id, 'opening', 0, true);
           await active.reports;
@@ -166,7 +181,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
           if (state.pictureClosed) return; // Closing the guide will release this session.
           if (state.ended) {
             retiring = true;
-            void stop(session).catch(() => {}).then(() => { if (!stale()) ended(); });
+            void stop(session).catch(() => {}).then(() => { if (!stale()) finish(); });
             return;
           }
           recovery.observe(state.time, state.paused || !!state.buffering, now, state.levels?.rate);
@@ -193,13 +208,19 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
   void open();
   function close() {
     closed = true;
+    releaseAccess?.();
+    releaseAccess = undefined;
     if (active) void stop(active).catch(() => {});
+  }
+  function finish() {
+    if (closed) return;
+    close();
+    ended();
   }
   return Object.assign(close, {
     background() {
       if (closed || active?.pictureActive && !active.stopping) return;
-      close();
-      ended();
+      finish();
     },
   });
 }
