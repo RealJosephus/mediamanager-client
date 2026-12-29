@@ -81,7 +81,7 @@ async function decodeRecordingSegment(t, stream, address, append) {
 }
 
 async function verifyTunedChannel(t, address, recorder, channelId, requests, assertInput) {
-  const { read, first } = playlistReader(t, address);
+  const { read, first, signal } = playlistReader(t, address);
   const stream = await recorder.prepareLiveChannel(channelId, ['application/vnd.apple.mpegurl'], false);
   let liveId;
   try {
@@ -95,12 +95,22 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, ass
     await recorder.beginLiveStreamRead(stream.id);
     const variant = first(await (await read(master)).text(), master);
     assertInput();
-    const playlist = await (await read(variant)).text();
-    assert.ok(!playlist.includes('#EXT-X-ENDLIST'));
-    const segment = first(playlist, variant);
-    const data = Buffer.from(await (await read(segment)).arrayBuffer());
-    assert.ok(data.length && data[0] === 0x47 && data.length % 188 === 0);
-    decodeFrames(data);
+    const segments = async (before = []) => {
+      const body = await (await read(variant)).text();
+      assert.ok(body.startsWith('#EXTM3U') && body.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !body.includes('#EXT-X-ENDLIST'));
+      const paths = body.split(/\r?\n/).filter(path => path && !path.startsWith('#'));
+      assert.ok(paths.length && before.every((path, i) => path === paths[i]),
+        'Reading input tracks replaced the running HLS event or removed a published segment');
+      assertInput();
+      return paths;
+    };
+    const decode = async path => {
+      const data = Buffer.from(await (await read(new URL(path, variant))).arrayBuffer());
+      assert.ok(data.length && data[0] === 0x47 && data.length % 188 === 0);
+      decodeFrames(data);
+    };
+    const initial = await segments();
+    await decode(initial[0]);
     await recorder.update(stream.id, 'start', 0, false);
     const [stats, concurrent] = await Promise.all([recorder.liveMedia(stream.id), recorder.liveMedia(stream.id)]);
     assert.deepEqual([stats?.videoCodec, stats?.width, stats?.height], ['h264', 128, 72]);
@@ -109,6 +119,12 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, ass
     await recorder.update(stream.id, 'progress', 2, false);
     assert.deepEqual(await recorder.liveMedia(stream.id), stats);
     assert.deepEqual(requests.probes, [{ LiveStreamId: liveId }]);
+    // Opening reports the first audio/video pair with provisional indices.
+    // Discovering the real indices must not replace the encoder behind this URL.
+    const refreshed = await segments(initial);
+    const next = await until(async () => (await segments(refreshed))[refreshed.length],
+      'The original HLS event stopped growing after track discovery', signal);
+    await decode(next);
     assertInput();
   } finally { await recorder.update(stream.id, 'stop', 2, true); }
   assert.deepEqual(requests.stops, [[channelId, stream.id, stream.mediaSourceId, liveId]]);
@@ -279,7 +295,7 @@ export async function activeRecording(t, { address, username, password, media, f
         });
         await until(() => writers.size === 0, 'Stopping live playback did not release its tuner', t.signal);
         assert.equal(opened, 2, 'Track inspection opened a second tuner');
-        t.diagnostic('Decoded the live MPEG-TS segment and inspected the input tracks on the same tuner');
+        t.diagnostic('Decoded live MPEG-TS segments before and after track inspection on the same HLS event');
       } catch (reason) {
         t.diagnostic(JSON.stringify({ opened, activeInputs: writers.size, scheduled }));
         if (scheduled) {
