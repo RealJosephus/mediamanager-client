@@ -47,7 +47,7 @@ function load(file: string): WorkspacePlugin['openWorkspace'] {
       }
       if (name === 'getResource' && context.fetch && typeof args[0] === 'string' && !closed) {
         // A background subscription must not hold up the renderer's command queue.
-        return context.fetch(args[0]).then(async reply => ({ status: reply.status, text: await reply.text() }));
+        return context.fetch(args[0], { signal: context.signal }).then(async reply => ({ status: reply.status, text: await reply.text() }));
       }
       async function service() {
         if (closed) throw Error('Workspace closed');
@@ -110,7 +110,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
   const options = { availableHostCapabilities: new Set<'webEngine'>(capabilities ? ['webEngine'] : []),
     fetchSource: (base: string, pluginId: string): SourceFetch => async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : input);
-      const origins = list().find(record => record.id === pluginId)?.manifest.networkOrigins;
+      const origins = list().find(record => record.id === pluginId && record.enabled)?.manifest.networkOrigins;
       if (!origins?.includes(base) || !origins.includes(url.origin) || url.protocol !== 'https:' ||
         url.username || url.password || url.hash) throw Error('Undeclared workspace origin');
       const signal = init?.signal ?? (input instanceof Request ? input.signal : new AbortController().signal);

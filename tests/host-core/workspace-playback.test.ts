@@ -35,6 +35,10 @@ test('workspace effects retain settings only for the same plugin, workspace and 
     const store = new ClientMediaStore(db);
     const host: Pick<LibraryHost, 'storage'> = {
       async storage(command) {
+        if (command.operation === 'pluginEnabledStates') return [...await store.listPluginEnabledStates()];
+        if (command.operation === 'setPluginEnabled') {
+          return store.setPluginEnabled(command.pluginId, command.enabled, command.onlyIfUnset);
+        }
         if (command.operation === 'clearScope') {
           if (denyCleanup) throw Error('Storage busy');
           return store.clearPluginStorage(command.pluginId, command.slotId);
@@ -68,7 +72,7 @@ test('workspace effects retain settings only for the same plugin, workspace and 
         effect: (plugin: string) => playbackPluginStorage(services.store, plugin, id),
       };
     }
-    return { close, bind, api: engine.controller, db };
+    return { close, bind, api: engine.controller, db, store };
   }
   const first = await open();
   await first.api.ensureProfile(profileId, { label: 'Movies' });
@@ -93,9 +97,18 @@ test('workspace effects retain settings only for the same plugin, workspace and 
   assert.equal(await other.bind(profileId).effect('independent-shader').get('level'), null);
   other.close();
   const hidden = await open('browser-one', true);
-  const local = hidden.bind('default').effect('independent-shader');
+  assert.throws(() => hidden.bind('default'), /closed/);
+  await hidden.api.ensureProfile(profileId, { label: 'Private', ephemeral: true });
+  const privateScope = hidden.bind(profileId);
+  const local = privateScope.effect('independent-shader');
   assert.equal(await local.get('level'), null);
   await local.set('level', 'temporary');
+  await privateScope.owner.storage({ operation: 'setPluginEnabled', pluginId: 'independent-shader', enabled: true, onlyIfUnset: true });
+  assert.deepEqual(await privateScope.owner.storage({ operation: 'pluginEnabledStates' }), [['independent-shader', true]]);
+  assert.equal((await hidden.store.listPluginEnabledStates()).size, 0);
+  await hidden.store.setPluginEnabled('independent-shader', false);
+  assert.deepEqual(await privateScope.owner.storage({ operation: 'pluginEnabledStates' }), [['independent-shader', false]]);
+  await hidden.store.resetPluginPreference('independent-shader');
   hidden.close();
 
   const reopened = await open();

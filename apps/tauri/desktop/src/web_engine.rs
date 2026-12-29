@@ -531,6 +531,7 @@ struct SystemWebViewBackend {
     covered: bool,
     fullscreen: Option<fullscreen::WindowLease>,
     scope: Option<String>,
+    private_stage: Option<uuid::Uuid>,
     #[cfg(target_os = "linux")]
     layer: Option<gtk::Fixed>,
 }
@@ -627,6 +628,7 @@ impl SystemWebViewBackend {
         self.maintenance = None;
         self.partitions.clear();
         self.scope = None;
+        self.private_stage = None;
     }
 
     fn key(&self, id: &str) -> Result<String, String> {
@@ -634,7 +636,28 @@ impl SystemWebViewBackend {
             return Err("Invalid partition".into());
         }
         let owner = self.scope.as_deref().ok_or("No active web stage")?;
+        if let Some(stage) = self.private_stage {
+            if id == "default" {
+                return Err("Persistent partition unavailable in a private window".into());
+            }
+            // Even a reused profile ID must not resolve to a persistent store,
+            // a download directory or a previous private window's partition.
+            return Ok(format!(
+                "{:x}",
+                md5::compute(format!("{owner}\0private\0{stage}\0{id}"))
+            ));
+        }
         Ok(format!("{:x}", md5::compute(format!("{owner}\0{id}"))))
+    }
+
+    fn profile_key(&self, profile: &Profile) -> Result<String, String> {
+        if self.private_stage.is_some() && !profile.ephemeral {
+            return Err("Expected a private partition".into());
+        }
+        if profile.ephemeral && profile.id == "default" {
+            return Err("Invalid private partition".into());
+        }
+        self.key(&profile.id)
     }
 
     fn build(&mut self, window: &WebviewWindow, profile: &Profile) -> Result<Tab, String> {
@@ -669,10 +692,7 @@ impl SystemWebViewBackend {
         {
             return Err("Invalid website languages".into());
         }
-        let key = self.key(&profile.id)?;
-        if profile.ephemeral && profile.id == "default" {
-            return Err("Invalid private partition".into());
-        }
+        let key = self.profile_key(profile)?;
         if !profile.ephemeral && profile.id != "default" && !named_stores() {
             return Err("Named partitions are unavailable".into());
         }
@@ -1241,7 +1261,7 @@ impl SystemWebViewBackend {
                 tab_id,
                 extension_labels,
             } => {
-                let key = self.key(&profile.id)?;
+                let key = self.profile_key(&profile)?;
                 if profile.ephemeral
                     || self
                         .partitions
@@ -1289,7 +1309,7 @@ impl SystemWebViewBackend {
                 profile,
                 permissions,
             } => {
-                self.key(&profile.id)?;
+                self.profile_key(&profile)?;
                 self.rules
                     .entry(profile.id)
                     .or_default()
@@ -1309,6 +1329,7 @@ impl SystemWebViewBackend {
                 }
                 self.reset();
                 self.scope = Some(scope);
+                self.private_stage = tools::private_window().then(uuid::Uuid::new_v4);
             }
             Open {
                 profile,
@@ -1498,10 +1519,11 @@ impl SystemWebViewBackend {
                     };
                     use windows::core::Interface;
                     use wry::WebViewExtWindows;
-                    let private = self
-                        .partitions
-                        .get(&profile_id)
-                        .is_some_and(|p| p.ephemeral);
+                    let private = self.private_stage.is_some()
+                        || self
+                            .partitions
+                            .get(&profile_id)
+                            .is_some_and(|p| p.ephemeral);
                     let tab = self.build(
                         window,
                         &Profile {
@@ -1713,6 +1735,32 @@ pub(super) async fn web_engine(window: WebviewWindow, request: Request) -> Reply
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_processes_cannot_resolve_persistent_partitions_or_each_others_paths() {
+        let mut engine = SystemWebViewBackend {
+            scope: Some("independent-browser::default".into()),
+            ..Default::default()
+        };
+        let mut profile = Profile {
+            id: "a".repeat(32),
+            ephemeral: false,
+        };
+        let persistent = engine.profile_key(&profile).unwrap();
+        assert!(engine.key("default").is_ok());
+        engine.private_stage = Some(uuid::Uuid::new_v4());
+        assert!(engine.profile_key(&profile).is_err());
+        assert!(engine.key("default").is_err());
+        profile.ephemeral = true;
+        let private = engine.profile_key(&profile).unwrap();
+        assert_ne!(persistent, private);
+        assert_eq!(private, engine.key(&profile.id).unwrap());
+        engine.private_stage = Some(uuid::Uuid::new_v4());
+        assert_ne!(private, engine.profile_key(&profile).unwrap());
+        engine.reset();
+        assert!(engine.key(&profile.id).is_err());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn window_teardown_retires_the_stage_even_during_a_nested_dispatch() {

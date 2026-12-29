@@ -1032,6 +1032,63 @@ test('a separate incognito window never opens the normal session or writes navig
   assert.deepEqual(await storage('web-' + blank.activeProfileId).listKeys(), []);
 });
 
+test('a third-party browser in a private process cannot mount or inspect persisted profiles', async () => {
+  const id = 'independent-browser', profileId = 'c'.repeat(32);
+  const { transport, pages, storage, commands } = environment(id);
+  const persisted = await createWebEngine(transport);
+  await persisted.controller.ensureProfile(profileId, { label: 'Private family account' });
+  await persisted.controller.setProfileValue(profileId, 'history', 'personal');
+  await storage('default').set('ordinary', 'saved');
+  await storage('default').set('website-languages', '["fr-FR"]');
+  const { controller } = await createWebEngine({ ...transport, privateWindow: true, webExtensions: true,
+    storage() { throw Error('A private process touched the profile index'); },
+    async clear() { throw Error('A private process attempted persistent cleanup'); },
+  });
+  const registry = createPluginRuntimeRegistry([{
+    manifest: { id, slot: 'workspace', entry: 'index.mjs', name: 'Other browser', version: '1.0.0', requiredHostCapabilities: ['webEngine'] },
+    async loadModule() {
+      return { async openWorkspace(_values, context) {
+        const api = context.webEngine!;
+        assert.ok(api.privateWindow);
+        assert.equal(api.namedProfiles, false);
+        assert.equal(api.webExtensions, undefined);
+        assert.deepEqual(await api.listProfiles(), []);
+        await assert.rejects(api.ensureProfile(profileId, { label: 'Reopen' }), /private/);
+        await assert.rejects(api.setProfileValue('default', 'history', 'replace'));
+        await assert.rejects(api.getProfileValue(profileId, 'history'));
+        await assert.rejects(api.listDownloads(profileId));
+        await assert.rejects(api.deleteProfile(profileId));
+        await assert.rejects(api.openTab({ url: 'https://example.org/' }));
+        assert.equal(commands.length, 0);
+        assert.deepEqual(await context.storage.listKeys(), []);
+        assert.equal(await context.storage.get('ordinary'), null);
+        await context.storage.set('ordinary', 'temporary');
+        assert.equal(await context.storage.get('ordinary'), 'temporary');
+        assert.deepEqual((await api.browserLanguages!()).tags, ['fr-FR']);
+        await api.browserLanguages!(['es-ES']);
+        assert.deepEqual((await api.browserLanguages!()).tags, ['es-ES']);
+        // A provider may choose the ID of an existing named profile. It still
+        // gets a fresh partition in this process and no data from the namesake.
+        await api.ensureProfile(profileId, { ephemeral: true, label: 'Only this window' });
+        assert.equal(await api.getProfileValue(profileId, 'history'), null);
+        await api.setProfileValue(profileId, 'history', 'this session');
+        const tab = await api.openTab({ profileId, url: 'https://example.org/' });
+        assert.ok(pages.has(tab.tabId));
+        assert.deepEqual(commands.find(item => item.operation === 'open')?.profile, { id: profileId, ephemeral: true });
+        await api.deleteProfile(profileId);
+        await assert.rejects(api.getProfileValue(profileId, 'history'));
+        throw Error('End of private session');
+      } };
+    },
+  }], { availableHostCapabilities: new Set(['webEngine']), scopedWebEngine: () => controller,
+    scopedStorage: (_plugin, slot) => storage(slot) });
+  await assert.rejects(registry.openWorkspace(id), /End of private session/);
+  await registry.disposeAll();
+  assert.equal(await storage('default').get('ordinary'), 'saved');
+  assert.equal(await storage('default').get('website-languages'), '["fr-FR"]');
+  assert.equal(await persisted.controller.getProfileValue(profileId, 'history'), 'personal');
+});
+
 test('a late native open cannot revive retired profiles or disabled script grants', { timeout: 5000 }, async t => {
   for (const change of ['hibernate', 'disable'] as const) {
     const { transport, pages } = environment();

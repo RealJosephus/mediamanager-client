@@ -206,7 +206,7 @@ impl SystemWebViewBackend {
         selection: Option<Selection>,
         tx: Sender,
     ) -> Result<(), String> {
-        self.key(&profile.id)?;
+        self.profile_key(&profile)?;
         if !super::named_stores() {
             return Err("Cannot erase a shared WebKit store".into());
         }

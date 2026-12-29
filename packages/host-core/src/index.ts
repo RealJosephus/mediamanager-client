@@ -678,7 +678,7 @@ export function createPluginRuntimeRegistry(
   }
 
   function makeContext({ manifest: plugin, signal }: { manifest: PluginManifest; signal: AbortSignal }, instanceSlotId = 'default', values?: SourcePluginFieldValues): SourcePluginConnectContext {
-    const storage = options.scopedStorage?.(plugin.id, instanceSlotId) ?? createScopedStorage(backend, plugin.id, instanceSlotId);
+    const saved = options.scopedStorage?.(plugin.id, instanceSlotId) ?? createScopedStorage(backend, plugin.id, instanceSlotId);
     const address = connectionAddress(plugin, values ?? {}) ?? plugin.networkOrigins?.[0];
     const transport = address ? options.fetchSource?.(address, plugin.id) : undefined;
     function granted<T>(run: () => Promise<T>) {
@@ -687,6 +687,7 @@ export function createPluginRuntimeRegistry(
     }
     const grantsWebEngine = hostCaps.has('webEngine') && Boolean(plugin.requiredHostCapabilities?.includes('webEngine'));
     const engine = grantsWebEngine ? options.scopedWebEngine?.(plugin.id, instanceSlotId) : undefined;
+    const storage = engine?.privateWindow ? createScopedStorage(createMemoryBackend(), plugin.id, instanceSlotId) : saved;
     return {
       deviceId,
       appVersion,
@@ -702,7 +703,7 @@ export function createPluginRuntimeRegistry(
       },
       fetch: transport && ((input, init) => granted(() => transport(input, init))),
       webEngine: engine && bindWebEngine(engine, signal, granted, {
-        storage, fetch: transport, preferences: options.webPreferences ?? storage, locale, restricted: !!plugin.webMatches,
+        storage: saved, fetch: transport, preferences: options.webPreferences ?? saved, locale, restricted: !!plugin.webMatches,
       }),
     };
   }

@@ -47,7 +47,9 @@ function lifetime() {
  * the next destructive step in the same catalog as the profile. A failed
  * removal stays unavailable until that step and all following ones commit. */
 export async function createWebProfiles(transport: WebEngineTransport) {
-  const registry = transport.storage('web-index');
+  // A separate private process has no access to the normal partition catalog,
+  // including pending removals. A regular window can still own both types.
+  const registry = transport.privateWindow ? privateStorage() : transport.storage('web-index');
   const records = new Map<string, Saved>();
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
@@ -76,7 +78,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
     }
     return profile;
   }
-  register({ profileId: 'default', label: 'Default', ephemeral: false, builtInDefault: true });
+  if (!transport.privateWindow) register({ profileId: 'default', label: 'Default', ephemeral: false, builtInDefault: true });
   const saved: unknown = JSON.parse(await registry.get('profiles') ?? '[]');
   if (!Array.isArray(saved)) throw Error('Invalid profile catalog');
   for (const item of saved) {
@@ -92,12 +94,12 @@ export async function createWebProfiles(transport: WebEngineTransport) {
   }
   function playbackProfile(profileId: string): WebPlaybackProfile {
     const life = current(profileId);
-    const ephemeral = profiles.get(profileId)!.ephemeral || transport.privateWindow;
+    const ephemeral = profiles.get(profileId)!.ephemeral;
     const index = stores.get(profileId)!;
     const effects = playback.get(life.signal) ?? new Map<string, ScopedStorage>();
     playback.set(life.signal, effects);
     return {
-      profileId, signal: life.signal,
+      profileId, ephemeral, signal: life.signal,
       storage(pluginId) {
         life.signal.throwIfAborted();
         if (!effectId.test(pluginId)) throw Error('Invalid playback plugin');
@@ -136,6 +138,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
         return existing;
       }
       const ephemeral = opts.ephemeral === true;
+      if (transport.privateWindow && !ephemeral) throw Error('A private window requires an in-memory profile');
       if (ephemeral && transport.privateProfiles !== true) throw Error('In-memory profiles are unavailable');
       if (typeof id !== 'string' || !/^[0-9a-f]{32}$/u.test(id) || (!ephemeral && !transport.namedProfiles)) throw Error('Invalid profile');
       const label = opts.label?.trim();

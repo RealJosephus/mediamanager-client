@@ -19,6 +19,7 @@ type FrameSelection = NonNullable<WebEngineController['setFrameCaptureTarget']>;
 
 export interface WebPlaybackProfile {
   readonly profileId: string;
+  readonly ephemeral: boolean;
   readonly signal: AbortSignal;
   storage(pluginId: string): ScopedStorage;
 }
@@ -96,12 +97,31 @@ export interface HostWebEngine extends WebEngineController {
   setFilterRules?(rulesText: string): Promise<{ ruleCount: number }>;
 }
 
+// Private windows can inherit the host's filter and language choices. Their
+// edits stay in this activation. The plugin does not get the underlying store.
+function privatePreferences(base: ScopedStorage): ScopedStorage {
+  const pending = new Map<string, string | null>();
+  return {
+    async get(key) { return pending.has(key) ? pending.get(key)! : base.get(key); },
+    async set(key, value) { pending.set(key, value); },
+    async delete(key) { pending.set(key, null); },
+    async listKeys() {
+      const keys = new Set(await base.listKeys());
+      for (const [key, value] of pending) {
+        if (value === null) keys.delete(key);
+        else keys.add(key);
+      }
+      return [...keys];
+    },
+  };
+}
+
 /** Grant only SDK operations for the current lifetime. Even an uncooperative
  * provider cannot retain a controller or an opening tab across disable/enable. */
 export function bindWebEngine(engine: HostWebEngine, signal: AbortSignal,
   grant: <T>(run: () => Promise<T>) => Promise<T>,
   services: FilterServices & { preferences: ScopedStorage; locale: string; restricted: boolean }): WebEngineController {
-  const languages = webLanguages(services.preferences, services.locale);
+  const languages = webLanguages(engine.privateWindow ? privatePreferences(services.preferences) : services.preferences, services.locale);
   const views = new Map<string, string>();
   const release = (id: string) => { void engine.closeTab(id).catch(() => {}); };
   signal.addEventListener('abort', () => {
@@ -154,10 +174,13 @@ export function bindWebEngine(engine: HostWebEngine, signal: AbortSignal,
     granted.canSleepTab = (...args) => grant(() => engine.canSleepTab!(...args));
   }
   if (engine.setFilterRules) {
-    const filters = createContentFilters(services, signal, text => engine.setFilterRules!(text), languages);
+    const state = engine.privateWindow ? { ...services, storage: privatePreferences(services.storage) } : services;
+    const filters = createContentFilters(state, signal, text => engine.setFilterRules!(text), languages);
     granted.contentFilters = command => grant(() => filters(command));
   }
-  if (engine.webExtensions) granted.webExtensions = (...args) => grant(() => engine.webExtensions!(...args));
+  if (!services.restricted && !engine.privateWindow && engine.webExtensions) {
+    granted.webExtensions = (...args) => grant(() => engine.webExtensions!(...args));
+  }
   if (engine.listUserscripts) granted.listUserscripts = id => grant(() => engine.listUserscripts!(id));
   if (engine.registerUserscript) granted.registerUserscript = (...args) => grant(() => engine.registerUserscript!(...args));
   if (engine.removeUserscript) granted.removeUserscript = (...args) => grant(() => engine.removeUserscript!(...args));
@@ -426,7 +449,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     backend: 'system-webview',
     defaultContentMode: transport.defaultContentMode ?? 'desktop',
     userAgents: !policy && transport.nativeUserAgent ? browserAgents(transport.nativeUserAgent) : undefined,
-    namedProfiles: transport.namedProfiles,
+    namedProfiles: !transport.privateWindow && transport.namedProfiles,
     privateProfiles: transport.privateProfiles === true,
     privateWindow: transport.privateWindow,
     dataRemoval: removal,
@@ -689,7 +712,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }
     },
   };
-  if (transport.webExtensions && !policy) {
+  if (transport.webExtensions && !policy && !transport.privateWindow) {
     controller.webExtensions = async (profileId, command) => {
       const profile = partition(profileId);
       if (profile.ephemeral) throw Error('Extensions are not available in private profiles');

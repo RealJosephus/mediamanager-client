@@ -20,16 +20,27 @@ export function workspaceEffectStorage(host: Pick<LibraryHost, 'storage'>, works
 export function workspacePlaybackHost(host: Pick<LibraryHost, 'storage'>, profile: WebPlaybackProfile, owner: AbortSignal) {
   const lifetime = AbortSignal.any([owner, profile.signal]);
   const stores = new Map<string, ScopedStorage>();
+  const temporary = new Set<string>();
   return {
     lifetime,
     async fetch() { throw Error('forbidden'); },
     async storage(command) {
       lifetime.throwIfAborted();
-      if (command.operation === 'pluginEnabledStates' ||
-          command.operation === 'setPluginEnabled' && command.onlyIfUnset && command.enabled) {
+      if (command.operation === 'pluginEnabledStates') {
         const reply = await host.storage(command);
         lifetime.throwIfAborted();
-        return reply;
+        if (!temporary.size) return reply;
+        const states = new Map(reply as [string, boolean][]);
+        for (const id of temporary) if (!states.has(id)) states.set(id, true);
+        return [...states];
+      }
+      if (command.operation === 'setPluginEnabled' && command.onlyIfUnset && command.enabled) {
+        // A private selection must not leave a record in the application's
+        // plugin settings. An explicit setting always overrides this overlay.
+        if (profile.ephemeral) { temporary.add(command.pluginId); return; }
+        await host.storage(command);
+        lifetime.throwIfAborted();
+        return;
       }
       if (!('slotId' in command) || command.slotId !== profile.profileId) throw Error('forbidden');
       if (command.operation === 'linkPlaybackPlugin') {
