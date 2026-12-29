@@ -3,7 +3,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { editionFor, playbackFailure, type Preselection } from '@mediamanager/app-state/video';
 import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
-import { canReplaceStream, reportClock, type StreamClock, type StreamPlayback } from './stream-playback.ts';
+import { canReplaceStream, protectedStream, reportClock, type StreamClock, type StreamPlayback } from './stream-playback.ts';
 import { openSubtitleChoice } from './subtitle-choice.ts';
 import { videoContext, type VideoResources } from './video-context.ts';
 
@@ -83,7 +83,8 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
       } catch (reason) { fail(reason); }
     };
     render({
-      stream, group, position, refreshStream: hub.refreshStream, ...videoContext(hub, movie, stream), ...choice,
+      stream: protectedStream(stream, movie.protectedContent), growingRecording: movie.growingRecording,
+      group, position, refreshStream: hub.refreshStream, ...videoContext(hub, movie, stream), ...choice,
       restoreAudio: !mediaSourceId || mediaSourceId === stream.mediaSourceId ? audio : undefined, levels, restoreRendition,
       failed(reason) { if (current() && !switching) fail(reason); },
       switchStream: canReplaceStream(stream, !movie.growingRecording, movie.protectedContent) ? changeStream : undefined,

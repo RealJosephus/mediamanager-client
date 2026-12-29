@@ -1,6 +1,6 @@
 import type { LibraryStream } from '@mediamanager/app-state/library';
 import type { PlaybackLevels } from '@mediamanager/app-state/playback-levels';
-import type { LocalRecovery } from '@mediamanager/app-state/playback-recovery';
+import { mediaFailureCode, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import type { TrackDelays as Delays } from '@mediamanager/app-state/track-delay';
 import type { ManifestSubtitle, SubtitleLayout, SubtitlePair } from '@mediamanager/app-state/subtitle-layout';
 import type { QualityOption } from '@mediamanager/plugin-sdk';
@@ -40,8 +40,24 @@ export function canReplaceStream(stream: Pick<LibraryStream, 'isLive' | 'protect
   return onDemand && !stream.isLive && !stream.protectedContent && !protectedContent;
 }
 
+// Protection may be declared on the title or on the negotiated stream. A
+// fresh signed address for that stream cannot relax the original restriction.
+export function protectedStream(stream: LibraryStream, protectedContent?: boolean): LibraryStream {
+  return protectedContent && !stream.protectedContent ? { ...stream, protectedContent: true } : stream;
+}
+
+// The server route is an alternative for a failed initial media open. An
+// HTTP response belongs to the source's retry policy, including 408 and 5xx.
+export function startupFallback(stream: LibraryStream, reason: unknown, controlled: boolean, growing?: boolean) {
+  if (!stream.fallbackUrl || controlled || stream.accessSignal?.aborted || !canReplaceStream(stream, !growing)) return;
+  if (reason && typeof reason === 'object' && 'status' in reason && typeof reason.status === 'number' && reason.status >= 400) return;
+  const code = mediaFailureCode(reason);
+  if (code === 'media-open' || code === 'media-format') return stream.fallbackUrl;
+}
+
 export interface StreamPlayback<State extends StreamClock = StreamClock> {
   stream: LibraryStream;
+  growingRecording?: boolean;
   pictureActive?(active: boolean): void;
   failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
   localRecovery?: LocalRecovery;

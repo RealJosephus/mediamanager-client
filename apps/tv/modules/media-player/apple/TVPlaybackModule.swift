@@ -282,7 +282,9 @@ final class TVPlaybackView: ExpoView {
             resumePaused = ended || state["paused"] as? Bool != false
             if ended {
                 let duration = state["duration"] as? Double
-                if let duration, duration > 0 { resumePosition = duration }
+                // The network session owner distinguishes an archived movie
+                // from the temporary end of a growing recording.
+                if !networkSource, let duration, duration > 0 { resumePosition = duration }
                 endedPicture = (resumePosition, duration)
                 _ = mm_ios_player_set_paused(player, true)
             }

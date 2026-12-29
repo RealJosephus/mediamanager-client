@@ -4,7 +4,7 @@ import { osdScrims, skipSeconds, skipSteps, skipTarget } from '@mediamanager/hos
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { applySoundCommand, maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
 import type { DeviceTransport, LibraryMovie } from '@mediamanager/app-state/library';
-import type { StreamClock, StreamPlayback, TrackDelays } from './stream-playback';
+import { protectedStream, startupFallback, type StreamClock, type StreamPlayback, type TrackDelays } from './stream-playback';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { useSegmentSkip, skipSegmentLabel } from '@mediamanager/app-state/timeline';
@@ -235,7 +235,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
           return;
         }
         snapshot.current = undefined;
-        setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
+        setNetwork({ ...network, stream: protectedStream(retainVideoQuality(next, latest?.qualityId), network.stream.protectedContent),
           restoreRendition: latest?.state.rendition ?? network.restoreRendition,
           position: next.isLive ? 0 : saved?.time ?? network.position,
           paused: saved?.paused ?? (leftScreen || network.paused), delays: latest?.delays ?? network.delays,
@@ -827,9 +827,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         const handle = surface.current;
         const expired = network?.stream.expiresAtMs !== undefined && Date.now() >= network.stream.expiresAtMs;
         if (expired && snapshot) return; // The lease owns the single stop and final report.
-        if (!expired && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
+        const fallback = network && startupFallback(network.stream, reason, !!group, network.growingRecording);
+        if (!expired && handle && !nativeAudio && network && fallback && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
-          remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, openPaused,
+          remoteOpen.current = handle.openNetwork(fallback, item.name, network.position, openPaused,
             !!network.stream.protectedContent, sourceOptions);
           void remoteOpen.current.catch(() => undefined);
         } else {
@@ -958,7 +959,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const report = pictureReport.current;
     if (network && report?.state.trackRevision === event.revision) {
       const { state, tracks } = report;
-      const output = { ...state, time: event.ended && state.duration > 0 ? state.duration : event.time,
+      const output = { ...state, time: event.time,
         paused: event.paused, ended: event.closed && event.ended && !network.stream.isLive,
         pictureClosed: event.closed, pictureInPictureActive: event.active };
       if (snapshot?.current) snapshot.current.state = output;

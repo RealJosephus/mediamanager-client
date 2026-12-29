@@ -4,7 +4,7 @@ import type { TrackPreferences } from '@mediamanager/i18n';
 import type { QualityOption, SourceChannelEntry, SourceDisplaySettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
 import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
-import { canReplaceStream, reportClock, type StreamPlayback, type StreamClock as PlaybackState } from './stream-playback.ts';
+import { canReplaceStream, protectedStream, reportClock, type StreamPlayback, type StreamClock as PlaybackState } from './stream-playback.ts';
 import { openSubtitleChoice } from './subtitle-choice.ts';
 import { refreshRecording, videoContext, type VideoResources } from './video-context.ts';
 
@@ -146,7 +146,8 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         await open(change ? undefined : stream);
       }
       render({ kind: 'playing', revision: generation, movie: video, network: {
-        stream, localRecovery, refreshStream: hub.refreshStream, liveMedia: recording ? undefined : hub.liveMedia,
+        stream: protectedStream(stream, video?.protectedContent), growingRecording: !!recording && !onDemand,
+        localRecovery, refreshStream: hub.refreshStream, liveMedia: recording ? undefined : hub.liveMedia,
         pictureActive(value) { if (valid()) session.pictureActive = value; },
         position: restore.position, paused: restore.paused,
         restoreAudio: !restore.mediaSourceId || restore.mediaSourceId === stream.mediaSourceId ? restore.restoreAudio : undefined,

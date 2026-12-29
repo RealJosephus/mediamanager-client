@@ -41,7 +41,7 @@ import { FileLibrary } from './FileLibrary';
 import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { canReplaceStream, reportClock, type TrackDelays } from './stream-playback';
+import { canReplaceStream, protectedStream, reportClock, type TrackDelays } from './stream-playback';
 import { openSubtitleChoice } from './subtitle-choice';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Linking, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
@@ -776,7 +776,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       : { restoreSubtitle: resume.subtitleStreamIndex, delays: resume.delays };
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
-      network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels,
+      network: { stream: protectedStream(stream, target.protectedContent), growingRecording: target.growingRecording,
+        position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels,
         ...videoContext(hub, target, stream),
         bindTransport: receiver ? receive => {
           session.transport = receive;

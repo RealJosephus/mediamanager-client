@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { tuneTelevision, type TelevisionPlayback } from '../../apps/tv/live-playback.ts';
+import { protectedStream, startupFallback } from '../../apps/tv/stream-playback.ts';
 import { opensGuide } from '../../packages/app-state/src/video.ts';
 
 type Hub = Parameters<typeof tuneTelevision>[0];
@@ -168,6 +169,7 @@ test('a guide retry reauthorizes the archived version and applies its playback, 
   await setImmediate();
   const loading = run.network();
   assert.equal(loading.position, 0);
+  assert.equal(loading.growingRecording, true);
   assert.equal(run.calls[0]![4]!.growingRecording, true);
   assert.equal(run.calls[0]![4]!.watchItem, undefined);
   assert.deepEqual(run.resources, []);
@@ -180,6 +182,7 @@ test('a guide retry reauthorizes the archived version and applies its playback, 
   await setImmediate();
   const archived = run.network(), request = run.calls[1]![4]!;
   assert.equal(queries, 2);
+  assert.equal(archived.growingRecording, false);
   assert.equal(archived.position, 12);
   assert.equal(archived.paused, true);
   assert.equal(request.growingRecording, undefined);
@@ -353,6 +356,9 @@ test('the protected flag on an authorized edition also blocks decoder retries an
   await setImmediate();
   const network = run.network();
   assert.equal(network.switchStream, undefined);
+  assert.equal(network.stream.protectedContent, true);
+  const renewed = { ...network.stream, url: 'https://media.example/renewed', protectedContent: false };
+  assert.equal(protectedStream(renewed, network.stream.protectedContent).protectedContent, true);
   assert.equal(run.calls[0]?.[4]?.supportsExternalAudio, false);
   network.observe(state, tracks);
   network.failed!('media-decoder', delays, levels);
@@ -362,5 +368,27 @@ test('the protected flag on an authorized edition also blocks decoder retries an
   assert.equal(failure.transcode, undefined);
   assert.equal(run.calls.length, 1);
   assert.deepEqual(run.reports.at(-1), ['stream-1', 'stop', state.time, true, await tracks(), false, 60, undefined]);
+  run.close();
+});
+
+test('a TV startup route fallback must not replay HTTP failures or bypass the owner of the input', async () => {
+  const run = setup();
+  await setImmediate();
+  const grant = new AbortController();
+  const stream = { ...run.network().stream, fallbackUrl: 'https://media.example/original', accessSignal: grant.signal };
+  assert.equal(startupFallback(stream, 'media-open', false), stream.fallbackUrl);
+  assert.equal(startupFallback(stream, Error('Native: media-format'), false), stream.fallbackUrl);
+  for (const status of [401, 403, 404, 408, 429, 500, 503]) {
+    assert.equal(startupFallback(stream, Error('Native: media-http-' + status), false), undefined);
+    assert.equal(startupFallback(stream, Object.assign(Error('media-open'), { status }), false), undefined);
+  }
+  for (const reason of ['expired', 'configuration-changed', 'forbidden', 'media-decoder', 'media-video-output'])
+    assert.equal(startupFallback(stream, reason, false), undefined);
+  assert.equal(startupFallback(stream, 'media-open', true), undefined);
+  assert.equal(startupFallback(stream, 'media-open', false, true), undefined);
+  assert.equal(startupFallback({ ...stream, isLive: true }, 'media-open', false), undefined);
+  assert.equal(startupFallback(protectedStream(stream, true), 'media-open', false), undefined);
+  grant.abort();
+  assert.equal(startupFallback(stream, 'media-open', false), undefined);
   run.close();
 });
