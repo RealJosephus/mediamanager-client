@@ -102,16 +102,20 @@ try:
     wait_pixels(magenta, inset=True)
     adb("shell", "settings", "put", "system", "user_rotation", "1")
     wait_pixels(magenta, landscape=True)
+    tap("End")
+    wait_event(b"Detached completed document")
+    wait_event(b"Playing from a MediaStore descriptor", 2)
+    wait_pixels(green, landscape=True)
     tap("Stop")
     wait_pixels((0, 0, 0))
     tap("Document")
     wait_pixels(green, landscape=True)
-    wait_event(b"Playing from a MediaStore descriptor", 2)
+    wait_event(b"Playing from a MediaStore descriptor", 3)
     tap("Close")
     wait_pixels((0, 0, 0))
     logs = wait_event(b"Closed the video surface").decode()
     print(logs)
-    assert "Stopped document" in logs and logs.count("Playing from a MediaStore descriptor") >= 2
+    assert "Stopped document" in logs and logs.count("Playing from a MediaStore descriptor") >= 3
     assert "Released the MediaStore document" in logs
     assert '"output":"gpu-next"' in logs and '"context":"android"' in logs and "Closed the video surface" in logs
 except Exception:

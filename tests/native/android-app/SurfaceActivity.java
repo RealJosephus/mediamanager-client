@@ -61,7 +61,7 @@ public final class SurfaceActivity extends Activity {
         controls.loadDataWithBaseURL(null, "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             + "<style>body{margin:0}nav{display:flex;position:fixed;bottom:0;width:100%;height:64px}"
             + "button{flex:1;min-width:0;padding:0}</style><nav>" + button("Document") + button("Pause") + button("Resize") + button("Seek")
-            + button("Recreate") + button("Stop") + button("Close") + "</nav><script>"
+            + button("Recreate") + button("End") + button("Stop") + button("Close") + "</nav><script>"
             + "function layout(){const buttons={};for(const b of document.querySelectorAll('button')){"
             + "const r=b.getBoundingClientRect();buttons[b.textContent]=[(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight]}"
             + "transport.layout(JSON.stringify(buttons))}addEventListener('resize',()=>requestAnimationFrame(layout));"
@@ -106,9 +106,15 @@ public final class SurfaceActivity extends Activity {
                 surface.setDocumentLabel("Local file");
                 if (!"Local file".equals(status().optString("title"))) throw new IllegalStateException("Stale document label");
                 surface.openDocument(document);
-                observeDocument(0);
+                observeDocument(0, false);
                 return;
             case "Seek": surface.seek(40); break;
+            case "End":
+                long playing = status().optLong("trackRevision");
+                if (!surface.seekTrack(playing, 59)) throw new AssertionError("Could not seek to the final second");
+                surface.setPaused(false);
+                detachAfterEnd(playing, 0);
+                return;
             case "Stop":
                 surface.stop();
                 JSONObject empty = status();
@@ -151,16 +157,19 @@ public final class SurfaceActivity extends Activity {
         report(name + " at " + surface.currentTime() + " seconds " + surface.statistics());
     }
 
-    private void observeDocument(int attempts) {
+    private void observeDocument(int attempts, boolean replay) {
         stage.postDelayed(() -> {
             JSONObject state = status();
-            if (state.optDouble("time") > 0.1 && Math.abs(state.optDouble("duration") - 60) < 0.2
+            if (state.optDouble("time") > 0.1 && state.optDouble("time") < 30 && Math.abs(state.optDouble("duration") - 60) < 0.2
                     && "MediaManager surface fixture.mkv".equals(state.optString("title"))
                     && !state.optBoolean("paused") && !state.optBoolean("ended")
                     && surface.statistics().contains("ffv1") && FixtureDocuments.openHandles(getContentResolver(), document) > 0) {
-                checkDelays(0, 0);
+                if (replay) {
+                    checkLevels();
+                    checkDelays(12500, -125000);
+                } else checkDelays(0, 0);
                 report("Playing from a MediaStore descriptor " + state);
-            } else if (attempts < 80) observeDocument(attempts + 1);
+            } else if (attempts < 80) observeDocument(attempts + 1, replay);
             else report("Document did not start " + state + " " + surface.statistics()
                 + " handles=" + FixtureDocuments.openHandles(getContentResolver(), document));
         }, 150);
@@ -205,6 +214,48 @@ public final class SurfaceActivity extends Activity {
                     }
                 }, 650);
             } else if (attempts < 80) observeRestoredSurface(attempts + 1);
+        }, 150);
+    }
+
+    private void detachAfterEnd(long revision, int attempts) {
+        stage.postDelayed(() -> {
+            // Deliberately do not poll status() or finalClock() after
+            // starting playback. Only the Surface callback can observe EOF.
+            if (surface.currentTime() < 59.6) {
+                if (attempts > 64) throw new AssertionError("The document did not reach the last frames");
+                detachAfterEnd(revision, attempts + 1);
+                return;
+            }
+            stage.postDelayed(() -> {
+                FrameLayout.LayoutParams size = (FrameLayout.LayoutParams) surface.getLayoutParams();
+                stage.removeView(surface);
+                stage.post(() -> {
+                    JSONObject clock = finalClock();
+                    if (clock == null || clock.optLong("trackRevision") != revision || !clock.optBoolean("ended")
+                            || !(clock.optDouble("time") >= 59.6) || !(Math.abs(clock.optDouble("duration") - 60) < .2))
+                        throw new AssertionError("Lost EOF on surface destruction: " + clock);
+                    report("Detached completed document " + clock);
+                    stage.addView(surface, 0, size);
+                    replayAfterEnd(revision, 0);
+                });
+            }, 1200);
+        }, 150);
+    }
+
+    private void replayAfterEnd(long previous, int attempts) {
+        stage.postDelayed(() -> {
+            JSONObject state = status();
+            long revision = state.optLong("trackRevision");
+            if (revision == 0 || state.optBoolean("buffering")) {
+                if (attempts > 64) throw new AssertionError("No replacement surface " + state);
+                replayAfterEnd(previous, attempts + 1);
+                return;
+            }
+            if (revision == previous || !state.optBoolean("ended") || !(state.optDouble("time") >= 59.6)
+                    || surface.seekTrack(previous, 20) || !surface.seekTrack(revision, 0))
+                throw new AssertionError("Invalid completed document after recreation: " + state);
+            surface.setPaused(false);
+            observeDocument(0, true);
         }, 150);
     }
 
