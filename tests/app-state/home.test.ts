@@ -9,7 +9,7 @@ import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-sta
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogLyricChoices, catalogQueryFilters, catalogResultTab, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogLyricChoices, catalogMetadataChoices, catalogQueryFilters, catalogResultTab, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -223,6 +223,34 @@ test('resolution and required feature choices follow all active video sources', 
   assert.deepEqual(catalogFilters({ resolution: menu.resolution('4k'), videoFeatures: menu.selected(['extras']) }, t),
     [{ key: 'resolution', label: 'catalog:ultra' }, { key: 'videoFeatures', label: 'catalog:featureList catalog:featureExtras' }]);
   assert.deepEqual(catalogVideoChoices([{ view }, {}], t).features, []);
+});
+
+test('metadata conditions use only shared fields, move conflicting choices and reset at episode scope', () => {
+  const fields = [{ value: 'overview', label: 'Plot' }, { value: 'external', label: 'External ID' }];
+  const view: CatalogView['view'] = { id: 'cinema', name: 'Drama', kind: 'series',
+    defaultLandingTab: 'series', tabs: ['series', 'episodes'], defaultSort: 'title', defaultViewShape: 'poster',
+    collectionGrouping: 'none', excludeFromHome: false, metadataFilters: { series: { fields, lock: true } } };
+  const targets = [{ view, tab: 'series' as const }];
+  const t = (key: string, ..._args: unknown[]) => key;
+  const other = { view: { ...view, metadataFilters: { series: { fields: fields.slice(1) } } }, tab: 'series' as const };
+  const shared = catalogMetadataChoices([...targets, other], t);
+  assert.deepEqual(shared.fields, fields.slice(1));
+  assert.deepEqual(shared.locks, []);
+  assert.deepEqual(catalogMetadataChoices([...targets, { tab: 'series' }], t).conditions, []);
+  const menu = catalogMetadataChoices(targets, t);
+  const present = menu.change({ favorite: true, groupCollections: true }, 'hasMetadata', ['external', 'overview']);
+  const missing = menu.change(present, 'missingMetadata', ['overview']);
+  const unlocked = menu.lock(missing, 'unlocked');
+  assert.equal(unlocked.metadataLocked, false);
+  assert.equal(menu.canGroup(unlocked), false);
+  assert.equal(unlocked.groupCollections, undefined);
+  assert.deepEqual(unlocked.hasMetadata, ['external']);
+  assert.deepEqual(unlocked.missingMetadata, ['overview']);
+  assert.deepEqual(catalogFilters(unlocked, t, undefined, [], targets).map(row => row.label),
+    ['catalog:favorites', 'catalog:metadataLock · catalog:unlocked', 'catalog:hasMetadata · External ID', 'catalog:missingMetadata · Plot']);
+  assert.equal(menu.lock(unlocked, 'any').metadataLocked, undefined);
+  const episodes = catalogVideoChoices(targets, t).filterLevel(unlocked, 'episodes');
+  assert.deepEqual(catalogFilters(episodes, t).map(row => row.key), ['favorite', 'allEpisodes']);
 });
 
 test('series filters switch the request type without a duplicate episode tab and respect mixed sources', () => {

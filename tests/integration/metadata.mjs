@@ -159,8 +159,22 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.equal(after.CommunityRating, edits.rating);
   const movies = model.library.views.find(view => view.kind === 'movies' && view.name === 'Movies');
   assert.ok(movies);
+  const tab = movies.tabs.includes('movies') ? 'movies' : 'videos';
+  assert.ok(movies.metadataFilters[tab].lock);
+  const matches = async filters => {
+    const result = await source.libraryPage(model.revision, { viewId: movies.id, tab, offset: 0, limit: 48, filters });
+    return result.entries.some(row => row.id === id);
+  };
+  assert.equal(await matches({ hasMetadata: ['overview', 'imdb'], metadataLocked: !!after.LockData }), true);
+  for (const field of ['overview', 'imdb']) assert.equal(await matches({ missingMetadata: [field] }), false, field);
+  assert.equal(await matches({ metadataLocked: !after.LockData }), false);
+  if (kind !== 'emby') {
+    const rating = after.OfficialRating ? 'hasMetadata' : 'missingMetadata';
+    assert.equal(await matches({ [rating]: ['official-rating'] }), true);
+    assert.equal(await matches({ [after.OfficialRating ? 'missingMetadata' : 'hasMetadata']: ['official-rating'] }), false);
+  }
   const ranked = await source.libraryPage(model.revision, {
-    viewId: movies.id, tab: movies.tabs.includes('movies') ? 'movies' : 'videos',
+    viewId: movies.id, tab,
     sort: 'rating', descending: true, offset: 0, limit: 48,
   });
   const edited = ranked.entries.find(row => row.id === id);
@@ -194,6 +208,8 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.deepEqual(names(final.TagItems ?? final.Tags), names(original.TagItems ?? original.Tags));
   assert.deepEqual([...restored.values.fieldLocks].sort(), [...first.values.fieldLocks].sort());
   assert.equal(restored.values['provider:imdb'], first.values['provider:imdb']);
+  assert.equal(await matches({ missingMetadata: ['imdb'] }), !first.values['provider:imdb']);
+  assert.equal(await matches({ missingMetadata: ['overview'] }), !original.Overview);
   return restored;
 }
 

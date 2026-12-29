@@ -2,6 +2,7 @@
 import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 import { applyFilters, fetchFilters } from './library-filters.mjs';
 import { movieRecommendations } from './movie-recommendations.mjs';
+import { applyMetadataFilters } from './metadata-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
@@ -183,6 +184,11 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   if (typeof filters.favorite === 'boolean') params.set('IsFavorite', String(filters.favorite));
   if (filters.resumable) params.set('Filters', 'IsResumable');
   const selection = applyFilters(params, filters, { variant, modern, native, extendedVideo });
+  const metadata = applyMetadataFilters(params, view, tab, filters);
+  if (metadata && !filters.duplicates && mainTab === 'movies') {
+    // A collection card cannot represent the metadata or lock of the matching film.
+    params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', 'false');
+  }
   if (filters.duplicates) {
     if (!view.duplicateTabs?.includes(tab)) throw new Error('request');
     params.set('IsDuplicate', 'true');
@@ -194,7 +200,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   }
   if (selection === 'empty') return { entries: [], next: null };
   if (native && (selection === 'media' || filters.lyrics !== undefined || filters.duplicates)) path = 'emby/' + path;
-  if (!filters.duplicates && filters.groupCollections !== undefined) {
+  if (!filters.duplicates && !metadata && filters.groupCollections !== undefined) {
     if (view.collectionGrouping !== 'optional' || typeof filters.groupCollections !== 'boolean'
       || !['movies', 'series', 'mixed'].includes(mainTab)) throw new Error('request');
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', String(filters.groupCollections));

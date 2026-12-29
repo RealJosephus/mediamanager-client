@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogCount, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices, catalogResultTab, type CatalogSelection as Filters,
+import { catalogCount, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices, catalogMetadataChoices, catalogResultTab, type CatalogSelection as Filters,
   defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
@@ -292,7 +292,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
     excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined },
     foreground, visitFolder, popup === 'filters' ? filterDraft : undefined);
-  const applied = appliedFilters(pages.facets.menus);
+  const applied = appliedFilters(pages.facets.menus, pages.targets);
   const slots = local && foreground && !link ? actions.offline?.slots ?? [] : [];
   const stored = useDownloadEntries(actions.source, slots);
   const needle = term.toLocaleLowerCase();
@@ -646,6 +646,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     {popup === 'filters' && canFilter && <FilterPanel values={filterDraft} change={editFilters} facets={pages.facets}
       film={film || catalogResultTab(tab, filterDraft) === 'episodes'} playbackFilter={playbackFilter}
       video={catalogVideoChoices(pages.filterTargets, t, tab)}
+      metadata={catalogMetadataChoices(pages.filterTargets, t)}
       duplicates={pages.canFilterDuplicates}
       lyrics={catalogLyricChoices(pages.targets, t)}
       hdr={pages.filterTargets.every(item => item.view?.canFilterHdr)}
@@ -654,8 +655,9 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   </section>;
 }
 
-function FilterPanel({ values, change, facets, film, playbackFilter, group, hdr, video, lyrics, duplicates, close, apply }: {
+function FilterPanel({ values, change, facets, film, playbackFilter, group, hdr, video, lyrics, duplicates, metadata, close, apply }: {
   duplicates: boolean;
+  metadata: ReturnType<typeof catalogMetadataChoices>;
   values: Filters; change(next: Filters): void; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
   lyrics: ReturnType<typeof catalogLyricChoices>;
   video: ReturnType<typeof catalogVideoChoices>;
@@ -704,7 +706,12 @@ function FilterPanel({ values, change, facets, film, playbackFilter, group, hdr,
         {lyrics && <ChoiceMenu<string> label={t('library:lyrics')} choices={lyrics}
           value={lyrics.find(choice => choice.present === values.lyrics)?.value}
           onChange={next => change({ ...values, lyrics: lyrics.find(choice => choice.value === next)?.present })} />}
-        {group && !values.duplicates && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
+        {metadata.conditions.map(({ key, label }) => <MultiChoiceMenu<string> key={key} label={label} placeholder={t('catalog:any')}
+          choices={metadata.fields} value={values[key] ?? []} onChange={next => change(metadata.change(values, key, next))} />)}
+        {!!metadata.locks.length && <ChoiceMenu<string> label={t('catalog:metadataLock')} choices={metadata.locks}
+          value={metadata.locks.find(choice => choice.locked === values.metadataLocked)?.value}
+          onChange={next => change(metadata.lock(values, next))} />}
+        {group && metadata.canGroup(values) && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
           choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
           onChange={value => change({ ...values, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
       </div>

@@ -33,6 +33,21 @@ appear in several groups. Within a group each reference must be unique.
 Selecting a group uses the source's order and the account that supplied it.
 The combined view can merge matching titles across authorized accounts.
 
+## Metadata filters
+
+Publish `metadataFilters[tab]` for each library tab that can filter by metadata.
+List supported fields as stable semantic values and localized labels. Use
+`overview`, `official-rating`, `imdb`, `tmdb` and `tvdb` for the corresponding
+shared fields. Namespace source-specific values to avoid cross-source matches.
+Set `lock` when the tab also supports the item's metadata lock.
+
+The host offers fields shared by all selected libraries. Every field in
+`hasMetadata` must be present and every field in `missingMetadata` must be
+absent. An omitted `metadataLocked` selects either state. Explicit `false`
+selects unlocked items. Apply these conditions before paging and counting.
+Reject conflicting, duplicate or unadvertised conditions. Return individual
+matching films when a collection would hide the metadata being reviewed.
+
 ## Revisions and pages
 
 Issue a fresh opaque revision for each presentation, scoped to the current account and presentation request. A new presentation invalidates earlier page and editor requests. Recheck the revision after asynchronous work and fail with `configuration-changed` if it is stale. Use stable section identities within a revision. One source block can expand into several visible sections. Return its origin ID where available.

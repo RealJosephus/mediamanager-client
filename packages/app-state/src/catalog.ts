@@ -57,6 +57,9 @@ function changeSeriesScope(previous: CatalogSelection, episodes: boolean): Catal
   if ((catalogResultTab('series', previous) === 'episodes') !== episodes) {
     for (const name of facetNames) delete filters[name];
     delete filters.duplicates;
+    delete filters.hasMetadata;
+    delete filters.missingMetadata;
+    delete filters.metadataLocked;
     delete filters.resolution;
     delete filters.videoFeatures;
     delete filters.hdr;
@@ -224,14 +227,58 @@ export function catalogLyricChoices(targets: readonly { view?: SourceLibraryView
 }
 
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
+type MetadataTarget = { view?: SourceLibraryView; tab?: SourceLibraryTab };
+function metadataSupport(target: MetadataTarget) {
+  return target.tab ? target.view?.metadataFilters?.[target.tab] : undefined;
+}
+
+export function catalogMetadataChoices(targets: readonly MetadataTarget[], t: typeof message) {
+  const supported = targets.map(metadataSupport);
+  const fields = (supported[0]?.fields ?? []).filter(field =>
+    supported.every(row => row?.fields.some(choice => choice.value === field.value)));
+  const locks = supported.length && supported.every(row => row?.lock) ? [
+    { value: 'any', label: t('catalog:any'), locked: undefined },
+    { value: 'locked', label: t('catalog:locked'), locked: true },
+    { value: 'unlocked', label: t('catalog:unlocked'), locked: false },
+  ] : [];
+  return {
+    fields, locks,
+    conditions: fields.length ? (['hasMetadata', 'missingMetadata'] as const)
+      .map(key => ({ key, label: t(`catalog:${key}` as const) })) : [],
+    change(previous: CatalogSelection, key: 'hasMetadata' | 'missingMetadata', next: readonly string[]): CatalogSelection {
+      const opposite = key === 'hasMetadata' ? 'missingMetadata' : 'hasMetadata';
+      const selected = fields.filter(row => next.includes(row.value)).map(row => row.value);
+      const remaining = previous[opposite]?.filter(value => !selected.includes(value));
+      return { ...previous, [key]: selected.length ? selected : undefined, [opposite]: remaining?.length ? remaining : undefined,
+        groupCollections: selected.length ? undefined : previous.groupCollections };
+    },
+    lock(previous: CatalogSelection, value?: string): CatalogSelection {
+      const metadataLocked = locks.find(row => row.value === value)?.locked;
+      return { ...previous, metadataLocked, groupCollections: metadataLocked === undefined ? previous.groupCollections : undefined };
+    },
+    canGroup(filters: CatalogSelection) {
+      return !filters.duplicates && filters.metadataLocked === undefined && !filters.hasMetadata?.length && !filters.missingMetadata?.length;
+    },
+  };
+}
+
 export function catalogFilters(filters: CatalogSelection, t: typeof message, prefix?: string,
-  menus: ReturnType<typeof useLibraryFilters>['menus'] = []) {
+  menus: ReturnType<typeof useLibraryFilters>['menus'] = [], targets: readonly MetadataTarget[] = []) {
   const active: { key: keyof CatalogSelection | 'letter'; label: string }[] = [];
   if (prefix) active.push({ key: 'letter', label: prefix });
   if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
   else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
   if (filters.duplicates) active.push({ key: 'duplicates', label: t('catalog:duplicates') });
+  if (filters.metadataLocked !== undefined) active.push({ key: 'metadataLocked',
+    label: t('catalog:metadataLock') + ' · ' + t(filters.metadataLocked ? 'catalog:locked' : 'catalog:unlocked') });
+  for (const key of ['hasMetadata', 'missingMetadata'] as const) {
+    const values = filters[key];
+    if (!values?.length) continue;
+    const fields = targets.flatMap(target => metadataSupport(target)?.fields ?? []);
+    const labels = values.map(value => fields.find(field => field.value === value)?.label).filter(Boolean);
+    active.push({ key, label: [t(`catalog:${key}` as const), ...labels].join(' · ') });
+  }
   if (filters.allEpisodes) active.push({ key: 'allEpisodes', label: t('catalog:episodes') });
   if (filters.seriesStatuses?.length) active.push({ key: 'seriesStatuses',
     label: t('catalog:seriesStatus') + ' · ' + filters.seriesStatuses.map(value => t(seriesStatusLabels[value])).join(', ') });
@@ -386,7 +433,8 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
   // A prefix narrows the results. A jump only positions the current ordered list.
   const letter = sort === 'title' ? index?.value : undefined;
   const prefix = index?.mode === 'filter' ? letter : undefined;
-  const appliedFilters = (menus: ReturnType<typeof useLibraryFilters>['menus']) => catalogFilters(filters, t, prefix, menus);
+  const appliedFilters = (menus: ReturnType<typeof useLibraryFilters>['menus'], targets?: readonly MetadataTarget[]) =>
+    catalogFilters(filters, t, prefix, menus, targets);
   function jump(value: string, pages: Pick<ReturnType<typeof useCatalogPages>, 'alphabet' | 'single' | 'reload'>) {
     const { single: page, alphabet: mode } = pages;
     if (value === letter && page?.failed && !page.entries.length) {
@@ -561,6 +609,10 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       }, operation.search?.signal);
       const filters = await facets.scope(target, catalogQueryFilters({ ...options.filters, ...route.type === 'library' && route.filters }));
       if (!filters || cancelled()) return { entries: [], start, next: null, total: 0 };
+      const supported = metadataSupport(target);
+      if (filters.metadataLocked !== undefined && !supported?.lock
+        || [filters.hasMetadata, filters.missingMetadata].some(values =>
+          values?.some(value => !supported?.fields.some(field => field.value === value)))) throw Error('configuration-changed');
       return client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
         limit: previous ? old!.previous! - start : options.limit,
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,

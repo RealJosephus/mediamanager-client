@@ -1,4 +1,5 @@
 // @ts-check
+import { metadataFilters } from './metadata-filters.mjs';
 import { checkedId, included, key, libraryView, mediaCard, record, validId } from './presentation-cards.mjs';
 import { fetchSection, fixedBlocks, homeChoices, homePlan } from './home-layout.mjs';
 import { actionChanges, readActions, saveActions } from './segment-preferences.mjs';
@@ -148,6 +149,9 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     ]);
     const admin = policy.IsAdministrator === true;
     const views = mapViews(sources, config, prefs, false, admin);
+    if (admin && !policy.IsDisabled) for (const view of views) {
+      view.metadataFilters = metadataFilters(view, variant, options.locale);
+    }
     if (variant && !extendedVideo) for (const view of views) view.canFilterHdr = false;
     if (native || variant && atLeast(version, '4.9.0.42')) for (const view of views) {
       const supported = view.tabs.filter(tab => ['movies', 'videos', 'series', 'episodes'].includes(tab));

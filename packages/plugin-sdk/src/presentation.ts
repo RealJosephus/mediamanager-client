@@ -91,6 +91,11 @@ export interface SourceLibraryView {
   canListFilters?: boolean;
   canFilterHdr?: boolean;
   canFilterLyrics?: boolean;
+  /** Per-tab metadata predicates available for this account, with localized field names. */
+  metadataFilters?: Partial<Record<SourceLibraryTab, {
+    fields: readonly { value: string; label: string }[];
+    lock?: boolean;
+  }>>;
   /** Tabs that can identify distinct copies within their own visible library. */
   duplicateTabs?: readonly SourceLibraryTab[];
   seriesStatuses?: readonly SourceSeriesStatus[];
@@ -292,6 +297,10 @@ export interface SourceLibraryRequest extends SourceLibraryScope {
     resolution?: SourceLibraryResolution;
     lyrics?: boolean;
     duplicates?: boolean;
+    /** Every listed field must match. A field cannot be both present and missing. */
+    hasMetadata?: readonly string[];
+    missingMetadata?: readonly string[];
+    metadataLocked?: boolean;
     /** A series must match any of the selected states. */
     seriesStatuses?: readonly SourceSeriesStatus[];
     /** Request the episodes tab. Specials constrain the selected air and availability states. */

@@ -8529,7 +8529,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     const fields = [...node.querySelectorAll('.choice-trigger, input')];
     const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return fields.length === 16 && fields.every(field => {
+    return fields.length === 19 && fields.every(field => {
       const rect = field.getBoundingClientRect();
       return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
         getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
@@ -8616,15 +8616,23 @@ test('restores a filtered home, browses the selected library and renews an expir
   await filters.getByRole('button', { name: 'Resolution Any', exact: true }).click();
   await page.getByRole('listbox', { name: 'Resolution' }).getByRole('option', { name: '4K', exact: true }).click();
   await chooseFilter('Must include', ['Subtitles', 'Special features']);
+  await chooseFilter('Has fields', ['Overview', 'IMDb']);
+  await chooseFilter('Missing fields', ['IMDb', 'TMDB']);
+  await filters.getByRole('button', { name: 'Has fields Overview', exact: true }).waitFor();
+  await filters.getByRole('button', { name: 'Metadata lock Any', exact: true }).click();
+  await page.getByRole('listbox', { name: 'Metadata lock' }).getByRole('option', { name: 'Unlocked', exact: true }).click();
   await filters.getByRole('button', { name: 'Apply' }).click();
   const chips = page.locator('.catalog-applied');
   await page.locator('.mm-empty-state').waitFor();
-  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Duplicates in each library', 'Genres Drama, History', 'Tags Alpine',
+  assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Duplicates in each library',
+    'Metadata lock · Unlocked', 'Has fields · Overview', 'Missing fields · IMDb · TMDB', 'Genres Drama, History', 'Tags Alpine',
     'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)',
     'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT',
     '4K', 'Must include Subtitles, Special features']);
   const combined = reads.find(url => url.pathname === '/emby/Items' && url.searchParams.get('Years') === '1901').searchParams;
   assert.equal(combined.get('IsDuplicate'), 'true');
+  assert.deepEqual(['HasOverview', 'HasImdbId', 'HasTmdbId', 'HasOfficialRating', 'IsLocked'].map(key => combined.get(key)),
+    ['true', 'false', 'false', null, 'false']);
   assert.equal(combined.get('GroupItemsIntoCollections'), 'false');
   assert.deepEqual(['Is4K', 'HasSubtitles', 'HasSpecialFeature', 'HasTrailer'].map(key => combined.get(key)), ['true', 'true', 'true', null]);
   assert.deepEqual(['Containers', 'AudioCodecs', 'AudioLayouts', 'VideoCodecs', 'ExtendedVideoTypes', 'SubtitleCodecs']
@@ -8635,6 +8643,10 @@ test('restores a filtered home, browses the selected library and renews an expir
   await chips.locator('[data-condition=favorite]').press('Enter');
   assert.ok(await chips.locator('[data-condition=duplicates]').evaluate(node => node.matches(':focus')));
   await chips.locator('[data-condition=duplicates]').press('Enter');
+  assert.ok(await chips.locator('[data-condition=metadataLocked]').evaluate(node => node.matches(':focus')));
+  await chips.locator('[data-condition=metadataLocked]').press('Enter');
+  await chips.locator('[data-condition=hasMetadata]').press('Enter');
+  await chips.locator('[data-condition=missingMetadata]').press('Enter');
   assert.ok(await chips.locator('[data-condition=genres]').evaluate(node => node.matches(':focus')));
   await chips.locator('[data-condition=genres]').press('Enter');
   await chips.locator('[data-condition=tags]').press('Enter');

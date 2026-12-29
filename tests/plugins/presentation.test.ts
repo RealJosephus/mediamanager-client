@@ -273,6 +273,50 @@ test('a late recommendation cannot repopulate the previous viewer settings', asy
   await assert.rejects(read, /configuration-changed/);
 });
 
+test('administrators can combine required and missing metadata with an explicit lock state on every page', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const policy = { IsAdministrator: true };
+    const views = [...defaults, { Id: show, Name: 'Series', CollectionType: 'tvshows' }];
+    const { session, calls } = await fixture(connect, { views, policy, pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
+    const model = await session.presentation!({ television: false, locale: 'zh-CN' });
+    const tab = connect === emby ? 'videos' as const : 'movies' as const;
+    const info = model.library.views.find(row => row.id === a)!.metadataFilters![tab]!;
+    assert.ok(info.lock);
+    assert.equal(info.fields[0]!.label, '简介');
+    assert.equal(info.fields.some(row => row.value === 'official-rating'), connect !== emby);
+    assert.equal(info.fields.some(row => row.value === 'tvdb'), false);
+    const request = { tab, viewId: a, offset: 0, limit: 6 };
+    const filters = { hasMetadata: ['overview', 'imdb'], missingMetadata: ['tmdb'], metadataLocked: false };
+    for (const offset of [0, 6]) {
+      await session.libraryPage!(model.revision, { ...request, filters, offset });
+      const { query } = calls.at(-1)!;
+      assert.deepEqual(['HasOverview', 'HasImdbId', 'HasTmdbId', 'HasTvdbId', 'IsLocked',
+        connect === emby ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', 'StartIndex'].map(key => query.get(key)),
+      ['true', 'true', 'false', null, 'false', 'false', String(offset)]);
+    }
+    await session.libraryPage!(model.revision, { ...request, tab: 'series', viewId: show, filters: {
+      hasMetadata: connect === emby ? ['tvdb'] : ['tvdb', 'official-rating'], metadataLocked: true,
+    } });
+    const { query } = calls.at(-1)!;
+    assert.deepEqual(['HasOfficialRating', 'HasTvdbId', 'IsLocked', 'HasOverview'].map(key => query.get(key)),
+      [connect === emby ? null : 'true', 'true', 'true', null]);
+    const count = calls.length;
+    for (const invalid of [{ hasMetadata: [] }, { missingMetadata: ['tvdb'] }, { missingMetadata: ['overview', 'overview'] },
+      { hasMetadata: ['IsLocked'] }, { hasMetadata: ['overview'], missingMetadata: ['overview'] }]) {
+      await assert.rejects(session.libraryPage!(model.revision, { ...request, filters: invalid }), /request/);
+    }
+    await assert.rejects(session.libraryPage!(model.revision, { ...request, tab: 'persons', filters }), /request/);
+    assert.equal(calls.length, count);
+    policy.IsAdministrator = false;
+    const downgraded = await session.presentation!({ television: true });
+    assert.ok(downgraded.library.views.every(row => !row.metadataFilters));
+    const refreshed = calls.length;
+    await assert.rejects(session.libraryPage!(model.revision, { ...request, filters }), /configuration-changed/);
+    await assert.rejects(session.libraryPage!(downgraded.revision, { ...request, filters }), /request/);
+    assert.equal(calls.length, refreshed);
+  }
+});
+
 test('movie grouping uses the selected protocol and preserves the server default on every page', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });

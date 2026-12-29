@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices,
+import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices, catalogMetadataChoices,
   catalogResultTab, type CatalogSelection as Filters,
   routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type CatalogCard, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
@@ -65,7 +65,8 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   const { facets } = pages;
   const video = catalogVideoChoices(pages.filterTargets, t, tab);
   const lyrics = catalogLyricChoices(pages.targets, t);
-  const applied = appliedFilters(facets.menus);
+  const metadata = catalogMetadataChoices(pages.filterTargets, t);
+  const applied = appliedFilters(facets.menus, pages.targets);
   const indexVisible = !actions.merged && !!pages.alphabet;
   const results = search && searchLayout(pages.entries, currentGroup);
   const shape = results && !results.mixed.length ? results.shape : libraryShape;
@@ -248,7 +249,12 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             {lyrics && <TVChoices label={t('library:lyrics')} choices={lyrics} disabled={false}
               selected={lyrics.filter(choice => choice.present === draft.lyrics).map(choice => choice.value)}
               choose={next => edit({ ...draft, lyrics: lyrics.find(choice => choice.value === next[0])?.present })} />}
-            {tab === 'movies' && !draft.duplicates && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
+            {metadata.conditions.map(({ key, label }) => <TVChoices key={key} label={label} multiple disabled={false}
+              choices={metadata.fields} selected={draft[key] ?? []} choose={next => edit(metadata.change(draft, key, next))} />)}
+            {!!metadata.locks.length && <TVChoices label={t('catalog:metadataLock')} choices={metadata.locks} disabled={false}
+              selected={metadata.locks.filter(choice => choice.locked === draft.metadataLocked).map(choice => choice.value)}
+              choose={next => edit(metadata.lock(draft, next[0]))} />}
+            {tab === 'movies' && metadata.canGroup(draft) && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
               disabled={false} selected={[draft.groupCollections === undefined ? 'auto' : draft.groupCollections ? 'on' : 'off']}
               choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
               choose={value => edit({ ...draft, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
