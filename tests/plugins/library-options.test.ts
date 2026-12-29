@@ -211,6 +211,45 @@ test('type pages initialize unedited groups from advertised defaults and preserv
   assert.equal(changed.values[width], 2048);
 });
 
+test('similarity ranking inherits the enabled sequence and keeps absent providers in place across edits', async () => {
+  const previous = { Type: 'Movie', SimilarItemProviders: ['B', 'Removed', 'A', 'Local'], SimilarItemProviderOrder: [] };
+  const { admin, catalog, options, writes } = fixture({ TypeOptions: [previous] });
+  catalog.TypeOptions[0]!.SimilarItemProviders.push(provider('A', false), provider('B', false), provider('New', false));
+  const key = 'options.SimilarItemProviders';
+  const view = await admin.loadAdminState(detail);
+  const initial = getRows(view, key);
+  assert.deepEqual(initial.map(({ name, enabled }) => [name, enabled]),
+    [['B', 'yes'], ['A', 'yes'], ['Local', 'yes'], ['New', 'no']]);
+  const activate = initial.map(row => ({ ...row, enabled: 'yes' }));
+  const enabled = await admin.saveAdminState({ [key]: activate }, view.baselineSnapshot);
+  const members = ['B', 'Removed', 'A', 'Local', 'New'];
+  assert.deepEqual(options.TypeOptions, [{ ...previous, SimilarItemProviders: members }]);
+  const reversed = getRows(enabled, key).reverse();
+  const updated = await admin.saveAdminState({ [key]: reversed }, enabled.baselineSnapshot);
+  assert.deepEqual(options.TypeOptions, [{ ...previous, SimilarItemProviders: members,
+    SimilarItemProviderOrder: ['New', 'Removed', 'Local', 'A', 'B'] }]);
+  assert.deepEqual(getRows(updated, key), reversed);
+  catalog.TypeOptions[0]!.SimilarItemProviders.pop();
+  await assert.rejects(admin.saveAdminState({ [key]: initial }, updated.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes.length, 2);
+});
+
+test('disabling a provider in an inherited ranking preserves its visible position and the order on re-enable', async () => {
+  const previous = { Type: 'Movie', SimilarItemProviders: ['B', 'Local', 'A'] };
+  const { admin, catalog, options } = fixture({ TypeOptions: [previous] });
+  catalog.TypeOptions[0]!.SimilarItemProviders.push(provider('A', false), provider('B', false));
+  const key = 'options.SimilarItemProviders';
+  const first = await admin.loadAdminState(detail);
+  const initial = getRows(first, key);
+  const disabled = initial.map(row => row.name === 'B' ? { ...row, enabled: 'no' } : row);
+  const updated = await admin.saveAdminState({ [key]: disabled }, first.baselineSnapshot);
+  assert.deepEqual(getRows(updated, key), disabled);
+  assert.deepEqual(options.TypeOptions, [{ Type: 'Movie', SimilarItemProviders: ['Local', 'A'],
+    SimilarItemProviderOrder: ['B', 'Local', 'A'] }]);
+  const restored = await admin.saveAdminState({ [key]: initial }, updated.baselineSnapshot);
+  assert.deepEqual(getRows(restored, key), initial);
+});
+
 test('catalog changes invalidate affected provider edits and short download codes follow the source contract', async () => {
   const { admin, catalog, options, writes } = fixture({ LyricsDownloadLanguages: ['ita'] }, true);
   const view = await admin.loadAdminState(page);

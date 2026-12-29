@@ -64,6 +64,17 @@ function mergeOrder(original, ordered, available) {
   return result.concat(ordered.slice(index));
 }
 
+/** @param {string[]} order */
+function providerRank(order) {
+  /** @type {Map<string, number>} */
+  const rank = new Map();
+  for (const [index, raw] of order.entries()) {
+    const name = raw.toLowerCase();
+    if (!rank.has(name)) rank.set(name, index);
+  }
+  return (/** @type {string} */ name) => rank.get(name.toLowerCase()) ?? order.length;
+}
+
 /** @param {Form} form @param {Translate} tr @param {Settings} options @param {Settings} catalog
  * @param {string} group @param {string} membership @param {string} priority @param {string} label
  * @param {(target: Settings) => Settings} [write] @param {unknown} [context] */
@@ -74,13 +85,17 @@ export function providerList(form, tr, options, catalog, group, membership, prio
   if (!items.length) return;
   const disabled = membership.startsWith('Disabled');
   const names = new Set(items.map(item => item.name.toLowerCase()));
-  const selected = strings(options[membership]), order = strings(options[priority]);
+  const selected = strings(options[membership]), explicit = strings(options[priority]);
+  // Similarity providers use the enabled list as the ranking when the library
+  // has no explicit order. The other fetcher groups have separate defaults.
+  const inherited = group === 'SimilarItemProviders' && !explicit.length;
+  const order = inherited ? selected : explicit;
   const included = new Set(selected.map(name => name.toLowerCase()));
-  const rank = new Map(order.map((name, index) => [name.toLowerCase(), index]));
+  const rank = providerRank(order);
   const rows = items.map(({ name, enabled }, index) => ({
     row: 'p.' + index, name,
     enabled: (options[membership] == null ? enabled : included.has(name.toLowerCase()) !== disabled) ? 'yes' : 'no',
-  })).sort((a, b) => (rank.get(a.name.toLowerCase()) ?? order.length) - (rank.get(b.name.toLowerCase()) ?? order.length));
+  })).sort((a, b) => rank(a.name) - rank(b.name));
   /** @type {Field} */
   const field = { id: 'options.' + group, kind: 'record-list', recordKey: 'row', fixedRows: true,
     label, required: true, defaultValue: rows, columns: [
@@ -92,11 +107,20 @@ export function providerList(form, tr, options, catalog, group, membership, prio
     if (!isRecordList(value, field.columns, field.recordKey)) throw Error('invalid-setting');
     const current = write(target);
     const states = new Map(rows.map(row => [row.row, row.enabled]));
+    let writeOrder = value.some((row, i) => row.row !== rows[i]?.row);
     if (value.some(row => row.enabled !== states.get(String(row.row)))) {
-      const retained = selected.filter(name => !names.has(name.toLowerCase()));
-      current[membership] = [...value.filter(row => (row.enabled === 'yes') !== disabled).map(row => row.name), ...retained];
+      const active = value.filter(row => (row.enabled === 'yes') !== disabled).map(row => String(row.name));
+      current[membership] = inherited ? mergeOrder(selected, active, names)
+        : [...active, ...selected.filter(name => !names.has(name.toLowerCase()))];
+      // Changing membership alone must not move the edited row when the
+      // configuration is read back, including disabled rows between matches.
+      if (inherited && !writeOrder) {
+        const after = providerRank(active);
+        writeOrder = items.slice().sort((a, b) => after(a.name) - after(b.name))
+          .some((item, index) => item.name !== value[index]?.name);
+      }
     }
-    if (value.some((row, i) => row.row !== rows[i]?.row)) {
+    if (writeOrder) {
       current[priority] = mergeOrder(order, value.map(row => String(row.name)), names);
     }
   });

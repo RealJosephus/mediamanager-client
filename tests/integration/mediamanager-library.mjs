@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
 import { activeRecording } from './active-recording.mjs';
+import { verifySimilarProviders } from './similar-providers.mjs';
 import { verifyOfflineHistory } from './offline-watch.mjs';
 import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyDirectoryAccount } from './directory-account.mjs';
@@ -96,13 +97,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const parts = await makeMovieParts(media);
   const dvdPackets = await makeLibraryVobSub(root, sidecars.movie);
   const stereo = [
-    { title: 'Mountain viewpoint', suffix: 'mk3d', extension: 'mkv' },
-    { title: 'River crossing', suffix: 'm2ts', extension: 'ts' },
+    { title: 'Mountain viewpoint', suffix: 'mk3d', extension: 'mkv', imdb: 'tt0900101' },
+    { title: 'River crossing', suffix: 'm2ts', extension: 'ts', imdb: 'tt0900102' },
   ];
-  const stereoPaths = await Promise.all(stereo.map(async ({ title, suffix }) => {
+  const stereoPaths = await Promise.all(stereo.map(async ({ title, suffix, imdb }) => {
     const folder = join(media, title + ' (2026)');
     await mkdir(folder);
-    await writeFile(join(folder, 'movie.nfo'), `<movie><title>${title}</title><year>2026</year></movie>`);
+    await writeFile(join(folder, 'movie.nfo'), `<movie><title>${title}</title><year>2026</year><imdbid>${imdb}</imdbid></movie>`);
     return join(folder, title + ' (2026).MVC.' + suffix);
   }));
   // The Android codec suite decodes the same two structures and compares every sample of both eyes.
@@ -1003,7 +1004,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.deepEqual(runtime.plugins.nativeList().map(({ Id, Version, Status }) => ({ Id, Version, Status })), installed);
       } finally { await provision('/Repositories', original); }
     });
-    await t.test('manage a third-party plugin and its independent dashboard page through the restored connection', async () => {
+    async function readMovies() {
+      const response = await fetch(address + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+      assert.equal(response.status, 200);
+      return (await response.json()).find(folder => folder.Name === 'Movies');
+    }
+    await t.test('manage a third-party plugin and its independent dashboard page through the restored connection', async child => {
       const directory = join(root, 'plugin repository');
       const source = join(directory, 'fixture');
       await mkdir(source, { recursive: true });
@@ -1018,6 +1024,15 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       import { rename, writeFile } from 'node:fs/promises';
       import { join } from 'node:path';
       export async function activate(context) {
+        for (const [index, id] of ${JSON.stringify(stereo.map(row => row.imdb))}.entries()) {
+          await context.register('similar', {
+            name: 'Festival ' + (index + 1), kind: 'remote', itemTypes: ['Movie'],
+            getReferences(item, query) {
+              if (!query.user?.Id || item.Type !== 'Movie' || item.Path != null) return [];
+              return [{ ProviderName: 'Imdb', ProviderId: id, Score: 0.6 }];
+            }
+          });
+        }
         await context.register('libraryObserver', {
           async onLibraryChanged(event, { read, signal }) {
             if (event.kind !== 'reset') return;
@@ -1081,8 +1096,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(enabled.values['url:' + added], url);
       assert.equal(enabled.values['replacement:' + added], '');
       assert.equal(enabled.values['enabled:' + added], true);
-      const catalog = await view('packages');
-      const pkg = catalog.pages.find(entry => entry.label === 'Dashboard fixture');
+      const packages = await view('packages');
+      const pkg = packages.pages.find(entry => entry.label === 'Dashboard fixture');
       assert.ok(pkg);
       const detail = await view(pkg.value);
       assert.ok(detail.values['release:0'].includes(url));
@@ -1157,6 +1172,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           if (resolvesItems) {
             assert.match(active, /Library item recognition/);
             assert.match(active, /Library changes/);
+            assert.match(active, /Related items/);
           } else assert.equal(active, 'Configuration page');
           assert.ok(control.confirmMessage.includes(active));
         }
@@ -1166,10 +1182,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           return installed.values[section.fields.find(field => field.label === 'Active extensions').id];
         };
         assert.equal(features('Book items'), 'Library item recognition');
+        assert.match(features('Local similarity'), /Related items/);
         assert.match(features('NFO'), /Recording metadata/);
         await act(installed, control.id);
         assert.equal(runtime.plugins.configurationPages().some(item => item.name === 'FixtureEditor'), verb === 'Enable');
       }
+      await child.test('rank active providers, reject a stale edit and recover the same library order after reactivation',
+        () => verifySimilarProviders({ owner: reopenedAdmin, viewer: catalog, seed: movie.id, targets: stereo,
+          readMovies, manage, restore: original => provision('/Library/VirtualFolders/LibraryOptions', original) }));
       await writeFile(join(source, 'package.json'), JSON.stringify({ ...manifest, version: '1.1.0' }));
       const upgrade = await view(pkg.value);
       assert.match(upgrade.values.installed, /1\.0\.0/);
@@ -1444,11 +1464,6 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.ok(validateUiSchema(library.schema).valid);
     assert.equal(library.values['path:0'], media);
     for (const page of [libraries, library]) assert.deepEqual(Object.keys(page.baselineSnapshot).sort(), ['page', 'revision']);
-    const readMovies = async () => {
-      const response = await fetch(address + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
-      assert.equal(response.status, 200);
-      return (await response.json()).find(folder => folder.Name === 'Movies');
-    };
     const originalMovies = await readMovies();
     const option = 'options.EnableRealtimeMonitor';
     assert.equal(library.values[option], false);
