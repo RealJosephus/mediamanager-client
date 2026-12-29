@@ -3,6 +3,36 @@ import assert from 'node:assert/strict';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import type { SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
 
+test('all general browsers keep their own tools and private window target regardless of package order', async () => {
+  const entry = (id: string, overrides: Record<string, unknown> = {}) => ({
+    manifest: { id, name: id, slot: 'workspace', version: '1.0.0', entry: 'index.mjs',
+      requiredHostCapabilities: ['webEngine'], ...overrides },
+    async loadModule() { throw Error('Selecting a browser must not start a worker'); },
+  });
+  const registry = createPluginRuntimeRegistry([
+    entry('site', { webMatches: [{ matches: ['https://video.example/*'] }] }),
+    entry('no-view', { requiredHostCapabilities: [] }),
+    entry('unsupported', { requiredHostCapabilities: ['webEngine', 'tvRemote'] }),
+    entry('primary'), entry('secondary'),
+  ], { availableHostCapabilities: new Set(['webEngine']) });
+  assert.equal(registry.listPlugins('workspace').length, 5);
+  assert.equal(registry.browserWorkspace(), 'primary');
+  for (const id of ['site', 'no-view', 'unsupported', 'missing']) assert.equal(registry.browserWorkspace(id), undefined);
+  assert.equal(registry.browserWorkspace('secondary'), 'secondary');
+  const first = registry.workspaceLifetime('primary'), second = registry.workspaceLifetime('secondary');
+  await registry.setPluginEnabled('secondary', false);
+  assert.ok(second.aborted);
+  assert.ok(!first.aborted);
+  assert.equal(registry.browserWorkspace('secondary'), undefined);
+  assert.throws(() => registry.workspaceLifetime('secondary'), /forbidden/);
+  await registry.setPluginEnabled('secondary', true);
+  assert.notEqual(registry.workspaceLifetime('secondary'), second);
+  assert.equal(registry.browserWorkspace('secondary'), 'secondary');
+  await registry.setPluginEnabled('primary', false);
+  assert.equal(registry.browserWorkspace(), 'secondary');
+  assert.equal(registry.browserWorkspace('primary'), undefined);
+});
+
 test('disabling a provider retires outstanding calls and revokes their storage even after reactivation', async () => {
   const started = Promise.withResolvers<SourcePluginConnectContext>();
   const delayed = Promise.withResolvers<never[]>();

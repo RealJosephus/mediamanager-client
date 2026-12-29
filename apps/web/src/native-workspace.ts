@@ -100,8 +100,8 @@ function scopedStorage(host: LibraryHost, pluginId: string, slotId: string): Sco
 
 export async function nativeWorkspaces(host: LibraryHost) {
   const entries = discoverWorkspaces(load);
-  if (!entries.length) return;
   const capabilities = await invoke<{ namedProfiles: boolean; privateProfiles?: boolean; privateWindow?: boolean; privateWindows?: boolean;
+    privateWorkspace?: string | null;
     pageTools?: PageTool[]; downloadTargets?: 'same-origin' | 'http'; dataRemoval?: WebDataRemoval; documentScripts?: boolean; webExtensions?: boolean; webHeadset?: boolean; webDepth?: boolean;
     hardwareAcceleration?: boolean; inlineVideo?: boolean; menuClip?: boolean; downloadFolder?: boolean }>('web_engine', { request: { operation: 'capabilities' } })
     .catch(() => undefined);
@@ -121,15 +121,14 @@ export async function nativeWorkspaces(host: LibraryHost) {
   const registry = createPluginRuntimeRegistry(entries.filter(entry => capabilities?.documentScripts ||
     !(entry.manifest as { webMatches?: unknown }).webMatches), options);
   const list = () => registry.listPlugins('workspace').filter(item => item.eligible);
-  if (!list().length) return;
+  if (!list().length && !capabilities?.privateWindow) return;
   const saved = new Map(await host.storage({ operation: 'pluginEnabledStates' }) as [string, boolean][]);
   for (const item of list()) {
     const enabled = saved.get(item.id);
     if (enabled !== undefined) await registry.setPluginEnabled(item.id, enabled);
   }
-  const browser = () => list().find(item => item.enabled &&
-    item.manifest.requiredHostCapabilities?.includes('webEngine') && !item.manifest.webMatches)?.id;
-  // The built-in browser shares only the packaged player adapters. Do not
+  const browser = () => registry.browserWorkspace(capabilities?.privateWindow ? capabilities.privateWorkspace ?? undefined : undefined);
+  // General browsers share only the packaged player adapters. Do not
   // activate a site workspace, its browsing scripts or its authentication probe.
   async function browserPlayer(locale: string, inlineVideo: boolean) {
     const rules: WebViewportMatchRule[] = [];
@@ -162,10 +161,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
       await host.storage({ operation: 'setPluginEnabled', pluginId, enabled });
       await registry.setPluginEnabled(pluginId, enabled);
     },
-    async open(pluginId: string, signal: AbortSignal, confirm: ScriptServices['confirm'], initialMedia?: string) {
+    async open(pluginId: string, owner: AbortSignal, confirm: ScriptServices['confirm'], initialMedia?: string) {
       const entry = entries.find(e => (e.manifest as { id: string }).id === pluginId);
       const item = list().find(record => record.id === pluginId);
       if (!entry || !item?.enabled) throw Error('Workspace unavailable');
+      const signal = AbortSignal.any([owner, registry.workspaceLifetime(pluginId)]);
+      const generalBrowser = registry.browserWorkspace(pluginId) === pluginId;
+      if (capabilities?.privateWindow && browser() !== pluginId) throw Error('Workspace unavailable');
       if (initialMedia !== undefined && matchMediaLink(item.manifest.mediaLinks, initialMedia)?.input !== initialMedia) {
         throw Error('Unsupported media address');
       }
@@ -174,12 +176,15 @@ export async function nativeWorkspaces(host: LibraryHost) {
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
       let playback: ((tabId?: string, resume?: boolean) => Promise<void>) | undefined;
       let shaders: ReturnType<typeof openPluginWorker> | undefined;
-      async function shutdown() {
-        shaders?.close();
-        signal.removeEventListener('abort', abort);
-        await playback?.();
-        try { await activation?.disposeAll(); }
-        finally { await stage?.close(); }
+      let closing: Promise<void> | undefined;
+      function shutdown() {
+        return closing ??= (async () => {
+          shaders?.close();
+          signal.removeEventListener('abort', abort);
+          const disposed = activation?.disposeAll();
+          try { await playback?.(); }
+          finally { await disposed; await stage?.close(); }
+        })();
       }
       function abort() { void shutdown().catch(() => {}); }
       signal.throwIfAborted();
@@ -191,7 +196,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name),
             item.manifest.authProbe, locale, __MM_SITE_PLAYER__, capabilities?.inlineVideo);
-        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.documentScripts && pluginId === browser()
+        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.documentScripts && generalBrowser
           ? await browserPlayer(locale, capabilities.inlineVideo === true).catch(() => undefined) : undefined;
         const nativePlayback = (viewportPolicy ?? browserPolicy)?.playback;
         if (stage && nativePlayback) playback = (await import('./viewport-playback')).viewportPlayback(stage, nativePlayback);
@@ -236,12 +241,12 @@ export async function nativeWorkspaces(host: LibraryHost) {
         let clipped: string | undefined;
         return {
           session,
-          liveMenus: !!stage && pluginId === browser() && capabilities?.menuClip === true,
-          newPrivateWindow: stage && capabilities?.privateWindows && pluginId === browser() ?
-            () => stage.request<void>({ operation: 'privateWindow' }) : undefined,
-          pageTools: pluginId === browser() ? capabilities?.pageTools : undefined,
+          liveMenus: !!stage && generalBrowser && capabilities?.menuClip === true,
+          newPrivateWindow: stage && capabilities?.privateWindows && generalBrowser ?
+            () => stage.request<void>({ operation: 'privateWindow' }, signal) : undefined,
+          pageTools: generalBrowser ? capabilities?.pageTools : undefined,
           async pageTool(tool: PageTool, tabId: string, url: string) {
-            if (!stage || pluginId !== browser() || !capabilities?.pageTools?.includes(tool)) throw Error('Unavailable');
+            if (!stage || !generalBrowser || !capabilities?.pageTools?.includes(tool)) throw Error('Unavailable');
             // Wait for the menu to release the child surface. A native view
             // can still be hidden while its overlay is being dismissed.
             const end = performance.now() + 2500;
@@ -250,7 +255,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
               signal.throwIfAborted();
             } while ((clipped || visible !== tabId) && performance.now() < end);
             if (clipped || visible !== tabId) throw Error('Page changed');
-            return stage.request<{ png?: string }>({ operation: 'pageTool', tool, tabId, url });
+            return stage.request<{ png?: string }>({ operation: 'pageTool', tool, tabId, url }, signal);
           },
           async present(next: WebPresentation) {
             if (!engine) return;
@@ -324,7 +329,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
               if (video.target(tabId) === target) video.frames.close(tabId);
             } };
           },
-          openDownloadFolder: capabilities?.downloadFolder && pluginId === browser() ? async (profileId: string, id: string) => {
+          openDownloadFolder: capabilities?.downloadFolder && generalBrowser ? async (profileId: string, id: string) => {
             signal.throwIfAborted();
             if (!engine) throw Error('Invalid download');
             await engine.openDownloadFolder(profileId, id);

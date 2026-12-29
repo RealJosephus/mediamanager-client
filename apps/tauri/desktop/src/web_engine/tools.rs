@@ -1,6 +1,7 @@
 //! Actions initiated by the trusted browser chrome on the visible child view.
 use super::{Reply, WebView, data::Sender, error, json};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::ffi::OsStr;
 use std::process::Command;
 
 #[derive(serde::Deserialize)]
@@ -11,17 +12,58 @@ pub(crate) enum PageTool {
     Devtools,
 }
 
+const OWNER_ARG: &str = "--private-browser=";
+
+fn valid_workspace(id: &str) -> bool {
+    (3..=64).contains(&id.len())
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+// Keep the bare flag for an explicit launch of the default browser. A malformed
+// owner must never turn into a default launch or a local file argument.
+pub(crate) fn private_browser_argument(arg: &OsStr) -> Result<bool, String> {
+    if !arg.as_encoded_bytes().starts_with(OWNER_ARG.as_bytes()) {
+        return Ok(arg == "--private-browser");
+    }
+    if !arg
+        .to_str()
+        .and_then(|value| value.strip_prefix(OWNER_ARG))
+        .is_some_and(valid_workspace)
+    {
+        return Err("Invalid private workspace".into());
+    }
+    Ok(true)
+}
+
 pub(super) fn private_window() -> bool {
     std::env::args_os()
         .skip(1)
-        .any(|arg| arg == "--private-browser")
+        .any(|arg| private_browser_argument(&arg) == Ok(true))
 }
 
-pub(super) fn open_private_window() -> Result<(), String> {
+pub(super) fn private_workspace() -> Option<String> {
+    std::env::args_os()
+        .skip(1)
+        .find_map(|arg| arg.to_str()?.strip_prefix(OWNER_ARG).map(str::to_owned))
+}
+
+fn private_argument(scope: &str) -> Result<String, String> {
+    let owner = scope
+        .strip_suffix("::default")
+        .filter(|id| valid_workspace(id))
+        .ok_or("Invalid browser scope")?;
+    Ok(format!("{OWNER_ARG}{owner}"))
+}
+
+pub(super) fn open_private_window(scope: &str) -> Result<(), String> {
     // Each process owns one player and one native web stage. An independent
     // window therefore never hibernates the opener or takes over its tabs.
     let mut command = Command::new(std::env::current_exe().map_err(error)?);
-    command.arg("--private-browser");
+    command.arg(private_argument(scope)?);
     if std::env::args_os()
         .skip(1)
         .any(|arg| arg == "--software-gpu")
@@ -51,6 +93,38 @@ fn launch(command: &mut Command) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_process_inherits_only_the_active_browser_identity() {
+        let arg = private_argument("other-browser::default").unwrap();
+        assert_eq!(arg, "--private-browser=other-browser");
+        assert_eq!(private_browser_argument(OsStr::new(&arg)), Ok(true));
+        assert_eq!(
+            private_browser_argument(OsStr::new("--private-browser")),
+            Ok(true)
+        );
+        assert_eq!(private_browser_argument(OsStr::new("movie.mkv")), Ok(false));
+        assert!(private_argument("other-browser::account").is_err());
+        assert!(private_argument("other-browser::default::default").is_err());
+        for id in [
+            "",
+            "ab",
+            "-abc",
+            "abc-",
+            "aBc",
+            "one/two",
+            "abc::default",
+            &"a".repeat(65),
+        ] {
+            let arg = format!("{OWNER_ARG}{id}");
+            assert!(private_browser_argument(OsStr::new(&arg)).is_err());
+        }
+    }
 }
 
 pub(super) fn perform(view: &WebView, tool: PageTool, tx: Sender) -> Result<(), String> {

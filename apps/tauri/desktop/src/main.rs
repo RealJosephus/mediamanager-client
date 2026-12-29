@@ -676,12 +676,16 @@ fn window_caption(
 
 fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
     let mut software = false;
+    let mut private = false;
     let mut file = None;
     for arg in std::env::args_os().skip(1) {
         if arg == "--software-gpu" {
             software = true;
-        } else if arg == "--private-browser" {
-            continue;
+        } else if web_engine::private_browser_argument(&arg)? {
+            if private {
+                return Err("Pass one private workspace at a time".into());
+            }
+            private = true;
         } else if file.is_none() {
             file = Some(PathBuf::from(arg));
         } else {

@@ -755,6 +755,17 @@ export function createPluginRuntimeRegistry(
       return snapshot(slot);
     },
 
+    // The launcher needs one default. A request tied to a particular browser must never
+    // cross into another workspace, even if the original package was disabled in between.
+    browserWorkspace(requestedId?: string): string | undefined {
+      return snapshot('workspace').find(item => item.enabled && (requestedId === undefined || item.id === requestedId)
+        && item.manifest.requiredHostCapabilities?.includes('webEngine') && !item.manifest.webMatches)?.id;
+    },
+
+    workspaceLifetime(pluginId: string): AbortSignal {
+      return requireActiveRecord(pluginId, 'workspace').signal;
+    },
+
     async setPluginEnabled(pluginId: string, enabled: boolean): Promise<RegisteredPluginStatus[]> {
       const rec = records.get(pluginId);
       if (!rec) throw new Error('response');

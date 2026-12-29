@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use tauri::{Manager, Url, WebviewWindow};
+pub(super) use tools::private_browser_argument;
 use wry::{WebContext, WebView, WebViewBuilder};
 
 type Reply = Result<Value, String>;
@@ -1199,14 +1200,16 @@ impl SystemWebViewBackend {
                 return Ok(
                     json!({"downloadTargets": downloads::target_support(), "privateProfiles": true, "namedProfiles": named_stores(), "documentScripts": true, "dataRemoval": named_stores().then(data::capabilities), "webExtensions": extensions,
                         "hardwareAcceleration": cfg!(target_os = "linux"), "inlineVideo": inline, "menuClip": true, "downloadFolder": true,
-                        "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window()}),
+                        "pageTools": ["print", "screenshot", "devtools"], "privateWindows": true, "privateWindow": tools::private_window(),
+                        "privateWorkspace": tools::private_workspace()}),
                 );
             }
             PrivateWindow => {
-                if self.scope.is_none() || self.tabs.values().any(|tab| tab.site_hosts.is_some()) {
+                if self.tabs.values().any(|tab| tab.site_hosts.is_some()) {
                     return Err("Browser unavailable".into());
                 }
-                tools::open_private_window()?;
+                let scope = self.scope.as_deref().ok_or("Browser unavailable")?;
+                tools::open_private_window(scope)?;
             }
             ClosePrivateWindow => {
                 if !tools::private_window() {
@@ -1298,6 +1301,11 @@ impl SystemWebViewBackend {
             Begin { scope } => {
                 if scope.is_empty() || scope.len() > 512 || scope.contains('\0') {
                     return Err("Invalid scope".into());
+                }
+                if let Some(owner) = tools::private_workspace()
+                    && scope.strip_suffix("::default") != Some(owner.as_str())
+                {
+                    return Err("Private workspace mismatch".into());
                 }
                 self.reset();
                 self.scope = Some(scope);
