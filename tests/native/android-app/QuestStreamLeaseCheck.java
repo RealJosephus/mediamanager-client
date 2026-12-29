@@ -61,7 +61,7 @@ final class QuestStreamLeaseCheck {
         if (!player.sample(0, 0, true, false) || lease.clock().time != 0 || lease.clock().duration != 90)
             throw new AssertionError("Cannot seek to the beginning");
         lease.revoke();
-        if (!cancelled.get() || releases.get() != 0 || player.sample(27, 90, true, false))
+        if (!cancelled.get() || releases.get() != 0 || player.sample(27, 90, true, false) || lease.clock().time != 0)
             throw new AssertionError("A revoked decoder still owns the source or released its stage too early");
         player.finish(27.5, 90, true, false, QuestStreamLease.RETURNED);
         lease.revoke();
@@ -93,19 +93,33 @@ final class QuestStreamLeaseCheck {
             if (rotating.renew(until + 1, until + 1000, url, sub) || rotating.renew(until, until, url, sub) ||
                     withSidecar && rotating.renew(until, until + 1000, url, null))
                 throw new AssertionError("Renewed the wrong grant or dropped a selected caption");
-            if (!rotating.renew(until, until + 1000, url, sub) || rotating.renew(until, until + 2000, url, sub) ||
+            if (!rotating.renew(until, until + 1000, url, sub) || rotating.decoderDeadline() != until ||
+                    rotating.renew(until, until + 2000, url, sub) ||
                     new QuestStreamLease.Client(rotating, () -> {}).sample(19, 90, false, false))
                 throw new AssertionError("A second decoder or address displaced the pending renewal");
-            if (!viewer.sample(17, 90, true, false) || !viewer.updateSource(source) || viewer.updateSource(source) ||
+            if (!viewer.sample(17, 90, true, false) || rotating.decoderDeadline() != until + 1000 ||
+                    !viewer.updateSource(source) || viewer.updateSource(source) ||
                     !stream.getString("fontLease").equals(source.getString("fontLease")) ||
                     !url.equals(source.getString("url")) || (withSidecar ? !sub.equals(source.getString("subtitleSource"))
                         : source.containsKey("subtitleSource")) || rotating.renew(until, until + 2000, url, sub))
                 throw new AssertionError("Renewal did not preserve the current movie and caption authorization");
             if (!rotating.renew(until + 1000, until + 2000, url + "/later", sub)) throw new AssertionError("Second renewal");
+            // Exercise cancellation both before delivery and after the
+            // replacement crossed Binder but before the decoder reopened it.
+            if (withSidecar && !viewer.sample(18, 90, true, false)) throw new AssertionError("No second delivery");
             rotating.revoke();
-            if (viewer.sample(18, 90, true, false) || viewer.updateSource(source))
+            if (viewer.sample(18, 90, true, false) || viewer.updateSource(source) || !url.equals(source.getString("url")))
                 throw new AssertionError("Retained a queued address after revocation");
             viewer.finish(18, 90, true, false, QuestStreamLease.RETURNED);
         }
+        long deadline = System.currentTimeMillis() + 30000;
+        QuestStreamLease terminal = new QuestStreamLease(stream, deadline, initial, listener);
+        QuestStreamLease.Client ending = new QuestStreamLease.Client(terminal, () -> {});
+        if (ending.open() == null || !ending.sample(90, 90, true, true) ||
+                terminal.renew(deadline, deadline + 1000, stream.getString("url"), stream.getString("subtitleSource")) ||
+                ending.sample(0, 0, true, false)) throw new AssertionError("Revived a completed movie");
+        ending.finish(0, 0, true, false, QuestStreamLease.RETURNED);
+        if (!terminal.clock().ended || terminal.clock().time != 90 || terminal.clock().duration != 90 || terminal.claimed())
+            throw new AssertionError("Decoder teardown replaced its terminal clock");
     }
 }

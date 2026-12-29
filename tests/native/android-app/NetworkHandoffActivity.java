@@ -18,6 +18,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
     private static final int NO_RUNTIME = 1, PLAY = 2, DENIED = 3, SPATIAL = 4, REOPEN = 5, REWIND = 6, TRACKS = 7, RENEW = 8;
     private static final int EIGHT_K = 9;
     private volatile long renewBefore;
+    private volatile long renewedUntil;
     private volatile String renewalBase;
     private QuestStreamLease current;
     private long opened;
@@ -53,6 +54,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
         if (test == EIGHT_K) { position = 0; duration = 3.0 / 60; }
         long deadline = System.currentTimeMillis() + (test == EIGHT_K ? 180000 : 60000);
         renewBefore = test == RENEW ? deadline : 0;
+        renewedUntil = 0;
         renewalBase = base;
         current = new QuestStreamLease(stream, deadline,
             new QuestStreamLease.Clock(position, duration, true, false), this);
@@ -84,6 +86,8 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             if (!lease.renew(renewBefore, renewBefore + 60000, renewalBase + "/movie.ssif?grant=8&renewed",
                     "{\"url\":\"" + renewalBase + "/subtitle.srt?grant=8&renewed\"}"))
                 throw new AssertionError("Could not rotate the bound source");
+            if (lease.decoderDeadline() != renewBefore) throw new AssertionError("Extended before Binder delivery");
+            renewedUntil = renewBefore + 60000;
             renewBefore = 0;
         }
         if (playing && clock.paused && clock.time >= 1.9 && !clock.ended && !revoked && !reopening) {
@@ -143,7 +147,7 @@ public final class NetworkHandoffActivity extends Activity implements QuestStrea
             launch(RENEW);
         } else if (test == RENEW) {
             if (outcome != QuestStreamLease.RETURNED || !playing || !revoked || !clock.paused || clock.ended ||
-                    clock.time < 1.9 || clock.time > 2.95 || samples < 4 || renewBefore != 0)
+                    clock.time < 1.9 || clock.time > 2.95 || samples < 4 || renewBefore != 0 || current.decoderDeadline() != renewedUntil)
                 throw new AssertionError("Lost playback when renewing a movie and its captions");
             launch(DENIED);
         } else {

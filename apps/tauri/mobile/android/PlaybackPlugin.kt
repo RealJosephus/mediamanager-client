@@ -76,10 +76,13 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private fun wakeLibrary() {
         panel?.evaluateJavascript("window.dispatchEvent(new Event('quest-playback-clock'))", null)
     }
-    private fun clearNetwork() {
+    private fun clearExpiry() {
         expiry?.let(main::removeCallbacks)
         expiry = null
         networkDeadline = Long.MAX_VALUE
+    }
+    private fun clearNetwork() {
+        clearExpiry()
         expiredClock = null
         network = null
     }
@@ -748,7 +751,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 put("networkPlaybackError", "expired")
             }
             if (movie?.failed == true) put("networkPlaybackError", movie.failure)
-            else if (movie?.expired() == true) put("networkPlaybackError", "expired")
+            else if (movie?.expired() == true && remoteClock?.ended != true) put("networkPlaybackError", "expired")
             val available = headset != null && (it.currentDocument() != null ||
                 (movie != null && networkView == null && !movie.failed && !movie.expired() && optLong("trackRevision") > 0 && optBoolean("seekable")))
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
@@ -1009,21 +1012,29 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     // A flat player may have a short-lived URL without a headset grant.
     // Recheck the wall clock on resume because Handler time excludes deep sleep.
     private fun expireIfDue() {
-        if (System.currentTimeMillis() < networkDeadline) return
-        expiry?.let(main::removeCallbacks)
-        expiry = null
-        networkDeadline = Long.MAX_VALUE
+        val now = System.currentTimeMillis()
+        if (now < networkDeadline) return
+        val lease = networkView
+        // A queued URL does not authorize the headset to keep decoding the
+        // old one. Only the Binder clock that collected it moves this timer.
+        val collected = lease?.decoderDeadline()
+        if (collected != null && collected > now && collected == network?.expiresAt) {
+            scheduleExpiry(collected)
+            return
+        }
+        clearExpiry()
         documentRevision++
         network?.failure = "expired"
-        val lease = networkView
         if (lease != null) lease.revoke()
         else {
             val surface = video ?: return
             val state = runCatching { surface.status() }.getOrNull() ?: JSONObject()
-            val clock = QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
-                state.optBoolean("paused", true), state.optBoolean("ended"))
+            val revision = state.optLong("trackRevision")
+            val clock = network?.clock?.takeIf { revision == 0L }
+                ?: QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
+                    state.optBoolean("paused", true), state.optBoolean("ended"))
             network?.clock = clock
-            expiredClock = clockResult(clock).apply { put("trackRevision", state.optLong("trackRevision")) }
+            expiredClock = clockResult(clock).apply { if (revision > 0) put("trackRevision", revision) }
             surface.stop()
         }
         wakeLibrary()
@@ -1063,7 +1074,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
         movie.subtitleSource = subtitle
         movie.secondarySubtitleSource = secondary
         movie.expiresAt = until
-        scheduleExpiry(until)
+        scheduleExpiry(lease.decoderDeadline())
         result.apply { put("renewed", true) }
     }
 
@@ -1123,13 +1134,14 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
 
     private fun finishNetworkView(lease: QuestStreamLease, movie: LibraryMovie, outcome: Int) {
         if (networkView !== lease) return
+        val clock = lease.clock()
+        if (network === movie && !clock.ended && !host.isDestroyed) expireIfDue()
         networkView = null
         if (network === movie && !host.isDestroyed) {
-            val clock = lease.clock()
             movie.clock = clock
             movie.viewFailed = outcome == QuestStreamLease.VIEW_FAILED
             movie.failure = QuestStreamLease.networkError(outcome) ?: movie.failure
-            if (!movie.failed && movie.expired()) movie.failure = "expired"
+            if (!movie.failed && !clock.ended && movie.expired()) movie.failure = "expired"
             documentRevision++
             if (!movie.failed && !clock.ended) {
                 resetProbe()
@@ -1139,14 +1151,20 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                     movie.headsetSubtitles = lease.subtitles()
                     requireNotNull(video).openNetwork(movie.url, movie.title, clock.time, clock.paused, false,
                         movie.referrer, movie.sourcePluginId, movie.recovery, movie.audio, movie.subtitle, movie.audioDelay, movie.subtitleDelay, movie.levels)
+                    // A return before the next Binder poll can consume the
+                    // replacement directly on the flat surface.
+                    if (movie.expiresAt != networkDeadline) scheduleExpiry(movie.expiresAt)
+                    else expireIfDue()
                     readLayout(movie.layoutKey)
                 } catch (error: Exception) {
                     movie.failure = QuestStreamLease.networkError(QuestStreamLease.streamFailure(error))
+                    runCatching { video?.stop() }
                 }
             }
+            if (movie.failed || clock.ended) clearExpiry()
             wakeLibrary()
         }
-        stopping.forEach { it.resolve(clockResult(lease.clock())) }
+        stopping.forEachIndexed { index, request -> request.resolve(if (index == 0) clockResult(clock) else null) }
         stopping.clear()
     }
 

@@ -77,6 +77,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     }
 
     synchronized Clock clock() { return clock; }
+    synchronized long decoderDeadline() { return expiresAtMs; }
     synchronized SubtitleState subtitles() { return subtitles; }
     synchronized boolean claimed() { return decoder != null; }
     private boolean valid() { return !released && !revoked && System.currentTimeMillis() < expiresAtMs; }
@@ -88,7 +89,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     }
 
     synchronized boolean renew(long previous, long until, String url, String subtitle, String secondary) {
-        if (!valid() || decoder == null || listener instanceof Viewport || renewal != null ||
+        if (!valid() || clock.ended || decoder == null || listener instanceof Viewport || renewal != null ||
                 previous != expiresAtMs || until <= previous || url == null || url.isEmpty() ||
                 (withSidecar && (subtitle == null || subtitle.isEmpty())) ||
                 (withSecondary && (secondary == null || secondary.isEmpty()))) return false;
@@ -108,6 +109,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     }
 
     synchronized void revoke() {
+        if (released || revoked) return;
         revoked = true;
         source = null;
         renewal = null;
@@ -167,11 +169,14 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
             source = null;
         } else {
             if (peer == null || !peer.equals(decoder)) { reply.writeInt(0); return true; }
+            if (code == CLOCK && (!valid() || clock.ended)) { reply.writeInt(0); return true; }
             double time = data.readDouble(), duration = data.readDouble();
             boolean paused = data.readInt() != 0, ended = data.readInt() != 0;
             // Only CLOCK can carry this trailing field. RELEASE retains its outcome and optional bundle.
             int rows = code == CLOCK && data.dataAvail() >= 4 ? data.readInt() : 0;
-            clock = new Clock(Double.isFinite(time) && time >= 0 ? time : clock.time,
+            // RELEASE can report the last seek after cancellation. Once the
+            // decoder signalled EOF, teardown may already have reset its time.
+            if (!clock.ended) clock = new Clock(Double.isFinite(time) && time >= 0 ? time : clock.time,
                 Double.isFinite(duration) && duration > 0 ? duration : clock.duration, paused, ended, rows);
             if (code == RELEASE) {
                 int outcome = data.readInt();
@@ -193,19 +198,28 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final class Client extends Binder implements IBinder.DeathRecipient {
         private final IBinder owner;
         private Bundle renewal;
+        private volatile boolean closed;
         private final Runnable cancel;
         Client(IBinder owner, Runnable cancel) { this.owner = owner; this.cancel = cancel; }
 
-        @Override public void binderDied() { cancel.run(); }
+        private synchronized boolean close() {
+            if (closed) return false;
+            closed = true;
+            renewal = null;
+            return true;
+        }
+
+        @Override public void binderDied() { if (close()) cancel.run(); }
 
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
             if (code != CANCEL) return super.onTransact(code, data, reply, flags);
             if (getCallingUid() != Process.myUid()) throw new SecurityException("Private playback session");
-            cancel.run();
+            if (close()) cancel.run();
             return true;
         }
 
         Bundle open() throws RemoteException {
+            if (closed) return null;
             Parcel data = Parcel.obtain(), reply = Parcel.obtain();
             try {
                 data.writeStrongBinder(this);
@@ -224,8 +238,8 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
             return report(CLOCK, time, duration, paused, ended, RETURNED, null, subtitleRows);
         }
 
-        boolean updateSource(Bundle stream) {
-            if (renewal == null) return false;
+        synchronized boolean updateSource(Bundle stream) {
+            if (closed || renewal == null) return false;
             stream.putAll(renewal);
             renewal = null;
             return true;
@@ -252,6 +266,7 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
         }
 
         private boolean report(int code, double time, double duration, boolean paused, boolean ended, int outcome, Bundle subtitles, int subtitleRows) throws RemoteException {
+            if (closed && code != RELEASE) return false;
             Parcel data = Parcel.obtain(), reply = Parcel.obtain();
             try {
                 data.writeStrongBinder(this);
@@ -265,12 +280,18 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
                 if (!owner.transact(code, data, reply, 0)) return false;
                 int state = reply.readInt();
                 if (state == 2) {
-                    renewal = reply.readBundle();
-                    if (renewal == null) return false;
+                    synchronized (this) {
+                        if (closed) return false;
+                        renewal = reply.readBundle();
+                        if (renewal == null) return false;
+                    }
                 }
-                return state == 1 || state == 2;
+                return !closed && (state == 1 || state == 2);
             } finally {
-                if (code == RELEASE) owner.unlinkToDeath(this, 0);
+                if (code == RELEASE) {
+                    close();
+                    owner.unlinkToDeath(this, 0);
+                }
                 data.recycle(); reply.recycle();
             }
         }
