@@ -252,6 +252,77 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testReceiverVideoControlsRespectThePausedPictureAndTrackDialog() async throws {
+        continueAfterFailure = false
+        let resource = try XCTUnwrap(Bundle(for: FocusTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
+        let port = try String(contentsOf: resource, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = try XCTUnwrap(URL(string: "https://127.0.0.1:\(port)/test-receiver"))
+        func send(_ action: String) async throws {
+            var request = URLRequest(url: endpoint.appending(queryItems: [URLQueryItem(name: "action", value: action)]))
+            request.httpMethod = "POST"
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, action)
+        }
+        func waitForCommands(_ required: Set<String>, excluding absent: Set<String> = []) async throws {
+            let deadline = Date().addingTimeInterval(30)
+            var commands = Set<String>()
+            repeat {
+                let (data, _) = try await URLSession.shared.data(from: endpoint)
+                commands = try JSONDecoder().decode(Set<String>.self, from: data)
+                if required.isSubset(of: commands) && absent.isDisjoint(with: commands) { return }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            } while Date() < deadline
+            XCTFail("Expected \(required), excluding \(absent), received \(commands)")
+        }
+
+        openLibrary()
+        selectButton("Sources")
+        selectButton("Receive on this TV")
+        let instructions = app.staticTexts["On the same account, choose Play on another device."]
+        XCTAssertTrue(instructions.waitForExistence(timeout: 20), app.debugDescription)
+        let display: Set<String> = ["ToggleStats", "ToggleOsd"]
+        let video = display.union(["SetAudioStreamIndex", "SetSubtitleStreamIndex"])
+        try await send("play")
+        try await waitForCommands(video)
+        _ = try pixel([255, 0, 254], name: "Receiver movie")
+        try await send("pause")
+        let play = app.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 10), app.debugDescription)
+        let stats = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'gpu-next' AND label CONTAINS 'h264'")).firstMatch
+        try await send("stats")
+        XCTAssertTrue(stats.waitForExistence(timeout: 10), app.debugDescription)
+        try await send("osd")
+        XCTAssertTrue(play.waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(stats.waitForNonExistence(timeout: 5), app.debugDescription)
+        _ = try pixel([255, 0, 254], name: "Hidden receiver controls")
+        try await send("osd")
+        XCTAssertTrue(focused("Play").waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(stats.exists, app.debugDescription)
+
+        selectButton("Audio and subtitles")
+        checkNavigationIcon("Close")
+        try await waitForCommands(["SetAudioStreamIndex"], excluding: display)
+        try await send("stats")
+        try await send("osd")
+        try await send("audio")
+        let selected = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label == %@ AND (value == '1' OR value MATCHES '(?:.*, )?checked')", "Commentary · French")).firstMatch
+        XCTAssertTrue(selected.waitForExistence(timeout: 15), app.debugDescription)
+        XCUIRemote.shared.press(.menu)
+        XCTAssertTrue(focused("Audio and subtitles").waitForExistence(timeout: 5), app.debugDescription)
+        try await waitForCommands(video)
+        XCTAssertFalse(stats.exists, app.debugDescription)
+        try await send("stats")
+        XCTAssertTrue(stats.waitForExistence(timeout: 10), app.debugDescription)
+        try await send("stop")
+        XCTAssertTrue(instructions.waitForExistence(timeout: 15), app.debugDescription)
+        try await waitForCommands(["DisplayMessage"], excluding: video)
+        selectButton("Stop receiving")
+        try await waitForCommands([], excluding: ["DisplayMessage"])
+        app.terminate()
+    }
+
+    @MainActor
     func testServerFilesCancelAndReapplyAfterNetworkConflict() {
         continueAfterFailure = false
         let remote = XCUIRemote.shared

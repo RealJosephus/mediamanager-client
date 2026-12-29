@@ -8,20 +8,43 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const [, , directory, portFile, picture, document] = process.argv;
 const pdf = readFileSync(document);
 const body = Buffer.alloc(512 * 1024, 97);
+const network = join(dirname(portFile), 'network');
+function completedRequests() {
+  return readFileSync(join(network, 'requests.jsonl'), 'utf8').split('\n').slice(0, -1);
+}
 const server = createServer({
   cert: readFileSync(directory + '/server.crt'),
   key: readFileSync(directory + '/server.key'),
 }, (request, response) => {
-  const path = new URL(request.url, 'https://localhost').pathname;
-  if (request.headers.cookie || request.headers.authorization || request.headers['proxy-authorization'] || request.method !== 'GET') {
+  const { pathname: path, searchParams } = new URL(request.url, 'https://localhost');
+  const command = path === '/test-receiver' && request.method === 'POST';
+  if (request.headers.cookie || request.headers.authorization || request.headers['proxy-authorization'] || request.method !== 'GET' && !command) {
     response.writeHead(401).end();
     return;
   }
   switch (path) {
+    case '/test-receiver': {
+      // The separate UI test process uses its trusted loopback TLS endpoint.
+      // Observe capabilities from the server log and send every command over
+      // the same account socket used by Android TV.
+      if (!command) {
+        const last = completedRequests().findLast(row => row.includes('Sessions/Capabilities/Full"') && row.includes('"commands":'));
+        response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          .end(JSON.stringify(last ? JSON.parse(last).commands : []));
+        return;
+      }
+      const action = searchParams.get('action');
+      if (!['play', 'pause', 'stats', 'osd', 'audio', 'stop'].includes(action)) return response.writeHead(400).end();
+      const port = Number(readFileSync(join(network, 'port'), 'utf8'));
+      fetch('http://127.0.0.1:' + port + '/library/test-receiver', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }),
+      }).then(result => response.writeHead(result.status).end(), () => response.writeHead(502).end());
+      return;
+    }
     case '/signed-movie-clock': {
       // Observe only completed request-log entries. Do not fetch a movie
       // from the test process or expose a signed URL to the UI test.
-      const entries = readFileSync(join(dirname(portFile), 'network', 'requests.jsonl'), 'utf8').split('\n').slice(0, -1);
+      const entries = completedRequests();
       const line = entries.findLast(row => row.includes('"signedMovie":true') && row.includes('"method":"GET"'));
       const media = line && JSON.parse(line);
       response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({

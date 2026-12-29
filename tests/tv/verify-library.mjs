@@ -258,6 +258,30 @@ assert.ok(requests.slice(requests.indexOf(seriesWrites[1]) + 1).some(r => r.path
 const failures = requests.filter(r => r.status && /^(Audio\/|Sessions\/Playing|LiveTv\/|LiveStreams\/)/.test(r.path));
 assert.deepEqual(failures, [], 'The server rejected a playback or DVR request');
 
+const capabilities = requests.filter(r => r.path === 'Sessions/Capabilities/Full' || r.path === 'emby/Sessions/Capabilities/Full');
+assert.ok(capabilities.every(r => !r.status));
+const receiving = capabilities.filter(r => r.enabled);
+const idle = ['DisplayMessage', 'DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'];
+assert.deepEqual(capabilities[0].commands, idle);
+assert.ok(receiving.length && receiving.every(row => idle.every(name => row.commands.includes(name))));
+assert.deepEqual(capabilities.at(-1).playable, []);
+assert.deepEqual(capabilities.at(-1).commands, []);
+assert.equal(capabilities.at(-1).enabled, false);
+
+const display = ['ToggleStats', 'ToggleOsd'];
+const actions = requests.filter(r => r.path === 'test-receiver' && r.action);
+const controlsAt = row => requests.slice(0, requests.indexOf(row)).findLast(r => r.enabled && r.commands)?.commands;
+const switching = actions.findIndex(row => row.action === 'audio');
+assert.ok(switching > 2);
+const toggles = actions.slice(0, switching - 2).filter(row => ['stats', 'osd'].includes(row.action));
+assert.ok(['stats', 'osd'].every(action => toggles.some(row => row.action === action)));
+assert.ok(toggles.every(row => display.every(name => controlsAt(row).includes(name))));
+const dialog = actions.slice(switching - 2, switching + 1);
+assert.deepEqual(dialog.map(row => row.action), ['stats', 'osd', 'audio']);
+assert.ok(dialog.every(row => controlsAt(row).includes('SetAudioStreamIndex')
+  && display.every(name => !controlsAt(row).includes(name))), 'The track dialog owns display input only');
+assert.ok(display.every(name => controlsAt(actions[switching + 1]).includes(name)), 'Closing the track dialog restores display input');
+
 if (!sqlite) {
   const order = receivedSong[0].queue;
   assert.deepEqual(order.map(row => row.Id), ['7'.repeat(32), '7'.repeat(32), 'b'.repeat(32)]);
@@ -344,38 +368,27 @@ if (!sqlite) {
   assert.ok(Math.abs(last.position - 120000000) < 10000000);
   const caption = requests.find(r => r.path === 'receiver/captions/5.srt' && r.method === 'GET');
   assert.ok(requests.indexOf(requests.find(r => r.action === 'external')) < requests.indexOf(caption));
-  const capabilities = requests.filter(r => r.path === 'Sessions/Capabilities/Full' || r.path === 'emby/Sessions/Capabilities/Full');
-  assert.ok(capabilities.every(r => !r.status));
   const [changed, lost, restored] = requests.filter(r => r.path === 'test-realtime');
   assert.deepEqual([changed.action, lost.action, restored.action], ['change', 'lose', 'inspect']);
   assert.equal(changed.connection, lost.connection);
   assert.notEqual(restored.connection, lost.connection);
-  const receiving = capabilities.filter(r => r.enabled);
-  assert.ok(receiving.length);
   assert.ok(receiving.every(r => r.connections.length === 1 && r.connections[0] === restored.connection),
     'Opening the receiver must reuse the connection that refreshed the catalog');
-  const idle = ['DisplayMessage', 'DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'];
-  assert.deepEqual(capabilities[0].commands, idle);
-  assert.ok(receiving.every(row => idle.every(name => row.commands.includes(name))));
-  const display = ['ToggleStats', 'ToggleOsd'];
-  const controlsAt = row => requests.slice(0, requests.indexOf(row)).findLast(r => r.enabled && r.commands)?.commands;
-  const toggles = requests.filter(r => r.path === 'test-receiver' && ['stats', 'osd'].includes(r.action));
-  assert.deepEqual(toggles.map(row => row.action),
-    ['stats', 'stats', 'osd', 'stats', 'osd', 'osd', 'stats', 'osd', 'stats', 'osd']);
-  assert.ok(toggles.slice(0, 6).every(row => display.every(name => controlsAt(row).includes(name))));
-  assert.ok(toggles.slice(6, 8).every(row => controlsAt(row).includes('SetAudioStreamIndex')
-    && display.every(name => !controlsAt(row).includes(name))), 'The track dialog owns display input only');
-  const subtitleControls = controlsAt(requests.find(row => row.path === 'test-receiver' && row.action === 'subtitle'));
-  assert.ok(display.every(name => subtitleControls.includes(name)), 'Closing the track dialog restores display input');
   const listen = requests.findIndex(row => row.path === 'test-receiver' && row.action === 'listen');
   assert.ok(listen > 0 && requests.slice(listen).every(row => display.every(name => !row.commands?.includes(name))),
     'Audio playback must never advertise display input');
-  assert.deepEqual(capabilities.at(-1).playable, []);
-  assert.deepEqual(capabilities.at(-1).commands, []);
-  assert.equal(capabilities.at(-1).enabled, false);
+  assert.deepEqual(actions.slice(actions.findIndex(row => row.action === 'listen')).filter(row => ['stats', 'osd'].includes(row.action))
+    .map(row => row.action), ['stats', 'osd']);
 }
 
 if (sqlite) {
+  const opens = requests.filter(r => r.path === 'Items/' + 'b4'.repeat(16) + '/PlaybackInfo');
+  assert.equal(opens.length, 2, 'The receiver recovers the first unavailable stream before taking input');
+  const reports = session('Receiver movie', opens[1].session);
+  assert.deepEqual([reports[0].audio, reports.at(-1).audio, reports.at(-1).paused], [1, 2, true]);
+  assert.ok(reports.every(row => row.occurrence === reports[0].occurrence));
+  assert.deepEqual(actions.slice(switching + 1).map(row => row.action), ['stats', 'stop']);
+  assert.deepEqual(receiving.at(-1).commands, idle);
   for (const suffix of ['/match', '/comment/8']) {
     assert.ok(requests.some(r => r.path === 'api/v1/tv-local/api/v2' + suffix && !r.status), suffix);
   }
