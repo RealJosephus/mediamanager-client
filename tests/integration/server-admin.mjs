@@ -135,6 +135,13 @@ export async function verifyNfoAccount(owner, read, restore, packages = false) {
     let active = updated;
     if (packages) {
       const installed = await read('Plugins?includeNodeDetails=true');
+      const images = installed.find(item => item.NodePackage?.id === 'local-images');
+      assert.equal(images?.Status, 'Active');
+      assert.deepEqual(images.NodePackage.extensions, ['localImage']);
+      const listing = await owner.loadAdminState('installed', 'form', 'en-US');
+      const section = listing.schema.sections.find(group => group.title === images.Name + ' ' + images.Version);
+      const features = section.fields.find(field => field.label === 'Active extensions');
+      assert.equal(listing.values[features.id], 'Local image discovery');
       const nfo = installed.find(item => item.NodePackage?.id === 'nfo');
       assert.equal(nfo.NodePackage.settings.find(item => item.id === 'UserId').editor, 'user');
       assert.ok(!Object.hasOwn(nfo.NodePackage, 'overriddenSettings'));
