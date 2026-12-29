@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes, catalogVideoChoices,
+import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices,
   routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type CatalogCard, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
@@ -64,6 +64,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     sourceIds: search ? scope.selected : undefined }, true, visitFolder, !!draft);
   const { facets } = pages;
   const video = catalogVideoChoices(pages.targets, t);
+  const lyrics = catalogLyricChoices(pages.targets, t);
   const applied = appliedFilters(facets.menus);
   const indexVisible = !actions.merged && !!pages.alphabet;
   const results = search && searchLayout(pages.entries, currentGroup);
@@ -229,6 +230,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               {pages.targets.every(v => v.view?.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
             </>}
+            {lyrics && <TVChoices label={t('library:lyrics')} choices={lyrics} disabled={false}
+              selected={lyrics.filter(choice => choice.present === draft.lyrics).map(choice => choice.value)}
+              choose={next => edit({ ...draft, lyrics: lyrics.find(choice => choice.value === next[0])?.present })} />}
             {tab === 'movies' && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
               disabled={false} selected={[draft.groupCollections === undefined ? 'auto' : draft.groupCollections ? 'on' : 'off']}
               choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}

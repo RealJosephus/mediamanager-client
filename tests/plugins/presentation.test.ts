@@ -205,6 +205,29 @@ test('legacy and current library controllers bind their own facet identifiers an
   }
 });
 
+test('song lists preserve the distinction between absent lyrics and an unset filter', async () => {
+  for (const connect of [mediaManager, emby, jellyfin]) {
+    const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
+    const { revision, library } = await session.presentation!({ television: true });
+    const music = library.views.find(view => view.id === song)!;
+    assert.equal(!!music.canFilterLyrics, connect !== jellyfin);
+    const scope = { viewId: song, tab: 'songs' as const, offset: 0, limit: 24 };
+    for (const lyrics of [false, true, undefined]) {
+      const request = session.libraryPage!(revision, { ...scope, filters: { lyrics } });
+      if (lyrics !== undefined && connect === jellyfin) {
+        await assert.rejects(request, /request/);
+        continue;
+      }
+      await request;
+      const { path, query } = calls.at(-1)!;
+      assert.equal(path, (connect === mediaManager && lyrics !== undefined ? 'emby/' : '') + 'Users/' + user + '/Items');
+      assert.equal(query.get('IncludeItemTypes'), 'Audio');
+      assert.equal(query.get('HasSubtitles'), lyrics === undefined ? null : String(lyrics));
+    }
+    await assert.rejects(session.libraryPage!(revision, { ...scope, tab: 'albums', filters: { lyrics: false } }), /request/);
+  }
+});
+
 test('movie features are conjunctive and resolution uses each source’s own boundaries', async () => {
   for (const connect of [mediaManager, jellyfin, emby]) {
     const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });

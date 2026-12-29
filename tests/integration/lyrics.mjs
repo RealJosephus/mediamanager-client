@@ -7,7 +7,19 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import lyricLabels from '../../packages/plugins/lyric-labels.mjs';
 import { downloadTask, restoreDownloadOptions } from './download-task.mjs';
 
-export async function verifyLinkedLyrics(account, viewer, id, first) {
+async function checkSongFilter(source, id, hasLyrics) {
+  const { revision, library } = await source.presentation({ television: false });
+  const music = library.views.find(view => view.kind === 'music' && view.name === 'Music');
+  assert.ok(music?.canFilterLyrics);
+  for (const lyrics of [true, false]) {
+    const page = await source.libraryPage(revision, { viewId: music.id, tab: 'songs', filters: { lyrics }, offset: 0, limit: 48 });
+    assert.equal(page.entries.some(row => row.id === id), lyrics === hasLyrics, 'lyrics present: ' + lyrics);
+    assert.equal(page.entries.some(row => row.title === 'Clock return'), !lyrics);
+  }
+}
+
+export async function verifyLinkedLyrics(account, viewer, id, first, source = viewer) {
+  await checkSongFilter(source, id, true);
   const details = await account.loadAdminState('metadata:' + id, 'form');
   const page = details.pages.find(row => row.value === 'metadata:lyrics:' + id);
   assert.ok(page, 'the audio item links to the lyric stream editor');
@@ -24,6 +36,7 @@ export async function verifyLinkedLyrics(account, viewer, id, first) {
   const deadline = Date.now() + 30_000;
   while ((await viewer.lyrics(id)).length && Date.now() < deadline) await delay(250);
   assert.deepEqual(await viewer.lyrics(id), []);
+  await checkSongFilter(source, id, false);
   const cleared = await account.loadAdminState(page.value, 'form');
   assert.ok(!cleared.schema.sections.some(section => section.fields.some(field => field.id === 'deleteLyrics')));
 }
@@ -227,8 +240,10 @@ export async function verifyLyrics(t, account, server) {
     const alternate = await server.emby.lyrics(id);
     assert.deepEqual(alternate.map(({ text, start }) => [text, start]), [[first, 0.5], ['The train is here', 2.3]]);
     assert.equal(alternate[0].end, 2.3);
-    await verifyLinkedLyrics(server.emby.admin, server.emby, id, first);
+    await checkSongFilter(account, id, true);
+    await verifyLinkedLyrics(server.emby.admin, server.emby, id, first, server.emby.presentation);
     await waitForLyrics([]);
+    await checkSongFilter(account, id, false);
   } else {
     await remove();
     return;

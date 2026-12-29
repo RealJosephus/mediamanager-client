@@ -85,6 +85,8 @@
   "videoRanges": "动态范围",
   "subtitleCodecs": "字幕编码",
   "ultra": "4K",
+  "withLyrics": "有歌词",
+  "withoutLyrics": "无歌词",
   "resolution": "分辨率",
   "sd": "标清",
   "hd": "高清",

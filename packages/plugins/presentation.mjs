@@ -119,6 +119,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   function mapViews(sources, config, prefs, hidden, admin) {
     return sources.flatMap(source => {
       const view = libraryView(source, config, prefs, variant, root, admin);
+      if (view?.tabs.includes('songs') && (native || variant)) view.canFilterLyrics = true;
       return view && (hidden || !view.hidden) ? [view] : [];
     });
   }

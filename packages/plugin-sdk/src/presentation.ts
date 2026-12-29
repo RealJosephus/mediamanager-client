@@ -80,6 +80,7 @@ export interface SourceLibraryView {
   canSetLanding?: boolean;
   canListFilters?: boolean;
   canFilterHdr?: boolean;
+  canFilterLyrics?: boolean;
   resolutions?: readonly SourceLibraryResolution[];
   videoFeatures?: readonly SourceLibraryFeature[];
   canHide?: boolean;
@@ -274,6 +275,7 @@ export interface SourceLibraryRequest extends SourceLibraryScope {
     played?: boolean; favorite?: boolean; resumable?: boolean; groupCollections?: boolean;
     genreId?: string; studioId?: string; tagId?: string; personId?: string; artistId?: string;
     resolution?: SourceLibraryResolution;
+    lyrics?: boolean;
     /** Each selected feature must be present. */
     videoFeatures?: readonly SourceLibraryFeature[];
     hdr?: boolean;

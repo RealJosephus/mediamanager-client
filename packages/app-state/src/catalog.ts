@@ -153,6 +153,15 @@ export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView
   };
 }
 
+export function catalogLyricChoices(targets: readonly { view?: SourceLibraryView; tab?: SourceLibraryTab }[], t: typeof message) {
+  if (!targets.length || !targets.every(target => target.tab === 'songs' && target.view?.canFilterLyrics)) return;
+  return [
+    { value: 'any', label: t('catalog:any'), present: undefined },
+    { value: 'with', label: t('catalog:withLyrics'), present: true },
+    { value: 'without', label: t('catalog:withoutLyrics'), present: false },
+  ];
+}
+
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
 export function catalogFilters(filters: Filters, t: typeof message, prefix?: string,
   menus: ReturnType<typeof useLibraryFilters>['menus'] = []) {
@@ -169,6 +178,7 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
     active.push({ key, label: t(facetTitles[key]) + ' ' + labels.join(', ') });
   }
   if (filters.resolution) active.push({ key: 'resolution', label: t(resolutionLabels[filters.resolution]) });
+  if (filters.lyrics !== undefined) active.push({ key: 'lyrics', label: t(filters.lyrics ? 'catalog:withLyrics' : 'catalog:withoutLyrics') });
   if (filters.videoFeatures?.length) active.push({ key: 'videoFeatures',
     label: t('catalog:featureList') + ' ' + filters.videoFeatures.map(value => t(featureLabels[value])).join(', ') });
   if (filters.hdr) active.push({ key: 'hdr', label: t('catalog:hdr') });

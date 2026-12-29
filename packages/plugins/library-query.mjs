@@ -156,8 +156,12 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   if (typeof filters.favorite === 'boolean') params.set('IsFavorite', String(filters.favorite));
   if (filters.resumable) params.set('Filters', 'IsResumable');
   const selection = applyFilters(params, filters, { variant, modern, native, extendedVideo });
+  if (filters.lyrics !== undefined) {
+    if (!view.canFilterLyrics || tab !== 'songs' || typeof filters.lyrics !== 'boolean') throw new Error('request');
+    params.set('HasSubtitles', String(filters.lyrics));
+  }
   if (selection === 'empty') return { entries: [], next: null };
-  if (native && selection === 'media') path = 'emby/' + path;
+  if (native && (selection === 'media' || filters.lyrics !== undefined)) path = 'emby/' + path;
   if (view.collectionGrouping === 'optional' && typeof filters.groupCollections === 'boolean') {
     params.set('GroupItemsIntoCollections', String(filters.groupCollections));
   }

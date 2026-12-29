@@ -8,7 +8,7 @@ import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-sta
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogLyricChoices, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -222,6 +222,18 @@ test('resolution and required feature choices follow all active video sources', 
   assert.deepEqual(catalogFilters({ resolution: menu.resolution('4k'), videoFeatures: menu.selected(['extras']) }, t),
     [{ key: 'resolution', label: 'catalog:ultra' }, { key: 'videoFeatures', label: 'catalog:featureList catalog:featureExtras' }]);
   assert.deepEqual(catalogVideoChoices([{ view }, {}], t).features, []);
+});
+
+test('lyric filters are restricted to supported song lists and retain an explicit negative selection', () => {
+  const view: CatalogView['view'] = { id: 'music', name: 'Records', kind: 'music', defaultLandingTab: 'songs',
+    tabs: ['songs', 'albums'], defaultSort: 'title', defaultViewShape: 'square', collectionGrouping: 'none',
+    excludeFromHome: false, canFilterLyrics: true };
+  const t = (key: string, ..._args: unknown[]) => key;
+  const target = { tab: 'songs' as const, view };
+  assert.deepEqual(catalogLyricChoices([target], t)?.map(row => row.present), [undefined, true, false]);
+  assert.equal(catalogLyricChoices([target, { tab: 'songs' }], t), undefined);
+  assert.equal(catalogLyricChoices([{ ...target, tab: 'albums' }], t), undefined);
+  assert.deepEqual(catalogFilters({ lyrics: false }, t), [{ key: 'lyrics', label: 'catalog:withoutLyrics' }]);
 });
 
 test('a change of catalog visibility replaces search and library cursors even when the plugin reuses a revision', () => {

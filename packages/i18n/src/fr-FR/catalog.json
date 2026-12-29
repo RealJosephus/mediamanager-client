@@ -85,6 +85,8 @@
   "videoRanges": "Plage dynamique",
   "subtitleCodecs": "Codec des sous-titres",
   "ultra": "4K",
+  "withLyrics": "Avec paroles",
+  "withoutLyrics": "Sans paroles",
   "resolution": "Résolution",
   "sd": "SD",
   "hd": "HD",

@@ -85,6 +85,8 @@
   "videoRanges": "ダイナミックレンジ",
   "subtitleCodecs": "字幕コーデック",
   "ultra": "4K",
+  "withLyrics": "歌詞あり",
+  "withoutLyrics": "歌詞なし",
   "resolution": "解像度",
   "sd": "標準画質",
   "hd": "高画質",

@@ -85,6 +85,8 @@
   "videoRanges": "النطاق الديناميكي",
   "subtitleCodecs": "ترميز الترجمة",
   "ultra": "4K",
+  "withLyrics": "مع كلمات الأغنية",
+  "withoutLyrics": "بدون كلمات الأغنية",
   "resolution": "الدقة",
   "sd": "دقة عادية",
   "hd": "دقة عالية",

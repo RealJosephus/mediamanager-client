@@ -85,6 +85,8 @@
   "videoRanges": "Dynamikumfang",
   "subtitleCodecs": "Untertitelcodec",
   "ultra": "4K",
+  "withLyrics": "Mit Liedtext",
+  "withoutLyrics": "Ohne Liedtext",
   "resolution": "Auflösung",
   "sd": "SD",
   "hd": "HD",

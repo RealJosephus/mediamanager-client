@@ -85,6 +85,8 @@
   "videoRanges": "다이내믹 레인지",
   "subtitleCodecs": "자막 코덱",
   "ultra": "4K",
+  "withLyrics": "가사 있음",
+  "withoutLyrics": "가사 없음",
   "resolution": "해상도",
   "sd": "표준 화질",
   "hd": "고화질",
