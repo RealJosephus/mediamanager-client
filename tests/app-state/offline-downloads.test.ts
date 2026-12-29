@@ -315,7 +315,7 @@ test('manual marks replace only acknowledged resume points in the current login,
   await downloads.savePosition((await downloads.open(original)).item, 29, 100, false);
   const historical = { slotId: 'alice', itemId: 'removed', mediaSourceId: 'stream', seriesId: 'show', seasonId: 's1',
     positionSeconds: 14, durationSeconds: 100, played: false, synced: false, updatedAt: 1 };
-  await store.upsertWatchProgress(historical);
+  const originalRevision = await store.upsertWatchProgress(historical);
   const removed = () => store.getWatchProgress('alice', 'removed', 'stream');
   for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('user', id);
   let accept = false;
@@ -331,7 +331,7 @@ test('manual marks replace only acknowledged resume points in the current login,
         async setPlayed(id, played) {
           assert.equal(userId, 'alice');
           if (!accept) throw Error('refused');
-          if (id === 'show') await store.upsertWatchProgress({ ...historical, positionSeconds: 57, updatedAt: Date.now() + 1 });
+          if (id === 'show') await store.upsertWatchProgress({ ...historical, positionSeconds: 57, updatedAt: (await removed())!.updatedAt });
           episode.versions[0]!.position = 0;
           assert.equal(played, id === 's1');
         },
@@ -343,11 +343,11 @@ test('manual marks replace only acknowledged resume points in the current login,
   await hub.restorePersistedState();
   const online = () => hub.details('first', undefined, 'alice');
   await assert.rejects(hub.setPlayed('alice', 's1', true), /refused/);
-  await store.applyPlayedChange('alice', 1, 's1', true, Date.now());
+  await store.applyPlayedChange('alice', 1, 's1', true, Date.now(), await store.nextWatchRevision());
   assert.equal((await online()).position, 29);
   assert.equal(await position(original), 29);
   assert.equal(await position(alternate), 4);
-  assert.deepEqual(await removed(), historical);
+  assert.deepEqual(await removed(), { ...historical, revision: originalRevision });
   accept = true;
   await hub.setPlayed('alice', 's1', true);
   assert.equal((await online()).position, 0);

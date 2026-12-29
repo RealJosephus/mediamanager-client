@@ -36,6 +36,8 @@ const SCHEMA: &str = include_str!("../../../../packages/sqlite-engine/schema/sch
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WatchProgress {
+    #[serde(default)]
+    pub revision: i64,
     pub slot_id: String,
     pub item_id: String,
     pub media_source_id: String,
@@ -63,6 +65,7 @@ impl WatchProgress {
             synced: row.get(7)?,
             series_id: row.get(8)?,
             season_id: row.get(9)?,
+            revision: row.get(10)?,
         })
     }
 }
@@ -151,7 +154,15 @@ impl MediaStore {
         Ok(())
     }
 
-    pub fn upsert_watch_progress(&self, progress: &WatchProgress) -> Result<()> {
+    pub fn next_watch_revision(&self) -> Result<i64> {
+        self.0.query_row(
+            "UPDATE watch_clock SET revision = revision + 1 RETURNING revision",
+            [],
+            |row| row.get(0),
+        )
+    }
+
+    pub fn upsert_watch_progress(&self, progress: &WatchProgress) -> Result<Option<i64>> {
         if !progress.position_seconds.is_finite()
             || progress.position_seconds < 0.0
             || !progress.duration_seconds.is_finite()
@@ -161,10 +172,11 @@ impl MediaStore {
                 "progress seconds must be finite and non-negative".into(),
             ));
         }
-        self.0.execute(
-            "INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+        self.0.query_row(
+            "INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id, revision)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, (SELECT revision + 1 FROM watch_clock))
              ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
+             revision = excluded.revision,
              series_id = COALESCE(excluded.series_id, watch_progress.series_id),
              season_id = COALESCE(excluded.season_id, watch_progress.season_id),
              position_seconds = excluded.position_seconds,
@@ -173,7 +185,8 @@ impl MediaStore {
              synced = excluded.synced,
              updated_at = excluded.updated_at
              WHERE excluded.updated_at > watch_progress.updated_at
-                OR (excluded.updated_at = watch_progress.updated_at AND (watch_progress.synced = 1 OR excluded.synced = 0))",
+                OR (excluded.updated_at = watch_progress.updated_at AND (watch_progress.synced = 1 OR excluded.synced = 0))
+             RETURNING revision",
             params![
                 progress.slot_id,
                 progress.item_id,
@@ -186,8 +199,8 @@ impl MediaStore {
                 progress.series_id,
                 progress.season_id,
             ],
-        )?;
-        Ok(())
+            |row| row.get(0),
+        ).optional()
     }
 
     pub fn watch_progress(
@@ -198,7 +211,7 @@ impl MediaStore {
     ) -> Result<Option<WatchProgress>> {
         self.0
             .query_row(
-                "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id
+                "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id, revision
                  FROM watch_progress WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3",
                 params![slot_id, item_id, media_source_id],
                 WatchProgress::from_row,
@@ -403,7 +416,8 @@ mod tests {
                 .as_deref(),
             Some("tok-b")
         );
-        let newer = WatchProgress {
+        let mut newer = WatchProgress {
+            revision: 0,
             slot_id: "mm-1".into(),
             item_id: "movie-1".into(),
             media_source_id: "cut-a".into(),
@@ -415,21 +429,21 @@ mod tests {
             updated_at: 200,
             synced: false,
         };
-        db.upsert_watch_progress(&newer).unwrap();
+        newer.revision = db.upsert_watch_progress(&newer).unwrap().unwrap();
         // An older stale write must not overwrite the newer timestamp.
         let older = WatchProgress {
             position_seconds: 10.0,
             updated_at: 150,
             ..newer.clone()
         };
-        db.upsert_watch_progress(&older).unwrap();
+        assert!(db.upsert_watch_progress(&older).unwrap().is_none());
         // Same-timestamp synced replay must not overwrite local unsynced progress.
         let same_ts_synced = WatchProgress {
             position_seconds: 10.0,
             synced: true,
             ..newer.clone()
         };
-        db.upsert_watch_progress(&same_ts_synced).unwrap();
+        assert!(db.upsert_watch_progress(&same_ts_synced).unwrap().is_none());
         assert_eq!(
             db.watch_progress("mm-1", "movie-1", "cut-a").unwrap(),
             Some(newer.clone())

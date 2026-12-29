@@ -32,7 +32,7 @@ export interface WatchSyncTransport {
     originSlotIds?: readonly string[]): Promise<{ accepted: number }>;
 }
 
-type WatchSyncPersistence = Pick<ClientMediaStore, 'upsertWatchProgress' | 'markWatchProgressSynced' | 'listUnsyncedWatchProgress'
+type WatchSyncPersistence = Pick<ClientMediaStore, 'upsertWatchProgress' | 'markWatchProgressSynced' | 'listUnsyncedWatchProgress' | 'nextWatchRevision'
   | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'>;
 
 /**
@@ -46,7 +46,6 @@ export class WatchSyncEngine {
   readonly #transport: WatchSyncTransport;
   readonly #now: () => number;
   readonly #createId: () => string;
-  #sequence = 0;
 
   constructor(store: WatchSyncPersistence, transport: WatchSyncTransport, now: () => number = Date.now,
     createId: () => string = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')) {
@@ -56,13 +55,14 @@ export class WatchSyncEngine {
     this.#createId = createId;
   }
 
-  async recordProgress(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[], { forward = true, defer = false } = {}): Promise<{
+  async recordProgress(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[] | (() => Promise<readonly ConnectionSlot[]>),
+    { forward = true, defer = false } = {}): Promise<{
+    revision: number | null;
     originSynced: boolean;
     forwardedHubSlots: string[];
   }> {
     const updatedAt = mutation.updatedAt ?? this.#now();
-    const sequence = ++this.#sequence;
-    await this.#store.upsertWatchProgress({
+    const revision = await this.#store.upsertWatchProgress({
       slotId: mutation.originSlot.slotId,
       itemId: mutation.itemId,
       mediaSourceId: mutation.mediaSourceId,
@@ -76,6 +76,7 @@ export class WatchSyncEngine {
     });
 
     let originSynced = mutation.originSynced === true;
+    if (revision === null) return { revision, originSynced, forwardedHubSlots: [] };
     if (!originSynced && canReportPlaybackToSlot(mutation.originSlot.slotId, mutation.originSlot) && this.#transport.reportToOriginSlot) {
       try {
         await this.#transport.reportToOriginSlot(mutation.originSlot, {
@@ -89,7 +90,7 @@ export class WatchSyncEngine {
           mutation.originSlot.slotId,
           mutation.itemId,
           mutation.mediaSourceId,
-          updatedAt,
+          revision,
         );
         originSynced = true;
       } catch {
@@ -97,13 +98,14 @@ export class WatchSyncEngine {
       }
     }
 
-    const forwardedHubSlots = forward ? await this.#queueEvent(mutation, allSlots, updatedAt, 'playback', defer, sequence) : [];
-    return { originSynced, forwardedHubSlots };
+    const forwardedHubSlots = forward ? await this.#queueEvent(mutation,
+      typeof allSlots === 'function' ? await allSlots() : allSlots, updatedAt, 'playback', defer, revision) : [];
+    return { revision, originSynced, forwardedHubSlots };
   }
 
   /** Queue a committed local playback position without starting a remote playback session. */
-  queueSavedPlayback(mutation: WatchProgressMutation & { updatedAt: number }, target: ConnectionSlot) {
-    return this.#queueEvent(mutation, [target], mutation.updatedAt, 'playback', true);
+  queueSavedPlayback(mutation: WatchProgressMutation & { updatedAt: number; revision: number }, target: ConnectionSlot) {
+    return this.#queueEvent(mutation, [target], mutation.updatedAt, 'playback', true, mutation.revision);
   }
 
   recordFavorite(mutation: WatchProgressMutation & { favorite: boolean }, allSlots: readonly ConnectionSlot[], { defer = false } = {}) {
@@ -111,14 +113,14 @@ export class WatchSyncEngine {
   }
 
   async #queueEvent(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[], updatedAt: number,
-    kind: NonNullable<CrossSourceWatchEvent['kind']>, defer: boolean, sequence = ++this.#sequence) {
+    kind: NonNullable<CrossSourceWatchEvent['kind']>, defer: boolean, revision?: number) {
     const providerIds = normalizeProviderIds(mutation.providerIds);
     if (!Object.keys(providerIds).length || !this.#transport.forwardCrossSourceEvents) return [];
     const { originSlot, itemId, mediaSourceId, domain, durationSeconds, positionSeconds, played, favorite } = mutation;
     const editionKey = mutation.editionKey ?? `${mediaSourceId}@${Math.round(durationSeconds)}`;
     // Both SQLite replay and the receiver break timestamp ties by event ID.
-    // Preserve call order through asynchronous writes without advancing the clock.
-    const eventId = String(sequence).padStart(16, '0') + '-' + this.#createId();
+    // Keep the database order across workers and restarts without changing the source timestamp.
+    const eventId = String(revision ?? await this.#store.nextWatchRevision()).padStart(16, '0') + '-' + this.#createId();
     const crossSourceEvent: CrossSourceWatchEvent = {
       eventId, originServerId: originSlot.serverId, originProfileId: originSlot.userId ?? originSlot.slotId,
       originItemId: itemId, domain, providerIds, editionKey, kind, positionSeconds, durationSeconds, played, favorite, updatedAt,
@@ -162,7 +164,7 @@ export class WatchSyncEngine {
         if (!slot || !canReportPlaybackToSlot(slot.slotId, slot)) continue;
         try {
           await this.#transport.reportToOriginSlot(slot, item);
-          await this.#store.markWatchProgressSynced(item.slotId, item.itemId, item.mediaSourceId, item.updatedAt);
+          await this.#store.markWatchProgressSynced(item.slotId, item.itemId, item.mediaSourceId, item.revision);
           replayedOriginCount++;
         } catch {
           // Leave remaining offline records queued.

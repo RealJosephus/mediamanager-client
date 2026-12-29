@@ -768,23 +768,28 @@ impl MediaStore {
         let transaction = self.download_transaction()?;
         let (_, item) = self.play_download(key, expected)?;
         let stream = item.media_source_id.unwrap_or(item.version_id);
-        self.upsert_watch_progress(&WatchProgress {
-            slot_id: key.slot_id.clone(),
-            item_id: key.item_id.clone(),
-            media_source_id: stream.clone(),
-            series_id: item.series_id,
-            season_id: item.season_id,
-            position_seconds: if ended { duration } else { position },
-            duration_seconds: duration,
-            played: ended,
-            synced: false,
-            updated_at: now,
-        })
-        .map_err(database)?;
+        let revision = self
+            .upsert_watch_progress(&WatchProgress {
+                revision: 0,
+                slot_id: key.slot_id.clone(),
+                item_id: key.item_id.clone(),
+                media_source_id: stream.clone(),
+                series_id: item.series_id,
+                season_id: item.season_id,
+                position_seconds: if ended { duration } else { position },
+                duration_seconds: duration,
+                played: ended,
+                synced: false,
+                updated_at: now,
+            })
+            .map_err(database)?;
         transaction.commit().map_err(database)?;
+        let Some(revision) = revision else {
+            return Ok(Value::Null);
+        };
         Ok(json!({
             "itemId": key.item_id, "mediaSourceId": stream, "type": item.media_type,
-            "providerIds": item.provider_ids, "updatedAt": now
+            "providerIds": item.provider_ids, "updatedAt": now, "revision":revision
         }))
     }
 
@@ -997,7 +1002,7 @@ mod tests {
             saved,
             json!({
                 "itemId": "movie", "mediaSourceId": "stream", "type": "movie",
-                "providerIds": { "tmdb": "221" }, "updatedAt": 1000
+                "providerIds": { "tmdb": "221" }, "updatedAt": 1000, "revision":1
             })
         );
         let (file, data) = again.play_download(&key, revision).unwrap();
@@ -1074,17 +1079,18 @@ mod tests {
         db.prepare_download(&task).unwrap();
         let (_, initial, revision) = db.open_download(&key).unwrap();
         assert_eq!(initial.position, 12.);
-        let mark = |db: &mut MediaStore, id: &str, played: bool, time: i64| {
+        let mark = |db: &mut MediaStore, id: &str, played: bool, time: i64, revision: i64| {
             db.library_storage(
                 serde_json::from_value(json!({
                     "operation":"applyPlayedChange", "slotId":"a", "loginRevision":0,
-                    "itemId":id, "played":played, "requestedAt":time
+                    "itemId":id, "played":played, "requestedAt":time, "revision":revision
                 }))
                 .unwrap(),
             )
             .unwrap();
         };
-        mark(&mut db, "s1", true, 10);
+        let first = db.next_watch_revision().unwrap();
+        mark(&mut db, "s1", true, 10, first);
         assert_eq!(db.open_download(&key).unwrap().1.position, 0.);
         assert!(
             db.watch_progress("a", "movie", "stream")
@@ -1092,11 +1098,13 @@ mod tests {
                 .unwrap()
                 .played
         );
+        let pending = db.next_watch_revision().unwrap();
         db.save_download_position(&key, &revision, 23., 50., false, 30)
             .unwrap();
-        mark(&mut db, "show", false, 20);
+        mark(&mut db, "show", false, 30, pending);
         assert_eq!(db.open_download(&key).unwrap().1.position, 23.);
-        mark(&mut db, "show", false, 40);
+        let next = db.next_watch_revision().unwrap();
+        mark(&mut db, "show", false, 30, next);
         let progress = db.watch_progress("a", "movie", "stream").unwrap().unwrap();
         assert_eq!(progress.series_id.as_deref(), Some("show"));
         assert!(progress.synced && !progress.played);

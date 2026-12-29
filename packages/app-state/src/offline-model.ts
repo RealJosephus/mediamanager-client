@@ -6,6 +6,7 @@ export interface DownloadKey { slotId: string; itemId: string; versionId: string
 export type OpenedDownload = DownloadItem & { playbackRevision: string };
 /** Returned by the store after writing a position against the saved original. */
 export interface OfflineProgress {
+  revision: number;
   itemId: string;
   mediaSourceId: string;
   type: SourceVideoDetail['type'];

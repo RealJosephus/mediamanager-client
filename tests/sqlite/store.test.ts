@@ -273,10 +273,14 @@ test('initializes the shared SQLite schema and persists connections, scoped plug
   assert.equal(cutB?.positionSeconds, 90);
   assert.deepEqual((await store.listUnsyncedWatchProgress()).map(r => r.mediaSourceId), ['cut-a']);
 
-  // Marking synced up to an older timestamp leaves newer edits unsynced; up to 2000 clears the queue.
-  await store.markWatchProgressSynced('slot-home', 'm1', 'cut-a', 1999);
+  // An old origin response cannot acknowledge a new checkpoint in the same clock tick.
+  assert.ok(cutA);
+  const secondWindow = new ClientMediaStore(db);
+  const revision = await secondWindow.upsertWatchProgress({ ...cutA, positionSeconds: 49 });
+  assert.ok(revision && revision > cutA.revision);
+  await store.markWatchProgressSynced('slot-home', 'm1', 'cut-a', cutA.revision);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 1);
-  await store.markWatchProgressSynced('slot-home', 'm1', 'cut-a', 2000);
+  await store.markWatchProgressSynced('slot-home', 'm1', 'cut-a', revision);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 0);
 
   // Cached catalog entries sort by newest episode aired / premiere date descending.

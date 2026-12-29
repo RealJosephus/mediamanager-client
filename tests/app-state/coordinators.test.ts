@@ -157,10 +157,21 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
   const progress = { originSlot: stealthSlotA, itemId: 'item-2', mediaSourceId: 'stream', domain: 'movie' as const,
     providerIds: { tmdb: '701' }, durationSeconds: 100, played: false, updatedAt: 3000 };
   await tied.recordProgress({ ...progress, positionSeconds: 3, originSynced: true }, allSlots, { defer: true });
+  const otherStore = new ClientMediaStore(db);
+  const other = new WatchSyncEngine(otherStore, transport, () => 3000, () => String(--nonce));
+  const queue = async (engine: WatchSyncEngine, persistence: ClientMediaStore, second: number) => {
+    const revision = await persistence.upsertWatchProgress({ slotId: stealthSlotA.slotId,
+      itemId: progress.itemId, mediaSourceId: progress.mediaSourceId, updatedAt: progress.updatedAt,
+      durationSeconds: 100, positionSeconds: second, played: second === 100, synced: false });
+    assert.ok(revision);
+    await engine.queueSavedPlayback({ ...progress, positionSeconds: second, played: second === 100, revision }, hubSlot);
+  };
   for (let second = 4; second < 16; second++) {
-    await tied.queueSavedPlayback({ ...progress, positionSeconds: second }, hubSlot);
+    if (second % 2) await queue(tied, store, second);
+    else await queue(other, otherStore, second);
   }
-  await tied.queueSavedPlayback({ ...progress, positionSeconds: 100, played: true }, hubSlot);
+  const reopened = new ClientMediaStore(db);
+  await queue(new WatchSyncEngine(reopened, transport, () => 3000, () => '0'), reopened, 100);
   const pending = await store.pendingWatchEvents(hubSlot.slotId);
   assert.deepEqual(pending.map(row => row.positionSeconds), [...Array.from({ length: 13 }, (_, i) => i + 3), 100]);
   assert.ok(pending.every(row => row.updatedAt === 3000));

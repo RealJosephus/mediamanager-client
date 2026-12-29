@@ -48,8 +48,10 @@ export async function nativeDownloads(call: <T>(command: NativeTransferCommand) 
     async open(key: DownloadKey, expected?: string) {
       return { item: await call<OpenedDownload>({ operation: 'open', key: downloadKey(key), expected }) };
     },
-    savePosition: (key: OpenedDownload, position: number, duration: number, ended: boolean) =>
-      call<OfflineProgress>({ operation: 'savePosition', key: downloadKey(key), expected: key.playbackRevision, position, duration, ended }),
+    async savePosition(key: OpenedDownload, position: number, duration: number, ended: boolean) {
+      return await call<OfflineProgress | null>({ operation: 'savePosition', key: downloadKey(key), expected: key.playbackRevision,
+        position, duration, ended }) ?? undefined;
+    },
     close() { channel?.close(); },
   };
 }

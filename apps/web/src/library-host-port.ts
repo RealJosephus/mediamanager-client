@@ -26,10 +26,11 @@ export type StorageCommand =
   | { operation: 'swapPriorities'; first: string; second: string }
   | { operation: 'setPluginEnabled'; pluginId: string; enabled: boolean; onlyIfUnset?: boolean }
   | { operation: 'resetPluginPreference'; pluginId: string }
-  | { operation: 'upsertWatchProgress'; progress: WatchProgressRecord }
+  | { operation: 'upsertWatchProgress'; progress: Omit<WatchProgressRecord, 'revision'> }
+  | { operation: 'nextWatchRevision' }
   | ({ operation: 'getWatchProgress' } & WatchProgressKey)
-  | ({ operation: 'markWatchProgressSynced'; syncedUpTo: number } & WatchProgressKey)
-  | { operation: 'applyPlayedChange'; slotId: string; loginRevision: number; itemId: string; played: boolean; requestedAt: number }
+  | ({ operation: 'markWatchProgressSynced'; revision: number } & WatchProgressKey)
+  | { operation: 'applyPlayedChange'; slotId: string; loginRevision: number; itemId: string; played: boolean; requestedAt: number; revision: number }
   | { operation: 'enqueueWatchEvent'; targetSlotId: string; originSlotId: string; eventId: string; updatedAt: number; payload: string }
   | { operation: 'pendingWatchEvents'; targetSlotId: string; originSlotIds?: readonly string[] }
   | { operation: 'acknowledgeWatchEvents'; targetSlotId: string; eventIds: readonly string[] }
@@ -208,10 +209,11 @@ export function libraryServicesFromPort(port: MessagePort) {
     upsertWatchProgress: progress => call({ operation: 'upsertWatchProgress', progress: { ...progress, updatedAt: progress.updatedAt ?? Date.now() } }),
     getWatchProgress: (slotId, itemId, mediaSourceId) => call({ operation: 'getWatchProgress', slotId, itemId, mediaSourceId }),
     listUnsyncedWatchProgress: () => call({ operation: 'listUnsyncedWatchProgress' }),
-    markWatchProgressSynced: (slotId, itemId, mediaSourceId, syncedUpTo) =>
-      call({ operation: 'markWatchProgressSynced', slotId, itemId, mediaSourceId, syncedUpTo }),
-    applyPlayedChange: (slotId, loginRevision, itemId, played, requestedAt) =>
-      call({ operation: 'applyPlayedChange', slotId, loginRevision, itemId, played, requestedAt }),
+    nextWatchRevision: () => call({ operation: 'nextWatchRevision' }),
+    markWatchProgressSynced: (slotId, itemId, mediaSourceId, revision) =>
+      call({ operation: 'markWatchProgressSynced', slotId, itemId, mediaSourceId, revision }),
+    applyPlayedChange: (slotId, loginRevision, itemId, played, requestedAt, revision) =>
+      call({ operation: 'applyPlayedChange', slotId, loginRevision, itemId, played, requestedAt, revision }),
     enqueueWatchEvent: (targetSlotId, originSlotId, event) => call({ operation: 'enqueueWatchEvent', targetSlotId, originSlotId,
       eventId: event.eventId, updatedAt: event.updatedAt, payload: JSON.stringify(event) }),
     pendingWatchEvents: (targetSlotId, originSlotIds) => call({ operation: 'pendingWatchEvents', targetSlotId, originSlotIds }),

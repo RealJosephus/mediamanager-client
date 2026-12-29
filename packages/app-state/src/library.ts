@@ -2239,8 +2239,13 @@ export function createLibraryHub(
       const { session, slot } = requirePlayable(slotId);
       if (!session.setPlayed) throw new Error('unsupported');
       const requestedAt = Date.now();
-      await withPersonalAccess(slotId, 'online', () => session.setPlayed!(itemId, played));
-      await mediaStore?.applyPlayedChange(slotId, slot.loginRevision ?? 0, itemId, played, requestedAt);
+      const revision = await withPersonalAccess(slotId, 'online', async current => {
+        const order = await mediaStore?.nextWatchRevision();
+        if (!current()) throw Error('forbidden');
+        await session.setPlayed!(itemId, played);
+        return order;
+      });
+      if (revision !== undefined) await mediaStore?.applyPlayedChange(slotId, slot.loginRevision ?? 0, itemId, played, requestedAt, revision);
     },
     setCardFavorite(slotId: string, card: Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
       return changeFavorite(slotId, card, favorite);
@@ -2972,13 +2977,13 @@ export function createLibraryHub(
       if (!grant.current()) throw Error('forbidden');
       const saved = await save();
       if (!forward || !saved?.providerIds || !mediaStore || !watchSync || !grant.current()) return;
-      const { itemId, mediaSourceId, type, providerIds, updatedAt } = saved;
+      const { itemId, mediaSourceId, type, providerIds, updatedAt, revision } = saved;
       const progress = await mediaStore.getWatchProgress(slotId, itemId, mediaSourceId);
-      if (!progress || progress.synced || progress.updatedAt !== updatedAt) return;
+      if (!progress || progress.synced || progress.revision !== revision) return;
       const route = (await watchRoutes()).offlineRoute(slotId, grant);
       if (!route) return;
       await watchSync.queueSavedPlayback({ originSlot: route.origin, itemId, mediaSourceId, editionKey: mediaSourceId,
-        domain: type, providerIds, updatedAt, played: progress.played, positionSeconds: progress.positionSeconds,
+        domain: type, providerIds, updatedAt, revision, played: progress.played, positionSeconds: progress.positionSeconds,
         durationSeconds: progress.durationSeconds }, route.target);
       flushWatchQueue();
     },
@@ -3612,8 +3617,9 @@ export function createLibraryHub(
         : undefined;
       const forward = event === 'stop' || event === 'progress' && updatedAt - (binding.lastForwardAt ?? 0) >= 30_000;
       const write = mutation && watchSync ? (async () => {
-        await watchSync.recordProgress(mutation, forward ? await watchTargets(runtime.slot, true) : [], { forward, defer: true });
-        if (forward) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
+        const { revision } = await watchSync.recordProgress(mutation, () => watchTargets(runtime.slot, true), { forward, defer: true });
+        if (forward && revision !== null) { binding.lastForwardAt = updatedAt; flushWatchQueue(); }
+        return revision;
       })() : undefined;
       const report = (async () => {
         const complete = event === 'stop' && ended;
@@ -3623,9 +3629,9 @@ export function createLibraryHub(
               entries: output.queue.entries.map(({ itemId, queueId }) => ({ itemId, queueId })) },
           } }] : binding.duration
           ? [complete, binding.duration] : complete ? [true] : [];
-        await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);
-        if (mutation && runtime.session.update) {
-          await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, updatedAt);
+        const [, revision] = await Promise.all([runtime.session.update?.(binding.sourceSessionId ?? id, event, position, paused, tracks, ...completion), write]);
+        if (mutation && runtime.session.update && revision != null) {
+          await mediaStore?.markWatchProgressSynced(runtime.slot.slotId, mutation.itemId, mutation.mediaSourceId, revision);
         }
       })();
       if (event === 'stop') binding.stopping = report.then(() => {

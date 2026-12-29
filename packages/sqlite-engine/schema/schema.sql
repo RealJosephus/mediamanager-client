@@ -115,6 +115,14 @@ CREATE TABLE IF NOT EXISTS media_cache (
 CREATE INDEX IF NOT EXISTS idx_media_cache_domain_release
     ON media_cache (domain, COALESCE(latest_episode_aired_at, premiere_date) DESC);
 
+-- A common sequence survives worker restarts and serializes timestamp ties
+-- across windows. It contains no account or viewing data.
+CREATE TABLE IF NOT EXISTS watch_clock (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    revision INTEGER NOT NULL CHECK (revision BETWEEN 0 AND 9007199254740991)
+);
+INSERT INTO watch_clock VALUES (1, 0) ON CONFLICT DO NOTHING;
+
 CREATE TABLE IF NOT EXISTS watch_progress (
     slot_id TEXT NOT NULL CHECK (length(slot_id) > 0),
     item_id TEXT NOT NULL CHECK (length(item_id) > 0),
@@ -124,6 +132,7 @@ CREATE TABLE IF NOT EXISTS watch_progress (
     position_seconds REAL NOT NULL CHECK (position_seconds >= 0),
     duration_seconds REAL NOT NULL CHECK (duration_seconds >= 0),
     played INTEGER NOT NULL DEFAULT 0 CHECK (played IN (0, 1)),
+    revision INTEGER NOT NULL CHECK (revision > 0),
     updated_at INTEGER NOT NULL,
     synced INTEGER NOT NULL DEFAULT 1 CHECK (synced IN (0, 1)),
     PRIMARY KEY (slot_id, item_id, media_source_id)
@@ -131,6 +140,12 @@ CREATE TABLE IF NOT EXISTS watch_progress (
 
 CREATE INDEX IF NOT EXISTS idx_watch_progress_unsynced
     ON watch_progress (synced, updated_at) WHERE synced = 0;
+
+-- A checkpoint takes the next number in the same statement as its UPSERT.
+-- A manual mark has already reserved its number before the remote request.
+CREATE TRIGGER IF NOT EXISTS advance_watch_clock BEFORE INSERT ON watch_progress BEGIN
+    UPDATE watch_clock SET revision = NEW.revision WHERE revision < NEW.revision;
+END;
 
 CREATE TABLE IF NOT EXISTS watch_event_outbox (
     target_slot_id TEXT NOT NULL REFERENCES connection_slot(slot_id) ON DELETE CASCADE,
@@ -175,29 +190,31 @@ END;
 -- positions supplied with a download that has never been played locally.
 -- Recheck the login and preserve newer playback in the same statement.
 CREATE VIEW IF NOT EXISTS played_change AS
-    SELECT slot_id, login_revision, NULL AS item_id, NULL AS played, NULL AS requested_at
+    SELECT slot_id, login_revision, NULL AS item_id, NULL AS played, NULL AS requested_at, NULL AS revision
     FROM enabled_connection WHERE 0;
 
 CREATE TRIGGER IF NOT EXISTS apply_played_change INSTEAD OF INSERT ON played_change
 WHEN EXISTS (SELECT 1 FROM enabled_connection
              WHERE slot_id = NEW.slot_id AND login_revision = NEW.login_revision)
 BEGIN
-    UPDATE watch_progress SET position_seconds = 0, played = NEW.played, updated_at = NEW.requested_at, synced = 1
-    WHERE slot_id = NEW.slot_id AND updated_at <= NEW.requested_at
+    UPDATE watch_progress SET position_seconds = 0, played = NEW.played, updated_at = NEW.requested_at,
+                              revision = NEW.revision, synced = 1
+    WHERE slot_id = NEW.slot_id AND updated_at <= NEW.requested_at AND revision < NEW.revision
       AND NEW.item_id IN (item_id, series_id, season_id);
 
     INSERT INTO watch_progress (slot_id, item_id, media_source_id, series_id, season_id,
-                                position_seconds, duration_seconds, played, updated_at, synced)
+                                position_seconds, duration_seconds, played, updated_at, synced, revision)
     SELECT slot_id, item_id, COALESCE(json_extract(manifest, '$.item.mediaSourceId'), version_id),
            json_extract(manifest, '$.item.seriesId'), json_extract(manifest, '$.item.seasonId'),
-           0, json_extract(manifest, '$.item.duration'), NEW.played, NEW.requested_at, 1
+           0, json_extract(manifest, '$.item.duration'), NEW.played, NEW.requested_at, 1, NEW.revision
     FROM offline_download
     WHERE slot_id = NEW.slot_id AND json_valid(manifest)
       AND NEW.item_id IN (item_id, json_extract(manifest, '$.item.seriesId'),
                           json_extract(manifest, '$.item.seasonId'), json_extract(manifest, '$.item.part.root.itemId'))
     ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
-        position_seconds = 0, played = excluded.played, updated_at = excluded.updated_at, synced = 1
-    WHERE watch_progress.updated_at <= excluded.updated_at;
+        position_seconds = 0, played = excluded.played, updated_at = excluded.updated_at,
+        revision = excluded.revision, synced = 1
+    WHERE watch_progress.updated_at <= excluded.updated_at AND watch_progress.revision < excluded.revision;
 END;
 
 CREATE TABLE IF NOT EXISTS library_preference (
