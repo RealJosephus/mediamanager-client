@@ -1,11 +1,20 @@
 import { overlayFadeMs, useIdleOverlay } from '@mediamanager/app-state/idle-overlay';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing } from 'react-native';
 
-export function useTvOverlay(owner?: string) {
+export function useTvOverlay(owner?: string, manualRevision?: number) {
   const [reader, setReader] = useState(false), [reduce, setReduce] = useState(false);
   const [opacity] = useState(() => new Animated.Value(1));
-  const { inactive, wake, keepVisible } = useIdleOverlay(reader ? undefined : owner);
+  const { inactive: idle, wake: reset, keepVisible } = useIdleOverlay(reader ? undefined : owner);
+  // A paused receiver has no idle deadline, but can still hide its controls.
+  // A real key wakes the overlay. A late focus event alone must not wake it.
+  const [hiddenFor, hideFor] = useState<number>();
+  const manual = reader ? undefined : manualRevision;
+  const hidden = !!manual && hiddenFor === manual;
+  const inactive = hidden || idle;
+  useLayoutEffect(() => { hideFor(undefined); }, [manual]);
+  const wake = useCallback(() => { hideFor(undefined); reset(); }, [reset]);
+  const hide = useCallback(() => { if (manual) hideFor(manual); }, [manual]);
   useEffect(() => {
     let read = true, motion = true;
     const screen = AccessibilityInfo.addEventListener('screenReaderChanged', value => { read = false; setReader(value); });
@@ -23,5 +32,5 @@ export function useTvOverlay(owner?: string) {
     fade.start();
     return () => fade.stop();
   }, [inactive, reduce, opacity]);
-  return { opacity, wake, keepVisible, inactive };
+  return { opacity, wake, keepVisible, inactive, hidden, hide: manual ? hide : undefined };
 }

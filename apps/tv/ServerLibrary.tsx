@@ -717,6 +717,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const following = previous ? previousPlaylistVideo(playlist) : nextPlaylistVideo(playlist);
     if (skipItem && !following) return;
     session.stopped = true;
+    if (receiver) remote.current?.output();
     const autoplay = !receiver && !queue.playlist && completed && !next && queue.main.type === 'episode' && !!displayFor(queue.main)?.autoplayNext;
     void run(async () => {
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
@@ -783,7 +784,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           session.transport = receive;
           for (const command of session.deferred?.splice(0) ?? []) void Promise.resolve(receive(command))
             .catch(() => { if (!session.stopped) showReceiver('command-failed'); });
-          return () => { if (session.transport === receive) session.transport = undefined; };
+          return () => {
+            if (session.transport !== receive) return;
+            session.transport = undefined;
+            if (playerRef.current === session && !session.stopped && session.seen?.receiverTracks?.toggleStatistics)
+              remote.current?.output();
+          };
         } : undefined,
         restoreAudio: resume.audioStreamIndex, restoreRendition: resume.rendition,
         beginSeek: () => recovery.beginSeek(),
@@ -978,7 +984,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       (command, active) => receive.current(command, active), undefined, showReceiverMessage, true,
       { idle: () => !playerRef.current && !remoteAudio.current, show: showReceiverPreview });
     remote.current = subscription;
-    const changes = AppState.addEventListener('change', state => subscription.enable(state === 'active'));
+    const changes = AppState.addEventListener('change', state => {
+      subscription.enable(state === 'active');
+      if (state !== 'active' && playerRef.current) subscription.output();
+    });
     subscription.enable(!AppState.currentState || AppState.currentState === 'active');
     return () => {
       changes.remove();
@@ -1271,6 +1280,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return withMusic(<TVDownloads store={hub.downloads} slots={downloadSlots} insets={insets} page={downloadPage}
       close={closeDownloads} />);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
+    receiverDialog={!!receiverMessage && !receiverMessage.timed}
     previousInPlaylist={player.queue.receiver?.index ||
       previousPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
       ? () => { if (playerRef.current === player) stopPlayback(false, 'previous'); } : undefined}

@@ -23,6 +23,8 @@ export function receiverFixture(userId, token, movie, song, book) {
     previous: ['Playstate', { Command: 'PreviousTrack' }],
     next: ['Playstate', { Command: 'NextTrack' }],
     pause: ['Playstate', { Command: 'Pause' }],
+    stats: ['GeneralCommand', { Name: 'ToggleStats' }],
+    osd: ['GeneralCommand', { Name: 'ToggleOsd' }],
     rewind: ['Playstate', { Command: 'Rewind' }],
     forward: ['Playstate', { Command: 'FastForward' }],
     seek: ['Playstate', { Command: 'Seek', SeekPositionTicks: 120000000 }],

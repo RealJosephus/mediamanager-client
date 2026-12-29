@@ -1453,6 +1453,27 @@ def test_receiver():
                           and event["path"] == "Sessions/Playing/Progress"
                           and all(event.get(key) == value for key, value in expected.items()))
 
+    def wait_overlay(visible, statistics=False):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            snapshot = hierarchy()
+            if snapshot.get("package") != package:
+                continue
+            labels = [node.get("content-desc") or node.get("text") or "" for node in snapshot.iter("node")]
+            if visible and "Play" not in labels:
+                continue
+            if not visible and {"Play", "Pause", "Statistics", "Audio and subtitles"}.intersection(labels):
+                continue
+            if any(re.search(r"(?:gpu-next|mediacodec_embed).*h264", label) for label in labels) == statistics:
+                return
+        raise AssertionError(f"Expected visible={visible} statistics={statistics}, found {ET.tostring(snapshot)}")
+
+    display = {"ToggleStats", "ToggleOsd"}
+
+    def wait_display(offset, active):
+        wait_event(offset, lambda event: "SetAudioStreamIndex" in event.get("commands", [])
+                   and display.intersection(event["commands"]) == (display if active else set()))
+
     preview = send("preview")
     wait_text(".*Receiver movie.*")
     assert not any(event["path"].endswith("PlaybackInfo") or event["path"] == "Sessions/Playing" for event in events()[preview:])
@@ -1465,18 +1486,45 @@ def test_receiver():
     opened = send("play")
     wait_event(opened, lambda event: event["path"] == "Sessions/Playing" and event.get("item") == "Receiver movie", 40)
     wait_pixel("receiver-resume", (255, 0, 254))
-    wait_event(opened, lambda event: {"SetAudioStreamIndex", "SetSubtitleStreamIndex", "Mute", "SetVolume"}
+    wait_event(opened, lambda event: (display | {"SetAudioStreamIndex", "SetSubtitleStreamIndex", "Mute", "SetVolume"})
                .issubset(event.get("commands", [])))
     change("pause", paused=True)
+    send("stats")
+    wait_overlay(True, statistics=True)
+    send("stats")
+    wait_overlay(True)
+    send("osd")
+    wait_overlay(False)
+    wait_pixel("receiver-hidden", (255, 0, 254))
+    send("stats")
+    wait_overlay(True, statistics=True)
+    send("osd")
+    wait_overlay(False)
+    send("osd")
+    wait_overlay(True)
+    wait_focus("Play")
+    before_dialog = send("notice")
+    wait_text(".*Screening room ready.*")
+    wait_display(before_dialog, False)
+    before_close = len(events())
+    select_button("Close")
+    wait_display(before_close, True)
     send("toast")
     wait_text(".*Check the speakers.*")
+    before_menu = len(events())
     select_button("Audio and subtitles")
     wait_focus("Close")
     wait_checked_track("Main · English")
+    wait_display(before_menu, False)
+    send("stats")
+    send("osd")
     change("audio", audio=2, paused=True)
     wait_checked_track("Commentary · French")
+    before_close = len(events())
     remote("BACK")
     wait_focus("Audio and subtitles")
+    wait_display(before_close, True)
+    wait_overlay(True)
     change("subtitle", audio=2, subtitle=4)
     change("external", audio=2, subtitle=5)
     change("off", audio=2, subtitle=-1)
@@ -1516,6 +1564,9 @@ def test_receiver():
     assert song["occurrence"] == order[1]["PlaylistItemId"] != order[0]["PlaylistItemId"]
     wait_text("Play queue · 2 / 3")
     wait_event(send("pause"), lambda event: event.get("item") == "Coda" and event.get("paused") is True)
+    send("stats")
+    send("osd")
+    wait_text("Play queue · 2 / 3")
     wait_event(send("seek"), lambda event: event.get("item") == "Coda" and event.get("paused")
                and abs(event["position"] - 120000000) < 10000000)
     for action, target in (("forward", 42), ("rewind", 12)):

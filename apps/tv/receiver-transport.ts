@@ -1,8 +1,58 @@
 import type { SourceDeviceCommand } from '@mediamanager/plugin-sdk';
+import type { ReceiverTracks } from '@mediamanager/app-state/playback-receiver';
 import { skipTarget } from '../../packages/host-core/osd/controls.mjs';
 
 type Seek = Extract<SourceDeviceCommand, { type: 'seek' | 'seek-relative' | 'rewind' | 'fast-forward' }>;
 type Target = ReturnType<typeof skipTarget>;
+
+export interface ReceiverDisplay {
+  revision: number;
+  inactive: boolean;
+  show(): void;
+  hide?(): void;
+  statistics(): void;
+}
+
+export function receiverDisplayRevision(state: { trackRevision?: number; ended: boolean; pictureInPictureActive?: boolean; error?: string } | undefined,
+  receiver: boolean, audio: boolean, blocked: boolean) {
+  if (receiver && !audio && !blocked && state?.trackRevision && state.trackRevision > 0
+      && !state.error && !state.ended && !state.pictureInPictureActive)
+    return state.trackRevision;
+}
+
+/** Keep the same track object across clock ticks. A capability change
+ * retires the old callbacks, including commands already in the socket queue. */
+export function receiverVideoTracks(tracks: ReceiverTracks, revision: number, current: () => ReceiverDisplay | undefined) {
+  let published: ReceiverTracks | undefined;
+  function display() {
+    const active = current();
+    return active?.revision === revision ? active : undefined;
+  }
+  return () => {
+    const view = display();
+    if (!view) { published = undefined; return tracks; }
+    if (published && !!published.toggleControls === !!view.hide) return published;
+    const next: ReceiverTracks = {
+      ...tracks,
+      toggleStatistics() {
+        const active = display();
+        if (published !== next || !active) return;
+        active.inactive = false;
+        active.show();
+        active.statistics();
+      },
+    };
+    if (view.hide) next.toggleControls = () => {
+      const active = display();
+      if (published !== next || !active?.hide) return;
+      // Two frames can be delivered before the next React commit.
+      active.inactive = !active.inactive;
+      if (active.inactive) active.hide();
+      else active.show();
+    };
+    return published = next;
+  };
+}
 
 // Several commands can be waiting when the TV first publishes the decoder.
 // Retiring the binding must also retire work that has not reached it yet.

@@ -357,6 +357,19 @@ if (!sqlite) {
   const idle = ['DisplayMessage', 'DisplayContent', 'SetRepeatMode', 'SetShuffleQueue', 'SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'];
   assert.deepEqual(capabilities[0].commands, idle);
   assert.ok(receiving.every(row => idle.every(name => row.commands.includes(name))));
+  const display = ['ToggleStats', 'ToggleOsd'];
+  const controlsAt = row => requests.slice(0, requests.indexOf(row)).findLast(r => r.enabled && r.commands)?.commands;
+  const toggles = requests.filter(r => r.path === 'test-receiver' && ['stats', 'osd'].includes(r.action));
+  assert.deepEqual(toggles.map(row => row.action),
+    ['stats', 'stats', 'osd', 'stats', 'osd', 'osd', 'stats', 'osd', 'stats', 'osd']);
+  assert.ok(toggles.slice(0, 6).every(row => display.every(name => controlsAt(row).includes(name))));
+  assert.ok(toggles.slice(6, 8).every(row => controlsAt(row).includes('SetAudioStreamIndex')
+    && display.every(name => !controlsAt(row).includes(name))), 'The track dialog owns display input only');
+  const subtitleControls = controlsAt(requests.find(row => row.path === 'test-receiver' && row.action === 'subtitle'));
+  assert.ok(display.every(name => subtitleControls.includes(name)), 'Closing the track dialog restores display input');
+  const listen = requests.findIndex(row => row.path === 'test-receiver' && row.action === 'listen');
+  assert.ok(listen > 0 && requests.slice(listen).every(row => display.every(name => !row.commands?.includes(name))),
+    'Audio playback must never advertise display input');
   assert.deepEqual(capabilities.at(-1).playable, []);
   assert.deepEqual(capabilities.at(-1).commands, []);
   assert.equal(capabilities.at(-1).enabled, false);

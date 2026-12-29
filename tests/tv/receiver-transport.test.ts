@@ -1,6 +1,66 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { receiverCommands, seekReceiver } from '../../apps/tv/receiver-transport.ts';
+import { receiverCommands, receiverDisplayRevision, receiverVideoTracks, seekReceiver, type ReceiverDisplay } from '../../apps/tv/receiver-transport.ts';
+
+test('TV display commands require an active receiver video, including while paused', () => {
+  const video = { trackRevision: 8, paused: true, ended: false };
+  assert.equal(receiverDisplayRevision(video, true, false, false), 8);
+  assert.equal(receiverDisplayRevision(video, false, false, false), undefined);
+  assert.equal(receiverDisplayRevision(video, true, true, false), undefined);
+  assert.equal(receiverDisplayRevision(video, true, false, true), undefined);
+  for (const state of [undefined, { ...video, trackRevision: 0 }, { ...video, ended: true },
+    { ...video, pictureInPictureActive: true }, { ...video, error: 'expired' }]) {
+    assert.equal(receiverDisplayRevision(state, true, false, false), undefined);
+  }
+});
+
+test('TV display commands wake the current OSD and retire when a menu, reader or different decoder takes ownership', () => {
+  const tracks = { audio: [1, 2], subtitle: [4, 5] };
+  const calls: string[] = [];
+  let view: ReceiverDisplay | undefined;
+  const read = receiverVideoTracks(tracks, 8, () => view);
+  assert.equal(read(), tracks);
+  const display = { revision: 8, inactive: false, show() { calls.push('show'); },
+    hide() { calls.push('hide'); }, statistics() { calls.push('stats'); } };
+  view = { ...display };
+  const video = read();
+  assert.deepEqual(video.audio, [1, 2]);
+  assert.deepEqual(video.subtitle, [4, 5]);
+  video.toggleControls!();
+  video.toggleControls!();
+  assert.deepEqual(calls.splice(0), ['hide', 'show']);
+  view = { ...display, inactive: true };
+  assert.equal(read(), video);
+  video.toggleStatistics!();
+  video.toggleControls!();
+  assert.deepEqual(calls.splice(0), ['show', 'stats', 'hide']);
+
+  // The modal keeps the decoder's track commands. Its previous display input
+  // must not run even if a delayed frame arrives after the modal closes.
+  view = undefined;
+  assert.equal(read(), tracks);
+  view = { ...display };
+  const restored = read();
+  assert.notEqual(restored, video);
+  video.toggleStatistics!();
+  video.toggleControls!();
+  assert.deepEqual(calls, []);
+  restored.toggleControls!();
+  assert.deepEqual(calls.splice(0), ['hide']);
+
+  view = { ...display, hide: undefined };
+  const accessible = read();
+  assert.equal(accessible.toggleControls, undefined);
+  restored.toggleStatistics!();
+  accessible.toggleStatistics!();
+  assert.deepEqual(calls.splice(0), ['show', 'stats']);
+  view = { ...display, revision: 9 };
+  accessible.toggleStatistics!();
+  assert.equal(read(), tracks);
+  view = undefined;
+  restored.toggleControls!();
+  assert.deepEqual(calls, []);
+});
 
 type Options = Parameters<typeof seekReceiver>[1];
 function receiver() {

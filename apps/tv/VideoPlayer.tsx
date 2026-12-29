@@ -14,7 +14,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { collectLeaseState, type LeaseDecoder } from './lease-handover';
-import { receiverCommands, seekReceiver } from './receiver-transport';
+import { receiverCommands, receiverDisplayRevision, receiverVideoTracks, seekReceiver, type ReceiverDisplay } from './receiver-transport';
 import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
 import { manifestSubtitle, resolveManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { confirmedSubtitleChoice } from './subtitle-choice';
@@ -167,6 +167,7 @@ interface VideoProps {
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
   movie?: LibraryMovie; seriesLogo?: string;
   network?: NetworkPlayback;
+  receiverDialog?: boolean;
   sleep?: SleepMenu;
   compactAudio?: boolean;
   audioContent?: (time: number, seek?: (time: number) => void) => ReactNode;
@@ -255,7 +256,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nextInPlaylist, insets, sleep, network, offline, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nextInPlaylist, insets, sleep, network, receiverDialog, offline, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: LeaseSnapshot | undefined };
 }) {
   const t = useMessages();
@@ -390,7 +391,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   useEffect(() => () => split?.life.abort(), [split]);
   const renditions = split?.controls ?? adaptiveRenditions;
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
-  const receiverTracks = useRef<ReceiverTracks | undefined>(undefined);
+  const receiverDisplay = useRef<ReceiverDisplay | undefined>(undefined);
+  const receiverTracks = useRef<ReturnType<typeof receiverVideoTracks> | undefined>(undefined);
   const [remoteTracks, setRemoteTracks] = useState<PlaybackTracks>();
   const levelState = useRef<{ revision: number; controller: LevelController; scope?: NetworkPlayback['audioLevels'] } | undefined>(undefined);
   const audioLevels = network?.audioLevels;
@@ -679,6 +681,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           }
           if (current()) {
             playbackClock.current = value;
+            // End the old decoder's input before any asynchronous track restoration.
+            if (value.trackRevision !== trackRevision.current || value.ended || value.error || value.pictureInPictureActive)
+              receiverTracks.current?.();
             // Reopening the decoder temporarily clears the duration of the same cached file.
             // Keep its seek controls mounted so the remote retains its focused button.
             const musicStreamId = network?.audioOnly ? network.stream.id : undefined;
@@ -710,7 +715,16 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   if (!current()) return;
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
-                  if (network.bindTransport) receiverTracks.current = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
+                  if (network.bindTransport && !group) {
+                    const tracks = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
+                    const revision = list.revision;
+                    receiverTracks.current = receiverVideoTracks(tracks, revision, () => {
+                      const clock = playbackClock.current;
+                      return handle === surface.current && foreground() && trackRevision.current === revision
+                        && clock?.trackRevision === revision && !clock.error && !clock.ended && !clock.pictureInPictureActive
+                        && !network.stream.accessSignal?.aborted ? receiverDisplay.current : undefined;
+                    });
+                  }
                   if (delays.manifestPrimary) {
                     const candidates = embeddedSubtitles(list, externalIds.current);
                     const id = resolveManifestSubtitle(network.stream, candidates, delays.manifestPrimary);
@@ -788,7 +802,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 return tracks;
               };
               const rendition = selectedRendition(activeManifest.current);
-              const output = { ...observed, rendition, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
+              const output = { ...observed, rendition, receiverTracks: !observed.ended && network.bindTransport && !network.audioOnly
+                ? receiverTracks.current?.() : undefined, levels: levelState.current?.revision === observed.trackRevision
                 ? levelState.current?.controller.saved() : undefined };
               const readClock = async () => {
                 const value: PlaybackState = JSON.parse(await handle.playbackState(false));
@@ -806,7 +821,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 },
                 reportEnd(time, paused, tracks) {
                   if (handle !== surface.current || trackRevision.current !== observed.trackRevision) return;
-                  const ended = { ...output, time, paused, ended: true };
+                  const ended = { ...output, time, paused, ended: true, receiverTracks: undefined };
                   groupPlayer?.observe(handle, ended);
                   network.observe(ended, async () => tracks);
                 },
@@ -901,6 +916,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const subscription = AppState.addEventListener("change", nextState => {
       if (nextState === 'active') { refreshClock.current?.(); return; }
       interruptions.current++;
+      receiverTracks.current?.();
       pendingSeek.current = null;
       // tvOS pauses Metal in willResignActive, but its AVKit picture can
       // continue to own the same playback session outside the application.
@@ -910,8 +926,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   }, []);
 
   const error = commandError || pollError;
-  const { opacity, wake, keepVisible: keepOsd, inactive } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
-    !state.buffering && !error && !statistics && !scrubbing && !menuOpen ? item.uri : undefined);
+  const displayRevision = receiverDisplayRevision(state, !!network?.bindTransport && !group, !!network?.audioOnly,
+    !!error || scrubbing || menuOpen || picturePending || !!receiverDialog);
+  const { opacity, wake, keepVisible: keepOsd, inactive, hide, hidden } = useTvOverlay(!network?.audioOnly && state && !state.paused && !state.ended &&
+    !state.buffering && !error && !statistics && !scrubbing && !menuOpen ? item.uri : undefined,
+    state?.buffering ? undefined : displayRevision);
   const [headerHeight, setHeaderHeight] = useState(0);
   const [transportHeight, setTransportHeight] = useState(0);
   const commentInsets = useMemo(() => inactive ? undefined : {
@@ -923,6 +942,21 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     if (!network?.audioOnly) setPreferTransport(true);
     requestAnimationFrame(() => playButton.current?.requestTVFocus?.());
   }, [wake, inactive, network?.audioOnly]);
+
+  useLayoutEffect(() => {
+    receiverDisplay.current = displayRevision ? {
+      revision: displayRevision, inactive, show: returnToPlay,
+      hide: hide && (() => { setStatistics(false); hide(); }),
+      statistics: () => setStatistics(value => !value),
+    } : undefined;
+    // Withdraw display input while a modal or a timeline preview owns focus.
+    // Audio/subtitle commands still belong to the same playing edition.
+    receiverTracks.current?.();
+    return () => { receiverDisplay.current = undefined; };
+  }, [displayRevision, inactive, returnToPlay, hide]);
+  useLayoutEffect(() => {
+    if (network?.bindTransport && !network.audioOnly) refreshClock.current?.();
+  }, [network, displayRevision, hide]);
 
   // The receiver replaces its whole panel for each queue occurrence. Without
   // a focused child Android drops the next media key. A local mini player,
@@ -962,7 +996,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const report = pictureReport.current;
     if (network && report?.state.trackRevision === event.revision) {
       const { state, tracks } = report;
-      const output = { ...state, time: event.time,
+      const output = { ...state, time: event.time, receiverTracks: undefined,
         paused: event.paused, ended: event.closed && event.ended && !network.stream.isLive,
         pictureClosed: event.closed, pictureInPictureActive: event.active };
       if (snapshot?.current) snapshot.current.state = output;
@@ -1240,7 +1274,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       && Math.abs(state.time - pendingSeek.current.target) > 1))
       ? <DanmakuOverlay display={comments} state={state} failed={commentFailed} mask={maskTarget} controls={commentInsets} /> : null}
     <TVControlsActive.Provider value={!inactive}>
-    {skipButtons && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
+    {!hidden && skipButtons && <View className="absolute z-10 flex-row items-center gap-3" style={{ bottom: 116 + insets.paddingVertical, end: insets.paddingHorizontal }}>
       {skipButtons}
     </View>}
     {/* Keep the native parent of the dialog and its trigger stable. Fabric can
