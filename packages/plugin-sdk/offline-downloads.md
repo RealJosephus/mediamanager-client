@@ -35,8 +35,10 @@ one fresh request.
 
 Android TV and Apple TV use the streaming method through the isolated
 source runtime. The host writes one private file per original and never
-exports it to the device's shared media browser. The operating system may
-reclaim cached files. The host verifies the length before resuming or
+exports it to the device's shared media browser. Android TV stores originals
+in the app's files directory and excludes them from cloud backup and device
+transfer. Apple TV stores them in its reclaimable cache. The host verifies
+the length before resuming or
 opening a file and starts over if the file no longer matches its checkpoint.
 Ordinary local replay and watch history do not require a plugin session.
 

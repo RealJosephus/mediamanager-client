@@ -347,8 +347,11 @@ def check_thumbnail(index, centered=False):
     raise AssertionError(f"{label} did not display its cached thumbnail")
 
 
-def reopen_library():
+def reopen_library(*, clear_cache=False):
     adb("shell", "am", "force-stop", package)
+    if clear_cache:
+        result = adb("shell", "pm", "clear", "--cache-only", package)
+        assert result.strip() == b"Success", result
     # The stock TV launcher can put its first-run shop dialog above the
     # next activity during a cold launch. Close it only while our app is
     # stopped. Never relaunch after a crash or dismiss an in-app dialog.
@@ -592,7 +595,7 @@ def test_network_library():
     wait_focus(r"Resume playback · 0:3\d")
     select_button("Save offline")
     wait_button("Play offline", timeout=60)
-    reopen_library()
+    reopen_library(clear_cache=True)
     wait_focus("Network television")
     select_button("Downloads")
     select_button("Play offline")

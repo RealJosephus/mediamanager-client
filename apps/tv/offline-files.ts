@@ -1,11 +1,14 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import { requireOptionalNativeModule } from 'expo';
+import { Platform } from 'react-native';
 import type { DownloadFiles } from '@mediamanager/app-state/offline-downloads';
 
 // Keep account files out of both public galleries. No path component is
 // derived from a provider's name, title, URL, media ID or file extension.
 const slotName = /^s-[A-Za-z0-9_-]{1,128}$/;
-function root() { return new Directory(Paths.cache, 'mediamanager-offline'); }
+function root() {
+  return new Directory(Platform.OS === 'android' ? Paths.document : Paths.cache, 'mediamanager-offline');
+}
 function directory(slotId: string) {
   const name = 's-' + slotId;
   if (!slotName.test(name)) throw Error('forbidden');

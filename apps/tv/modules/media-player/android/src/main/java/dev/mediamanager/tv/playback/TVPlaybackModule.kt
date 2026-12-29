@@ -16,10 +16,12 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
 
-private fun offlineFileSize(cache: File, slot: String, id: String, limit: Long): Long {
+private fun offlineDirectory(context: Context) = File(context.filesDir.canonicalFile, "mediamanager-offline")
+
+private fun offlineFileSize(context: Context, slot: String, id: String, limit: Long): Long {
     require(slot.matches(Regex("[A-Za-z0-9_-]{1,128}")) && id.matches(Regex("[a-f0-9]{32}")))
     require(limit in 0..9007199254740991L)
-    val file = File(cache.canonicalFile, "mediamanager-offline/s-$slot/$id.media")
+    val file = File(offlineDirectory(context), "s-$slot/$id.media")
     require(file.canonicalFile == file)
     val mode = if (limit == 0L) OsConstants.O_RDONLY else OsConstants.O_RDWR
     val descriptor = try {
@@ -73,7 +75,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             val file = File(requireNotNull(uri.path)).canonicalFile
             val cache = context.cacheDir.canonicalFile
             val parent = requireNotNull(file.parentFile)
-            val offline = parent.parentFile == File(cache, "mediamanager-offline") &&
+            val offline = parent.parentFile == offlineDirectory(context) &&
                 parent.name.matches(Regex("s-[A-Za-z0-9_-]{1,128}")) && file.name.matches(Regex("[a-f0-9]{32}[.]media"))
             require((parent == File(cache, "mediamanager-videos") || offline) && file.isFile) { "The cached video is unavailable" }
             playback.open(file.path)
@@ -166,7 +168,7 @@ class TVPlaybackModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("TVPlayback")
         AsyncFunction("offlineFileSize") { slot: String, id: String, limit: Long ->
-            offlineFileSize(requireNotNull(appContext.reactContext).cacheDir, slot, id, limit)
+            offlineFileSize(requireNotNull(appContext.reactContext), slot, id, limit)
         }
         Function("qualityNetwork") {
             appContext.reactContext?.let { PlaybackSurface.qualityNetwork(it) } ?: "unknown"
