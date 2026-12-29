@@ -74,7 +74,9 @@ export async function receiverQueue(request, userId, session, queue, prefix) {
   }
   // Jellyfin Web uses PlayNow for selecting and reordering. Its server can
   // collapse duplicate media IDs, invalidating the requested StartIndex.
-  const restart = items.size === length && !session.PlayState?.LiveStreamId && prefix !== '';
+  const source = session.PlayState?.MediaSourceId;
+  const restart = items.size === length && !session.PlayState?.LiveStreamId && prefix !== ''
+    && (source == null || source === '' || identifier(source));
   /** @param {string} name */
   const supports = name => prefix !== undefined && Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes(name);
   return { entries, index,
@@ -88,8 +90,9 @@ export function queueReview({ revision, index, entries, select, move, remove }) 
   return { revision, index, select, move, remove, entries: entries.map(({ title }, i) => ({ queueId: revision + '-' + i, title })) };
 }
 
-/** @param {Request} request @param {string} id @param {Snapshot} snapshot @param {Edit} edit @param {string | undefined} prefix */
-export async function applyQueueEdit(request, id, snapshot, edit, prefix) {
+/** @param {Request} request @param {string} id @param {Snapshot} snapshot @param {Edit} edit @param {string | undefined} prefix
+ * @param {{ version: string; audio?: number; subtitle?: number }} [current] */
+export async function applyQueueEdit(request, id, snapshot, edit, prefix, current) {
   const { entries, revision, index } = snapshot;
   const indices = new Map(entries.map((_, i) => [revision + '-' + i, i]));
   /** @param {string} key */
@@ -125,5 +128,12 @@ export async function applyQueueEdit(request, id, snapshot, edit, prefix) {
     if (start < 0) throw Error('configuration-changed');
   } else throw Error('forbidden');
   const query = new URLSearchParams({ playCommand: 'PlayNow', itemIds: ordered.map(entry => entry.item).join(','), startIndex: String(start) });
+  // Only the active occurrence has a reviewed edition and track selection.
+  // A move can change its index without changing the file being played.
+  if (current && ordered[start] === entries[index]) {
+    query.set('mediaSourceId', current.version);
+    if (current.audio !== undefined) query.set('audioStreamIndex', String(current.audio));
+    if (current.subtitle !== undefined) query.set('subtitleStreamIndex', String(current.subtitle));
+  }
   await request(base + '/Playing?' + query, { method: 'POST' });
 }

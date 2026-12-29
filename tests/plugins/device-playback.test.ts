@@ -505,7 +505,12 @@ test('Emby scalar queue positions require a fresh authorized occurrence list for
 test('Jellyfin queue reviews reconstruct catalog order and preserve the current item across PlayNow moves', async () => {
   const items = [movie, version, '4'.repeat(32)].map((Id, i) => ({ Id, Name: 'Movie ' + i }));
   const queue = items.map(({ Id }, i) => ({ Id, PlaylistItemId: 'private-' + i }));
-  const receiver = { ...target, PlaylistItemId: queue[0]!.PlaylistItemId, NowPlayingQueue: queue };
+  const receiver = { ...target, PlaylistItemId: queue[0]!.PlaylistItemId, NowPlayingQueue: queue,
+    PlayState: { ...target.PlayState, MediaSourceId: 'private-source', AudioStreamIndex: 1, SubtitleStreamIndex: 3 },
+    SupportedCommands: ['SetAudioStreamIndex', 'SetSubtitleStreamIndex'],
+    NowPlayingItem: { ...target.NowPlayingItem, MediaType: 'Video', MediaStreams: [
+      { Type: 'Audio', Index: 1 }, { Type: 'Audio', Index: 2 }, { Type: 'Subtitle', Index: 3 },
+    ] } };
   const sent: URL[] = [];
   const api = devicePlayback(async (path, init) => {
     if (path.startsWith('Sessions?')) return Response.json([receiver]);
@@ -526,15 +531,23 @@ test('Jellyfin queue reviews reconstruct catalog order and preserve the current 
   const { revision, data } = await review();
   assert.deepEqual(data.entries.map(row => row.title), ['Movie 0', 'Movie 1', 'Movie 2']);
   assert.deepEqual([data.select, data.move, data.remove], ['restart', 'restart', false]);
+  assert.doesNotMatch(JSON.stringify(data), /private/);
+  receiver.PlayState.AudioStreamIndex = 2;
+  receiver.PlayState.SubtitleStreamIndex = -1;
   await api.editDeviceQueue(target.Id, revision, data.revision,
     { type: 'move-entry', queueId: data.entries[2]!.queueId, index: 0 });
   const { data: next } = await review();
   await api.editDeviceQueue(target.Id, revision, next.revision,
     { type: 'select-entry', queueId: next.entries[1]!.queueId });
   assert.deepEqual(sent.map(url => [url.pathname, Object.fromEntries(url.searchParams)]), [
-    ['/Sessions/receiver/Playing', { playCommand: 'PlayNow', itemIds: [items[2]!.Id, movie, version].join(','), startIndex: '1' }],
+    ['/Sessions/receiver/Playing', { playCommand: 'PlayNow', itemIds: [items[2]!.Id, movie, version].join(','), startIndex: '1',
+      mediaSourceId: 'private-source', audioStreamIndex: '2', subtitleStreamIndex: '-1' }],
     ['/Sessions/receiver/Playing', { playCommand: 'PlayNow', itemIds: items.map(item => item.Id).join(','), startIndex: '1' }],
   ]);
+  receiver.PlayState.MediaSourceId = 'private/source';
+  const { data: unsafe } = await review();
+  assert.equal(unsafe.move, undefined);
+  receiver.PlayState.MediaSourceId = 'private-source';
   queue.push({ Id: movie, PlaylistItemId: 'copy' });
   const { data: repeated } = await review();
   assert.equal(repeated.entries.length, 4);

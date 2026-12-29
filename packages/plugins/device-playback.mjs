@@ -445,8 +445,13 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (!queueRevision || reviews.get(revision)?.revision !== queueRevision) throw Error('configuration-changed');
     const snapshot = await reviewQueue(id, revision, signal);
     if (snapshot.revision !== queueRevision || reviews.get(revision)?.revision !== queueRevision) throw Error('configuration-changed');
+    const latest = receivers.get(revision);
+    if (!latest || latest.Id !== id) throw Error('configuration-changed');
+    const version = latest.PlayState?.MediaSourceId;
+    const tracks = latest.NowPlayingItem?.MediaType === 'Video' ? trackControls(latest) : undefined;
     reviews.delete(revision);
-    await applyQueueEdit(authorized(signal), id, snapshot, edit, queuePrefix);
+    await applyQueueEdit(authorized(signal), id, snapshot, edit, queuePrefix,
+      identifier(version) ? { version, audio: tracks?.audio, subtitle: tracks?.subtitle } : undefined);
   }
 
   /** @param {string} id @param {Command} command @param {string} [revision] @param {AbortSignal} [signal] */

@@ -200,7 +200,7 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
         assert.deepEqual(selected.queue, order);
       });
     } else if (controller) await t.test('a second login reviews the reported order and addresses individual occurrences', async () => {
-      await verifyQueue({ kind, controller, receiver, device, titles, itemId, queue, report, commands });
+      await verifyQueue({ kind, controller, receiver, device, titles, itemId, sourceId, queue, report, commands });
     });
     if (kind === 'mediamanager') {
       const state = await load();
@@ -222,7 +222,7 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
   }
 }
 
-async function verifyQueue({ kind, controller, receiver, device, titles, itemId, queue, report, commands }) {
+async function verifyQueue({ kind, controller, receiver, device, titles, itemId, sourceId, queue, report, commands }) {
   const [other] = [...titles.keys()].filter(id => id !== itemId);
   assert.ok(other);
   const review = async () => {
@@ -278,6 +278,7 @@ async function verifyQueue({ kind, controller, receiver, device, titles, itemId,
     const reordered = await move.send({ type: 'move-entry', queueId: move.data.entries[1].queueId, index: 0 });
     assert.equal(reordered.type, 'play');
     assert.equal(reordered.itemId, itemId);
+    assert.deepEqual([reordered.versionId, reordered.audio, reordered.subtitle, reordered.position], [sourceId, 2, -1, 0]);
     assert.deepEqual(reordered.queue, { itemIds: [itemId, other], index: 0 });
     queue.entries.reverse();
     queue.index = 0;
@@ -286,6 +287,7 @@ async function verifyQueue({ kind, controller, receiver, device, titles, itemId,
     const requested = await switchItem.send({ type: 'select-entry', queueId: switchItem.data.entries[1].queueId });
     assert.equal(requested.type, 'play');
     assert.equal(requested.itemId, other);
+    assert.deepEqual([requested.versionId, requested.audio, requested.subtitle], [undefined, undefined, undefined]);
     assert.deepEqual(requested.queue, { itemIds: [itemId, other], index: 1 });
   }
 }
