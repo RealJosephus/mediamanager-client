@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { setImmediate as flush } from 'node:timers/promises';
+import { startGroupSession, type GroupStream } from '../../apps/tv/group-session.ts';
+import { GroupPlayback } from '../../packages/app-state/src/sync-player.ts';
+import type { SyncAction } from '../../packages/plugin-sdk/src/index.ts';
+import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
+
+type Hub = Parameters<typeof startGroupSession>[0];
+const movie: LibraryMovie = {
+  id: 'm', type: 'movie', title: 'The lake', slotId: 'private', position: 0, duration: 450, versionId: 'part-a',
+  chapters: [{ start: 5, title: 'Arrival' }], overview: '', canReadDanmakuSidecar: true,
+  timelinePreview: { kind: 'images', aspectRatio: 1.6, frames: [{ time: 5, url: 'https://media.test/frame.jpg' }] },
+  segments: [{ start: 5, end: 9, kind: 'intro' }],
+  versions: [{ id: 'part-a', name: 'Festival cut', duration: 450, position: 0, chapters: [], tracks: [
+    { kind: 'audio', index: 1, language: 'eng' }, { kind: 'audio', index: 2, language: 'spa' },
+    { kind: 'subtitle', index: 3, title: 'World premiere' }, { kind: 'subtitle', index: 4, title: 'Translation' },
+  ] }],
+};
+const tracks = async () => ({ audio: 2, subtitle: 3 });
+const levels = { volume: 70, muted: true }, state = { time: 37, paused: false, ended: false, duration: 450, levels };
+const pair = { primary: 3, secondary: 4, primaryDelay: 10, secondaryDelay: -50,
+  layout: { mode: 'bar' as const, lock: 'primary' as const, primaryMargin: 8, secondaryMargin: -3 } };
+const delays = { audio: 0, subtitle: pair.primaryDelay, secondary: pair.secondaryDelay, secondaryIndex: pair.secondary,
+  confirmedPrimary: pair.primary, layout: pair.layout };
+
+function setup(options: { stop?: Promise<void>; prepare?: Promise<void>; pair?: Promise<void>; buffering?: Promise<void>;
+  movie?: LibraryMovie; edition?: string } = {}) {
+  const sent: SyncAction[] = [], failures: string[] = [], calls: Parameters<Hub['prepare']>[] = [];
+  const events: Parameters<Hub['update']>[] = [], views: (GroupStream | undefined)[] = [], fonts: string[] = [];
+  const group = new GroupPlayback({ queueId: 'occurrence', itemId: movie.id }, 18, 1, () => 550,
+    async action => { sent.push(action); await options.buffering; },
+    () => failures.push('ended'), () => failures.push('failed'));
+  const grant = new AbortController();
+  const hub: Hub = {
+    async prepare(...args) {
+      calls.push(args);
+      const quality = args[4]?.qualityId ?? 'original';
+      if (calls.length > 1) await options.prepare;
+      return { id: 'stream-' + calls.length, mediaSourceId: options.edition ?? movie.versionId, slotId: movie.slotId, accessSignal: grant.signal,
+        url: 'https://media.test/video', hasAudio: true, isHls: quality !== 'original', playMethod: quality === 'original' ? 'DirectPlay' : 'Transcode',
+        audioIndex: args[4]?.audioStreamIndex ?? 1, audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }],
+        subtitleIndices: [3, 4], externalSubtitles: [], selectedQualityId: quality,
+        qualities: [{ id: 'original', label: 'Original', original: true }, { id: 'mid', label: '720p', original: false }] };
+    },
+    async update(...args) { events.push(args); if (args[1] === 'stop') await options.stop; },
+    async refreshStream() { throw Error('Unexpected refresh'); },
+    async subtitleFonts(id) { fonts.push(id); return []; },
+    async subtitlePair() { await options.pair; return pair; },
+    async readDanmakuSidecar(slot, reference) { return slot + '/' + reference; },
+  };
+  const close = startGroupSession(hub, options.movie ?? movie, group, view => views.push(view), {
+    uiLocale: 'en-US', audioLanguage: 'es', subtitleLanguage: 'off', subtitleMode: 'Default', preferAudio: true,
+  });
+  return { close, group, calls, events, failures, sent, views, grant, fonts,
+    current: () => { const view = views.at(-1); assert.ok(view); return view; } };
+}
+
+test('a TV room buffers before changing quality, waits for Stopped and restores the negotiated audio and subtitle pair', async () => {
+  const stop = Promise.withResolvers<void>(), buffering = Promise.withResolvers<void>();
+  const run = setup({ stop: stop.promise, buffering: buffering.promise });
+  await flush();
+  const one = run.current();
+  assert.equal(run.calls[0]![1], 18);
+  assert.equal(run.calls[0]![4]!.audioStreamIndex, 2);
+  assert.equal(run.calls[0]![4]!.supportsExternalAudio, true);
+  assert.deepEqual(one.delays, delays);
+  assert.equal(one.restoreSubtitle, pair.primary);
+  assert.equal(one.timelinePreview, movie.timelinePreview);
+  assert.equal(await one.comments?.readSidecar?.(new AbortController().signal), 'private/m');
+  await one.subtitleFonts();
+  one.observe(state, tracks);
+  await one.switchStream!({ qualityId: 'unknown' }, delays);
+  const pending = one.switchStream!({ qualityId: 'mid' }, delays);
+  await one.switchStream!({ audioIndex: 1 }, delays);
+  one.observe({ ...state, time: 400, ended: true }, tracks);
+  await flush();
+  assert.deepEqual(run.sent, [{ type: 'buffering', playing: true, position: 37, queueId: 'occurrence', serverTimeMs: 550 }]);
+  assert.equal(run.views.at(-1), undefined);
+  assert.deepEqual(run.events.at(-1), ['stream-1', 'stop', 37, false, await tracks(), false, 450, levels]);
+  stop.resolve();
+  await flush();
+  assert.equal(run.calls.length, 1);
+  buffering.resolve();
+  await pending;
+  const two = run.current();
+  assert.equal(two.position, 37);
+  assert.deepEqual(two.levels, levels);
+  assert.equal(run.calls[1]![4]?.preferSeparateSubtitles, true);
+  await two.subtitleFonts();
+  assert.deepEqual(run.fonts, ['stream-1', 'stream-2']);
+  two.observe({ ...state, paused: true }, tracks);
+  await two.switchStream!({ audioIndex: 1 }, delays, levels);
+  assert.deepEqual(run.calls.slice(1).map(call => {
+    const request = call[4]!;
+    return [call[0], call[1], request.slotId, request.qualityId, request.mediaSourceId, request.audioStreamIndex, request.subtitleStreamIndex];
+  }), [2, 1].map(audio => ['m', 37, 'private', 'mid', 'part-a', audio, 3]));
+  assert.equal(run.sent.at(-1)?.type, 'buffering');
+  const three = run.current();
+  three.observe({ ...state, time: 449, ended: true }, async () => ({ audio: 1, subtitle: -1 }));
+  run.close();
+  run.close();
+  await flush();
+  assert.deepEqual(run.events.map(event => event[1]), ['start', 'stop', 'start', 'stop', 'start', 'stop']);
+  assert.deepEqual(run.events.at(-1), ['stream-3', 'stop', 450, false, { audio: 1, subtitle: -1 }, true, 450, levels]);
+  assert.deepEqual(run.failures, []);
+});
+
+test('leaving a TV room retires both pending subtitle restoration and delayed replacement sessions exactly once', async () => {
+  const pair = Promise.withResolvers<void>();
+  const initial = setup({ pair: pair.promise });
+  await flush();
+  initial.close();
+  pair.resolve();
+  await flush();
+  assert.deepEqual(initial.views, []);
+  assert.deepEqual(initial.events.map(event => event.slice(0, 3)), [['stream-1', 'stop', 18]]);
+  const prepare = Promise.withResolvers<void>();
+  const run = setup({ prepare: prepare.promise });
+  await flush();
+  const one = run.current();
+  one.observe(state, tracks);
+  const pending = one.switchStream!({ qualityId: 'mid' }, delays);
+  await flush();
+  assert.equal(run.calls.length, 2);
+  run.group.close();
+  run.close();
+  prepare.resolve();
+  await pending;
+  assert.deepEqual(run.events.map(event => event.slice(0, 3)),
+    [['stream-1', 'start', 37], ['stream-1', 'stop', 37], ['stream-2', 'stop', 37]]);
+  assert.equal(run.views.at(-1), undefined);
+  assert.deepEqual(run.failures, []);
+});
+
+test('a TV room cannot reuse previews from another cut or continue switching after authorization is revoked', async () => {
+  const stop = Promise.withResolvers<void>();
+  const run = setup({ edition: 'other', stop: stop.promise });
+  await flush();
+  const view = run.current();
+  assert.equal(view.edition, undefined);
+  assert.equal(view.chapters, undefined);
+  assert.equal(view.timelinePreview, undefined);
+  assert.equal(view.segments, undefined);
+  assert.equal(view.restoreAudio, undefined);
+  view.observe(state, tracks);
+  const pending = view.switchStream!({ qualityId: 'mid' }, delays);
+  run.grant.abort();
+  stop.resolve();
+  await pending;
+  assert.equal(run.calls.length, 1);
+  assert.deepEqual(run.failures, ['failed']);
+  run.close();
+  const hidden = setup({ movie: { ...movie, spoilerHidden: true, protectedContent: true } });
+  await flush();
+  assert.equal(hidden.current().switchStream, undefined);
+  assert.equal(hidden.current().hideChapters, true);
+  assert.equal(hidden.current().timelinePreview, undefined);
+  assert.equal(hidden.current().chapters, undefined);
+  hidden.close();
+});

@@ -14,7 +14,7 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { canPlayVideo, currentVideoSources, discoveryWork, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  editionFor, episodeHeading, mediaHeading, opensGuide, refreshEditedVideo, seasonPlayedAction, subtitleTrackLabels, videoPlan, videoSelection, videoStartFailure, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  editionFor, episodeHeading, mediaHeading, opensGuide, refreshEditedVideo, seasonPlayedAction, videoPlan, videoSelection, videoStartFailure, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, refreshVisiblePages, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
@@ -50,7 +50,7 @@ import { Action, BrowseSearch, LibraryHeading, NavigationAction, PageFooter, Ret
 import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
-import { libraryCommentMedia } from './danmaku-media';
+import { videoContext } from './video-context';
 import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
@@ -760,8 +760,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const subtitleChoice = await openSubtitleChoice(hub, stream, resume);
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
-      network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels, comments: libraryCommentMedia(hub, target),
-        subtitleFonts: () => hub.subtitleFonts(stream.id),
+      network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels,
+        ...videoContext(hub, target, stream),
         bindTransport: receiver ? receive => {
           session.transport = receive;
           for (const command of session.deferred?.splice(0) ?? []) void Promise.resolve(receive(command))
@@ -833,12 +833,6 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             quality: change.qualityId === undefined && quality?.original ? resume.quality : quality,
           }, valid);
         },
-        playbackSettings: target.playbackSettings, subtitleLabels: subtitleTrackLabels(target, stream),
-        edition: stream.mediaSourceId === target.versionId ? editionFor(target) : undefined,
-        segments: stream.mediaSourceId === target.versionId ? target.segments : undefined,
-        hideChapters: !!target.spoilerHidden,
-        chapters: stream.mediaSourceId === target.versionId && !target.spoilerHidden ? target.chapters : undefined,
-        timelinePreview: stream.mediaSourceId === target.versionId && !target.spoilerHidden ? target.timelinePreview : undefined,
         observe(state, tracks) {
           if (session.stopped) return;
           const previous = session.seen;

@@ -1,18 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Text } from './LocalizedText';
 import { ScrollView, TextInput, View } from 'react-native';
-import { useMessages } from '@mediamanager/i18n/react';
+import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import type { ConnectionSlot } from '@mediamanager/host-core';
-import type { LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
-import { editionFor, playbackFailure, subtitleTrackLabels } from '@mediamanager/app-state/video';
+import type { LibraryMovie } from '@mediamanager/app-state/library';
 import type { GroupPlayback, SyncPlayRoom } from '@mediamanager/app-state/sync-play';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { syncItemAction, syncStateLabel, useSyncPlayView, type SyncLibraryView } from '@mediamanager/app-state/sync-play-view';
-import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
 import { Action, LibraryHeading, actionListContent } from './Action';
 import type { openLibrary } from './library';
-import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
-import { libraryCommentMedia } from './danmaku-media';
+import { VideoPlayer } from './VideoPlayer';
+import { startGroupSession, type GroupStream } from './group-session';
 
 type Props = { hub: Awaited<ReturnType<typeof openLibrary>>; slot: ConnectionSlot; seed?: LibraryMovie;
   insets: { paddingHorizontal: number; paddingVertical: number }; close(): void; visible: boolean;
@@ -93,42 +91,9 @@ export function SyncPlay({ hub, slot, seed, insets, close, api, room, visible, o
 
 function GroupVideo({ hub, movie, group, insets }: Pick<Props, 'hub' | 'insets'> & { movie: LibraryMovie; group: GroupPlayback }) {
   useForegroundPlayback(true);
-  const [network, setNetwork] = useState<NetworkPlayback>();
-  useEffect(() => {
-    let active = true, started = false, lastReport = 0;
-    let stream: LibraryStream | undefined, previous: PlaybackState | undefined;
-    let reporting = Promise.resolve();
-    const stop = (current: LibraryStream) => reporting.then(() =>
-      hub.update(current.id, 'stop', previous?.ended ? previous.duration : previous?.time ?? group.position,
-        previous?.paused ?? true, undefined, previous?.ended)).catch(() => {});
-    void hub.prepare(movie.id, group.position, ['application/vnd.apple.mpegurl'], true, {
-      slotId: movie.slotId, mediaSourceId: movie.versionIdIsPlaceholder ? undefined : movie.versionId,
-      ...(movie.growingRecording && { growingRecording: true }),
-      directVideoProfiles: nativeDirectVideoProfiles, watchItem: movie,
-    }).then(current => {
-      if (!active || !group.active) { void stop(current); return; }
-      stream = current;
-      setNetwork({ stream: current, refreshStream: hub.refreshStream, position: group.position, group, failed: () => group.failed(), comments: libraryCommentMedia(hub, movie),
-        playbackSettings: movie.playbackSettings, subtitleLabels: subtitleTrackLabels(movie, current),
-        edition: current.mediaSourceId === movie.versionId ? editionFor(movie) : undefined,
-        segments: current.mediaSourceId === movie.versionId ? movie.segments : undefined,
-        hideChapters: !!movie.spoilerHidden,
-        chapters: current.mediaSourceId === movie.versionId && !movie.spoilerHidden ? movie.chapters : undefined,
-        timelinePreview: current.mediaSourceId === movie.versionId && !movie.spoilerHidden ? movie.timelinePreview : undefined,
-        observe(state, tracks) {
-          if (!active) return;
-          const now = Date.now(), changed = state.paused !== previous?.paused || Math.abs(state.time - (previous?.time ?? 0)) > 1;
-          previous = state;
-          if (started && !changed && now - lastReport < 10000) return;
-          const event = started ? 'progress' : 'start';
-          started = true; lastReport = now;
-          reporting = reporting.then(async () => hub.update(current.id, event, state.time, state.paused, await tracks().catch(() => undefined)))
-            .catch(() => { if (active) group.failed(); });
-        } });
-    }).catch(reason => { if (active) group.failed(playbackFailure(reason)); });
-    return () => { active = false; if (stream) void stop(stream); };
-  }, [hub, group, movie]);
-  return network && <VideoPlayer item={{ uri: network.stream.url, name: movie.title }} network={network} insets={insets}
+  const [network, setNetwork] = useState<GroupStream>();
+  useEffect(() => startGroupSession(hub, movie, group, setNetwork, deviceTrackPreferences()), [hub, group, movie]);
+  return network && <VideoPlayer key={network.stream.id} item={{ uri: network.stream.url, name: movie.title }} network={network} insets={insets}
     movie={movie}
     close={() => void group.request({ type: 'stop' }).catch(() => {})} />;
 }

@@ -1,27 +1,11 @@
-import type { LibraryMovie } from '@mediamanager/app-state/library';
-import type { DanmakuFingerprint } from '@mediamanager/plugin-sdk';
+export type { CommentMedia } from './video-context';
 import { fromBase64 } from '@exodus/bytes/base64.js';
 import { File, FileMode } from 'expo-file-system';
 import { readAsStringAsync } from 'expo-file-system/legacy';
 import { fetch as streamFetch } from 'expo/fetch';
 import { companionOwner, companionStem } from '../../packages/plugin-sdk/src/companion-names';
 import { mediaName } from './media-files';
-import type { openLibrary } from './library';
 
-export interface CommentMedia {
-  scope: string; fingerprint: DanmakuFingerprint; localUri?: string;
-  serverFiles?: LibraryMovie['danmakuSidecars'];
-  readSidecar?(signal: AbortSignal, reference?: string): Promise<string>;
-}
-export function libraryCommentMedia(hub: Awaited<ReturnType<typeof openLibrary>>, movie: LibraryMovie): CommentMedia | undefined {
-  const scope = movie.slotId;
-  if (!scope) return;
-  return { scope, fingerprint: { title: movie.seriesName || movie.title, seasonNumber: movie.seasonNumber,
-    episodeNumber: movie.episodeNumber, durationSeconds: movie.duration },
-    serverFiles: movie.danmakuSidecars,
-    readSidecar: movie.canReadDanmakuSidecar ? (signal, reference) => hub.readDanmakuSidecar(scope, reference ?? movie.id,
-      AbortSignal.any([signal, AbortSignal.timeout(20000)])) : undefined };
-}
 export function commentFiles(uri: string) {
   const video = new File(uri);
   const files = video.parentDirectory.list().filter((entry): entry is File => entry instanceof File);
