@@ -34,7 +34,7 @@ export function storageManagement(read) {
       links.set(value, target);
       pages.push({ value, label });
     }
-    for (const row of data.types) add({ kind: 'instance', type: row.type }, tr('Add {type}', { type: tr(row.label) }));
+    for (const row of data.types) add({ kind: 'instance', type: row.type }, tr('Add {type}', { type: row.label }));
     for (const { id, type, available, editable } of data.instances) {
       if (editable) add({ kind: 'instance', type, id },
         [id, type, !available && tr('Storage instance unavailable')].filter(Boolean).join(' · '));

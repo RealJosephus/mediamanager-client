@@ -46,8 +46,8 @@ function fixture() {
     return Response.json(data);
   };
   const session = adminOperations(request, 'https://library.example/', { labels, extension: storageAdmin(request), backups: 'none' });
-  async function load(page: string) {
-    const view = await session.loadAdminState(page);
+  async function load(page: string, locale?: string) {
+    const view = await session.loadAdminState(page, undefined, locale);
     assert.equal(validateUiSchema(view.schema).valid, true);
     assert.deepEqual(Object.keys(view.baselineSnapshot), ['page', 'revision']);
     assert.doesNotMatch(JSON.stringify(view), /private-original|private-replacement/);
@@ -62,6 +62,23 @@ function fixture() {
   const act = (view: SourceAdminState, action: string, inputs = {}) => session.performAdminAction(action, inputs, view.baselineSnapshot);
   return { instance, data, writes, load, open, act };
 }
+
+test('storage connection forms preserve provider translations even when they match an administrator message', async () => {
+  const { load, data } = fixture();
+  const provider = data.types[0]!;
+  provider.label = 'Password';
+  Object.assign(provider.fields[1]!, { label: { 'en-US': 'Account', fr: 'Password' },
+    description: { 'en-US': 'Help', 'fr-FR': 'Server URL' } });
+  const index = await load('storage-connections', 'fr-FR');
+  const entry = index.pages!.find(row => row.label.includes('Password'));
+  assert.ok(entry);
+  const form = await load(entry.value, 'fr-FR');
+  const fields = form.schema.sections.flatMap(section => section.fields);
+  const login = fields.find(field => field.id === 'setting.login')!;
+  assert.equal(login.label, 'Password');
+  assert.equal(login.description, 'Server URL');
+  assert.notEqual(fields.find(field => field.id === 'setting.baseUrl')!.label, 'Server URL');
+});
 
 test('storage connection edits use provider declarations and single-use revisions without echoing credentials', async () => {
   const { instance, writes, open, act } = fixture();

@@ -1,5 +1,6 @@
 // @ts-check
 import { fieldValueIssue, httpOrigins, isRecordList } from '../../plugin-sdk/src/ui-values.ts';
+import { localeValues } from '../../plugin-sdk/src/locale.ts';
 import { localize } from '../localize.mjs';
 import labels from './admin-labels.mjs';
 import { adminGuid } from '../media-browser-controls.mjs';
@@ -19,7 +20,7 @@ const text = value => typeof value === 'string' && Boolean(value.trim());
 function label(value, locale) {
   if (text(value)) return value;
   if (!record(value) || !text(value['en-US']) || !Object.values(value).every(text)) throw new Error('response');
-  const translation = Object.hasOwn(value, locale) ? value[locale] : value['en-US'];
+  const [translation] = localeValues(value, locale);
   if (!text(translation)) throw new Error('response');
   return translation;
 }

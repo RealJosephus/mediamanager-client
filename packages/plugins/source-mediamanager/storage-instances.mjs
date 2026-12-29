@@ -46,20 +46,25 @@ export async function instanceEditor(data, target, tr, locale) {
       throw Error('response');
     }
   }
-  const settings = await packageSettings(provider.fields, document, true, locale, async () => { throw Error('response'); });
+  // Only translate the standard English terms. A provider's own localized
+  // text is final, even when it happens to match a message in our catalog.
+  const terms = new Set(['Server URL', 'Username', 'Password', 'API token', 'Folder password',
+    'Request timeout (ms)', 'Items per page', 'Maximum response size (bytes)']);
+  const declarations = provider.fields.map(field => record(field) && typeof field.label === 'string' && terms.has(field.label)
+    ? { ...field, label: tr(field.label) } : field);
+  const settings = await packageSettings(declarations, document, true, locale, async () => { throw Error('response'); });
   const credentials = settings.fields.filter(field => field.kind === 'secret');
   if ([...assigned].some(key => !credentials.some(field => field.id === key))
     || provider.required.some(key => !settings.fields.some(field => field.id === key))
     || provider.scope.some(key => !settings.fields.some(field => field.id === key && field.kind !== 'secret'))) throw Error('response');
-  const type = tr(provider.label);
+  const type = provider.label;
   const title = instance ? instance.id + ' · ' + type : tr('Add {type}', { type });
   /** @type {Field[]} */
   const fields = instance ? [] : [identifier(tr)];
   if (!instance) form.values.name = '';
   for (const source of settings.fields) {
     const id = 'setting.' + source.id;
-    const field = { ...source, id, label: tr(source.label), required: provider.required.includes(source.id),
-      ...(source.description && { description: tr(source.description) }) };
+    const field = { ...source, id, required: provider.required.includes(source.id) };
     if (source.kind === 'secret') {
       privateInput(form, field, assigned.has(source.id), tr, fields);
     } else {

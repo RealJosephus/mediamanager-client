@@ -12,8 +12,26 @@ import embyLabels from '../../packages/plugins/source-emby/admin-labels.mjs';
 import { storageAdmin } from '../../packages/plugins/source-mediamanager/storage-admin.mjs';
 import { accountEditor } from '../../packages/plugins/source-mediamanager/account-admin.mjs';
 import { nodePackages } from '../../packages/plugins/source-mediamanager/node-admin.mjs';
+import { packageSettings } from '../../packages/plugins/source-mediamanager/node-settings.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
 import { localize } from '../../packages/plugins/localize.mjs';
+
+test('package labels, descriptions and choices independently match locale, script and language', async () => {
+  const declarations = [{ id: 'Choice', kind: 'select',
+    label: { 'en-US': 'default', 'en-GB': 'UK', fr: 'generic', 'zh-Hant': 'traditional', 'zh-HK': 'local', zh: 'shared', 'zh-Hans': 'simplified' },
+    description: { 'en-US': 'help', 'fr-FR': 'regional', 'zh-TW': 'TW', 'zh-CN': 'CN' },
+    options: [{ value: 'sample', label: { 'en-US': 'sample', 'fr-CA': 'exact', 'zh-Hant': 'script' } }] }];
+  for (const [locale, title, description, choice] of [
+    ['fr-CA', 'generic', 'regional', 'exact'], ['fr-FR', 'generic', 'regional', 'exact'],
+    ['zh-Hant-HK-u-nu-hanidec', 'local', 'TW', 'script'], ['zh-MO', 'local', 'TW', 'script'],
+    ['zh-Hant', 'traditional', 'TW', 'script'], ['zh-Hans-SG', 'simplified', 'CN', 'script'],
+    ['en-AU', 'UK', 'help', 'sample'], ['de-DE', 'default', 'help', 'sample'],
+  ] as const) {
+    const form = await packageSettings(declarations, { Choice: 'sample' }, true, locale, async () => []);
+    const field = form.fields[0]!;
+    assert.deepEqual([field.label, field.description, field.options?.[0]?.label], [title, description, choice], locale);
+  }
+});
 
 function translationKeys(code: string) {
   const keys: string[] = [];
