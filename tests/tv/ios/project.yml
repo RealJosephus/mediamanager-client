@@ -22,6 +22,7 @@ targets:
       - RuleFileTests.swift
       - MediaDownloadTests.swift
       - ../../../apps/tv/modules/media-player/apple/MediaDownload.swift
+      - ../../../apps/tv/modules/media-player/apple/TVOfflineFile.swift
       - ../../../apps/tv/modules/media-player/apple/TVHTTPRoute.swift
       - ../../../apps/tv/modules/media-player/apple/TVSocket.swift
       - ../../../apps/tv/modules/book-reader/apple/BookError.swift

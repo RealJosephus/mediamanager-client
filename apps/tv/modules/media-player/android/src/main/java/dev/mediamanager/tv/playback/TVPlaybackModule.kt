@@ -4,6 +4,9 @@ import android.content.Context
 import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.widget.FrameLayout
 import dev.mediamanager.playback.PlaybackSurface
 import expo.modules.kotlin.AppContext
@@ -12,6 +15,29 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.io.File
+
+private fun offlineFileSize(cache: File, slot: String, id: String, limit: Long): Long {
+    require(slot.matches(Regex("[A-Za-z0-9_-]{1,128}")) && id.matches(Regex("[a-f0-9]{32}")))
+    require(limit in 0..9007199254740991L)
+    val file = File(cache.canonicalFile, "mediamanager-offline/s-$slot/$id.media")
+    require(file.canonicalFile == file)
+    val mode = if (limit == 0L) OsConstants.O_RDONLY else OsConstants.O_RDWR
+    val descriptor = try {
+        Os.open(file.path, mode or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+    } catch (error: ErrnoException) {
+        if (error.errno == OsConstants.ENOENT) return -1L
+        throw error
+    }
+    try {
+        val info = Os.fstat(descriptor)
+        require(OsConstants.S_ISREG(info.st_mode) && info.st_nlink == 1L)
+        if (limit == 0L || info.st_size <= limit) return info.st_size
+        Os.ftruncate(descriptor, limit)
+        return Os.fstat(descriptor).st_size
+    } finally {
+        Os.close(descriptor)
+    }
+}
 
 class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
     private val onSurfaceAttached by EventDispatcher()
@@ -139,6 +165,9 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
 class TVPlaybackModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("TVPlayback")
+        AsyncFunction("offlineFileSize") { slot: String, id: String, limit: Long ->
+            offlineFileSize(requireNotNull(appContext.reactContext).cacheDir, slot, id, limit)
+        }
         Function("qualityNetwork") {
             appContext.reactContext?.let { PlaybackSurface.qualityNetwork(it) } ?: "unknown"
         }

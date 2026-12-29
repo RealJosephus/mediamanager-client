@@ -1,4 +1,5 @@
 import { Directory, File, FileMode, Paths } from 'expo-file-system';
+import { requireOptionalNativeModule } from 'expo';
 import type { DownloadFiles } from '@mediamanager/app-state/offline-downloads';
 
 // Keep account files out of both public galleries. No path component is
@@ -15,7 +16,20 @@ function media(slotId: string, fileId: string) {
   return new File(directory(slotId), fileId + '.media');
 }
 
+const storage = requireOptionalNativeModule<{
+  offlineFileSize(slotId: string, fileId: string, trimTo: number): Promise<number>;
+}>('TVPlayback');
+
+async function fileSize(slotId: string, fileId: string, trimTo = 0) {
+  if (!storage || !Number.isSafeInteger(trimTo) || trimTo < 0) throw Error('request');
+  const size = await storage.offlineFileSize(slotId, fileId, trimTo);
+  if (size === -1) return null;
+  if (!Number.isSafeInteger(size) || size < 0) throw Error('request');
+  return size;
+}
+
 export const televisionFiles: DownloadFiles<string> = {
+  fileSize,
   async slots() {
     const parent = root();
     return parent.exists ? parent.list().filter(file => file instanceof Directory && slotName.test(file.name))
@@ -27,7 +41,7 @@ export const televisionFiles: DownloadFiles<string> = {
       if (offset === 0) {
         directory(slotId).create({ intermediates: true, idempotent: true });
         file.create({ overwrite: false });
-      } else if (!file.exists || file.size !== offset) throw Error('missing');
+      } else if (await fileSize(slotId, fileId) !== offset) throw Error('missing');
       const handle = file.open(FileMode.ReadWrite);
       try {
         if (handle.size !== offset) throw Error('missing');
@@ -43,7 +57,7 @@ export const televisionFiles: DownloadFiles<string> = {
   },
   async open(item, fileId, _count, size) {
     const file = media(item.slotId, fileId);
-    if (!file.exists || !size || file.size !== size) throw Error('missing');
+    if (!size || await fileSize(item.slotId, fileId) !== size) throw Error('missing');
     return file.uri;
   },
   async remove(slotId, fileId) {

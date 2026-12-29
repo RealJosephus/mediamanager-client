@@ -10,6 +10,32 @@ private final class ManualRedirects: NSObject, URLSessionTaskDelegate, @unchecke
 }
 
 final class MediaDownloadTests: XCTestCase {
+    func testOfflineRecoveryRetainsTheCommittedPrefixOnly() throws {
+        let files = FileManager.default
+        let cache = try XCTUnwrap(files.urls(for: .cachesDirectory, in: .userDomainMask).first)
+        let slot = UUID().uuidString
+        let id = String(repeating: "a1", count: 16)
+        let folder = cache.appendingPathComponent("mediamanager-offline/s-\(slot)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let file = folder.appendingPathComponent(id + ".media")
+        XCTAssertEqual(try offlineFileSize(slot, id, 3), -1)
+        XCTAssertFalse(files.fileExists(atPath: file.path))
+        try Data("abcdef".utf8).write(to: file)
+        XCTAssertEqual(try offlineFileSize(slot, id, 0), 6)
+        XCTAssertThrowsError(try offlineFileSize("../" + slot, id, 3))
+        XCTAssertThrowsError(try offlineFileSize(slot, id + "/../" + id, 3))
+        XCTAssertEqual(try offlineFileSize(slot, id, 8), 6)
+        XCTAssertEqual(try offlineFileSize(slot, id, 3), 3)
+        XCTAssertEqual(try Data(contentsOf: file), Data("abc".utf8))
+        let second = String(repeating: "bc", count: 16)
+        try files.createSymbolicLink(at: folder.appendingPathComponent(second + ".media"), withDestinationURL: file)
+        XCTAssertThrowsError(try offlineFileSize(slot, second, 1))
+        XCTAssertEqual(try offlineFileSize(slot, id, 0), 3)
+        try files.removeItem(at: file)
+        XCTAssertEqual(try offlineFileSize(slot, id, 0), -1)
+    }
+
     func testAuthenticatedProxyForFetchDownloadsReaderAndRealtime() throws {
         func port(_ name: String) throws -> String {
             let resource = try XCTUnwrap(Bundle(for: MediaDownloadTests.self).url(forResource: name, withExtension: "txt"))

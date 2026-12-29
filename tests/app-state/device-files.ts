@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readdir, rm, stat, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -11,6 +11,18 @@ export async function deviceFiles(t: TestContext) {
   const writes: number[] = [];
   const files: DownloadFiles<string> = {
     slots: () => readdir(root),
+    async fileSize(slot, file, trimTo) {
+      const path = join(root, slot, file);
+      try {
+        const { size } = await stat(path);
+        if (!trimTo || size <= trimTo) return size;
+        await truncate(path, trimTo);
+        return (await stat(path)).size;
+      } catch (reason) {
+        if ((reason as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw reason;
+      }
+    },
     async write(slot, file, _index, offset, data) {
       await mkdir(join(root, slot), { recursive: true });
       if (offset) assert.equal((await stat(join(root, slot, file))).size, offset);

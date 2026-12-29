@@ -23,6 +23,8 @@ export interface DownloadFiles<Media> {
   slots(): Promise<string[]>;
   write(slotId: string, fileId: string, index: number, offset: number, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
   open(item: DownloadItem, fileId: string, count: number, size: number, contentType: string): Promise<Media>;
+  /** Single-file storage can trim an uncommitted append when claiming a paused transfer. */
+  fileSize?(slotId: string, fileId: string, trimTo?: number): Promise<number | null>;
   verify?(slotId: string, fileId: string, count: number, size: number, current: () => boolean): Promise<void>;
   remove(slotId: string, fileId?: string): Promise<void>;
 }
@@ -119,7 +121,10 @@ export class DownloadStore<Media> {
     for (const record of records) {
       if (!current()) return;
       try {
-        if (this.files.verify) await this.files.verify(slotId, record.fileId, record.chunks, record.bytes, current);
+        if (record.phase === 'partial' && this.files.fileSize) {
+          const size = await this.files.fileSize(slotId, record.fileId);
+          if (size === null || size < record.bytes) throw Error('missing');
+        } else if (this.files.verify) await this.files.verify(slotId, record.fileId, record.chunks, record.bytes, current);
         else await this.mediaFile(record);
       } catch (reason) {
         if (failure(reason) !== 'missing') throw reason;
@@ -177,6 +182,12 @@ export class DownloadStore<Media> {
         if (!saved && !item) throw new Error('missing');
         const record: Manifest = saved ?? { item: item!, fileId: this.coordinator.createId(), generation: owner, chunks: 0, bytes: 0,
           total: null, validator: null, contentType: '', phase: 'partial', owner: null };
+        if (record.phase === 'partial' && record.bytes && record.validator && this.files.fileSize) {
+          // A crash between the append and the SQL commit can leave an extra tail.
+          // Never mutate it during background verification or outside the claim lock.
+          await this.files.fileSize(key.slotId, record.fileId, record.bytes);
+          controller.signal.throwIfAborted();
+        }
         record.generation = owner;
         record.owner = owner;
         delete record.error;

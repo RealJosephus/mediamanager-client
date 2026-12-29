@@ -521,6 +521,9 @@ public final class TVPlaybackModule: Module {
 
     public func definition() -> ModuleDefinition {
         Name("TVPlayback")
+        AsyncFunction("offlineFileSize") { (slot: String, id: String, limit: Int) in
+            try offlineFileSize(slot, id, limit)
+        }
         Function("qualityNetwork") { self.networkClass() }
         Function("displayLanguage") { (tag: String, locale: String) in
             Locale(identifier: locale).localizedString(forIdentifier: Locale.canonicalLanguageIdentifier(from: tag))

@@ -117,17 +117,24 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
     return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
   });
   await pending.promise;
-  const inspect = files.open;
-  files.open = async () => { throw Error('temporarily locked'); };
+  const inspect = files.fileSize!;
+  files.fileSize = async () => { throw Error('temporarily locked'); };
   await next.downloads.verify('alice', () => true);
   assert.equal((await next.downloads.list('alice'))[0]?.state, 'downloading');
   await next.downloads.pauseAccount('alice');
   await interrupted;
   await assert.rejects(next.downloads.verify('alice', () => true), /temporarily locked/);
-  files.open = inspect;
+  files.fileSize = inspect;
   assert.equal((await next.downloads.list('alice'))[0]?.state, 'paused');
+  const slot = join(root, 'alice');
+  const partial = join(slot, (await readdir(slot))[0]!);
+  await appendFile(partial, 'uncommitted');
+  await next.downloads.verify('alice', () => true);
+  assert.equal((await next.downloads.list('alice'))[0]?.bytes, 3);
+  assert.equal(await readFile(partial, 'utf8'), 'abcuncommitted');
   await next.downloads.start(item, async ({ resume }) => {
     assert.deepEqual(resume, { offset: 3, validator: '"first"' });
+    assert.equal(await readFile(partial, 'utf8'), 'abc');
     return ranged('def', 3, 5, 6);
   });
   assert.deepEqual(writes, [0, 0, 3]);
