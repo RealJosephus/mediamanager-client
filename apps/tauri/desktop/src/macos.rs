@@ -124,6 +124,7 @@ fn can_start(state: &Playback, status: &PlaybackStatus) -> bool {
 }
 
 pub(super) fn close_picture(state: &mut Playback) -> Result<(), String> {
+    state.picture_capable_revision = None;
     if let Some(picture) = state.picture.as_mut() {
         if let Some(callback) = picture.pending.take() {
             let _ = callback.send(Err("Picture in Picture did not start".into()));
@@ -165,7 +166,24 @@ pub(super) fn update_picture(
         }
         return Ok(false);
     }
-    Ok(can_start(state, status))
+    // The decoder can lose its format during a seek. Keep the control for
+    // this already verified movie until the new picture settles.
+    if awaiting_seek(state, status) {
+        return Ok(true);
+    }
+    let supported = can_start(state, status);
+    state.picture_capable_revision = supported.then_some(status.track_revision);
+    Ok(supported)
+}
+
+fn awaiting_seek(state: &Playback, status: &PlaybackStatus) -> bool {
+    status.seeking
+        && !status.idle
+        && !status.ended
+        && !state.protected_content
+        && state.title.is_some()
+        && state.picture.is_none()
+        && state.picture_capable_revision == Some(status.track_revision)
 }
 
 // AVKit commands are delivered on the AppKit thread after delegate callbacks
@@ -218,12 +236,21 @@ extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
     });
 }
 
+enum PictureRequest {
+    Seeking,
+    Starting(oneshot::Receiver<Result<(), String>>),
+    Closed,
+}
+
 fn prepare_picture(
     state: &mut Playback,
     revision: u64,
     live: bool,
-) -> Result<oneshot::Receiver<Result<(), String>>, String> {
+) -> Result<PictureRequest, String> {
     let status = state.player.status();
+    if status.track_revision == revision && awaiting_seek(state, &status) {
+        return Ok(PictureRequest::Seeking);
+    }
     if status.track_revision != revision || !can_start(state, &status) {
         return Err("Picture in Picture is unavailable for this movie".into());
     }
@@ -257,7 +284,7 @@ fn prepare_picture(
         close_picture(state)?;
         return Err(error);
     }
-    Ok(wait)
+    Ok(PictureRequest::Starting(wait))
 }
 
 #[tauri::command]
@@ -270,28 +297,41 @@ pub(super) async fn picture_in_picture(
     if window.label() != "player" {
         return Err("Picture in Picture requires the player window".into());
     }
-    let (send, receive) = oneshot::channel();
-    window
-        .run_on_main_thread(move || {
-            let _ = send.send(with_player(|state| {
-                if exit {
-                    if state
-                        .picture
-                        .as_ref()
-                        .is_some_and(|p| p.revision == revision && p.pending.is_none())
-                    {
-                        close_picture(state)?;
+    // Never block AppKit or attach the sample output to the pre-seek clock.
+    // Revalidate the source and decoder before creating a controller.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let (send, receive) = oneshot::channel();
+        window
+            .run_on_main_thread(move || {
+                let _ = send.send(with_player(|state| {
+                    if exit {
+                        if state
+                            .picture
+                            .as_ref()
+                            .is_some_and(|p| p.revision == revision && p.pending.is_none())
+                        {
+                            close_picture(state)?;
+                        }
+                        return Ok(PictureRequest::Closed);
                     }
-                    return Ok(None);
+                    prepare_picture(state, revision, live)
+                }));
+            })
+            .map_err(|e| e.to_string())?;
+        match receive.await.map_err(|_| "The player is unavailable")?? {
+            PictureRequest::Closed => return Ok(()),
+            PictureRequest::Starting(started) => {
+                return started.await.map_err(|_| "The player was closed")?;
+            }
+            PictureRequest::Seeking => {
+                if std::time::Instant::now() >= deadline {
+                    return Err("The movie is still seeking".into());
                 }
-                prepare_picture(state, revision, live).map(Some)
-            }));
-        })
-        .map_err(|e| e.to_string())?;
-    if let Some(started) = receive.await.map_err(|_| "The player is unavailable")?? {
-        started.await.map_err(|_| "The player was closed")??;
+                tokio::time::sleep(std::time::Duration::from_millis(32)).await;
+            }
+        }
     }
-    Ok(())
 }
 
 pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::error::Error>> {

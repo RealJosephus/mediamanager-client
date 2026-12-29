@@ -59,6 +59,8 @@ struct Playback {
     player: NativePlayer<Surface>,
     #[cfg(target_os = "macos")]
     picture: Option<platform::Picture>,
+    #[cfg(target_os = "macos")]
+    picture_capable_revision: Option<u64>,
     title: Option<String>,
     local_file: Option<PathBuf>,
     window_title: String,
@@ -603,6 +605,8 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
             player,
             #[cfg(target_os = "macos")]
             picture: None,
+            #[cfg(target_os = "macos")]
+            picture_capable_revision: None,
             title: None,
             local_file: None,
             window_title: String::new(),

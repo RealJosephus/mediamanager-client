@@ -219,6 +219,10 @@ if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSup
     try checkPictureCycle()
     // Re-enter from the same paused movie. A late close callback must not
     // take over the replacement renderer or clear the second controller.
+    press(18)
+    _ = try waitColor(restored.id, after: "returning to green before a seek into Picture in Picture")
+    // Request the new frame without waiting for a WebView status poll.
+    press(26)
     try checkPictureCycle()
 } else {
     print("AVKit reports no Picture in Picture capability on this Mac")

@@ -76,6 +76,8 @@ pub struct PlaybackStatus {
     pub music_from: Option<u64>,
     pub video_mask_providers: Vec<String>,
     pub video_shader_available: bool,
+    #[cfg(target_os = "macos")]
+    pub seeking: bool,
     pub buffering: bool,
     pub video_output: Option<String>,
     pub playback_filters: Vec<FilterKind>,
@@ -1368,6 +1370,7 @@ impl<S> NativePlayer<S> {
                 .filter(|target| (actual - target).abs() <= 0.001)
                 .unwrap_or(actual)
         });
+        let seeking = self.property(c"seeking").as_deref() == Some("yes");
         PlaybackStatus {
             #[cfg(any(
                 target_os = "android",
@@ -1396,8 +1399,9 @@ impl<S> NativePlayer<S> {
             subtitle_rows: if ended { 0 } else { self.subtitle_rows() },
             music_from: self.music_from.get(),
             video_mask_providers: self.foreground_mask_providers(),
-            buffering: self.property(c"paused-for-cache").as_deref() == Some("yes")
-                || self.property(c"seeking").as_deref() == Some("yes"),
+            #[cfg(target_os = "macos")]
+            seeking,
+            buffering: self.property(c"paused-for-cache").as_deref() == Some("yes") || seeking,
             video_output: self.property(c"current-vo"),
             position,
             duration: self.property(c"duration").and_then(|v| v.parse().ok()),
