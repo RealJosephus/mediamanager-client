@@ -3,7 +3,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { editionFor, playbackFailure, type Preselection } from '@mediamanager/app-state/video';
 import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
-import type { StreamClock, StreamPlayback } from './stream-playback.ts';
+import { canReplaceStream, reportClock, type StreamClock, type StreamPlayback } from './stream-playback.ts';
 import { openSubtitleChoice } from './subtitle-choice.ts';
 import { videoContext, type VideoResources } from './video-context.ts';
 
@@ -26,30 +26,31 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
     const stream = await hub.prepare(movie.id, position, ['application/vnd.apple.mpegurl'], true, {
       slotId: movie.slotId, mediaSourceId, qualityId, preferredTier, audioStreamIndex: audio, subtitleStreamIndex: subtitle,
       preferSeparateSubtitles: (delays?.secondaryIndex ?? -1) >= 0 || !!delays?.manifestSecondary || !!delays?.samiSecondary || undefined,
-      ...(movie.growingRecording && { growingRecording: true }),
-      supportsExternalAudio: !movie.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: movie,
+      ...(movie.growingRecording ? { growingRecording: true } : { watchItem: movie }),
+      supportsExternalAudio: !movie.protectedContent, directVideoProfiles: nativeDirectVideoProfiles,
     });
     let started = false, switching = false, lastReport = 0;
     let previous: StreamClock | undefined, read: ReadTracks | undefined, selected: Preselection | undefined;
     let reporting = Promise.resolve(), stopping: Promise<void> | undefined;
     const current = () => active() && release === stop && !stopping;
     function report(event: 'start' | 'progress' | 'stop') {
-      const state = previous, completed = !!state?.ended && !movie.growingRecording && !stream.isLive;
-      const seconds = state && completed && state.duration > 0 ? state.duration : state?.time ?? position;
+      const state = previous;
+      const clock = reportClock(state, position, !movie.growingRecording && !stream.isLive);
       // Capture the track list before the native view is detached, while
       // still serializing the actual reports behind the preceding response.
       const tracks = read?.().catch(() => undefined);
       reporting = reporting.catch(() => {}).then(async () => {
         selected = await tracks ?? selected;
-        await hub.update(stream.id, event, seconds, state?.paused ?? true, selected, completed,
-          stream.isLive || movie.growingRecording ? undefined : state?.duration, state?.levels);
+        await hub.update(stream.id, event, clock.position, clock.paused, selected, clock.completed, clock.duration, state?.levels);
       });
       return reporting;
     }
     function stop() { return stopping ??= report('stop'); }
     release = stop;
     if (!active()) return stop();
-    const choice = await openSubtitleChoice(hub, stream, { mediaSourceId, subtitleStreamIndex: subtitle, delays });
+    const choice = !movie.growingRecording && !stream.isLive
+      ? await openSubtitleChoice(hub, stream, { mediaSourceId, subtitleStreamIndex: subtitle, delays })
+      : { restoreSubtitle: subtitle, delays };
     if (!current()) return stop();
     if (stream.accessSignal?.aborted) { await stop(); throw Error('forbidden'); }
     const changeStream: NonNullable<StreamPlayback['switchStream']> = async (change, delays, levels) => {
@@ -85,7 +86,7 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
       stream, group, position, refreshStream: hub.refreshStream, ...videoContext(hub, movie, stream), ...choice,
       restoreAudio: !mediaSourceId || mediaSourceId === stream.mediaSourceId ? audio : undefined, levels, restoreRendition,
       failed(reason) { if (current() && !switching) fail(reason); },
-      switchStream: movie.protectedContent || movie.growingRecording || stream.protectedContent || stream.isLive ? undefined : changeStream,
+      switchStream: canReplaceStream(stream, !movie.growingRecording, movie.protectedContent) ? changeStream : undefined,
       observe(state, tracks) {
         if (!current() || switching) return;
         const now = Date.now(), changed = state.paused !== previous?.paused || Math.abs(state.time - (previous?.time ?? 0)) > 1

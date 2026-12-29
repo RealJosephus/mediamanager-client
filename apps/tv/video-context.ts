@@ -1,6 +1,7 @@
 import type { createLibraryHub, LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
-import { editionFor, subtitleTrackLabels } from '@mediamanager/app-state/video';
-import type { DanmakuFingerprint } from '@mediamanager/plugin-sdk';
+import { editionFor, recordingVideo, resumeAt, subtitleTrackLabels } from '@mediamanager/app-state/video';
+import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import type { DanmakuFingerprint, SourceDisplaySettings } from '@mediamanager/plugin-sdk';
 
 export interface CommentMedia {
   scope: string; fingerprint: DanmakuFingerprint; localUri?: string;
@@ -9,6 +10,19 @@ export interface CommentMedia {
 }
 
 export type VideoResources = Pick<ReturnType<typeof createLibraryHub>, 'readDanmakuSidecar' | 'subtitleFonts' | 'subtitlePair'>;
+
+// A recording can finish between browsing and playback, or before a manual
+// retry. Source indices and decoder offsets belong to the previous edition.
+export async function refreshRecording(hub: Pick<ReturnType<typeof createLibraryHub>, 'details'>,
+  slotId: string, id: string, previous?: LibraryMovie, settings?: SourceDisplaySettings, preferences?: TrackPreferences) {
+  const video = await recordingVideo(slotId, id, (item, slot) => hub.details(item, undefined, slot));
+  if (previous?.growingRecording && video.growingRecording && previous.versionId === video.versionId &&
+      previous.versionIdIsPlaceholder === video.versionIdIsPlaceholder) return { video };
+  const defaults = preferredTracks(editionFor(video)?.tracks, preferences);
+  return { video, selection: { position: resumeAt(video, settings),
+    mediaSourceId: video.versionIdIsPlaceholder ? undefined : video.versionId,
+    restoreAudio: defaults.audio, restoreSubtitle: defaults.subtitle } };
+}
 
 function libraryCommentMedia(hub: VideoResources, movie: LibraryMovie): CommentMedia | undefined {
   const scope = movie.slotId;

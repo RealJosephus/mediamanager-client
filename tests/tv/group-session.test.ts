@@ -159,3 +159,17 @@ test('a TV room cannot reuse previews from another cut or continue switching aft
   assert.equal(hidden.current().chapters, undefined);
   hidden.close();
 });
+
+test('a room reaching the current end of a growing file never promotes it to a completed movie', async () => {
+  const run = setup({ movie: { ...movie, growingRecording: true } });
+  await flush();
+  const view = run.current();
+  assert.equal(view.switchStream, undefined);
+  assert.equal(view.saveSubtitlePair, undefined);
+  assert.equal(run.calls[0]?.[4]?.growingRecording, true);
+  assert.equal(run.calls[0]?.[4]?.watchItem, undefined);
+  view.observe({ ...state, ended: true }, tracks);
+  run.close();
+  await flush();
+  assert.deepEqual(run.events.at(-1), ['stream-1', 'stop', 37, false, await tracks(), false, undefined, levels]);
+});

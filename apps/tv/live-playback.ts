@@ -1,12 +1,12 @@
 import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
-import { editionFor, playbackFailure, recordingVideo, resumeAt, retryTranscode } from '@mediamanager/app-state/video';
-import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import { playbackFailure, retryTranscode } from '@mediamanager/app-state/video';
+import type { TrackPreferences } from '@mediamanager/i18n';
 import type { QualityOption, SourceChannelEntry, SourceDisplaySettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
 import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
-import type { StreamPlayback, StreamClock as PlaybackState } from './stream-playback.ts';
+import { canReplaceStream, reportClock, type StreamPlayback, type StreamClock as PlaybackState } from './stream-playback.ts';
 import { openSubtitleChoice } from './subtitle-choice.ts';
-import { videoContext, type VideoResources } from './video-context.ts';
+import { refreshRecording, videoContext, type VideoResources } from './video-context.ts';
 
 type Hub = VideoResources & Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>
   & Partial<Pick<ReturnType<typeof createLibraryHub>, 'liveMedia'>>;
@@ -46,15 +46,11 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
 
   function report(session: Session, event: 'start' | 'progress' | 'stop') {
     const { state, stream } = session;
-    const archived = onDemand && !stream.isLive;
-    const completed = archived && !!state?.ended;
-    const position = completed && state && state.duration > 0 ? state.duration : state?.time ?? restore.position;
+    const { completed, position, paused, duration } = reportClock(state, restore.position, onDemand && !stream.isLive);
     const tracks = session.read?.().catch(() => undefined);
-    const paused = state?.paused ?? true;
     session.reports = session.reports.catch(() => {}).then(async () => {
       session.selected = await tracks ?? session.selected;
-      return hub.update(stream.id, event, position, paused, session.selected, completed,
-        archived ? state?.duration : undefined, state?.levels);
+      return hub.update(stream.id, event, position, paused, session.selected, completed, duration, state?.levels);
     });
     return session.reports;
   }
@@ -66,7 +62,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
     if (closed) return;
     const generation = ++revision;
     const error = playbackFailure(reason, !recording || !!stream?.isLive);
-    const fallback = stream && !stream.isLive && onDemand ? retryTranscode(stream, error) : undefined;
+    const fallback = stream && canReplaceStream(stream, onDemand, video?.protectedContent) ? retryTranscode(stream, error) : undefined;
     const retry = (quality = restore.quality) => {
       if (closed || generation !== revision) return;
       recovery = new PlaybackRecovery();
@@ -83,16 +79,10 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
     render({ kind: 'opening' });
     try {
       if (recording?.hasVideoDetails && (!video || video.growingRecording)) {
-        const detail = await recordingVideo(slotId, recording.id, (id, slot) => hub.details(id, undefined, slot));
+        const detail = await refreshRecording(hub, slotId, recording.id, video, settings, preferences);
         if (stale()) return;
-        // A manual retry can cross the end of a recording. Reauthorize the
-        // archived cut before reusing a position, track or quality choice.
-        if (!video || video.versionId !== detail.versionId || !detail.growingRecording) {
-          const defaults = preferredTracks(editionFor(detail)?.tracks, preferences);
-          restore = { position: resumeAt(detail, settings), mediaSourceId: detail.versionIdIsPlaceholder ? undefined : detail.versionId,
-            restoreAudio: defaults.audio, restoreSubtitle: defaults.subtitle, levels: restore.levels, paused: restore.paused };
-        }
-        video = detail;
+        if (detail.selection) restore = { ...detail.selection, levels: restore.levels, paused: restore.paused };
+        video = detail.video;
         onDemand = !video.growingRecording;
       }
       if (!localRecovery) {
@@ -117,6 +107,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
       if (!active) throw Error('cancelled');
       const session = active;
       const { stream } = session;
+      const replaceable = canReplaceStream(stream, onDemand, video?.protectedContent);
       const choice = video && onDemand && !stream.isLive ? await openSubtitleChoice(hub, stream, {
         mediaSourceId: restore.mediaSourceId, subtitleStreamIndex: restore.restoreSubtitle, delays: restore.delays,
       }) : undefined;
@@ -132,7 +123,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         const quality = stream.qualities.find(row => row.id === (change?.qualityId ?? stream.selectedQualityId));
         if (change?.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
         retiring = true;
-        const retry = !change && onDemand && !stream.isLive ? recovery.next(stream, reason, true) : undefined;
+        const retry = !change && replaceable ? recovery.next(stream, reason, true) : undefined;
         const tracks = await session.read?.().catch(() => undefined) ?? session.selected;
         if (stale()) return;
         if (tracks) { session.selected = tracks; session.read = async () => tracks; }
@@ -163,7 +154,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         ...(video && !stream.isLive && videoContext(hub, video, stream)), ...choice,
         restoreRendition: restore.restoreRendition,
         beginSeek: () => recovery.beginSeek(),
-        switchStream: onDemand && !stream.isLive && !stream.protectedContent && !video?.protectedContent
+        switchStream: replaceable
           ? (change, delays, levels) => replace(undefined, delays, levels, change) : undefined,
         failed: (reason, delays, levels) => { void replace(reason, delays, levels); },
         observe(state, read) {

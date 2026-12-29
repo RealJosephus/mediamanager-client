@@ -334,3 +334,33 @@ test('a growing recording cannot switch streams automatically, but a manual retr
   assert.equal(run.network().restoreAudio, 2);
   run.close();
 });
+
+test('an archive with no decoded duration reports the last clock at EOF', async () => {
+  const run = setup();
+  await setImmediate();
+  run.network().observe({ ...state, ended: true, duration: 0 }, tracks);
+  await setImmediate();
+  run.close();
+  assert.deepEqual(run.reports, [['stream-1', 'stop', state.time, true, await tracks(), true, undefined, undefined]]);
+});
+
+test('the protected flag on an authorized edition also blocks decoder retries and server changes', async () => {
+  const row = { ...replay, hasVideoDetails: true };
+  const run = setup(row, false, async () => ({
+    id: row.id, slotId: 'slot', title: row.title, overview: '', type: 'movie', versionId: edition, protectedContent: true,
+    duration: 60, position: 11, chapters: [], versions: [{ id: edition, name: row.title, duration: 60, position: 11, chapters: [] }],
+  }));
+  await setImmediate();
+  const network = run.network();
+  assert.equal(network.switchStream, undefined);
+  assert.equal(run.calls[0]?.[4]?.supportsExternalAudio, false);
+  network.observe(state, tracks);
+  network.failed!('media-decoder', delays, levels);
+  await setImmediate();
+  const failure = run.views.at(-1);
+  assert.ok(failure?.kind === 'failed');
+  assert.equal(failure.transcode, undefined);
+  assert.equal(run.calls.length, 1);
+  assert.deepEqual(run.reports.at(-1), ['stream-1', 'stop', state.time, true, await tracks(), false, 60, undefined]);
+  run.close();
+});

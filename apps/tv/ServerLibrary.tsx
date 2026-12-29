@@ -41,7 +41,7 @@ import { FileLibrary } from './FileLibrary';
 import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import type { TrackDelays } from './stream-playback';
+import { canReplaceStream, reportClock, type TrackDelays } from './stream-playback';
 import { openSubtitleChoice } from './subtitle-choice';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Linking, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
@@ -50,7 +50,7 @@ import { Action, BrowseSearch, LibraryHeading, NavigationAction, PageFooter, Ret
 import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
-import { videoContext } from './video-context';
+import { refreshRecording, videoContext } from './video-context';
 import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
@@ -591,11 +591,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const previous = session.running;
     const queue = session.queue.receiver;
     const output = queue ? { ...state.levels, queue: receiverVideoQueue(queue, session.movie.id) } : state.levels;
+    const clock = reportClock(state, session.network.position, !session.movie.growingRecording && !session.stream.isLive);
+    const selected = readTracks?.().catch(() => undefined);
     session.running = previous.catch(() => undefined).then(async () => {
-      const tracks = await readTracks?.().catch(() => undefined) ?? session.lastTracks;
+      const tracks = await selected ?? session.lastTracks;
       if (tracks) session.lastTracks = tracks;
-      await target.update(session.stream.id, event, state.ended ? state.duration : state.time, state.paused,
-        tracks, state.ended, session.stream.isLive ? undefined : state.duration, output);
+      await target.update(session.stream.id, event, clock.position, clock.paused, tracks, clock.completed, clock.duration, output);
     });
     void session.running.catch(() => { if (mounted.current) setError(t('library:reportError')); });
     return session.running;
@@ -721,7 +722,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       const state = session.seen ?? { time: session.network.position, duration: session.movie.duration, paused: true, ended: false };
       try { await report(hub, session, 'stop', state); }
       finally { playerRef.current = null; if (mounted.current) setPlayer(undefined); }
-      if (!receiver && !next && !autoplay && !following) return hub.details(queue.main.id, queue.main.versionId, queue.main.slotId);
+      if (!receiver && !next && !autoplay && !following)
+        return hub.details(queue.main.id, queue.main.growingRecording ? undefined : queue.main.versionId, queue.main.slotId);
     }, detail => {
       changed.current = true;
       if (detail) setMovie(detail);
@@ -747,17 +749,31 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   async function openSession(hub: Hub, queue: Sequence, target: LibraryMovie, position: number, resume: ResumeOptions,
     recovery: PlaybackRecovery, valid?: () => boolean, previous?: Run, localRecovery?: LocalRecovery): Promise<Run> {
     const cancelled = () => !mounted.current || !!valid && !valid();
+    if (target.growingRecording && target.slotId) {
+      const { video, selection } = await refreshRecording(hub, target.slotId, target.id, target, displayFor(target), localePrefs.values);
+      if (cancelled()) throw Error('Playback cancelled');
+      target = video;
+      if (selection) {
+        position = selection.position;
+        resume = { levels: resume.levels, paused: resume.paused, mediaSourceId: selection.mediaSourceId,
+          audioStreamIndex: selection.restoreAudio, subtitleStreamIndex: selection.restoreSubtitle };
+      }
+      if (queue.steps[queue.index]?.role === 'main') queue = { ...queue, main: video };
+    }
     const release = musicPriority.claim();
     const stream = await (localRecovery && previous ? Promise.resolve(previous.stream)
       : recovery.prepare(previous?.stream, recoveryId => hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
         mediaSourceId: resume.mediaSourceId ?? (target.versionIdIsPlaceholder ? undefined : target.versionId),
-        ...(target.growingRecording && { growingRecording: true }),
+        ...(target.growingRecording ? { growingRecording: true } : { watchItem: target }),
         slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, subtitleStreamIndex: resume.subtitleStreamIndex,
         preferSeparateSubtitles: (resume.delays?.secondaryIndex ?? -1) >= 0 || !!resume.delays?.manifestSecondary || !!resume.delays?.samiSecondary || undefined,
         qualityId: resume.quality?.id, preferredTier: previous?.stream.preferredTier, recoveryId,
-        supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles, watchItem: target,
+        supportsExternalAudio: !target.protectedContent, directVideoProfiles: nativeDirectVideoProfiles,
       }), cancelled)).finally(release);
-    const subtitleChoice = await openSubtitleChoice(hub, stream, resume);
+    const onDemand = !target.growingRecording && !stream.isLive;
+    const replaceable = canReplaceStream(stream, onDemand, target.protectedContent);
+    const subtitleChoice = onDemand ? await openSubtitleChoice(hub, stream, resume)
+      : { restoreSubtitle: resume.subtitleStreamIndex, delays: resume.delays };
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
       network: { stream, position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels,
@@ -774,7 +790,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if (session.stopped || playerRef.current !== session || !mounted.current) return;
           session.stopped = true;
           const state = session.seen ?? { time: position, duration: target.duration, paused: !!resume.paused, ended: false };
-          const retry = !target.protectedContent ? recovery.next(stream, reason, true) : undefined;
+          const retry = replaceable ? recovery.next(stream, reason, true) : undefined;
           if (receiver) remote.current?.output();
           const continuing = () => mounted.current && playerRef.current === session && !session.cancelled;
           session.replacement = run(async () => {
@@ -803,16 +819,17 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             playerRef.current = null;
             setPlayer(undefined);
             if (session.cancelled || !result.restore) return;
-            const problem = playbackFailure(result.reason);
-            const transcode = target.protectedContent ? undefined : retryTranscode(stream, problem);
+            const problem = playbackFailure(result.reason, !!stream.isLive);
+            const transcode = replaceable ? retryTranscode(stream, problem) : undefined;
             const manual = (quality = resume.quality) => {
               setIssue(undefined);
-              void play(queue, target, state.time, { ...result.restore, quality });
+              if (stream.isLive) void play(queue, target, 0, { levels: result.restore?.levels });
+              else void play(queue, target, state.time, { ...result.restore, quality });
             };
             setIssue({ stage: 'playback', problem, retry: () => manual(), transcode: transcode ? () => manual(transcode) : undefined });
           });
         },
-        async switchStream(change, delays, levels) {
+        switchStream: !replaceable ? undefined : async (change, delays, levels) => {
           if (session.stopped || !session.seen || playerRef.current !== session) return;
           const quality = stream.qualities.find(entry => entry.id === (change.qualityId ?? stream.selectedQualityId));
           if (change.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
@@ -846,7 +863,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             void report(hub, session, session.started ? 'progress' : 'start', state);
             session.started = true; session.reportedAt = now;
           }
-          if (state.ended) stopPlayback(true);
+          if (state.ended) stopPlayback(onDemand);
         } } };
     if (cancelled()) {
       await hub.update(stream.id, 'stop', position, true);

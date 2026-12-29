@@ -26,6 +26,20 @@ export interface StreamClock {
   pictureClosed?: boolean;
 }
 
+// A decoder can reach the current end of a recording before the source has
+// archived it. This is a stop at the last sample, never a completed title.
+export function reportClock(state: StreamClock | undefined, initial: number, onDemand: boolean) {
+  const completed = onDemand && !!state?.ended;
+  const duration = onDemand && state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : undefined;
+  const position = completed && duration !== undefined ? duration : state?.time ?? initial;
+  return { position, duration, completed, paused: state?.paused ?? true };
+}
+
+export function canReplaceStream(stream: Pick<LibraryStream, 'isLive' | 'protectedContent'>,
+  onDemand: boolean, protectedContent?: boolean) {
+  return onDemand && !stream.isLive && !stream.protectedContent && !protectedContent;
+}
+
 export interface StreamPlayback<State extends StreamClock = StreamClock> {
   stream: LibraryStream;
   pictureActive?(active: boolean): void;
