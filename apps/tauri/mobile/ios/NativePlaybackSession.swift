@@ -35,6 +35,18 @@ struct PictureTimeline {
     }
 }
 
+private struct PictureState {
+    let timeline: PictureTimeline
+    var time: Double
+    var paused: Bool
+
+    init(_ state: [String: Any], live: Bool) {
+        timeline = PictureTimeline(state, live: live)
+        time = state["time"] as? Double ?? 0
+        paused = state["paused"] as? Bool ?? true
+    }
+}
+
 private final class PlaybackFile {
     let url: URL
     private let scoped: Bool
@@ -55,7 +67,11 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private var protectedSource = false
     private var title: String?
     private(set) var usingMovieSamples = false
-    private var pip: AVPictureInPictureController?
+    private enum PicturePhase { case starting, active, stopping }
+    private(set) var pip: AVPictureInPictureController?
+    private var pipPhase: PicturePhase?
+    private var pipState: PictureState?
+    private var pipTick: DispatchWorkItem?
     private var pipReady: NSKeyValueObservation?
     private var pipTimeout: DispatchWorkItem?
     private var pipCommand: ((Result<Void, Error>) -> Void)?
@@ -68,6 +84,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private var networkDeadline: UInt64?
     private var expiry: DispatchWorkItem?
     private var expiredClock: [String: Any]?
+    private var endedPicture: [String: Any]?
     private weak var picker: UIDocumentPickerViewController?
     private var selection: ((Result<Void, Error>) -> Void)?
 
@@ -84,6 +101,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
     deinit {
         expiry?.cancel()
+        pipTick?.cancel()
         if let activation { NotificationCenter.default.removeObserver(activation) }
         if let player { mm_ios_player_destroy(player) }
     }
@@ -126,8 +144,13 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     private func transportClock() -> [String: Any]? {
-        guard let player, let last = try? readJSON(mm_ios_player_snapshot(player, false)),
-              let revision = last["trackRevision"] as? NSNumber, revision.uint64Value > 0 else { return nil }
+        if let endedPicture { return endedPicture }
+        guard let player, let last = try? readJSON(mm_ios_player_snapshot(player, false)) else { return nil }
+        return transportClock(from: last)
+    }
+
+    private func transportClock(from last: [String: Any]) -> [String: Any]? {
+        guard let revision = last["trackRevision"] as? NSNumber, revision.uint64Value > 0 else { return nil }
         var clock: [String: Any] = ["trackRevision": revision]
         for key in ["time", "duration", "paused", "ended"] { clock[key] = last[key] }
         return clock
@@ -161,12 +184,18 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func seek(_ seconds: Double) throws {
+        expireIfDue()
         guard let player, mm_ios_player_seek(player, seconds) else { throw NativePlaybackError("Cannot seek the media") }
+        endedPicture = nil
+        pipState?.time = seconds
         pip?.invalidatePlaybackState()
     }
 
     func setPaused(_ paused: Bool) throws {
+        expireIfDue()
         guard let player, mm_ios_player_set_paused(player, paused) else { throw NativePlaybackError("Cannot change playback state") }
+        if !paused { endedPicture = nil }
+        pipState?.paused = paused
         pip?.invalidatePlaybackState()
     }
 
@@ -329,6 +358,15 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
         if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
         if !statistics {
+            if let pip {
+                updatePicture(pip, state: result)
+                guard self.player == player else { throw outputFailure ?? NativePlaybackError("Playback closed") }
+            }
+            if let endedPicture {
+                if (endedPicture["trackRevision"] as? NSNumber) == (result["trackRevision"] as? NSNumber) {
+                    result.merge(endedPicture) { _, last in last }
+                } else { self.endedPicture = nil }
+            }
             if protectedSource || usingMovieSamples { result["playbackFilters"] = [String]() }
             if protectedSource || usingMovieSamples { result["videoShaderAvailable"] = false }
             if protectedSource || usingMovieSamples { result["videoMaskProviders"] = [String]() }
@@ -338,11 +376,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
                 result["videoShaderTier"] = "fast"
             }
             result["title"] = title
-            if let pip {
-                let linear = PictureTimeline(result, live: pipLive).seekLimit == nil
-                if pip.requiresLinearPlayback != linear { pip.requiresLinearPlayback = linear }
-            }
-            if !protectedSource, AVPictureInPictureController.isPictureInPictureSupported() {
+            if !protectedSource, endedPicture == nil, AVPictureInPictureController.isPictureInPictureSupported() {
                 let active = pip?.isPictureInPictureActive == true
                 result["pictureInPictureActive"] = active
                 result["pictureInPictureAvailable"] = pipCommand == nil && (active ||
@@ -360,28 +394,21 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         return last
     }
 
-    private func stop(expiredClock: [String: Any]?) {
+    private func stop(expiredClock: [String: Any]?, failure: NativePlaybackError? = nil) {
         expiry?.cancel()
         expiry = nil
         networkDeadline = nil
         self.expiredClock = expiredClock
-        outputFailure = nil
+        endedPicture = nil
+        outputFailure = failure
         pendingMetal = nil
-        pipRevision = nil
-        pipLive = false
-        restoringWindow = false
-        if let controller = pip {
-            pip = nil
-            controller.delegate = nil
-            controller.stopPictureInPicture()
-            controller.contentSource = nil
-        }
+        disconnectPicture()
         if let player { self.player = nil; mm_ios_player_destroy(player) }
         if usingMovieSamples { surface.resumeMetal(); usingMovieSamples = false }
         file = nil
         title = nil
         surface.isHidden = true
-        finishPiPCommand(.failure(NativePlaybackError(expiredClock == nil ? "Playback closed" : "expired")))
+        finishPiPCommand(.failure(failure ?? NativePlaybackError(expiredClock == nil ? "Playback closed" : "expired")))
     }
 
     func close() {
@@ -393,18 +420,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         stop()
     }
 
-    /// Side-effect-free state read for AVPictureInPictureSampleBufferPlaybackDelegate query callbacks (H-10).
-    private func queryState(_ controller: AVPictureInPictureController) -> [String: Any]? {
-        guard controller === pip, let player, let result = try? readJSON(mm_ios_player_snapshot(player, false)) else { return nil }
-        if let message = result["error"] as? String {
-            DispatchQueue.main.async { [weak self, weak controller] in
-                guard let self, let controller, self.pip === controller else { return }
-                self.failPicture(NativePlaybackError(message))
-            }
-            return nil
-        }
-        guard (result["trackRevision"] as? NSNumber)?.uint64Value == pipRevision else { return nil }
-        return result
+    // AVKit queries can re-enter while a renderer is changing. Reading mpv
+    // here could drain an error before the owner can release the picture.
+    private func queryState(_ controller: AVPictureInPictureController) -> PictureState? {
+        guard controller === pip, pipPhase != .stopping else { return nil }
+        if let networkDeadline, Double(networkDeadline) <= Date().timeIntervalSince1970 * 1000 { return nil }
+        return pipState
     }
 
     func chooseFile(from host: UIViewController, audioOnly: Bool = false, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -464,10 +485,11 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
                 throw NativePlaybackError("Picture in Picture is unavailable for this movie")
             }
             if exit {
-                guard let pip, pipRevision == revision, pip.isPictureInPictureActive else {
+                guard let pip, pipPhase == .active, pipRevision == revision, pip.isPictureInPictureActive else {
                     throw NativePlaybackError("The selected picture is no longer active")
                 }
                 restoringWindow = true
+                pipPhase = .stopping
                 waitForPiP(pip, completion)
                 pip.stopPictureInPicture()
                 return
@@ -476,15 +498,19 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
             try setMovieSamples(true)
             let controller = AVPictureInPictureController(contentSource: surface.pictureInPictureSource(delegate: self))
             pipLive = live
-            controller.requiresLinearPlayback = PictureTimeline(state, live: live).seekLimit == nil
+            pipState = PictureState(state, live: live)
+            controller.requiresLinearPlayback = pipState?.timeline.seekLimit == nil
             pip = controller
+            pipPhase = .starting
             pipRevision = revision
             restoringWindow = false
             controller.delegate = self
             waitForPiP(controller, completion)
+            watchPicture(controller)
             pipReady = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
                 DispatchQueue.main.async {
-                    guard let self, self.pip === controller, self.pipReady != nil, controller.isPictureInPicturePossible else { return }
+                    guard let self, self.pip === controller, self.pipReady != nil, controller.isPictureInPicturePossible,
+                          self.refreshPicture(controller) != nil else { return }
                     self.pipReady = nil
                     controller.startPictureInPicture()
                 }
@@ -494,8 +520,9 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
 
     private func waitForPiP(_ controller: AVPictureInPictureController, _ completion: @escaping (Result<Void, Error>) -> Void) {
         pipCommand = completion
+        let expected = pipPhase
         let timeout = DispatchWorkItem { [weak self, weak controller] in
-            guard let self, let controller, self.pip === controller, self.pipCommand != nil else { return }
+            guard let self, let controller, self.pip === controller, self.pipCommand != nil, self.pipPhase == expected else { return }
             self.endPiP(controller, .failure(NativePlaybackError("Picture in Picture did not respond")))
         }
         pipTimeout = timeout
@@ -514,9 +541,55 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
     private func failPicture(_ error: NativePlaybackError) {
         // A system-initiated stop can fail after the start command resolved.
         // Preserve the error for playback_status until stop or a new open.
-        finishPiPCommand(.failure(error))
-        stop()
-        outputFailure = error
+        stop(expiredClock: nil, failure: error)
+    }
+
+    private func updatePicture(_ controller: AVPictureInPictureController, state: [String: Any]) {
+        guard pip === controller else { return }
+        let current = (state["trackRevision"] as? NSNumber)?.uint64Value == pipRevision
+        let finished = state["ended"] as? Bool == true
+        if !current || finished {
+            // Switching back to Metal can reset the reported EOF. Keep this
+            // movie's terminal clock until Stop, a seek or a new open.
+            if current && finished { endedPicture = transportClock(from: state) }
+            let result: Result<Void, Error> = pipPhase == .stopping ? .success(()) : .failure(NativePlaybackError("Playback closed"))
+            endPiP(controller, result, pauseInBackground: false)
+            return
+        }
+        let previous = pipState
+        let next = PictureState(state, live: pipLive)
+        pipState = next
+        guard pipPhase != .stopping else { return }
+        let linear = next.timeline.seekLimit == nil
+        if controller.requiresLinearPlayback != linear { controller.requiresLinearPlayback = linear }
+        if previous?.paused != next.paused || previous?.timeline.range != next.timeline.range {
+            controller.invalidatePlaybackState()
+        }
+    }
+
+    private func refreshPicture(_ controller: AVPictureInPictureController) -> PictureState? {
+        guard pip === controller else { return nil }
+        expireIfDue()
+        guard pip === controller, let player else { return nil }
+        do {
+            let state = try readJSON(mm_ios_player_snapshot(player, false))
+            if let message = state["error"] as? String { throw NativePlaybackError(message) }
+            updatePicture(controller, state: state)
+            return queryState(controller)
+        } catch {
+            failPicture(error as? NativePlaybackError ?? NativePlaybackError("media-video-output"))
+            return nil
+        }
+    }
+
+    // WKWebView can suspend while AVKit is the only visible window.
+    private func watchPicture(_ controller: AVPictureInPictureController) {
+        let tick = DispatchWorkItem { [weak self, weak controller] in
+            guard let self, let controller, self.refreshPicture(controller) != nil else { return }
+            self.watchPicture(controller)
+        }
+        pipTick = tick
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick)
     }
 
     private func restoreMetal(_ result: Result<Void, Error>) {
@@ -527,62 +600,83 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
         } catch { failPicture(NativePlaybackError("media-video-output")) }
     }
 
-    private func endPiP(_ controller: AVPictureInPictureController, _ result: Result<Void, Error>) {
-        guard pip === controller else { return }
+    private func disconnectPicture() {
+        let controller = pip
         pip = nil
+        pipPhase = nil
+        pipState = nil
+        pipTick?.cancel()
+        pipTick = nil
         pipRevision = nil
         pipLive = false
+        restoringWindow = false
         pipReady = nil
         pipTimeout?.cancel()
-        controller.delegate = nil
-        controller.stopPictureInPicture()
-        controller.contentSource = nil
+        controller?.delegate = nil
+        controller?.stopPictureInPicture()
+        controller?.contentSource = nil
+    }
+
+    private func endPiP(_ controller: AVPictureInPictureController, _ result: Result<Void, Error>, pauseInBackground: Bool = true) {
+        guard pip === controller else { return }
+        let restoring = restoringWindow
+        disconnectPicture()
         if UIApplication.shared.applicationState != .active {
             // Closing the system window must not leave the movie playing
             // unseen. Restoring it keeps the original playback transport.
-            if !restoringWindow { try? setPaused(true) }
             pendingMetal = result
+            if pauseInBackground && !restoring { try? setPaused(true) }
             return
         }
         restoreMetal(result)
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        if controller === pip { finishPiPCommand(.success(())) }
+        guard controller === pip, pipPhase == .starting, refreshPicture(controller) != nil else { return }
+        pipPhase = .active
+        finishPiPCommand(.success(()))
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        guard pipPhase == .starting else { return }
         endPiP(controller, .failure(error))
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard controller === pip else { return }
+        // A system close can precede the next clock tick. Resolve EOF or a
+        // changed track before deciding whether to pause unseen playback.
+        _ = refreshPicture(controller)
         endPiP(controller, restoringWindow ? .success(()) : .failure(NativePlaybackError("Picture in Picture stopped")))
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        restoringWindow = controller === pip && surface.window != nil
+        guard controller === pip else { completion(false); return }
+        restoringWindow = surface.window != nil
         completion(restoringWindow)
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        if queryState(controller) != nil { try? setPaused(!playing) }
+        guard pipPhase == .active, refreshPicture(controller) != nil else { return }
+        try? setPaused(!playing)
     }
 
     func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
-        (queryState(controller)?["paused"] as? Bool) ?? true
+        queryState(controller)?.paused ?? true
     }
 
     func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
-        guard let state = queryState(controller) else { return .invalid }
-        return PictureTimeline(state, live: pipLive).range
+        queryState(controller)?.timeline.range ?? .invalid
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
                                     completion completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
-        guard let state = queryState(controller), let player, let pipRevision, let position = state["time"] as? Double,
-              position.isFinite, let duration = PictureTimeline(state, live: pipLive).seekLimit, interval.seconds.isFinite else { return }
-        if mm_ios_player_seek_track(player, pipRevision, max(0, min(duration, position + interval.seconds))) == 1 {
+        guard pipPhase == .active, let state = refreshPicture(controller), let player, let pipRevision,
+              state.time.isFinite, let duration = state.timeline.seekLimit, interval.seconds.isFinite else { return }
+        let target = max(0, min(duration, state.time + interval.seconds))
+        if mm_ios_player_seek_track(player, pipRevision, target) == 1 {
+            pipState?.time = target
             controller.invalidatePlaybackState()
         }
     }

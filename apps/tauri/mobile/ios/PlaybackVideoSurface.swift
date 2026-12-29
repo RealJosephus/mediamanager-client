@@ -9,7 +9,7 @@ final class PlaybackVideoSurface: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
 
     var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
-    let sampleLayer = AVSampleBufferDisplayLayer()
+    private(set) var sampleLayer = AVSampleBufferDisplayLayer()
     private weak var webView: WKWebView?
     private var edges: [NSLayoutConstraint] = []
     private let wasOpaque: Bool
@@ -101,11 +101,15 @@ final class PlaybackVideoSurface: UIView {
 
     func attachMovieSamples(at seconds: Double, paused: Bool) -> Bool {
         var clock: CMTimebase?
-        guard superview != nil, CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault,
+        guard superview != nil, sampleLayer.superlayer == nil, sampleLayer.controlTimebase == nil,
+            CMTimebaseCreateWithSourceClock(allocator: kCFAllocatorDefault,
             sourceClock: CMClockGetHostTimeClock(), timebaseOut: &clock) == noErr, let clock else { return false }
-        clearSamples()
-        CMTimebaseSetTime(clock, time: CMTime(seconds: seconds, preferredTimescale: 1000000))
-        CMTimebaseSetRate(clock, rate: paused ? 0 : 1)
+        guard CMTimebaseSetTime(clock, time: CMTime(seconds: seconds, preferredTimescale: 1000000)) == noErr,
+              CMTimebaseSetRate(clock, rate: paused ? 0 : 1) == noErr else { return false }
+        // The retiring renderer may still be flushing its last image. Never
+        // enqueue the next decoder's paused frame into that same queue.
+        sampleLayer = AVSampleBufferDisplayLayer()
+        sampleLayer.videoGravity = .resizeAspect
         sampleLayer.controlTimebase = clock
         sampleLayer.frame = bounds
         layer.addSublayer(sampleLayer)

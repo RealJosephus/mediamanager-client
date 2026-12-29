@@ -208,6 +208,11 @@ final class SurfaceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'gpu-next ' AND label CONTAINS 'paused 1 ready 0'"))
             .firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         try waitForPixel("Restored software movie", matching: green)
+        if AVPictureInPictureController.isPictureInPictureSupported() {
+            app.buttons["End picture"].tap()
+            XCTAssertTrue(app.staticTexts["Awaiting native end"].waitForExistence(timeout: 12), app.debugDescription)
+            XCTAssertTrue(app.staticTexts["Picture ended"].waitForExistence(timeout: 10), app.debugDescription)
+        }
         app.buttons["Close"].tap()
         XCTAssertTrue(app.staticTexts["Detached"].waitForExistence(timeout: 5))
     }
@@ -237,6 +242,12 @@ final class SurfaceTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Using movie samples"].waitForExistence(timeout: 6), app.debugDescription)
         app.buttons["Seek blue"].tap()
         try waitForPixel("Same movie on the sample layer after seeking", matching: blue)
+        app.buttons["Movie Metal"].tap()
+        XCTAssertTrue(app.staticTexts["Using movie Metal"].waitForExistence(timeout: 6), app.debugDescription)
+        try waitForPixel("Paused picture after detaching the first queue", matching: blue)
+        app.buttons["Movie samples"].tap()
+        XCTAssertTrue(app.staticTexts["Replaced sample layer"].waitForExistence(timeout: 6), app.debugDescription)
+        try waitForPixel("Fresh sample layer retained the paused picture", matching: blue)
         app.buttons["Captions on"].tap()
         try waitForPixel("Paused sample layer composites ASS", at: caption, matching: white)
         try waitForPixel("Movie pixels outside the subtitle", matching: blue)

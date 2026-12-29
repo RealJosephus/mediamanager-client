@@ -21,6 +21,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
     private var clock: CMTimebase?
 #if MM_LIBMPV
     private var player: NativePlaybackSession?
+    private var retiredSamples: (layer: AVSampleBufferDisplayLayer, clock: CMTimebase)?
 #endif
 
     override func viewDidLoad() {
@@ -48,7 +49,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             buttons = "<button>Open AVC</button> <button>Open FFV1</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Captions on</button> <button>Captions off</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
         }
         if ProcessInfo.processInfo.arguments.contains("--picture-movie") {
-            buttons = "<button>Open FFV1</button> <button>Picture</button> <button>Stale picture</button> <button>Inspect output</button> <button>Close</button>"
+            buttons = "<button>Open FFV1</button> <button>Picture</button> <button>Stale picture</button> <button>Inspect output</button> <button>End picture</button> <button>Close</button>"
         }
         if ProcessInfo.processInfo.arguments.contains("--lease-movie") {
             buttons = "<button>Open lease</button> <button>Movie samples</button> <button>Seek blue</button> <button>Inspect lease</button> <button>Replace lease</button> <button>Close</button>"
@@ -211,10 +212,24 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         case "Movie samples", "Movie Metal":
             do {
                 guard let player else { status("Missing player"); return }
-                try player.setMovieSamples((message.body as? String) == "Movie samples")
+                let samples = (message.body as? String) == "Movie samples"
+                if !samples && player.usingMovieSamples {
+                    guard let clock = surface.sampleLayer.controlTimebase else { status("Missing sample clock"); return }
+                    retiredSamples = (surface.sampleLayer, clock)
+                }
+                try player.setMovieSamples(samples)
+                if samples, let old = retiredSamples {
+                    retiredSamples = nil
+                    guard old.layer !== surface.sampleLayer, old.layer.superlayer == nil, old.layer.controlTimebase == nil,
+                          let next = surface.sampleLayer.controlTimebase, next !== old.clock else {
+                        status("Reused retiring sample output"); return
+                    }
+                    status("Replaced sample layer")
+                    return
+                }
                 status(player.usingMovieSamples ? "Using movie samples" : "Using movie Metal")
             } catch { status(error.localizedDescription) }
-        case "Picture", "Stale picture":
+        case "Picture", "Stale picture", "End picture":
             do {
                 guard let player else { status("Missing player"); return }
                 let state = try player.snapshot()
@@ -222,6 +237,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                     status("Missing movie revision"); return
                 }
                 let stale = message.body as? String == "Stale picture"
+                let finish = message.body as? String == "End picture"
                 let active = state["pictureInPictureActive"] as? Bool == true
                 let movie = PictureTimeline(state, live: false)
                 let broadcast = PictureTimeline(state, live: true)
@@ -233,7 +249,8 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                     status("Picture unavailable")
                     return
                 }
-                player.pictureInPicture(revision: stale ? revision + 1 : revision, exit: active, live: true) { [weak self] result in
+                if !stale && active { pictureInPicture = player.pip }
+                player.pictureInPicture(revision: stale ? revision + 1 : revision, exit: active, live: !finish) { [weak self] result in
                     do {
                         try result.get()
                         let next = try player.snapshot()
@@ -241,8 +258,19 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                               (next["pictureInPictureActive"] as? Bool) == !active, player.usingMovieSamples == !active else {
                             self?.status("Unexpected picture owner"); return
                         }
+                        if finish { try self?.finishPicture(player, revision: revision); return }
+                        if let current = player.pip {
+                            guard current.requiresLinearPlayback,
+                                  player.pictureInPictureControllerTimeRangeForPlayback(current).duration.isPositiveInfinity else {
+                                self?.status("Live picture advertised a seek"); return
+                            }
+                        }
                         self?.status(active ? "Picture restored" : "Picture active")
                     } catch { self?.status(error.localizedDescription) }
+                }
+                if !stale && active, let retiring = pictureInPicture {
+                    // A late start notification must not resolve the exit command.
+                    player.pictureInPictureControllerDidStartPictureInPicture(retiring)
                 }
             } catch { status(error.localizedDescription) }
         case "Seek blue":
@@ -321,6 +349,40 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
     }
 
 #if MM_LIBMPV
+    private func finishPicture(_ player: NativePlaybackSession, revision: UInt64) throws {
+        guard let old = pictureInPicture, let current = player.pip, old !== current,
+              !current.requiresLinearPlayback, player.pictureInPictureControllerIsPlaybackPaused(current),
+              !player.pictureInPictureControllerTimeRangeForPlayback(old).isValid else {
+            status("Missing picture transition"); return
+        }
+        var restored: Bool?, skipped = 0
+        player.pictureInPictureController(old, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler: { restored = $0 })
+        player.pictureInPictureController(old, setPlaying: true)
+        player.pictureInPictureController(old, skipByInterval: CMTime(seconds: 5, preferredTimescale: 1000)) { skipped += 1 }
+        player.pictureInPictureControllerDidStopPictureInPicture(old)
+        player.pictureInPictureController(current, failedToStartPictureInPictureWithError: NativePlaybackError("Late start failure"))
+        let state = try player.snapshot()
+        guard restored == false, skipped == 1, player.pip === current, state["paused"] as? Bool == true,
+              let time = state["time"] as? Double, time < 0.25 else { status("Stale callback changed the movie"); return }
+        let duration = player.pictureInPictureControllerTimeRangeForPlayback(current).duration.seconds
+        guard duration.isFinite, duration > 3 else { status("No finite movie clock"); return }
+        player.pictureInPictureController(current, skipByInterval: CMTime(seconds: duration - 2, preferredTimescale: 1000)) { skipped += 1 }
+        player.pictureInPictureController(current, setPlaying: true)
+        guard skipped == 2, !player.pictureInPictureControllerIsPlaybackPaused(current) else { status("No movie transport"); return }
+        status("Awaiting native end")
+        // Do not sample mpv again until the native owner has released AVKit.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self, weak player] in
+            guard let self, let player, self.player === player else { return }
+            guard player.pip == nil, !player.usingMovieSamples, self.video?.sampleLayer.controlTimebase == nil,
+                  let last = try? player.snapshot(), last["ended"] as? Bool == true,
+                  (last["trackRevision"] as? NSNumber)?.uint64Value == revision,
+                  player.stopWithClock()?["ended"] as? Bool == true else {
+                self.status("Movie end retained the picture"); return
+            }
+            self.status("Picture ended")
+        }
+    }
+
     private func inspectVideo() {
         guard let player else { status("Missing player"); return }
         do {
