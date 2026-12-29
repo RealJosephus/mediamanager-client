@@ -1,12 +1,44 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
+import { nativeStartupFallback, PlaybackRecovery, serverFallbackUrl } from '../../packages/app-state/src/playback-recovery.ts';
 import { confirmHls } from '../../apps/web/src/direct-stream.ts';
 
 const original = { isHls: false, recovery: { alternatives: ['a', 'b', 'c'] } };
 const terminal = { isHls: true, recovery: { alternatives: [] } };
 const alive = () => false;
 const id = async (value?: string) => value;
+
+test('only an authorized VOD media-open or media-format failure can try the same session through its server', () => {
+  const grant = new AbortController();
+  const stream = { ...original, url: 'https://proxy.invalid/file', fallbackUrl: 'https://origin.invalid/file',
+    accessSignal: grant.signal, expiresAtMs: Date.now() + 60_000 };
+  for (const reason of ['media-open', Error('native: media-format')]) {
+    assert.equal(nativeStartupFallback(stream, reason, false), stream.fallbackUrl);
+    assert.equal(nativeStartupFallback(stream, reason, true), undefined);
+    assert.equal(nativeStartupFallback(stream, reason, false, true), undefined);
+    for (const invalid of [{ fallbackUrl: undefined }, { fallbackUrl: stream.url }, { protectedContent: true },
+      { isLive: true }, { separateVideo: [] }, { expiresAtMs: Date.now() }, { expiresAtMs: NaN }]) {
+      assert.equal(nativeStartupFallback({ ...stream, ...invalid }, reason, false), undefined);
+    }
+  }
+  for (const reason of ['media-decoder', 'media-video-output', 'media-audio-output', 'media-decoder-load', 'media-memory',
+    'expired', 'configuration-changed', 'forbidden', 'unauthorized', 'playback-limit', 'cancelled', 'native-playback-unavailable',
+    'request', 'unsupported', Error('unrecognized network failure'), Error('media-open', { cause: 'media-decoder-load' })]) {
+    assert.equal(nativeStartupFallback(stream, reason, false), undefined);
+  }
+  for (const status of [401, 403, 404, 408, 429, 500, 503]) {
+    assert.equal(nativeStartupFallback(stream, 'media-http-' + status, false), undefined);
+    assert.equal(nativeStartupFallback(stream, Object.assign(Error('media-open'), { status }), false), undefined);
+  }
+  const recovery = new PlaybackRecovery();
+  assert.deepEqual(recovery.next(stream, 'media-decoder', true), { kind: 'local', mode: 'software' });
+  assert.deepEqual(recovery.next(stream, 'media-audio-output', true), { kind: 'local', mode: 'stereo' });
+  assert.deepEqual(recovery.next(stream, 'media-http-503', true), { kind: 'source' });
+  assert.equal(recovery.next(stream, 'media-http-503', true), undefined);
+  grant.abort();
+  assert.equal(serverFallbackUrl(stream, false), undefined);
+  assert.equal(nativeStartupFallback(stream, 'media-open', false), undefined);
+});
 
 test('a transient audio error can only refresh the same opt-in transcode once per stable interval', () => {
   const music = { ...original, playMethod: 'Transcode' as const, mediaSourceId: 'live-edition',

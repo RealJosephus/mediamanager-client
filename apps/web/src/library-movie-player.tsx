@@ -11,7 +11,7 @@ import type { ReceivedVideo } from './library-receiver';
 import { hostSafeArea, useWindowAppearance } from './window-appearance';
 import { EpisodeScreen, useVideoDirection, useVideoFullscreen } from './video-fullscreen';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
-import { PlaybackRecovery, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
+import { PlaybackRecovery, serverFallbackUrl, type LocalRecovery } from '@mediamanager/app-state/playback-recovery';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
 import { acceptsVideoChoices, audioTrackLabels, diagnosticId, editionFor, episodeHeading, initialVideoTracks, playbackFailure, playbackLogo, retryTranscode, subtitleTrackLabels, type TrackLabel } from '@mediamanager/app-state/video';
 import { SkipSegment } from './skip-segment';
@@ -813,12 +813,14 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
       const edition = !live && stream.mediaSourceId === movie.versionId ? movie : undefined;
       const protectedContent = stream.protectedContent || (!live && movie.protectedContent);
       if (protectedContent && stream.separateVideo) throw new Error('unsupported');
+      const fallbackUrl = serverFallbackUrl({ ...stream, isLive: live, protectedContent }, !!group,
+        !channel && (movie.type === 'recording' ? movie.inProgress : movie.growingRecording));
       const headsetMovie = active.videoLimits && !live && !group && !stream.separateVideo && stream.slotId && !protectedContent ? {
         sessionId: stream.id, layoutKey: JSON.stringify([stream.slotId, movie.id, stream.mediaSourceId ?? movie.versionId]),
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
       } : undefined;
-      active.opening = playback.open(container, frame, { ...active.stream, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore || !!sound,
+      active.opening = playback.open(container, frame, { ...active.stream, fallbackUrl, localRecovery: options.localRecovery, headsetMovie, protectedContent, title: movie.title, startTime: startPosition, startPaused: options.paused || !!restore || !!sound,
         ...stream.decoderTracks && { audioIndex: restore?.tracks.audio ?? audioChoice },
         renewMatroskaWindows: stream.matroskaWindows?.expiresAtMs ? () => source.call('renewMatroskaWindows', stream.id) : undefined,
         subtitleFonts: () => source.call('subtitleFonts', stream.id),

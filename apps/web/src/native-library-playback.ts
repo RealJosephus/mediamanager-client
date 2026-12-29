@@ -3,6 +3,7 @@ import { alignMusicDecoder } from '@mediamanager/app-state/music-playback';
 import { nativePreviews } from '@mediamanager/app-state/native-previews';
 import { defaultSubtitleLayout, manifestSubtitle, resolveManifestSubtitle, type SubtitleLayout } from '@mediamanager/app-state/subtitle-layout';
 import { mediaFailureCode, serverStreamFallback } from '@mediamanager/app-state/video';
+import { nativeStartupFallback } from '@mediamanager/app-state/playback-recovery';
 import { invoke } from '@tauri-apps/api/core';
 import { nativeRenditions, separateVideoRenditions } from '@mediamanager/app-state/renditions';
 import { nativeMovieStage, runNative } from './native-stage';
@@ -191,8 +192,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     async function readStatus() {
       const previous = status;
       status = await invoke<NativePlaybackStatus>('playback_status');
-      if (status.networkPlaybackError) throw new Error(status.networkPlaybackError === 'expired' ? 'expired'
-        : mediaFailureCode(status.networkPlaybackError) ?? 'media-open');
+      if (status.networkPlaybackError) {
+        const code = status.networkPlaybackError;
+        throw new Error(mediaFailureCode(code) ?? (['expired', 'forbidden', 'unauthorized', 'configuration-changed', 'playback-limit'].includes(code)
+          ? code : 'native-playback-unavailable'));
+      }
       if (expiresAtMs !== undefined && Date.now() >= expiresAtMs) throw new Error('expired');
       const revision = status.trackRevision;
       const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
@@ -390,9 +394,11 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       const firstVideo = movie.separateVideo?.find(entry => entry.qualityId === split?.selected());
       try { await open(movie.url, site ? firstVideo?.url : undefined); }
       catch (error) {
-        if (libraryAudio || !movie.fallbackUrl || signal.aborted || mediaFailureCode(error)?.startsWith('media-http-')) throw error;
+        if (movie.local || libraryAudio || signal.aborted) throw error;
+        const fallback = nativeStartupFallback(movie, error, !!movie.groupTransport);
+        if (!fallback) throw error;
         await invoke('stop');
-        await open(movie.fallbackUrl);
+        await open(fallback);
         streamStripStats = serverStreamFallback();
       }
       if (movie.playMethod === 'Transcode' && movie.contentType?.startsWith('audio/') && movie.startTime > 0) {

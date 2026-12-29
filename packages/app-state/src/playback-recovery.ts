@@ -23,6 +23,26 @@ function httpFailureStatus(reason: unknown) {
   if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 600) return status;
 }
 
+type Route = Pick<SourcePreparedStream, 'url' | 'fallbackUrl' | 'protectedContent' | 'isLive' | 'separateVideo' | 'expiresAtMs'>
+  & { accessSignal?: AbortSignal };
+
+// An alternate URL belongs to this exact, still-authorized VOD session.
+// Only the source can negotiate a replacement stream or another track set.
+export function serverFallbackUrl(stream: Route, controlled: boolean, growing?: boolean) {
+  if (!stream.fallbackUrl || stream.fallbackUrl === stream.url || controlled || growing || stream.isLive ||
+      stream.protectedContent || stream.separateVideo || stream.accessSignal?.aborted) return;
+  if (stream.expiresAtMs !== undefined && (!Number.isSafeInteger(stream.expiresAtMs) || Date.now() >= stream.expiresAtMs)) return;
+  return stream.fallbackUrl;
+}
+
+// libmpv reports a failed connection or an unreadable response as open or
+// format. HTTP failures and decoder/output failures have separate policies.
+export function nativeStartupFallback(stream: Route, reason: unknown, controlled: boolean, growing?: boolean) {
+  if (httpFailureStatus(reason) !== undefined) return;
+  const code = mediaFailureCode(reason);
+  if (code === 'media-open' || code === 'media-format') return serverFallbackUrl(stream, controlled, growing);
+}
+
 /** One instance per user playback request, shared by its replacement decoders
  * and source sessions. No plugin code, addresses or error text cross this boundary. */
 export class PlaybackRecovery {

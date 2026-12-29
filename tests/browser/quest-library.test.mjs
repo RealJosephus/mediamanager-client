@@ -8,6 +8,9 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 
 const scenarios = {
   quest: 'the Quest library negotiates once, reports the immersive clock and restores the selected stream',
+  nativeRoute: 'a decoder retry keeps the original address and a later media open failure uses the same session through the server',
+  deniedRoute: 'a native authorization denial cannot reopen a movie on a different route',
+  protectedRoute: 'a protected movie cannot switch delivery routes on a native open failure',
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
   flatExpiry: 'a timed native transcode resumes at the released clock and closes both encoders on expiry and denial',
@@ -23,6 +26,7 @@ const scenarios = {
 };
 for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
   const swapped = scenario === 'samiSwapped';
+  const route = scenario.endsWith('Route') ? scenario : undefined;
   const flatExpiry = scenario === 'flatExpiry' || scenario === 'cancelExpiry';
   const renewal = scenario === 'renewal' || scenario === 'samiRenewal' || swapped, phone = scenario === 'phone';
   const sami = scenario === 'samiTracks' || scenario === 'samiRenewal' || swapped, pair = scenario === 'pairedTracks' || sami;
@@ -76,13 +80,14 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   page.on('pageerror', e => errors.push(e.message));
   const font = scenario === 'pairedTracks'
     ? (await readFile((process.env.TTC_FIXTURE ?? '.test-input/caption.ttc') + '.ttf')).toString('base64') : undefined;
-  await page.addInitScript(({ phone, pair, sami, font, flatExpiry, renewal }) => {
+  await page.addInitScript(({ phone, pair, sami, font, flatExpiry, renewal, route }) => {
     const user = 'a'.repeat(32), movie = 'b'.repeat(32), session = 'd'.repeat(32);
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
     const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: flatExpiry ? undefined : limits });
     const fixture = window.fixture = { grants: [], renewals: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
-      state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
+      state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true },
+      mode: route === 'protectedRoute' ? 'secure' : 'stereo' };
     const slots = new Map(), kv = new Map(), linked = new Set(), providers = new Map();
     let activeSlot, revision = 0, externalId = 0, secondaryId = 0, loadedRevision = 0;
     const channelId = source => 100 + 10 * loadedRevision + (JSON.parse(source).sami.channel ?? 0);
@@ -152,7 +157,8 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         const reply = (data, status = 200) => ({ status, body: JSON.stringify(data), headers: [], redirected: false });
         if (path === 'System/Info/Public') return reply({ ProductName: 'MediaManager' });
         if (path === 'Users/AuthenticateByName') return reply({ User: { Id: user, Name: 'Viewer' }, AccessToken: token });
-        if (r.method === 'HEAD') return { status: 200, body: null, headers: [['x-stream-strip-mode', 'server']], redirected: false };
+        if (r.method === 'HEAD') return { status: 200, body: null,
+          headers: [['x-stream-strip-mode', route ? 'redirect-proxy' : 'server']], redirected: false };
         if (!new Headers(r.headers).get('authorization')?.includes('Token="' + token + '"')) throw Error('Missing source authorization');
         if (font && path === 'System/Configuration/encoding') return reply({ EnableFallbackFont: true });
         if (font && path === 'FallbackFont/Fonts') return reply([{ Name: 'Caption Fixture.ttf', Size: atob(font).length }]);
@@ -196,10 +202,13 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       if (method === 'open_network') {
         if (phone) await new Promise(resolve => { fixture.ready = resolve; });
         fixture.grants.push(args.media);
+        if (route === 'nativeRoute' && fixture.grants.length === 1) throw Error('media-decoder');
+        if ((route === 'nativeRoute' && fixture.grants.length === 2) || route === 'protectedRoute') throw Error('media-open');
         externalId = 0;
         fixture.state = { ...idle(), title: args.media.title, time: args.media.seconds, duration: 60, seekable: true,
           trackRevision: ++revision, documentRevision: revision, displayAspect: phone ? 4 / 3 : 16 / 9,
           immersiveAvailable: !!args.media.headsetMovie, spatialDepthAvailable: args.media.headsetMovie?.allowsDepth };
+        if (route === 'deniedRoute') fixture.state.networkPlaybackError = 'forbidden';
       } else if (method === 'renew_headset_stream') {
         const media = fixture.grants.at(-1), grant = media?.headsetMovie;
         if (!fixture.state.immersiveActive || !grant || args.previous !== media.expiresAtMs ||
@@ -275,7 +284,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       else if (method === 'playback_statistics') return { output: 'gpu-next' };
       else throw Error('Unexpected playback command ' + method);
     } };
-  }, { phone, pair, sami, font, flatExpiry, renewal });
+  }, { phone, pair, sami, font, flatExpiry, renewal, route });
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin + (phone ? '/?native&mobile' : '/?native'));
   await page.waitForFunction(() => window.fixture.orphanStops === 1);
@@ -339,6 +348,28 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     return;
   }
   await play.click();
+  if (route) {
+    if (route === 'nativeRoute') {
+      await page.waitForFunction(() => window.fixture.reports.some(r => r.path === 'Sessions/Playing'));
+      await page.getByRole('button', { name: 'Stop playback' }).click();
+      await page.waitForFunction(() => window.fixture.reports.some(r => r.path === 'Sessions/Playing/Stopped'));
+    } else await page.locator('.mm-player-error-card').waitFor();
+    const { grants, profiles, reports } = await page.evaluate(() => window.fixture);
+    assert.equal(profiles.length, 1);
+    assert.deepEqual(grants.map(media => new URL(media.url).searchParams.get('streamDelivery')),
+      route === 'nativeRoute' ? ['auto', 'auto', 'server'] : ['auto']);
+    if (route === 'nativeRoute') {
+      assert.deepEqual(grants.map(media => media.localRecovery ?? null), [null, 'software', 'software']);
+      assert.ok(grants.every(media => media.headsetMovie.sessionId === grants[0].headsetMovie.sessionId));
+      assert.deepEqual(reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
+        ['Sessions/Playing', 'Sessions/Playing/Stopped']);
+    } else {
+      assert.ok(!reports.some(r => r.path === 'Sessions/Playing'));
+      if (route === 'protectedRoute') assert.equal(grants[0].protectedContent, true);
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   if (flatExpiry) {
     await page.waitForFunction(() => window.fixture.reports.some(r => r.path === 'Sessions/Playing'));
     const cancel = scenario === 'cancelExpiry';
