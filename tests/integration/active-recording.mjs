@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { decodeFrames, playlistReader } from './hls-playback.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 
 async function until(read, message, signal) {
@@ -14,31 +15,6 @@ async function until(read, message, signal) {
     await delay(200, undefined, { signal });
   } while (Date.now() < end);
   assert.fail(message);
-}
-
-function playlistReader(t, address, timeout = 60000) {
-  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(timeout)]);
-  const read = async url => {
-    assert.equal(url.origin, address);
-    const response = await fetch(url, { signal, redirect: 'error' });
-    assert.equal(response.status, 200, url.pathname);
-    return response;
-  };
-  const first = (body, base) => {
-    assert.ok(body.startsWith('#EXTM3U'));
-    const path = body.split(/\r?\n/).find(line => line && !line.startsWith('#'));
-    assert.ok(path);
-    return new URL(path, base);
-  };
-  return { signal, read, first };
-}
-
-function decodeFrames(input) {
-  const probe = execFileSync('ffprobe', ['-v', 'error', '-count_frames',
-    '-show_entries', 'stream=codec_name,nb_read_frames', '-of', 'json', 'pipe:0'],
-  { input, timeout: 15000 });
-  const { streams } = JSON.parse(probe.toString());
-  for (const codec of ['h264', 'aac']) assert.ok(streams.some(row => row.codec_name === codec && Number(row.nb_read_frames) > 0), codec);
 }
 
 async function decodeRecordingSegment(t, stream, address, append) {

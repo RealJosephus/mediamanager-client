@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
 import { activeRecording } from './active-recording.mjs';
+import { verifyOnDemandPlayback } from './hls-playback.mjs';
 import { verifySimilarProviders } from './similar-providers.mjs';
 import { verifyOfflineHistory } from './offline-watch.mjs';
 import { verifyAudioReceiver } from './remote-audio.mjs';
@@ -501,13 +502,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         } finally { await viewer.signOut(); }
       });
     }
-    const transcoded = await catalog.prepare(mkv.id, 0, playbackTypes, false);
-    assert.equal(transcoded.isHls, true);
-    assert.equal(transcoded.extension, 'm3u8');
-    const master = await fetch(transcoded.url);
-    assert.equal(master.status, 200);
-    assert.match(await master.text(), /#EXTM3U/);
-    await catalog.update(transcoded.id, 'stop', 0, true);
+    await t.test('HLS preserves the selected audio and job diagnostics through start, progress and stop', async child => {
+      const stream = await catalog.prepare(mkv.id, 0, playbackTypes, false);
+      await verifyOnDemandPlayback(child, { address, catalog, stream, admin, itemId: mkv.id });
+    });
     const original = await catalog.prepare(mkv.id, 0, playbackTypes, true);
     assert.equal(original.extension, 'mkv');
     assert.equal(original.contentType, undefined);
