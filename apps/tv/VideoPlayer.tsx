@@ -3,7 +3,7 @@ import { canSeekMedia, PlayerOsd, TransportButtons, type TransportButton, type T
 import { osdScrims, skipSeconds, skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { applySoundCommand, maximumPlaybackRate, playbackLevels, type PlaybackLevels, type LevelController } from '@mediamanager/app-state/playback-levels';
-import type { LibraryMovie } from '@mediamanager/app-state/library';
+import type { DeviceTransport, LibraryMovie } from '@mediamanager/app-state/library';
 import type { StreamClock, StreamPlayback, TrackDelays } from './stream-playback';
 import { alignMusicDecoder, musicTrackClock, type MusicOutput } from '@mediamanager/app-state/music-playback';
 import { watchStreamLease } from '@mediamanager/app-state/stream-lease';
@@ -13,6 +13,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
   separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
+import { receiverCommands, seekReceiver } from './receiver-transport';
 import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
 import { manifestSubtitle, resolveManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { confirmedSubtitleChoice } from './subtitle-choice';
@@ -66,6 +67,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   playbackState(includeStatistics: boolean): Promise<string>;
   pictureInPicture?(revision: number, exit: boolean, live: boolean, expiresAtMs: number): Promise<void>;
   setPaused(value: boolean | null): Promise<void>;
+  setTrackPaused(revision: number, value: boolean | null): Promise<void>;
   seek(seconds: number): Promise<void>;
   seekTrack(revision: number, seconds: number): Promise<boolean>;
   queueMusic(revision: number, url: string, gainDb: number, sourcePluginId: string): Promise<void>;
@@ -93,7 +95,7 @@ export interface PlaybackState extends TransportState, StreamClock {
 }
 export interface NetworkPlayback extends StreamPlayback<PlaybackState> {
   subtitleFonts?(): Promise<readonly import('@mediamanager/plugin-sdk').SourceSubtitleFont[]>;
-  bindTransport?(receive: (command: import('@mediamanager/app-state/library').DeviceTransport) => void | Promise<void>): () => void;
+  bindTransport?(receive: (command: DeviceTransport) => void | Promise<void>): () => void;
   comments?: CommentMedia;
   group?: GroupPlayback;
   subtitleLabels?: ReadonlyMap<number, TrackLabel>;
@@ -992,27 +994,36 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   useLayoutEffect(() => {
     if (!state || group || !network?.bindTransport) return;
     receive.current = async request => {
-      if (request.type === 'seek') seekTo(Math.max(0, Math.min(duration, request.position)));
-      else if (request.type === 'seek-relative') {
-        if (!canSeek || !Number.isFinite(request.offset)) throw Error('position');
-        seekBy(request.offset);
-      }
-      else if (request.type === 'rewind' || request.type === 'fast-forward') {
-        if (canSeek) seekBy(request.type === 'rewind' ? -back : forward);
-      }
-      else if (request.type === 'toggle' || request.type === 'pause' || request.type === 'resume') setPaused(request.type === 'toggle' ? null : request.type === 'pause');
-      else if (request.type === 'audio-track' || request.type === 'subtitle-track') {
-        const handle = surface.current, revision = state.trackRevision;
-        if (!handle || !revision || trackRevision.current !== revision) throw Error('unavailable');
+      const handle = surface.current, revision = state.trackRevision, turn = interruptions.current;
+      const active = () => handle === surface.current && trackRevision.current === revision && turn === interruptions.current
+        && foreground() && !network.stream.accessSignal?.aborted;
+      if (!handle || !revision || !active()) throw Error('unavailable');
+      if (request.type === 'seek' || request.type === 'seek-relative' || request.type === 'rewind' || request.type === 'fast-forward') {
+        if (network.stream.isLive) throw Error('unavailable');
+        wake();
+        await seekReceiver(request, {
+          revision, back, forward, pending: pendingSeek, active,
+          async clock() {
+            const value: PlaybackState = JSON.parse(await handle.playbackState(false));
+            return network.audioOnly ? musicTrackClock(value, network.stream, network.trackDuration ?? 0) : value;
+          },
+          seek: (id, seconds) => handle.seekTrack(id, seconds),
+          reposition: network.reposition, beginSeek: network.beginSeek,
+          rewound(seconds) { void rewindRef.current?.skip(seconds); },
+        });
+      } else if (request.type === 'toggle' || request.type === 'pause' || request.type === 'resume') {
+        wake();
+        await handle.setTrackPaused(revision, request.type === 'toggle' ? null : request.type === 'pause');
+      } else if (request.type === 'audio-track' || request.type === 'subtitle-track') {
         await switchReceiverTrack(request, {
           stream: network.stream, external: externalIds.current, revision, audio: audioControls,
-          active: () => handle === surface.current && trackRevision.current === revision,
+          active,
           read: async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks,
           replacesStream: !!audioControls && !nativeAudio,
           attach: track => loadExternal(revision, track), manualSubtitle: () => rewindRef.current?.cancel(),
           select: (subtitle, id) => handle.selectPlaybackTrack(revision, subtitle, id),
         });
-        if (handle === surface.current && trackRevision.current === revision) {
+        if (active()) {
           const kind = request.type === 'subtitle-track' ? 'subtitle' : 'audio';
           manualTracks.current[kind] = request.index;
           if (pictureTracks.current?.revision === revision) pictureTracks.current[kind] = request.index;
@@ -1025,6 +1036,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         if (!current || current.revision !== state.trackRevision) throw Error('unavailable');
         await applySoundCommand(current.controller, request);
       }
+      if (active()) refreshClock.current?.();
     };
     return () => { receive.current = undefined; };
   });
@@ -1032,7 +1044,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   // after the first real observation would withdraw newly advertised controls.
   const bindTransport = !group && state?.trackRevision && (!network?.audioOnly || state.musicStreamId === network.stream.id)
     ? network?.bindTransport : undefined;
-  useLayoutEffect(() => bindTransport?.(request => receive.current?.(request)), [bindTransport, state?.trackRevision]);
+  useLayoutEffect(() => {
+    if (bindTransport) return receiverCommands<DeviceTransport>(bindTransport, request => receive.current?.(request));
+  }, [bindTransport, state?.trackRevision]);
 
   // Keep the native subscription in place across clock updates and key-down/key-up pairs.
   const onRemote = useRef<Parameters<typeof useTVEventHandler>[0]>(() => {});

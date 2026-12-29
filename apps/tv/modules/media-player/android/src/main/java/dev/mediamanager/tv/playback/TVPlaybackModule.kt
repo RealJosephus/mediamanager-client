@@ -158,12 +158,18 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
         current = url
     }
 
-    fun setPaused(value: Boolean?) {
-        playbackError = null
+    fun setPaused(value: Boolean?, revision: Long? = null) {
         val state = playback.status()
+        if (revision != null) {
+            check(revision > 0 && state.optLong("trackRevision") == revision) { "Playback changed" }
+        }
+        playbackError = null
         val ended = state.getBoolean("ended")
         val pause = value ?: (!ended && !state.getBoolean("paused"))
-        if (ended && !pause) playback.seek(0.0)
+        if (ended && !pause) {
+            if (revision == null) playback.seek(0.0)
+            else check(playback.seekTrack(revision, 0.0)) { "Playback changed" }
+        }
         playback.setPaused(pause)
         setAwake(!pause)
     }
@@ -238,6 +244,9 @@ class TVPlaybackModule : Module() {
             }
             AsyncFunction("playbackState") { view: TVPlaybackView, includeStatistics: Boolean -> view.state(includeStatistics) }
             AsyncFunction("setPaused") { view: TVPlaybackView, paused: Boolean? -> view.setPaused(paused) }
+            AsyncFunction("setTrackPaused") { view: TVPlaybackView, revision: Long, paused: Boolean? ->
+                view.setPaused(paused, revision)
+            }
             AsyncFunction("seek") { view: TVPlaybackView, seconds: Double -> view.seek(seconds) }
             AsyncFunction("seekTrack") { view: TVPlaybackView, revision: Long, seconds: Double -> view.seekTrack(revision, seconds) }
             AsyncFunction("playbackTracks") { view: TVPlaybackView -> view.playback.tracks() }

@@ -452,13 +452,14 @@ final class TVPlaybackView: ExpoView {
         return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
     }
 
-    func setPaused(_ value: Bool?) throws {
+    func setPaused(_ value: Bool?, revision: Int? = nil) throws {
         guard deadline.check() else { throw playbackError("expired") }
         if pip == nil, backgrounded || UIApplication.shared.applicationState != .active {
+            if revision != nil { throw playbackError("Playback suspended") }
             resumePaused = true
             return
         }
-        if player == nil && failure != nil && source != nil {
+        if revision == nil && player == nil && failure != nil && source != nil {
             failure = nil
             attempted = false
             resumePaused = value ?? false
@@ -466,9 +467,16 @@ final class TVPlaybackView: ExpoView {
         }
         guard let player else { throw playbackError("Open a video first") }
         let state = try snapshot(player, statistics: false)
+        if let revision {
+            guard revision > 0, state["trackRevision"] as? Int == revision else { throw playbackError("Playback changed") }
+        }
         let ended = state["ended"] as? Bool == true
         let pause = value ?? (!ended && state["paused"] as? Bool == false)
-        if ended && !pause { try seek(0) }
+        if ended && !pause {
+            if let revision {
+                guard try seekTrack(revision: revision, seconds: 0) else { throw playbackError("Playback changed") }
+            } else { try seek(0) }
+        }
         guard mm_ios_player_set_paused(player, pause) else { throw playbackError("Cannot change playback state") }
         resumePaused = pause
         updateIdleTimer(playing: !pause && !backgrounded)
@@ -644,6 +652,9 @@ public final class TVPlaybackModule: Module {
                 view.pictureInPicture(revision: revision, exit: exit, live: live, expiresAtMs: expiresAtMs, promise: promise)
             }
             AsyncFunction("setPaused") { (view: TVPlaybackView, value: Bool?) in try view.setPaused(value) }
+            AsyncFunction("setTrackPaused") { (view: TVPlaybackView, revision: Int, value: Bool?) in
+                try view.setPaused(value, revision: revision)
+            }
             AsyncFunction("seek") { (view: TVPlaybackView, seconds: Double) in try view.seek(seconds) }
             AsyncFunction("seekTrack") { (view: TVPlaybackView, revision: Int, seconds: Double) in
                 try view.seekTrack(revision: revision, seconds: seconds)

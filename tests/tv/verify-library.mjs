@@ -264,6 +264,10 @@ if (!sqlite) {
     }
   }
   assert.ok(receivedSong.at(-1).paused && Math.abs(receivedSong.at(-1).position - 120_000_000) < 10_000_000);
+  const forward = receivedSong.findIndex(row => row.paused && Math.abs(row.position - 420_000_000) < 10_000_000);
+  assert.ok(forward > 0 && receivedSong.slice(forward + 1).some(row =>
+    row.path === progress && row.paused && Math.abs(row.position - 120_000_000) < 10_000_000),
+    'Seek forward and back in the same paused receiver occurrence');
   const muteChanges = receivedSong.filter(row => row.paused && row.volume === 52).map(row => row.muted);
   assert.deepEqual(muteChanges.filter((value, i) => value !== muteChanges[i - 1]), [false, true, false, true],
     'Report remote and local mute changes on the same paused receiver occurrence');

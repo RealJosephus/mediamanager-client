@@ -1431,6 +1431,10 @@ def test_receiver():
     wait_event(send("pause"), lambda event: event.get("item") == "Coda" and event.get("paused") is True)
     wait_event(send("seek"), lambda event: event.get("item") == "Coda" and event.get("paused")
                and abs(event["position"] - 120000000) < 10000000)
+    for action, target in (("forward", 42), ("rewind", 12)):
+        wait_event(send(action), lambda event: event["path"] == "Sessions/Playing/Progress"
+                   and event.get("occurrence") == song["occurrence"] and event.get("paused")
+                   and abs(event["position"] / 10000000 - target) < 1)
     wait_event(send("listeningVolume"), lambda event: event.get("volume") == 52 and event.get("item") == "Coda")
     wait_event(send("mute"), lambda event: event.get("muted") is True and event.get("item") == "Coda")
     select_button("Playback settings")
