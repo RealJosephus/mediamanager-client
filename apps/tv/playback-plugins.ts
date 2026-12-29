@@ -2,8 +2,10 @@ import { playbackPluginPolicy, type PlaybackPluginInfo } from '@mediamanager/app
 import { danmaku, masks, playbackFilters, shaders } from '@mediamanager/tv-library-bundle';
 import { useEffect, useMemo, useState } from 'react';
 import { openLibraryStore } from './library';
+import { tvPlaybackPrograms } from './plugin-capabilities';
 
-export const playbackPlugins = playbackPluginPolicy([...danmaku, ...masks, ...playbackFilters, ...shaders], openLibraryStore);
+export const playbackPrograms = tvPlaybackPrograms([...danmaku, ...masks, ...playbackFilters, ...shaders]);
+export const playbackPlugins = playbackPluginPolicy(Object.values(playbackPrograms).flat(), openLibraryStore);
 const listeners = new Set<(items: PlaybackPluginInfo[]) => void>();
 
 export function usePlaybackPlugins() {

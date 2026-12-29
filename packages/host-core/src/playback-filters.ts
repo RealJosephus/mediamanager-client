@@ -1,4 +1,4 @@
-import type { CropInsets, PlaybackFilterKind, PlaybackFilterOperation, PlaybackFilterPreset, VideoEdgeProfile } from '@mediamanager/plugin-sdk';
+import type { CropInsets, HostCapability, PlaybackFilterKind, PlaybackFilterOperation, PlaybackFilterPreset, VideoEdgeProfile } from '@mediamanager/plugin-sdk';
 import { createPluginRuntimeRegistry, type RawDiscoveredPlugin } from './index.ts';
 
 export type FilterCommand =
@@ -33,8 +33,10 @@ export function validOperation(op: PlaybackFilterOperation) {
   }
 }
 
-export function createPlaybackFilterCatalog(entries: readonly RawDiscoveredPlugin[]) {
-  const registry = createPluginRuntimeRegistry(entries.filter(e => e.loadModule), { availableHostCapabilities: new Set(['playbackFilter']) });
+export function createPlaybackFilterCatalog(entries: readonly RawDiscoveredPlugin[], hostCaps: ReadonlySet<HostCapability> = new Set()) {
+  const capabilities = new Set(hostCaps);
+  capabilities.add('playbackFilter');
+  const registry = createPluginRuntimeRegistry(entries.filter(e => e.loadModule), { availableHostCapabilities: capabilities });
   const providers = registry.listPlugins('playback-filter').filter(p => p.eligible).map(({ id, name, manifest }) =>
     ({ id, name, ...(manifest.localizedNames && { localizedNames: manifest.localizedNames }) }));
   return {

@@ -3,6 +3,7 @@ import { createVideoShaderCatalog } from '@mediamanager/host-core/video-shaders'
 import type { RawDiscoveredPlugin } from '@mediamanager/host-core';
 import { validatePluginManifest, type ScopedStorage } from '@mediamanager/plugin-sdk';
 import { openProgram, type PluginInstance, type TVPluginHost, type TVProgram } from './plugin-program.ts';
+import { tvCapabilities } from './plugin-capabilities.ts';
 
 export function tvShaderCatalog(programs: readonly TVProgram[], scope: string, host: TVPluginHost,
   storage: (pluginId: string, slot: string) => ScopedStorage, appVersion: string, locale: string) {
@@ -30,7 +31,7 @@ export function tvShaderCatalog(programs: readonly TVProgram[], scope: string, h
       },
     }) });
   }
-  const catalog = createVideoShaderCatalog(entries, 'mpv', new Set(['rawHttpHeaders']));
+  const catalog = createVideoShaderCatalog(entries, 'mpv', tvCapabilities('video-shader'));
   return { providers: catalog.providers,
     async passes(...args: Parameters<typeof catalog.passes>) {
       if (closed) throw new Error('closed');

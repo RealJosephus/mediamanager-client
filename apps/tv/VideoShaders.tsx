@@ -4,9 +4,8 @@ import type { ShaderPlan, ShaderTier } from '@mediamanager/host-core/video-shade
 import { tvShaderCatalog } from './shader-runtime';
 import { tvPluginHost } from './plugin-native';
 import { effectStorage } from './library';
-import { playbackPlugins } from './playback-plugins';
+import { playbackPlugins, playbackPrograms } from './playback-plugins';
 import { version } from './package.json';
-import { shaders } from '@mediamanager/tv-library-bundle';
 import { i18n } from '@mediamanager/i18n';
 import { defaultValuesForSchema, schemaInputError, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useEffect, useRef, useState } from 'react';
@@ -25,7 +24,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   const [catalog, setCatalog] = useState<ReturnType<typeof tvShaderCatalog>>();
   const locale = i18n.resolvedLanguage ?? 'en-US';
   useEffect(() => {
-    const owner = tvShaderCatalog(shaders, scope, tvPluginHost, effectStorage, version, locale);
+    const owner = tvShaderCatalog(playbackPrograms['video-shader'], scope, tvPluginHost, effectStorage, version, locale);
     setCatalog({ ...owner, providers: owner.providers.filter(item => allowed.has(item.id)) });
     return () => { void owner.close(); };
   }, [scope, locale]);

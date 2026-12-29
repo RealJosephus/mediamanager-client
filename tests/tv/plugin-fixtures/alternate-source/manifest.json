@@ -4,5 +4,6 @@
   "version": "1.0.0",
   "slot": "source",
   "entry": "provider.mjs",
+  "requiredHostCapabilities": ["tvRemote"],
   "sourceCapabilities": ["catalog", "playback", "offlineDownload"]
 }

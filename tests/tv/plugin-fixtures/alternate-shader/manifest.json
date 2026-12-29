@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "slot": "video-shader",
   "entry": "provider.mjs",
-  "requiredHostCapabilities": ["videoShader"],
+  "requiredHostCapabilities": ["videoShader", "tvRemote"],
   "assets": ["identity.glsl"]
 }

@@ -1,6 +1,7 @@
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import type { FilterCatalogPort } from '@mediamanager/app-state/playback-filters';
 import { openPluginPort, type TVPluginHost, type TVProgram } from './plugin-program.ts';
+import { tvCapabilities } from './plugin-capabilities.ts';
 
 /** One settings instance owns its selected provider. Switching makes earlier catalog requests stale. */
 export function tvFilterCatalog(programs: readonly TVProgram[], host: Pick<TVPluginHost, 'open'>): FilterCatalogPort {
@@ -29,7 +30,7 @@ export function tvFilterCatalog(programs: readonly TVProgram[], host: Pick<TVPlu
         const { port } = active;
         return { listPlaybackFilters: () => port.call('plans'), detectPlaybackCrop: (preset, frame) => port.call('detect', preset, frame) };
       },
-    })));
+    })), tvCapabilities('playback-filter'));
     return catalog;
   }
   return { providers: async () => current().providers, plans: async (...args) => current().plans(...args),

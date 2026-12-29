@@ -1,14 +1,12 @@
 import { providerAccess, type SourceAccess } from '@mediamanager/host-core/source-runtime';
-import type { SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
+import type { DanmakuFingerprint, SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { commentServices } from './danmaku-services';
-import { checkHostCapabilities, validatePluginManifest, type DanmakuFingerprint } from '@mediamanager/plugin-sdk';
-import { danmaku } from '@mediamanager/tv-library-bundle';
 import { requireNativeModule } from 'expo';
 import { fetch as streamFetch } from 'expo/fetch';
 import { CryptoDigestAlgorithm, digest } from 'expo-crypto';
 import { commentPort, type CommentVM } from './danmaku-port';
 import { effectStorage } from './library';
-import { playbackPlugins } from './playback-plugins';
+import { playbackPlugins, playbackPrograms } from './playback-plugins';
 import { version } from './package.json';
 
 interface NativeComments {
@@ -17,14 +15,7 @@ interface NativeComments {
 }
 const native = () => requireNativeModule<NativeComments>('TVDanmaku');
 export const localFingerprint = (uri: string) => native().localFingerprint(uri);
-const seen = new Set<string>();
-export const providers = danmaku.flatMap(entry => {
-  const checked = validatePluginManifest(entry.manifest);
-  if (!checked.valid || checked.manifest.slot !== 'danmaku' || seen.has(checked.manifest.id)
-    || !checkHostCapabilities(checked.manifest, new Set(['rawHttpHeaders'])).eligible) return [];
-  seen.add(checked.manifest.id);
-  return [{ manifest: checked.manifest, bytecode: entry.bytecode }];
-});
+export const providers = playbackPrograms.danmaku;
 export type CommentProvider = typeof providers[number];
 export async function openComments(provider: CommentProvider, scope: string, locale: string) {
   const slot = provider.manifest.slot;

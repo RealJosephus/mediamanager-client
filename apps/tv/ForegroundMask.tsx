@@ -1,9 +1,9 @@
 import { pluginLabel } from '@mediamanager/i18n';
 import { message as localText } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { masks } from '@mediamanager/tv-library-bundle';
+import { playbackPrograms } from './playback-plugins';
 import { maskPlan, type MaskPlan } from '@mediamanager/host-core/video-mask';
-import { checkHostCapabilities, defaultValuesForSchema, pluginInputValues, schemaInputError, validatePluginManifest,
+import { defaultValuesForSchema, pluginInputValues, schemaInputError,
   type SourcePluginFieldValues, type VideoMaskDescriptor } from '@mediamanager/plugin-sdk';
 import { i18n } from '@mediamanager/i18n';
 import { useEffect, useRef, useState } from 'react';
@@ -15,12 +15,7 @@ import { PluginFields } from './PluginFields';
 import { openComments } from './danmaku-runtime';
 import type { CommentDisplay } from './DanmakuOverlay';
 
-const providers = masks.flatMap(entry => {
-  const checked = validatePluginManifest(entry.manifest);
-  return checked.valid && checked.manifest.slot === 'video-mask'
-    && checkHostCapabilities(checked.manifest, new Set(['tfliteGpu'])).eligible
-    ? [{ manifest: checked.manifest, bytecode: entry.bytecode }] : [];
-});
+const providers = playbackPrograms['video-mask'];
 
 export function ForegroundMask({ comments, available, selected, preparing, change, scope, interact, onOpen, failed }: {
   comments: CommentDisplay;

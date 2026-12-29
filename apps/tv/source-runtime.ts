@@ -4,6 +4,7 @@ import { isolatedSourceModule, type SourceInstance, type DownloadDescription } f
 import { validatePluginManifest } from '@mediamanager/plugin-sdk';
 import { openProgram, type PluginInstance, type TVPluginHost, type TVProgram } from './plugin-program.ts';
 import { attachResponseBody } from './plugin-response.ts';
+import { tvCapabilities } from './plugin-capabilities.ts';
 
 function downloadResponse(instance: PluginInstance, operation: number, meta: DownloadDescription, signal: AbortSignal) {
   const response = new Response(null, meta);
@@ -75,6 +76,6 @@ export function tvSources(programs: readonly TVProgram[], host: TVPluginHost) {
     }, owner);
     return [{ manifest: checked.manifest, loadModule: async () => module }];
   });
-  return { plugins: buildDiscoveredSourcePlugins(raw, { availableHostCapabilities: new Set(['rawHttpHeaders', 'tvRemote', 'crossSourceSyncHub']) }),
+  return { plugins: buildDiscoveredSourcePlugins(raw, { availableHostCapabilities: tvCapabilities('source') }),
     async close() { closed = true; await Promise.all(Array.from(active, vm => vm.close())); } };
 }

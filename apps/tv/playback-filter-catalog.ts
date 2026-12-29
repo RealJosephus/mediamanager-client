@@ -1,11 +1,10 @@
 import { tvPluginHost } from './plugin-native';
-import { playbackFilters } from '@mediamanager/tv-library-bundle';
 import { tvFilterCatalog } from './filter-runtime';
-import { playbackPlugins } from './playback-plugins';
+import { playbackPlugins, playbackPrograms } from './playback-plugins';
 import type { FilterCatalogPort } from '@mediamanager/app-state/playback-filters';
 
 export function openFilterCatalog(): FilterCatalogPort {
-  const port = tvFilterCatalog(playbackFilters, tvPluginHost);
+  const port = tvFilterCatalog(playbackPrograms['playback-filter'], tvPluginHost);
   return { ...port,
     providers: async () => playbackPlugins.choices('playback-filter', await port.providers()),
     async plans(id, kinds) {

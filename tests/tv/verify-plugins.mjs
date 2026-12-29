@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { tvSources } from '../../apps/tv/source-runtime.ts';
 import { tvShaderCatalog } from '../../apps/tv/shader-runtime.ts';
 import { tvFilterCatalog } from '../../apps/tv/filter-runtime.ts';
+import { tvPlaybackPrograms } from '../../apps/tv/plugin-capabilities.ts';
 import { commentPort } from '../../apps/tv/danmaku-port.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
@@ -656,7 +657,8 @@ try {
   await connecting; await stallClosed.promise;
   await reopened.close(); await second.close();
 
-  const shaderOwner = scope => tvShaderCatalog(effects, scope, host, (id, slot) => store.scopedPluginStorage(id, slot), '1', 'en-US');
+  const programs = tvPlaybackPrograms(effects);
+  const shaderOwner = scope => tvShaderCatalog(programs['video-shader'], scope, host, (id, slot) => store.scopedPluginStorage(id, slot), '1', 'en-US');
   const shaders = shaderOwner('first'), otherShaders = shaderOwner('second');
   const passes = await shaders.passes('shader-pack', 'hq');
   assert.ok(passes.some(p => p.glsl.includes('glsl/FSR.glsl')));
@@ -668,7 +670,7 @@ try {
   assert.equal(await name(shaders), 'Heap 1, storage 3');
   await Promise.all([shaders.close(), otherShaders.close()]);
   await assert.rejects(shaders.passes('shader-pack', 'hq'), /closed/);
-  const filters = tvFilterCatalog(effects, host), otherFilters = tvFilterCatalog(effects, host);
+  const filters = tvFilterCatalog(programs['playback-filter'], host), otherFilters = tvFilterCatalog(programs['playback-filter'], host);
   const filter = 'standard-playback-filters';
   const [preset] = await filters.plans(filter, ['crop']);
   assert.deepEqual(await filters.detect(filter, preset.id, { width: 10, height: 10, rows: [0,0,90,90,90,90,90,90,0,0],
@@ -680,11 +682,11 @@ try {
   const stale = assert.rejects(filterName(filters), /closed/);
   await filters.close(); await stale; await otherFilters.close();
   const gate = Promise.withResolvers(), entered = Promise.withResolvers();
-  const opening = tvFilterCatalog(effects, { async open(image) { entered.resolve(); await gate.promise; return open(image); } });
+  const opening = tvFilterCatalog(programs['playback-filter'], { async open(image) { entered.resolve(); await gate.promise; return open(image); } });
   const interrupted = assert.rejects(filterName(opening), /closed/);
   await entered.promise;
   const retired = opening.close(); gate.resolve(); await retired; await interrupted;
-  const mask = effects.find(p => p.manifest.slot === 'video-mask');
+  const [mask] = programs['video-mask'];
   const maskPort = commentPort(await open(mask.bytecode()), async () => null, () => {});
   try { await maskPort.call('initialize', { appVersion: '1', locale: 'en-US' }); assert.ok(await maskPort.call('describe', {})); }
   finally { await maskPort.close(); }

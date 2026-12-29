@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { tvCapabilities, tvPlaybackPrograms } from '../../apps/tv/plugin-capabilities.ts';
+import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
+import { createPlaybackFilterCatalog } from '../../packages/host-core/src/playback-filters.ts';
+import type { HostCapability, PluginSlot } from '../../packages/plugin-sdk/src/index.ts';
+
+function program(id: string, slot: PluginSlot, ...requiredHostCapabilities: HostCapability[]) {
+  return {
+    manifest: { id, slot, name: id, version: '1.0.0', entry: 'index.mjs', requiredHostCapabilities },
+    bytecode(): never { throw new Error('Listing plugins must not open a heap'); },
+  };
+}
+
+test('TV settings and playback share slot capabilities and reject colliding IDs before selection', async () => {
+  const entries = tvPlaybackPrograms([
+    program('remote-comments', 'danmaku', 'tvRemote', 'rawHttpHeaders'),
+    program('remote-mask', 'video-mask', 'tvRemote', 'tfliteGpu'),
+    program('remote-filter', 'playback-filter', 'tvRemote', 'playbackFilter'),
+    program('remote-shader', 'video-shader', 'tvRemote', 'videoShader'),
+    program('wrong-slot', 'playback-filter', 'rawHttpHeaders'),
+    program('unsupported', 'video-mask', 'webgpu'),
+    program('duplicate', 'danmaku', 'tvRemote'),
+    program('duplicate', 'video-shader', 'webgpu'),
+    program('duplicate', 'danmaku', 'tvRemote'),
+    program('bad id', 'danmaku'),
+  ]);
+  const preferences = new Map<string, boolean>();
+  const policy = playbackPluginPolicy(Object.values(entries).flat(), async () => ({
+    async listPluginEnabledStates() { return preferences; },
+    async setPluginEnabled(id, enabled) { preferences.set(id, enabled); },
+    async resetPluginPreference(id) { preferences.delete(id); },
+  }));
+  assert.deepEqual((await policy.list()).map(p => [p.slot, p.id, p.onDemand]), [
+    ['danmaku', 'remote-comments', true], ['video-mask', 'remote-mask', true],
+    ['playback-filter', 'remote-filter', true], ['video-shader', 'remote-shader', true],
+  ]);
+  await assert.rejects(policy.activate('danmaku', 'duplicate'), /unsupported/);
+  await assert.rejects(policy.set('wrong-slot', true), /unsupported/);
+  await policy.activate('video-mask', 'remote-mask');
+  await policy.set('remote-mask', false);
+  await assert.rejects(policy.activate('video-mask', 'remote-mask'), /forbidden/);
+  assert.deepEqual([...preferences], [['remote-mask', false]]);
+});
+
+test('remote-only filters stay unavailable on hosts that lack remote support', () => {
+  const { manifest } = program('only-tv', 'playback-filter', 'tvRemote', 'playbackFilter');
+  const entries = [{ manifest, loadModule: async () => { throw Error('Discovery must stay lazy'); } }];
+  assert.deepEqual(createPlaybackFilterCatalog(entries).providers, []);
+  assert.deepEqual(createPlaybackFilterCatalog(entries, tvCapabilities('playback-filter')).providers.map(p => p.id), ['only-tv']);
+});
