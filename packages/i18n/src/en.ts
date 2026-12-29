@@ -82,6 +82,7 @@ export const messageFields = {
   'library:deviceSignInOnline': ["address"],
   'library:externalPageQr': ["host"],
   'library:deviceSignInQrScan': ["host"],
+  'library:downloadPart': ["part", "total"],
   'library:episodeCode': ["episode", "season"],
   'library:episodeNumber': ["episode"],
   'library:seasonNumber': ['number'],
