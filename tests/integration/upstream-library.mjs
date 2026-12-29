@@ -532,8 +532,23 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
       verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby', layoutTitle: title }));
-    await child.test('movie recommendations use the viewer history and scanned director credits', scenario =>
-      verifyMovieRecommendations(scenario, account, mkvTitle, title, kind === 'emby'));
+    await child.test('movie recommendations use the viewer history and scanned director credits', async scenario => {
+      // Stopping the short remote-control sample can legitimately mark it
+      // played. Build the recommendation history on a separate account.
+      const name = 'Recommendation viewer ' + randomUUID().slice(0, 8);
+      await admin('Users/New', 'POST', { Name: name });
+      const user = (await (await admin('Users')).json()).find(row => row.Name === name);
+      assert.ok(user?.Id && user.Id !== account.userId);
+      try {
+        const viewer = await plugin.connectSource({ address, username: name, password: '' }, {
+          ...transport, deviceId: randomUUID(), storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'recommendations'),
+        });
+        try {
+          assert.equal(viewer.userId, user.Id);
+          await verifyMovieRecommendations(scenario, viewer, mkvTitle, title, kind === 'emby');
+        } finally { await viewer.signOut(); }
+      } finally { await admin('Users/' + encodeURIComponent(user.Id), 'DELETE'); }
+    });
     if (kind === 'emby') await child.test('jump through an indexed movie list from a single-card window', async () => {
       const { revision, library } = await account.presentation({ television: true });
       const view = library.views.find(item => item.name === 'Movies');
