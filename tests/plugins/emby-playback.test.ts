@@ -102,6 +102,7 @@ for (const [label, sources, path, sourceId, method] of [
       assert.equal(body.AudioStreamIndex, 1);
     }
     assert.equal(calls[3]?.body.PositionTicks, 170000000);
+    assert.deepEqual(calls.slice(1, 4).map(({ body }) => body.RunTimeTicks), [3000000000, 3000000000, undefined]);
     assert.deepEqual(calls.slice(1, 4).map(({ body }) => [body.VolumeLevel, body.IsMuted]), [[46, false], [42, true], [42, true]]);
     if (method === 'DirectStream') assert.equal(calls.length, 4);
     else {
@@ -110,6 +111,22 @@ for (const [label, sources, path, sourceId, method] of [
     }
   });
 }
+
+test('Emby retains only the current on-demand session clock and updates an initial estimate', async () => {
+  const { client, calls } = await fixture([file]);
+  const play = async () => client.prepare(movie, 0, playbackTypes, true);
+  const first = await play();
+  await client.update(first.id, 'start', 0, false, undefined, false, Infinity);
+  await client.update(first.id, 'progress', 1, false, undefined, false, 600);
+  await client.update(first.id, 'progress', 2, false, undefined, false, 660.125);
+  await client.update(first.id, 'progress', 3, true);
+  await client.update(first.id, 'stop', 3, true);
+  const second = await play();
+  await client.update(second.id, 'start', 4, false, undefined, false, 1);
+  await client.update(second.id, 'stop', 4, true);
+  assert.deepEqual(calls.filter(call => call.url.pathname.includes('/Sessions/Playing')).map(call => call.body.RunTimeTicks),
+    [undefined, 6000000000, 6601250000, 6601250000, undefined, undefined, undefined]);
+});
 
 test('Emby keeps explicit versions, requested bitrates and decoder support ahead of source preference', async () => {
   const { client, calls } = await fixture([encode, { ...file, ...signed, ...hls }]);

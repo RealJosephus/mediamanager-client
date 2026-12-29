@@ -281,9 +281,10 @@ for (const profile of profiles) {
     assert.ok(live.isHls && live.isLive);
     assert.equal(new URL(live.url).origin, 'https://guide.invalid');
     assert.equal(new URL(live.url).searchParams.get('MediaSourceId'), capture);
-    await session.update!(live.id, 'start', 0, false);
+    await session.update!(live.id, 'start', 0, false, undefined, false, 90);
     await session.update!(live.id, 'stop', 5, true);
     const report = requests.find(row => row.path === 'Sessions/Playing')?.body;
+    assert.equal(report?.RunTimeTicks, undefined);
     assert.deepEqual([report?.MediaSourceId, report?.CanSeek, report?.LiveStreamId], [capture, false, undefined]);
     const cleanup = requests.filter(row => row.path === 'Videos/ActiveEncodings');
     assert.equal(cleanup.length, 1);

@@ -83,8 +83,8 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
       const response = await fetch(stream.url, { headers: { Range: 'bytes=' + start + '-' + (start + 2047) }, redirect: 'error' });
       assert.equal(response.status, 206);
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes.subarray(start, start + 2048));
-      await source.update(stream.id, 'start', position, false);
-      await source.update(stream.id, 'progress', position + 40, false);
+      await source.update(stream.id, 'start', position, false, undefined, false, item.duration);
+      await source.update(stream.id, 'progress', position + 40, false, undefined, false, item.duration);
       stop = index === 1 && position === 0 ? 157 : item.duration;
     } finally {
       await source.update(stream.id, 'stop', stop, true);

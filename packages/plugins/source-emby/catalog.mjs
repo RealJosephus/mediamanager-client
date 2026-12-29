@@ -367,7 +367,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return info;
   }
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, duration?: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -439,6 +439,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
+        ...(event !== 'stop' && session.duration && session.duration >= session.position && { RunTimeTicks: playbackTicks(session.duration) }),
         CanSeek: !session.isLive && !session.growing, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output, 'Shuffle'),
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.burned ?? session.tracks?.subtitle,
       }),
@@ -1004,8 +1005,8 @@ export async function connectEmby({ address, username, password, deviceId, versi
       });
     },
     /** @param {string} id @param {'start' | 'progress' | 'stop'} event @param {number} position @param {boolean} paused @param {{ audio?: number, subtitle?: number }} [tracks]
-     * @param {boolean} [_ended] @param {number} [_duration] @param {PlaybackOutput} [output] */
-    async update(id, event, position, paused, tracks, _ended, _duration, output) {
+     * @param {boolean} [_ended] @param {number} [duration] @param {PlaybackOutput} [output] */
+    async update(id, event, position, paused, tracks, _ended, duration, output) {
       await serialized(async () => {
         const valid = reportablePosition(position);
         if (!valid && event !== 'stop' && (queuedMusic?.id === id || playback?.id === id)) throw Error('request');
@@ -1018,6 +1019,8 @@ export async function connectEmby({ address, username, password, deviceId, versi
         }
         if (!playback || playback.id !== id) return;
         if (valid) playback.position = position;
+        if (!playback.isLive && !playback.growing && duration !== undefined && duration >= playback.position &&
+          reportablePosition(duration) && playbackTicks(duration) > 0) playback.duration = duration;
         playback.paused = paused;
         if (tracks) playback.tracks = tracks;
         if (output) playback.output = { volume: output.volume, muted: output.muted, queue: output.queue };
