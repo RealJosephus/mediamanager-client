@@ -9,7 +9,7 @@ import { chapterName, resumeChapterIndex } from '@mediamanager/app-state/timelin
 import { deviceTrackPreferences, useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { formatMeasurement, formatNumber, formatPlaybackTime } from '@mediamanager/i18n';
 import { displayTrack, editionFor, episodeLabels, episodeSeasons, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, remainingTime, resolveVideoStep, resumeAt, seasonFacts, seasonHeading, useExtra,
-  trailerLinks, useCredits, videoParts, videoPlan, videoStartFailure, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
+  missingEpisodeLabel, trailerLinks, useCredits, useMissingEpisodes, videoParts, videoPlan, videoStartFailure, workTerms, type VideoItem, type EpisodeContext, type Preselection, type VideoStep, type WorkSelection } from '@mediamanager/app-state/video';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceSeasonEntry, SourceVideoArtwork, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, openLibrarySource } from './library-source';
 import { CatalogRail, revealRailItem } from './catalog-rail';
@@ -387,6 +387,47 @@ export function Seasons({ title, seasons, poster, busy, select }: {
         <Icon name="chevron-right" size={18} />
       </button>;
     })}</div>
+  </section>;
+}
+
+export function MissingEpisodes({ source, series, season, locale }: {
+  source: Source; series: LibrarySeries; season?: SourceSeasonEntry; locale?: string;
+}) {
+  const t = useMessages(), page = useMissingEpisodes(source.episodes, series, season);
+  const heading = useRef<HTMLButtonElement>(null);
+  const navigate = (move: () => void) => {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: 'nearest' });
+    move();
+  };
+  return <section className="missing-episodes">
+    <div className="missing-controls">
+      <button type="button" className="detail-term" ref={heading} aria-expanded={page.visible} onClick={page.toggle}>
+        {t('library:missingEpisodes')}<Icon name={page.visible ? 'up' : 'down'} size={16} />
+      </button>
+      {page.visible && <>
+        {season && <button type="button" className="detail-term" aria-pressed={page.seasonOnly}
+          onClick={page.toggleSeason}>{t('library:thisSeasonOnly')}</button>}
+        {!page.specialsOnly && <button type="button" className="detail-term" aria-pressed={page.specials}
+          onClick={page.toggleSpecials}>{t('library:includeSpecials')}</button>}
+        <button type="button" className="detail-term" aria-pressed={page.upcoming}
+          onClick={page.toggleUpcoming}>{t('library:includeUpcoming')}</button>
+      </>}
+    </div>
+    {page.visible && <div aria-live="polite" aria-busy={page.busy}>
+      {page.busy ? <p>{t('library:loading')}</p> : page.failed ?
+        <RetryNotice message={t('library:requestError')} retry={page.retry} pending={false} /> :
+        !page.entries.length ? <p>{t('library:noMissingEpisodes')}</p> :
+        <ul>{page.entries.map((row, index) => <li key={index}>
+          {row.thumbUrl && !row.spoilerHidden && <img loading="lazy" src={row.thumbUrl} alt="" />}
+          <div><strong dir="auto">{missingEpisodeLabel(row, locale)}</strong>
+            {row.overview && !row.spoilerHidden && <Synopsis key={row.overview} text={row.overview} />}</div>
+        </li>)}</ul>}
+      {!page.busy && <div className="missing-controls">
+        {page.previous && <button type="button" className="secondary" onClick={() => navigate(page.previous!)}>{t('home:previous')}</button>}
+        {page.next && <button type="button" className="secondary" onClick={() => navigate(page.next!)}>{t('home:next')}</button>}
+      </div>}
+    </div>}
   </section>;
 }
 

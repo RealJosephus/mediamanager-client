@@ -1,6 +1,6 @@
 import type { QualityOption, SourceAudioTrack, SourceCatalogDetail, SourceVideoFilter, SourceDisplaySettings, SourceMediaCard, SourceMediaVersion, SourceSeasonEntry, SourceStreamStripStats, SourceTrackSummary, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { diagnosticValue, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
+import { diagnosticValue, formatDateShort, formatMeasurement, formatPlaybackTime, mediaLanguageName, mediaLanguageTitle, message, orderMediaTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { mergeCatalogEntries, normalizeProviderIds, providerIdsCompatible, type ConnectionSlot } from '@mediamanager/host-core';
 import { catalogOrder, videoCandidate, videoGroup } from './catalog-merge.ts';
 import type { createLibraryHub, LibraryMovie, LibrarySeries, LibraryWatchStates, WatchSyncDestination, LibraryEpisode, MergedCatalogEntry, MergedSourceRef, VideoSelection } from './library.ts';
@@ -617,6 +617,70 @@ export function useExtra(client: VideoClient, slotId: string | undefined, id: st
     snapshot: state && !state.busy && !state.failed ? state : undefined,
     failed: state?.failed, busy: state ? !!state.busy : !!(enabled && slotId && id), more: state?.next != null,
     load: () => load(old => ({ key, offset: state?.next ?? 0, attempt: old.attempt + 1 })) };
+}
+
+type MissingEpisodeClient = Pick<ReturnType<typeof createLibraryHub>, 'missingEpisodes'>;
+
+export function missingEpisodeLabel(row: import('@mediamanager/plugin-sdk').SourceMissingEpisode, locale?: string) {
+  const { tag, title } = episodeLabels({ ...row, title: row.title ?? '' });
+  // Premiere dates are catalog days. A UTC midnight must keep its date west of Greenwich.
+  const day = row.premiereDate?.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
+  return [[tag, title].filter(Boolean).join(' · ') || message('library:missing'),
+    day && formatDateShort(day + 'T12:00:00', locale)].filter(Boolean).join(' · ');
+}
+
+/** Separate pages keep a collection of unavailable episodes out of the playable season and autoplay. */
+export function useMissingEpisodes(client: MissingEpisodeClient, series: LibrarySeries, season?: SourceSeasonEntry) {
+  const [expanded, expand] = useState(false);
+  const [seasonOnly, selectSeason] = useState(!!season);
+  const [specials, includeSpecials] = useState(false);
+  const [upcoming, includeUpcoming] = useState(false);
+  const [attempt, retry] = useState(0);
+  const slot = series.slotId, id = series.id;
+  const scope = seasonOnly ? season?.id : undefined;
+  const specialsOnly = !!scope && season?.number === 0;
+  const key = JSON.stringify([slot, id, scope, specialsOnly || specials, upcoming]);
+  const [navigation, move] = useState<{ key: string; offsets: number[] }>({ key, offsets: [0] });
+  const offsets = key === navigation.key ? navigation.offsets : [0];
+  const offset = offsets.at(-1)!;
+  const revision = JSON.stringify([key, offset, attempt]);
+  type Page = Awaited<ReturnType<MissingEpisodeClient['missingEpisodes']>>;
+  const [result, receive] = useState<{ revision: string; page?: Page }>();
+  const visible = expanded && !!series.canListMissingEpisodes && !!slot;
+  useEffect(() => {
+    if (!visible || !slot) return;
+    let active = true;
+    const read = async () => {
+      let start = offset;
+      while (active) {
+        const page = await client.missingEpisodes(slot, id, {
+          seasonId: scope, includeSpecials: specialsOnly || specials, includeUnaired: upcoming, offset: start,
+        });
+        if (!active) return;
+        if (page.entries.length || page.next == null) {
+          receive({ revision, page });
+          return;
+        }
+        if (page.next <= start) throw Error('response');
+        start = page.next;
+      }
+    };
+    void read().catch(() => { if (active) receive({ revision }); });
+    return () => { active = false; };
+  }, [client, slot, id, visible, revision, scope, specialsOnly, specials, upcoming, offset]);
+  const current = visible && result?.revision === revision ? result : undefined;
+  const page = current?.page, next = page?.next;
+  const reset = () => { receive(undefined); move({ key, offsets: [0] }); };
+  return {
+    visible, toggle() { reset(); expand(!expanded); },
+    seasonOnly, toggleSeason() { reset(); selectSeason(!seasonOnly); },
+    specialsOnly, specials, toggleSpecials() { reset(); includeSpecials(!specials); },
+    upcoming, toggleUpcoming() { reset(); includeUpcoming(!upcoming); },
+    entries: page?.entries ?? [], busy: visible && !current, failed: !!current && !page,
+    retry: () => retry(value => value + 1),
+    previous: offsets.length > 1 ? () => move({ key, offsets: offsets.slice(0, -1) }) : undefined,
+    next: next != null ? () => move({ key, offsets: [...offsets, next] }) : undefined,
+  };
 }
 
 export interface VideoStep {

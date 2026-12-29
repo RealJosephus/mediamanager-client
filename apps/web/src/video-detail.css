@@ -488,6 +488,15 @@ dialog.anchored-popover.season-episode-popover .anchored-popover-body { padding:
 .detail-art:has(> .detail-backdrop) + .detail-scroll .season-heading small { color: var(--mm-ink); }
 .season-heading .episode-filter { display: inline-flex; gap: 6px; align-items: center; }
 .season-heading .episode-filter[aria-pressed=true] { background-color: var(--mm-ink); color: var(--mm-surface-modal); }
+.missing-episodes { margin-block: 12px; }
+.missing-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.missing-controls .detail-term { display: inline-flex; gap: 6px; align-items: center; }
+.missing-controls [aria-pressed=true] { background-color: var(--mm-ink); color: var(--mm-surface-modal); }
+.missing-episodes ul { padding: 0; list-style: none; }
+.missing-episodes li { display: flex; align-items: start; gap: 16px; padding-block: 12px; border-block-end: 1px solid color-mix(in srgb, var(--mm-ink) 12%, transparent); }
+.missing-episodes li div { min-width: 0; overflow-wrap: anywhere; }
+.missing-episodes li img { width: clamp(88px, 22%, 200px); aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; }
+.missing-episodes p { margin-block: 8px; }
 @media (max-width: 520px) {
   .season-card { padding: 9px; }
   .season-label { font-size: 1rem; gap: 4px; }

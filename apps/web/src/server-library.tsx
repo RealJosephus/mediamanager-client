@@ -53,7 +53,7 @@ import { canPlayVideo, currentVideoSources, detailSeasons, flatSeries, editionFo
 import { PlayerEpisodes } from './player-episodes';
 import { useEpisodePage } from './episode-page';
 import type { SourceMediaCard } from '@mediamanager/plugin-sdk';
-import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, NextEpisodeButton, SeasonHeading, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, VideoPreferences, WorksDialog, type WorkVisit } from './video-detail';
+import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, MissingEpisodes, NextEpisodeButton, SeasonHeading, Seasons, MovieBackNav, SeriesSeasonSplitNav, Related, Summary, TechnicalInfo, TrackPicker, useCompactEpisodeNav, VideoPreferences, WorksDialog, type WorkVisit } from './video-detail';
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, selectLibraryQuery } from './library-search';
@@ -1850,6 +1850,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             <div className="detail-options">{playbackSource(series)}</div>
           </div>
         </Summary>}
+        {series.canListMissingEpisodes && <MissingEpisodes source={source.current} series={series} season={season}
+          locale={locales.formatLocale} key={season?.id ?? ''} />}
         {season ? visibleEpisodes && (visibleEpisodes.length ? <ul className="episode-list">{visibleEpisodes.map(entry => <Episode
             key={entry.id} entry={entry} season={season.number} busy={busy}
             spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}

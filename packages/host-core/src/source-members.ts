@@ -20,7 +20,7 @@ export const sourceMembers = {
   homeCandidates: 'method',
   editHome: 'method', updatePresentation: 'method', refreshItem: 'method', setPlayed: 'method', hideFromResume: 'method',
   approveDeviceSignIn: 'method', browseMovies: 'method', browseSeries: 'method', matchCatalog: 'method', browseTrending: 'method', catalogDetails: 'method', seriesSeasons: 'method',
-  seasonEpisodes: 'method', nextUp: 'method', details: 'method', videoExtras: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
+  seasonEpisodes: 'method', missingEpisodes: 'method', nextUp: 'method', details: 'method', videoExtras: 'method', prepare: 'method', selectQuality: 'method', refreshStream: 'method', renewMatroskaWindows: 'method',
   subtitleFonts: 'method', sampleTransfer: 'method',
   matroskaProxyBase: 'method',
   listDirectory: 'method', selectVfsVideo: 'method',

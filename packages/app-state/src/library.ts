@@ -3298,6 +3298,16 @@ export function createLibraryHub(
       return { ...show, slotId: runtime.slot.slotId, ...!runtime.session.setPlayed && { canSetPlayed: false } };
     },
 
+    async missingEpisodes(slotId: string, seriesId: string, query: import('@mediamanager/plugin-sdk').SourceMissingEpisodeQuery) {
+      const runtime = requirePlayable(slotId);
+      if (!runtime.session.missingEpisodes) throw Error('unsupported');
+      const page = await withPersonalAccess(slotId, 'online', () => runtime.session.missingEpisodes!(seriesId, query));
+      if (requirePlayable(slotId) !== runtime) throw Error('configuration-changed');
+      if (!page || !Array.isArray(page.entries) || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= query.offset))
+        throw Error('response');
+      return page;
+    },
+
     async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string): Promise<readonly LibraryEpisode[]> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');

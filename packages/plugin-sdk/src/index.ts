@@ -306,6 +306,8 @@ export interface SourceSeasonEntry extends SourceVideoArtwork {
 }
 
 export interface SourceSeriesDetail extends SourceVideoMetadata {
+  /** The source can list unavailable episodes independently of the playback queue. */
+  canListMissingEpisodes?: boolean;
   episodeOrder?: SourceEpisodeOrder;
   display?: import('./presentation.ts').SourceLibraryViewConfig['seriesDisplay'];
   episodeCount?: number;
@@ -319,6 +321,30 @@ export interface SourceSeriesDetail extends SourceVideoMetadata {
   unplayedCount?: number;
   providerIds?: ProviderIds;
   seasons: readonly SourceSeasonEntry[];
+}
+
+export interface SourceMissingEpisodeQuery {
+  seasonId?: string;
+  includeSpecials: boolean;
+  includeUnaired: boolean;
+  offset: number;
+}
+
+/** Metadata only. A provider may have no local item or playback identity. */
+export interface SourceMissingEpisode {
+  title?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  episodeNumberEnd?: number;
+  premiereDate?: string;
+  overview?: string;
+  thumbUrl?: string;
+  spoilerHidden?: boolean;
+}
+
+export interface SourceMissingEpisodePage {
+  entries: readonly SourceMissingEpisode[];
+  next: number | null;
 }
 
 export interface SourceEpisodeEntry extends SourceVideoArtwork {
@@ -1291,6 +1317,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Public metadata. Movie and series IDs can overlap within a discovery source. */
   catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string): Promise<SourceCatalogDetail>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
+  missingEpisodes?(seriesId: string, query: SourceMissingEpisodeQuery): Promise<SourceMissingEpisodePage>;
   seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;
   details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean): Promise<SourceVideoDetail>;

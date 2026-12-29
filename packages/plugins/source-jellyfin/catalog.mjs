@@ -988,6 +988,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     seriesSeasons: seriesId => client.seriesSeasons(seriesId),
     /** @param {string} seriesId @param {string} [seasonId] */
     seasonEpisodes: (seriesId, seasonId) => client.seasonEpisodes(seriesId, seasonId),
+    missingEpisodes: client.missingEpisodes,
     /** @param {number} offset */
     nextUp: offset => client.nextUp(offset),
     details: client.details,

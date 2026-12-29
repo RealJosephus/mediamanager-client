@@ -1635,6 +1635,52 @@ test('unsupported sources omit device options and only account-owned episodes se
   }
 });
 
+test('missing episode reports retain raw offsets and never grant playback identities or expose hidden artwork', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const report = connect !== jellyfin;
+    const { session } = await fixture(connect, { prefs: { hideEpisodeSpoilerInfo: 'true' },
+      config: { DisplayMissingEpisodes: !report }, pager(path, query) {
+        if (path.endsWith('/' + show)) return Response.json({ Id: show, Type: 'Series', Name: 'Orbit' });
+        if (path.endsWith('/Seasons')) return Response.json({ Items: [{ Id: a, Type: 'Season', IndexNumber: 1, Name: 'One' }] });
+        assert.equal(path, connect === mediaManager ? 'emby/Shows/Missing' : report ? 'Shows/Missing' : 'Shows/' + show + '/Episodes');
+        assert.equal(query.get(report ? 'ParentId' : 'SeasonId'), a);
+        assert.equal(query.get('UserId'), user);
+        assert.equal(query.get('StartIndex'), '3');
+        assert.equal(query.get('Fields'), 'Overview');
+        assert.equal(query.get('IncludeSpecials'), report ? 'false' : null);
+        assert.equal(query.get('IncludeUnaired'), report ? 'false' : null);
+        assert.equal(query.get('IsMissing'), report ? null : 'true');
+        assert.equal(query.has('IsUnaired'), false);
+        return Response.json({ Items: [
+          ...(report ? [] : [{ ...showCard, LocationType: 'Virtual', ParentIndexNumber: 0, IndexNumber: 1 },
+            { ...showCard, LocationType: 'Virtual', ParentIndexNumber: 1, IndexNumber: 10, PremiereDate: '2099-12-01T00:00:00Z' }]),
+          { ...showCard, Id: report ? undefined : episode, LocationType: 'Virtual', ParentIndexNumber: 1, IndexNumber: 2,
+            IndexNumberEnd: 3, PremiereDate: '2002-03-04T00:00:00Z' },
+        ], TotalRecordCount: 7 });
+      } });
+    await session.presentation!({ locale: 'en-US', television: true });
+    assert.ok((await session.seriesSeasons!(show)).canListMissingEpisodes);
+    const options = { seasonId: a, includeSpecials: false, includeUnaired: false, offset: 3 };
+    const page = await session.missingEpisodes!(show, options);
+    assert.equal(page.next, report ? 4 : 6);
+    assert.equal(page.entries.length, 1);
+    assert.equal(page.entries[0]?.episodeNumberEnd, 3);
+    assert.equal(page.entries[0]?.premiereDate, '2002-03-04T00:00:00Z');
+    assert.equal(Object.hasOwn(page.entries[0]!, 'id'), false);
+    assert.doesNotMatch(JSON.stringify(page), /test-token/);
+    if (connect === emby) assert.doesNotMatch(JSON.stringify(page), /ending-frame|secret ending/);
+    else assert.equal(page.entries[0]?.overview, showCard.Overview);
+    await assert.rejects(session.missingEpisodes!(show, { ...options, offset: -1 }), /request/);
+    await assert.rejects(session.missingEpisodes!(show, { ...options, seasonId: '../other' }), /response/);
+  }
+  const legacy = await fixture(emby, { version: '4.8.0.58' });
+  await legacy.session.presentation!({ locale: 'en-US', television: false });
+  await assert.rejects(legacy.session.missingEpisodes!(show, { includeSpecials: true, includeUnaired: true, offset: 0 }), /unsupported/);
+  const hidden = await fixture(jellyfin, { config: { DisplayMissingEpisodes: false } });
+  await hidden.session.presentation!({ locale: 'en-US', television: false });
+  await assert.rejects(hidden.session.missingEpisodes!(show, { includeSpecials: true, includeUnaired: true, offset: 0 }), /unsupported/);
+});
+
 test('specials and multi-episode files retain their order and spoilers require explicit per-request consent', async () => {
   const special = { ...showCard, Id: song, ParentIndexNumber: 0, IndexNumber: 4, AirsBeforeSeasonNumber: 1, AirsBeforeEpisodeNumber: 1 };
   const entry = { ...showCard, ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2, SeriesPrimaryImageTag: 'show-poster',

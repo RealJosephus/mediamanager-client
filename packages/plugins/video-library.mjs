@@ -125,7 +125,9 @@ export function videoLibrary(options) {
   let editorLocale;
   /** @type {Map<string, Row[]>} */
   const seasons = new Map();
-  const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale) {
+  let canListMissingEpisodes = native;
+  const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale, missing) {
+    canListMissingEpisodes = missing;
     model = next; config = settings; policy = access; editorLocale = locale; seasons.clear();
   } });
   /** @param {string} path @param {AbortSignal} [signal] */
@@ -256,7 +258,7 @@ export function videoLibrary(options) {
     const all = list(result.Items);
     seasons.set(seriesId, all);
     return { ...value, ...metadata(show, value, root), display: model?.library.seriesDisplay, episodeOrder: episodeOrder(show),
-      episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
+      canListMissingEpisodes, episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
         const item = card({ ...row, Type: 'Season' });
         return item ? [{ ...item, name: item.title, number: count(row.IndexNumber),
           canSetPlayed: item.canSetPlayed === true && row.Type === 'Season' && isId(item.id) && key(item.id) !== key(seriesId)
@@ -264,6 +266,48 @@ export function videoLibrary(options) {
           episodeCount: count(row.RecursiveItemCount) ?? count(row.ChildCount) }] : [];
       }) };
   }
+  /** @type {NonNullable<Session['missingEpisodes']>} */
+  async function missingEpisodes(seriesId, { seasonId, includeSpecials, includeUnaired, offset }) {
+    if (!canListMissingEpisodes) throw Error('unsupported');
+    const id = pathId(seriesId);
+    if (seasonId !== undefined) pathId(seasonId);
+    if (count(offset) === undefined || typeof includeSpecials !== 'boolean' || typeof includeUnaired !== 'boolean') throw Error('request');
+    const report = native || variant;
+    const params = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview',
+      EnableTotalRecordCount: 'true', Limit: String(pageSize), StartIndex: String(offset) });
+    if (report) {
+      params.set('ParentId', seasonId ?? seriesId);
+      params.set('IncludeSpecials', String(includeSpecials));
+      params.set('IncludeUnaired', String(includeUnaired));
+    } else {
+      // The recursive series folder query explicitly removes virtual items.
+      if (seasonId) params.set('SeasonId', seasonId);
+      params.set('IsMissing', 'true');
+    }
+    const endpoint = native ? 'emby/Shows/Missing' : variant ? 'Shows/Missing' : 'Shows/' + id + '/Episodes';
+    const page = await get(endpoint + '?' + params);
+    const rows = list(page.Items), total = count(page.TotalRecordCount), end = offset + rows.length;
+    if (page.StartIndex != null && page.StartIndex !== offset || !Number.isSafeInteger(end) || rows.length > pageSize
+      || !rows.length && total !== undefined && offset < total) throw Error('response');
+    const entries = rows.flatMap(row => {
+      if (row.Type != null && row.Type !== 'Episode' || !report && row.LocationType !== 'Virtual' && row.IsMissing !== true)
+        throw Error('response');
+      const seasonNumber = count(row.ParentIndexNumber), episodeNumber = count(row.IndexNumber);
+      if (seasonNumber === 0 && !includeSpecials) return [];
+      const title = typeof row.Name === 'string' && row.Name.trim() ? row.Name : undefined;
+      if (!title && episodeNumber === undefined) throw Error('response');
+      const premiereDate = typeof row.PremiereDate === 'string' && Number.isFinite(Date.parse(row.PremiereDate)) ? row.PremiereDate : undefined;
+      if (!report && !includeUnaired && (row.IsUnaired === true || premiereDate && Date.parse(premiereDate) >= Date.now())) return [];
+      const spoilerHidden = !!model?.settings.hideSpoilers && row.UserData?.Played !== true;
+      return [{ title: spoilerHidden ? undefined : title, seasonNumber, episodeNumber, episodeNumberEnd: count(row.IndexNumberEnd), premiereDate, spoilerHidden,
+        overview: !spoilerHidden && typeof row.Overview === 'string' ? row.Overview : undefined,
+        thumbUrl: spoilerHidden ? undefined : image(root, row.Id, 'Primary', row.ImageTags?.Primary, 560) ??
+          image(root, row.Id, 'Thumb', row.ImageTags?.Thumb, 560) ?? image(root, row.Id, 'Backdrop', row.BackdropImageTags?.[0], 560) }];
+    });
+    // The offset belongs to the source page, including any locally hidden specials.
+    return { entries, next: (total !== undefined && total >= end ? end < total : rows.length === pageSize) ? end : null };
+  }
+
   /** @type {NonNullable<Session['seasonEpisodes']>} */
   async function seasonEpisodes(seriesId, seasonId) {
     const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds,CanDownload' });
@@ -541,7 +585,7 @@ export function videoLibrary(options) {
   /** @param {Row} row */
   const editEntry = row => itemEditor(row, model ? policy : options.loginPolicy ?? {}, variant, editorLocale);
   const photos = photoLibrary({ ...options, get, items, editor: editEntry });
-  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, nextUp,
+  return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, missingEpisodes, nextUp,
     details, receiverMedia, receiverPreview, videoExtras, audioTimeline };
 }
 

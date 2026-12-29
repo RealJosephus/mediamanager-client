@@ -3252,6 +3252,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const seriesId = '1'.repeat(32), s1Id = '2'.repeat(32), s2Id = '3'.repeat(32), ep1Id = '4'.repeat(32), ep2Id = '5'.repeat(32), ep3Id = '6'.repeat(32);
   const playlist = { Id: 'c'.repeat(32), Type: 'Playlist', Name: 'Screening order', IsFolder: true, Etag: 'festival-2026' };
   const screeningOrder = [ep2Id, ep1Id, ep1Id, ep3Id, ep2Id];
+  let reportAttempts = 0;
   const finalStop = Promise.withResolvers(), refreshing = Promise.withResolvers();
   const releaseStop = Promise.withResolvers(), releaseViews = Promise.withResolvers();
   t.after(() => { releaseStop.resolve(); releaseViews.resolve(); });
@@ -3291,6 +3292,14 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       json(200, { User: { Id: user, Name: 'Series viewer', Policy: { SyncPlayAccess: 'CreateAndJoinGroups' } },
         AccessToken: token, ServerId: 'film-server' });
       return;
+    }
+    if (url.pathname === '/media/emby/Shows/Missing') {
+      if (!reportAttempts++) return json(503, {});
+      const start = Number(url.searchParams.get('StartIndex'));
+      const next = url.searchParams.get('IncludeUnaired') === 'true';
+      const gap = { ParentIndexNumber: 1, IndexNumber: 4, Name: 'The lost shuttle', Overview: 'The voyage continues.' };
+      return json(200, { Items: start ? [{ ...gap, IndexNumber: 5, Name: 'The return journey' }] : [gap],
+        TotalRecordCount: next ? 2 : 1 });
     }
     if (url.pathname === '/media/Items/' + ep1Id + '/Images/Backdrop/0') return res.writeHead(404).end();
     if (url.pathname.endsWith('/Images/Backdrop/0') || url.pathname === '/media/Items/' + ep1Id + '/Images/Primary') {
@@ -3538,6 +3547,25 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const seasonGrid = page.locator('.season-grid');
   const seasonTwo = seasonGrid.getByRole('button', { name: /Season 2/ });
   assert.equal(await page.locator('.episode-list').count(), 0);
+  assert.equal(requests.some(({ url }) => url.pathname.endsWith('/Episodes')), false);
+  const missing = page.locator('.missing-episodes');
+  const report = name => missing.getByRole('button', { name, exact: true });
+  assert.equal(reportAttempts, 0);
+  await report('Missing episodes').press('Enter');
+  await report('Retry').click();
+  await missing.getByText('The voyage continues.').waitFor();
+  assert.equal(await missing.locator('li button:visible').count(), 0);
+  await report('Include unaired episodes').press('Space');
+  await report('Next').click();
+  await missing.getByText(/The return journey/).waitFor();
+  const lastReport = requests.filter(row => row.url.pathname.endsWith('/Shows/Missing')).at(-1).url;
+  assert.equal(lastReport.searchParams.get('ParentId'), seriesId);
+  assert.equal(lastReport.searchParams.get('UserId'), user);
+  assert.equal(lastReport.searchParams.get('StartIndex'), '1');
+  await report('Previous').click();
+  await missing.getByText(/The lost shuttle/).waitFor();
+  await report('Missing episodes').click();
+  assert.equal(await missing.locator('li').count(), 0);
   assert.equal(requests.some(({ url }) => url.pathname.endsWith('/Episodes')), false);
   assert.ok(await seasonTwo.getByText('New orbit.').isVisible());
   assert.ok(await seasonTwo.evaluate(card => card.querySelector('.season-label').getBoundingClientRect().left >

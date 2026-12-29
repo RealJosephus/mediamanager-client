@@ -250,8 +250,9 @@ export function openLibrarySource(host?: LibraryHost) {
     episodes: {
       seriesSeasons: (...args) => call('seriesSeasons', ...args),
       seasonEpisodes: (...args) => call('seasonEpisodes', ...args),
+      missingEpisodes: (...args) => call('missingEpisodes', ...args),
       details: (...args) => call('details', ...args),
-    } satisfies Pick<Hub, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
+    } satisfies Pick<Hub, 'seriesSeasons' | 'seasonEpisodes' | 'missingEpisodes' | 'details'>,
     video: {
       details: (...args) => call('details', ...args),
       videoExtras: (...args) => call('videoExtras', ...args),

@@ -9,7 +9,7 @@ import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
 import { syncItemAction } from '@mediamanager/app-state/sync-play-view';
 import { chapterOption, resumeChapterIndex } from '@mediamanager/app-state/timeline';
 import { discoveryVideo, useDiscoverySeasons, displayTrack, editionFor, episodeLabels, formatEpisodeTag, finishTime, mediaBadges, mediaFacts, mediaTrackGroups, playbackSourceChoices, resumeAt, useExtra, videoParts,
-  seasonHeading, trailerLinks, useCredits, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
+  missingEpisodeLabel, seasonHeading, trailerLinks, useCredits, useMissingEpisodes, useWatchHistory, videoActions, workTerms, type DiscoveryVideo, type EpisodeContext, type Preselection, type VideoActions, type VideoItem, type WorkSelection } from '@mediamanager/app-state/video';
 import type { LibraryEpisode, LibraryMovie, LibrarySeries, MergedCatalogEntry, MergedSourceRef } from '@mediamanager/app-state/library';
 import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, SourceVideoExtra } from '@mediamanager/plugin-sdk';
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
@@ -184,6 +184,53 @@ function ExtraRow({ page, title, open, optional, poster, target }: {
       {page.more && <Action rail label={t(page.failed ? 'common:retry' : 'home:more')} press={page.load} />}
     </ScrollView>
   </View>;
+}
+
+function MissingEpisodes({ hub, show, busy, locale }: { hub: Hub; show: EpisodeContext; busy: boolean; locale?: string }) {
+  const t = useMessages(), season = show.detail.seasons.find(row => row.id === show.seasonId);
+  const page = useMissingEpisodes(hub, show.detail, season);
+  const title = t('library:missingEpisodes');
+  const [selected, select] = useState<(typeof page.entries)[number]>();
+  const first = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+  function navigate(move: () => void) {
+    first.current?.requestTVFocus?.();
+    select(undefined);
+    move();
+  }
+  return <>
+    <Action label={title} disabled={busy} press={page.toggle} />
+    {page.visible && <Panel nested title={show.detail.title + ' · ' + title} close={page.toggle}>
+      <View className="flex-row flex-wrap gap-3">
+        {season && <Action multiple checked={page.seasonOnly} label={t('library:thisSeasonOnly')} press={page.toggleSeason} />}
+        {!page.specialsOnly && <Action multiple checked={page.specials} label={t('library:includeSpecials')} press={page.toggleSpecials} />}
+        <Action multiple ref={first} checked={page.upcoming} label={t('library:includeUpcoming')} press={page.toggleUpcoming} />
+      </View>
+      {page.busy ? <Text accessibilityLiveRegion="polite" className="text-secondary text-xl">{t('library:loading')}</Text>
+        : page.failed ? <View className="items-start gap-3">
+          <Text accessibilityRole="alert" className="text-red-200 text-xl">{t('library:requestError')}</Text>
+          <Action label={t('common:retry')} press={page.retry} />
+        </View> : !page.entries.length ? <Text className="text-secondary text-xl">{t('library:noMissingEpisodes')}</Text> :
+        page.entries.map((row, index) => {
+          const label = missingEpisodeLabel(row, locale);
+          return <View key={index} className="flex-row items-start gap-4">
+            {!!row.thumbUrl && !row.spoilerHidden && <Image source={{ uri: row.thumbUrl }} style={{ width: 176, height: 99, borderRadius: 8 }} />}
+            <View className="flex-1 gap-2">
+              <Pressable focusable accessibilityLabel={label} onFocus={() => select(row)}
+                onPress={() => select(row)} style={focusBounds}>
+                {({ focused }) => <View style={[{ padding: 8, borderRadius: 8 }, focused && styles.focused]}>
+                  <Text className="text-ink text-xl font-semibold">{label}</Text>
+                </View>}
+              </Pressable>
+              {selected === row && !!row.overview && !row.spoilerHidden && <Synopsis text={row.overview} />}
+            </View>
+          </View>;
+        })}
+      {!page.busy && <View className="flex-row gap-3">
+        {page.previous && <Action label={t('home:previous')} press={() => navigate(page.previous!)} />}
+        {page.next && <Action label={t('home:next')} press={() => navigate(page.next!)} />}
+      </View>}
+    </Panel>}
+  </>;
 }
 
 function RemoteTrailers({ item }: { item: Item | SourceCatalogDetail }) {
@@ -491,6 +538,8 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
           label={t('library:season')} selected={[show.show.seasonId ?? '']} disabled={busy}
           choices={show.show.detail.seasons.map(row => ({ label: seasonHeading(row, show.show.detail.title).text, value: row.id }))} choose={show.season} />}
         {show.seasonAction && <Action label={show.seasonAction.label} disabled={busy} press={show.seasonAction.press} />}
+        {show.show.detail.canListMissingEpisodes && <MissingEpisodes hub={hub} show={show.show} busy={busy} locale={props.formatLocale}
+          key={JSON.stringify([show.show.detail.slotId, show.show.detail.id, show.show.seasonId])} />}
       </View>
       {!show.show.episodes.length && <Text className="text-secondary text-lg">{t('library:noEpisodes')}</Text>}
     </>}

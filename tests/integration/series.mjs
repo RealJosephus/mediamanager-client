@@ -61,6 +61,15 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
   assert.ok(full);
   const { season, episodes, sibling, more } = full;
   const entire = [...episodes, ...more];
+  if (typeof catalog.presentation === 'function') await catalog.presentation({ television: false, locale: 'en-US' });
+  const detail = await catalog.seriesSeasons(show.id);
+  if (detail.canListMissingEpisodes) {
+    for (const seasonId of [undefined, season.id]) {
+      const gaps = await catalog.missingEpisodes(show.id, { seasonId, includeSpecials: false, includeUnaired: false, offset: 0 });
+      assert.deepEqual(gaps, { entries: [], next: null });
+    }
+    assert.deepEqual((await catalog.seasonEpisodes(show.id, season.id)).map(row => row.id), episodes.map(row => row.id));
+  }
   assert.deepEqual(episodes.map(row => row.episodeNumber), [1, 2, 3]);
   assert.ok(episodes.every(row => row.seriesId === show.id && row.seasonId === season.id && row.seasonNumber === 1 && row.playable));
   assert.ok(more.every(row => row.seriesId === show.id && row.seasonId === sibling.id && row.seasonNumber === 2 && row.playable));

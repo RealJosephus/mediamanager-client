@@ -285,6 +285,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'browseSeries': return hub.browseSeries(...command.args);
     case 'seriesSeasons': return hub.seriesSeasons(...command.args);
     case 'seasonEpisodes': return hub.seasonEpisodes(...command.args);
+    case 'missingEpisodes': return hub.missingEpisodes(...command.args);
     case 'nextUp': return hub.nextUp(...command.args);
     case 'videoExtras': return hub.videoExtras(...command.args);
     case 'browseFiles': return hub.browseFiles(...command.args);
