@@ -23,7 +23,7 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
-import { recordingList, recorderTimers } from '../recording.mjs';
+import { recordingList, recorderTimers, growingSource } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
@@ -331,7 +331,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   }
   /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
   /** @typedef {'DirectPlay' | 'DirectStream' | 'Transcode'} PlayMethod */
-  /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: TrackSelection }} PlaybackSession */
+  /** @typedef {{ id: string, itemId: string, sourceId: string, playMethod: PlayMethod, isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: TrackSelection }} PlaybackSession */
   /** @type {PlaybackSession | undefined} */
   let playback;
   /** @type {typeof playback} */
@@ -360,7 +360,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       // The public session list carries the queue occurrence, not PlaySessionId.
       ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id, PlaylistItemId: session.id,
       PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
-      CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
+      CanSeek: !session.isLive && !session.growing, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
       AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.burned ?? session.tracks?.subtitle,
     }) });
   }
@@ -778,8 +778,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
           const sources = /** @type {NegotiatedSource[]} */ (Array.isArray(result.MediaSources) ? result.MediaSources : [])
             .filter(candidate => validSourceId(candidate?.Id) && !candidate.RequiresOpening && Array.isArray(candidate.MediaStreams));
-          const source = sources.find(candidate => sourceKey(candidate.Id) === sourceKey(pinned ?? itemId))
-            ?? (pinned === undefined ? sources[0] : undefined);
+          const preferred = pinned ?? (options.growingRecording ? growingSource(sources) : undefined);
+          const source = sources.find(candidate => sourceKey(candidate.Id) === sourceKey(preferred ?? itemId))
+            ?? (preferred === undefined ? sources[0] : undefined);
           if (result.ErrorCode || !source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
           /** @typedef {{ Type: string, Index?: number, Path?: string, SupportsDirectPlay?: boolean, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
           const streams = /** @type {Stream[]} */ (source.MediaStreams);
@@ -830,6 +831,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const { result, source, streams, metadata, video, audioStreams, audio, containers, associated, associatedTracks,
           localSidecars, format, decoder, canDirectPlayLocally, useDirectPlay, container, remux, transcode, subtitles, primary } = plan;
         const { subtitleIndices, externalSubtitles, burned } = subtitles;
+        const growing = options.growingRecording === true && source.IsInfiniteStream === true;
         const fontAttachments = editionFonts(source.MediaAttachments, itemId, String(source.Id), root, token, resolveServerUrl);
         const sourceBitrate = typeof source.Bitrate === 'number' && Number.isFinite(source.Bitrate) && source.Bitrate > 0 ? source.Bitrate : undefined;
         const audioIndices = embeddedIndices(streams, 'Audio');
@@ -848,7 +850,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             return [{ ...file, url: url.href }];
           }) : [];
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, video);
-          playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: String(source.Id), playMethod: remux ? 'DirectStream' : 'DirectPlay',
+          playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: String(source.Id), playMethod: remux ? 'DirectStream' : 'DirectPlay',
             activeEncoding: remux, started: false, position, paused: false, tracks: { audio: audioIndex } };
           const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream' + (remux ? '.' + container : ''), root);
           if (!remux) url.searchParams.set('Static', 'true');
@@ -867,7 +869,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
-            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, ...delivery, matroskaWindows,
+            ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, ...delivery, matroskaWindows,
             recovery: recovery(source, playback.playMethod, metadata.protectedContent),
             contentType: format?.codec === 'h264' ? 'video/mp4' : format?.mime,
             extension: decoder?.extension, hasAudio: Boolean(audio),
@@ -888,10 +890,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, video);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: String(source.Id), playMethod,
+        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: String(source.Id), playMethod,
           activeEncoding: true, started: false, position, paused: false };
         return {
-          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
+          ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
           audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
           ...(associatedTracks.length ? { serverAudioSelection: true } : {}),

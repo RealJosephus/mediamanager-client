@@ -1,6 +1,18 @@
 // @ts-check
 import { strongETag } from './media-browser-configuration.mjs';
 
+/**
+ * An active recording can have both its ordinary library file and a stream
+ * that follows the writer. Never open a second tuner or use an encoder URL
+ * as a client address. Let the usual playback negotiation choose a route.
+ * @param {readonly Record<string, any>[]} sources
+ */
+export function growingSource(sources) {
+  const live = sources.filter(source => source?.IsInfiniteStream === true && !source.RequiresOpening &&
+    !source.RequiresClosing && !source.LiveStreamId && !source.IsPlaceHolder && typeof source.Id === 'string' && source.Id.trim());
+  return live.length === 1 ? /** @type {string} */ (live[0]?.Id) : undefined;
+}
+
 /** @param {unknown} value */
 function seconds(value) {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < -2147483648 || value > 2147483647) throw new Error('response');

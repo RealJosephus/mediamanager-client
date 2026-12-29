@@ -239,6 +239,47 @@ for (const profile of profiles) {
     assert.equal(signals.at(-1)?.aborted, false);
   });
 
+  test(profile.name + ' follows a growing recording without opening a tuner or treating the library file as live', async t => {
+    const capture = '9'.repeat(32), supported = ['application/vnd.apple.mpegurl'];
+    const video = { Container: 'mp4', Protocol: 'File', DefaultAudioStreamIndex: 1,
+      MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] };
+    const { session, requests } = await fixture(profile, ({ path }) => {
+      if (path === 'Items/' + channelId + '/PlaybackInfo') return Response.json({
+        PlaySessionId: playId, MediaSources: [
+          { ...video, Id: channelId, SupportsDirectPlay: true, SupportsDirectStream: true },
+          { ...video, Id: sourceId, IsInfiniteStream: true, RequiresOpening: true, OpenToken: 'do-not-open' },
+          { ...video, Id: capture, Container: 'ts', IsInfiniteStream: true, SupportsDirectPlay: false, SupportsDirectStream: false,
+            SupportsTranscoding: true, TranscodingContainer: 'ts', TranscodingSubProtocol: 'hls',
+            EncoderPath: 'http://127.0.0.1:8096/LiveTv/LiveRecordings/' + capture + '/stream',
+            TranscodingUrl: '/Videos/' + channelId + '/master.m3u8?MediaSourceId=' + capture + '&ApiKey=test-token' },
+        ],
+      });
+      if (path === 'Videos/ActiveEncodings' || path.startsWith('Sessions/')) return empty();
+      throw new Error('Unexpected request ' + path);
+    });
+    t.after(() => session.signOut());
+    const live = await session.prepare!(channelId, 0, supported, true, { growingRecording: true });
+    assert.equal(live.mediaSourceId, capture);
+    assert.ok(live.isHls && live.isLive);
+    assert.equal(new URL(live.url).origin, 'https://guide.invalid');
+    assert.equal(new URL(live.url).searchParams.get('MediaSourceId'), capture);
+    await session.update!(live.id, 'start', 0, false);
+    await session.update!(live.id, 'stop', 5, true);
+    const report = requests.find(row => row.path === 'Sessions/Playing')?.body;
+    assert.deepEqual([report?.MediaSourceId, report?.CanSeek, report?.LiveStreamId], [capture, false, undefined]);
+    const cleanup = requests.filter(row => row.path === 'Videos/ActiveEncodings');
+    assert.equal(cleanup.length, 1);
+    assert.equal(cleanup[0]!.url.searchParams.get(profile.name === 'Emby' ? 'PlaySessionId' : 'playSessionId'), live.id);
+    const file = await session.prepare!(channelId, 0, supported, true, { growingRecording: true, mediaSourceId: channelId });
+    assert.equal(file.mediaSourceId, channelId);
+    assert.ok(!file.isLive);
+    await session.update!(file.id, 'stop', 0, true);
+    const movie = await session.prepare!(channelId, 0, supported, true);
+    assert.equal(movie.mediaSourceId, channelId);
+    await session.update!(movie.id, 'stop', 0, true);
+    assert.equal(requests.some(row => row.path.startsWith('LiveStreams/')), false);
+  });
+
   test(profile.name + ' distinguishes DASH manifests from their MP4 segments for movies and live channels', async () => {
     let live = false;
     const { session } = await fixture(profile, ({ path }) => {

@@ -18,7 +18,7 @@ import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
-import { recordingList, recorderTimers } from '../recording.mjs';
+import { recordingList, recorderTimers, growingSource } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
@@ -281,7 +281,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   const userId = String(login.User.Id);
   const serverId = [login.ServerId, login.User.ServerId, login.SessionInfo?.ServerId].find(id => typeof id === 'string' && id.trim()) ?? '';
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -324,7 +324,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
-        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
+        CanSeek: !session.isLive && !session.growing, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output),
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.burned ?? session.tracks?.subtitle,
       }),
     });
@@ -667,7 +667,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         if (!guid.test(itemId) || (options.mediaSourceId !== undefined && !validSourceId(options.mediaSourceId))) throw new Error('response');
         // Jellyfin filters the response by MediaSourceId. An unpinned item can
         // have a different source ID. Track indices, however, belong to one edition.
-        const requestedSourceId = options.mediaSourceId ?? (requestedAudio === undefined ? undefined : itemId.replace(/-/g, ''));
+        const requestedSourceId = options.mediaSourceId ?? (requestedAudio === undefined || options.growingRecording ? undefined : itemId.replace(/-/g, ''));
         const startTicks = playbackTicks(position);
         await finish().catch(() => undefined);
         const formats = directFormats.filter(format => supported.includes(format.mime));
@@ -710,9 +710,10 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             }),
           })).json();
           const sources = Array.isArray(result.MediaSources) ? result.MediaSources : [];
+          const preferred = pinned ?? (options.growingRecording ? growingSource(sources) : undefined);
           const source = sources.find(/** @param {{ Id?: string }} c */ c =>
-            validSourceId(c?.Id) && matchesSource(c.Id, pinned ?? itemId))
-            ?? (pinned === undefined ? sources.find(/** @param {{ Id?: string }} c */ c => validSourceId(c?.Id)) : undefined);
+            validSourceId(c?.Id) && matchesSource(c.Id, preferred ?? itemId))
+            ?? (preferred === undefined ? sources.find(/** @param {{ Id?: string }} c */ c => validSourceId(c?.Id)) : undefined);
           if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
           if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
           if (result.ErrorCode || !source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
@@ -756,6 +757,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const { subtitleIndices, externalSubtitles, burned } = subtitles;
         const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } = profile;
         const metadata = videoMetadata(source);
+        const growing = options.growingRecording === true && source.IsInfiniteStream === true;
         const fontAttachments = editionFonts(source.MediaAttachments, itemId, source.Id, root, token, resolveServerUrl);
         const audioIndices = embeddedIndices(streams, 'Audio');
         const { tracks: externalTracks } = metadata.protectedContent || source.IsInfiniteStream
@@ -766,7 +768,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const audioIndex = audio?.Index !== undefined && audioTracks.some(track => track.index === audio.Index) ? audio.Index : audioIndices[0];
         if (direct || remux) {
           const qualities = buildQualities(sourceBitrate, true, Boolean(source.SupportsTranscoding && canPlayHls && videoTranscoding), undefined, videoStream);
-          playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id, playMethod: remux ? 'DirectStream' : 'DirectPlay',
+          playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: source.Id, playMethod: remux ? 'DirectStream' : 'DirectPlay',
             activeEncoding: remux, started: false, position, paused: false, tracks: { audio: audioIndex } };
           const url = direct && http ? http : new URL('Videos/' + encodeURIComponent(itemId) + '/stream' + (remux ? '.' + container : ''), root);
           if (url !== http) {
@@ -780,7 +782,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             url.searchParams.set('ApiKey', token);
           }
           return {
-            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
+            ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
             recovery: recovery(source, playback.playMethod, metadata.protectedContent),
             ...(direct && !http && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
@@ -811,10 +813,10 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, videoStream);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
+        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
-          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
+          ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
           recovery: recovery(source, playback.playMethod, metadata.protectedContent),
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary),

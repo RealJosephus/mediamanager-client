@@ -693,6 +693,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), decoder)
           : await active.recovery.prepare(options.previous, recoveryId => source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           decoder, {
+            ...(movie.type === 'recording' && movie.inProgress && { growingRecording: true }),
             mediaSourceId: options.previous?.mediaSourceId ?? (!movie.versionIdIsPlaceholder ? movie.versionId :
               resolvedEdition.current?.item === movie.id && resolvedEdition.current.slot === movie.slotId ? resolvedEdition.current.id : undefined),
             preferSeparateSubtitles: (restore?.tracks.secondary ?? -1) >= 0 || !!restore?.tracks.manifestSecondary || !!restore?.tracks.samiSecondary || undefined,

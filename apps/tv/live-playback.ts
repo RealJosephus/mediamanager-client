@@ -75,6 +75,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
       if (!localRecovery) {
         const { position, mediaSourceId, quality, restoreAudio, restoreSubtitle } = restore;
         const stream = recording ? await recovery.prepare(from, id => hub.prepare(item.id, position, supported, true, {
+          ...(recording.inProgress && { growingRecording: true }),
           slotId, mediaSourceId, qualityId: quality?.id, preferredTier: from?.preferredTier, recoveryId: id,
           audioStreamIndex: restoreAudio, subtitleStreamIndex: restoreSubtitle,
           preferSeparateSubtitles: (restore.delays?.secondaryIndex ?? -1) >= 0 || !!restore.delays?.manifestSecondary || !!restore.delays?.samiSecondary || undefined,

@@ -69,6 +69,17 @@ export async function activeRecording(t, { address, username, password, media, f
             [id, programId, channelId, 'InProgress', false]);
         }
         assert.ok((await recorder.details(id)).versions.every(version => !version.downloadable));
+        const stream = await recorder.prepare(id, 0, ['application/vnd.apple.mpegurl'], true, { growingRecording: true });
+        try {
+          assert.ok(stream.isLive && stream.mediaSourceId && stream.mediaSourceId !== id);
+          const url = new URL(stream.url);
+          assert.equal(url.origin, address);
+          assert.ok(!url.pathname.includes('/LiveRecordings/'));
+          assert.equal(writers.size, 1);
+          await recorder.update(stream.id, 'start', 0, false);
+          await recorder.update(stream.id, 'progress', 2, false);
+        } finally { await recorder.update(stream.id, 'stop', 2, true); }
+        assert.equal(writers.size, 1);
         await assert.rejects(recorder.cancelRecordingTimer(timerId, false, { ...reviewed, recordingId: programId }), /timer-changed/);
         assert.deepEqual(deletes, []);
         await recorder.cancelRecordingTimer(timerId, false, reviewed);

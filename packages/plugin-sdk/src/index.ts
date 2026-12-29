@@ -628,6 +628,9 @@ export interface SourceQualityRequest {
 }
 
 export interface SourcePrepareOptions {
+  /** Prefer an available live read of the recording while the writer is active.
+   * An explicit mediaSourceId still selects that exact source. */
+  growingRecording?: boolean;
   /** An opaque alternative advertised by the last prepared stream. */
   recoveryId?: string;
   /** Source track index. -1 explicitly disables subtitles. */

@@ -796,7 +796,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       const username = 'DVR operator', password = randomUUID();
       const operator = await (await provision('/Users/New', { Name: username, Password: password })).json();
       await provision('/Users/' + operator.Id + '/Policy', { ...operator.Policy, IsAdministrator: false,
-        EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableContentDownloading: true, EnableAllFolders: true });
+        EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableContentDownloading: true, EnableAllFolders: true,
+        EnableMediaPlayback: true, EnableVideoPlaybackTranscoding: true, EnableAudioPlaybackTranscoding: true, EnablePlaybackRemuxing: true });
       const capture = await activeRecording(child, { address, username, password, file: mkvFile, media,
         read: () => readConfiguration('/LiveTv'), save: config => provision('/System/Configuration/LiveTv', config) });
       const recorder = await connectSource({ address, username, password }, {

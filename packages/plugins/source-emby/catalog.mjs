@@ -12,7 +12,7 @@ import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
-import { recordingList, recorderTimers } from '../recording.mjs';
+import { recordingList, recorderTimers, growingSource } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
@@ -367,7 +367,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return info;
   }
 
-  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
+  /** @type {{ id: string, itemId: string, sourceId: string, playMethod: 'DirectPlay' | 'DirectStream' | 'Transcode', isLive?: boolean, growing?: boolean, readRequested?: boolean, liveStreamId?: string, activeEncoding: boolean, started: boolean, position: number, paused: boolean, output?: PlaybackOutput, fontAttachments?: ReturnType<typeof editionFonts>, burned?: number, tracks?: { audio?: number, subtitle?: number } } | undefined} */
   let playback;
   /** @type {typeof playback} */
   let queuedMusic;
@@ -439,7 +439,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       body: JSON.stringify({
         ItemId: session.itemId, MediaSourceId: session.sourceId, PlaySessionId: session.id,
         PositionTicks: playbackTicks(session.position), IsPaused: session.paused, PlayMethod: session.playMethod,
-        CanSeek: !session.isLive, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output, 'Shuffle'),
+        CanSeek: !session.isLive && !session.growing, LiveStreamId: session.liveStreamId, ...playbackOutput(session.output, 'Shuffle'),
         AudioStreamIndex: session.tracks?.audio, SubtitleStreamIndex: session.burned ?? session.tracks?.subtitle,
       }),
     });
@@ -866,10 +866,11 @@ export async function connectEmby({ address, username, password, deviceId, versi
           }
           // Keep explicit editions pinned. Otherwise prefer a compatible server
           // stream to opening an encoder for the first listed edition.
+          const preferred = pinned ?? (options.growingRecording ? growingSource(result.MediaSources) : undefined);
           const candidates = [];
           for (const source of result.MediaSources) {
             if (!isSafePathSegment(source?.Id) || source.RequiresOpening || source.IsPlaceHolder ||
-              (pinned !== undefined && sourceKey(source.Id) !== sourceKey(pinned))) continue;
+              (preferred !== undefined && sourceKey(source.Id) !== sourceKey(preferred))) continue;
             const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
             const streamUrl = typeof source.StreamUrl === 'string' ? source.StreamUrl.trim() : '';
             const directUrl = source.SupportsDirectStream === true && typeof source.DirectStreamUrl === 'string'
@@ -904,6 +905,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const { result, source, profile, streamUrl, playlist, stream, original, transcode, subtitles, primary } = plan;
         const { subtitleIndices, externalSubtitles, burned } = subtitles;
         const { streams, videoStream, audioStreams, audio, containers, matchedFormat, matchedDecoder, canDirectPlayLocally } = profile;
+        const growing = options.growingRecording === true && source.IsInfiniteStream === true;
         const fontAttachments = editionFonts(streams, itemId, source.Id, root, token, resolveEmbyUrl, true);
         const metadata = videoMetadata(source);
         /** @param {'DirectPlay' | 'DirectStream' | 'Transcode'} method @param {URL} url */
@@ -955,11 +957,11 @@ export async function connectEmby({ address, username, password, deviceId, versi
           // Keep local track selection and authorized MKV windows for the
           // same file, whether Emby or the plugin assembled the endpoint.
           const originalFile = source.SupportsDirectPlay === true && !streamUrl && original;
-          playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id,
+          playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: source.Id,
             playMethod: streamUrl ? 'Transcode' : directStream ? 'DirectStream' : 'DirectPlay',
             activeEncoding: !!streamUrl || playlist, started: false, position, paused: false, tracks: { audio: audioIndex } };
           return {
-            ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
+            ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
             recovery: recovery(playback.playMethod, url),
             ...(originalFile && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
               && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
@@ -988,10 +990,10 @@ export async function connectEmby({ address, username, password, deviceId, versi
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, videoStream);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        playback = { id: result.PlaySessionId, itemId, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
+        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
-          ...metadata, id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
+          ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
           recovery: recovery(playback.playMethod, url),
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
