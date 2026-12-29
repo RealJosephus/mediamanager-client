@@ -4709,10 +4709,17 @@ async function openNativeWorkspace(t, visits = 0, { hasTouch = false, transfers,
     let title = null;
     const shader = window.shader = { document: '4-3-2-1', media: 1, video: 'available', tier: 'fast', starts: 0 };
     window.saved = values;
+    const providers = window.providers = new Map();
     window.__TAURI_INTERNALS__ = { invoke: async (method, { request: r } = {}) => {
       if (method === 'playback_status') return { title, time: 0, duration: 60, ended: false, paused: true };
       if (method === 'stop') { entries.push({ operation: 'stop' }); title = null; return; }
       if (method === 'library_storage') {
+        if (r.operation === 'pluginEnabledStates') return [...providers];
+        if (r.operation === 'setPluginEnabled') {
+          if (!r.onlyIfUnset || !providers.has(r.pluginId)) providers.set(r.pluginId, r.enabled);
+          return;
+        }
+        if (r.operation === 'resetPluginPreference') { providers.delete(r.pluginId); return; }
         if (r.operation === 'readPreference' && r.name === 'settings_theme' && window.holdTheme) {
           window.readingTheme = true;
           await window.holdTheme;
@@ -6477,8 +6484,12 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.evaluate(() => window.operations.some(call => call.text?.includes('"action":"probe"'))), false);
   await consent.click();
   await button('Shader pack Off').click();
-  await page.getByRole('option', { name: 'Standard video shaders' }).click();
+  const standardShaders = page.getByRole('option', { name: 'Standard video shaders' });
+  await standardShaders.waitFor();
+  assert.equal(await page.evaluate(() => window.providers.has('shader-pack')), false);
+  await standardShaders.click();
   await button('Video shader Off').click();
+  assert.equal(await page.evaluate(() => window.providers.get('shader-pack')), true);
   await page.getByRole('option', { name: 'AMD FSR 1.0' }).click();
   await button('Video shader AMD FSR 1.0').waitFor();
   assert.equal(await page.evaluate(() => window.shader.starts), 0);
