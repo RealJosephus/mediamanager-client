@@ -33,8 +33,10 @@ test('a malformed window, fallback or renewed query cannot overwrite a source fi
 test('only scoped window redirects may supply filtered bytes and a withdrawn policy restores ordinary ranges', async t => {
   const file = indexedMovie();
   const edge = 'https://edge.example/mount/stream';
-  for (const mode of ['approved', 'other-host', 'other-path', 'ticket-rejected', 'disabled', 'in-place']) {
+  for (const mode of ['approved', 'other-host', 'other-path', 'ticket-rejected', 'disabled', 'in-place', 'server-tunnel']) {
+    const attempts: string[] = [];
     const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { ...source,
+      ...mode === 'server-tunnel' && { fallbackEndpoint: 'https://library.example/tunnel' },
       windowRedirect: mode === 'in-place' || mode === 'disabled' ? null : edge },
       audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
       async fetcher(input, init) {
@@ -42,11 +44,14 @@ test('only scoped window redirects may supply filtered bytes and a withdrawn pol
         const [lo, hi] = (extent ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
         const range = 'bytes ' + lo + '-' + Math.min(file.length - 1, hi) + '/' + file.length;
         if (!extent) return new Response(file.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': range, ETag: '"movie"' } });
+        attempts.push(url.pathname);
         if (mode === 'disabled') return new Response(null, { status: 409 });
-        const result = mode === 'ticket-rejected' ? new Response(null, { status: 403 }) : new Response(compactWindow.slice(), {
+        const denied = mode === 'ticket-rejected' || mode === 'server-tunnel' && url.pathname === '/media';
+        const result = denied ? new Response(null, { status: 403 }) : new Response(compactWindow.slice(), {
           headers: { 'Test-File-Window-Range': range, 'Test-File-Keep-Tracks': '1,3', 'Test-File-Tag': '"movie"',
             'Test-File-Raw-Bytes': String(hi - lo + 1) },
         });
+        if (url.pathname === '/tunnel') return result;
         if (mode === 'in-place') {
           assert.equal(init?.redirect, 'error');
           return result;
@@ -58,7 +63,8 @@ test('only scoped window redirects may supply filtered bytes and a withdrawn pol
     const io = windows.createLoader(class {}), output = new Uint8Array(64);
     await io.seek(70000n);
     assert.equal(await io.read(output), output.length, mode);
-    const accepts = mode === 'approved' || mode === 'in-place';
+    const accepts = mode === 'approved' || mode === 'in-place' || mode === 'server-tunnel';
+    if (mode === 'server-tunnel') assert.deepEqual(attempts, ['/media', '/tunnel']);
     assert.deepEqual(output, accepts ? new Uint8Array(64) : file.slice(70000, 70064), mode);
     assert.equal(windows.stats().strippedTracks, Number(accepts), mode);
     if (mode === 'disabled') assert.ok(windows.stats().fallbackReason);

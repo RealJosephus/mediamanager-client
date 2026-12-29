@@ -110,6 +110,7 @@ Offer windows only when the individual prepare request also sets
 `supportsMatroskaWindows` and the selected original supports indexed reads.
 
 For in-process filtering, set `matroskaWindows.windowRedirect` to `null`.
+This also disallows redirects on the reader's original file ranges.
 For an approved external redirect supply its absolute, canonical HTTP(S)
 endpoint including the path, without query, fragment or credentials. The
 source server authorizes each window and can deliver it in place. The

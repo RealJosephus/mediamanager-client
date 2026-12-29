@@ -309,14 +309,19 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
+  /** @param {URL | string} original */
+  function serverRoute(original) {
+    const url = new URL(original);
+    url.searchParams.set('streamDelivery', 'server');
+    return url.href;
+  }
   /**
    * @param {URL} original
    * @param {{windowRedirect: string | null}} [scope] A built-in reader needs the same server egress for every file range.
    * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats?: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
    */
   async function resolveDelivery(original, scope) {
-    const fallback = new URL(original);
-    fallback.searchParams.set('streamDelivery', 'server');
+    const fallback = serverRoute(original);
     // Keep the index, headers, attachments, retries and filtered Clusters on
     // the same VFS path when the source binds its links to the server's IP.
     const builtIn = scope?.windowRedirect === null;
@@ -334,10 +339,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
           : response.redirected ? 'redirect-302' : undefined;
         if (!deliveryMode) return { url: original.href };
-        return { url: target.href, fallbackUrl: deliveryMode === 'server' ? undefined : fallback.href, streamStripStats: { deliveryMode } };
+        return { url: target.href, fallbackUrl: deliveryMode === 'server' ? undefined : fallback, streamStripStats: { deliveryMode } };
       } catch { /* Retry through the configured proxy when the direct origin denies cross-origin reads. */ }
     }
-    return { url: fallback.href };
+    return { url: fallback };
   }
   /** @typedef {{ audio?: number, subtitle?: number }} TrackSelection */
   /** @typedef {'DirectPlay' | 'DirectStream' | 'Transcode'} PlayMethod */
@@ -875,8 +880,12 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             && containers.some(value => value === 'mkv' || value === 'matroska');
           const scope = windowCandidate ? await windows.read() : undefined;
           const delivery = original ? await resolveDelivery(url, scope) : { url: url.href };
+          // A local file can serve its original bytes in place while the
+          // external filter redirects only the window. Keep a server tunnel
+          // available for that redirect without changing the raw range plan.
+          const tunnel = scope?.windowRedirect ? serverRoute(delivery.url) : undefined;
           const matroskaWindows = scope && delivery.streamStripStats
-            ? { ...scope, endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
+            ? { ...scope, endpoint: delivery.url, fallbackEndpoint: tunnel === delivery.url ? undefined : tunnel,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {

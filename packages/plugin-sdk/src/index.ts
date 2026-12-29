@@ -542,8 +542,8 @@ export interface SourceMatroskaWindows {
   expiresAtMs?: number;
   fallbackEndpoint?: string;
   /** Optional constraint on the final URL of redirected Cluster requests.
-   * A fixed HTTP(S) URL has no ticket query. Null requires in-place delivery.
-   * Original ranges, subtitles and attachments keep their own routing. */
+   * A fixed HTTP(S) URL has no ticket query. Null requires in-place delivery
+   * of both filtered Clusters and the reader's original file ranges. */
   windowRedirect?: string | null;
   /** Distinct, unused query keys for the inclusive byte window and the
    * comma-separated EBML track numbers. Keep the keys stable across renewals. */

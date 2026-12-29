@@ -618,6 +618,8 @@ test('Matroska push refreshes only the connected decoder and scopes redirects to
   assert.equal(external?.windowRedirect, 'https://edge.invalid/strip/stream');
   assert.equal(new URL(external!.endpoint).host, 'library.invalid');
   assert.equal(new URL(external!.endpoint).searchParams.get('streamDelivery'), 'auto');
+  assert.equal(new URL(external!.fallbackEndpoint!).searchParams.get('streamDelivery'), 'server');
+  assert.equal(new URL(external!.fallbackEndpoint!).host, 'library.invalid');
   const second = await connect(true);
   assert.ok(second.refreshPlaybackSettings);
   policy = { Mode: 'Disabled' };
