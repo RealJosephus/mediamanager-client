@@ -43,6 +43,24 @@ async function fixture(sources: object[], listed: object[] = sources, alternate?
   return { client, calls };
 }
 
+test('Jellyfin keeps the server job attached on every report for a video copy through TranscodingUrl', async () => {
+  const url = hls.TranscodingUrl + '&transcodeReasons=ContainerNotSupported&TranscodeReasons=AudioCodecNotSupported';
+  const { client, calls } = await fixture([{ ...remux, ...hls, SupportsDirectStream: false, TranscodingUrl: url }]);
+  const plan = await client.prepare(movie, 0, [], true);
+  assert.equal(plan.playMethod, 'DirectStream');
+  assert.ok(plan.url.includes('sig=Keep%2bthis%20query'));
+  await client.update(plan.id, 'start', 0, false);
+  await client.update(plan.id, 'progress', 15, false);
+  await client.update(plan.id, 'stop', 21, true);
+  const reports = calls.filter(r => r.url.pathname.includes('/Sessions/Playing'));
+  assert.deepEqual(reports.map(r => [r.body.PlaySessionId, r.body.PlayMethod]), Array(3).fill([session, 'Transcode']));
+  assert.equal(calls.at(-1)?.method, 'DELETE');
+  for (const suffix of ['&AllowVideoStreamCopy=false', '&TranscodeReasons=VideoLevelNotSupported', '&SubtitleMethod=Encode&SubtitleStreamIndex=3', '&TranscodeReasons=UnknownReason']) {
+    const forced = await fixture([{ ...remux, ...hls, SupportsDirectStream: false, TranscodingUrl: url + suffix }]);
+    assert.equal((await forced.client.prepare(movie, 0, [], true)).playMethod, 'Transcode');
+  }
+});
+
 const dialogue = { Type: 'Subtitle', Codec: 'ass', Index: 5, Title: 'Dialogue' };
 const signs = { Type: 'Subtitle', Codec: 'pgssub', Index: 12, Title: 'Signs' };
 const tracks = [dialogue, signs].map(track => ({ ...track, DeliveryMethod: 'External',

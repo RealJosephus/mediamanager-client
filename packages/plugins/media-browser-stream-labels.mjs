@@ -1,6 +1,7 @@
 // Columns follow the language order in localize.mjs.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Remux": ["Remux", "重新封装", "重新封裝", "重新封裝", "再多重化", "리먹싱", "Remux", "Remultiplexage", "Remultiplexado", "إعادة التغليف", "אריזה מחדש"],
   "Server output": ["Server output", "服务器输出", "伺服器輸出", "伺服器輸出", "サーバー出力", "서버 출력", "Serverausgabe", "Sortie du serveur", "Salida del servidor", "خرج الخادم", "פלט השרת"],
   "Video": ["Video", "视频", "影片", "影片", "映像", "비디오", "Video", "Vidéo", "Vídeo", "الفيديو", "וידאו"],
   "Audio": ["Audio", "音频", "音訊", "音訊", "音声", "오디오", "Audio", "Audio", "Audio", "الصوت", "שמע"],

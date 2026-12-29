@@ -3,38 +3,7 @@
 /** @typedef {import('./media-browser-admin.mjs').Translate} Translate */
 /** @typedef {Record<string, unknown>} Row */
 
-// Match the native flags by name. Never use a server string as a translation
-// key or render unrecognized free text from an encoder or a playback URL.
-const reasons = new Map([
-  ['ContainerNotSupported', 'Unsupported container'],
-  ['VideoCodecNotSupported', 'Unsupported video codec'],
-  ['AudioCodecNotSupported', 'Unsupported audio codec'],
-  ['SubtitleCodecNotSupported', 'Unsupported subtitle format'],
-  ['AudioIsExternal', 'External audio'],
-  ['SecondaryAudioNotSupported', 'Unsupported secondary audio'],
-  ['VideoProfileNotSupported', 'Unsupported video profile'],
-  ['VideoLevelNotSupported', 'Unsupported video level'],
-  ['VideoResolutionNotSupported', 'Unsupported resolution'],
-  ['VideoBitDepthNotSupported', 'Unsupported video bit depth'],
-  ['VideoFramerateNotSupported', 'Unsupported frame rate'],
-  ['RefFramesNotSupported', 'Unsupported reference frame count'],
-  ['AnamorphicVideoNotSupported', 'Unsupported anamorphic video'],
-  ['InterlacedVideoNotSupported', 'Unsupported interlaced video'],
-  ['AudioChannelsNotSupported', 'Unsupported channel count'],
-  ['AudioProfileNotSupported', 'Unsupported audio profile'],
-  ['AudioSampleRateNotSupported', 'Unsupported sample rate'],
-  ['AudioBitDepthNotSupported', 'Unsupported audio bit depth'],
-  ['ContainerBitrateExceedsLimit', 'Bitrate limit exceeded'],
-  ['VideoBitrateNotSupported', 'Unsupported video bitrate'],
-  ['AudioBitrateNotSupported', 'Unsupported audio bitrate'],
-  ['UnknownVideoStreamInfo', 'Unknown video format'],
-  ['UnknownAudioStreamInfo', 'Unknown audio format'],
-  ['DirectPlayError', 'Direct play failed'],
-  ['VideoRangeTypeNotSupported', 'Unsupported dynamic range'],
-  ['VideoCodecTagNotSupported', 'Unsupported video codec tag'],
-  ['StreamCountExceedsLimit', 'Stream limit exceeded'],
-  ['VideoRotationNotSupported', 'Unsupported video rotation'],
-]);
+import { reasonLabels, transcodeReasons } from './media-browser-transcoding.mjs';
 
 /** @param {unknown} value */
 function formatName(value) {
@@ -48,15 +17,7 @@ function positive(value, max) {
 
 /** @param {unknown} value @param {Translate} tr */
 function explain(value, tr) {
-  const entries = Array.isArray(value) ? value : [value];
-  const labels = new Set();
-  for (const entry of entries) {
-    if (typeof entry !== 'string') continue;
-    for (const part of entry.split(',')) {
-      const key = part.trim();
-      if (key && key !== 'None' && key !== '0') labels.add(tr(reasons.get(key) ?? 'Other playback constraint'));
-    }
-  }
+  const labels = new Set(transcodeReasons(value).map(name => tr(reasonLabels.get(name) ?? 'Other playback constraint')));
   return labels.size ? tr.list([...labels]) : '';
 }
 

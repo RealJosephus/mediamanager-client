@@ -2307,6 +2307,26 @@ test('session output follows the selected streams and live encoder without discl
   assert.doesNotMatch(current, /Unsupported|private/);
 });
 
+test('session delivery labels distinguish stream copy, audio conversion and video encoding from the wire method', async () => {
+  const rows = [
+    { VideoCodec: 'h264', IsVideoDirect: true, IsAudioDirect: true, TranscodeReasons: 5 },
+    { VideoCodec: 'h264', IsVideoDirect: true, IsAudioDirect: false },
+    { VideoCodec: 'h264', IsVideoDirect: false, IsAudioDirect: true },
+    { AudioCodec: 'aac', IsAudioDirect: true },
+    null,
+  ].map((TranscodingInfo, i) => ({ Id: String(i), TranscodingInfo, NowPlayingItem: { Id: 'item', Name: 'Film' },
+    PlayState: { PlayMethod: i === 4 ? 'DirectStream' : 'Transcode' } }));
+  const session = adminOperations(async () => Response.json(rows), address);
+  const { values } = await session.loadAdminState('sessions');
+  assert.match(String(values['session:0']), /Remux/);
+  assert.match(String(values['output:0']), /Unsupported container.*Unsupported audio codec/);
+  assert.match(String(values['session:1']), /Direct stream/);
+  assert.match(String(values['session:2']), /Transcoding/);
+  assert.match(String(values['session:3']), /Remux/);
+  assert.match(String(values['session:4']), /Direct play/);
+  assert.equal(values['output:4'], undefined);
+});
+
 test('audio-only output tolerates absent flags and drops malformed dimensions, progress and codec fields', async () => {
   const job = { AudioCodec: 'opus', Bitrate: 128000, Width: -1, Height: 1080, AudioChannels: '6',
     CompletionPercentage: 100.01, VideoCodec: 'file:///private', Framerate: -1, HardwareAccelerationType: 'none',

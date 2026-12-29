@@ -292,6 +292,21 @@ test('negotiates controlled HLS DirectStream and Transcode under a base path and
     // Reject cross-origin TranscodingUrl responses.
     transcodeMode = 'cross-origin';
     await assert.rejects(catalog.prepare(itemId, 0, playbackTypes, true, { qualityId: 'bitrate:720000' }), /response/);
+
+    transcodeMode = 'directstream';
+    const start = requests.length;
+    const copy = await catalog.prepare(itemId, 0, playbackTypes, true, { audioStreamIndex: 2 });
+    assert.equal(copy.playMethod, 'DirectStream');
+    await catalog.update(copy.id, 'start', 0, false);
+    await catalog.update(copy.id, 'progress', 15, false);
+    await catalog.update(copy.id, 'stop', 21, true);
+    const reports = requests.slice(start).filter(r => r.url.pathname.startsWith('/sub/Sessions/Playing'));
+    assert.equal(reports.length, 3);
+    for (const { body } of reports) {
+      assert.equal(body?.PlayMethod, 'Transcode');
+      assert.equal(body?.PlaySessionId, copy.id);
+      assert.equal(body?.AudioStreamIndex, 2);
+    }
   } finally {
     await catalog.signOut();
   }

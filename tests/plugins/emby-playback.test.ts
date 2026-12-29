@@ -32,6 +32,18 @@ async function fixture(sources: object[], policy?: { EnablePlaybackRemuxing?: bo
   return { client, calls };
 }
 
+test('Emby reports Transcode for a remux delivered via TranscodingUrl and retains local video copy', async () => {
+  const { client, calls } = await fixture([{ ...encode, TranscodeReasons: 5 }]);
+  const plan = await client.prepare(movie, 0, [], true);
+  assert.equal(plan.playMethod, 'DirectStream');
+  await client.update(plan.id, 'start', 0, false);
+  await client.update(plan.id, 'progress', 15, false);
+  await client.update(plan.id, 'stop', 21, true);
+  const reports = calls.filter(r => r.url.pathname.includes('/Sessions/Playing'));
+  assert.deepEqual(reports.map(r => [r.body.PlaySessionId, r.body.PlayMethod]), Array(3).fill([session, 'Transcode']));
+  assert.equal(calls.at(-1)?.method, 'DELETE');
+});
+
 test('empty part metadata is resolved only by matching read-only media information', async () => {
   const paths: string[] = [];
   let probe: object[] = [];

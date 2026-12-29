@@ -18,6 +18,7 @@ import { negotiateSubtitles, subtitleDelivery, subtitleProfiles } from '../libra
 import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
+import { videoDelivery } from '../media-browser-transcoding.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
 import { instantMix as readInstantMix, musicGenres, musicTrack } from '../library-music.mjs';
@@ -78,14 +79,6 @@ function videoMetadata(source, item) {
     (Array.isArray(value?.MediaStreams) && value.MediaStreams.some(track => track?.IsEncrypted === true)));
   return { ...(packing || fileName ? { spatialVideo: { packing, fileName } } : {}), ...(protectedContent ? { protectedContent } : {}) };
 }
-
-const videoTranscodeReasons = new Set([
-  'VideoCodecNotSupported', 'VideoProfileNotSupported', 'VideoLevelNotSupported', 'VideoResolutionNotSupported',
-  'VideoBitDepthNotSupported', 'VideoFramerateNotSupported', 'RefFramesNotSupported', 'AnamorphicVideoNotSupported',
-  'InterlacedVideoNotSupported', 'VideoBitrateNotSupported', 'VideoRangeTypeNotSupported', 'VideoCodecTagNotSupported',
-  'VideoRotationNotSupported', 'ContainerBitrateExceedsLimit', 'UnknownVideoStreamInfo', 'DirectPlayError',
-]);
-
 
 /** @param {string} value */
 function isSafePathSegment(value) {
@@ -993,25 +986,20 @@ export async function connectEmby({ address, username, password, deviceId, versi
         }
         if (!transcode) throw new Error('unsupported');
         const { url, contentType, extension, isHls } = transcode;
-        const queryReasons = (url.searchParams.get('TranscodeReasons') ?? '').split(',').map(r => r.trim()).filter(Boolean);
-        /** @type {string[]} */
-        const reasons = queryReasons.length ? queryReasons : (Array.isArray(source.TranscodeReasons) ? source.TranscodeReasons.map(String) : []);
-        /** @type {'DirectStream' | 'Transcode'} */
-        const playMethod = reasons.length > 0 && reasons.every(reason => !videoTranscodeReasons.has(reason)) ? 'DirectStream' : 'Transcode';
-        const incompatibleDirectReason = reasons.some(r => r === 'ContainerNotSupported' || r === 'VideoCodecNotSupported' || r === 'AudioCodecNotSupported' || r === 'DirectPlayError');
+        const { playMethod, incompatibleDirectReason } = videoDelivery(url, source.TranscodeReasons, burned, stage);
         const originalAvailable = canDirectPlayLocally && (allowDirectPlay ? Boolean(source.SupportsDirectPlay || source.SupportsDirectStream) : !incompatibleDirectReason);
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, videoStream);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: source.Id, playMethod, activeEncoding: true, started: false,
+        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: source.Id, playMethod: 'Transcode', activeEncoding: true, started: false,
           position, paused: false, tracks: { audio: requestedAudio ?? audioIndex } };
         return {
           ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
-          recovery: recovery(playback.playMethod, url),
+          recovery: recovery(playMethod, url),
           contentType, extension,
           hasAudio: audioStreams.length > 0, audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), rewindSubtitles: rewindSubtitles(subtitleIndices),
           audioIndex: requestedAudio ?? audioIndex, audioTracks, externalSubtitles, ...(externalTracks.length ? { serverAudioSelection: true } : {}),
-          playMethod: playback.playMethod, isHls,
+          playMethod, isHls,
           qualities, selectedQualityId,
         };
       });

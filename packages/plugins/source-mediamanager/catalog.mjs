@@ -28,6 +28,7 @@ import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfile
 import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
+import { videoDelivery } from '../media-browser-transcoding.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { authenticatePlayback, isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope } from '../media-browser-auth.mjs';
 import { libraryAudio, libraryAudioTrack } from '../library-audio.mjs';
@@ -100,13 +101,6 @@ function videoMetadata(source, item) {
     (Array.isArray(value?.MediaStreams) && value.MediaStreams.some(track => track?.IsEncrypted === true)));
   return { ...(packing || fileName ? { spatialVideo: { packing, fileName } } : {}), ...(protectedContent ? { protectedContent } : {}) };
 }
-
-const videoTranscodeReasons = new Set([
-  'VideoCodecNotSupported', 'VideoProfileNotSupported', 'VideoLevelNotSupported', 'VideoResolutionNotSupported',
-  'VideoBitDepthNotSupported', 'VideoFramerateNotSupported', 'RefFramesNotSupported', 'AnamorphicVideoNotSupported',
-  'InterlacedVideoNotSupported', 'VideoBitrateNotSupported', 'VideoRangeTypeNotSupported', 'VideoCodecTagNotSupported',
-  'VideoRotationNotSupported', 'ContainerBitrateExceedsLimit', 'UnknownVideoStreamInfo', 'DirectPlayError',
-]);
 
 /** @param {string} target @param {string} root */
 function resolveServerUrl(target, root) {
@@ -879,20 +873,16 @@ export async function connectCatalog({ address, username, password, deviceId, ve
         }
         if (!transcode) throw new Error('unsupported');
         const { url: transcodeUrl, contentType, extension, isHls } = transcode;
-        const queryReasons = (transcodeUrl.searchParams.get('TranscodeReasons') ?? '').split(',').map(name => name.trim()).filter(Boolean);
-        const reasons = queryReasons.length ? queryReasons : (Array.isArray(source.TranscodeReasons) ? source.TranscodeReasons : []);
-        /** @type {PlayMethod} */
-        const playMethod = reasons.length > 0 && reasons.every(reason => !videoTranscodeReasons.has(reason)) ? 'DirectStream' : 'Transcode';
-        const incompatibleDirectReason = reasons.some(r => r === 'ContainerNotSupported' || r === 'VideoCodecNotSupported' || r === 'AudioCodecNotSupported' || r === 'DirectPlayError');
+        const { playMethod, incompatibleDirectReason } = videoDelivery(transcodeUrl, source.TranscodeReasons, burned, stage);
         const originalAvailable = canDirectPlayLocally && (allowDirectPlay ? Boolean(source.SupportsDirectPlay) : !incompatibleDirectReason);
         const autoTranscode = videoTranscoding && (!!stage || !originalAvailable || options.qualityId === 'auto') && requestedBitrate === undefined;
         const qualities = buildQualities(sourceBitrate, originalAvailable, videoTranscoding, requestedBitrate, video);
         const selectedQualityId = requestedBitrate ? 'bitrate:' + requestedBitrate : (autoTranscode ? 'auto' : qualities[0]?.id ?? 'auto');
-        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: String(source.Id), playMethod,
-          activeEncoding: true, started: false, position, paused: false };
+        playback = { id: result.PlaySessionId, itemId, growing, burned, fontAttachments, sourceId: String(source.Id), playMethod: 'Transcode',
+          activeEncoding: true, started: false, position, paused: false, tracks: { audio: audioIndex } };
         return {
           ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: transcodeUrl.href, contentType, extension, hasAudio: Boolean(audio),
-          recovery: recovery(source, playback.playMethod, metadata.protectedContent),
+          recovery: recovery(source, playMethod, metadata.protectedContent),
           audioIndices, subtitleIndices, ...subtitles.subtitlePairLimit && { subtitlePairLimit: subtitles.subtitlePairLimit }, ...subtitlePlan(source, streams, subtitleIndices, primary), audioIndex, audioTracks, externalSubtitles, playMethod, isHls, qualities, selectedQualityId,
           ...(associatedTracks.length ? { serverAudioSelection: true } : {}),
         };

@@ -13,7 +13,7 @@ import { canNavigate, controllableSessions, modePayload, playbackIdentity, plays
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
  *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number, MediaStreams?: unknown[]}, IsActive?: boolean, SupportsRemoteControl?: boolean,
- *   TranscodingInfo?: unknown, NowViewingItem?: {Id?: string, Name?: string},
+ *   TranscodingInfo?: Snapshot | null, NowViewingItem?: {Id?: string, Name?: string},
  *   ServerId?: string, PlaylistItemId?: string, SupportedCommands?: string[], AdditionalUsers?: {UserId: string, UserName: string}[],
  *   PlayState?: {PlaySessionId?: string, MediaSourceId?: string, LiveStreamId?: string, IsPaused?: boolean, PlayMethod?: string,
  *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number, AudioStreamIndex?: number, SubtitleStreamIndex?: number} }} Session */
@@ -205,8 +205,10 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         (controls.duration ? ' / ' + tr.number(Math.floor(controls.duration)) : '') + ' s';
       const id = 'session:' + i;
       const method = row.PlayState?.PlayMethod;
-      const stream = method === 'DirectPlay' ? tr('Direct play') : method === 'DirectStream' ? tr('Direct stream')
-        : method === 'Transcode' ? tr('Transcoding') : method;
+      const info = target.item && method !== 'DirectPlay' ? row.TranscodingInfo : undefined;
+      const stream = !target.item ? '' : info?.IsAudioDirect === true && (info.IsVideoDirect === true || !info.VideoCodec) ? tr('Remux')
+        : info?.IsVideoDirect === true ? tr('Direct stream') : method === 'Transcode' ? tr('Transcoding')
+        : method === 'DirectPlay' || method === 'DirectStream' ? tr('Direct play') : '';
       values[id] = [line([row.Client, row.ApplicationVersion, tr.timestamp(row.LastActivityDate)]),
         line([row.NowPlayingItem?.Name, stream, position]),
         !target.item && row.NowViewingItem?.Id && typeof row.NowViewingItem.Name === 'string' && row.NowViewingItem.Name.trim() &&
@@ -217,8 +219,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
       const fields = [{ id, kind: 'status-card', label: !target.item ? tr('Session') : target.paused ? tr('Paused') : tr('Playing') }];
       // Encoder progress changes independently of the remote command target.
       // Keep it out of sessionIdentity, the controls and editable drafts.
-      const output = target.item && method !== 'DirectPlay' &&
-        streamInfo(tr, row.TranscodingInfo, row.NowPlayingItem?.MediaStreams, row.PlayState?.AudioStreamIndex);
+      const output = streamInfo(tr, info, row.NowPlayingItem?.MediaStreams, row.PlayState?.AudioStreamIndex);
       if (output) {
         values['output:' + i] = output;
         fields.push({ id: 'output:' + i, kind: 'status-card', label: tr('Server output') });
