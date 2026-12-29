@@ -5,7 +5,7 @@ import { musicTrack } from './library-music.mjs';
 import { playbackSettings, readActions } from './segment-preferences.mjs';
 import { atLeast, presentationMethods } from './presentation.mjs';
 import { itemEditor } from './metadata-page.mjs';
-import { label, trackSummaries, videoTerms } from './video-metadata.mjs';
+import { label, placeholderSource, staticSource, trackSummaries, videoTerms } from './video-metadata.mjs';
 
 /** @typedef {Record<string, any>} Row */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceMediaCard} Card */
@@ -358,7 +358,7 @@ export function videoLibrary(options) {
     }
     if (versionId !== undefined && (!validId(versionId) || !(options.isSourceId ?? isId)(versionId) ||
       Array.isArray(item.MediaSources) && item.MediaSources.length && !item.MediaSources.some(
-        (/** @type {Row} */ row) => validId(row?.Id) && key(row.Id) === key(versionId) && !row.IsPlaceHolder && row.Type !== 'Placeholder'))) {
+        (/** @type {Row} */ row) => validId(row?.Id) && key(row.Id) === key(versionId) && staticSource(row)))) {
       throw Error('version-unavailable');
     }
     const track = musicTrack({ ...item, Id: itemId, Name: value.title, Type: item.Type });
@@ -376,9 +376,15 @@ export function videoLibrary(options) {
     const growing = isGrowingRecording(item);
     const raw = Array.isArray(item.MediaSources) ? list(item.MediaSources) : [];
     const seen = new Set();
+    const listed = new Set(), ambiguous = new Set();
+    for (const row of raw) {
+      const id = key(row.Id);
+      if (listed.has(id)) ambiguous.add(id);
+      listed.add(id);
+    }
     const isSourceId = options.isSourceId ?? isId;
     const sources = raw.filter(source => {
-      if (!validId(source.Id) || !isSourceId(source.Id) || seen.has(key(source.Id)) || source.IsPlaceHolder || source.Type === 'Placeholder') return false;
+      if (!validId(source.Id) || !isSourceId(source.Id) || seen.has(key(source.Id)) || placeholderSource(source)) return false;
       seen.add(key(source.Id));
       return true;
     });
@@ -388,8 +394,7 @@ export function videoLibrary(options) {
     // The read-only media info endpoint can have a duration absent from the
     // catalog. Keep the original edition, permissions and URLs authoritative.
     /** @param {Row} source */
-    const needsRuntime = source => !ticks(source.RunTimeTicks) && ticks(source.Size) === 0 &&
-      !source.IsInfiniteStream && !source.LiveStreamId && !source.RequiresOpening && !source.RequiresClosing;
+    const needsRuntime = source => !ticks(source.RunTimeTicks) && ticks(source.Size) === 0 && staticSource(source);
     if (variant && !unlisted && !growing && value.playable && !ticks(item.RunTimeTicks) && sources.some(needsRuntime)) {
       try {
         const info = record(await get('Items/' + pathId(itemId) + '/PlaybackInfo?' + new URLSearchParams({ UserId: userId })));
@@ -398,8 +403,7 @@ export function videoLibrary(options) {
           if (!needsRuntime(source)) continue;
           const matches = probed.filter(candidate => candidate.Id === source.Id);
           const inspected = matches[0];
-          if (matches.length !== 1 || !inspected || inspected.IsInfiniteStream || inspected.LiveStreamId ||
-            inspected.RequiresOpening || inspected.RequiresClosing || inspected.IsPlaceHolder || inspected.Type === 'Placeholder' ||
+          if (matches.length !== 1 || !inspected || !staticSource(inspected) ||
             inspected.ItemId && inspected.ItemId !== (source.ItemId || itemId) ||
             source.ETag && inspected.ETag && source.ETag !== inspected.ETag) continue;
           const runtime = ticks(inspected.RunTimeTicks);
@@ -439,7 +443,10 @@ export function videoLibrary(options) {
       const file = row && (key(row.Id) === key(id) || key(row.Id) === key(source.ItemId)) ? row
         : options.downloadKey && (own || key(source.ItemId) === key(item.Id)) ? item : undefined;
       const spatial = options.spatial(source, row ?? file ?? (sources.length === 1 ? item : undefined));
-      const downloadId = !growing && !spatial.protectedContent && file?.CanDownload === true && isId(file.Id) &&
+      // Some old servers omit MediaSources. An explicit placeholder or a
+      // duplicate ID is not equivalent to an omitted list.
+      const original = staticSource(source) && (!raw.length || !unlisted && !ambiguous.has(key(id)));
+      const downloadId = original && !growing && !spatial.protectedContent && file?.CanDownload === true && isId(file.Id) &&
         options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false
         ? options.downloadKey?.(file.Id, id) ?? file.Id : undefined;
       /** @type {Edition} */

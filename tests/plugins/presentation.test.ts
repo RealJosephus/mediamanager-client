@@ -1990,6 +1990,27 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     assert.equal(transfers, 1);
   });
 
+  test(label + ' excludes tuner leases, growing files and ambiguous editions from original downloads', async () => {
+    const original = { Id: a, RunTimeTicks: 99_000_000, Container: 'mkv' };
+    let sources: Row[] = [];
+    const { session } = await fixture(connect, { pager(path) {
+      assert.ok(path.endsWith('/' + a));
+      return Response.json({ Type: 'Movie', Id: a, Name: 'Film', RunTimeTicks: 99_000_000,
+        CanDownload: true, MediaSources: sources });
+    } });
+    for (const flag of [{ IsInfiniteStream: true }, { RequiresOpening: true }, { RequiresClosing: true },
+      { LiveStreamId: 'other' }, { Type: 2 }, { Type: 'placeholder' }, { IsPlaceHolder: true }, { IsPlaceholder: true }]) {
+      sources = [{ ...original, ...flag }];
+      const detail = await session.details!(a);
+      assert.equal(detail.versions[0]?.downloadable, false, JSON.stringify(flag));
+    }
+    sources = [original, { ...original, Type: 'Placeholder' }];
+    assert.equal((await session.details!(a)).versions[0]?.downloadable, false);
+    for (sources of [[], [original], [{ ...original, Type: 1 }]]) {
+      assert.equal((await session.details!(a)).versions[0]?.downloadable, true);
+    }
+  });
+
   test(label + ' keeps the stack and duration bound to the backing item for each edition', async () => {
     const film = { Type: 'Movie', Id: a, Name: 'Film', RunTimeTicks: 2_700_000_000, PartCount: 3,
       MediaSources: [{ Id: a, RunTimeTicks: 900_000_000 }, { Id: set, ItemId: b }, { Id: episode }] };

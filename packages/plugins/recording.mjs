@@ -1,5 +1,6 @@
 // @ts-check
 import { strongETag } from './media-browser-configuration.mjs';
+import { independentSource } from './video-metadata.mjs';
 
 /**
  * An active recording can have both its ordinary library file and a stream
@@ -10,9 +11,7 @@ import { strongETag } from './media-browser-configuration.mjs';
  * @param {string | undefined} pinned
  */
 export function recordingPlaybackSources(sources, pinned) {
-  const eligible = sources.filter(source => typeof source?.Id === 'string' && source.Id.trim() &&
-    !source.RequiresOpening && !source.RequiresClosing && !source.LiveStreamId && !source.IsPlaceHolder &&
-    String(source.Type).toLowerCase() !== 'placeholder');
+  const eligible = sources.filter(source => typeof source?.Id === 'string' && source.Id.trim() && independentSource(source));
   if (pinned !== undefined) return eligible;
   const live = eligible.filter(source => source.IsInfiniteStream === true);
   // A capture can finish between browsing and playback. Only fall back to
@@ -319,7 +318,7 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
     const matches = page.Items.filter(row => row?.TimerId === airing.timerId);
     if (matches.length !== 1) return;
     const row = matches[0];
-    if (!isCapture(row) || row.ProgramId && row.ProgramId !== airing.id || row.ChannelId && row.ChannelId !== airing.channelId
+    if (!row || !isCapture(row) || row.ProgramId && row.ProgramId !== airing.id || row.ChannelId && row.ChannelId !== airing.channelId
       || row.StartDate && Date.parse(row.StartDate) !== Date.parse(airing.startIso)
       || row.EndDate && Date.parse(row.EndDate) !== Date.parse(airing.endIso)) return;
     const copy = entry(row, true);

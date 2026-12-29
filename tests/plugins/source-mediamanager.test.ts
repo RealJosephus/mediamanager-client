@@ -542,6 +542,44 @@ test('browses TV series, seasons, multi-episode ranges and next up items', async
   }
 });
 
+test('MediaManager probes the delivery route only once a multi-track recording has a stable original', async () => {
+  const item = '1'.repeat(32), user = '2'.repeat(32);
+  let live = true;
+  const probes: URL[] = [];
+  const catalog = await connectCatalog({
+    address: 'https://library.invalid', username: 'viewer', password: '', deviceId: 'player', version: '1',
+    loginSnapshot: { AccessToken: 'sample', User: { Id: user } },
+    transport: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({
+        PlaySessionId: (live ? 'a' : 'b').repeat(32), MediaSources: [{
+          Id: item, Container: 'mkv', IsInfiniteStream: live, SupportsDirectPlay: true, DefaultAudioStreamIndex: 1,
+          MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 1 },
+            { Type: 'Audio', Codec: 'aac', Index: 2 }],
+        }],
+      });
+      if (init?.method === 'HEAD') {
+        probes.push(url);
+        return new Response(null, { headers: { 'X-Stream-Strip-Mode': 'server' } });
+      }
+      return new Response(null, { status: 204 });
+    },
+  });
+  const watch = () => catalog.prepare(item, 0, [], true, { growingRecording: true });
+  const growing = await watch();
+  assert.ok(growing.isLive);
+  assert.equal(new URL(growing.url).searchParams.has('streamDelivery'), false);
+  assert.ok(!('matroskaWindows' in growing) || !growing.matroskaWindows);
+  assert.equal(probes.length, 0);
+  await catalog.update(growing.id, 'stop', 0, true);
+  live = false;
+  const archived = await watch();
+  assert.ok(!archived.isLive && 'matroskaWindows' in archived && archived.matroskaWindows);
+  assert.equal(probes[0]?.href, archived.matroskaWindows.endpoint);
+  assert.equal(probes.length, 1);
+  await catalog.update(archived.id, 'stop', 0, true);
+});
+
 test('MediaManager resolves an unlisted channel source and keeps it pinned through remux and HLS', async () => {
   const item = '1'.repeat(32), user = '2'.repeat(32), sourceId = 'plugin-source-ab-01';
   const base = 'https://library.invalid/sub/', calls: RecordedRequest[] = [];

@@ -1,6 +1,27 @@
 // @ts-check
 import { key } from './presentation-cards.mjs';
 
+/** @param {Record<string, unknown>} source */
+export function placeholderSource(source) {
+  const type = source.Type;
+  return !!source.IsPlaceHolder || !!source.IsPlaceholder || type === 2 ||
+    typeof type === 'string' && /^(?:placeholder|2)$/i.test(type.trim());
+}
+
+/** The library player does not own a tuner lease. Only the live channel
+ * workflow can open, report and release those handles.
+ * @param {Record<string, unknown>} source */
+export function independentSource(source) {
+  return !placeholderSource(source) && !source.RequiresOpening && !source.RequiresClosing && !source.LiveStreamId;
+}
+
+/** A recording that follows a writer can play without a tuner but does not
+ * have a stable length, index or final byte range.
+ * @param {Record<string, unknown>} source */
+export function staticSource(source) {
+  return independentSource(source) && !source.IsInfiniteStream;
+}
+
 /** @param {{Id?: unknown}[]} sources @param {unknown} id */
 export function uniqueMediaSource(sources, id) {
   const expected = key(id);

@@ -311,10 +311,18 @@ for (const profile of profiles) {
     const stored = { ...video, Id: channelId, SupportsDirectPlay: true, SupportsDirectStream: true };
     const running = { ...stored, Id: capture, IsInfiniteStream: true };
     const watch = (mediaSourceId?: string) => session.prepare!(channelId, 0, supported, true, { growingRecording: true, mediaSourceId });
-    for (const flags of [{ RequiresClosing: true }, { LiveStreamId: liveId }, { Type: 'Placeholder' }, { IsPlaceHolder: true }]) {
+    for (const flags of [{ RequiresOpening: true }, { RequiresClosing: true }, { LiveStreamId: liveId },
+      { Type: 'Placeholder' }, { Type: 2 }, { Type: 'PLACEHOLDER' }, { IsPlaceHolder: true }, { IsPlaceholder: true }]) {
       offers = [{ ...running, ...flags }];
       await assert.rejects(watch(), /unsupported/);
       await assert.rejects(watch(capture), /unsupported/);
+      // Outside the guide, a stale regular file must not claim another
+      // session's lease or hide the valid edition that follows it.
+      offers = [{ ...stored, ...flags }, { ...stored, Id: capture }];
+      await assert.rejects(session.prepare!(channelId, 0, supported, true, { mediaSourceId: channelId }), /unsupported/);
+      const next = await session.prepare!(channelId, 0, supported, true);
+      assert.equal(next.mediaSourceId, capture);
+      await session.update!(next.id, 'stop', 0, true);
     }
     offers = [stored, running, { ...running, Id: '8'.repeat(32) }];
     await assert.rejects(watch(), /unsupported/);

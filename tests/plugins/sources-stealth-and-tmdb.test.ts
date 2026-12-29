@@ -163,6 +163,7 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
     let mints = 0, direct = true, resolvedBase = base;
     let directUrl: string | undefined;
     let conflict: 'edition' | 'embedded' | 'sidecar' | undefined;
+    let flags: Record<string, unknown> = {};
     const context = (storage: typeof enabled) => ({ storage, deviceId: 'device', appVersion: '1', locale: 'en-US',
       fetch: async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
         const url = new URL(String(input));
@@ -170,7 +171,7 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
         if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'session', User: {
           Id: user, Policy: { EnableMediaPlayback: true, SyncPlayAccess: 'None' } } });
         if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ PlaySessionId: playSession, MediaSources: [
-          { Id: id, SupportsDirectPlay: direct, SupportsDirectStream: !!directUrl, DirectStreamUrl: directUrl,
+          { Id: id, SupportsDirectPlay: direct, SupportsDirectStream: !!directUrl, DirectStreamUrl: directUrl, ...flags,
             Container: 'mkv', DefaultAudioStreamIndex: 1, MediaStreams: [
             { Type: 'Video', Codec: 'h264', Index: conflict === 'embedded' ? 1 : 0 }, { Type: 'Audio', Codec: 'flac', Index: 1 },
             { Type: 'Audio', Codec: 'flac', Index: 2 },
@@ -206,6 +207,10 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
     direct = true;
     if (kind === 'emby') {
       for (const candidate of ['https://cdn.invalid/Videos/' + id + '/stream.mkv?Static=true',
+        '/Videos/' + id + '/stream.mkv?Static=true&LivestreamID=other',
+        '/Videos/' + id + '/original.mkv?oPentoken=tuner',
+        '/Videos/' + id + '/original.mkv?Static=true&STATIC=true',
+        '/Videos/' + id + '/stream.mkv?Static=true&MediaSourceId=' + id + '&mediasourceid=' + id,
         '/Videos/' + id + '/stream.mkv?Static=false', '/Videos/' + id + '/stream.mkv?Static=true&MediaSourceId=other']) {
         directUrl = candidate;
         const remote: SourcePreparedStream = await opted.prepare(id, 0, [], true, options);
@@ -214,6 +219,14 @@ test('only the consenting slot mints a direct MKV ticket and renewal ends with t
       }
       directUrl = '/Videos/' + id + '/stream.mkv?static=true&mediaSourceId=' + id + '&api_key=session&Tag=a%2bb';
     }
+    for (flags of [{ Type: 2 }, { Type: 'placeholder' }, { IsPlaceHolder: true }, { IsPlaceholder: true },
+      { RequiresOpening: true }, { RequiresClosing: true }, { LiveStreamId: 'other' }]) {
+      await assert.rejects(opted.prepare(id, 0, [], true, options), /unsupported/);
+    }
+    flags = { IsInfiniteStream: true };
+    const recording: SourcePreparedStream = await opted.prepare(id, 0, [], true, { ...options, growingRecording: true });
+    assert.ok(recording.isLive && !recording.matroskaWindows);
+    flags = {};
     for (conflict of ['edition', 'embedded', 'sidecar'] as const) {
       const original: SourcePreparedStream = await opted.prepare(id, 0, [], true, options);
       assert.equal(original.playMethod, 'DirectPlay');

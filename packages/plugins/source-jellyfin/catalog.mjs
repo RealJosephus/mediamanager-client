@@ -3,7 +3,7 @@ import { liveTuner } from '../media-browser-tuner.mjs';
 import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
-import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
+import { embeddedIndices, independentSource, staticSource, uniqueMediaSource } from '../video-metadata.mjs';
 import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
@@ -435,7 +435,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
       })).json();
       if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
       for (const source of info.MediaSources) {
-        if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
+        if (typeof source?.Id !== 'string' || !source.Id || !staticSource(source) || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
         /** @type {{ Type: string, Codec?: string, BitRate?: number, Channels?: number, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
         const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
         const audioStreams = streams.filter(stream => stream?.Type === 'Audio');
@@ -706,13 +706,14 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             }),
           })).json();
           const candidates = Array.isArray(result.MediaSources) ? result.MediaSources : [];
-          const sources = options.growingRecording ? recordingPlaybackSources(candidates, pinned) : candidates;
+          const sources = options.growingRecording ? recordingPlaybackSources(candidates, pinned)
+            : candidates.filter(/** @param {Record<string, unknown>} source */ source => source && independentSource(source));
           const source = sources.find(/** @param {{ Id?: string }} c */ c =>
             validSourceId(c?.Id) && matchesSource(c.Id, pinned ?? itemId))
             ?? (pinned === undefined ? sources.find(/** @param {{ Id?: string }} c */ c => validSourceId(c?.Id)) : undefined);
           if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
           if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
-          if (result.ErrorCode || !source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
+          if (result.ErrorCode || !source || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {
             throw new Error('unsupported');
           }
           const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
@@ -781,7 +782,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
             ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
             recovery: recovery(source, playback.playMethod, metadata.protectedContent),
             ...(direct && !http && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
-              && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
+              && containers.some(value => value === 'mkv' || value === 'matroska') && staticSource(source)
               && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
               && audioIndices.includes(audioIndex) && uniqueMediaSource(result.MediaSources, source.Id)
               ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,

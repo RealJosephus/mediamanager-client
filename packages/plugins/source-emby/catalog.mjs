@@ -4,7 +4,7 @@ import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
 import { fileRuntime } from './file-runtime.mjs';
-import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
+import { embeddedIndices, independentSource, staticSource, uniqueMediaSource } from '../video-metadata.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
 import { accountProfile } from '../media-browser-profile.mjs';
@@ -158,7 +158,14 @@ function isOriginalStream(url, root, itemId, sourceId) {
   if (videos?.toLowerCase() !== 'videos' || sourceKey(item) !== sourceKey(encodeURIComponent(itemId)) || rest.length ||
     !/^(?:stream|original)(?:\.[a-z0-9_-]+)?$/i.test(stream ?? '')) return false;
   let original = /^original(?:\.|$)/i.test(stream ?? '');
+  const routing = new Set();
   for (const [key, value] of url.searchParams) {
+    const name = key.toLowerCase();
+    if (name === 'livestreamid' || name === 'opentoken') return false;
+    if (name === 'mediasourceid' || name === 'static') {
+      if (routing.has(name)) return false;
+      routing.add(name);
+    }
     if (/^mediasourceid$/i.test(key) && sourceKey(value) !== sourceKey(sourceId)) return false;
     if (/^static$/i.test(key)) {
       if (!/^true$/i.test(value)) return false;
@@ -344,14 +351,13 @@ export async function connectEmby({ address, username, password, deviceId, versi
     return url;
   }
 
-  /** @param {string} itemId @param {{Id: string, ETag?: string, LiveStreamId?: string}} source
+  /** @param {string} itemId @param {{Id: string, ETag?: string}} source
    * @param {string | undefined} container */
   function staticVideoUrl(itemId, source, container) {
     const extension = container === 'm4v' ? 'mp4' : container;
     const url = new URL('Videos/' + encodeURIComponent(itemId) + '/stream' + (extension ? '.' + extension : ''), root);
     url.search = new URLSearchParams({ Static: 'true', mediaSourceId: source.Id, deviceId, api_key: token }).toString();
     if (typeof source.ETag === 'string' && source.ETag) url.searchParams.set('Tag', source.ETag);
-    if (typeof source.LiveStreamId === 'string' && source.LiveStreamId) url.searchParams.set('LiveStreamId', source.LiveStreamId);
     return url;
   }
 
@@ -585,7 +591,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
       });
       if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
       for (const source of info.MediaSources) {
-        if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
+        if (typeof source?.Id !== 'string' || !source.Id || !staticSource(source) || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
         /** @type {{ Type: string, Codec?: string, BitRate?: number, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
         const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
         const audioStreams = streams.filter(stream => stream?.Type === 'Audio');
@@ -876,7 +882,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
           const sources = options.growingRecording ? recordingPlaybackSources(result.MediaSources, pinned) : result.MediaSources;
           const candidates = [];
           for (const source of sources) {
-            if (!isSafePathSegment(source?.Id) || source.RequiresOpening || source.IsPlaceHolder ||
+            if (!isSafePathSegment(source?.Id) || !independentSource(source) ||
               (pinned !== undefined && sourceKey(source.Id) !== sourceKey(pinned))) continue;
             const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
             const streamUrl = typeof source.StreamUrl === 'string' ? source.StreamUrl.trim() : '';
@@ -971,7 +977,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
             ...metadata, ...(growing && { isLive: true }), id: playback.id, mediaSourceId: playback.sourceId, rangeHeaders, url: url.href,
             recovery: recovery(playback.playMethod, url),
             ...(originalFile && options.supportsMatroskaWindows === true && matchedDecoder?.extension === 'mkv' && !matchedFormat
-              && containers.some(value => value === 'mkv' || value === 'matroska') && !source.IsInfiniteStream
+              && containers.some(value => value === 'mkv' || value === 'matroska') && staticSource(source)
               && !metadata.protectedContent && audioIndices.length > 1 && audioIndex !== undefined
               && audioIndices.includes(audioIndex) && uniqueMediaSource(result.MediaSources, source.Id)
               ? await proxy?.prepare({ itemId, mediaSourceId: source.Id, playSessionId: playback.id, audioStreamIndex: audioIndex,

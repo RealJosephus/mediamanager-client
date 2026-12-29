@@ -151,6 +151,30 @@ for (const { name, connect } of sources) {
     await assert.rejects(session.instantMix!(seed), /unauthorized/);
   });
 
+  test(name + ' keeps placeholders and tuner handles out of direct and queued music playback', async () => {
+    const id = name === 'Emby' ? '42' : '4'.repeat(32), other = name === 'Emby' ? '43' : '5'.repeat(32);
+    const file = { Id: id, Container: 'flac', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Audio', Codec: 'flac', Index: 0 }] };
+    const unavailable = [{ IsPlaceholder: true }, { IsPlaceHolder: true }, { Type: 2 }, { Type: 'placeholder' },
+      { RequiresOpening: true }, { RequiresClosing: true }, { LiveStreamId: 'live' }, { IsInfiniteStream: true }];
+    const client = await connect({ address: 'https://music.example/base', username: 'Listener', password: '' }, {
+      locale: 'en-US', deviceId: 'player', appVersion: '1', storage: createScopedStorage(createMemoryBackend(), 'music', 'slot'),
+      fetch: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/Users/AuthenticateByName')) return Response.json({ AccessToken: 'music',
+          User: { Id: id, Name: 'Listener' }, ServerId: 'music' });
+        if (init?.method === 'HEAD') return new Response(null);
+        assert.ok(url.pathname.endsWith('/PlaybackInfo'));
+        return Response.json({ PlaySessionId: 'listen', MediaSources: [
+          ...unavailable.map(flags => ({ ...file, ...flags })), { ...file, Id: other },
+        ] });
+      },
+    });
+    const pinned = { mediaSourceId: id, positionMs: 0 };
+    await assert.rejects(client.prepareTrack!(id, musicProfiles, pinned), /unsupported/);
+    assert.equal((await client.prepareTrack!(id, musicProfiles)).mediaSourceId, other);
+    await assert.rejects(client.prepareNextTrack!(id, musicProfiles, pinned), /unsupported/);
+  });
+
   test(name + ' forbids forcing a music transcode under a direct-only account policy', async () => {
     const id = name === 'Emby' ? '42' : '4'.repeat(32);
     let plans = 0;

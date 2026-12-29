@@ -3,7 +3,7 @@ import { liveTuner } from '../media-browser-tuner.mjs';
 import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
-import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
+import { embeddedIndices, independentSource, staticSource, uniqueMediaSource } from '../video-metadata.mjs';
 import { editionFonts, libraryFonts } from '../library-fonts.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
@@ -456,7 +456,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       })).json();
       if (typeof info?.PlaySessionId !== 'string' || !info.PlaySessionId.trim() || !Array.isArray(info.MediaSources)) throw new Error('response');
       for (const source of info.MediaSources) {
-        if (typeof source?.Id !== 'string' || !source.Id || source.RequiresOpening || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
+        if (typeof source?.Id !== 'string' || !source.Id || !staticSource(source) || options.mediaSourceId && options.mediaSourceId !== source.Id) continue;
         /** @type {{ Type: string, Codec?: string, BitRate?: number, Channels?: number, Index?: number, IsAttachedPic?: boolean, IsDefault?: boolean }[]} */
         const streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
         const audioStreams = streams.filter(stream => stream?.Type === 'Audio');
@@ -774,11 +774,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
           if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
           const candidates = /** @type {NegotiatedSource[]} */ (Array.isArray(result.MediaSources) ? result.MediaSources : [])
-            .filter(candidate => validSourceId(candidate?.Id) && !candidate.RequiresOpening && Array.isArray(candidate.MediaStreams));
+            .filter(candidate => validSourceId(candidate?.Id) && independentSource(candidate) && Array.isArray(candidate.MediaStreams));
           const sources = options.growingRecording ? recordingPlaybackSources(candidates, pinned) : candidates;
           const source = sources.find(candidate => sourceKey(candidate.Id) === sourceKey(pinned ?? itemId))
             ?? (pinned === undefined ? sources[0] : undefined);
-          if (result.ErrorCode || !source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
+          if (result.ErrorCode || !source || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
           /** @typedef {{ Type: string, Index?: number, Path?: string, SupportsDirectPlay?: boolean, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
           const streams = /** @type {Stream[]} */ (source.MediaStreams);
           const video = streams.find(stream => stream.Type === 'Video' && !stream.IsAttachedPic);
@@ -858,8 +858,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           if (remux && selectedAudio !== undefined) url.searchParams.set('AudioStreamIndex', String(selectedAudio));
           if (remux) setRemuxSubtitle(url, subtitles.output, primary);
           url.searchParams.set('ApiKey', token);
-          // A HEAD probe or Matroska window against a remux would open an encoder.
-          const delivery = remux || externalAudio.length ? { url: url.href } : await resolveDelivery(url);
+          // A remux could open an encoder. A growing file may change length
+          // between the route probe and the first range or index request.
+          const delivery = remux || externalAudio.length || !staticSource(source) ? { url: url.href } : await resolveDelivery(url);
           const matroskaWindows = !externalAudio.length && delivery.streamStripStats && audioIndices.length > 1
             && uniqueMediaSource(result.MediaSources, source.Id) && containers.some(value => value === 'mkv' || value === 'matroska')
             ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
