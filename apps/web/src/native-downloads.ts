@@ -8,6 +8,7 @@ type DownloadSource = { url: string; headers: Record<string, string>; rangeHeade
 export type NativeTransferCommand =
   | { operation: 'available' }
   | { operation: 'list'; slotId: string }
+  | { operation: 'resumeSource'; key: DownloadKey; expected: string }
   | { operation: 'pauseAccount'; slotId: string }
   | { operation: 'start'; key: DownloadKey; intent: DownloadItem | string; source: DownloadSource }
   | { operation: 'wait'; owner: string }
@@ -29,6 +30,7 @@ export async function nativeDownloads(call: <T>(command: NativeTransferCommand) 
   }
   return {
     list: (slotId: string) => call<DownloadEntry[]>({ operation: 'list', slotId }),
+    resumeSource: (key: DownloadKey, expected: string) => call<string>({ operation: 'resumeSource', key: downloadKey(key), expected }),
     async start(key: DownloadKey, source: DownloadSource, intent: DownloadItem | string) {
       const pending = change<string | null>({ operation: 'start', key: downloadKey(key), source, intent });
       starting.set(pending, key.slotId);

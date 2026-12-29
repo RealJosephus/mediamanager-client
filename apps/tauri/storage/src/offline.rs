@@ -467,6 +467,19 @@ impl MediaStore {
         Ok(Value::Array(list))
     }
 
+    /// Resolve the original from the displayed copy before requesting any
+    /// credentials. The later claim rechecks the revision after negotiation.
+    pub fn resume_download_source(&self, key: &DownloadKey, expected: &str) -> Result<String> {
+        let transaction = self.download_transaction()?;
+        self.download_account(&key.slot_id)?;
+        let row = self
+            .manifest(key)?
+            .filter(|row| row.revision() == expected)
+            .ok_or("download-changed")?;
+        transaction.commit().map_err(database)?;
+        Ok(row.item.media_source_id.unwrap_or(row.item.version_id))
+    }
+
     pub fn claim_download(
         &self,
         key: DownloadKey,
@@ -953,7 +966,12 @@ mod tests {
     }
 
     fn resume(db: &MediaStore, key: &DownloadKey) -> Transfer {
-        let revision = db.manifest(key).unwrap().unwrap().revision();
+        let row = db.manifest(key).unwrap().unwrap();
+        let revision = row.revision();
+        assert_eq!(
+            db.resume_download_source(key, &revision).unwrap(),
+            row.item.media_source_id.unwrap_or(row.item.version_id)
+        );
         db.claim_download(key.clone(), DownloadIntent::Resume(revision))
             .unwrap()
             .unwrap()
@@ -1076,8 +1094,20 @@ mod tests {
             Some(task.owner())
         );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "paused");
+        assert_eq!(
+            again.resume_download_source(&key, &active).unwrap(),
+            "stream"
+        );
         let second = resume(&db, &key);
         assert_eq!(second.bytes, 4);
+        assert_eq!(
+            again.resume_download_source(&key, &active).unwrap_err(),
+            "download-changed"
+        );
+        assert!(matches!(
+            again.claim_download(key.clone(), DownloadIntent::Resume(active)),
+            Err(error) if error == "download-changed"
+        ));
         assert!(db.append_download(&task, b"late", None).is_err());
         assert!(
             db.begin_response(&second, true, Some(8), Some("\"other\"".to_owned()))

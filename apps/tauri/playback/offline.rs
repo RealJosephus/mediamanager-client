@@ -39,6 +39,10 @@ pub enum Request {
     List {
         slot_id: String,
     },
+    ResumeSource {
+        key: DownloadKey,
+        expected: String,
+    },
     Start {
         key: DownloadKey,
         intent: DownloadIntent,
@@ -160,6 +164,14 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
         Request::List { slot_id } => {
             return Database::with_store(webview, move |store| store.list_downloads(&slot_id))
                 .await;
+        }
+        Request::ResumeSource { key, expected } => {
+            return Database::with_store(webview, move |store| {
+                store
+                    .resume_download_source(&key, &expected)
+                    .map(Value::String)
+            })
+            .await;
         }
         Request::Start {
             key,

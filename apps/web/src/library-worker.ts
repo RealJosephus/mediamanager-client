@@ -14,7 +14,7 @@ import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
 import type { createDanmakuRuntime } from './danmaku-runtime';
 import { nativeDownloads } from './native-downloads';
-import type { DownloadItem, OfflineDownloads } from './offline-media';
+import type { DownloadItem, DownloadKey, OfflineDownloads } from './offline-media';
 import { saveEdition } from '@mediamanager/app-state/offline-editions';
 import { pinOfflinePlayer } from './offline-player-assets';
 
@@ -132,10 +132,12 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     if (!eligible.some(slot => slot.slotId === slotId)) throw new Error('forbidden');
     return manager();
   }
-  async function transfer(key: DownloadItem, current: () => boolean, intent: DownloadItem | string) {
+  async function transfer(key: DownloadKey, current: () => boolean, intent: DownloadItem | string) {
     if (!current()) throw Error('forbidden');
     if (native) {
-      const source = await hub.downloadSource(key.slotId, key.itemId, key.versionId, key.mediaSourceId ?? key.versionId);
+      const mediaSourceId = typeof intent === 'string' ? await native.resumeSource(key, intent) : intent.mediaSourceId ?? intent.versionId;
+      if (!current()) throw Error('forbidden');
+      const source = await hub.downloadSource(key.slotId, key.itemId, key.versionId, mediaSourceId);
       if (!current()) throw Error('forbidden');
       return native.start(key, source, intent);
     }

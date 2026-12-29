@@ -45,7 +45,7 @@ music.transcode = (wave, rate, ticks) => {
 const pluginId = 'e'.repeat(32);
 let pluginTitle = 'Native settings';
 let savedPosition = 40_000_000;
-let transfers = 0, nextOffset;
+let transfers = 0, nextOffset, canDownload = true;
 
 const api = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
@@ -166,7 +166,7 @@ const api = createServer(async (req, res) => {
       return json(200, { title: pluginTitle });
   }
   if (path === `Users/${userId}/Items`) return json(200, { Items: [info], TotalRecordCount: 1 });
-  if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, CanDownload: true, Container: 'mkv', HasSegments: true, UserData: { PlaybackPositionTicks: savedPosition } });
+  if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, CanDownload: canDownload, Container: 'mkv', HasSegments: true, UserData: { PlaybackPositionTicks: savedPosition } });
   if (path === `Items/${movieId}/PlaybackInfo`) {
     assert.ok(body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1')));
     if (closingMovie) return json(200, { PlaySessionId: closeSession, MediaSources: [{
@@ -551,7 +551,14 @@ try {
   await page.getByRole('button', { name: 'Save offline', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('progress[aria-label="Download progress"]')?.value > 0);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  canDownload = false;
   await page.getByRole('button', { name: 'Resume download' }).click();
+  const denied = page.getByRole('alert').filter({ hasText: 'This account no longer has permission to download this version.' });
+  await denied.waitFor();
+  assert.equal(transfers, 1);
+  canDownload = true;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await denied.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await page.getByRole('button', { name: 'Play offline' }).waitFor();
   assert.equal(transfers, 5);

@@ -1030,6 +1030,21 @@ test('native editions wait for a free transfer before obtaining the next URL and
   assert.equal(pending.size, 0);
 });
 
+test('native resume resolves the saved stream from the selected revision without trusting row metadata', async t => {
+  const manager = await nativeDownloads(async <T>(command: NativeTransferCommand): Promise<T> => {
+    if (command.operation === 'available') return true as T;
+    assert.equal(command.operation, 'resumeSource');
+    assert.deepEqual(command.key, { slotId: 'alice', itemId: 'movie', versionId: 'cut' });
+    if (command.expected !== 'current') throw Error('download-changed');
+    return 'original-stream' as T;
+  });
+  assert.ok(manager);
+  t.after(() => manager.close());
+  const stale = { ...item, mediaSourceId: 'other' };
+  await assert.rejects(manager.resumeSource(stale, 'old'), /download-changed/);
+  assert.equal(await manager.resumeSource(stale, 'current'), 'original-stream');
+});
+
 test('native transfer withdrawal waits only for the affected account to claim its tasks', { timeout: 5000 }, async t => {
   const alice = Promise.withResolvers<void>(), bob = Promise.withResolvers<void>();
   const calls: string[] = [];

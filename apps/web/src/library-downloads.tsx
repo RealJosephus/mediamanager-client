@@ -54,7 +54,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     document.addEventListener('visibilitychange', inspect);
     return () => { active = false; document.removeEventListener('visibilitychange', inspect); };
   }, [source, slot.slotId, refresh, checkRevision, playing]);
-  const [actionFailed, setActionFailed] = useState<{ key: string; changed: boolean }>();
+  const [actionFailed, setActionFailed] = useState<{ key: string; revision: string; reason: 'changed' | 'forbidden' | 'request' }>();
   const [opening, setOpening] = useState<string>();
   const [confirm, setConfirm] = useState<DownloadEntry>();
   const [removing, setRemoving] = useState(false);
@@ -78,10 +78,11 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     return () => { active.current = false; };
   }, []);
 
-  function manage(key: string, work: Promise<unknown>) {
+  function manage(key: string, revision: string, work: Promise<unknown>, resuming = false) {
     setActionFailed(undefined);
     void work.catch(reason => {
-      if (active.current) setActionFailed({ key, changed: reason?.message === 'download-changed' });
+      if (active.current) setActionFailed({ key, revision, reason: reason?.message === 'download-changed' ? 'changed'
+        : resuming && reason?.message === 'forbidden' ? 'forbidden' : 'request' });
     }).finally(() => { if (active.current) void refresh(); });
   }
   const selected = entries?.findIndex(entry => entry.revision === confirm?.revision) ?? -1;
@@ -137,31 +138,34 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
           : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />
           : <MediaFileList ref={list} className="download-list">{entries.map((entry, index) => {
             const { item, bytes, total, state, error } = entry;
-            const key = JSON.stringify([item.itemId, item.versionId]);
+            const key = JSON.stringify([item.slotId, item.itemId, item.versionId]);
             const ready = state === 'ready';
             const running = transferring(entry);
             const id = listId + '-' + index;
-            const problem = actionFailed?.key === key ? t(actionFailed.changed ? 'library:downloadChanged' : 'library:downloadError')
-              : error ? t(downloadFailure[error]) : undefined;
+            const failed = actionFailed?.key === key && (actionFailed.reason === 'changed' || actionFailed.revision === entry.revision)
+              ? actionFailed.reason : undefined;
+            const problem = failed ? t(failed === 'changed' ? 'library:downloadChanged'
+              : failed === 'forbidden' ? 'library:downloadForbidden' : 'library:downloadError') : error ? t(downloadFailure[error]) : undefined;
             const description = problem ? id + ' ' + id + '-error' : id;
             const partial = !ready && error !== 'missing' && !!total && bytes < total;
             const showBar = running || partial && bytes > 0;
-            const label = t(ready ? 'library:playOffline' : running ? 'common:pause' : error ? 'common:retry' : 'library:resumeDownload');
+            const retryable = error || failed === 'forbidden';
+            const label = t(ready ? 'library:playOffline' : running ? 'common:pause' : retryable ? 'common:retry' : 'library:resumeDownload');
             return <MediaFileRow key={key} itemKey={key} data-state={state} aria-busy={opening === key}
               title={item.title} subtitle={item.part ? item.edition + ' · ' + t('library:downloadPart',
                 { part: item.part.number, total: item.part.count }) : item.edition} toggleOnly={!ready} labelId={id}
-              artwork={ready ? undefined : <Icon name={running ? 'pause' : error ? 'reload' : 'download'} size={20} />}
+              artwork={ready ? undefined : <Icon name={running ? 'pause' : retryable ? 'reload' : 'download'} size={20} />}
               action={{ title: label, 'aria-label': label, 'aria-describedby': description, 'aria-disabled': !!opening,
                 onClick: () => {
                   if (opening) return;
                   if (ready) {
                     setOpening(key);
-                    manage(key, openOfflineFile(source, entry).then(result => {
+                    manage(key, entry.revision, openOfflineFile(source, entry).then(result => {
                       if (active.current) setPlaying(result);
                     }).finally(() => { if (active.current) setOpening(undefined); }));
                   } else {
-                    manage(key, running ? source.call('pauseDownload', item, entry.revision)
-                      : source.call('resumeDownload', item, entry.revision));
+                    manage(key, entry.revision, running ? source.call('pauseDownload', item, entry.revision)
+                      : source.call('resumeDownload', item, entry.revision), !running);
                   }
                 } }}
               accessory={<IconButton icon="trash" className="download-remove" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}
