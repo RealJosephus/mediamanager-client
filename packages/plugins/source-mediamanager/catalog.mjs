@@ -305,12 +305,13 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
   /**
    * @param {URL} original
+   * @param {boolean} [probeWindows] A static multi-audio file can still use the server's own Cluster reader.
    * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats?: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
    */
-  async function resolveDelivery(original) {
+  async function resolveDelivery(original, probeWindows = false) {
     const fallback = new URL(original);
     fallback.searchParams.set('streamDelivery', 'server');
-    for (const route of ['auto', 'proxy']) {
+    for (const route of probeWindows ? ['auto', 'proxy', 'server'] : ['auto', 'proxy']) {
       const target = new URL(original);
       target.searchParams.set('streamDelivery', route);
       try {
@@ -318,6 +319,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2500) });
         if (!response.ok) continue;
         const mode = response.headers.get(rangeHeaders.delivery);
+        // Both prior probes can hit a CORS-restricted delivery origin.
+        // Only a confirmed server response can offer windows on the fallback.
+        if (route === 'server' && (response.status !== 200 || response.redirected || mode !== 'server')) continue;
         const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
           : response.redirected ? 'redirect-302' : undefined;
         if (!deliveryMode) return { url: original.href };
@@ -855,9 +859,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           url.searchParams.set('ApiKey', token);
           // A remux could open an encoder. A growing file may change length
           // between the route probe and the first range or index request.
-          const delivery = remux || externalAudio.length || !staticSource(source) ? { url: url.href } : await resolveDelivery(url);
-          const matroskaWindows = !externalAudio.length && delivery.streamStripStats && audioIndices.length > 1
-            && uniqueMediaSource(result.MediaSources, source.Id) && containers.some(value => value === 'mkv' || value === 'matroska')
+          const original = !remux && !externalAudio.length && staticSource(source);
+          const windowCandidate = original && audioIndices.length > 1 && uniqueMediaSource(result.MediaSources, source.Id)
+            && containers.some(value => value === 'mkv' || value === 'matroska');
+          const delivery = original ? await resolveDelivery(url, windowCandidate) : { url: url.href };
+          const matroskaWindows = windowCandidate && delivery.streamStripStats
             ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.

@@ -79,6 +79,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   let forbidden = false;
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   let proxy, proxyBase, proxyEnv;
+  let restrictedLocation;
+  const deliveryProbes = [], denied = [], preflights = [];
   let issuerRequests = 0, streamRequests = 0;
   const profileChecks = [], tickets = new Set();
   const app = server.listeners('request')[0];
@@ -101,6 +103,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     if (path === '/media/Users/Me' && tokenHeader) return json(200, { Id: user, Policy: { EnableMediaPlayback: true } });
     const streamKey = provider === 'Emby' ? 'api_key' : 'ApiKey';
     if (path === '/media/Videos/' + id + '/stream' && (tokenHeader || url.searchParams.get(streamKey) === token)) {
+      if (restrictedLocation && request.method === 'HEAD') {
+        const mode = url.searchParams.get('streamDelivery');
+        deliveryProbes.push(mode);
+        if (mode === 'auto' || mode === 'proxy') return response.writeHead(302, { Location: restrictedLocation }).end();
+      }
       const filtered = /^(\d+)-(\d+)$/u.exec(url.searchParams.get('mkvWindow') ?? '');
       const range = /^bytes=(\d+)-(\d*)$/u.exec(request.headers.range ?? '');
       const start = Number(filtered?.[1] ?? range?.[1] ?? 0);
@@ -190,7 +197,13 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     proxy = createNodeProxyServer({ env: proxyEnv });
     proxy.prependListener('request', (req, res) => {
       const url = new URL(req.url, origin);
-      if (url.pathname !== '/stream' || req.method === 'OPTIONS') return;
+      if (url.pathname !== '/stream') return;
+      if (req.method === 'OPTIONS') {
+        res.once('finish', () => preflights.push({ status: res.statusCode, method: req.headers['access-control-request-method'],
+          requested: req.headers['access-control-request-headers'], allowed: res.getHeader('Access-Control-Allow-Headers'),
+          origin: res.getHeader('Access-Control-Allow-Origin') }));
+        return;
+      }
       streamRequests++;
       assert.equal(req.headers.origin, origin);
       assert.ok(!req.headers.authorization && !req.headers['x-emby-token'] && !req.headers.cookie);
@@ -366,6 +379,23 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       undefined, { polling: 50, timeout: 12000 }).catch(reportSeek);
     await caption(target === 6 ? 'Opening line' : target === 12 ? 'Middle line' : 'Closing line').catch(reportSeek);
   }
+  if (!external) {
+    // Both redirected probes are denied by an independently configured
+    // relay. The new soundtrack still needs windows from the library server.
+    const { createNodeProxyServer } = await import(pathToFileURL(resolve(proxyRoot, 'src/node-server.mjs')).href);
+    const { buildSignedProxyUrl } = await import(pathToFileURL(resolve(proxyRoot, 'src/crypto-ticket.mjs')).href);
+    const signingSecret = randomUUID();
+    const restricted = createNodeProxyServer({ env: { PROXY_SIGNING_SECRET: signingSecret,
+      ALLOW_PRIVATE_UPSTREAM: true, ALLOWED_ORIGINS: 'https://other.invalid' } });
+    restricted.prependListener('request', (req, res) => {
+      if (req.method === 'HEAD') res.once('finish', () => denied.push([res.statusCode, res.hasHeader('Access-Control-Allow-Origin')]));
+    });
+    restricted.listen(0, '127.0.0.1');
+    await once(restricted, 'listening');
+    t.after(() => { restricted.closeAllConnections(); return new Promise(resolve => restricted.close(resolve)); });
+    restrictedLocation = await buildSignedProxyUrl({ proxyBaseUrl: 'http://127.0.0.1:' + restricted.address().port,
+      upstreamUrl: origin + '/storage/movie.mkv', sealUpstreamUrl: true, signingSecret, mode: 'redirect-proxy' });
+  }
   await openPanel(page, 'tracks');
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');
   await page.getByRole('button', { name: 'Pause', exact: true }).waitFor({ timeout: 15000 }).catch(async error => {
@@ -423,6 +453,12 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'External proxy · client-proxy');
     assert.equal(tickets.size, 2);
     assert.equal(profileChecks.length, 2);
+    assert.ok(preflights.some(row => row.status === 204 && row.origin === origin && row.method === 'GET'
+      && /\bif-range\b/iu.test(row.requested) && /\bif-range\b/iu.test(row.allowed)));
+  } else {
+    assert.deepEqual(deliveryProbes, ['auto', 'proxy', 'server']);
+    assert.deepEqual(denied, [[403, false], [403, false]]);
+    assert.equal(await page.locator('.playback-stats dt').filter({ hasText: 'Stream delivery' }).locator('+ dd').textContent(), 'Stream through server · server');
   }
   await toggleStats(page);
   await returnToDetails('filtered commentary');

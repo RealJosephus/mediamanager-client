@@ -595,6 +595,48 @@ test('MediaManager probes the delivery route only once a multi-track recording h
   await catalog.update(archived.id, 'stop', 0, true);
 });
 
+test('only a confirmed server route restores multi-audio windows after both redirected probes fail', async () => {
+  const item = '1'.repeat(32), user = '2'.repeat(32);
+  for (const result of ['confirmed', 'partial', 'unknown', 'redirected', 'wrong-mode', 'single']) {
+    const probes: URL[] = [];
+    const catalog = await connectCatalog({
+      address: 'https://library.invalid/base', username: 'viewer', password: '', deviceId: 'player', version: '1',
+      loginSnapshot: { AccessToken: 'sample', User: { Id: user } },
+      transport: async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({
+          PlaySessionId: 'b'.repeat(32), MediaSources: [{
+            Id: item, Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1,
+            MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 1 },
+              ...(result === 'single' ? [] : [{ Type: 'Audio', Codec: 'aac', Index: 2 }])],
+          }],
+        });
+        if (init?.method !== 'HEAD') return new Response(null, { status: 204 });
+        probes.push(url);
+        const route = url.searchParams.get('streamDelivery');
+        if (route === 'auto' || route === 'proxy') throw new TypeError('Cross-origin redirect denied');
+        const headers = new Headers();
+        if (result !== 'unknown') headers.set('X-Stream-Strip-Mode', result === 'wrong-mode' ? 'redirect-proxy' : 'server');
+        const reply = new Response(null, { status: result === 'partial' ? 206 : 200, headers });
+        if (result === 'redirected') Object.defineProperty(reply, 'redirected', { value: true });
+        return reply;
+      },
+    });
+    const stream = await catalog.prepare(item, 0, [], true);
+    assert.deepEqual(probes.map(url => url.searchParams.get('streamDelivery')),
+      result === 'single' ? ['auto', 'proxy'] : ['auto', 'proxy', 'server']);
+    assert.equal(new URL(stream.url).searchParams.get('streamDelivery'), 'server');
+    assert.equal(new URL(stream.url).searchParams.get('MediaSourceId'), item);
+    assert.ok('matroskaWindows' in stream);
+    if (result === 'confirmed') {
+      assert.equal(stream.matroskaWindows?.endpoint, probes[2]?.href);
+      assert.equal(stream.matroskaWindows?.fallbackEndpoint, undefined);
+      assert.equal(stream.streamStripStats?.deliveryMode, 'server');
+    } else assert.equal(stream.matroskaWindows, undefined);
+    await catalog.update(stream.id, 'stop', 0, true);
+  }
+});
+
 test('MediaManager resolves an unlisted channel source and keeps it pinned through remux and HLS', async () => {
   const item = '1'.repeat(32), user = '2'.repeat(32), sourceId = 'plugin-source-ab-01';
   const base = 'https://library.invalid/sub/', calls: RecordedRequest[] = [];
