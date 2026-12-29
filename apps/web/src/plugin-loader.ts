@@ -4,30 +4,28 @@ import { openProvider } from './provider-instance';
 import { validatePluginManifest, type HostCapability, type PluginManifest, type SourcePlugin,
   type SourcePluginConnectContext, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 
-const manifestModules = import.meta.glob<Record<string, unknown>>(
-  '../../../packages/plugins/*/manifest.json',
-  { eager: true, import: 'default' },
-);
-
-declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[]; pages: Record<string, string> }>;
+// Metadata is a snapshot of the exact inputs used to build the worker programs.
+// Never combine a live manifest reload with a previously compiled program.
+declare const __MM_PROGRAMS__: Record<string, { manifest: PluginManifest; file: string; exports: readonly string[]; pages: Record<string, string> }>;
+declare const __MM_DEPTH_PACKAGES__: readonly PluginManifest[];
+const programs = new Map(Object.entries(__MM_PROGRAMS__));
 
 export function providesPluginMethod(id: string, method: keyof RawPluginModuleExports) {
-  return __MM_PROGRAMS__[id]?.exports.includes(method) === true;
+  return programs.get(id)?.exports.includes(method) === true;
 }
 
 export function installedPlaybackPackages() {
   // Depth descriptors are packaged in their own catalog, separate from the provider workers.
-  return Object.values(manifestModules).filter(manifest => typeof manifest.id === 'string'
-    && (manifest.slot === 'spatial-depth' || !!__MM_PROGRAMS__[manifest.id]?.file)).map(manifest => ({ manifest }));
+  return [...programs.values()].map(({ manifest }) => ({ manifest }))
+    .concat(__MM_DEPTH_PACKAGES__.map(manifest => ({ manifest })));
 }
 
 /** Workspaces run in their own window-owned workers, outside the library worker. */
 export function discoverWorkspaces(load: (file: string) => NonNullable<RawPluginModuleExports['openWorkspace']>) {
   const entries: RawDiscoveredPlugin[] = [];
-  for (const manifest of Object.values(manifestModules)) {
-    if (manifest.slot !== 'workspace' || typeof manifest.id !== 'string') continue;
-    const program = __MM_PROGRAMS__[manifest.id];
-    if (!program?.exports.includes('openWorkspace')) continue;
+  for (const program of programs.values()) {
+    const { manifest } = program;
+    if (manifest.slot !== 'workspace' || !program.exports.includes('openWorkspace')) continue;
     entries.push({ manifest, loadModule: async () => ({ openWorkspace: load(program.file) }),
       async readTextAsset(name) {
         const file = program.pages[name];
@@ -53,8 +51,8 @@ export function detectWebHostCapabilities(nativeTransport = false): ReadonlySet<
   return caps;
 }
 
-export const hasExtractorPackages = Object.values(manifestModules).some(manifest =>
-  Array.isArray(manifest.requiredHostCapabilities) && manifest.requiredHostCapabilities.includes('sidecarProcess'));
+export const hasExtractorPackages = [...programs.values()].some(({ manifest }) =>
+  manifest.requiredHostCapabilities?.includes('sidecarProcess'));
 
 interface Extractors {
   allowed: ReadonlySet<string>;
@@ -64,9 +62,8 @@ interface Extractors {
 /** Keep executable entries lazy. The registry validates manifests and gates each slot. */
 export function discoverPluginEntries(extractors?: Extractors): RawDiscoveredPlugin[] {
   const raw: RawDiscoveredPlugin[] = [];
-  for (const manifest of Object.values(manifestModules)) {
-    const program = typeof manifest?.id === 'string' ? __MM_PROGRAMS__[manifest.id] : undefined;
-    if (!program?.file) continue;
+  for (const program of programs.values()) {
+    const { manifest } = program;
     const checked = validatePluginManifest(manifest);
     if (!checked.valid || checked.manifest.slot === 'workspace') continue;
     if (checked.manifest.slot === 'source') {

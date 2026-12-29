@@ -3,7 +3,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -303,8 +303,10 @@ try {
   const fixture = path.join(import.meta.dirname, 'plugin-fixtures/alternate-source');
   const raw = spawnSync(driver, [path.join(fixture, 'provider.mjs')], { encoding: 'utf8' });
   assert.equal(raw.status, 1); assert.match(raw.stderr, /Invalid plugin bytecode/);
-  const fixtures = ['alternate-shader', 'alternate-filter', 'direct-comments'].map(name => path.join(import.meta.dirname, 'plugin-fixtures', name));
-  const compiled = [fixture, ...fixtures].map(dir => path.join(dir, 'manifest.json')), discovered = [];
+  const compile = directory => JSON.parse(execFileSync(process.execPath,
+    [path.join(root, 'apps/tv/plugins/build-danmaku.mjs'), '--inventory', directory],
+    { env: { ...process.env, TV_PLUGIN_OUTPUT: temp }, encoding: 'utf8' }));
+  const discovered = [];
   for (const dir of await readdir(dirs, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
     const location = path.join(dirs, dir.name);
@@ -312,18 +314,31 @@ try {
     const manifest = JSON.parse(await readFile(file));
     if (!['source', 'danmaku', 'video-shader', 'playback-filter', 'video-mask'].includes(manifest.slot)) continue;
     discovered.push({ location, slot: manifest.slot });
-    if (!imageDirectory) compiled.push(file);
   }
-  execFileSync(process.execPath, [path.join(root, 'apps/tv/plugins/build-danmaku.mjs'), ...compiled],
-    { env: { ...process.env, TV_PLUGIN_OUTPUT: temp }, stdio: 'inherit' });
+  if (!imageDirectory) {
+    assert.deepEqual(compile(dirs).map(record => record.id), discovered.map(item => path.basename(item.location)).sort());
+  }
   for (const { location, slot } of discovered) {
     if (slot === 'source') sources.push(await program(location, images));
     else if (slot !== 'danmaku') effects.push(await program(location, images));
   }
   execFileSync(process.execPath, [path.join(import.meta.dirname, 'verify-danmaku.mjs'), path.join(images, 'danmaku-dandanplay.hbc'), driver],
     { stdio: 'inherit' });
-  sources.push(await program(fixture, temp));
-  for (const dir of fixtures) effects.push(await program(dir, temp));
+  // Use Metro's actual package inventory, including the independent source and playback slots.
+  const installed = path.join(temp, 'packages');
+  await mkdir(installed);
+  for (const name of ['alternate-source', 'alternate-shader', 'alternate-filter', 'direct-comments']) {
+    const dir = path.join(import.meta.dirname, 'plugin-fixtures', name);
+    const { id } = JSON.parse(await readFile(path.join(dir, 'manifest.json')));
+    await cp(dir, path.join(installed, id), { recursive: true });
+  }
+  const inventory = compile(installed);
+  assert.deepEqual(inventory.map(record => record.id), ['alternate-source', 'direct-comments', 'stateful-filter', 'stateful-shader']);
+  for (const metadata of inventory) {
+    const item = await program(path.join(installed, metadata.id), temp);
+    assert.deepEqual(item.manifest, metadata);
+    (metadata.slot === 'source' ? sources : effects).push(item);
+  }
 
   const owner = sandbox(), hub = createLibraryHub(owner.plugins, '1', { mediaStore: store });
   const input = (pluginId, values = {}) => ({ pluginId, deviceId: 'tv', values: { address, username: 'Alice', ...values } });
@@ -727,6 +742,11 @@ try {
   try { await maskPort.call('initialize', { appVersion: '1', locale: 'en-US' }); assert.ok(await maskPort.call('describe', {})); }
   finally { await maskPort.close(); }
   assert.equal(releases, opens);
+  await rm(installed, { recursive: true });
+  await mkdir(installed);
+  assert.deepEqual(compile(installed), [], 'retired packages must not return from the bytecode cache');
+  await cp(fixture, path.join(installed, 'alias'), { recursive: true });
+  assert.throws(() => compile(installed), /Invalid plugin directory: alias/);
   processVMs.stdin.end();
   assert.equal((await exited)[0], 0);
   console.log(`Verified ${opens} isolated Hermes VMs, scoped sessions, pairing, playback, sync, binary streams, cancellation and release.`);

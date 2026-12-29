@@ -1,6 +1,6 @@
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
-const { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } = require("node:fs");
+const { mkdirSync, readFileSync, writeFileSync, existsSync } = require("node:fs");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
@@ -23,26 +23,18 @@ function statements(sql) {
   } finally { database.close(); }
 }
 
-function relativeToAssets(file) {
-  return JSON.stringify(path.relative(path.dirname(assets), file).split(path.sep).join("/"));
-}
-
 const catalogs = { source: [], "video-shader": [], "playback-filter": [], danmaku: [], "video-mask": [] };
-const programs = [];
-for (const directory of readdirSync(plugins, { withFileTypes: true }).filter(entry => entry.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
-  const root = path.join(plugins, directory.name);
-  const manifestPath = path.join(root, "manifest.json");
-  if (!existsSync(manifestPath)) continue;
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  if (!Object.hasOwn(catalogs, manifest.slot)) continue;
-  const entry = typeof manifest.entry === "string" && path.resolve(root, manifest.entry);
-  if (!entry || !entry.startsWith(root + path.sep) || !existsSync(entry)) throw new Error(`Missing TV plugin entry in ${directory.name}`);
-  programs.push(manifestPath);
-  const image = JSON.stringify("./danmaku/" + directory.name + ".bundle.js");
-  catalogs[manifest.slot].push(`{ manifest: require(${relativeToAssets(manifestPath)}), bytecode: () => require(${image}) }`);
+const programs = JSON.parse(require("node:child_process").execFileSync(process.execPath,
+  [path.join(__dirname, "plugins/build-danmaku.mjs"), "--inventory", plugins], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
+for (const manifest of programs) {
+  // Keep the validated metadata and the image from the very same build. A
+  // separate require of a changed manifest could grant an older image new capabilities.
+  const { id, slot } = manifest;
+  const image = JSON.stringify("./danmaku/" + id + ".bundle.js");
+  const metadata = JSON.stringify(JSON.stringify(manifest));
+  catalogs[slot].push(`{ manifest: JSON.parse(${metadata}), bytecode: () => require(${image}) }`);
 }
 const schema = statements(readFileSync(path.join(packages, "sqlite-engine/schema/schema.sql"), "utf8"));
-require("node:child_process").execFileSync(process.execPath, [path.join(__dirname, "plugins/build-danmaku.mjs"), ...programs]);
 const bundle = Object.entries({ sources: catalogs.source, shaders: catalogs["video-shader"], playbackFilters: catalogs["playback-filter"],
   masks: catalogs["video-mask"], danmaku: catalogs.danmaku }).map(([name, list]) => `exports.${name} = [${list.join(",\n")}];\n`).join("")
   + `exports.schema = ${JSON.stringify(schema)};\n`;

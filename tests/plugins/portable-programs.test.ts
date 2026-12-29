@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, type QualityOption } from '../../packages/plugin-sdk/src/index.ts';
 import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/portable-plugin.mjs';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
+
+test('a fresh browser build sees third-party installs and removals and refuses ambiguous ownership', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'portable-packages-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const install = (name: string) => cp(join('tests/tv/plugin-fixtures', name), join(root, name), { recursive: true });
+  await install('direct-comments');
+  await install('alternate-source');
+  const first = await webPrograms(root);
+  assert.deepEqual([...first.keys()], ['alternate-source', 'direct-comments']);
+  await rm(join(root, 'direct-comments'), { recursive: true });
+  assert.deepEqual([...(await webPrograms(root)).keys()], ['alternate-source']);
+  await install('direct-comments');
+  assert.equal((await webPrograms(root)).get('direct-comments')?.file, first.get('direct-comments')?.file);
+  await rename(join(root, 'direct-comments'), join(root, 'alias'));
+  await assert.rejects(webPrograms(root), /Invalid plugin directory: alias/);
+  await writeFile(join(root, 'alias/manifest.json'), JSON.stringify({
+    id: 'alternate-source', name: 'Other slot', slot: 'workspace', entry: 'index.mjs', version: '1.0.0',
+    requiredHostCapabilities: ['webEngine'],
+  }));
+  await assert.rejects(webPrograms(root), /Invalid plugin directory: alias/);
+  await rm(join(root, 'alias/manifest.json'));
+  await assert.rejects(webPrograms(root), /manifest\.json/);
+});
 
 test('standalone comment packages can consume a fingerprint without a search operation', async () => {
   const { manifest, code, exports } = await portablePlugin('tests/tv/plugin-fixtures/direct-comments/manifest.json');

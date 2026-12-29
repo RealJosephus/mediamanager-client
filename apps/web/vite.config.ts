@@ -42,6 +42,7 @@ async function localAssets() {
 }
 
 const programs = await webPrograms();
+const depthEntries = await depthWorkerAssets();
 const scripts = new Map([...programs.values()].map(({ file, code }) => [file, code]));
 const index = Object.fromEntries([...programs].map(([id, program]) => {
   const pages: Record<string, string> = {};
@@ -49,7 +50,7 @@ const index = Object.fromEntries([...programs].map(([id, program]) => {
     scripts.set(asset.file, asset.source);
     pages[name] = asset.file;
   }
-  return [id, { file: program.file, exports: program.exports, pages }];
+  return [id, { manifest: program.manifest, file: program.file, exports: program.exports, pages }];
 }));
 
 export default defineConfig({
@@ -67,6 +68,7 @@ export default defineConfig({
   }] },
   build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
   define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath), __MM_PROGRAMS__: JSON.stringify(index),
+    __MM_DEPTH_PACKAGES__: depthEntries.get('spatial-depth/catalog.json')!,
     __MM_SITE_PLAYER__: JSON.stringify(sitePlayerSource), __MM_FRAME_RENDERER__: JSON.stringify(rendererSource) },
   server: {
     headers: {
@@ -97,7 +99,6 @@ export default defineConfig({
         restart = setTimeout(() => { void server.restart(); }, 120);
       });
       const files = await localAssets();
-      const depthEntries = await depthWorkerAssets();
       server.middlewares.use(async (request, response, next) => {
         const path = new URL(request.url ?? '/', 'http://localhost').pathname.replace(/^\//, '');
         if (scripts.has(path)) {
@@ -123,7 +124,7 @@ export default defineConfig({
     name: 'offline-player-shell',
     enforce: 'post',
     async generateBundle(_, bundle) {
-      for (const [fileName, source] of await depthWorkerAssets()) this.emitFile({ type: 'asset', fileName, source });
+      for (const [fileName, source] of depthEntries) this.emitFile({ type: 'asset', fileName, source });
       this.emitFile({ type: 'asset', fileName: 'LICENSE', source: await readFile(new URL('../../LICENSE', import.meta.url)) });
       const shell = new Set(['index.html', ...publicAssets]);
       function include(path: string) {

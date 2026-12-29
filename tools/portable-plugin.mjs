@@ -95,18 +95,25 @@ export async function standaloneDescriptor(manifestPath, entry) {
   return readFile(entry, 'utf8');
 }
 
-/** Compile the same freestanding ES module for the browser worker and the Hermes compiler. */
-export async function portablePlugin(manifestPath) {
+async function readManifest(manifestPath) {
   // OS temp directories may be reached through aliases (Windows short names, /var on macOS).
   // Canonicalize the parent only. The package and all of its inputs must remain real files.
   const manifestFile = resolve(manifestPath);
   const parent = dirname(dirname(manifestFile));
   const canonical = resolve(await realpath(parent), relative(parent, manifestFile));
   if (await realpath(canonical) !== canonical) throw Error('Plugin manifest cannot be a symbolic link');
-  const directory = dirname(canonical);
   const checked = validatePluginManifest(JSON.parse(await readFile(canonical, 'utf8')));
   if (!checked.valid) throw Error('Invalid portable plugin: ' + checked.errors.join(', '));
-  const manifest = checked.manifest;
+  return { manifestPath: canonical, manifest: checked.manifest };
+}
+
+/** Compile the same freestanding ES module for the browser worker and the Hermes compiler. */
+export async function portablePlugin(manifestPath) {
+  return compilePlugin(await readManifest(manifestPath));
+}
+
+async function compilePlugin({ manifestPath, manifest }) {
+  const directory = dirname(manifestPath);
   const entry = resolve(directory, manifest.entry);
   if (!inside(directory, entry)) throw Error('Invalid plugin entry');
   const inputs = await dependencies(directory, entry);
@@ -167,16 +174,29 @@ export async function portablePlugin(manifestPath) {
   return { manifest, code: output.code, file: 'assets/provider-' + hash + '.js', exports: exposed, pageAssets };
 }
 
-export async function webPrograms() {
+/** One package identity across every slot, before applying any platform selection.
+ * A directory name is also the Metro image key. A mismatched ID would bind someone
+ * else's permission and storage to that image. Never infer packages from old output. */
+export async function* packagedPrograms(root = packages, include = () => true) {
+  const entries = await readdir(root, { withFileTypes: true });
+  if (entries.some(item => item.isSymbolicLink())) throw Error('Plugin packages cannot be symbolic links');
+  const inventory = [];
+  for (const dir of entries.filter(item => item.isDirectory()).map(item => item.name).sort()) {
+    const record = await readManifest(join(root, dir, 'manifest.json'));
+    if (record.manifest.id !== dir) throw Error('Invalid plugin directory: ' + dir);
+    if (include(record.manifest.slot)) inventory.push(record);
+  }
+  for (const record of inventory) {
+    yield { manifestPath: record.manifestPath, program: await compilePlugin(record) };
+  }
+}
+
+export async function webPrograms(root = packages) {
   const programs = new Map();
-  for (const dir of (await readdir(packages, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name).sort()) {
-    const file = join(packages, dir, 'manifest.json');
-    // Spatial depth entries and shader sources travel together in the Quest asset inventory.
-    if (JSON.parse(await readFile(file, 'utf8')).slot === 'spatial-depth') continue;
-    const program = await portablePlugin(file);
-    if (program.manifest.id !== dir || programs.has(dir)) throw Error('Invalid plugin directory: ' + dir);
+  // Spatial depth entries and shader sources travel together in the Quest asset inventory.
+  for await (const { program } of packagedPrograms(root, slot => slot !== 'spatial-depth')) {
     recordWebProgram(program);
-    programs.set(dir, program);
+    programs.set(program.manifest.id, program);
   }
   return programs;
 }

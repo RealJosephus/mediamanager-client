@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'vite';
-import { portablePlugin } from '../../../tools/portable-plugin.mjs';
+import { packagedPrograms, portablePlugin } from '../../../tools/portable-plugin.mjs';
 import { releaseInputs } from '../../../tools/release/vite-inputs.mjs';
 
 // Each provider gets its own bytecode image. Metro never evaluates its entry in the app VM.
@@ -16,9 +16,17 @@ const adapters = { danmaku: 'entry.mjs', 'video-mask': 'mask-entry.mjs', source:
   'video-shader': 'shader-entry.mjs', 'playback-filter': 'filter-entry.mjs' };
 // Expo injects this script before the RN bundle. Each private heap needs its own copy.
 const streams = readFileSync(require.resolve('expo/virtual/streams.js'), 'utf8');
+const inventory = process.argv[2] === '--inventory';
+async function* programs() {
+  if (inventory) {
+    yield* packagedPrograms(process.argv[3], slot => Object.hasOwn(adapters, slot));
+    return;
+  }
+  for (const manifestPath of process.argv.slice(2)) yield { manifestPath, program: await portablePlugin(manifestPath) };
+}
+const built = [];
 mkdirSync(output, { recursive: true });
-for (const manifestPath of process.argv.slice(2)) {
-  const { manifest, code } = await portablePlugin(manifestPath);
+for await (const { manifestPath, program: { manifest, code } } of programs()) {
   const isolate = adapters[manifest.slot];
   if (!isolate) throw new Error('Unsupported TV plugin slot: ' + manifest.slot);
   const [bundle] = await build({ configFile: false, publicDir: false, logLevel: 'error', plugins: [...releaseInputs(manifest.id), {
@@ -38,6 +46,7 @@ for (const manifestPath of process.argv.slice(2)) {
   execFileSync(executable, flags);
   const bytes = readFileSync(hbc);
   writeFileSync(path.join(output, name + '.bundle.js'), 'module.exports = ' + JSON.stringify(bytes.toString('base64')) + ';\n');
+  if (inventory) built.push(manifest);
   if (process.env.MM_RELEASE_EVIDENCE) {
     const dir = path.join(process.env.MM_RELEASE_EVIDENCE, 'hermes');
     const sha = data => createHash('sha256').update(data).digest('hex');
@@ -46,3 +55,4 @@ for (const manifestPath of process.argv.slice(2)) {
       compilerSha256: sha(readFileSync(executable)), flags, inputSha256: sha(readFileSync(js)), sha256: sha(bytes) }));
   }
 }
+if (inventory) process.stdout.write(JSON.stringify(built));
