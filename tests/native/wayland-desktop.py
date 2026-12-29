@@ -40,6 +40,18 @@ def ipc(*args):
     return value
 
 
+def output_ready():
+    # Sway creates both sockets before it starts processing IPC requests.
+    # Retry only the initial read, never an action on the player window.
+    try:
+        outputs = ipc("-t", "get_outputs")
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        return False
+    return bool(outputs) and outputs[0].get("active")
+
+
 def window():
     pending = [ipc("-t", "get_tree")]
     while pending:
@@ -85,7 +97,7 @@ with (output / "sway.log").open("w") as log:
         os.environ["SWAYSOCK"] = str(sock)
         display = wait("Wayland display", lambda: next((p for p in runtime.glob("wayland-*") if p.is_socket()), None))
         os.environ["WAYLAND_DISPLAY"] = display.name
-        wait("headless output", lambda: ipc("-t", "get_outputs")[0].get("active"))
+        wait("headless output", output_ready)
         pointer = subprocess.Popen([sys.argv[3]], stdin=subprocess.PIPE, text=True)
         wait("Wayland pointer capability", lambda: any(device["type"] == "pointer" for device in ipc("-t", "get_inputs")))
         player = subprocess.Popen([sys.argv[1], "--software-gpu", str(movie)])
