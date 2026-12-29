@@ -2,7 +2,7 @@ import type { RealtimeSlot } from './library.ts';
 
 export type LibraryRealtimeNotice =
   | { slotId: string; type: 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed' | 'connected' }
-  | { slotId: string; type: 'access-review' }
+  | { slotId: string; type: 'access-review' | 'playback-settings' }
   | { slotId: string; type: 'disconnected'; detaching?: boolean }
   | { slotId: string; type: 'admin-update'; topic: string }
   | { slotId: string; type: 'group-frame'; message: unknown };
@@ -141,7 +141,7 @@ function openSocket(connect: SocketFactory, current: () => RealtimeSlot, signal:
       } else if (Object.hasOwn(slot.invalidationTypes, type)) {
         const invalidation = slot.invalidationTypes[type];
         if (invalidation === 'catalog' || invalidation === 'user-state' || invalidation === 'configuration-changed'
-          || invalidation === 'recordings-changed') notify({ slotId: slot.slotId, type: invalidation });
+          || invalidation === 'recordings-changed' || invalidation === 'playback-settings') notify({ slotId: slot.slotId, type: invalidation });
       }
     });
   });

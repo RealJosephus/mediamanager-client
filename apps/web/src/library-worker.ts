@@ -51,6 +51,7 @@ async function initialize() {
   const sourceCapabilities = librarySourceCapabilities(detectWebHostCapabilities(!!fetchSource));
   const hub = createLibraryHub(discoverSourcePlugins(sourceCapabilities, available),
     version, { nativeTransport: !!fetchSource, locale: systemLocale(), mediaStore: store, fetchSource, qualityNetwork,
+      supportsMatroskaWindows: !hostPort,
       downloadTransport: native ? 'native' : downloads ? 'stream' : 'unavailable',
       pauseDownloads: async slotId => { await (native ?? downloads)?.pauseAccount(slotId); } });
   hub.subscribeCatalogRevoked(slotId => self.postMessage({ catalogRevoked: slotId }));
@@ -151,6 +152,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
     case 'refreshAccess': return hub.refreshAccess(...command.args);
+    case 'refreshPlaybackSettings': return hub.refreshPlaybackSettings(...command.args);
     case 'release': playback.close(); native?.close(); await Promise.all([hub.release(), downloads?.close()]); return;
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);

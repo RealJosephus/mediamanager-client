@@ -92,6 +92,9 @@ export interface SourcePluginConnectContext {
   appVersion: string;
   /** The installed host will supply this package's declared native API identity. */
   nativeApi?: boolean;
+  /** This host can consume indexed Matroska windows. Individual playback
+   * requests still opt in according to the active decoder and content. */
+  supportsMatroskaWindows?: boolean;
   locale: string;
   /** Optional device display conventions, independent of the interface language. */
   formatLocale?: string;
@@ -538,6 +541,10 @@ export interface SourceMatroskaWindows {
    * even for the first read. Omit for a route that needs no separate renewal. */
   expiresAtMs?: number;
   fallbackEndpoint?: string;
+  /** Optional constraint on the final URL of redirected Cluster requests.
+   * A fixed HTTP(S) URL has no ticket query. Null requires in-place delivery.
+   * Original ranges, subtitles and attachments keep their own routing. */
+  windowRedirect?: string | null;
   /** Distinct, unused query keys for the inclusive byte window and the
    * comma-separated EBML track numbers. Keep the keys stable across renewals. */
   windowParameter: string;
@@ -557,6 +564,12 @@ export function validMatroskaWindows(value: unknown, ticket?: SourceMatroskaWind
     && (!Number.isSafeInteger(route.expiresAtMs) || route.expiresAtMs <= 0))) return false;
   try {
     const addresses = [route.endpoint];
+    if (route.windowRedirect != null) {
+      if (typeof route.windowRedirect !== 'string' || /[?#\\\s]/u.test(route.windowRedirect)) return false;
+      const redirect = new URL(route.windowRedirect);
+      if (!['http:', 'https:'].includes(redirect.protocol) || redirect.username || redirect.password ||
+          redirect.href !== route.windowRedirect || new URL(route.endpoint).protocol === 'https:' && redirect.protocol !== 'https:') return false;
+    }
     if (route.fallbackEndpoint !== undefined) addresses.push(route.fallbackEndpoint);
     for (const address of addresses) {
       if (typeof address !== 'string' || address.includes('#')) return false;
@@ -569,6 +582,7 @@ export function validMatroskaWindows(value: unknown, ticket?: SourceMatroskaWind
     return route.expiresAtMs !== undefined && route.expiresAtMs > Date.now()
       && (ticket.expiresAtMs === undefined || route.expiresAtMs >= ticket.expiresAtMs)
       && before.origin === after.origin && before.pathname === after.pathname
+      && ticket.windowRedirect === route.windowRedirect
       && ticket.windowParameter === route.windowParameter && ticket.tracksParameter === route.tracksParameter
       && ticket.layoutParameter === route.layoutParameter;
   } catch { return false; }
@@ -1270,7 +1284,7 @@ export interface SourceRealtimeConnection {
    * grant changes. An integer from 30,000 to 86,400,000 milliseconds. */
   readonly accessReviewIntervalMs?: number;
   /** Map server events to affected views. No event payload is shared between views. */
-  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed'>>;
+  readonly invalidationTypes: Readonly<Record<string, 'catalog' | 'user-state' | 'configuration-changed' | 'recordings-changed' | 'playback-settings'>>;
   /** Named subscriptions for administration views. Omit both frames when the
    * server pushes the event unconditionally. Only invalidations leave the socket owner. */
   readonly adminFeeds?: Readonly<Record<string, {
@@ -1311,6 +1325,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   readonly deliveryModes?: readonly StreamDeliveryMode[];
   readonly websocketUrl?: string;
   readonly realtime?: SourceRealtimeConnection;
+  /** Re-read this connection's delivery policy after a playback-settings
+   * invalidation. Socket payloads never become transport credentials. */
+  refreshPlaybackSettings?(): Promise<void>;
   /** Opaque cache partition for this account's visible media. Change it when
    * prior catalog identities may no longer be valid. Never use credentials. */
   readonly catalogScope?: string;

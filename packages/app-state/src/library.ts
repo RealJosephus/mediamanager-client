@@ -265,6 +265,7 @@ export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
   options: { nativeTransport?: boolean; qualityNetwork?: () => Promise<QualityNetwork | undefined>; mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
+    supportsMatroskaWindows?: boolean;
     /** TV can use native API requests while consuming download bodies through the source session. */
     downloadTransport?: 'stream' | 'native' | 'unavailable';
     pauseDownloads?: (slotId: string) => Promise<void>;
@@ -399,6 +400,7 @@ export function createLibraryHub(
     const capabilities = pluginMap.get(pluginId)?.manifest.sourceCapabilities;
     const discovery = capabilities?.includes('metadata') && !capabilities.includes('playback');
     const context = { deviceId, appVersion: version, locale: discovery ? metadataLocale : locale, address,
+      ...options.supportsMatroskaWindows && capabilities?.includes('playback') && { supportsMatroskaWindows: true },
       nativeApi: options.nativeTransport === true && !!pluginMap.get(pluginId)?.manifest.nativeApiUserAgent,
       signal: controller.signal, storage,
       fetch: base ? options.fetchSource?.(base, pluginId) : undefined,
@@ -1632,7 +1634,8 @@ export function createLibraryHub(
   function sameRangeContract(previous: SourcePreparedStream, next: SourcePreparedStream, ticket: PlaybackBinding['windowTicket']) {
     const before = ticket?.active ?? previous.matroskaWindows, after = next.matroskaWindows;
     if (before?.windowParameter !== after?.windowParameter || before?.tracksParameter !== after?.tracksParameter
-      || before?.layoutParameter !== after?.layoutParameter || !!before?.expiresAtMs !== !!after?.expiresAtMs) return false;
+      || before?.layoutParameter !== after?.layoutParameter || before?.windowRedirect !== after?.windowRedirect
+      || !!before?.expiresAtMs !== !!after?.expiresAtMs) return false;
     if (before?.expiresAtMs !== undefined && !validMatroskaWindows(after, before)) return false;
     const fields = previous.rangeHeaders, renewed = next.rangeHeaders;
     if (!fields || !renewed) return fields === renewed;
@@ -3681,6 +3684,13 @@ export function createLibraryHub(
         if (playbackSessions.get(id) !== binding || binding.stopping) return;
         return persist(value);
       });
+    },
+
+    async refreshPlaybackSettings(slotId: string) {
+      const runtime = runtimes.get(slotId);
+      if (!runtime?.session.refreshPlaybackSettings || !isPersonalMediaSlot(runtime.slot)
+        || !runtime.slot.capabilities.includes('playback')) return;
+      await withPersonalAccess(slotId, 'online', () => runtime.session.refreshPlaybackSettings!());
     },
 
     async matroskaProxyBase(slotId: string, value?: string | null) {

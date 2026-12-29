@@ -160,6 +160,10 @@ export function openLibrarySource(host?: LibraryHost) {
   const retiring = new Set<Promise<void>>();
   const changes = typeof BroadcastChannel === 'function' ? new BroadcastChannel('mediamanager.library.slots') : undefined;
   const realtime = openLibraryRealtime(notice => {
+    if (notice.type === 'playback-settings') {
+      if (!closed && !closing) void worker.call('refreshPlaybackSettings', notice.slotId).catch(() => {});
+      return;
+    }
     if (notice.type === 'admin-update' || notice.type === 'connected') {
       const topic = notice.type === 'admin-update' ? notice.topic : undefined;
       for (const page of livePages) if (page.slotId === notice.slotId && (!topic || page.topic === topic)) page.update();

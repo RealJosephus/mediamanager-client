@@ -158,6 +158,7 @@ export function isolatedSourceModule(manifest: PluginManifest,
     try {
       const result = await run(instance, sessionClient(instance, primary, authorize), { deviceId, appVersion, locale, address: primary,
         ...context.guideTopic && { guideTopic: context.guideTopic },
+        ...context.supportsMatroskaWindows === true && { supportsMatroskaWindows: true },
         nativeApi: context.nativeApi === true && !!manifest.nativeApiUserAgent });
       if (owner?.closed() || context.signal?.aborted) throw new Error('closed');
       return result;

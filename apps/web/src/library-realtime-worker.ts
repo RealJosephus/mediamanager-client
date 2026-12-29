@@ -20,7 +20,7 @@ if (relay) relay.onmessage = ({ data }: MessageEvent<RealtimeRelay>) => {
   else if (data.type === 'probe') {
     if (sockets.isConnected(data.slotId)) relay.postMessage({ type: 'connected', slotId: data.slotId });
   } else if (['connected', 'disconnected', 'catalog', 'user-state', 'configuration-changed', 'admin-update',
-    'recordings-changed', 'access-review', 'group-frame'].includes(data.type)) notify(data);
+    'recordings-changed', 'access-review', 'playback-settings', 'group-frame'].includes(data.type)) notify(data);
 };
 
 function reconcile() {

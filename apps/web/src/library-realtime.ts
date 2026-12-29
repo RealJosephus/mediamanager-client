@@ -108,6 +108,10 @@ export function openLibraryRealtime(listener: Listener, native = false) {
     if (closed || !notice || suspended && notice.type !== 'disconnected') return;
     const slot = slots.find(entry => entry.slotId === notice.slotId);
     if (!slot) return;
+    if (notice.type === 'playback-settings') {
+      if (Object.values(slot.invalidationTypes).includes('playback-settings')) listener({ type: notice.type, slotId: slot.slotId });
+      return;
+    }
     if (notice.type === 'admin-update') {
       if (slot.adminTopics?.includes(notice.topic) && Object.hasOwn(slot.adminFeeds ?? {}, notice.topic)) listener(notice);
       return;

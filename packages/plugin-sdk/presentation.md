@@ -99,6 +99,25 @@ A source that only resolves cards can omit both `photos` and `browsePhotos`.
 
 ## Matroska proxy settings
 
+A source with server-managed filtering can check
+`SourcePluginConnectContext.supportsMatroskaWindows` before subscribing to
+configuration changes. Map the source event to `playback-settings` in
+`realtime.invalidationTypes` and implement `refreshPlaybackSettings()` to
+read the authenticated account's current choice. Shared socket owners only
+forward the account identifier and notice type. Discard old responses on
+withdrawal and recover from a missed notification on a subsequent play.
+Offer windows only when the individual prepare request also sets
+`supportsMatroskaWindows` and the selected original supports indexed reads.
+
+For in-process filtering, set `matroskaWindows.windowRedirect` to `null`.
+For an approved external redirect supply its absolute, canonical HTTP(S)
+endpoint including the path, without query, fragment or credentials. The
+source server authorizes each window and can deliver it in place. The
+decoder checks redirected responses against that endpoint, keeps ordinary
+ranges independent, and can continue reading the original after withdrawal.
+This setting belongs to the current session. Keep it separate from optional
+user-managed proxy approvals.
+
 Declare `externalMatroskaProxy` to offer a per-profile proxy setting. The
 host requires a signed-in media account with a user ID, playback permission
 and the methods `prepare`, `matroskaProxyBase` and `renewMatroskaWindows`.

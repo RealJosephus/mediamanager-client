@@ -22,7 +22,7 @@ async function until(predicate: () => boolean) {
   assert.ok(predicate());
 }
 
-test('recording changes discard private payloads and follow the current source declaration', async t => {
+test('recording and playback setting changes discard private payloads and follow the current source declaration', async t => {
   const { WebSocketServer } = createRequire(import.meta.url)('ws');
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   const notices: LibraryRealtimeNotice[] = [];
@@ -31,15 +31,17 @@ test('recording changes discard private payloads and follow the current source d
   await once(server, 'listening');
   const current = slot('ws://127.0.0.1:' + server.address().port);
   const connection = once(server, 'connection');
-  sockets.replace([{ ...current, invalidationTypes: { schedule: 'recordings-changed' } }]);
+  sockets.replace([{ ...current, invalidationTypes: { schedule: 'recordings-changed', delivery: 'playback-settings' } }]);
   const [peer] = await connection;
   peer.send(JSON.stringify({ type: 'schedule', data: { id: 'private' } }));
-  await until(() => notices.some(event => event.type === 'recordings-changed'));
+  peer.send(JSON.stringify({ type: 'delivery', data: { address: 'private' } }));
+  await until(() => notices.some(event => event.type === 'playback-settings'));
   sockets.replace([current]);
   peer.send(JSON.stringify({ type: 'schedule' }));
+  peer.send(JSON.stringify({ type: 'delivery' }));
   peer.send(JSON.stringify({ type: 'update' }));
   await until(() => notices.some(event => event.type === 'catalog'));
-  assert.deepEqual(notices, ['connected', 'recordings-changed', 'catalog'].map(type => ({ type, slotId: 'owner' })));
+  assert.deepEqual(notices, ['connected', 'recordings-changed', 'playback-settings', 'catalog'].map(type => ({ type, slotId: 'owner' })));
 });
 
 test('only a declared remote close requests a private account review', { timeout: 15000 }, async t => {
