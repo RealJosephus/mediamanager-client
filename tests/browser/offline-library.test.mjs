@@ -51,7 +51,7 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
   const user = '1'.repeat(32), movie = '2'.repeat(32), edition = '3'.repeat(32);
   const viewer = { Id: user, ServerId: 'offline-fixture', Name: 'Viewer', Configuration: {},
     Policy: { IsAdministrator: false, EnableContentDownloading: true, SyncPlayAccess: 'None' } };
-  let liveChecks = 0;
+  let liveChecks = 0, canSaveEdition = true;
   const item = { Id: movie, Type: 'Movie', Name: 'Offline.fixture.' + 'LongUnbrokenFilename'.repeat(3), RunTimeTicks: 60000000 };
   const downloads = [], unexpected = [];
   const closed = Promise.withResolvers();
@@ -81,7 +81,7 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
     if (path === '/sub/Users/' + user + '/Items') return json({ Items: [{ ...item, CanDownload: true }], TotalRecordCount: 1 });
     if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
       MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });
-    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true,
+    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: canSaveEdition,
       HasSegments: true, PartCount: stack ? 2 : 1 });
     if (stack) {
       const tail = { Id: tailId, Name: 'Final reel', Type: 'Video', RunTimeTicks: 90000000 };
@@ -282,17 +282,27 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
   if (!page.isClosed()) await page.close();
   await second.reload();
   await button(second, 'Downloads').click();
-  await button(second, 'Resume download').click();
   if (decoder) {
+    await button(second, 'Resume download').click();
     await installing.promise;
     await button(second, 'Pause').click();
     await installStopped.promise;
     await button(second, 'Resume download').click();
   } else {
+    canSaveEdition = false;
+    await button(second, 'Resume download').click();
+    const denied = second.getByRole('status').filter({ hasText: 'This account no longer has permission to download this version.' });
+    await denied.waitFor();
+    assert.equal(downloads.length, 1, 'A denied edition must not start a range transfer');
+    assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).evaluate(node => node.value), split);
+    canSaveEdition = true;
     const retry = button(second, 'Retry');
     await retry.and(second.locator(':focus')).waitFor();
+    await retry.press('Enter');
+    await denied.waitFor({ state: 'detached' });
     const failure = second.getByRole('status').filter({ hasText: 'Check your connection and try again.' });
     await failure.waitFor();
+    await retry.and(second.locator(':focus')).waitFor();
     assert.equal(await second.getByRole('progressbar', { name: 'Download progress' }).evaluate(node => node.value), split);
     for (const action of [retry, button(second, 'Cancel download')]) {
       const description = await action.evaluate(node => node.getAttribute('aria-describedby').split(' ')

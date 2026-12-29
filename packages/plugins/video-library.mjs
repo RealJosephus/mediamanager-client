@@ -367,13 +367,9 @@ export function videoLibrary(options) {
       ...book && { isAudiobook: true, chapters: options.chapters(item.Chapters, track.duration) } } };
   }
 
-  /** @param {Row} item @param {string} itemId @param {string} [selectedVersionId]
-   * @param {boolean} [revealSpoilers] @returns {Promise<Detail>} */
-  async function videoDetail(item, itemId, selectedVersionId, revealSpoilers = false) {
-    const value = card(item, revealSpoilers);
-    if (!value || key(value.id) !== key(itemId) || !['movie', 'episode', 'recording', 'video', 'trailer'].includes(value.kind))
-      throw new Error(item.PlayAccess === 'None' ? 'forbidden' : 'response');
-    const growing = isGrowingRecording(item);
+  /** @param {Row} item */
+  function editions(item) {
+    if (item.MediaSources != null && !Array.isArray(item.MediaSources)) throw Error('response');
     const raw = Array.isArray(item.MediaSources) ? list(item.MediaSources) : [];
     const seen = new Set();
     const listed = new Set(), ambiguous = new Set();
@@ -390,6 +386,85 @@ export function videoLibrary(options) {
     });
     const unlisted = !sources.length;
     if (unlisted) sources.push({ Id: item.Id, Name: item.Name, Container: item.Container });
+    const main = sources.find(source => key(source.Id) === key(item.Id))
+      ?? sources.find(source => key(source.ItemId) === key(item.Id))
+      ?? (sources.length === 1 && !validId(sources[0]?.ItemId) && (variant || !isId(sources[0]?.Id)) ? sources[0] : undefined);
+    return { sources, main, ambiguous, unlisted, placeholderOnly: unlisted && raw.length > 0 };
+  }
+
+  /** @param {Row} item @param {Row} source */
+  function backingId(item, source) {
+    return validId(source.ItemId) && isId(source.ItemId) && key(source.ItemId) !== key(item.Id) ? source.ItemId : checkedId(source.Id);
+  }
+
+  /** @param {Row} item */
+  function stable(item) {
+    return !item.IsFolder && !item.IsMissing && item.LocationType !== 'Virtual' && !isGrowingRecording(item) && staticSource(item);
+  }
+
+  /** @param {Row} item @param {ReturnType<typeof editions>} inventory @param {Row} source
+   * @param {{signal?: AbortSignal}} [transfer] */
+  async function editionFile(item, inventory, source, transfer) {
+    const own = source === inventory.main, id = checkedId(source.Id);
+    const backing = backingId(item, source);
+    /** @type {Row | undefined} */
+    let row = own ? item : undefined;
+    if (!own && key(backing) !== key(item.Id) && isId(backing)) {
+      try {
+        const result = record(await get(items + '/' + pathId(backing), transfer?.signal));
+        if (key(result.Id) === key(backing) && (result.PlayAccess !== 'None' || policy.EnableMediaPlayback === false)) row = result;
+        else if (transfer) throw Error('forbidden');
+      } catch (reason) {
+        if (reason instanceof Error && ['unauthorized', 'configuration-changed'].includes(reason.message)) throw reason;
+        // An opaque stream may have no independent catalog item. Only a
+        // confirmed absence permits the explicit parent binding below.
+        if (transfer && /** @type {{status?: number}} */ (reason)?.status !== 404) throw reason;
+      }
+    }
+    const file = row && (key(row.Id) === key(id) || key(row.Id) === key(source.ItemId)) ? row
+      : options.downloadKey && (own || key(source.ItemId) === key(item.Id)) ? item : undefined;
+    const spatial = options.spatial(source, row ?? file ?? (inventory.sources.length === 1 ? item : undefined));
+    const binding = source.ItemId == null || validId(source.ItemId) && isId(source.ItemId)
+      && (key(source.ItemId) === key(item.Id) || key(source.ItemId) === key(file?.Id));
+    const original = binding && !inventory.placeholderOnly && !inventory.ambiguous.has(key(id))
+      && stable(item) && stable(source) && source.CanDownload !== false;
+    const downloadId = original && !spatial.protectedContent && file?.CanDownload === true && stable(file) && isId(file.Id)
+      && options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false
+      ? options.downloadKey?.(file.Id, id) ?? file.Id : undefined;
+    return { id, row, spatial, downloadId };
+  }
+
+  // Re-read just the selected item and its backing file. A retry must not
+  // run media probes, read other editions, or negotiate a playback session.
+  /** @param {string} itemId @param {string} file @param {string} versionId
+   * @param {string} [mediaSourceId] @param {AbortSignal} [signal] @returns {Promise<void>} */
+  async function verifyOriginal(itemId, file, versionId, mediaSourceId, signal) {
+    if (mediaSourceId !== undefined && (!validId(mediaSourceId) || !(options.isSourceId ?? isId)(mediaSourceId))) throw Error('forbidden');
+    const item = record(await get(items + '/' + pathId(itemId), signal));
+    const value = card(item);
+    if (!value || key(value.id) !== key(itemId) || !stable(item) ||
+        !['movie', 'episode', 'recording', 'video', 'trailer'].includes(value.kind)) throw Error('forbidden');
+    const inventory = editions(item);
+    const selected = inventory.sources.filter(source => {
+      if (mediaSourceId !== undefined && key(source.Id) !== key(mediaSourceId)) return false;
+      const backing = source === inventory.main ? item.Id : backingId(item, source);
+      return key(backing) === key(file) || !!options.downloadKey && key(source.ItemId) === key(item.Id) && key(file) === key(item.Id);
+    });
+    const source = selected[0];
+    if (!source || selected.length !== 1 || inventory.ambiguous.has(key(source.Id)) || !stable(source)) throw Error('forbidden');
+    const { downloadId } = await editionFile(item, inventory, source, { signal });
+    if (!downloadId || key(downloadId) !== key(versionId)) throw Error('forbidden');
+  }
+
+  /** @param {Row} item @param {string} itemId @param {string} [selectedVersionId]
+   * @param {boolean} [revealSpoilers] @returns {Promise<Detail>} */
+  async function videoDetail(item, itemId, selectedVersionId, revealSpoilers = false) {
+    const value = card(item, revealSpoilers);
+    if (!value || key(value.id) !== key(itemId) || !['movie', 'episode', 'recording', 'video', 'trailer'].includes(value.kind))
+      throw new Error(item.PlayAccess === 'None' ? 'forbidden' : 'response');
+    const growing = isGrowingRecording(item);
+    const inventory = editions(item);
+    const { sources, main, unlisted } = inventory;
     // Older Emby servers can list an additional file before inspecting it.
     // The read-only media info endpoint can have a duration absent from the
     // catalog. Keep the original edition, permissions and URLs authoritative.
@@ -414,23 +489,8 @@ export function videoLibrary(options) {
         optional(reason);
       }
     }
-    const main = sources.find(source => key(source.Id) === key(item.Id))
-      ?? sources.find(source => key(source.ItemId) === key(item.Id))
-      ?? (sources.length === 1 && !validId(sources[0]?.ItemId) && (variant || !isId(sources[0]?.Id)) ? sources[0] : undefined);
     const candidates = await Promise.all(sources.map(async source => {
-      const own = source === main, id = checkedId(source.Id);
-      const backing = validId(source.ItemId) && isId(source.ItemId) && key(source.ItemId) !== key(item.Id) ? source.ItemId : id;
-      /** @type {Row | undefined} */
-      let row = own ? item : undefined;
-      if (!own && key(backing) !== key(item.Id) && isId(backing)) {
-        try {
-          const result = record(await get(items + '/' + pathId(backing)));
-          if (key(result.Id) === key(backing) && (result.PlayAccess !== 'None' || policy.EnableMediaPlayback === false)) row = result;
-        } catch (reason) {
-          if (reason instanceof Error && ['unauthorized', 'configuration-changed'].includes(reason.message)) throw reason;
-          // A stream may have no independent item. Never copy the main item's playback position.
-        }
-      }
+      const { id, row, spatial, downloadId } = await editionFile(item, inventory, source);
       const position = growing ? 0 : ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
       const partCount = growing ? undefined : count(source.PartCount ?? row?.PartCount);
       // The title can describe an entire stack. Playback, progress and
@@ -438,17 +498,6 @@ export function videoLibrary(options) {
       const fileTicks = ticks(source.RunTimeTicks);
       const duration = growing ? 0 : ((partCount && partCount > 1 && fileTicks) || ticks(row?.RunTimeTicks) || fileTicks || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
-      // An opaque channel stream may inherit the item's metadata without
-      // identifying its original. Never download the parent as a substitute.
-      const file = row && (key(row.Id) === key(id) || key(row.Id) === key(source.ItemId)) ? row
-        : options.downloadKey && (own || key(source.ItemId) === key(item.Id)) ? item : undefined;
-      const spatial = options.spatial(source, row ?? file ?? (sources.length === 1 ? item : undefined));
-      // Some old servers omit MediaSources. An explicit placeholder or a
-      // duplicate ID is not equivalent to an omitted list.
-      const original = staticSource(source) && (!raw.length || !unlisted && !ambiguous.has(key(id)));
-      const downloadId = original && !growing && !spatial.protectedContent && file?.CanDownload === true && isId(file.Id) &&
-        options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false
-        ? options.downloadKey?.(file.Id, id) ?? file.Id : undefined;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
         positionKnown: position !== undefined, downloadable: downloadId !== undefined,
@@ -597,7 +646,7 @@ export function videoLibrary(options) {
   const editEntry = row => itemEditor(row, model ? policy : options.loginPolicy ?? {}, variant, editorLocale);
   const photos = photoLibrary({ ...options, get, items, editor: editEntry });
   return { ...photos, editEntry, presentation, browse, browseMovies, browseSeries, searchSyncItems, seriesSeasons, seasonEpisodes, missingEpisodes, nextUp,
-    details, receiverMedia, receiverPreview, videoExtras, audioTimeline };
+    details, verifyOriginal, receiverMedia, receiverPreview, videoExtras, audioTimeline };
 }
 
 /** @param {unknown} reason */

@@ -722,12 +722,15 @@ function ranged(text: string, start: number, last: number, total: number, tag = 
 test('capped resume ranges assemble one version, coalesce disk chunks and restart once if the version changes', async t => {
   const { worker, chunks } = await fixture(t);
   const downloads = worker();
+  const cut = { ...item, mediaSourceId: 'original-stream' };
   for (const change of ['none', 'full', 'changed-tag', 'changed-size', 'misaligned']) {
     const saved = full('abc');
     saved.headers.set('Content-Length', '8');
-    await downloads.start(item, async () => saved, item);
+    const identities: (string | undefined)[] = [];
+    await downloads.start(item, async request => { identities.push(request.mediaSourceId); return saved; }, cut);
     const offsets: (number | undefined)[] = [];
-    await downloads.start(item, async ({ resume }) => {
+    await downloads.start(item, async ({ resume, mediaSourceId }) => {
+      identities.push(mediaSourceId);
       offsets.push(resume?.offset);
       if (!resume) return full('new', '"second"');
       assert.equal(resume.validator, '"first"');
@@ -745,6 +748,7 @@ test('capped resume ranges assemble one version, coalesce disk chunks and restar
       return ranged('gh', 6, 7, 8);
     }, await revision(downloads));
     assert.deepEqual(offsets, change === 'none' || change === 'full' ? [3, 4, 6] : [3, 4, 6, undefined]);
+    assert.deepEqual(identities, Array(offsets.length + 1).fill(cut.mediaSourceId));
     assert.equal(await (await downloads.open(item)).file.text(), change === 'none' ? 'abcdefgh' : 'new');
     assert.equal(chunks.size, change === 'none' ? 3 : 1);
     await downloads.remove(item, (await downloads.list('alice'))[0]!.revision);
@@ -768,7 +772,7 @@ test('a resumed download checks the tag and any known origin date, even when lea
       piece.headers.set('Last-Modified', modified);
       return piece;
     }, await revision(downloads));
-    assert.deepEqual(attempts, [3, 4]);
+    assert.deepEqual([...attempts], [3, 4]);
     const reopened = worker();
     assert.equal((await reopened.list('alice'))[0]?.bytes, 4);
     await reopened.start(item, async ({ resume }) => {

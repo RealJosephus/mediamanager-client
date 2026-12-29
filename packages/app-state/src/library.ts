@@ -3015,7 +3015,7 @@ export function createLibraryHub(
         durationSeconds: progress.durationSeconds }, route.target);
       flushWatchQueue();
     },
-    async downloadSource(slotId: string, itemId: string, versionId: string) {
+    async downloadSource(slotId: string, itemId: string, versionId: string, mediaSourceId?: string) {
       const { slot, session } = requirePlayable(slotId);
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.downloadSource) {
         throw new Error('forbidden');
@@ -3023,7 +3023,7 @@ export function createLibraryHub(
       const fields = session.downloadRangeHeaders;
       if (fields !== undefined && !validMediaRangeHeaders(fields)) throw new Error('response');
       return readOffline(slotId, async () => {
-        const { url, headers } = await session.downloadSource!(itemId, versionId);
+        const { url, headers } = await session.downloadSource!(itemId, versionId, mediaSourceId);
         return { url, headers, ...(fields && { rangeHeaders: fields }) };
       });
     },

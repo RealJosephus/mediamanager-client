@@ -251,8 +251,8 @@ const server = createServer(async (req, res) => {
       .end('{' + execution + '"Id":"' + schedule + '","Name":"Refresh","State":"Idle","Triggers":' + triggers + '}');
   }
   if (route === 'Connect/Exchange') return json({ LocalUserId: user, AccessToken: 'local-token' });
-  if (captionAccess && route === 'Users/' + user + '/Items/' + movie) return json({
-    Id: movie, Type: 'Movie', Name: 'Harbor', MediaSources: [{ Id: movie, MediaStreams: [] }],
+  if (route === 'Users/' + user + '/Items/' + movie) return json({
+    Id: movie, Type: 'Movie', Name: 'Harbor', CanDownload: true, MediaSources: [{ Id: movie, MediaStreams: [] }],
   });
   if (captionAccess && route === 'Localization/Cultures') return json([
     { ThreeLetterISOLanguageName: 'kor', TwoLetterISOLanguageName: 'ko', DisplayName: 'Korean' },
@@ -438,7 +438,10 @@ try {
   await hub.selectSlot(jelly.slotId);
   await hub.update(stream.id, 'stop', 5, true);
   assert.ok(calls.some(r => r.path.endsWith('Sessions/Playing/Stopped') && JSON.parse(r.body).PlaySessionId === playback));
-  const response = await hub.openDownload(manager.slotId, movie, movie, { resume: { offset: 4, validator: '"v1"' }, signal: new AbortController().signal });
+  const continuation = { resume: { offset: 4, validator: '"v1"' }, signal: new AbortController().signal };
+  await assert.rejects(hub.openDownload(manager.slotId, movie, movie, { ...continuation, mediaSourceId: '9'.repeat(32) }), /forbidden/);
+  assert.ok(!calls.some(r => r.path.endsWith('/Download')));
+  const response = await hub.openDownload(manager.slotId, movie, movie, { ...continuation, mediaSourceId: movie });
   assert.equal(response.status, 206); assert.equal(response.headers.get('etag'), '"v1"');
   assert.deepEqual([...new Uint8Array(await response.arrayBuffer())], [0, 255, 128, 10]);
   assert.equal(calls.find(r => r.path.endsWith('/Download')).headers.range, 'bytes=4-');

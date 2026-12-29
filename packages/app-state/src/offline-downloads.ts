@@ -262,7 +262,10 @@ export class DownloadStore<Media> {
 
   private async receive(record: Manifest, saved: ByteCheckpoint, open: OpenDownload, signal: AbortSignal,
     checkpoint: (write: () => void | Promise<void>) => Promise<void>) {
-    let response = await openDownloadBody(open, saved, signal);
+    // Every retry and server-capped interval belongs to the claimed copy.
+    // A caller can carry an older view of the same offline key.
+    const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId;
+    let response = await openDownloadBody(request => open({ ...request, mediaSourceId }), saved, signal);
     for (;;) {
       const current = response;
       try {

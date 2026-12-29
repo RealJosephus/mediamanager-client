@@ -377,6 +377,7 @@ export async function connectEmby({ address, username, password, deviceId, versi
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
   const downloads = originalDownloads({ root, transport, userId: login.User.Id, token: () => token,
+    verify: (...args) => videos.verifyOriginal(...args),
     allowed: () => policy?.EnableContentDownloading !== false, isId: isSafePathSegment, target: downloadTarget,
     headers: value => ({ 'x-emby-authorization': authHeader + ', Token="' + value + '"', 'x-emby-token': value }) });
   /** @param {string} path @param {RequestInit} [options] */

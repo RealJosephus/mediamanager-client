@@ -2061,12 +2061,21 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           assert.equal(response.status, 200);
           return response.json();
         }, async editions => {
-          await scenario.test('viewer downloads and resumes each merged original without crossing editions', subtest =>
-            verifyOriginals(subtest, catalog, editions, [filename, mkvFile]));
+          const checkDownloads = async (subtest, viewer) => {
+            const path = '/Users/' + viewer.userId;
+            const response = await fetch(address + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+            assert.equal(response.status, 200);
+            const { Policy } = await response.json();
+            assert.equal(Policy.EnableContentDownloading, true);
+            await verifyOriginals(subtest, viewer, editions, [filename, mkvFile], allowed =>
+              provision(path + '/Policy', { ...Policy, EnableContentDownloading: allowed }));
+          };
+          await scenario.test('viewer resumes each original only after download permission is restored', subtest =>
+            checkDownloads(subtest, catalog));
           for (const [name, connect] of [['Jellyfin', connectJellyfin], ['Emby', connectEmby]]) {
             await scenario.test(name + ' viewer downloads both originals through the standard item route', async subtest => {
               const viewer = await createViewer(name + ' downloads', 'eng', fetch, connect);
-              try { await verifyOriginals(subtest, viewer, editions, [filename, mkvFile]); }
+              try { await checkDownloads(subtest, viewer); }
               finally { await viewer.signOut(); }
             });
           }

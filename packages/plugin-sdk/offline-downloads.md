@@ -10,6 +10,13 @@ catalog item identifies the file, supply its stable key in `downloadId`.
 The host uses that key for the offline record and passes it as `versionId`
 to both transfer methods. Playback and watch history retain the stream ID.
 
+The host supplies the saved stream ID as `request.mediaSourceId` for
+streaming and as the optional third argument of `downloadSource` for native
+transfers. Check that the selected stream still identifies this original
+on the requested catalog item. Repeat this check on resumption. A missing
+or reassigned edition cannot fall back to another file or to the default
+version. When no stream ID is supplied, require an unambiguous original.
+
 For multi-file editions, declare the total file count in `partCount`.
 When the catalog record for that edition differs from the stream ID, set
 `versionItemId` on its details. Return the ordered continuations from
@@ -65,7 +72,7 @@ The host verifies both accounts and the current destination before delivery.
 Local playback never creates a remote streaming session. A history upload
 does not mark the original server's playback position as synchronized.
 
-For native transfers implement `downloadSource(itemId, versionId)`. Return a
+For native transfers implement `downloadSource(itemId, versionId, mediaSourceId?)`. Return a
 short-lived URL and request headers within the plugin's download policy.
 The host sets the range and encoding headers. Keep request credentials out
 of catalog items, download records, playback addresses and diagnostics.

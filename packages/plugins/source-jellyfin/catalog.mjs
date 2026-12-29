@@ -284,6 +284,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
   let lifecycleLock = Promise.resolve();
   const policy = login.User.Policy;
   const downloads = originalDownloads({ root, transport, userId: login.User.Id, token: () => token,
+    verify: (...args) => videos.verifyOriginal(...args),
     allowed: () => policy?.EnableContentDownloading !== false, isId: id => guid.test(id),
     headers: value => ({ authorization: authHeader + ', Token="' + value + '"' }) });
   /** @type {import('../media-browser-admin.mjs').AdminRequest} */

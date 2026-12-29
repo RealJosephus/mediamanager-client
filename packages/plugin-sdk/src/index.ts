@@ -817,6 +817,8 @@ export interface SourceBookProgressInput {
 }
 
 export interface SourceDownloadRequest {
+  /** Playback identity of the selected edition, independent of the offline file key. */
+  mediaSourceId?: string;
   /** A byte offset is only sent together with the original representation's validator. */
   resume?: { offset: number; validator: string };
   signal: AbortSignal;
@@ -1398,7 +1400,7 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Declare transformation metadata for both native and streamed original-file downloads. */
   readonly downloadRangeHeaders?: SourceMediaRangeHeaders;
   /** One short-lived request for a native transfer. Never persist these transport credentials. */
-  downloadSource?(itemId: string, versionId: string): Promise<{ url: string; headers: Record<string, string> }>;
+  downloadSource?(itemId: string, versionId: string, mediaSourceId?: string): Promise<{ url: string; headers: Record<string, string> }>;
   /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
   openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput, signal?: AbortSignal): Promise<void>;

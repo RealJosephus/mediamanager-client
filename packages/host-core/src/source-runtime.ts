@@ -114,9 +114,9 @@ function sessionClient(instance: SourceInstance, primary: string | undefined, au
       } else if (methods.includes(name)) {
         const signalIndex = signalArguments[name];
         if (name === 'openDownload') {
-          proxy[name] = (itemId: string, versionId: string, { resume, signal }: SourceDownloadRequest) =>
+          proxy[name] = (itemId: string, versionId: string, { resume, signal, mediaSourceId }: SourceDownloadRequest) =>
             withSignal(signal, async operation => {
-              const meta = await invoke<DownloadDescription>(name, [itemId, versionId, { resume }], operation);
+              const meta = await invoke<DownloadDescription>(name, [itemId, versionId, { resume, mediaSourceId }], operation);
               return instance.download(operation, meta, signal);
             });
         } else if (signalIndex !== undefined) {

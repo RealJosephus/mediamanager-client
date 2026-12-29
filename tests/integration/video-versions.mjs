@@ -3,6 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { openDownloadBody, writeDownloadBody } from '../../packages/host-core/src/offline-transfer.ts';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
+async function rejectStaleEdition(t, account, itemId, key, mediaSourceId) {
+  await assert.rejects(account.downloadSource(itemId, key, mediaSourceId), /forbidden/);
+  await assert.rejects(account.openDownload(itemId, key, {
+    mediaSourceId, signal: t.signal, resume: { offset: 2048, validator: '"previous"' },
+  }), /forbidden/);
+}
+
 export async function verifyUpstreamOriginals(t, account, { itemId, sourceIds }, paths, origin) {
   const keys = new Set();
   for (const [index, id] of sourceIds.entries()) {
@@ -12,7 +19,8 @@ export async function verifyUpstreamOriginals(t, account, { itemId, sourceIds },
     const key = version.downloadId ?? id;
     assert.equal(keys.has(key), false);
     keys.add(key);
-    const grant = await account.downloadSource(itemId, key);
+    await rejectStaleEdition(t, account, itemId, key, sourceIds[1 - index]);
+    const grant = await account.downloadSource(itemId, key, id);
     const address = new URL(grant.url);
     assert.equal(address.origin, origin);
     assert.match(address.pathname, /\/Items\/[^/]+\/Download$/);
@@ -21,7 +29,7 @@ export async function verifyUpstreamOriginals(t, account, { itemId, sourceIds },
     const direct = await fetch(address, { headers: grant.headers, signal: t.signal, redirect: 'error' });
     assert.equal(direct.status, 200);
     assert.deepEqual(Buffer.from(await direct.arrayBuffer()), expected);
-    const open = request => account.openDownload(itemId, key, request);
+    const open = request => account.openDownload(itemId, key, { ...request, mediaSourceId: id });
     const first = await openDownloadBody(open, { bytes: 0, total: null, validator: null }, t.signal);
     const prefix = Buffer.from(await new Response(first.body).arrayBuffer()).subarray(0, 2048);
     assert.deepEqual(prefix, expected.subarray(0, 2048));
@@ -37,7 +45,7 @@ export async function verifyUpstreamOriginals(t, account, { itemId, sourceIds },
   }
 }
 
-export async function verifyOriginals(t, account, { itemId, sourceIds }, paths) {
+export async function verifyOriginals(t, account, { itemId, sourceIds }, paths, setDownloadsAllowed) {
   const files = await Promise.all(paths.map(file => readFile(file)));
   assert.equal(files.length, sourceIds.length);
   const originals = [];
@@ -46,7 +54,8 @@ export async function verifyOriginals(t, account, { itemId, sourceIds }, paths) 
     const version = movie.versions.find(row => row.id === id);
     assert.equal(version?.downloadable, true);
     const key = version.downloadId ?? id;
-    const { url, headers } = await account.downloadSource(itemId, key);
+    await rejectStaleEdition(t, account, itemId, key, sourceIds[1 - index]);
+    const { url, headers } = await account.downloadSource(itemId, key, id);
     const start = await fetch(url, { signal: t.signal, headers: { ...headers, Range: 'bytes=0-2047' } });
     assert.equal(start.status, 206);
     assert.equal(start.headers.get('Content-Range'), 'bytes 0-2047/' + files[index].length);
@@ -54,11 +63,15 @@ export async function verifyOriginals(t, account, { itemId, sourceIds }, paths) 
     assert.match(validator, /^"[^"]+"$/);
     const prefix = Buffer.from(await start.arrayBuffer());
     assert.deepEqual(prefix, files[index].subarray(0, 2048));
-    originals.push({ key, validator, prefix });
+    originals.push({ key, validator, prefix, mediaSourceId: id });
   }
   assert.notEqual(originals[0].key, originals[1].key);
-  for (const [index, { key, validator, prefix }] of originals.entries()) {
-    const open = request => account.openDownload(itemId, key, request);
+  await setDownloadsAllowed(false);
+  try {
+    for (const { key, mediaSourceId } of originals) await rejectStaleEdition(t, account, itemId, key, mediaSourceId);
+  } finally { await setDownloadsAllowed(true); }
+  for (const [index, { key, validator, prefix, mediaSourceId }] of originals.entries()) {
+    const open = request => account.openDownload(itemId, key, { ...request, mediaSourceId });
     const checkpoint = { bytes: prefix.length, total: files[index].length, validator };
     const resumed = await openDownloadBody(open, checkpoint, t.signal);
     assert.ok(resumed.append);
@@ -121,9 +134,15 @@ export async function verifyVersions(t, account, first, title, inspect, verifyPl
     assert.equal(detail.versions.length, 2);
     assert.equal(detail.versionId, version.id);
   }
+  const alternate = original[1 - ids.indexOf(primary)][0].id;
+  const saved = (await account.details(primary, alternate)).versions.find(row => row.id === alternate);
+  assert.ok(saved?.downloadable);
+  const key = saved.downloadId ?? alternate;
   try {
+    await account.downloadSource(primary, key, alternate);
     await verifyPlayback?.({ itemId: primary, sourceIds: original.map(([source]) => source.id) });
   } finally { await (await open(primary)).act('splitVersions'); }
   assert.deepEqual((await account.browseMovies('', 0)).entries.filter(entry => ids.includes(entry.id)).map(row => row.id).sort(), ids.slice().sort());
   assert.deepEqual(await Promise.all(ids.map(sources)), original);
+  await rejectStaleEdition(t, account, primary, key, alternate);
 }

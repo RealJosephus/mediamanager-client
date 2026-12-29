@@ -1941,6 +1941,13 @@ test('only the latest nonempty history page on the same personal session authori
   for (const { calls } of [first, other]) assert.ok(!calls.some(row => row.path.endsWith('/RecentlySearched/Delete')));
 });
 
+function originalFile(path: string) {
+  if (path === 'Users/' + user + '/Items/' + a) return Response.json({ Id: a, Type: 'Movie', Name: 'Film',
+    CanDownload: false, MediaSources: [{ Id: a }, { Id: b }, { Id: episode }] });
+  assert.equal(path, 'Users/' + user + '/Items/' + b);
+  return Response.json({ Id: b, Type: 'Movie', Name: 'Cut', CanDownload: true });
+}
+
 for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {
   test(label + ' limits metadata editor links to administrators and the requested edition', async () => {
     const film = { Id: a, Name: 'Film', Type: 'Movie', MediaSources: [{ Id: a }, { Id: b }, { Id: set }] };
@@ -1965,7 +1972,7 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
   test(label + ' sends the resume validator and credentials only to the original file route', async () => {
     const control = new AbortController();
     let transfers = 0;
-    const { session } = await fixture(connect, { download(url, init) {
+    const { session } = await fixture(connect, { pager: originalFile, download(url, init) {
       transfers++;
       assert.equal(url.origin, 'https://home.invalid');
       assert.equal(url.pathname, (connect === emby ? '/base/emby/' : '/base/') + 'Items/' + b + '/Download');
@@ -1990,6 +1997,58 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     assert.equal(transfers, 1);
   });
 
+  test(label + ' rechecks the exact stream, file and permission on each grant without reading adjacent cuts', async () => {
+    const edition = { Id: set, ItemId: b, Container: 'mp4' };
+    const root = { Id: a, Type: 'Movie', Name: 'Original', CanDownload: false };
+    const file = { Id: b, Type: 'Movie', Name: 'Alternate', CanDownload: true };
+    let sources: Row[] = [edition], current: Row = file, parent: Row = root;
+    let transfers = 0, backingReads = 0;
+    const controller = new AbortController();
+    const { session } = await fixture(connect, {
+      pager(path, query, signal) {
+        assert.equal(query.size, 0);
+        if (path === 'Users/' + user + '/Items/' + a) return Response.json({ ...parent, MediaSources: [{ Id: a }, ...sources, { Id: episode }] });
+        assert.equal(path, 'Users/' + user + '/Items/' + b);
+        backingReads++;
+        if (controller.signal.aborted) assert.fail('Read after cancellation');
+        if (current.abort) { controller.abort(); assert.ok(signal?.aborted); }
+        return Response.json(current);
+      },
+      download() { transfers++; return new Response('edition'); },
+    });
+    const key = connect === emby ? JSON.stringify([b, set]) : b;
+    const native = () => session.downloadSource!(a, key, set);
+    const resume = () => session.openDownload!(a, key, { signal: controller.signal, mediaSourceId: set,
+      resume: { offset: 45, validator: '"cut"' } });
+    assert.ok((await native()).url.includes('/Items/' + b + '/Download'));
+    assert.equal(await (await resume()).text(), 'edition');
+    assert.equal(backingReads, 2);
+    for (sources of [[], [{ ...edition, Id: song }], [{ ...edition, ItemId: show }], [edition, { ...edition, Type: 2 }],
+      [{ ...edition, RequiresOpening: true }], [{ ...edition, IsInfiniteStream: true }], [{ ...edition, IsEncrypted: true }]]) {
+      await assert.rejects(native(), /forbidden/);
+      await assert.rejects(resume(), /forbidden/);
+    }
+    sources = [edition];
+    for (const change of [{ CanDownload: false }, { IsRecording: true }, { IsPlaceholder: true }, { IsMissing: true },
+      { LocationType: 'Virtual' }, { IsEncrypted: true }, { Id: show }, { PlayAccess: 'None' }]) {
+      current = { ...file, ...change };
+      await assert.rejects(native(), /forbidden/);
+      await assert.rejects(resume(), /forbidden/);
+    }
+    current = file;
+    const reads = backingReads;
+    for (const change of [{ Id: show }, { IsRecording: true }, { IsMissing: true }, { Type: 'MusicAlbum' }]) {
+      parent = { ...root, ...change };
+      await assert.rejects(resume(), /forbidden/);
+    }
+    assert.equal(backingReads, reads);
+    parent = root;
+    assert.equal(await (await resume()).text(), 'edition');
+    current = { ...file, abort: true };
+    await assert.rejects(resume(), { name: 'AbortError' });
+    assert.equal(transfers, 2);
+  });
+
   test(label + ' excludes tuner leases, growing files and ambiguous editions from original downloads', async () => {
     const original = { Id: a, RunTimeTicks: 99_000_000, Container: 'mkv' };
     let sources: Row[] = [];
@@ -1999,10 +2058,12 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
         CanDownload: true, MediaSources: sources });
     } });
     for (const flag of [{ IsInfiniteStream: true }, { RequiresOpening: true }, { RequiresClosing: true },
-      { LiveStreamId: 'other' }, { Type: 2 }, { Type: 'placeholder' }, { IsPlaceHolder: true }, { IsPlaceholder: true }]) {
+      { LiveStreamId: 'other' }, { Type: 2 }, { Type: 'placeholder' }, { IsPlaceHolder: true }, { IsPlaceholder: true },
+      { ItemId: show }, { ItemId: '../other' }, { CanDownload: false }]) {
       sources = [{ ...original, ...flag }];
       const detail = await session.details!(a);
       assert.equal(detail.versions[0]?.downloadable, false, JSON.stringify(flag));
+      await assert.rejects(session.downloadSource!(a, a, a), /forbidden/);
     }
     sources = [original, { ...original, Type: 'Placeholder' }];
     assert.equal((await session.details!(a)).versions[0]?.downloadable, false);
@@ -3289,15 +3350,18 @@ for (const [name, connect] of [['MediaManager', mediaManager], ['Jellyfin', jell
 }
 
 test('native transfer credentials target the selected backing original and never enter a playback URL', async () => {
-  const { session } = await fixture(mediaManager);
+  const { session } = await fixture(mediaManager, { pager: originalFile });
   const grant = await session.downloadSource!(a, b);
   assert.equal(session.downloadRangeHeaders?.removedBytes, 'X-Stream-Stripped-Bytes');
   assert.equal(grant.url, 'https://home.invalid/base/Items/' + b + '/Download');
   assert.match(grant.headers.authorization!, /Token="test-token"/);
   assert.deepEqual(Object.keys(grant.headers), ['authorization']);
   await assert.rejects(session.downloadSource!(a, '../other'), /forbidden/);
-  const other = await fixture(jellyfin);
-  assert.equal(other.session.downloadSource, undefined);
+  const other = await fixture(jellyfin, { pager: originalFile });
+  const granted = await other.session.downloadSource!(a, b, b);
+  assert.equal(granted.url, 'https://home.invalid/base/Items/' + b + '/Download');
+  assert.match(granted.headers.authorization!, /Token="test-token"/);
+  await assert.rejects(other.session.downloadSource!(a, b, a), /forbidden/);
 });
 
 for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jellyfin], ['Emby', emby]] as const) {

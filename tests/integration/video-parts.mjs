@@ -60,10 +60,11 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
     assert.deepEqual(files.map(item => item.itemId), plan.map(step => step.id));
     assert.ok(followsDownload(files[0], files[1]));
     for (const [index, item] of files.entries()) {
-      const { url } = await source.downloadSource(item.itemId, item.versionId);
+      const mediaSourceId = item.mediaSourceId ?? item.versionId;
+      const { url } = await source.downloadSource(item.itemId, item.versionId, mediaSourceId);
       assert.equal(new URL(url).origin, origin);
       const saved = { bytes: 0, total: null, validator: null };
-      const body = await openDownloadBody(request => source.openDownload(item.itemId, item.versionId, request), saved, child.signal);
+      const body = await openDownloadBody(request => source.openDownload(item.itemId, item.versionId, { ...request, mediaSourceId }), saved, child.signal);
       const chunks = [];
       await writeDownloadBody(body, { ...saved, total: body.total }, child.signal, async data => {
         chunks.push(Buffer.from(data));

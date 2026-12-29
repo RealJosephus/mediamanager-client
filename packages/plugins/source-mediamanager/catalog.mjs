@@ -502,6 +502,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   }
 
   const downloads = originalDownloads({ root, transport, userId: login.User.Id, token: () => token,
+    verify: (...args) => videos.verifyOriginal(...args),
     allowed: () => policy?.EnableContentDownloading !== false, isId: id => guid.test(id),
     headers: value => ({ authorization: authorizationHeader(deviceId, version) + ', Token="' + value + '"' }) });
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['matchCatalog']>} */
