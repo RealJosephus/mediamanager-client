@@ -1336,6 +1336,23 @@ def test_books():
     wait_focus("Network television")
 
 
+def test_playback_plugin_preferences():
+    open_saved_library()
+    select_button("Sources")
+    # The comments package was explicitly used for the network movie.
+    # Scrolling past effects that were never used must not activate them.
+    select_button("DandanPlay danmaku · On", activate=False, scroll=True)
+    shader = "Standard video shaders · "
+    for previous, value in [("On demand", "On"), ("On", "Off"), ("Off", "On demand")]:
+        select_button(shader + previous, scroll=True)
+        wait_focus(previous)
+        select_button(value)
+        wait_focus(shader + value)
+    open_saved_library()
+    select_button("Sources")
+    select_button(shader + "On demand", activate=False, scroll=True)
+
+
 def test_server_files():
     open_saved_library()
     select_button("Sources")
@@ -1734,7 +1751,8 @@ def save_window(case):
 try:
     # Authenticate once through the remote. Each remaining case cold-launches the release app.
     suite = unittest.TestSuite()
-    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver, test_server_files,
+    for check in (test_network_library, test_cached_media, test_music, test_live_guide, test_books, test_receiver,
+                  test_playback_plugin_preferences, test_server_files,
                   test_directory_source, test_home_sections):
         suite.addTest(unittest.FunctionTestCase(check, tearDown=partial(save_window, check.__name__)))
     if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():

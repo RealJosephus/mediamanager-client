@@ -376,6 +376,9 @@ if (sqlite) {
     assert.ok(saved?.slot_id && saved.position_seconds >= 31 && saved.synced === 1, JSON.stringify(saved));
     const cache = database.prepare("SELECT instance_slot_id FROM plugin_storage WHERE storage_key LIKE 'response-comment-%'").all();
     assert.deepEqual(cache.map(r => r.instance_slot_id).sort(), [saved.slot_id, 'local'].sort());
+    const preference = database.prepare('SELECT enabled FROM source_plugin_preference WHERE plugin_id = ?');
+    assert.equal(preference.get('danmaku-dandanplay')?.enabled, 1, 'Explicit comment playback enables the selected package');
+    assert.equal(preference.get('shader-pack'), undefined, 'On demand removes the persisted decision after relaunch');
   } finally { database.close(); }
 } else {
   assert.equal(requests.filter(r => r.path === 'comments.xml' && !r.status).length, 1, 'Explicit XML is fetched only on demand');

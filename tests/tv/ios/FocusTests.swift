@@ -233,6 +233,25 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testPlaybackPluginResetPersistsAcrossLaunch() {
+        continueAfterFailure = false
+        let label = "Standard video shaders · "
+        openLibrary()
+        selectButton("Sources")
+        for (previous, next) in [("On demand", "On"), ("On", "Off"), ("Off", "On demand")] {
+            selectButton(label + previous)
+            XCTAssertTrue(focused(previous).waitForExistence(timeout: 5), app.debugDescription)
+            selectButton(next, type: .any)
+            XCTAssertTrue(focused(label + next).waitForExistence(timeout: 10), app.debugDescription)
+        }
+        app.terminate()
+        openLibrary()
+        selectButton("Sources")
+        selectButton(label + "On demand", activate: false)
+        app.terminate()
+    }
+
+    @MainActor
     func testServerFilesCancelAndReapplyAfterNetworkConflict() {
         continueAfterFailure = false
         let remote = XCUIRemote.shared
