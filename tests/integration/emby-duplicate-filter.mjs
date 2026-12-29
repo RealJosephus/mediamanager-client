@@ -83,17 +83,25 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   assert.deepEqual(new Set(identities.values()), new Set(cases.map(([key]) => key)));
   const label = row => identities.get(row.Id);
   const project = rows => rows.filter(label).map(row => [label(row), row.Id, row.ProviderIds, row.MediaSources?.length]);
-  t.diagnostic(JSON.stringify({ controls: project(movies), ordinary: project((await read({})).Items) }));
+  const ordinary = (await read({})).Items;
+  t.diagnostic(JSON.stringify({ controls: project(movies), ordinary: project(ordinary) }));
+  // The representative of each shared identity depends on scan order. It
+  // must be the same movie on the ordinary grid and every duplicate page.
+  const family = row => label(row)?.replace(/^(matched|translated)-[ab]$/u, '$1');
+  const groups = rows => rows.filter(label).map(family).sort();
+  assert.deepEqual(groups(ordinary), ['edition', 'local-a', 'local-b', 'matched', 'namesake-a', 'namesake-b',
+    'solo', 'translated']);
+  const duplicates = ['edition', 'matched', 'translated'];
+  const expected = ordinary.filter(row => duplicates.includes(family(row))).map(row => row.Id);
   const scope = { IsDuplicate: 'true' };
   const filtered = await read(scope);
-  const matched = new Set(filtered.Items.map(label));
   t.diagnostic(JSON.stringify({ matches: project(filtered.Items) }));
-  assert.ok(matched.has('matched-a') && matched.has('matched-b'));
-  assert.ok(!matched.has('solo'));
-  assert.ok(!matched.has('edition'));
+  assert.deepEqual(groups(filtered.Items), duplicates);
+  assert.deepEqual(filtered.Items.filter(label).map(row => row.Id), expected);
   assert.equal(filtered.TotalRecordCount, filtered.Items.length);
   for (const [route, options] of [['Items', { UserId: userId }], ['Items', {}],
-    ['Users/' + userId + '/Items', { SearchTerm: 'North winds' }]]) {
+    ['Users/' + userId + '/Items', { SearchTerm: 'North winds' }],
+    ['Users/' + userId + '/Items', { IsDuplicate: 'false' }]]) {
     const page = await read({ ...scope, ...options }, route);
     t.diagnostic(JSON.stringify({ route, options, matches: project(page.Items) }));
   }
@@ -105,8 +113,13 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   const { revision, library } = await source.presentation({ television: false });
   const view = library.views.find(row => row.name === 'Movies');
   assert.ok(view?.duplicateTabs?.includes('videos'));
-  const scoped = await read({ ...scope, ParentId: view.id, GroupItemsIntoCollections: 'false' }, 'Users/' + source.userId + '/Items');
   for (const sort of ['title', 'release']) {
+    const order = sort === 'title' ? { SortBy: 'SortName', SortOrder: 'Ascending' } :
+      { SortBy: 'PremiereDate,SortName', SortOrder: 'Ascending,Ascending', IsMissing: 'false' };
+    const scoped = await read({ ...scope, ...order, ParentId: view.id, GroupItemsIntoCollections: 'false' },
+      'Users/' + source.userId + '/Items');
+    assert.deepEqual(groups(scoped.Items), duplicates);
+    assert.equal(scoped.TotalRecordCount, scoped.Items.length);
     const ids = new Set();
     let offset = 0;
     do {
@@ -118,7 +131,7 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
       assert.ok(page.next == null || page.next > offset && page.next <= scoped.TotalRecordCount);
       offset = page.next;
     } while (offset != null);
-    assert.deepEqual(ids, new Set(scoped.Items.map(row => row.Id)), sort);
-    assert.ok(ids.size >= 2);
+    assert.deepEqual([...ids], scoped.Items.map(row => row.Id), sort);
+    assert.equal(ids.size, scoped.TotalRecordCount);
   }
 }
