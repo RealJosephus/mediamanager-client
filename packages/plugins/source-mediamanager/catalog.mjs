@@ -42,6 +42,7 @@ function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({
     backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, activityMode: 'full', labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
+    viewerOptions: { server: serverId, review: configurationEditor(request) },
     approvals: accountApprovals(request, serverId, () => true),
     reviewConfiguration: configurationEditor(request), deviceReview: deviceReview(request), executionReview: executionReview(request),
     channelManagement: channelManagement(request, serverId), networkEditor: outboundProxyEditor(request),

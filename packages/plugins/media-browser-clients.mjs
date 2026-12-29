@@ -1,5 +1,6 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
+import { sessionViewers } from './media-browser-viewers.mjs';
 import { canNavigate, controllableSessions, modePayload, playbackIdentity, playstatePath, queueState, seconds, seekPath, soundControls, soundPayload,
   trackControls, trackPayload } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
@@ -11,7 +12,7 @@ import { canNavigate, controllableSessions, modePayload, playbackIdentity, plays
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
  *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number, MediaStreams?: unknown[]}, IsActive?: boolean, SupportsRemoteControl?: boolean,
- *   ServerId?: string, PlaylistItemId?: string, SupportedCommands?: string[],
+ *   ServerId?: string, PlaylistItemId?: string, SupportedCommands?: string[], AdditionalUsers?: {UserId: string, UserName: string}[],
  *   PlayState?: {PlaySessionId?: string, MediaSourceId?: string, LiveStreamId?: string, IsPaused?: boolean, PlayMethod?: string,
  *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number, AudioStreamIndex?: number, SubtitleStreamIndex?: number} }} Session */
 
@@ -33,9 +34,10 @@ function sessionIdentity(row) { return { ...playbackIdentity(row), paused: row.P
  * @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ currentUser?: string, deviceId?: string, postDeletes?: boolean, orderField?: import('./device-playback.mjs').OrderField,
- *   deviceNames?: 'inline' | 'options', deviceReview?: DeviceReview, access?: { reportedIds?: boolean } }} options
+ *   deviceNames?: 'inline' | 'options', deviceReview?: DeviceReview, access?: { reportedIds?: boolean },
+ *   viewerOptions?: import('./media-browser-viewers.mjs').ViewerOptions }} options
  */
-export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, orderField = 'PlaybackOrder', deviceNames = 'inline', deviceReview, access }) {
+export function connectedClients(tr, request, { currentUser, deviceId, postDeletes = false, orderField = 'PlaybackOrder', deviceNames = 'inline', deviceReview, access, viewerOptions }) {
   /** @type {Map<string, string>} */
   let identities = new Map();
   /** @type {Map<string, string>} */
@@ -179,6 +181,7 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     return { rows, permitted };
   }
 
+  const viewers = sessionViewers(tr, request, sessions, viewerOptions, currentUser, deviceId);
   async function sessionPage() {
     const { rows, permitted } = await sessions();
     const visible = new Map();
@@ -305,8 +308,9 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     }
     sessionKeys = visible;
     identities = next;
+    const pages = viewers.links(rows, permitted);
     return { ...state('sessions', tr('Sessions'), sections, values, rows.map(row => ({ identity: sessionIdentity(row),
-      permitted: permitted.has(row.Id), controls: sessionControls(row) }))), actionDraftKeys };
+      permitted: permitted.has(row.Id), controls: sessionControls(row) }))), actionDraftKeys, ...(pages.length && { pages }) };
   }
 
   /** @param {string} id @param {Snapshot} inputs @param {Snapshot} baseline @param {() => unknown} check
@@ -425,5 +429,5 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
     return { outcome: 'completed', message: tr('Playback command sent.') };
   }
 
-  return { devicePage, sessionPage, act };
+  return { devicePage, sessionPage, viewers, act };
 }

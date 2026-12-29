@@ -299,7 +299,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     return request(path, options);
   };
   const admin = policy?.IsAdministrator === true
-    ? adminOperations(authorized, root, { currentUser: userId, deviceId, metadataFormat: 'item', splashscreen, activityMode,
+    ? adminOperations(authorized, root, { currentUser: userId, deviceId, viewerOptions: { server: serverId }, metadataFormat: 'item', splashscreen, activityMode,
       approvals: accountApprovals(authorized, serverId, version => atLeast(version, '10.9')) })
     : policy?.EnableSubtitleManagement === true || policy?.EnableLyricManagement === true || deletionGrant(policy)
       ? itemOperations(authorized, root, userId) : undefined;
@@ -880,7 +880,7 @@ function openAdminKey(address, token, context, serverId) {
   const root = serverRoot(address);
   return connectAdminKey('Jellyfin', address, token, context.storage,
     credential => createRequest(root, sourceAuthorization(context), context.fetch ?? fetch, credential),
-    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, splashscreen, activityMode,
+    (request, id) => adminOperations(request, root, { deviceId: context.deviceId, adminToken: token, viewerOptions: { server: id }, splashscreen, activityMode,
       approvals: accountApprovals(request, id, version => atLeast(version, '10.9')) }), serverId);
 }
 

@@ -1534,8 +1534,28 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     });
     await t.test('select subtitle languages and movie providers without rewriting library paths', () =>
       verifyLibraryOptions(reopenedAdmin, moviesPage.value, readMovies, original => provision('/Library/VirtualFolders/LibraryOptions', original)));
-    await t.test('create, rename, protect and remove a user with the management-only key', () =>
-      verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager', undefined, beginDeviceSignIn));
+    await t.test('manage an account with an API key and share watched history only while attached to a session', async () => {
+      const username = 'Viewing host', password = randomUUID();
+      const user = await (await provision('/Users/New', { Name: username, Password: password })).json();
+      await provision('/Users/' + user.Id + '/Policy', { ...user.Policy, IsAdministrator: true });
+      const changes = [];
+      const host = await connectSource({ address, username, password }, {
+        deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
+        storage: createScopedStorage(createMemoryBackend(), 'source-mediamanager', 'shared-viewing'),
+        fetch(input, init) {
+          if (/\/Sessions\/[^/]+\/User\//.test(new URL(input).pathname) && ['POST', 'DELETE'].includes(init.method)) {
+            assert.match(new Headers(init.headers).get('if-match'), /^"[a-f0-9]{64}"$/);
+            changes.push(init.method);
+          }
+          return fetch(input, init);
+        },
+      });
+      try {
+        await verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager', undefined, beginDeviceSignIn,
+          { host, movieId: movie.id });
+        assert.deepEqual(changes, ['POST', 'DELETE']);
+      } finally { await host.signOut(); }
+    });
     await t.test('assign a directory, change credentials and explicitly restore local sign-in after removal', () =>
       verifyDirectoryAccount({ root, runtime, session: reopenedAdmin, address, provision }));
     const accountRequest = async (resource, method, body) => {

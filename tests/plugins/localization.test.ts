@@ -67,7 +67,7 @@ test('shared administrator translations preserve placeholders, user data and ser
   }
   for (const module of ['accounts', 'profile', 'admin', 'backups', 'clients', 'keys', 'libraries', 'library-options', 'library-providers',
     'channels', 'lineups', 'live', 'logs', 'mappings', 'network', 'packages', 'policy', 'policy-access', 'policy-choices',
-    'provider-defaults', 'schedules', 'server-lists', 'system', 'user-choice']) {
+    'provider-defaults', 'schedules', 'server-lists', 'system', 'user-choice', 'viewers']) {
     const code = await readFile(new URL('../../packages/plugins/media-browser-' + module + '.mjs', import.meta.url), 'utf8');
     for (const key of translationKeys(code)) assert.ok(dictionary[key], module + ' ' + key);
     if (['system', 'packages', 'policy', 'schedules', 'library-options'].includes(module)) for (const map of code.matchAll(/new Map\(\[([\s\S]*?)\]\)/g)) {

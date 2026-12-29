@@ -484,6 +484,7 @@ export function adminOperations(request, root, options = {}) {
     : defaults.owns(page) ? 'defaults'
     : ['overview', 'libraries', 'sessions', 'devices', 'keys', 'users', 'system'].includes(page) ? page : page.startsWith('library:') ? 'library'
     : page.startsWith('device:') ? 'devices'
+    : page.startsWith('viewers:') ? 'viewers'
     : page.startsWith('task:') ? 'task'
     : metadata.owns(page) ? 'metadata'
     : page.startsWith('package:') ? 'catalog'
@@ -496,7 +497,7 @@ export function adminOperations(request, root, options = {}) {
     if (!key) return state;
     const grant = sessionId + '/' + ++revision;
     const form = { revision: grant, snapshot };
-    if (['overview', 'users', 'account', 'system', 'devices', 'keys', 'task', 'repositories', 'live-station', 'installed', 'catalog'].includes(key) ||
+    if (['overview', 'users', 'account', 'system', 'devices', 'viewers', 'keys', 'task', 'repositories', 'live-station', 'installed', 'catalog'].includes(key) ||
         key === packages?.local?.link.value ||
         key === 'library' && page.endsWith(':refresh')) {
       /** @type {Map<string, Set<string>>} */
@@ -625,6 +626,7 @@ export function adminOperations(request, root, options = {}) {
     if (page === 'keys') return keys.load();
     if (page === 'devices' || page.startsWith('device:')) return clients.devicePage(page);
     if (page === 'sessions') return clients.sessionPage();
+    if (page.startsWith('viewers:')) return clients.viewers.load(page);
     if (page === 'tasks') {
       const title = 'Scheduled tasks';
       /** @type {Record<string, unknown>} */
@@ -1260,6 +1262,10 @@ export function adminOperations(request, root, options = {}) {
       }
       if (baseline?.page === 'sessions') {
         return clients.act(action, values, resolveForm(baseline), () => resolveForm(baseline));
+      }
+      if (typeof baseline?.page === 'string' && baseline.page.startsWith('viewers:')) {
+        const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);
+        return clients.viewers.act(action, values, snapshot, consume);
       }
       if (baseline?.page === 'keys') {
         const { snapshot, consume } = reviewedAction({ ...baseline }, action, values);

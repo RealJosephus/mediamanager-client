@@ -874,7 +874,44 @@ export async function verifyEmbyEncoding(owner, read, restore, folder, backend) 
   }
 }
 
-export async function verifyAccountOperations(session, address, connect, kind, version, beginDeviceSignIn) {
+async function verifySharedViewing(host, viewer, name, movieId) {
+  const sessions = await host.loadAdminState('sessions');
+  const local = sessions.pages?.filter(row => row.label.includes('This device'));
+  assert.equal(local?.length, 1, 'Expected exactly one current device for shared viewing');
+  const list = () => host.loadAdminState(local[0].value);
+  const open = async command => {
+    const group = await list();
+    assert.ok(validateUiSchema(group.schema).valid);
+    const link = group.pages.find(row => row.label === (command === 'addViewer' ? 'Add viewer' : 'Remove viewer') + ' · ' + name);
+    assert.ok(link);
+    const choice = await host.loadAdminState(link.value);
+    assert.ok(validateUiSchema(choice.schema).valid);
+    assert.deepEqual(Object.keys(choice.baselineSnapshot).sort(), ['page', 'revision']);
+    const action = choice.schema.sections[0].fields.find(field => field.id === command);
+    assert.ok(action.confirmMessage.includes(name));
+    const submit = () => host.performAdminAction(command, {}, choice.baselineSnapshot);
+    assert.equal((await submit()).outcome, 'completed');
+    await assert.rejects(submit(), /configuration-changed/);
+  };
+  const played = async source => (await source.details(movieId)).played;
+  assert.equal(await played(viewer), false);
+  assert.equal(await played(host), false);
+  await open('addViewer');
+  try {
+    assert.equal((await list()).values.viewers, name);
+    await host.setPlayed(movieId, true);
+    assert.equal(await played(host), true);
+    assert.equal(await played(viewer), true);
+  } finally { await open('removeViewer'); }
+  assert.equal((await list()).values.viewers, 'None');
+  await host.setPlayed(movieId, false);
+  assert.equal(await played(host), false);
+  assert.equal(await played(viewer), true, 'Leaving a session must not erase the other account’s history');
+  await viewer.setPlayed(movieId, false);
+  assert.equal(await played(viewer), false);
+}
+
+export async function verifyAccountOperations(session, address, connect, kind, version, beginDeviceSignIn, shared) {
   const initialPassword = kind !== 'emby';
   const name = 'Test reader ' + randomUUID().slice(0, 8);
   const renamed = name + ' renamed';
@@ -942,6 +979,11 @@ export async function verifyAccountOperations(session, address, connect, kind, v
     finally { await user.signOut(); }
   }
   await checkLogin(name, initialPassword ? password : '');
+  if (kind !== 'emby') {
+    const viewer = await signIn(name, password);
+    try { await verifySharedViewing(shared.host, viewer, name, shared.movieId); }
+    finally { await viewer.signOut(); }
+  } else assert.ok(!(await view('sessions')).pages?.some(row => row.value.startsWith('viewers:')));
   const pairingForm = await view(added.value);
   const approval = pairingForm.schema.sections.find(section => section.id === 'deviceApproval');
   if (kind === 'emby') assert.equal(approval, undefined);
