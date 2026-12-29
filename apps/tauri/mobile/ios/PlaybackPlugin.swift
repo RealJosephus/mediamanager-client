@@ -390,7 +390,7 @@ final class PlaybackPlugin: Plugin {
     @objc func seek(_ invoke: Invoke) {
         withPlayback(invoke) { try $0.seek(invoke.parseArgs(SeekArgs.self).seconds); return nil }
     }
-    @objc func stop(_ invoke: Invoke) { withPlayback(invoke) { $0.stop(); return nil } }
+    @objc func stop(_ invoke: Invoke) { withPlayback(invoke) { $0.stopWithClock() } }
 
     @objc func pictureInPicture(_ invoke: Invoke) {
         DispatchQueue.main.async {

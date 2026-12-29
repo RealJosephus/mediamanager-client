@@ -116,7 +116,9 @@ public final class HeadsetHandoff extends Instrumentation {
             "const after=await read();" +
             "if(after.networkPlaybackError!=='expired'||after.title||after.trackRevision||!after.paused||" +
             "Math.abs(after.time-before.time)>0.05)throw Error('expiration clock lost');" +
-            "await invoke('stop');if((await read()).networkPlaybackError)throw Error('expired grant retained');" +
+            "const final=await invoke('stop');" +
+            "if(final.trackRevision!==before.trackRevision||final.time!==after.time||!final.paused)throw Error('lost final sample');" +
+            "if((await read()).networkPlaybackError||await invoke('stop'))throw Error('expired grant retained');" +
             "})().then(()=>window.leaseResult='released',e=>window.leaseResult=String(e));void 0");
         long deadline = SystemClock.uptimeMillis() + 30000;
         while (SystemClock.uptimeMillis() < deadline) {

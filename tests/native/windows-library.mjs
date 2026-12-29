@@ -290,11 +290,17 @@ async function checkNetworkDeadline(page) {
   await assert.rejects(open(0, Number.MAX_SAFE_INTEGER + 1), /expired/);
   assert.equal(reads(), 0);
   await open(4, Date.now() + 8000);
-  await at(4);
+  const timed = await at(4);
   const expired = await untilClock(page, state => state.networkPlaybackError === 'expired' && !state.trackRevision);
   assert.ok(expired.paused && Math.abs(expired.time - 4) < 0.3);
   assert.equal(expired.title, null);
   assert.ok(reads() > 0);
+  const stop = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke('stop'));
+  const released = await stop();
+  assert.equal(released.trackRevision, timed.trackRevision);
+  assert.equal(released.time, expired.time);
+  assert.equal(released.paused, true);
+  assert.equal(await stop(), null);
   const original = Date.now() + 5000;
   await open(1, original);
   const first = await at(1);
@@ -303,7 +309,9 @@ async function checkNetworkDeadline(page) {
   assert.notEqual(first.trackRevision, second.trackRevision);
   await sleep(Math.max(0, original - Date.now()) + 300);
   assert.equal((await at(8)).trackRevision, second.trackRevision);
-  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('stop'));
+  const final = await stop();
+  assert.equal(final.trackRevision, second.trackRevision);
+  assert.equal(final.time, second.time);
   console.log('Native expiry preserved the paused clock, released the decoder and left the next movie alone.');
 }
 

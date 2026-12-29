@@ -67,7 +67,17 @@ struct Playback {
     local_file: Option<PathBuf>,
     window_title: String,
     deadline: Option<Arc<u64>>,
-    expired_clock: Option<mediamanager_native_playback::PlaybackStatus>,
+    expired_clock: Option<FinalClock>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FinalClock {
+    track_revision: u64,
+    time: f64,
+    duration: f64,
+    paused: bool,
+    ended: bool,
 }
 
 thread_local! { static PLAYBACK: RefCell<Option<Playback>> = const { RefCell::new(None) }; }
@@ -78,6 +88,17 @@ fn remaining(deadline: u64) -> Duration {
 }
 
 impl Playback {
+    fn clock(&self) -> FinalClock {
+        let last = self.player.status();
+        FinalClock {
+            track_revision: last.track_revision,
+            time: last.position,
+            duration: last.duration,
+            paused: last.paused,
+            ended: last.ended,
+        }
+    }
+
     fn clear_authorization(&mut self) {
         self.deadline = None;
         self.expired_clock = None;
@@ -112,7 +133,7 @@ impl Playback {
             .as_ref()
             .is_some_and(|at| remaining(**at).is_zero())
         {
-            let last = self.player.status();
+            let last = self.clock();
             #[cfg(target_os = "macos")]
             let _ = platform::close_picture(self);
             self.player.surface().present(None);
@@ -263,7 +284,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
         }
         let mut status = state.player.status();
         if let Some(last) = &state.expired_clock {
-            status.position = last.position;
+            status.position = last.time;
             status.duration = last.duration;
             status.paused = last.paused;
             status.ended = last.ended;
@@ -589,8 +610,9 @@ fn seek(seconds: f64) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn stop() -> Result<(), String> {
+fn stop() -> Result<Option<FinalClock>, String> {
     with_player(|state| {
+        let last = state.expired_clock.unwrap_or_else(|| state.clock());
         #[cfg(target_os = "macos")]
         platform::close_picture(state)?;
         state.player.surface().present(None);
@@ -598,7 +620,7 @@ fn stop() -> Result<(), String> {
         state.clear_authorization();
         state.title = None;
         state.local_file = None;
-        Ok(())
+        Ok((last.track_revision > 0).then_some(last))
     })
 }
 

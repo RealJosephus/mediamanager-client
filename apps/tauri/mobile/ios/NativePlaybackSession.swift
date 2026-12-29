@@ -122,10 +122,15 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 
     private func expireIfDue() {
         guard let networkDeadline, Double(networkDeadline) <= Date().timeIntervalSince1970 * 1000 else { return }
-        let last = player.flatMap { try? readJSON(mm_ios_player_snapshot($0, false)) }
-        var clock: [String: Any] = ["networkPlaybackError": "expired"]
-        for key in ["time", "duration", "paused", "ended"] { clock[key] = last?[key] }
-        stop(expiredClock: clock)
+        stop(expiredClock: transportClock() ?? [:])
+    }
+
+    private func transportClock() -> [String: Any]? {
+        guard let player, let last = try? readJSON(mm_ios_player_snapshot(player, false)),
+              let revision = last["trackRevision"] as? NSNumber, revision.uint64Value > 0 else { return nil }
+        var clock: [String: Any] = ["trackRevision": revision]
+        for key in ["time", "duration", "paused", "ended"] { clock[key] = last[key] }
+        return clock
     }
 
     private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false,
@@ -315,7 +320,10 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         guard let player else {
             if statistics { return [:] }
             var idle: [String: Any] = ["title": NSNull(), "time": 0.0, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
-            if let expiredClock { idle.merge(expiredClock) { _, last in last } }
+            if let expiredClock {
+                idle["networkPlaybackError"] = "expired"
+                for key in ["time", "duration", "paused", "ended"] { idle[key] = expiredClock[key] ?? idle[key] }
+            }
             return idle
         }
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
@@ -345,6 +353,12 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func stop() { stop(expiredClock: nil) }
+
+    func stopWithClock() -> [String: Any]? {
+        let last = expiredClock ?? transportClock()
+        stop()
+        return last
+    }
 
     private func stop(expiredClock: [String: Any]?) {
         expiry?.cancel()

@@ -153,9 +153,12 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                     status("Retained expired output"); return
                 }
                 let state = try player.snapshot()
-                guard state["networkPlaybackError"] as? String == "expired", state["title"] is NSNull,
+                guard state["networkPlaybackError"] as? String == "expired", state["title"] is NSNull, state["trackRevision"] == nil,
                       let position = state["time"] as? Double, abs(position - 3) < 0.13,
-                      state["paused"] as? Bool == true, (try player.tracks()["revision"] as? NSNumber)?.uint64Value == 0 else {
+                      state["paused"] as? Bool == true, (try player.tracks()["revision"] as? NSNumber)?.uint64Value == 0,
+                      let last = player.stopWithClock(), let revision = last["trackRevision"] as? NSNumber, revision.uint64Value > 0,
+                      last["time"] as? Double == position, last["paused"] as? Bool == true, player.stopWithClock() == nil,
+                      try player.snapshot()["networkPlaybackError"] == nil else {
                     status("Lost expiry clock"); return
                 }
                 status("Expired sample output released")

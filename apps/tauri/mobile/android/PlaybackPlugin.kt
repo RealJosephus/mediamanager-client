@@ -72,7 +72,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
     private val main = Handler(Looper.getMainLooper())
     private var expiry: Runnable? = null
     private var networkDeadline = Long.MAX_VALUE
-    private var expiredClock: QuestStreamLease.Clock? = null
+    private var expiredClock: JSObject? = null
     private fun wakeLibrary() {
         panel?.evaluateJavascript("window.dispatchEvent(new Event('quest-playback-clock'))", null)
     }
@@ -743,8 +743,8 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 }
             }
             expiredClock?.let { clock ->
-                put("time", clock.time); put("duration", clock.duration)
-                put("paused", clock.paused); put("ended", clock.ended)
+                put("time", clock.getDouble("time")); put("duration", clock.getDouble("duration"))
+                put("paused", clock.getBoolean("paused")); put("ended", clock.getBoolean("ended"))
                 put("networkPlaybackError", "expired")
             }
             if (movie?.failed == true) put("networkPlaybackError", movie.failure)
@@ -1023,7 +1023,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             val clock = QuestStreamLease.Clock(state.optDouble("time", 0.0), state.optDouble("duration", 0.0),
                 state.optBoolean("paused", true), state.optBoolean("ended"))
             network?.clock = clock
-            expiredClock = clock
+            expiredClock = clockResult(clock).apply { put("trackRevision", state.optLong("trackRevision")) }
             surface.stop()
         }
         wakeLibrary()
@@ -1300,8 +1300,16 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 documentRevision++
                 val lease = networkView
                 val movie = network
-                val result = if (lease == null && movie != null) {
-                    movie.clock?.let(::clockResult) ?: runCatching { JSObject(video!!.status().toString()) }.getOrNull()
+                val result = if (lease == null) {
+                    expiredClock ?: movie?.clock?.let(::clockResult) ?: runCatching {
+                        val state = video?.status() ?: return@runCatching null
+                        val revision = state.optLong("trackRevision")
+                        if (revision <= 0) return@runCatching null
+                        JSObject().apply {
+                            put("trackRevision", revision)
+                            for (key in listOf("time", "duration", "paused", "ended")) put(key, state.get(key))
+                        }
+                    }.getOrNull()
                 } else null
                 clearNetwork()
                 video?.stop()
