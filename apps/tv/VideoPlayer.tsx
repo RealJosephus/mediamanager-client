@@ -678,7 +678,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             if (!network || !value.trackRevision || value.trackRevision === trackRevision.current || value.error) publish(value);
             if (value.error) throw new Error(value.error);
             if (value.trackRevision && !offlineStart.current) offlineObserver.current?.(value);
-            groupPlayer?.observe(handle, value);
+            if (!value.trackRevision || value.trackRevision !== trackRevision.current) groupPlayer?.close();
             if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
             if (network && (value.trackRevision || network.audioOnly && value.ended)) {
               let observed = value;
@@ -751,9 +751,19 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   observed = { ...value, paused: false };
                 }
                 if (!current()) return;
+                // Restoring tracks can restart the output. SyncPlay must wait
+                // for this decoder's cache and clock before announcing Ready.
+                if (groupPlayer) {
+                  observed = JSON.parse(await handle.playbackState(false));
+                  if (!current()) return;
+                  if (observed.error) throw Error(observed.error);
+                  if (observed.trackRevision !== value.trackRevision) return;
+                  playbackClock.current = observed;
+                }
                 trackRevision.current = value.trackRevision;
                 publish(observed);
               }
+              groupPlayer?.observe(handle, observed);
               const readTracks = async () => {
                 const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
                 if (list.revision !== observed.trackRevision) throw new Error(t('player:stateUnavailable'));
