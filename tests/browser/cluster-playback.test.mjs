@@ -80,13 +80,21 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   let forbidden = false;
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
   let windowMode = 'Disabled';
+  const policy = () => ({ Mode: windowMode, ...windowMode === 'External' && { ProxyUrl: new URL(restrictedLocation).origin } });
+  const pushPolicy = async mode => {
+    const updated = once(server, 'policy-read', { signal: t.signal });
+    windowMode = mode;
+    for (const socket of sockets.clients) socket.send(JSON.stringify({ MessageType: 'MatroskaProxyChanged', Data: policy() }));
+    assert.deepEqual(await updated, [mode]);
+  };
+  const builtInRoutes = new Set();
   const sockets = new WebSocketServer({ noServer: true });
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url, 'http://localhost');
     if (external || url.pathname !== '/media/socket' || url.searchParams.get('ApiKey') !== token
       || url.searchParams.get('matroskaWindows') !== '1') return socket.destroy();
     sockets.handleUpgrade(request, socket, head, client => {
-      client.send(JSON.stringify({ MessageType: 'MatroskaProxyChanged', Data: { Mode: windowMode } }));
+      client.send(JSON.stringify({ MessageType: 'MatroskaProxyChanged', Data: policy() }));
     });
   });
   t.after(() => {
@@ -115,7 +123,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     if (path === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: user, Name: 'Viewer' }, AccessToken: token });
     if (!external && path === '/media/Playback/MatroskaProxy' && request.headers.authorization?.includes(token)) {
-      const result = json(200, { Mode: windowMode });
+      const result = json(200, policy());
       server.emit('policy-read', windowMode);
       return result;
     }
@@ -123,6 +131,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     if (path === '/media/Users/Me' && tokenHeader) return json(200, { Id: user, Policy: { EnableMediaPlayback: true } });
     const streamKey = provider === 'Emby' ? 'api_key' : 'ApiKey';
     if (path === '/media/Videos/' + id + '/stream' && (tokenHeader || url.searchParams.get(streamKey) === token)) {
+      if (windowMode === 'BuiltIn') builtInRoutes.add(url.searchParams.get('streamDelivery'));
       if (restrictedLocation && request.method === 'HEAD') {
         const mode = url.searchParams.get('streamDelivery');
         deliveryProbes.push(mode);
@@ -135,7 +144,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
       const type = 'video/x-matroska';
       if (filtered) {
-        if (windowMode !== 'BuiltIn') return response.writeHead(409).end();
+        if (windowMode === 'Disabled') return response.writeHead(409).end();
         const keep = url.searchParams.get('mkvTracks');
         const sparse = url.searchParams.get('mkvLayout') === 'sparse';
         const output = stripMatroskaClusterBuffer(bytes.subarray(start, end + 1), keep.split(',').map(Number), { preserveOffsets: sparse }).output;
@@ -265,12 +274,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   await libraryCard(page, movie.Name).click();
   if (initialPolicy) {
     assert.deepEqual(await initialPolicy, ['Disabled']);
-    const updated = once(server, 'policy-read', { signal: t.signal });
-    windowMode = 'BuiltIn';
-    for (const socket of sockets.clients) {
-      socket.send(JSON.stringify({ MessageType: 'MatroskaProxyChanged', Data: { Mode: windowMode } }));
-    }
-    assert.deepEqual(await updated, ['BuiltIn']);
+    await pushPolicy('BuiltIn');
     assert.equal(probes, 0);
   }
   if (denyPlayback) {
@@ -427,6 +431,8 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     t.after(() => { restricted.closeAllConnections(); return new Promise(resolve => restricted.close(resolve)); });
     restrictedLocation = await buildSignedProxyUrl({ proxyBaseUrl: 'http://127.0.0.1:' + restricted.address().port,
       upstreamUrl: origin + '/storage/movie.mkv', sealUpstreamUrl: true, signingSecret, mode: 'redirect-proxy' });
+    assert.deepEqual([...builtInRoutes], ['server']);
+    await pushPolicy('External');
   }
   await openPanel(page, 'tracks');
   await chooseTrack(page.getByRole('group', { name: 'Audio tracks' }), 'Commentary soundtrack');

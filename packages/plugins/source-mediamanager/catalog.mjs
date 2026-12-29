@@ -311,22 +311,25 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   const items = 'Users/' + encodeURIComponent(login.User.Id) + '/Items';
   /**
    * @param {URL} original
-   * @param {boolean} [probeWindows] A static multi-audio file can still use the server's own Cluster reader.
+   * @param {{windowRedirect: string | null}} [scope] A built-in reader needs the same server egress for every file range.
    * @returns {Promise<{ url: string, fallbackUrl?: string, streamStripStats?: { deliveryMode: 'server' | 'proxy-via-server' | 'redirect-proxy' | 'redirect-302' } }>}
    */
-  async function resolveDelivery(original, probeWindows = false) {
+  async function resolveDelivery(original, scope) {
     const fallback = new URL(original);
     fallback.searchParams.set('streamDelivery', 'server');
-    for (const route of probeWindows ? ['auto', 'proxy', 'server'] : ['auto', 'proxy']) {
+    // Keep the index, headers, attachments, retries and filtered Clusters on
+    // the same VFS path when the source binds its links to the server's IP.
+    const builtIn = scope?.windowRedirect === null;
+    for (const route of builtIn ? ['server'] : scope ? ['auto', 'proxy', 'server'] : ['auto', 'proxy']) {
       const target = new URL(original);
       target.searchParams.set('streamDelivery', route);
       try {
-        const response = await transport(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store',
+        const response = await transport(target, { method: 'HEAD', credentials: 'omit', cache: 'no-store', ...builtIn && { redirect: 'error' },
           referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(2500) });
         if (!response.ok) continue;
         const mode = response.headers.get(rangeHeaders.delivery);
-        // Both prior probes can hit a CORS-restricted delivery origin.
-        // Only a confirmed server response can offer windows on the fallback.
+        // Confirm in-place delivery for the built-in route and the fallback
+        // after CORS restrictions at an external delivery origin.
         if (route === 'server' && (response.status !== 200 || response.redirected || mode !== 'server')) continue;
         const deliveryMode = mode === 'server' || mode === 'proxy-via-server' || mode === 'redirect-proxy' ? mode
           : response.redirected ? 'redirect-302' : undefined;
@@ -871,7 +874,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
             && audioIndices.length > 1 && uniqueMediaSource(result.MediaSources, source.Id)
             && containers.some(value => value === 'mkv' || value === 'matroska');
           const scope = windowCandidate ? await windows.read() : undefined;
-          const delivery = original ? await resolveDelivery(url, !!scope) : { url: url.href };
+          const delivery = original ? await resolveDelivery(url, scope) : { url: url.href };
           const matroskaWindows = scope && delivery.streamStripStats
             ? { ...scope, endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;

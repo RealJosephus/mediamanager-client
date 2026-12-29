@@ -120,7 +120,7 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
     const owner = init.signal ? AbortSignal.any([signal, init.signal]) : signal;
     return withMediaReadDeadline(owner, async (lifetime, progress) => {
       const response = await fetchMediaResponse(fetcher, url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
-        ...(delegated ? { redirect: 'error' } : {}), signal: lifetime });
+        ...(delegated || descriptor.windowRedirect === null ? { redirect: 'error' } : {}), signal: lifetime });
       const origin = storageOrigin(url.href, response, fields);
       if (response.ok && (origin === undefined || unversionedOrigin !== undefined && origin !== unversionedOrigin)) {
         discardMedia(response);
@@ -305,8 +305,7 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
         const separator = base.search ? '&' : base.href.endsWith('?') ? '' : '?';
         const url = new URL(base.href + separator + query);
         const headers = validator ? { 'If-Range': validator } : undefined;
-        const { response, encoded } = await fetchMedia(url, { headers, signal: request,
-          ...(descriptor.windowRedirect === null && { redirect: 'error' }) }, account, async (response, progress, lifetime) => {
+        const { response, encoded } = await fetchMedia(url, { headers, signal: request }, account, async (response, progress, lifetime) => {
           if (descriptor.windowRedirect !== undefined && response.redirected) {
             // Only a window redirected to the approved service uses a separate
             // grant. The account endpoint still enforces its own denials.

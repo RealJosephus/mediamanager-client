@@ -793,7 +793,28 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(ordinary.streamStripStats.deliveryMode, 'redirect-proxy');
         assert.equal(ordinary.matroskaWindows, undefined);
         await catalog.update(ordinary.id, 'stop', 0, true);
-        const external = await adminSession.saveAdminState({ matroskaProxy: 'external:PRIMARY' }, registered.baselineSnapshot);
+        // The same mount is allowed to redirect ordinary playback. Every
+        // original range for the built-in decoder must still use server VFS.
+        const pinned = await adminSession.saveAdminState({ matroskaProxy: 'built-in' }, registered.baselineSnapshot);
+        await delivered({ Mode: 'BuiltIn' });
+        const pinnedMovie = await prepareWindows();
+        assert.equal(pinned.values.streamProxy, 'PRIMARY');
+        assert.equal(new URL(pinnedMovie.url).searchParams.get('streamDelivery'), 'server');
+        assert.equal(pinnedMovie.matroskaWindows?.endpoint, pinnedMovie.url);
+        assert.equal(pinnedMovie.matroskaWindows?.windowRedirect, null);
+        assert.equal(pinnedMovie.fallbackUrl, undefined);
+        const index = await fetch(pinnedMovie.url, { headers: { Range: 'bytes=0-63' }, redirect: 'error' });
+        assert.equal(index.status, 206);
+        assert.deepEqual(Buffer.from(await index.arrayBuffer()), remoteBytes.subarray(0, 64));
+        const pinnedWindow = new URL(pinnedMovie.url);
+        for (const key of ['mkvWindow', 'mkvTracks', 'mkvLayout']) pinnedWindow.searchParams.set(key, window.endpoint.searchParams.get(key));
+        const filtered = await fetch(pinnedWindow, { redirect: 'error' });
+        assert.equal(filtered.status, 200);
+        assert.equal(filtered.headers.get('X-Stream-Strip-Mode'), 'server');
+        assert.equal(filtered.headers.get('X-Stream-Keep-Tracks'), window.tracks);
+        assert.ok((await filtered.arrayBuffer()).byteLength > 0);
+        await catalog.update(pinnedMovie.id, 'stop', 0, true);
+        const external = await adminSession.saveAdminState({ matroskaProxy: 'external:PRIMARY' }, pinned.baselineSnapshot);
         assert.equal(external.values.matroskaProxy, 'external:PRIMARY');
         assert.equal(external.values.streamProxy, 'PRIMARY');
         await delivered({ Mode: 'External', ProxyUrl: new URL(proxy).href });

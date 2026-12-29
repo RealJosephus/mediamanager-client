@@ -617,6 +617,7 @@ test('Matroska push refreshes only the connected decoder and scopes redirects to
   const external = await watch();
   assert.equal(external?.windowRedirect, 'https://edge.invalid/strip/stream');
   assert.equal(new URL(external!.endpoint).host, 'library.invalid');
+  assert.equal(new URL(external!.endpoint).searchParams.get('streamDelivery'), 'auto');
   const second = await connect(true);
   assert.ok(second.refreshPlaybackSettings);
   policy = { Mode: 'Disabled' };
@@ -678,6 +679,7 @@ test('MediaManager probes the delivery route only once a multi-track recording h
   const archived = await watch();
   assert.ok(!archived.isLive && 'matroskaWindows' in archived && archived.matroskaWindows);
   assert.equal(probes[0]?.href, archived.matroskaWindows.endpoint);
+  assert.equal(probes[0]?.searchParams.get('streamDelivery'), 'server');
   assert.equal(probes.length, 1);
   await catalog.update(archived.id, 'stop', 0, true);
 });
@@ -698,7 +700,7 @@ test('only a confirmed server route restores multi-audio windows after both redi
               ...(result === 'single' ? [] : [{ Type: 'Audio', Codec: 'aac', Index: 2 }])],
           }],
         });
-        if (url.pathname === '/base/Playback/MatroskaProxy') return Response.json({ Mode: 'BuiltIn' });
+        if (url.pathname === '/base/Playback/MatroskaProxy') return Response.json({ Mode: 'External', ProxyUrl: 'https://edge.invalid' });
         if (init?.method !== 'HEAD') return new Response(null, { status: 204 });
         probes.push(url);
         const route = url.searchParams.get('streamDelivery');
