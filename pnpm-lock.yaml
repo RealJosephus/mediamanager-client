@@ -255,6 +255,9 @@ importers:
       '@mediamanager/sqlite-engine':
         specifier: workspace:*
         version: link:../sqlite-engine
+      '@noble/hashes':
+        specifier: 2.0.1
+        version: 2.0.1
       qr:
         specifier: 0.7.2
         version: 0.7.2

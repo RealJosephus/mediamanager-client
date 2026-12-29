@@ -108,6 +108,7 @@ impl DownloadFile {
 #[serde(deny_unknown_fields)]
 struct DownloadPart {
     root: DownloadFile,
+    sequence: String,
     number: u32,
     count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,6 +125,8 @@ impl DownloadPart {
             self.root.item_id != item.item_id
         };
         self.root.valid()
+            && self.sequence.len() == 64
+            && self.sequence.bytes().all(|c| c.is_ascii_hexdigit())
             && self.count > 1
             && (1..=self.count).contains(&self.number)
             && matches_root
@@ -483,17 +486,38 @@ impl MediaStore {
             }
             (Some(row), DownloadIntent::Resume(expected)) if expected == row.revision() => row,
             (_, DownloadIntent::Resume(_)) => return Err("download-changed".into()),
-            (None, DownloadIntent::Save(item)) => Manifest {
-                item: *item,
-                file: self.file_id()?,
-                generation: String::new(),
-                phase: Phase::Partial,
-                bytes: 0,
-                total: None,
-                owner: None,
-                validator: None,
-                error: None,
-            },
+            (None, DownloadIntent::Save(item)) => {
+                let (root_id, root_version, sequence) = match &item.part {
+                    Some(part) => (
+                        &part.root.item_id,
+                        &part.root.version_id,
+                        Some(&part.sequence),
+                    ),
+                    None => (&key.item_id, &key.version_id, None),
+                };
+                let conflict: bool = transaction
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM offline_edition
+                     WHERE slot_id=?1 AND root_id=?2 AND root_version=?3 AND sequence IS NOT ?4)",
+                        params![key.slot_id, root_id, root_version, sequence],
+                        |row| row.get(0),
+                    )
+                    .map_err(database)?;
+                if conflict {
+                    return Err("parts".into());
+                }
+                Manifest {
+                    item: *item,
+                    file: self.file_id()?,
+                    generation: String::new(),
+                    phase: Phase::Partial,
+                    bytes: 0,
+                    total: None,
+                    owner: None,
+                    validator: None,
+                    error: None,
+                }
+            }
         };
         let path = root.join(&record.file);
         if record
@@ -850,6 +874,7 @@ mod tests {
         let mut value = serde_json::to_value(item(&key)).unwrap();
         value["part"] = json!({
             "root": { "itemId": key.item_id, "versionId": key.version_id },
+            "sequence": "a".repeat(64),
             "number": 1, "count": 2,
             "next": { "itemId": "tail", "versionId": "file", "mediaSourceId": "stream" }
         });
@@ -858,6 +883,8 @@ mod tests {
         };
         assert!(valid(&value));
         for (field, invalid) in [
+            ("sequence", json!("a")),
+            ("sequence", json!("x".repeat(64))),
             ("count", json!(1)),
             ("number", json!(2)),
             ("next", serde_json::Value::Null),
@@ -870,6 +897,37 @@ mod tests {
         }
         value["part"]["next"]["slotId"] = json!("another-account");
         assert!(!valid(&value));
+    }
+
+    #[test]
+    fn a_retained_tail_checks_the_order_while_claiming_a_missing_head() {
+        let (_dir, db, key) = fixture();
+        let tail = DownloadKey {
+            item_id: "tail".into(),
+            ..key.clone()
+        };
+        let file = |key: &DownloadKey| DownloadFile {
+            item_id: key.item_id.clone(),
+            version_id: key.version_id.clone(),
+            media_source_id: None,
+        };
+        let save = |target: &DownloadKey, sequence: &str, number| {
+            let mut selected = item(target);
+            selected.part = Some(DownloadPart {
+                root: file(&key),
+                sequence: sequence.repeat(64),
+                number,
+                count: 2,
+                next: (number == 1).then(|| file(&tail)),
+            });
+            db.claim_download(target.clone(), DownloadIntent::Save(Box::new(selected)))
+        };
+        let _retained = save(&tail, "a", 2).unwrap().unwrap();
+        assert!(matches!(save(&key, "b", 1), Err(e) if e == "parts"));
+        assert!(
+            matches!(db.claim_download(key.clone(), DownloadIntent::Save(Box::new(item(&key)))), Err(e) if e == "parts")
+        );
+        assert!(save(&key, "a", 1).unwrap().is_some());
     }
 
     fn start(db: &MediaStore, key: &DownloadKey) -> Transfer {

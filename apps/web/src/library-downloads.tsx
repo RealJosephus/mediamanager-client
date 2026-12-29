@@ -25,7 +25,7 @@ type Source = ReturnType<typeof openLibrarySource>;
 export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings, target, repair }: {
   settings?: DownloadItem['playbackSettings']; target?: DownloadTarget;
   source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void;
-  starting: boolean; startFailed?: { item: DownloadRequest; reason: 'parts' | 'forbidden' | 'request'; retry(): void };
+  starting: boolean; startFailed?: { item: DownloadRequest; reason: 'parts' | 'forbidden' | 'request' | 'download-changed'; retry(): void };
   repair(selection: DownloadRequest): void;
 }) {
   const t = useMessages();
@@ -121,9 +121,13 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         </LibraryHeading>
         {!loadFailed && checkFailed && <RetryNotice emptyIcon="download" message={t('library:downloadError')}
           retry={() => checkAgain(value => value + 1)} />}
-        {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t(startFailed.reason === 'parts'
+        {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t(startFailed.reason === 'download-changed'
+          ? 'library:downloadChanged' : startFailed.reason === 'parts'
           ? 'library:partsUnavailable' : startFailed.reason === 'forbidden' ? 'library:downloadForbidden' : 'library:downloadError')}
-          hint={startFailed.item.title} retry={startFailed.retry} />}
+          hint={startFailed.item.title} retry={() => {
+            if (startFailed.reason === 'download-changed') void refresh();
+            startFailed.retry();
+          }} />}
         {!loadFailed && !starting && !startFailed && entries && downloadRepairs(entries).map(item =>
           <RetryNotice key={JSON.stringify([item.slotId, item.itemId, item.versionId, item.mediaSourceId])}
             emptyIcon="download" message={t('library:downloadIncomplete')}

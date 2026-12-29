@@ -17,7 +17,7 @@ export interface DownloadItem extends DownloadKey {
   /** Watch history uses the playback source, which can differ from the offline file key. */
   mediaSourceId?: string;
   /** References are always resolved within the current slot. */
-  part?: { root: DownloadFile; number: number; count: number; next?: DownloadFile };
+  part?: { root: DownloadFile; sequence: string; number: number; count: number; next?: DownloadFile };
   title: string;
   edition: string;
   extension?: string;
@@ -42,7 +42,7 @@ export function sameDownloadPlan(a: DownloadItem, b: DownloadItem) {
   if (a.slotId !== b.slotId || !sameFile(a, b)) return false;
   const left = a.part, right = b.part;
   if (!left || !right) return !left && !right;
-  return left.number === right.number && left.count === right.count && sameFile(left.root, right.root) &&
+  return left.sequence === right.sequence && left.number === right.number && left.count === right.count && sameFile(left.root, right.root) &&
     (left.next && right.next ? sameFile(left.next, right.next) : !left.next && !right.next);
 }
 

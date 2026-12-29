@@ -150,7 +150,10 @@ export function TVDownloads({ store, slots, page, close, insets }: {
     const request = turn.current;
     showError('');
     void action.catch(reason => {
-      if (turn.current === request) showError(t(actionError(reason)));
+      if (turn.current === request) {
+        showError(t(actionError(reason)));
+        if (reason?.message === 'download-changed') retry();
+      }
     });
   }
   async function open(item: DownloadItem, continuation = false, expected?: string) {

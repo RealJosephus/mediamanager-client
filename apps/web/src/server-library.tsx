@@ -202,7 +202,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>();
   const [localResult, setLocalResult] = useState<{ item: OpenedDownload; file?: File }>();
-  const [downloadStart, setDownloadStart] = useState<{ item: DownloadRequest; failed?: 'parts' | 'forbidden' | 'request' }>();
+  const [downloadStart, setDownloadStart] = useState<{ item: DownloadRequest; failed?: 'parts' | 'forbidden' | 'request' | 'download-changed' }>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicTarget, setMusicTarget] = useState<CatalogCard>();
   const [liveTarget, setLiveTarget] = useState<CatalogCard>();
@@ -975,7 +975,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     void worker.call('startDownload', item).then(
       () => setDownloadStart(current => current?.item === item ? undefined : current),
       reason => setDownloadStart(current => current?.item === item ? { item,
-        failed: reason?.message === 'parts' ? 'parts' : reason?.message === 'forbidden' ? 'forbidden' : 'request' } : current));
+        failed: reason?.message === 'download-changed' ? 'download-changed' : reason?.message === 'parts' ? 'parts'
+          : reason?.message === 'forbidden' ? 'forbidden' : 'request' } : current));
   }
 
   const playlist = !group && foreground && playlistPlayback?.movie === movie ? playlistPlayback?.order : undefined;
@@ -1431,7 +1432,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} target={downloadTarget}
       repair={saveOffline} starting={downloadStart?.item.slotId === downloadSlot.slotId && !downloadStart.failed}
       startFailed={downloadStart?.failed && downloadStart.item.slotId === downloadSlot.slotId
-        ? { item: downloadStart.item, reason: downloadStart.failed, retry: () => saveOffline(downloadStart.item) } : undefined}
+        ? { item: downloadStart.item, reason: downloadStart.failed, retry: () =>
+          downloadStart.failed === 'download-changed' ? setDownloadStart(undefined) : saveOffline(downloadStart.item) } : undefined}
       close={closeDownloads} />);
 
     if (book && source.current) return (<section className="server-library">

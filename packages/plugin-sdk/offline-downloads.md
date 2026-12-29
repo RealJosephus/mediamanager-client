@@ -23,6 +23,13 @@ The host runs up to two transfers at a time per batch. A lock, account
 replacement or sign-out invalidates the batch, including files still waiting
 for a transfer. Unlocking the profile does not restart an old batch.
 
+Each stored part carries the same digest of the ordered item, file and
+playback source keys. A surviving tail therefore identifies the original
+order even after all earlier files disappear. The host checks the order
+again when claiming a file. A repair also checks the displayed revisions
+of retained parts so it cannot silently restore a file deleted in another
+window. Changing the edition requires removing its old copies first.
+
 The host binds pause, resume, playback and deletion to the copy displayed
 in the download list or search results. A new transfer invalidates actions
 from an older view of the same file. Saving a title again cannot restart

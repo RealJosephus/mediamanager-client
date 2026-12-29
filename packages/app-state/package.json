@@ -71,6 +71,7 @@
     "@mediamanager/i18n": "workspace:*",
     "@mediamanager/plugin-sdk": "workspace:*",
     "@mediamanager/sqlite-engine": "workspace:*",
+    "@noble/hashes": "2.0.1",
     "qr": "0.7.2"
   },
   "devDependencies": {

@@ -191,6 +191,11 @@ export class DownloadStore<Media> {
             if (!sameDownloadPlan(saved.item, intent)) throw Error('parts');
             return;
           }
+          const root = intent.part?.root ?? intent;
+          const [conflict] = await this.db.query(`SELECT 1 FROM offline_edition
+            WHERE slot_id = ? AND root_id = ? AND root_version = ? AND sequence IS NOT ? LIMIT 1`,
+            [key.slotId, root.itemId, root.versionId, intent.part?.sequence ?? null]);
+          if (conflict) throw Error('parts');
           record = { item: intent, fileId: this.coordinator.createId(), generation: owner, chunks: 0, bytes: 0,
             total: null, validator: null, contentType: '', phase: 'partial', owner: null };
         }

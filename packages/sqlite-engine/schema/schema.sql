@@ -186,6 +186,15 @@ CREATE TRIGGER IF NOT EXISTS cleanup_offline_download AFTER DELETE ON connection
     DELETE FROM offline_download WHERE slot_id = OLD.slot_id;
 END;
 
+-- A retained tail still owns the ordered edition when its head is gone.
+-- Check this projection while claiming a new file under the account lock.
+CREATE VIEW IF NOT EXISTS offline_edition AS
+    SELECT slot_id,
+           coalesce(json_extract(manifest, '$.item.part.root.itemId'), item_id) AS root_id,
+           coalesce(json_extract(manifest, '$.item.part.root.versionId'), version_id) AS root_version,
+           json_extract(manifest, '$.item.part.sequence') AS sequence
+    FROM offline_download;
+
 -- A successful manual mark clears every applicable resume point, including
 -- positions supplied with a download that has never been played locally.
 -- Recheck the login and preserve newer playback in the same statement.

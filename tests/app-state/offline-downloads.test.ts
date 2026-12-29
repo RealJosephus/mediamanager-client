@@ -414,6 +414,27 @@ test('a recording in a library queue neither resumes nor replaces a private offl
   }
 });
 
+test('a remaining tail blocks a different middle file, including late claims in another window', async t => {
+  const { worker } = await fixture(t);
+  const { client, selection, card } = sampleEdition();
+  const before = await planDownloads(client, selection, () => true);
+  const after = await planDownloads({ ...client, videoExtras: async () => ({
+    entries: [card('replacement'), card('third')], start: 0, total: 2, next: null,
+  }) }, selection, () => true);
+  const tail = before[2]!;
+  assert.notEqual(after[2]!.part!.sequence, tail.part!.sequence);
+  assert.equal(followsDownload(after[1]!, tail), false);
+  await worker().start(tail, async () => full('original'), tail);
+  const remaining = await worker().list('alice');
+  assert.throws(() => missingDownloads(after, remaining), /parts/);
+  assert.deepEqual(missingDownloads(before, remaining), before.slice(0, 2));
+  for (const candidate of [after[0]!, after[1]!, { ...before[0]!, part: undefined }]) {
+    await assert.rejects(worker().start(candidate, async () => assert.fail('conflicting plan opened'), candidate), /parts/);
+  }
+  await worker().start(before[0]!, async () => full('head'), before[0]!);
+  assert.equal((await worker().list('alice')).length, 2);
+});
+
 test('one offline edition follows all ordered pages, stores only file keys and repairs only absent members', async t => {
   const { worker } = await fixture(t);
   const { client, selection, main, movie, card } = sampleEdition();
@@ -448,7 +469,8 @@ test('one offline edition follows all ordered pages, stores only file keys and r
   const repairs = downloadRepairs(withoutHead);
   assert.equal(repairs.length, 1);
   assert.deepEqual(repairs[0], { ...first.part!.root, slotId: 'alice', title: second.title,
-    edition: second.edition, repair: true, partCount: 3 });
+    edition: second.edition, repair: true, partCount: 3, retained: [2, 3].map(number => ({ number,
+      revision: withoutHead.find(entry => entry.item.part?.number === number)!.revision })) });
   const started: DownloadItem[] = [];
   const repair = (entries: typeof ready) => saveEdition(client, repairs[0]!, () => true,
     async () => entries, async file => { started.push(file); });
@@ -456,6 +478,8 @@ test('one offline edition follows all ordered pages, stores only file keys and r
   await assert.rejects(repair(changed), /parts/);
   await assert.rejects(repair([]), /parts/);
   await assert.rejects(repair(withoutHead.map(entry => ({ ...entry, item: { ...entry.item, slotId: 'bob' } }))), /parts/);
+  await assert.rejects(repair(withoutHead.slice(1)), /download-changed/);
+  await assert.rejects(repair(withoutHead.map(entry => ({ ...entry, revision: entry.revision + '-replaced' }))), /download-changed/);
   assert.deepEqual(started, []);
   await repair(withoutHead);
   assert.deepEqual(started, [first]);

@@ -1,10 +1,14 @@
 import { normalizeProviderIds } from '@mediamanager/host-core';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { resolveVideoStep, videoPlan, type VideoClient } from './video.ts';
 import type { LibraryMovie } from './library.ts';
 import { sameDownloadPlan, sameFile, type DownloadEntry, type DownloadFile, type DownloadItem } from './offline-model.ts';
 
 export type DownloadSelection = DownloadItem & { partCount?: number };
-type DownloadRepair = DownloadFile & Pick<DownloadItem, 'slotId' | 'title' | 'edition'> & { repair: true; partCount: number };
+type DownloadRepair = DownloadFile & Pick<DownloadItem, 'slotId' | 'title' | 'edition'> & {
+  repair: true; partCount: number; retained: { number: number; revision: string }[];
+};
 export type DownloadRequest = DownloadSelection | DownloadRepair;
 
 export function downloadableEdition(movie: LibraryMovie): DownloadSelection | undefined {
@@ -36,7 +40,8 @@ function reference({ itemId, versionId, mediaSourceId }: DownloadFile): Download
 export function followsDownload(previous: DownloadItem, current: DownloadItem) {
   const part = previous.part, next = current.part;
   return !!part?.next && !!next && previous.slotId === current.slotId && sameFile(part.next, current) &&
-    sameFile(part.root, next.root) && Number.isSafeInteger(part.count) && Number.isSafeInteger(part.number) &&
+    !!part.sequence && part.sequence === next.sequence && sameFile(part.root, next.root) &&
+    Number.isSafeInteger(part.count) && Number.isSafeInteger(part.number) &&
     part.number > 0 && part.count === next.count && next.number === part.number + 1 &&
     next.number <= next.count;
 }
@@ -66,9 +71,13 @@ export async function planDownloads(client: VideoClient, selection: DownloadRequ
     if (step.role === 'part' && nested) throw Error('parts');
     files.push(file);
   }
+  // The last file can be the sole survivor. A next pointer alone cannot
+  // tell whether one of its missing predecessors has been replaced.
+  const order = files.map(file => [file.itemId, file.versionId, file.mediaSourceId ?? file.versionId]);
+  const sequence = bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(order))));
   return files.map((file, index): DownloadItem => {
     const next = files[index + 1];
-    return { ...file, part: { root: reference(head), number: index + 1, count: files.length,
+    return { ...file, part: { root: reference(head), sequence, number: index + 1, count: files.length,
       ...(next && { next: reference(next) }) } };
   });
 }
@@ -109,8 +118,16 @@ export async function saveEdition(client: VideoClient, selection: DownloadReques
   list: () => Promise<DownloadEntry[]>, start: (file: DownloadItem) => Promise<void>) {
   const files = await planDownloads(client, selection, active);
   if (!active()) throw Error('forbidden');
-  const missing = files.length > 1 ? missingDownloads(files, await list()) : files;
-  if ('repair' in selection && missing.length === files.length) throw Error('parts');
+  const entries = files.length > 1 ? await list() : [];
+  const missing = files.length > 1 ? missingDownloads(files, entries) : files;
+  if ('repair' in selection) {
+    if (missing.length === files.length) throw Error('parts');
+    const find = savedFiles(selection.slotId, entries);
+    for (const { number, revision } of selection.retained) {
+      const file = files[number - 1];
+      if (!file || find(file)?.revision !== revision) throw Error('download-changed');
+    }
+  }
   const pending = missing.values();
   let stopped = false;
   const transfer = async () => {
@@ -126,22 +143,24 @@ export async function saveEdition(client: VideoClient, selection: DownloadReques
 // A retained part carries the edition's original keys, even after its first
 // file is removed. Never use the retained part's own stream for that first file.
 export function downloadRepairs(entries: DownloadEntry[]): DownloadRepair[] {
-  const groups = new Map<string, DownloadItem[]>();
-  for (const { item } of entries) {
+  const groups = new Map<string, DownloadEntry[]>();
+  for (const entry of entries) {
+    const { item } = entry;
     if (!item.part) continue;
     const { root } = item.part;
     const key = JSON.stringify([item.slotId, root.itemId, root.versionId, root.mediaSourceId ?? root.versionId]);
     const members = groups.get(key) ?? [];
-    members.push(item);
+    members.push(entry);
     groups.set(key, members);
   }
   const repairs: DownloadRepair[] = [];
   for (const members of groups.values()) {
-    members.sort((a, b) => a.part!.number - b.part!.number);
-    const first = members[0]!, { count, root } = first.part!;
+    members.sort((a, b) => a.item.part!.number - b.item.part!.number);
+    const first = members[0]!.item, { count, root } = first.part!;
     if (members.length === count && first.part!.number === 1 && sameFile(first, root) &&
-      members.every((item, index) => !index || followsDownload(members[index - 1]!, item))) continue;
-    repairs.push({ ...reference(root), repair: true, slotId: first.slotId, title: first.title, edition: first.edition, partCount: count });
+      members.every(({ item }, index) => !index || followsDownload(members[index - 1]!.item, item))) continue;
+    const retained = members.map(({ item, revision }) => ({ number: item.part!.number, revision }));
+    repairs.push({ ...reference(root), repair: true, slotId: first.slotId, title: first.title, edition: first.edition, partCount: count, retained });
   }
   return repairs;
 }
