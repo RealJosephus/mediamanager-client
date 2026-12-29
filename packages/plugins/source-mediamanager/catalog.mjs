@@ -28,6 +28,7 @@ import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfile
 import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
+import { matroskaPolicy } from './matroska-policy.mjs';
 import { videoDelivery } from '../media-browser-transcoding.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
 import { authenticatePlayback, isManagementIdentity, requirePlayback, restoreUserAccess, accessReview, catalogScope } from '../media-browser-auth.mjs';
@@ -272,9 +273,10 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
 
 /**
  * A signed-in source owns one server, one user's token and the reverse proxy base path.
- * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, restored?: boolean, version: string, deviceStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, transport?: typeof fetch }} input
+ * @param {{ address: string, username: string, password: string, deviceId: string, loginSnapshot?: CatalogLogin, restored?: boolean, version: string, deviceStorage?: import('../../plugin-sdk/src/index.ts').ScopedStorage, transport?: typeof fetch, supportsMatroskaWindows?: boolean }} input
  */
-export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, restored = false, transport = fetch, deviceStorage }) {
+export async function connectCatalog({ address, username, password, deviceId, version, loginSnapshot, restored = false, transport = fetch,
+  deviceStorage, supportsMatroskaWindows = false }) {
   const root = serverRoot(address);
   let token = '';
   const request = createRequest(root, authorizationHeader(deviceId, version), transport, () => token);
@@ -291,6 +293,10 @@ export async function connectCatalog({ address, username, password, deviceId, ve
   socketUrl.protocol = socketUrl.protocol === 'https:' ? 'wss:' : 'ws:';
   socketUrl.searchParams.set('ApiKey', token);
   socketUrl.searchParams.set('deviceId', deviceId);
+  const windows = matroskaPolicy(root, request);
+  const subscribeWindows = supportsMatroskaWindows === true && login.User.Policy?.EnableMediaPlayback !== false
+    && !isManagementIdentity(login.User.Id);
+  if (subscribeWindows) socketUrl.searchParams.set('matroskaWindows', '1');
   /** @type {import('../../plugin-sdk/src/index.ts').SourceRealtimeConnection} */
   const realtime = {
     url: socketUrl.href,
@@ -298,7 +304,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     deviceMessageTypes: ['Play', 'Playstate', 'GeneralCommand'],
     ...(login.User.Policy?.IsAdministrator === true ? { adminFeeds } : {}),
     syncMessageTypes: syncPlay ? ['SyncPlayGroupUpdate', 'SyncPlayCommand'] : undefined,
-    invalidationTypes,
+    invalidationTypes: subscribeWindows ? { ...invalidationTypes, MatroskaProxyChanged: 'playback-settings' } : invalidationTypes,
     accessReviewCloseCodes: [1008],
     keepAlive: { requestType: 'ForceKeepAlive', timeoutField: 'Data', reply: '{"MessageType":"KeepAlive"}' },
   };
@@ -659,6 +665,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     },
     prepareTrack, prepareNextTrack,
     realtime,
+    refreshPlaybackSettings: subscribeWindows ? windows.refresh : undefined,
     playbackAllowed: policy?.EnableMediaPlayback !== false,
     devicePlayback: login.User.Policy?.EnableMediaPlayback === false ? undefined :
       devicePlayback(request, typeof login.ServerId === 'string' ? login.ServerId : '', String(login.User.Id), deviceId,
@@ -860,11 +867,13 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           // A remux could open an encoder. A growing file may change length
           // between the route probe and the first range or index request.
           const original = !remux && !externalAudio.length && staticSource(source);
-          const windowCandidate = original && audioIndices.length > 1 && uniqueMediaSource(result.MediaSources, source.Id)
+          const windowCandidate = original && options.supportsMatroskaWindows === true && useDecoder && !metadata.protectedContent
+            && audioIndices.length > 1 && uniqueMediaSource(result.MediaSources, source.Id)
             && containers.some(value => value === 'mkv' || value === 'matroska');
-          const delivery = original ? await resolveDelivery(url, windowCandidate) : { url: url.href };
-          const matroskaWindows = windowCandidate && delivery.streamStripStats
-            ? { endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
+          const scope = windowCandidate ? await windows.read() : undefined;
+          const delivery = original ? await resolveDelivery(url, !!scope) : { url: url.href };
+          const matroskaWindows = scope && delivery.streamStripStats
+            ? { ...scope, endpoint: delivery.url, fallbackEndpoint: delivery.fallbackUrl,
               windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' } : undefined;
           // The capability probe uses a baseline AVC sample. The actual AVC configuration is in the MP4.
           return {
@@ -920,6 +929,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     },
     approveDeviceSignIn: approveQuickConnect(request),
     async signOut() {
+      windows.close();
       await serialized(async () => {
         if (!token) return;
         try {
@@ -1058,7 +1068,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   const address = String(values.address ?? '').trim();
   const username = String(values.username ?? '');
   const password = String(values.password ?? '');
-  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot, restored, transport: context.fetch, deviceStorage: context.storage });
+  const client = await connectCatalog({ address, username, password, deviceId: context.deviceId, version: context.appVersion, loginSnapshot,
+    restored, transport: context.fetch, deviceStorage: context.storage, supportsMatroskaWindows: context.supportsMatroskaWindows });
   if (!restored) {
     try { await client.persistSession(context.storage); }
     catch (error) { await client.signOut().catch(() => undefined); throw error; }
@@ -1083,6 +1094,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     playable: true,
     playbackAllowed: client.playbackAllowed,
     realtime: client.realtime,
+    refreshPlaybackSettings: client.refreshPlaybackSettings,
     reviewAccess: client.reviewAccess,
     catalogScope: await client.catalogScope(context),
     ...client.devicePlayback,

@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { WebSocketServer } from 'ws';
 import { matroskaElementHeader, parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
 import { dvdPalette, presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
 import { compareEmbeddedPair } from './embedded-pair.mjs';
@@ -78,6 +79,20 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   let denyPlayback = provider === 'Emby';
   let forbidden = false;
   const server = await createPlayerServer(process.env.MM_WEB_DIST);
+  let windowMode = 'Disabled';
+  const sockets = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    const url = new URL(request.url, 'http://localhost');
+    if (external || url.pathname !== '/media/socket' || url.searchParams.get('ApiKey') !== token
+      || url.searchParams.get('matroskaWindows') !== '1') return socket.destroy();
+    sockets.handleUpgrade(request, socket, head, client => {
+      client.send(JSON.stringify({ MessageType: 'MatroskaProxyChanged', Data: { Mode: windowMode } }));
+    });
+  });
+  t.after(() => {
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+  });
   let proxy, proxyBase, proxyEnv;
   let restrictedLocation;
   const deliveryProbes = [], denied = [], preflights = [];
@@ -99,6 +114,11 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
     const json = (status, data) => response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (path === '/media/System/Info/Public') return json(200, { ProductName: 'MediaManager' });
     if (path === '/media/Users/AuthenticateByName') return json(200, { User: { Id: user, Name: 'Viewer' }, AccessToken: token });
+    if (!external && path === '/media/Playback/MatroskaProxy' && request.headers.authorization?.includes(token)) {
+      const result = json(200, { Mode: windowMode });
+      server.emit('policy-read', windowMode);
+      return result;
+    }
     const tokenHeader = request.headers['x-emby-token'] === token;
     if (path === '/media/Users/Me' && tokenHeader) return json(200, { Id: user, Policy: { EnableMediaPlayback: true } });
     const streamKey = provider === 'Emby' ? 'api_key' : 'ApiKey';
@@ -115,6 +135,7 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
       const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
       const type = 'video/x-matroska';
       if (filtered) {
+        if (windowMode !== 'BuiltIn') return response.writeHead(409).end();
         const keep = url.searchParams.get('mkvTracks');
         const sparse = url.searchParams.get('mkvLayout') === 'sparse';
         const output = stripMatroskaClusterBuffer(bytes.subarray(start, end + 1), keep.split(',').map(Number), { preserveOffsets: sparse }).output;
@@ -237,10 +258,21 @@ for (const provider of ['MediaManager', 'Jellyfin', 'Emby']) test(provider + ' p
   }
   await page.getByLabel('Server URL').fill(origin + '/media');
   await page.getByLabel('Username').fill('Viewer');
+  const initialPolicy = external ? undefined : once(server, 'policy-read', { signal: t.signal });
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
   await libraryCard(page, movie.Name).click();
+  if (initialPolicy) {
+    assert.deepEqual(await initialPolicy, ['Disabled']);
+    const updated = once(server, 'policy-read', { signal: t.signal });
+    windowMode = 'BuiltIn';
+    for (const socket of sockets.clients) {
+      socket.send(JSON.stringify({ MessageType: 'MatroskaProxyChanged', Data: { Mode: windowMode } }));
+    }
+    assert.deepEqual(await updated, ['BuiltIn']);
+    assert.equal(probes, 0);
+  }
   if (denyPlayback) {
     await page.getByRole('button', { name: 'Start playback', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'The server reported a playback limit.' }).waitFor();

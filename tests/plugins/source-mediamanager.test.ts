@@ -557,6 +557,92 @@ test('browses TV series, seasons, multi-episode ranges and next up items', async
   }
 });
 
+test('Matroska push refreshes only the connected decoder and scopes redirects to the current account', async () => {
+  const item = '1'.repeat(32), user = '2'.repeat(32);
+  let policy: unknown = { Mode: 'Disabled' };
+  let fetches = 0;
+  let pending: Promise<Response> | undefined;
+  const connect = (capable: boolean, enabled = true) => connectCatalog({
+    address: 'https://library.invalid/base', username: 'viewer', password: '', deviceId: 'player', version: '1',
+    supportsMatroskaWindows: capable,
+    loginSnapshot: { AccessToken: 'sample', User: { Id: user, Policy: { EnableMediaPlayback: enabled } } },
+    transport: async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/base/Playback/MatroskaProxy') {
+        assert.match(new Headers(init?.headers).get('Authorization') ?? '', /Token="sample"/);
+        assert.equal(url.search, '');
+        assert.equal(init?.redirect, 'error');
+        assert.equal(init?.cache, 'no-store');
+        fetches++;
+        return pending ?? (policy ? Response.json(policy) : new Response(null, { status: 404 }));
+      }
+      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({
+        PlaySessionId: 'b'.repeat(32), MediaSources: [{
+          Id: item, Container: 'mkv', SupportsDirectPlay: true, DefaultAudioStreamIndex: 1,
+          MediaStreams: [{ Type: 'Video', Codec: 'h264', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 1 },
+            { Type: 'Audio', Codec: 'aac', Index: 2 }],
+        }],
+      });
+      if (init?.method === 'HEAD') return new Response(null, { headers: { 'X-Stream-Strip-Mode': 'server' } });
+      return new Response(null, { status: 204 });
+    },
+  });
+  for (const other of [await connect(false), await connect(true, false)]) {
+    assert.equal(new URL(other.realtime.url).searchParams.has('matroskaWindows'), false);
+    assert.equal(other.realtime.invalidationTypes.MatroskaProxyChanged, undefined);
+    assert.equal(other.refreshPlaybackSettings, undefined);
+    await other.signOut();
+  }
+  const catalog = await connect(true);
+  assert.equal(new URL(catalog.realtime.url).searchParams.get('matroskaWindows'), '1');
+  assert.equal(catalog.realtime.invalidationTypes.MatroskaProxyChanged, 'playback-settings');
+  const refresh = catalog.refreshPlaybackSettings;
+  assert.ok(refresh);
+  async function watch(supportsMatroskaWindows = true) {
+    const stream = await catalog.prepare(item, 0, [], true, { supportsMatroskaWindows });
+    await catalog.update(stream.id, 'stop', 0, true);
+    assert.equal(new URL(stream.url).hostname, 'library.invalid');
+    return 'matroskaWindows' in stream ? stream.matroskaWindows : undefined;
+  }
+  assert.equal(await watch(false), undefined);
+  assert.equal(fetches, 0);
+  assert.equal(await watch(), undefined);
+  assert.equal(fetches, 1);
+  policy = { Mode: 'BuiltIn' };
+  await refresh();
+  assert.equal((await watch())?.windowRedirect, null);
+  assert.equal(fetches, 2);
+  policy = { Mode: 'External', ProxyUrl: 'https://edge.invalid/strip' };
+  await refresh();
+  const external = await watch();
+  assert.equal(external?.windowRedirect, 'https://edge.invalid/strip/stream');
+  assert.equal(new URL(external!.endpoint).host, 'library.invalid');
+  const second = await connect(true);
+  assert.ok(second.refreshPlaybackSettings);
+  policy = { Mode: 'Disabled' };
+  await second.refreshPlaybackSettings();
+  assert.equal((await watch())?.windowRedirect, external?.windowRedirect);
+  await second.signOut();
+  const late = Promise.withResolvers<Response>();
+  pending = late.promise;
+  const old = refresh();
+  pending = undefined;
+  await refresh();
+  late.resolve(Response.json({ Mode: 'BuiltIn' }));
+  await old;
+  assert.equal(await watch(), undefined);
+  for (policy of [null, { Mode: 'BuiltIn', ProxyUrl: 'https://edge.invalid' }, { Mode: 'Unknown' },
+    ...['http://edge.invalid', 'https://edge.invalid/?token=sample', 'https://key@edge.invalid',
+      'https://edge.invalid/#key', 'file:///local', '/relative'].map(ProxyUrl => ({ Mode: 'External', ProxyUrl }))]) {
+    await refresh();
+    assert.equal(await watch(), undefined);
+  }
+  await catalog.signOut();
+  const before = fetches;
+  await refresh();
+  assert.equal(fetches, before);
+});
+
 test('MediaManager probes the delivery route only once a multi-track recording has a stable original', async () => {
   const item = '1'.repeat(32), user = '2'.repeat(32);
   let live = true;
@@ -573,6 +659,7 @@ test('MediaManager probes the delivery route only once a multi-track recording h
             { Type: 'Audio', Codec: 'aac', Index: 2 }],
         }],
       });
+      if (url.pathname === '/Playback/MatroskaProxy') return Response.json({ Mode: 'BuiltIn' });
       if (init?.method === 'HEAD') {
         probes.push(url);
         return new Response(null, { headers: { 'X-Stream-Strip-Mode': 'server' } });
@@ -580,7 +667,7 @@ test('MediaManager probes the delivery route only once a multi-track recording h
       return new Response(null, { status: 204 });
     },
   });
-  const watch = () => catalog.prepare(item, 0, [], true, { growingRecording: true });
+  const watch = () => catalog.prepare(item, 0, [], true, { growingRecording: true, supportsMatroskaWindows: true });
   const growing = await watch();
   assert.ok(growing.isLive);
   assert.equal(new URL(growing.url).searchParams.has('streamDelivery'), false);
@@ -611,6 +698,7 @@ test('only a confirmed server route restores multi-audio windows after both redi
               ...(result === 'single' ? [] : [{ Type: 'Audio', Codec: 'aac', Index: 2 }])],
           }],
         });
+        if (url.pathname === '/base/Playback/MatroskaProxy') return Response.json({ Mode: 'BuiltIn' });
         if (init?.method !== 'HEAD') return new Response(null, { status: 204 });
         probes.push(url);
         const route = url.searchParams.get('streamDelivery');
@@ -622,7 +710,7 @@ test('only a confirmed server route restores multi-audio windows after both redi
         return reply;
       },
     });
-    const stream = await catalog.prepare(item, 0, [], true);
+    const stream = await catalog.prepare(item, 0, [], true, { supportsMatroskaWindows: true });
     assert.deepEqual(probes.map(url => url.searchParams.get('streamDelivery')),
       result === 'single' ? ['auto', 'proxy'] : ['auto', 'proxy', 'server']);
     assert.equal(new URL(stream.url).searchParams.get('streamDelivery'), 'server');
