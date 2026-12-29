@@ -27,6 +27,18 @@ test('source marks accept the app symbol and monochrome paths without markup or 
   }
 });
 
+test('studios use every matching local company ID and never widen a pinned company page', () => {
+  const first = { studios: [{ label: 'A & B', value: '01' }, { label: 'A & B', value: '02' }] };
+  const second = { studios: [{ label: 'A & B', value: '47' }, { label: 'C, D', value: '01' }] };
+  assert.deepEqual(mergeLibraryFilters([first, second])[0]?.choices.map(row => row.value), ['A & B', 'C, D']);
+  const shared = { studios: ['A & B'] };
+  assert.deepEqual(scopeLibraryFilters(shared, first), { studios: ['01', '02'] });
+  assert.deepEqual(scopeLibraryFilters(shared, second), { studios: ['47'] });
+  assert.deepEqual(scopeLibraryFilters({ studios: ['A & B', 'C, D'] }, second), { studios: ['47', '01'] });
+  assert.equal(scopeLibraryFilters({ studios: ['C, D'] }, first), undefined);
+  assert.deepEqual(mergeLibraryFilters([first], { studioId: '01' }), []);
+});
+
 test('merged filter menus resolve each selection into that library alone before crossing the session boundary', () => {
   const first = { genres: [{ value: '01', label: 'History' }, { value: '02', label: 'Travel' }],
     tags: [{ value: 'Summer', label: 'Summer' }], years: [{ value: '2017', label: '2017' }],

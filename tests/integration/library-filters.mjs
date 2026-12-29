@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 
-export const commonDirector = '<director>Sam Riviera</director>';
-export const filmClassification = commonDirector + '<mpaa>PG</mpaa><genre>Travel</genre><tag>Alpine</tag><tag>Railway</tag>';
+const commonDirector = '<director>Sam Riviera</director>';
+export const otherClassification = commonDirector + '<studio>Harbor Films</studio>';
+export const filmClassification = commonDirector + '<studio>Mountain Pictures</studio><mpaa>PG</mpaa><genre>Travel</genre><tag>Alpine</tag><tag>Railway</tag>';
 
 export async function verifyMovieResume(source, id, position) {
   const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
@@ -99,7 +100,7 @@ export async function verifyStreamFilters(t, request, userId, title, layoutTitle
   });
 }
 
-export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby, layoutTitle } = {}) {
+export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby, layoutTitle }) {
   const model = await source.presentation({ television: false });
   const movies = model.library.views.find(view => view.name === 'Movies');
   assert.ok(movies?.canListFilters);
@@ -113,7 +114,7 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
   });
   const filters = {
     genres: select('genres', 'Travel'), tags: select('tags', 'Alpine', 'Railway'),
-    ratings: select('ratings', 'PG'), years: select('years', '2026'),
+    ratings: select('ratings', 'PG'), years: select('years', '2026'), studios: select('studios', 'Mountain Pictures'),
   };
   if (sidecarTitle) {
     assert.ok(choices.audioLanguages.some(row => row.value === 'fra'));
@@ -121,8 +122,8 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
     filters.audioLanguages = ['fra'];
     filters.subtitleLanguages = ['und'];
   }
-  const browse = async selection => {
-    const result = await source.libraryPage(model.revision, { ...scope, filters: selection, offset: 0, limit: 48 });
+  const browse = async (selection, sort) => {
+    const result = await source.libraryPage(model.revision, { ...scope, filters: selection, sort, offset: 0, limit: 48 });
     return result.entries.map(item => item.title);
   };
   for (const [field, values] of Object.entries(filters)) {
@@ -136,6 +137,11 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
     assert.deepEqual(await browse({ audioLanguages: ['deu', 'fra'] }), [title, sidecarTitle]);
     assert.deepEqual(await browse({ audioLanguages: ['deu'], subtitleLanguages: ['und'] }), []);
   }
+  const both = select('studios', 'Mountain Pictures', 'Harbor Films');
+  assert.notEqual(both[0], both[1]);
+  assert.deepEqual((await browse({ studios: both, years: filters.years }, 'release')).sort(), [title, layoutTitle].sort());
+  assert.deepEqual(await browse({ studios: [both[1]] }), [layoutTitle]);
+  assert.deepEqual(await browse({ ...filters, studios: both }), [title]);
   assert.deepEqual(await browse(filters), [title]);
   assert.deepEqual(await browse({ ...filters, resolution: 'sd', videoFeatures: ['subtitles'] }), [title]);
   for (const resolution of movies.resolutions.filter(value => value !== 'sd'))

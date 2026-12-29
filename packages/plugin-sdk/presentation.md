@@ -40,6 +40,18 @@ appear in several groups. Within a group each reference must be unique.
 Selecting a group uses the source's order and the account that supplied it.
 The combined view can merge matching titles across authorized accounts.
 
+## Library choices
+
+Return `libraryFilters` choices for the requested account, view, parent and
+tab. Resolve all pages of each facet, including `studios`, before returning.
+Use the displayed company name as its label and the source's stable ID as
+its value. The host combines equal labels across libraries and resolves
+selections back to every matching local ID before requesting a page.
+
+Match any selected value within one facet and all selected facets together.
+When the route already fixes a studio through `studioId`, omit the studios
+menu and reject requests combining that ID with a second studio selection.
+
 ## Metadata filters
 
 Publish `metadataFilters[tab]` for each library tab that can filter by metadata.

@@ -278,7 +278,7 @@ export interface SourcePresentationRequest {
   locale?: string;
 }
 /** Values are local to the account, view and tab that returned the choices. */
-export type SourceLibraryFacet = 'years' | 'genres' | 'tags' | 'ratings' | 'audioLanguages' | 'subtitleLanguages'
+export type SourceLibraryFacet = 'years' | 'genres' | 'tags' | 'studios' | 'ratings' | 'audioLanguages' | 'subtitleLanguages'
   | 'containers' | 'audioCodecs' | 'audioLayouts' | 'videoCodecs' | 'videoRanges' | 'subtitleCodecs';
 export type SourceLibraryFacets = Partial<Record<SourceLibraryFacet, readonly { value: string; label: string }[]>>;
 export interface SourceLibraryScope {

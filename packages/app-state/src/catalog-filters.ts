@@ -9,7 +9,7 @@ type Target = AccountHome & { id: string; view?: CatalogView['view']; tab?: Sour
 type Choice = { label: string; value: string };
 
 export const facetTitles = {
-  genres: 'catalog:genres', tags: 'catalog:tags', years: 'catalog:year', ratings: 'catalog:parental',
+  genres: 'catalog:genres', tags: 'catalog:tags', studios: 'catalog:studios', years: 'catalog:year', ratings: 'catalog:parental',
   audioLanguages: 'catalog:trackLanguages', subtitleLanguages: 'catalog:captionLanguages',
   containers: 'catalog:containers', audioCodecs: 'catalog:audioCodecs', audioLayouts: 'catalog:audioLayouts',
   videoCodecs: 'catalog:videoCodecs', videoRanges: 'catalog:videoRanges', subtitleCodecs: 'catalog:subtitleCodecs',
@@ -23,7 +23,7 @@ function sharedValue(name: SourceLibraryFacet, choice: Choice) {
 }
 export function mergeLibraryFilters(sources: readonly SourceLibraryFacets[], pinned?: Filters, collator = mediaOrder()) {
   return facetNames.flatMap(name => {
-    if (name === 'genres' && pinned?.genreId || name === 'tags' && pinned?.tagId) return [];
+    if (name === 'genres' && pinned?.genreId || name === 'tags' && pinned?.tagId || name === 'studios' && pinned?.studioId) return [];
     const items = new Map<string, Choice>();
     for (const source of sources) for (const item of source[name] ?? []) {
       const value = sharedValue(name, item);
@@ -94,7 +94,7 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
   }, [open, attempt, cache, tabs]);
   const current = loaded?.cache === cache && loaded.tabs === tabs ? loaded : undefined;
   const menus = useMemo(() => current ? mergeLibraryFilters(current.facets, pinned, collator) : [],
-    [current, pinned?.genreId, pinned?.tagId, collator]);
+    [current, pinned?.genreId, pinned?.tagId, pinned?.studioId, collator]);
   return {
     menus, loading: open && current?.attempt !== attempt,
     failed: current?.failed.map(target => home.sourceName(target.slot)) ?? [],

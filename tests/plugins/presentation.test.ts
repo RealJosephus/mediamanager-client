@@ -165,6 +165,13 @@ test('legacy and current library controllers bind their own facet identifiers an
       assert.equal(query.get('ParentId'), b);
       assert.equal(query.get('UserId'), user);
       assert.equal(query.get('IncludeItemTypes'), 'Movie');
+      if (path === 'Studios') {
+        assert.equal(query.get('EnableImages'), 'false');
+        const index = Number(query.get('StartIndex'));
+        assert.ok(index === 0 || index === 1);
+        const studios = [{ Name: 'A & B', Id: song }, { Name: 'C, D', Id: set }];
+        return Response.json({ Items: [studios[index]], StartIndex: index, TotalRecordCount: 2 });
+      }
       if (version === '12.4' && path === 'Items/Filters') return Response.json({
         Genres: ['Drama'], Tags: ['Alpine', 'Tour'], OfficialRatings: ['PG', 'R'], Years: [2020, 2021],
       });
@@ -182,6 +189,9 @@ test('legacy and current library controllers bind their own facet identifiers an
         VideoCodecs: 'hevc,h264', ExtendedVideoTypes: 'None,Hdr10', SubtitleCodecs: 'subrip' }))
         assert.equal(query.get(field), connect === mediaManager ? ids : null);
       assert.equal(query.get(modern ? 'GenreIds' : 'Genres'), modern ? a : 'Drama');
+      assert.equal(query.get('StudioIds'), song + ',' + set);
+      assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
+      assert.equal(query.get('MaxPremiereDate'), null);
       assert.equal(query.get('Years'), '2020,2021');
       assert.equal(query.get('Tags'), 'Alpine|Tour');
       assert.equal(query.get('OfficialRatings'), 'PG|R');
@@ -193,12 +203,15 @@ test('legacy and current library controllers bind their own facet identifiers an
     const scope = { viewId: b, tab: 'movies' as const };
     const filters = await session.libraryFilters!(revision, scope);
     assert.deepEqual(filters.genres, [{ label: 'Drama', value: modern ? a : 'Drama' }]);
+    assert.deepEqual(filters.studios, [{ label: 'A & B', value: song }, { label: 'C, D', value: set }]);
     const selected = Object.fromEntries(Object.entries(filters).map(([field, rows]) => [field, rows.map(row => row.value)]));
-    const request = { ...scope, offset: 0, limit: 48, filters: selected };
+    const request = { ...scope, offset: 0, limit: 48, filters: selected, sort: 'release' as const };
     await session.libraryPage!(revision, request);
     const count = calls.length;
     await assert.rejects(session.libraryFilters!(revision, { ...scope, viewId: episode }), /forbidden/);
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { ratings: ['PG|TV'] } }), /request/);
+    await assert.rejects(session.libraryPage!(revision, { ...request, filters: { studioId: set, studios: [song] } }), /request/);
+    await assert.rejects(session.libraryPage!(revision, { ...request, filters: { studios: [set + ',' + song] } }), /request/);
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { audioLayouts: ['mono,stereo'] } }), /request/);
     if (connect === jellyfin) await assert.rejects(session.libraryPage!(revision, { ...request, filters: { videoCodecs: ['hevc'] } }), /request/);
     assert.equal(calls.length, count);
@@ -567,6 +580,7 @@ test('Emby retrieves every page of scoped choices and intersects HDR with select
       return Response.json({ Items: Items.slice(start, start + Number(query.get('Limit'))), TotalRecordCount: 0 });
     }
     if (path === 'Genres') return Response.json({ Items: [{ Id: '72', Name: 'Railways' }], TotalRecordCount: 1 });
+    if (path === 'Studios') return Response.json({ Items: [{ Id: '83', Name: 'Station films' }], TotalRecordCount: 1 });
     if (path === 'Years') return Response.json({ Items: [{ Name: '2025' }], TotalRecordCount: 1 });
     if (path === 'OfficialRatings') return Response.json({ Items: [{ Name: 'PG' }], TotalRecordCount: 1 });
     // The original Emby server returns bare tokens except for options
@@ -580,6 +594,7 @@ test('Emby retrieves every page of scoped choices and intersects HDR with select
     if (page) return page;
     assert.equal(path, 'Users/' + user + '/Items');
     assert.equal(query.get('GenreIds'), '72');
+    assert.equal(query.get('StudioIds'), '83');
     assert.equal(query.get('TagIds'), '11,211');
     assert.equal(query.get('OfficialRatings'), 'PG');
     assert.equal(query.get('VideoCodecs'), 'hevc,h264');
@@ -595,7 +610,7 @@ test('Emby retrieves every page of scoped choices and intersects HDR with select
   assert.equal(filters.tags?.length, 201);
   assert.equal(filters.tags?.at(-1)?.value, '211');
   const request = { ...scope, offset: 0, limit: 1 };
-  const selected = { tags: ['11', '211'], genres: ['72'], ratings: ['PG'], hdr: true,
+  const selected = { tags: ['11', '211'], genres: ['72'], studios: filters.studios!.map(row => row.value), ratings: ['PG'], hdr: true,
     videoCodecs: filters.videoCodecs!.map(row => row.value), audioLanguages: filters.audioLanguages!.map(row => row.value),
     subtitleLanguages: filters.subtitleLanguages!.map(row => row.value) };
   await session.libraryPage!(revision, { ...request, filters: selected });
@@ -639,7 +654,7 @@ test('filter scopes follow photo, album, collection, playlist and trailer pages 
           const page = mediaMenu(path, query);
           if (page) return page;
         }
-        if (path === 'Years' || path === 'Tags' || path === 'Genres' || path === 'OfficialRatings') {
+        if (path === 'Years' || path === 'Tags' || path === 'Genres' || path === 'Studios' || path === 'OfficialRatings') {
           const Items = path === 'Years' ? [{ Name: '2018' }] : path === 'Tags' ? [{ Name: 'Lake', Id: '42' }] : [];
           return Response.json({ Items, TotalRecordCount: Items.length });
         }

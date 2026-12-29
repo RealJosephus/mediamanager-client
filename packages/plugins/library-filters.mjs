@@ -44,13 +44,14 @@ export async function fetchFilters({ variant, modern, native, extendedVideo, use
     // but ships years and official ratings only in the legacy response.
     const additional = modern && (data.Years === undefined || data.OfficialRatings === undefined)
       ? record(await get('Items/Filters?' + params)) : data;
+    const [studios, media] = await Promise.all([collect('Studios', 'ids'), formats()]);
     return {
       genres: choices(data.Genres, modern ? 'ids' : 'names'),
       years: choices(data.Years ?? additional.Years, 'years'), ratings: choices(data.OfficialRatings ?? additional.OfficialRatings, 'names'),
-      tags: choices(data.Tags, 'names'),
+      tags: choices(data.Tags, 'names'), studios,
       ...(modern && { audioLanguages: choices(data.AudioLanguages ?? [], 'languages'),
         subtitleLanguages: choices(data.SubtitleLanguages ?? [], 'languages') }),
-      ...await formats(),
+      ...media,
     };
   }
   // The Emby endpoints have independent cursors. In 4.9 even a populated
@@ -59,7 +60,7 @@ export async function fetchFilters({ variant, modern, native, extendedVideo, use
   async function collect(endpoint, format, stream) {
     const query = new URLSearchParams(params.toString());
     if (stream) query.set('StreamType', stream);
-    if (native) {
+    if (native && format === 'tokens') {
       // These facets describe the playable children of shows and albums.
       const playable = types.split(',').map(kind => kind === 'Series' ? 'Episode' : kind === 'MusicAlbum' ? 'Audio' : kind);
       query.set('IncludeItemTypes', [...new Set(playable)].join(','));
@@ -104,11 +105,11 @@ export async function fetchFilters({ variant, modern, native, extendedVideo, use
     return Object.fromEntries(await Promise.all(fields.map(async ([name, endpoint, stream]) =>
       [name, await collect((native ? 'emby/' : '') + endpoint, 'tokens', stream)])));
   }
-  const [genres, tags, years, ratings, media] = await Promise.all([
-    collect(music ? 'MusicGenres' : 'Genres', 'ids'), collect('Tags', 'ids'),
+  const [genres, tags, studios, years, ratings, media] = await Promise.all([
+    collect(music ? 'MusicGenres' : 'Genres', 'ids'), collect('Tags', 'ids'), collect('Studios', 'ids'),
     collect('Years', 'years'), collect('OfficialRatings', 'names'), formats(),
   ]);
-  return { genres, tags, years, ratings, ...media };
+  return { genres, tags, studios, years, ratings, ...media };
 }
 
 /** @param {URLSearchParams} params @param {NonNullable<Query['filters']>} filters @param {boolean} variant */
@@ -146,6 +147,7 @@ export function applyFilters(params, filters, { variant, modern, native, extende
     ['years', 'Years', ','], ['ratings', 'OfficialRatings', '|'],
     ['genres', variant || modern ? 'GenreIds' : 'Genres', variant || modern ? ',' : '|'],
     ['tags', variant ? 'TagIds' : 'Tags', variant ? ',' : '|'],
+    ['studios', 'StudioIds', ','],
     ['audioLanguages', 'AudioLanguages', ','], ['subtitleLanguages', 'SubtitleLanguages', ','],
   ];
   let media = false;
