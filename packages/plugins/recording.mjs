@@ -293,8 +293,9 @@ export function recordingList(read, userId, identifier) {
       const duration = Number.isFinite(row.RunTimeTicks) ? Math.max(0, row.RunTimeTicks / 10000000) : 0;
       const resume = row.UserData?.PlaybackPositionTicks;
       return {
-        id, title: row.Name, duration, overview: typeof row.Overview === 'string' ? row.Overview : '',
-        position: Number.isFinite(resume) && resume > 0 ? resume / 10000000 : 0,
+        id, title: row.Name, duration: inProgress ? 0 : duration, overview: typeof row.Overview === 'string' ? row.Overview : '',
+        position: !inProgress && Number.isFinite(resume) && resume > 0 ? resume / 10000000 : 0,
+        hasVideoDetails: true,
         recordedAt: Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
         channelName: typeof row.ChannelName === 'string' ? row.ChannelName : undefined,
         canPlay: row.PlayAccess !== 'None' && !row.IsFolder && (row.MediaType === 'Video'

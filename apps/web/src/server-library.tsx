@@ -25,7 +25,7 @@ import { SourceSummary } from './source-summary';
 import { DevicePlayback } from './device-playback';
 import { preparePlaybackAudio } from './browser-levels';
 import { LibraryReceiver } from './library-receiver';
-import { formatEpisodeTag, mediaHeading, refreshEditedVideo, resumeAt, videoActions, videoSelection } from '@mediamanager/app-state/video';
+import { formatEpisodeTag, mediaHeading, opensGuide, refreshEditedVideo, resumeAt, videoActions, videoSelection } from '@mediamanager/app-state/video';
 import { LibraryHomeScreen } from './library-home';
 import { DiscoveryCard, DiscoveryDetails, DiscoveryHome, DiscoveryOrder } from './library-discovery';
 import { BrowseGrid, CatalogScreen } from './library-catalog';
@@ -1007,7 +1007,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       setCredits({ slotId, id: card.id, visit });
       return;
     }
-    if (groupPlaying && (['channel', 'recording', 'program'].includes(card.kind) || action === 'download')) {
+    if (groupPlaying && (opensGuide(card) || card.recordingInProgress || action === 'download')) {
       setNotice(t('library:groupLiveError')); sync.resume(); return;
     }
     if (card.kind === 'playlist' || card.kind === 'collection') {
@@ -1021,7 +1021,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       void run(active => active.call('bookManifest', card.id, slotId), setBook);
     } else if (['album', 'artist', 'track', 'audiobook'].includes(card.kind)) {
       setMusicTarget(entry); setMusicOpen(true);
-    } else if (['recording', 'channel', 'program'].includes(card.kind)) {
+    } else if (opensGuide(card)) {
       setLiveTarget(entry); setLiveOpen(true);
     } else {
       void run(active => active.call('details', card.id, card.versionId, slotId, false, videoSelection(entry.merged, slotId, card.id)), detail => {

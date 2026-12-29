@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { tuneTelevision, type TelevisionPlayback } from '../../apps/tv/live-playback.ts';
+import { opensGuide } from '../../packages/app-state/src/video.ts';
 
 type Hub = Parameters<typeof tuneTelevision>[0];
 const replay = { id: 'episode', title: 'Studio replay', duration: 60, position: 11, overview: '', canPlay: true, inProgress: false };
@@ -11,13 +12,15 @@ const delays = { audio: 20, subtitle: -30 }, levels = { rate: 1.25, volume: 74, 
 const edition = 'Cut-B';
 const quality = { id: 'low', label: 'Low', original: false, bitrate: 300000, deliveryKind: 'transcode' as const };
 
-function setup(item = replay, live = false) {
+function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, live = false,
+  details: Hub['details'] = async () => { throw Error('A standalone recording cannot use the catalog'); }) {
   const calls: Parameters<Hub['prepare']>[] = [];
   const reports: Parameters<Hub['update']>[] = [];
   const views: TelevisionPlayback[] = [];
   let ended = 0;
   let ready: Promise<void> | undefined, released: Promise<void> | undefined;
   const hub: Hub = {
+    details,
     async prepare(...args) {
       calls.push(args);
       const id = 'stream-' + calls.length;
@@ -44,6 +47,39 @@ function setup(item = replay, live = false) {
     holdRelease(promise: Promise<void>) { released = promise; },
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
+
+test('a recording that finished in the guide opens the current episode edition and its private resume point', async () => {
+  assert.equal(opensGuide({ kind: 'recording', hasVideoDetails: true }), false);
+  assert.equal(opensGuide({ kind: 'recording' }), true);
+  const row = { ...replay, hasVideoDetails: true, inProgress: true, position: 0 };
+  const detail = { id: row.id, slotId: 'slot', title: 'Archived', overview: '', type: 'episode' as const,
+    versionId: edition, seasonId: 'season', seriesId: 'show', duration: 60, position: 17, chapters: [],
+    versions: [{ id: edition, position: 17, duration: 60, name: 'Selected', chapters: [] }] };
+  const run = setup(row, false, async (id, selected, slot) => {
+    assert.deepEqual([id, selected, slot], [row.id, undefined, 'slot']);
+    return detail;
+  });
+  await setImmediate();
+  assert.equal(run.network().position, 17);
+  const options = run.calls[0]![4]!;
+  assert.equal(options.mediaSourceId, edition);
+  assert.equal(options.watchItem?.seasonId, 'season');
+  assert.equal(options.growingRecording, undefined);
+  run.close();
+  for (const mismatch of [{ slotId: 'other' }, { id: 'moved' }, { missing: true }, { versions: [] }]) {
+    const invalid = setup(row, false, async () => ({ ...detail, ...mismatch }));
+    await setImmediate();
+    assert.equal(invalid.views.at(-1)?.kind, 'failed');
+    assert.equal(invalid.calls.length, 0);
+    invalid.close();
+  }
+  const pending = Promise.withResolvers<typeof detail>();
+  const cancelled = setup(row, false, () => pending.promise);
+  cancelled.close();
+  pending.resolve(detail);
+  await setImmediate();
+  assert.equal(cancelled.calls.length, 0);
+});
 
 test('a growing recording negotiates again after a failure and never reports its live window as completed', async () => {
   const run = setup({ ...replay, inProgress: true }, true);

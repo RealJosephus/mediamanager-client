@@ -469,13 +469,14 @@ async function restoreTracks(player: LibraryPlayer, stream: LibraryStream, track
   if (unavailable && !signal.aborted) throw Error(localText('player:subtitleUnavailable'));
 }
 
-export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled, onStopped, playback = browserPlayback, group,
+export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release, disabled, onStopped, playback = browserPlayback, group,
   groupControls, selection, versionRecovery, onNext, nextLabel, renderEpisodes, receiverServer, receiverVideo, seriesLogo, onSyncPlay }: {
   movie: LibraryMovie | (Omit<LibraryMovie, 'type'> & { type: 'recording'; inProgress: boolean }) | { type: 'channel'; id: string; title: string; slotId: string };
   source: ReturnType<typeof openLibrarySource>;
   release: RefObject<((continueEpisode?: boolean) => Promise<boolean>) | null>;
   disabled: boolean;
   autoplay?: boolean;
+  fromGuide?: boolean;
   onStopped(completed: boolean): void;
   onNext?(): void;
   nextLabel?: string;
@@ -631,7 +632,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       const clock = active.player?.state();
       const time = channel || stream?.isLive ? 0 : clock && Number.isFinite(clock.time) && (clock.time > 0 || clock.time === 0 && active.player?.nativeDisplay)
         ? clock.time : active.lastClock?.time ?? startPosition;
-      const canRetry = !group && !channel && !stream?.isLive && !movie.protectedContent && !(movie.type === 'recording' && movie.inProgress);
+      const canRetry = !group && !channel && !stream?.isLive && !movie.protectedContent &&
+        !(movie.type === 'recording' ? movie.inProgress : movie.growingRecording);
       const retry = recover && active.stream && stream && canRetry && !active.player?.nativeDisplay?.immersiveActive
         ? active.recovery.next(stream, reason, !!playback.nativeSurface) : undefined;
       if (retry && stream) {
@@ -1251,7 +1253,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     [t('diagnostics:playMethod'), method === 'DirectPlay' || method === 'DirectStream' || method === 'Transcode' ? method : undefined],
   ].filter((row): row is [string, string] => !!row[1]);
   return <>
-    {phase === 'idle' && !windowSurface && (live || movie.type === 'recording') &&
+    {phase === 'idle' && !windowSurface && (live || fromGuide || movie.type === 'recording') &&
       <LibraryHeading title={movie.title} action={{ label: t('library:guideBack'), run: stopFromControls }} />}
     <section className={(windowSurface ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       hidden={recovering && !windowSurface}

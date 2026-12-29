@@ -168,6 +168,18 @@ export function mediaHeading(item: SourceMediaCard | LibraryMovie | LibrarySerie
   return { heading: item.title, text: item.title, subtitle: undefined, code: undefined, name: undefined };
 }
 
+export function opensGuide(card: Pick<SourceMediaCard, 'kind' | 'hasVideoDetails'>) {
+  return card.kind === 'program' || card.kind === 'channel' || card.kind === 'recording' && !card.hasVideoDetails;
+}
+
+/** A recording can finish while its guide row is visible. Use only the freshly authorized edition. */
+export async function recordingVideo(slotId: string, id: string, read: (id: string, slotId: string) => Promise<LibraryMovie>) {
+  const video = await read(id, slotId);
+  if (video.slotId !== slotId || video.id !== id || video.missing) throw Error('unavailable');
+  if (!video.versionId || !video.versions.some(edition => edition.id === video.versionId)) throw Error('version-unavailable');
+  return video.growingRecording ? { ...video, position: 0, duration: 0 } : video;
+}
+
 export function receiverPreviewLayout(card: SourceMediaCard) {
   const shape = ['track', 'album', 'artist', 'audiobook', 'playlist'].includes(card.kind) ? 'square' as const
     : ['episode', 'photo', 'photo-album', 'channel', 'program', 'video', 'trailer', 'recording', 'library'].includes(card.kind)

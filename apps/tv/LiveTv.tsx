@@ -38,7 +38,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
   const canWatch = supportsVideo && slot.capabilities.includes('playback');
   const [watching, watch] = useState<SourceChannelEntry | SourceRecordingEntry | undefined>(() => {
     if (!canWatch) return undefined;
-    if (target?.kind === 'recording' && target.playable) return { ...target, inProgress: true, canPlay: target.playable };
+    if (target?.kind === 'recording' && target.playable) return { ...target, inProgress: target.recordingInProgress ?? true, canPlay: target.playable };
     if (target?.kind === 'channel') return { id: target.id, name: target.title };
     return undefined;
   });

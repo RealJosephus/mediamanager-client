@@ -24,7 +24,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Recording', ChannelName: 'Studio TV',
     TimerId: 'active-slot', Status: 'InProgress', StartDate: start, EndDate: end };
-  let followWriter = false;
+  let followWriter = false, archived = false;
   const requests = [];
   const tagReads = [], filteredReads = [];
   const tagRows = [{ Id: 'coast', Name: 'Coastal' },
@@ -77,6 +77,11 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     }
     if (!req.headers.authorization?.includes('Token="guide-token"')) return res.writeHead(401).end();
     if (path === 'Users/' + user + '/Items') return json({ Items: [], TotalRecordCount: 0 });
+    if (path === 'Users/' + user + '/Items/' + capture.Id) {
+      return json(archived ? { Id: capture.Id, Type: 'Episode', Name: capture.Name, RunTimeTicks: 300000000,
+        UserData: { PlaybackPositionTicks: 20000000 }, MediaSources: [{ Id: 'capture-Edition-A', ItemId: capture.Id, Container: 'ts' }] }
+        : { ...capture, MediaSources: [{ Id: capture.Id, Type: 'Placeholder' }] });
+    }
     if (path === favoritePath && ['POST', 'DELETE'].includes(req.method)) {
       favorite = req.method === 'POST';
       return res.writeHead(204).end();
@@ -790,8 +795,19 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(watched.filter(req => req.path === 'Videos/ActiveEncodings').length, 1);
     assert.equal(watched.filter(req => req.path.startsWith('LiveStreams/')).length, 0);
     followWriter = false;
+    // The row is stale. The completed library item now has its own resume
+    // position and edition even though the guide still says "Recording".
+    archived = true;
+    const reopening = requests.length;
     await recording.click();
     await button('Pause').waitFor();
+    const reopened = requests.slice(reopening);
+    const negotiated = reopened.find(req => req.path === 'Items/' + capture.Id + '/PlaybackInfo');
+    assert.ok(reopened.some(req => req.path === 'Users/' + user + '/Items/' + capture.Id));
+    assert.equal(negotiated.body.MediaSourceId, 'capture-Edition-A');
+    assert.equal(negotiated.body.StartTimeTicks, 20000000);
+    await page.locator('.live-summary').getByText('Recorded · Studio TV', { exact: true }).waitFor();
+    archived = false;
     const beforeRevocation = requests.length;
     holdRestore = Promise.withResolvers();
     account.Policy.EnableMediaPlayback = false;

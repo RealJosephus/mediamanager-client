@@ -1,15 +1,16 @@
 import { NetworkImage } from './network-image';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
+import { playbackFailure, recordingVideo } from '@mediamanager/app-state/video';
 import { adjacentProgram, channelLabel, groupGuidePrograms, guideSections, offsetChanges, programFilters, programTags, programTime, suggestedInfo, recordingDays, recordingInfo, useGuideGrid, useLiveGuide, type LiveGuide, type LiveTvLibrary, type Placement } from '@mediamanager/app-state/live-tv';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceMediaCard, SourceChannelEntry, SourceEpgProgram, SourceGuideSettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { Icon } from './icon';
 import { focusAndReveal } from './gamepad-navigation';
 import { EmptyState, InlineError, RetryNotice } from './empty-state';
 import { LibraryMoviePlayer, type LibraryPlaybackBackend } from './library-movie-player';
-import type { ConnectionSlot, openLibrarySource } from './library-source';
+import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
 import { Confirmation, DiscardChanges, Modal } from './modal';
 import { IconButton, LibraryHeading } from './library-heading';
 import { ChannelTags } from './live-channel-tags';
@@ -29,6 +30,31 @@ export default function LibraryLiveTv(props: Props) {
   useLayoutEffect(() => { if (!slot) props.close(); }, [slot, props.close]);
   if (!slot) return null;
   return <Guide key={JSON.stringify([slot.slotId, props.target?.kind, props.target?.id])} {...props} slot={slot} choose={choose} />;
+}
+
+function RecordedVideo({ source, playback, slotId, item, guide, close }: Pick<Props, 'source' | 'playback' | 'close'> & {
+  slotId: string; item: SourceRecordingEntry; guide: LiveGuide;
+}) {
+  const t = useMessages();
+  const release = useRef<(() => Promise<boolean>) | null>(null);
+  const [detail, setDetail] = useState<LibraryMovie>();
+  const [error, setError] = useState<ReturnType<typeof playbackFailure>>();
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void recordingVideo(slotId, item.id, (id, slot) => source.call('details', id, undefined, slot))
+      .then(video => { if (active) setDetail(video); }, reason => { if (active) setError(playbackFailure(reason)); });
+    return () => { active = false; };
+  }, [source, slotId, item.id, attempt]);
+  if (!detail) return <>
+    <LibraryHeading title={item.title} action={{ label: t('library:guideBack'), run: close }} />
+    {error ? <RetryNotice message={typeof error === 'object' ? t('diagnostics:mediaHttp', error) : t(error)}
+      retry={() => { setError(undefined); retry(value => value + 1); }} /> : <p role="status">{t('library:loading')}</p>}
+  </>;
+  return <>
+    <LibraryMoviePlayer movie={detail} source={source} release={release} disabled={false} autoplay fromGuide playback={playback} onStopped={close} />
+    <p className="live-summary">{recordingInfo(guide, { ...item, inProgress: !!detail.growingRecording }, t)}</p>
+  </>;
 }
 
 function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'auto', guideSettings, choose, close,
@@ -56,7 +82,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const [watching, watch] = useState<SourceChannelEntry | undefined>(() => canWatch && target?.kind === 'channel' ?
     { id: target.id, name: target.title } : undefined);
   const [recording, play] = useState<SourceRecordingEntry | undefined>(() => canWatch && target?.kind === 'recording' && target.playable ?
-    { ...target, inProgress: true, canPlay: target.playable } : undefined);
+    { ...target, inProgress: target.recordingInProgress ?? true, canPlay: target.playable } : undefined);
   const guide = useLiveGuide(api, slot.slotId, locale, hourCycle, guideSettings(slot.slotId), target,
     recordingRevisions.get(slot.slotId), foreground && !recording && !watching);
   const release = useRef<(() => Promise<boolean>) | null>(null);
@@ -122,7 +148,8 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
       const key = (event.target as Element).closest<HTMLButtonElement>('button[data-live-item]')?.dataset.liveItem;
       if (key) entries.current.set(screen, { key, top: grid.current?.scrollTop, left: grid.current?.scrollLeft });
     }}>
-    {movie ? <>
+    {recording?.hasVideoDetails ? <RecordedVideo key={recording.id} source={source} playback={playback}
+      item={recording} slotId={slot.slotId} guide={guide} close={back} /> : movie ? <>
       <LibraryMoviePlayer key={movie.id} movie={movie} source={source} release={release} disabled={false} playback={playback} onStopped={back} />
       {recording && !target && <p className="live-summary">{recordingInfo(guide, recording, t)}</p>}
       {airing ? <LiveSummary guide={guide} title={airing.title} program={airing} />

@@ -1,11 +1,11 @@
 import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
-import { playbackFailure, retryTranscode } from '@mediamanager/app-state/video';
+import { playbackFailure, recordingVideo, retryTranscode } from '@mediamanager/app-state/video';
 import type { QualityOption, SourceChannelEntry, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
-import type { createLibraryHub } from '@mediamanager/app-state/library';
+import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
 import type { StreamPlayback as NetworkPlayback, StreamClock as PlaybackState } from './stream-playback.ts';
 
-type Hub = Pick<ReturnType<typeof createLibraryHub>, 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>;
+type Hub = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>;
 type Stream = NetworkPlayback['stream'];
 type Tracks = Parameters<NetworkPlayback['observe']>[1];
 type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'restoreRendition' | 'paused' | 'position'> &
@@ -31,11 +31,12 @@ export type TelevisionPlayback =
 export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntry | SourceRecordingEntry,
   render: (view: TelevisionPlayback) => void, ended: () => void) {
   const recording = 'inProgress' in item ? item : undefined;
-  const onDemand = !!recording && !recording.inProgress;
+  let video: LibraryMovie | undefined;
+  let onDemand = !!recording && !recording.inProgress;
   const supported = ['application/vnd.apple.mpegurl'];
   let active: Session | undefined, revision = 0, closed = false;
   let recovery = new PlaybackRecovery();
-  let restore: Restore = { position: recording?.position ?? 0 };
+  let restore: Restore = { position: onDemand ? recording!.position : 0 };
 
   function report(session: Session, event: 'start' | 'progress' | 'stop') {
     const { state, stream } = session;
@@ -73,14 +74,22 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
     const stale = () => closed || revision !== generation;
     render({ kind: 'opening' });
     try {
+      if (recording?.hasVideoDetails && !video) {
+        const detail = await recordingVideo(slotId, recording.id, (id, slot) => hub.details(id, undefined, slot));
+        if (stale()) return;
+        video = detail;
+        onDemand = !video.growingRecording;
+        restore = { position: video.position, mediaSourceId: video.versionIdIsPlaceholder ? undefined : video.versionId };
+      }
       if (!localRecovery) {
         const { position, mediaSourceId, quality, restoreAudio, restoreSubtitle } = restore;
         const stream = recording ? await recovery.prepare(from, id => hub.prepare(item.id, position, supported, true, {
-          ...(recording.inProgress && { growingRecording: true }),
+          ...(!onDemand && { growingRecording: true }),
+          ...(video && onDemand && { watchItem: video }),
           slotId, mediaSourceId, qualityId: quality?.id, preferredTier: from?.preferredTier, recoveryId: id,
           audioStreamIndex: restoreAudio, subtitleStreamIndex: restoreSubtitle,
           preferSeparateSubtitles: (restore.delays?.secondaryIndex ?? -1) >= 0 || !!restore.delays?.manifestSecondary || !!restore.delays?.samiSecondary || undefined,
-          supportsExternalAudio: true, directVideoProfiles: nativeDirectVideoProfiles,
+          supportsExternalAudio: !video?.protectedContent, directVideoProfiles: nativeDirectVideoProfiles,
         }), stale) : await hub.prepareLiveChannel(slotId, item.id, supported, true);
         if (stale()) { await hub.update(stream.id, 'stop', position, true); return; }
         if (stream.isLive) restore = { position: 0, levels: restore.levels, delays: restore.delays };

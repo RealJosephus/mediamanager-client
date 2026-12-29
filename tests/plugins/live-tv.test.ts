@@ -687,7 +687,8 @@ for (const profile of profiles) {
   });
 
   test(profile.name + ' merges active and archived recordings without shifting the server cursor', async () => {
-    const active = { Id: '8'.repeat(32), Name: 'In progress', Type: 'Video' };
+    const active = { Id: '8'.repeat(32), Name: 'In progress', Type: 'Video',
+      RunTimeTicks: 900000000, UserData: { PlaybackPositionTicks: 450000000 } };
     const previous = { Id: '9'.repeat(32), Name: 'Highlights', Type: 'Episode', UserData: { PlaybackPositionTicks: 150000000 } };
     const hidden = { Id: '7'.repeat(32), Name: 'Blocked', Type: 'Movie', PlayAccess: 'None' };
     const { session } = await fixture(profile, ({ path, url }) => {
@@ -699,6 +700,8 @@ for (const profile of profiles) {
       return Response.json({ Items: [previous, active, hidden].slice(offset, offset + 3), TotalRecordCount: 3 });
     });
     const first = await session.listRecordings!(0, 2);
+    assert.ok(first.entries.every(row => row.hasVideoDetails));
+    assert.equal(first.entries[0]!.duration, 0);
     assert.deepEqual(first.entries.map(row => [row.id, row.inProgress, row.canPlay, row.position]),
       [[active.Id, true, true, 0], [previous.Id, false, true, 15]]);
     assert.equal(first.next, 2);

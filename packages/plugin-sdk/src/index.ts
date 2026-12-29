@@ -865,6 +865,8 @@ export interface SourceSuggestedProgram extends SourceEpgProgram {
 
 export interface SourceRecordingEntry extends SourceCatalogEntry {
   inProgress: boolean;
+  /** This recording ID can be resolved through details() immediately before playback. */
+  hasVideoDetails?: boolean;
   canPlay: boolean;
   /** Offer timer management only when the source can verify this recording's current link. */
   timerId?: string;

@@ -14,6 +14,10 @@ export type SourceLibrarySort = 'title' | 'date-added' | 'release' | 'year' | 'r
 
 export interface SourceMediaCard extends SourceCatalogEntry {
   kind: SourceCardKind;
+  /** Recording cards backed by an ordinary video use details() for current state and editions. */
+  hasVideoDetails?: boolean;
+  /** Recording-only sources can declare a completed recording without a video catalog. */
+  recordingInProgress?: boolean;
   childCount?: number;
   endYear?: number;
   versionId?: string;

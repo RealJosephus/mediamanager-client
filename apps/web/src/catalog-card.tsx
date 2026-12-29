@@ -192,7 +192,7 @@ export function CardButton({ entry, actions, shape: artworkShape, compact, libra
   const icon = lib ? libraryKindIcon[lib.view.kind] : cardIcon[card.kind];
   const tile = libraryArt || (shape === 'square' && !compact && !mixedResults &&
     (card.kind === 'person' || card.kind === 'author' || card.kind === 'genre'));
-  const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind);
+  const film = ['episode', 'movie', 'trailer', 'video'].includes(card.kind) || card.kind === 'recording' && card.hasVideoDetails;
   const downloadable = film && actions.download && slot.capabilities.includes('offlineDownload') && card.canDownload;
   const addable = actions.lists?.available(slot.slotId) && (canAddToList(card)
     || (!!lib && !['live-tv', 'playlists', 'photos'].includes(lib.view.kind)));

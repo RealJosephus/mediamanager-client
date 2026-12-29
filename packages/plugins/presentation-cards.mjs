@@ -211,6 +211,7 @@ export function mediaCard(row, options) {
     overview: !hide && typeof row.Overview === 'string' ? row.Overview : '',
     childCount: childCount != null && childCount >= 0 ? childCount : undefined,
     position: growing ? 0 : seconds(row.UserData?.PlaybackPositionTicks), duration: growing ? 0 : seconds(row.RunTimeTicks),
+    ...kind === 'recording' && { hasVideoDetails: true, recordingInProgress: growing },
     activityAt: typeof activity === 'string' && Number.isFinite(Date.parse(activity)) ? new Date(activity).toISOString() : undefined,
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
     dateAdded: typeof row.DateCreated === 'string' && Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
