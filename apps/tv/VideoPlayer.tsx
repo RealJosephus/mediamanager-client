@@ -269,6 +269,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const pictureAction = useRef(false);
   const pictureReport = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1] } | undefined>(undefined);
   const pictureTracks = useRef<{ revision: number; audio?: number; subtitle?: number } | undefined>(undefined);
+  useEffect(() => () => network?.pictureActive?.(false), [network]);
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
   const activeManifest = useRef<Renditions | undefined>(undefined);
   const playbackClock = useRef<PlaybackState | undefined>(undefined);
@@ -947,6 +948,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
 
   function pictureChanged({ nativeEvent: event }: { nativeEvent: PictureChange }) {
     if (event.revision !== trackRevision.current || network?.stream.accessSignal?.aborted) return;
+    network?.pictureActive?.(event.active);
     if (!event.closed && foreground()) {
       if (!event.active) refreshClock.current?.();
       return;
@@ -957,7 +959,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     if (network && report?.state.trackRevision === event.revision) {
       const { state, tracks } = report;
       const output = { ...state, time: event.ended && state.duration > 0 ? state.duration : event.time,
-        paused: event.paused, ended: false, pictureInPictureActive: event.active };
+        paused: event.paused, ended: event.closed && event.ended && !network.stream.isLive,
+        pictureClosed: event.closed, pictureInPictureActive: event.active };
       if (snapshot?.current) snapshot.current.state = output;
       const cached = pictureTracks.current;
       network.observe(output, event.closed && cached?.revision === event.revision
@@ -979,8 +982,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       try {
         const report = pictureReport.current;
         if (!exit && report?.state.trackRevision === revision) await report.tracks();
-        if (handle === surface.current && foreground() && turn === interruptions.current && trackRevision.current === revision)
+        if (handle === surface.current && foreground() && turn === interruptions.current && trackRevision.current === revision) {
           await handle.pictureInPicture(revision, exit, !!network?.stream.isLive, network?.stream.expiresAtMs ?? 0);
+          if (handle === surface.current && trackRevision.current === revision) network?.pictureActive?.(!exit);
+        }
       } finally {
         pictureAction.current = false;
         setPicturePending(false);

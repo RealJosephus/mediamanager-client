@@ -24,6 +24,7 @@ type Session = {
   lastReport: number;
   reports: Promise<void>;
   stopping?: Promise<void>;
+  pictureActive?: boolean;
 };
 
 export type TelevisionPlayback =
@@ -155,6 +156,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
       }
       render({ kind: 'playing', revision: generation, movie: video, network: {
         stream, localRecovery, refreshStream: hub.refreshStream, liveMedia: recording ? undefined : hub.liveMedia,
+        pictureActive(value) { if (valid()) session.pictureActive = value; },
         position: restore.position, paused: restore.paused,
         restoreAudio: !restore.mediaSourceId || restore.mediaSourceId === stream.mediaSourceId ? restore.restoreAudio : undefined,
         restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
@@ -169,6 +171,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
           const now = performance.now(), changed = state.paused !== session.state?.paused;
           session.state = state;
           session.read = read;
+          if (state.pictureClosed) return; // Closing the guide will release this session.
           if (state.ended) {
             retiring = true;
             void stop(session).catch(() => {}).then(() => { if (!stale()) ended(); });
@@ -196,8 +199,15 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
   }
 
   void open();
-  return () => {
+  function close() {
     closed = true;
     if (active) void stop(active).catch(() => {});
-  };
+  }
+  return Object.assign(close, {
+    background() {
+      if (closed || active?.pictureActive && !active.stopping) return;
+      close();
+      ended();
+    },
+  });
 }

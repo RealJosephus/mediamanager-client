@@ -265,7 +265,7 @@ function LiveChannel({ hub, slotId, channel, insets, close, display }: { hub: Hu
   useEffect(() => {
     const stop = tuneTelevision(hub, slotId, channel, show, () => onClose.current(), settings.current, deviceTrackPreferences());
     const subscription = AppState.addEventListener('change', state => {
-      if (state === 'background') { stop(); onClose.current(); }
+      if (state === 'background') stop.background();
     });
     return () => { subscription.remove(); stop(); };
   }, [hub, slotId, channel]);

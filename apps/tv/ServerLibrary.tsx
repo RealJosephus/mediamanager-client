@@ -837,6 +837,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if (session.stopped) return;
           const previous = session.seen;
           session.seen = state; session.readTracks = tracks;
+          if (state.pictureClosed) return;
           const now = Date.now();
           recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
           if (receiver && playerRef.current === session) remote.current?.output(state.levels, state.receiverTracks);

@@ -62,14 +62,16 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
 
-test('a tuned channel describes its input through the bound session', async () => {
+test('a tuned channel retains one bound input behind the home screen only while AVKit owns the picture', async () => {
   const views: TelevisionPlayback[] = [];
+  const reports: Parameters<Hub['update']>[] = [];
+  let ended = 0;
   const hub: Hub = {
     ...unused,
     async details() { throw Error('Unexpected video'); },
     async prepare() { throw Error('Unexpected recording'); },
     async refreshStream() { throw Error('Unexpected refresh'); },
-    async update() {},
+    async update(...args) { reports.push(args); },
     async prepareLiveChannel() {
       return { id: 'bound-session', url: 'https://media.example/stream.m3u8', mediaSourceId: 'tuner',
         hasAudio: true, isLive: true, audioIndices: [], audioTracks: [], subtitleIndices: [], externalSubtitles: [],
@@ -77,12 +79,41 @@ test('a tuned channel describes its input through the bound session', async () =
     },
     async liveMedia(id) { assert.equal(id, 'bound-session'); return { videoCodec: 'hevc', tracks: [] }; },
   };
-  const close = tuneTelevision(hub, 'slot', { id: 'station', name: 'Studio' }, view => views.push(view), () => {});
+  const close = tuneTelevision(hub, 'slot', { id: 'station', name: 'Studio' }, view => views.push(view), () => ended++);
   await setImmediate();
   const view = views.at(-1);
   assert.ok(view?.kind === 'playing');
   assert.equal((await view.network.liveMedia!(view.network.stream.id))?.videoCodec, 'hevc');
-  await close();
+  view.network.observe({ ...state, paused: false }, tracks);
+  view.network.pictureActive!(true);
+  close.background();
+  view.network.observe({ ...state, time: 52 }, tracks);
+  await setImmediate();
+  assert.equal(ended, 0);
+  assert.deepEqual(reports.map(row => row[1]), ['opening', 'start', 'progress']);
+  view.network.pictureActive!(false);
+  close.background();
+  close.background();
+  close();
+  await setImmediate();
+  assert.equal(ended, 1);
+  assert.deepEqual(reports.filter(row => row[1] === 'stop'), [['bound-session', 'stop', 52, true, await tracks(), false, undefined, undefined]]);
+});
+
+test('a recording ending in the background commits completion once without advancing the guide', async () => {
+  const run = setup();
+  await setImmediate();
+  const network = run.network();
+  network.observe(state, tracks);
+  network.pictureActive!(true);
+  run.close.background();
+  network.pictureActive!(false);
+  network.observe({ ...state, ended: true, pictureClosed: true }, tracks);
+  run.close();
+  await setImmediate();
+  assert.equal(run.ended(), 0);
+  assert.deepEqual(run.reports.map(row => row[1]), ['start', 'stop']);
+  assert.deepEqual(run.reports.at(-1), ['stream-1', 'stop', 60, true, await tracks(), true, 60, undefined]);
 });
 
 test('a recording that finished in the guide opens the current episode edition and its private resume point', async () => {

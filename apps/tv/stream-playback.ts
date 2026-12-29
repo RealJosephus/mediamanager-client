@@ -21,10 +21,14 @@ export interface StreamClock {
   levels?: PlaybackLevels;
   rendition?: QualityOption;
   buffering?: boolean;
+  /** AVKit dismissed the presentation. Report its last clock without
+   * automatically starting the next episode behind the TV home screen. */
+  pictureClosed?: boolean;
 }
 
 export interface StreamPlayback<State extends StreamClock = StreamClock> {
   stream: LibraryStream;
+  pictureActive?(active: boolean): void;
   failed?(reason?: unknown, delays?: TrackDelays, levels?: PlaybackLevels): void;
   localRecovery?: LocalRecovery;
   beginSeek?(): () => void;
