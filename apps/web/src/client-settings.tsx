@@ -2,7 +2,7 @@ import { accountChoices, sourceAlias, sourceLabels } from '@mediamanager/app-sta
 import { displayMenus } from '@mediamanager/app-state/home-editor';
 import { deviceApprovalLabel } from '@mediamanager/app-state/device-sign-in';
 import type { LibraryHome } from '@mediamanager/app-state/home';
-import type { usePreference, useLocalePreferences } from '@mediamanager/app-state/preferences';
+import type { PreferenceStore, usePreference, useLocalePreferences } from '@mediamanager/app-state/preferences';
 import { parseQualityDefaults, qualitySettings, type QualityDefaults } from '@mediamanager/app-state/quality-preferences';
 import { useTransferTest } from '@mediamanager/app-state/transfer-test';
 import { useSearchScope, type SearchGroup } from '@mediamanager/app-state/search-scope';
@@ -16,7 +16,7 @@ import {
   type HourCyclePreference, type MessageKey,
 } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import { SourceSummary } from './source-summary';
@@ -167,7 +167,14 @@ export function ClientSettingsModal({
     narrow.addEventListener('change', resize);
     return () => narrow.removeEventListener('change', resize);
   }, []);
-  const danmaku = useDanmakuPreference(source);
+  const commentSettings = useMemo<PreferenceStore>(() => ({
+    readPreference: source.readPreference,
+    async writePreference(name, value) {
+      if (value === 'true') await source.call('selectSingleDanmaku');
+      await source.writePreference(name, value);
+    },
+  }), [source]);
+  const danmaku = useDanmakuPreference(commentSettings);
   const { automatic, motion } = useDevicePreferences();
   const searchScope = useSearchScope(source, slots, true, tab === 'sources', shell.workspaces);
   const [groupDraft, setGroupDraft] = useState<SearchGroup>();

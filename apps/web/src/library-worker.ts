@@ -77,11 +77,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
         if (!providers.some(item => item.id === select)) throw Error('unsupported');
         await playback.activate('video-shader', select);
       }
-      const entries = (await playback.list()).filter(item => item.slot === 'video-shader');
-      return providers.flatMap(item => {
-        const state = entries.find(entry => entry.id === item.id);
-        return state && (state.onDemand || state.enabled) ? [{ ...item, enabled: state.enabled }] : [];
-      });
+      return playback.preferences('video-shader', providers);
     }
     case 'workspaceShaderPasses':
     case 'shaderPasses': {
@@ -100,9 +96,16 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
       grant?.throwIfAborted();
       return session.configureVideoMask(...command.args);
     }
-    case 'listDanmakuPlugins': return playback.choices('danmaku', (await danmaku()).listDanmakuPlugins());
+    case 'selectSingleDanmaku': {
+      const available = await playback.preferences('danmaku', (await danmaku()).listDanmakuPlugins());
+      if (available.length === 1 && !available[0]!.enabled) await playback.activate('danmaku', available[0]!.id);
+      return;
+    }
+    case 'listDanmakuPlugins': return playback.preferences('danmaku', (await danmaku()).listDanmakuPlugins());
+    case 'resumeDanmaku':
     case 'activateDanmaku': {
-      const grant = await playback.activate('danmaku', command.args[0]);
+      const grant = command.method === 'resumeDanmaku'
+        ? await playback.resume('danmaku', command.args[0]) : await playback.activate('danmaku', command.args[0]);
       const session = await danmaku();
       grant.throwIfAborted();
       return session.activateDanmaku(...command.args);

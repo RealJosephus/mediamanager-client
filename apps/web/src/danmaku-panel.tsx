@@ -79,6 +79,7 @@ function DanmakuMatches({ list, page, matches, selected, request, error, dismiss
 }
 
 interface CurrentSelection {
+  requested?: boolean;
   serverFile?: string;
   pluginId?: string;
   settings: DanmakuSettings;
@@ -126,10 +127,10 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       subtitleRows: rows || 0 };
   }
 
-  async function activate(worker: ReturnType<typeof openPluginWorker>, next: CommentPlugin) {
+  async function activate(worker: ReturnType<typeof openPluginWorker>, next: CommentPlugin, resume = false) {
     await writes.flush();
     if (client.current !== worker) return;
-    const saved = await worker.call('activateDanmaku', next.id, scope);
+    const saved = await worker.call(resume ? 'resumeDanmaku' : 'activateDanmaku', next.id, scope);
     if (client.current !== worker) return;
     const fields = restoreSchemaValues(next.manifest.uiSchema, saved);
     setSaveError(false); setPlugin(next); setValues(fields); setComments(undefined); setMatches(undefined); setSelected(undefined);
@@ -175,9 +176,14 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       const available = await worker.call('listDanmakuPlugins');
       if (client.current !== worker) return;
       setPlugins(available);
-      const next = available.find(p => p.id === selection.current.pluginId) ?? available[0];
-      if (next) await activate(worker, next);
-      else setError({ source: 'panel', message: 'danmaku:unavailable' });
+      const select = selection.current.requested && available.length === 1;
+      selection.current.requested = false;
+      // The preference to show comments survives a plugin reset. Never grant
+      // network access to a new provider on a decoder restart or the next file.
+      const enabled = available.filter(p => p.enabled && (!selection.current.pluginId || p.id === selection.current.pluginId));
+      const next = select ? available[0] : enabled.length === 1 ? enabled[0] : undefined;
+      if (next) await activate(worker, next, !select);
+      else if (!available.length) setError({ source: 'panel', message: 'danmaku:unavailable' });
     }
     void initialize().catch(reason => { if (client.current === worker) setAutomaticStatus(errorKey(reason)); }).finally(() => {
       if (client.current === worker) { locked.current = false; setRequest(undefined); }
@@ -312,7 +318,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
           run(worker => matchAutomatically(worker, serviceValues()), 'retry');
         }}>{t('common:retry')}</button>}
     </div>
-    {plugins.length > 1 && <ChoiceMenu label={t('danmaku:provider')} value={plugin?.id} disabled={busy}
+    {(plugins.length > 1 || plugins.length === 1 && !plugin) && <ChoiceMenu label={t('danmaku:provider')} value={plugin?.id} disabled={busy}
       choices={plugins.map(p => ({ value: p.id, label: pluginLabel(p.manifest) }))}
       onChange={id => { const next = plugins.find(p => p.id === id); if (next) run(worker => activate(worker, next)); }} />}
     {plugin && <>
@@ -388,7 +394,10 @@ export function useDanmakuPanel(session: string | undefined, props?: PlaybackCom
 function ScopedComments(props: PlaybackComments & { selection: RefObject<CurrentSelection> }) {
   const t = useMessages(), setting = useDanmakuPreference(props.preferences, props.host);
   const enabled = setting.value === 'true';
-  const setEnabled = (value: boolean) => setting.update(value ? 'true' : 'false');
+  const setEnabled = (value: boolean) => {
+    props.selection.current.requested = value;
+    setting.update(value ? 'true' : 'false');
+  };
   usePlayerAction('d', () => setEnabled(!enabled));
   return <div className="danmaku-panel">
     <SettingSwitch label={t('danmaku:enable')} checked={enabled} onChange={setEnabled}

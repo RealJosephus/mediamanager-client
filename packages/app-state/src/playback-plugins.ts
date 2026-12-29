@@ -61,6 +61,13 @@ export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], 
     const states = await (await storage()).listPluginEnabledStates();
     return providers.filter(item => installed.get(item.id)?.slot === slot && states.get(item.id) !== false);
   }
+  async function preferences<T extends { id: string }>(slot: PlaybackSlot, providers: readonly T[]) {
+    const states = await (await storage()).listPluginEnabledStates();
+    return providers.flatMap(item => {
+      const state = states.get(item.id);
+      return installed.get(item.id)?.slot === slot && state !== false ? [{ ...item, enabled: state === true }] : [];
+    });
+  }
   async function authorize(slot: PlaybackSlot, id: string, selected: boolean) {
     if (installed.get(id)?.slot !== slot) throw Error('unsupported');
     // Capture before the first asynchronous read. A concurrent disable followed by a
@@ -85,5 +92,5 @@ export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], 
   // the grant, including when another window has reset it to on demand.
   const activate = (slot: PlaybackSlot, id: string) => authorize(slot, id, true);
   const resume = (slot: PlaybackSlot, id: string) => authorize(slot, id, false);
-  return { list, choices, set, activate, resume, grant, revoke, close() { for (const id of permissions.keys()) revoke(id); } };
+  return { list, choices, preferences, set, activate, resume, grant, revoke, close() { for (const id of permissions.keys()) revoke(id); } };
 }

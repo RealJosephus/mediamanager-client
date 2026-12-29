@@ -28,6 +28,7 @@ import type {
 type Hub = ReturnType<typeof createLibraryHub>;
 type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDownload' | 'downloadSource' | 'subscribeCatalogRevoked'> & {
   listPlaybackPlugins(): Promise<PlaybackPluginInfo[]>;
+  selectSingleDanmaku(): Promise<void>;
   setPlaybackPlugin(id: string, preference: PlaybackPluginPreference): Promise<PlaybackPluginInfo[]>;
   downloadsAvailable(): boolean;
   listDownloads(slotId: string): Promise<DownloadEntry[]>;
@@ -48,6 +49,7 @@ export type {
 
 type FilterCatalog = import('@mediamanager/host-core/playback-filters').FilterCatalog;
 type WorkerCommands = Commands & ReturnType<typeof createDanmakuRuntime> & {
+  resumeDanmaku: ReturnType<typeof createDanmakuRuntime>['activateDanmaku'];
   playbackFilterProviders(): FilterCatalog['providers'];
   playbackFilterPlans: FilterCatalog['plans'];
   detectPlaybackCrop: FilterCatalog['detect'];

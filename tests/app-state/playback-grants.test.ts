@@ -81,6 +81,21 @@ test('a delayed preference read cannot reuse a replacement grant after disable a
   assert.equal(policy.grant('video-mask'), current);
 });
 
+test('listing playback providers uses current grants and excludes disabled, unknown and mismatched entries', async () => {
+  const store = preferences(), policy = playbackPluginPolicy(entries, async () => store);
+  const list = () => policy.preferences('danmaku', [{ id: 'danmaku', enabled: true }, { id: 'other', enabled: true },
+    { id: 'video-mask', enabled: true }]);
+  assert.deepEqual(await list(), [{ id: 'danmaku', enabled: false }]);
+  assert.throws(() => policy.grant('danmaku'), /forbidden/);
+  await policy.activate('danmaku', 'danmaku');
+  assert.deepEqual(await list(), [{ id: 'danmaku', enabled: true }]);
+  await policy.set('danmaku', false);
+  assert.deepEqual(await list(), []);
+  await policy.set('danmaku', 'on-demand');
+  assert.deepEqual(await list(), [{ id: 'danmaku', enabled: false }]);
+  await assert.rejects(policy.resume('danmaku', 'danmaku'), /forbidden/);
+});
+
 test('a saved shader never opts in at startup or after resetting an active profile', async () => {
   const store = preferences(), policy = playbackPluginPolicy(entries, async () => store);
   const restore = () => policy.resume('video-shader', 'video-shader');

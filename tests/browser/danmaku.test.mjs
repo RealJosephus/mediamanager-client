@@ -78,7 +78,8 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   const origin = 'http://127.0.0.1:' + app.httpServer.address().port;
   const browser = await chromium.launch({ args: ['--no-proxy-server'] });
   t.after(() => browser.close());
-  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1100, height: 800 } });
+  const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1100, height: 800 } });
+  const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin);
@@ -485,6 +486,37 @@ test('real playback renders XML at the media clock, matches a file, selects an e
   await closePanel(page);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   assert.deepEqual(errors, []);
+
+  await t.test('reset in another tab stops comments and requires an explicit provider choice on the next file', async () => {
+    const before = requests.length;
+    await layer.waitFor();
+    const settings = await context.newPage();
+    await settings.goto(origin);
+    await settings.getByRole('button', { name: 'Media library', exact: true }).click();
+    await settings.getByRole('button', { name: 'Plugins', exact: true }).click();
+    const provider = 'DandanPlay danmaku';
+    await settings.getByRole('button', { name: provider + ' On', exact: true }).click();
+    await settings.getByRole('listbox', { name: provider, exact: true }).getByRole('option')
+      .getByText('On demand', { exact: true }).click();
+    await settings.getByRole('button', { name: provider + ' On demand', exact: true }).waitFor();
+    await layer.waitFor({ state: 'detached' });
+    await settings.close();
+    await page.bringToFront();
+    await openPanel(page, 'comments');
+    const choose = panel.getByRole('button', { name: /^Danmaku plugin/ });
+    await choose.waitFor();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    assert.equal(await panel.getByLabel('Open comment XML').count(), 0);
+    await replay('Screening', [commentFile('Screening.xml')]);
+    await openPanel(page, 'comments');
+    await choose.click();
+    assert.equal(await layer.count(), 0);
+    await page.getByRole('option', { name: provider }).click();
+    await panel.getByText('Screening.xml', { exact: true }).waitFor();
+    await layer.waitFor();
+    assert.equal(requests.length, before);
+    assert.deepEqual(errors, []);
+  });
 
   await t.test('signs requests, follows HTTPS delivery and reuses the SQLite cache on LAN without SubtleCrypto', async t => {
     const key = join(dir, 'key.pem'), cert = join(dir, 'cert.pem');
