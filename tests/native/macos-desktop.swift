@@ -185,7 +185,7 @@ _ = try waitColor(restored.id, magenta: true, after: "the second keyboard seek o
 guard let paused = current(), paused.title.contains("(Paused)") else {
     throw TestFailure("The fullscreen transition or keyboard seek resumed the movie")
 }
-if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSupported() {
+func checkPictureCycle() throws {
     let before = pictureWindows()
     press(35) // P opens the system controller using the current paused frame.
     var firstSamples: [CGWindowID: [Int]] = [:]
@@ -214,6 +214,12 @@ if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSup
         throw TestFailure("Leaving Picture in Picture resumed the movie")
     }
     print("System Picture in Picture showed both frames and restored the paused Metal surface")
+}
+if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSupported() {
+    try checkPictureCycle()
+    // Re-enter from the same paused movie. A late close callback must not
+    // take over the replacement renderer or clear the second controller.
+    try checkPictureCycle()
 } else {
     print("AVKit reports no Picture in Picture capability on this Mac")
 }

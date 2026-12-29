@@ -19,11 +19,12 @@ unsafe extern "C" {
         view: *mut c_void,
         position: f64,
         duration: f64,
+        aspect: f64,
         paused: bool,
         seekable: bool,
         event: extern "C" fn(*mut c_void, u32, f64),
     ) -> *mut c_void;
-    fn mm_pip_update(view: *mut c_void, duration: f64, paused: bool, seekable: bool);
+    fn mm_pip_update(view: *mut c_void, duration: f64, aspect: f64, paused: bool, seekable: bool);
     fn mm_pip_close(view: *mut c_void);
     fn mm_pick_file(audio_only: bool) -> *mut c_char;
     fn free(pointer: *mut c_void);
@@ -100,6 +101,17 @@ fn duration(status: &PlaybackStatus, live: bool) -> f64 {
         .unwrap_or_default()
 }
 
+fn picture_aspect(status: &PlaybackStatus) -> f64 {
+    status
+        .display_aspect
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .or_else(|| {
+            let height = status.height.filter(|value| *value > 0)?;
+            Some(f64::from(status.width?) / f64::from(height))
+        })
+        .unwrap_or_default()
+}
+
 fn can_start(state: &Playback, status: &PlaybackStatus) -> bool {
     !state.protected_content
         && state.picture.is_none()
@@ -144,6 +156,7 @@ pub(super) fn update_picture(
                 mm_pip_update(
                     state.player.surface().0.as_ptr(),
                     length,
+                    picture_aspect(status),
                     status.paused,
                     status.seekable && length > 0.0,
                 );
@@ -225,6 +238,7 @@ fn prepare_picture(
             view,
             position,
             length,
+            picture_aspect(&status),
             status.paused,
             status.seekable && length > 0.0,
             picture_event,
