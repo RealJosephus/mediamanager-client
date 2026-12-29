@@ -241,6 +241,7 @@ for (const profile of profiles) {
 
   test(profile.name + ' follows a growing recording without opening a tuner or treating the library file as live', async t => {
     const capture = '9'.repeat(32), supported = ['application/vnd.apple.mpegurl'];
+    let offers: Record<string, unknown>[] | undefined;
     const video = { Container: 'mp4', Protocol: 'File', DefaultAudioStreamIndex: 1,
       MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] };
     const { session, requests } = await fixture(profile, ({ path }) => {
@@ -250,7 +251,7 @@ for (const profile of profiles) {
         MediaSources: [{ ...video, Id: channelId, Type: 'Placeholder' }],
       });
       if (path === 'Items/' + channelId + '/PlaybackInfo') return Response.json({
-        PlaySessionId: playId, MediaSources: [
+        PlaySessionId: playId, MediaSources: offers ?? [
           { ...video, Id: channelId, SupportsDirectPlay: true, SupportsDirectStream: true },
           { ...video, Id: sourceId, IsInfiniteStream: true, RequiresOpening: true, OpenToken: 'do-not-open' },
           { ...video, Id: capture, Container: 'ts', IsInfiniteStream: true, SupportsDirectPlay: false, SupportsDirectStream: false,
@@ -294,6 +295,23 @@ for (const profile of profiles) {
     const movie = await session.prepare!(channelId, 0, supported, true);
     assert.equal(movie.mediaSourceId, channelId);
     await session.update!(movie.id, 'stop', 0, true);
+    const stored = { ...video, Id: channelId, SupportsDirectPlay: true, SupportsDirectStream: true };
+    const running = { ...stored, Id: capture, IsInfiniteStream: true };
+    const watch = (mediaSourceId?: string) => session.prepare!(channelId, 0, supported, true, { growingRecording: true, mediaSourceId });
+    for (const flags of [{ RequiresClosing: true }, { LiveStreamId: liveId }, { Type: 'Placeholder' }, { IsPlaceHolder: true }]) {
+      offers = [{ ...running, ...flags }];
+      await assert.rejects(watch(), /unsupported/);
+      await assert.rejects(watch(capture), /unsupported/);
+    }
+    offers = [stored, running, { ...running, Id: '8'.repeat(32) }];
+    await assert.rejects(watch(), /unsupported/);
+    const selected = await watch(capture);
+    assert.ok(selected.isLive && selected.mediaSourceId === capture);
+    await session.update!(selected.id, 'stop', 0, true);
+    offers = [stored];
+    const archived = await watch();
+    assert.ok(!archived.isLive && archived.mediaSourceId === channelId);
+    await session.update!(archived.id, 'stop', 0, true);
     assert.equal(requests.some(row => row.path.startsWith('LiveStreams/')), false);
   });
 

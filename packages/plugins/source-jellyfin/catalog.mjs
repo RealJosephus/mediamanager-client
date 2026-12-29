@@ -18,7 +18,7 @@ import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { collectionWrites } from './collections.mjs';
 import { playlistRules } from './playlist-moves.mjs';
-import { recordingList, recorderTimers, growingSource } from '../recording.mjs';
+import { recordingList, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
@@ -709,11 +709,11 @@ export async function connectJellyfin({ address, username, password, deviceId, v
               },
             }),
           })).json();
-          const sources = Array.isArray(result.MediaSources) ? result.MediaSources : [];
-          const preferred = pinned ?? (options.growingRecording ? growingSource(sources) : undefined);
+          const candidates = Array.isArray(result.MediaSources) ? result.MediaSources : [];
+          const sources = options.growingRecording ? recordingPlaybackSources(candidates, pinned) : candidates;
           const source = sources.find(/** @param {{ Id?: string }} c */ c =>
-            validSourceId(c?.Id) && matchesSource(c.Id, preferred ?? itemId))
-            ?? (preferred === undefined ? sources.find(/** @param {{ Id?: string }} c */ c => validSourceId(c?.Id)) : undefined);
+            validSourceId(c?.Id) && matchesSource(c.Id, pinned ?? itemId))
+            ?? (pinned === undefined ? sources.find(/** @param {{ Id?: string }} c */ c => validSourceId(c?.Id)) : undefined);
           if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
           if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
           if (result.ErrorCode || !source || source.RequiresOpening || typeof result.PlaySessionId !== 'string' || !guid.test(result.PlaySessionId)) {

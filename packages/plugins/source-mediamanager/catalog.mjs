@@ -23,7 +23,7 @@ import { devicePlayback, playbackOutput } from '../device-playback.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
-import { recordingList, recorderTimers, growingSource } from '../recording.mjs';
+import { recordingList, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, progressiveVideoPlan, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart, mp3Ceiling } from '../library-quality.mjs';
@@ -776,11 +776,11 @@ export async function connectCatalog({ address, username, password, deviceId, ve
           /** @typedef {{ Id?: string, Container?: string, Bitrate?: number, RequiresOpening?: boolean, IsInfiniteStream?: boolean, IsRemote?: boolean, LiveStreamId?: string, Protocol?: string, SupportsDirectPlay?: boolean, SupportsDirectStream?: boolean, SupportsTranscoding?: boolean, TranscodingUrl?: string, TranscodingSubProtocol?: string, TranscodingContainer?: string, Path?: string, Video3DFormat?: string, IsEncrypted?: boolean, TranscodeReasons?: string[], DefaultAudioStreamIndex?: number, DefaultSubtitleStreamIndex?: number | null, MediaStreams?: unknown[], MediaAttachments?: unknown[] }} NegotiatedSource */
           if (result.ErrorCode === 'NotAllowed') throw new Error('forbidden');
           if (result.ErrorCode === 'RateLimitExceeded' || result.ErrorCode === 'PlanLimitExceeded') throw new Error('playback-limit');
-          const sources = /** @type {NegotiatedSource[]} */ (Array.isArray(result.MediaSources) ? result.MediaSources : [])
+          const candidates = /** @type {NegotiatedSource[]} */ (Array.isArray(result.MediaSources) ? result.MediaSources : [])
             .filter(candidate => validSourceId(candidate?.Id) && !candidate.RequiresOpening && Array.isArray(candidate.MediaStreams));
-          const preferred = pinned ?? (options.growingRecording ? growingSource(sources) : undefined);
-          const source = sources.find(candidate => sourceKey(candidate.Id) === sourceKey(preferred ?? itemId))
-            ?? (preferred === undefined ? sources[0] : undefined);
+          const sources = options.growingRecording ? recordingPlaybackSources(candidates, pinned) : candidates;
+          const source = sources.find(candidate => sourceKey(candidate.Id) === sourceKey(pinned ?? itemId))
+            ?? (pinned === undefined ? sources[0] : undefined);
           if (result.ErrorCode || !source || source.RequiresOpening || !Array.isArray(source.MediaStreams)) throw new Error('unsupported');
           /** @typedef {{ Type: string, Index?: number, Path?: string, SupportsDirectPlay?: boolean, Codec?: string, Title?: string, DisplayTitle?: string, Language?: string, IsDefault?: boolean, IsForced?: boolean, IsExternal?: boolean, IsAttachedPic?: boolean, IsEncrypted?: boolean, BitDepth?: number, Profile?: string, DeliveryMethod?: string, DeliveryUrl?: string }} Stream */
           const streams = /** @type {Stream[]} */ (source.MediaStreams);

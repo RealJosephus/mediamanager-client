@@ -12,7 +12,7 @@ import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
-import { recordingList, recorderTimers, growingSource } from '../recording.mjs';
+import { recordingList, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
@@ -866,11 +866,11 @@ export async function connectEmby({ address, username, password, deviceId, versi
           }
           // Keep explicit editions pinned. Otherwise prefer a compatible server
           // stream to opening an encoder for the first listed edition.
-          const preferred = pinned ?? (options.growingRecording ? growingSource(result.MediaSources) : undefined);
+          const sources = options.growingRecording ? recordingPlaybackSources(result.MediaSources, pinned) : result.MediaSources;
           const candidates = [];
-          for (const source of result.MediaSources) {
+          for (const source of sources) {
             if (!isSafePathSegment(source?.Id) || source.RequiresOpening || source.IsPlaceHolder ||
-              (preferred !== undefined && sourceKey(source.Id) !== sourceKey(preferred))) continue;
+              (pinned !== undefined && sourceKey(source.Id) !== sourceKey(pinned))) continue;
             const profile = matchVideoProfile(source, requestedAudio, supported, formats, useDecoder ? playbackDecoders : []);
             const streamUrl = typeof source.StreamUrl === 'string' ? source.StreamUrl.trim() : '';
             const directUrl = source.SupportsDirectStream === true && typeof source.DirectStreamUrl === 'string'

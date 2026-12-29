@@ -5,12 +5,19 @@ import { strongETag } from './media-browser-configuration.mjs';
  * An active recording can have both its ordinary library file and a stream
  * that follows the writer. Never open a second tuner or use an encoder URL
  * as a client address. Let the usual playback negotiation choose a route.
- * @param {readonly Record<string, any>[]} sources
+ * @template {Record<string, any>} T
+ * @param {readonly T[]} sources
+ * @param {string | undefined} pinned
  */
-export function growingSource(sources) {
-  const live = sources.filter(source => source?.IsInfiniteStream === true && !source.RequiresOpening &&
-    !source.RequiresClosing && !source.LiveStreamId && !source.IsPlaceHolder && typeof source.Id === 'string' && source.Id.trim());
-  return live.length === 1 ? /** @type {string} */ (live[0]?.Id) : undefined;
+export function recordingPlaybackSources(sources, pinned) {
+  const eligible = sources.filter(source => typeof source?.Id === 'string' && source.Id.trim() &&
+    !source.RequiresOpening && !source.RequiresClosing && !source.LiveStreamId && !source.IsPlaceHolder &&
+    String(source.Type).toLowerCase() !== 'placeholder');
+  if (pinned !== undefined) return eligible;
+  const live = eligible.filter(source => source.IsInfiniteStream === true);
+  // A capture can finish between browsing and playback. Only fall back to
+  // a library file when there is no growing stream left to choose between.
+  return live.length > 1 ? [] : live.length ? live : eligible;
 }
 
 /** @param {unknown} value */
