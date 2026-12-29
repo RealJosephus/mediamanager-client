@@ -21,10 +21,16 @@ export async function activeRecording(t, { address, username, password, media, f
     '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-f', 'mpegts', 'pipe:1']);
   assert.ok(bytes.length > 20000 && bytes.length % 188 === 0 && bytes[0] === 0x47);
   const writers = new Set();
+  let channels, opened = 0;
   const tuner = createServer((request, response) => {
+    if (request.url === '/channels.m3u' && channels) {
+      response.setHeader('Content-Type', 'audio/x-mpegurl');
+      return response.end(channels);
+    }
     if (request.url !== '/original.ts') return response.writeHead(404).end();
     response.setHeader('Content-Type', 'video/mp2t');
     if (request.method === 'HEAD') return response.end();
+    opened++;
     writers.add(response);
     response.once('close', () => writers.delete(response));
     response.write(bytes);
@@ -38,8 +44,10 @@ export async function activeRecording(t, { address, username, password, media, f
   const jellyfin = await connectJellyfin({ address, username, password, deviceId: randomUUID(), version: '1' });
   t.after(() => jellyfin.signOut());
   const deletes = [];
+  const origin = 'http://127.0.0.1:' + tuner.address().port;
   return {
-    url: 'http://127.0.0.1:' + tuner.address().port + '/original.ts',
+    url: origin + '/original.ts',
+    publish(text) { channels = text; return origin + '/channels.m3u'; },
     async fetch(input, init) {
       if (init?.method === 'DELETE' && new URL(input).pathname.startsWith('/LiveTv/')) {
         deletes.push([new URL(input).pathname, new Headers(init.headers).get('if-match')]);
@@ -50,9 +58,11 @@ export async function activeRecording(t, { address, username, password, media, f
       const previous = await read();
       const { RecordingPath, MediaLocationsCreated, EnableRecordingSubfolders } = previous;
       await save({ ...previous, RecordingPath: media, MediaLocationsCreated: [], EnableRecordingSubfolders: false });
+      const { id: programId, channelId, startIso, endIso } = program;
+      let scheduled = false;
       try {
-        const { id: programId, channelId, startIso, endIso } = program;
         await recorder.scheduleRecording({ programId, channelId, startIso, endIso, series: false, recordAnyTime: true });
+        scheduled = true;
         const entry = await until(async () => (await recorder.listRecordings()).entries.find(row => row.inProgress && row.timerId),
           'The recording did not appear in the existing library', t.signal);
         const { id, timerId } = entry;
@@ -83,6 +93,7 @@ export async function activeRecording(t, { address, username, password, media, f
         await assert.rejects(recorder.cancelRecordingTimer(timerId, false, { ...reviewed, recordingId: programId }), /timer-changed/);
         assert.deepEqual(deletes, []);
         await recorder.cancelRecordingTimer(timerId, false, reviewed);
+        scheduled = false;
         assert.equal(deletes.length, 1);
         assert.equal(deletes[0][0], '/LiveTv/Timers/' + timerId);
         assert.match(deletes[0][1], /^"[a-f0-9]{64}"$/);
@@ -97,6 +108,16 @@ export async function activeRecording(t, { address, username, password, media, f
         const saved = await recorder.openDownload(id, edition.downloadId ?? edition.id, { signal: t.signal });
         assert.equal(saved.status, 200);
         assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes);
+      } catch (reason) {
+        t.diagnostic(JSON.stringify({ opened, activeInputs: writers.size, scheduled }));
+        if (scheduled) {
+          try {
+            const current = (await recorder.listRecordingTimers()).find(timer => !timer.series && timer.programId === programId);
+            t.diagnostic('Recording status: ' + (current?.status ?? 'absent'));
+            if (current) await recorder.cancelRecordingTimer(current.id, false, current);
+          } catch (cleanup) { throw new AggregateError([reason, cleanup], 'Recording and timer cleanup failed'); }
+        }
+        throw reason;
       } finally {
         await save({ ...await read(), RecordingPath, MediaLocationsCreated, EnableRecordingSubfolders });
       }

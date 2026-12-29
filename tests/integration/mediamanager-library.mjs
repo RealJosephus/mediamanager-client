@@ -792,6 +792,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       }
     });
     await t.test('manage M3U and XMLTV, stop a live capture and reject a late duplicate mapping with a restored key', async child => {
+      const initial = await readConfiguration('/LiveTv');
       const directory = join(root, 'program');
       const writes = [];
       const username = 'DVR operator', password = randomUUID();
@@ -829,8 +830,12 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       try {
         await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels, capture);
         assert.deepEqual(assignments, ['c2', '', 'c1']);
-        assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
+        assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',
           'ChannelMappings', 'ChannelMappings', 'ListingProviders', 'TunerHosts'].map(name => '/LiveTv/' + name));
+      } catch (reason) {
+        try { await provision('/System/Configuration/LiveTv', initial); }
+        catch (cleanup) { throw new AggregateError([reason, cleanup], 'Live TV test and configuration cleanup failed'); }
+        throw reason;
       } finally { editor.dispose?.(); await recorder.signOut(); await embyChannels.signOut(); }
     });
     await t.test('verify and configure a subscription guide without exposing its credentials to the host', async () => {

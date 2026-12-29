@@ -628,7 +628,8 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.deepEqual(initial.TunerHosts, []);
   assert.deepEqual(initial.ListingProviders, []);
   const stream = capture?.url ?? 'http://127.0.0.1:1/original.ts';
-  await writeFile(join(directory, playlist), '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\n' + stream + '\n');
+  const channels = '#EXTM3U\n#EXTINF:-1 tvg-id="c1" tvg-chno="1",Local channel\n' + stream + '\n';
+  await writeFile(join(directory, playlist), channels);
   const listings = recordingListings(kind === 'mediamanager');
   await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
     '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
@@ -666,6 +667,14 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(edited.Id, created.Id);
   assert.equal(edited.Url, created.Url);
   assert.equal(edited.TunerCount, 3);
+  if (capture) {
+    // A server-side file alone does not grant access to private network
+    // addresses. Use the same tuner origin for the playlist and its stream.
+    const url = capture.publish(channels);
+    await act('TunerHosts:0', 'save', { Url: url });
+    const [remote] = (await read()).TunerHosts;
+    assert.deepEqual([remote.Id, remote.Url, remote.TunerCount], [edited.Id, url, 3]);
+  }
   await act('ListingProviders:xmltv', 'save', { useServerFile: true, serverFile: file(guide), EnableAllTuners: false, EnabledTuners: [edited.Id] });
   const [listing] = (await read()).ListingProviders;
   assert.deepEqual(listing.EnabledTuners, [edited.Id]);
