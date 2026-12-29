@@ -23,6 +23,7 @@ import { provisionProxies, verifyStorageConnections } from './storage-connection
 import { connectEmby, connectSource as connectLinked, restoreSource as restoreLinked, playbackTypes as linkedTypes } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { PlaybackRecovery } from '../../packages/app-state/src/playback-recovery.ts';
+import { createRealtimeSockets } from '../../packages/app-state/src/realtime-sockets.ts';
 import { openMatroskaWindows } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { verifyClusterCoverage } from './cluster-coverage.mjs';
 import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -85,6 +86,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const { waitForLibraryScan } = await load('tests/helpers/wait-for-reviewed-scan.ts');
   const { writeLocalFixtureStorage } = await load('tests/helpers/local-state-storage.ts');
   const { createNodeProxyServer } = await import(pathToFileURL(resolve(proxyCheckout, 'src/node-server.mjs')).href);
+  const { verifyProxyTicket } = await import(pathToFileURL(resolve(proxyCheckout, 'src/crypto-ticket.mjs')).href);
   const root = await mkdtemp(join(tmpdir(), 'mm-library-integration-'));
   let runtime, database;
   t.after(async () => {
@@ -179,16 +181,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     upstreamReads.push([req.method, start, end]);
     return res.writeHead(range ? 206 : 200, headers).end(req.method === 'HEAD' ? undefined : remoteBytes.subarray(start, end + 1));
   }));
-  const secret = randomUUID(), sealing = randomUUID();
-  const proxy = await listen(t, createNodeProxyServer({ env: {
-    PROXY_SIGNING_SECRET: secret, PROXY_SEALING_SECRET: sealing, ALLOW_PRIVATE_UPSTREAM: true,
-  } }));
-  await t.test('switch large Matroska track numbers through the server and proxy without moving cues', child =>
-    verifyWideTracks(child, { load, listen, proxy: { url: proxy, signingSecret: secret, sealingSecret: sealing } }));
-  const edgeSigning = randomUUID(), edgeSealing = randomUUID();
-  const edge = await listen(t, createNodeProxyServer({ env: {
-    PROXY_SIGNING_SECRET: edgeSigning, PROXY_SEALING_SECRET: edgeSealing, ALLOW_PRIVATE_UPSTREAM: true,
-  } }));
+  const secret = randomUUID(), sealing = randomUUID(), edgeSigning = randomUUID(), edgeSealing = randomUUID();
+  let proxy, edge;
   const storageConfiguration = await writeLocalFixtureStorage(join(root, 'storage.json'), media);
   const storage = JSON.parse(await readFile(storageConfiguration, 'utf8'));
   // The movie library holds both editable NFOs and the DVR output tree.
@@ -244,13 +238,77 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   assert.equal(adminSession.playable, false);
   assert.equal(adminSession.realtime, undefined);
   assert.equal(adminSession.sampleTransfer, undefined);
-  await t.test('a source plugin registers and selects independent signed proxy endpoints', async () => {
+  async function registerProxies() {
+    proxy = await listen(t, createNodeProxyServer({ env: {
+      PROXY_SIGNING_SECRET: secret, PROXY_SEALING_SECRET: sealing, ALLOW_PRIVATE_UPSTREAM: true,
+    } }));
+    edge = await listen(t, createNodeProxyServer({ env: {
+      PROXY_SIGNING_SECRET: edgeSigning, PROXY_SEALING_SECRET: edgeSealing, ALLOW_PRIVATE_UPSTREAM: true,
+    } }));
     await provisionProxies(adminSession, [
       { name: 'PRIMARY', url: proxy, signingSecret: secret, sealingSecret: sealing },
       { name: 'EDGE', url: edge + '/edge/', signingSecret: edgeSigning, sealingSecret: edgeSealing },
       { name: 'MISMATCH', url: edge, signingSecret: edgeSigning, sealingSecret: sealing },
     ]);
-  });
+  }
+  async function verifyFilteredMovie(negotiated, expectedOrigin, mode, signal) {
+    let firstWindow;
+    const sparseReads = [], windowsRead = [];
+    const windows = await openMatroskaWindows({ rangeHeaders: negotiated.rangeHeaders, descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
+      selectedAudioIndex: negotiated.audioIndex, signal,
+      async fetcher(input, init) {
+        const response = await fetch(input, init);
+        const extent = new URL(input).searchParams.get('mkvWindow');
+        if (extent) windowsRead.push(extent);
+        if (new URL(input).searchParams.get('mkvLayout') === 'sparse') {
+          assert.equal(new URL(response.url).origin, expectedOrigin);
+          assert.equal(response.redirected, mode === 'redirect-proxy');
+          firstWindow ??= { endpoint: new URL(input), extent, tracks: response.headers.get('X-Stream-Keep-Tracks') };
+          assert.equal(response.headers.get('X-Stream-Window-Layout'), 'sparse');
+          assert.equal(response.headers.get('X-Stream-Source-Last-Modified'), modified);
+          sparseReads.push(response.headers.get('X-Stream-Window-Range'));
+        }
+        return response;
+      } });
+    assert.ok(windows, 'The client must read the real Matroska Cues');
+    const io = windows.createLoader(class {});
+    try {
+      assert.equal(await io.open(), 0);
+      assert.equal(await io.size(), BigInt(remoteBytes.length));
+      const buffer = Buffer.alloc(32768);
+      const reconstructed = Buffer.alloc(remoteBytes.length);
+      const readsBeforeWindows = upstreamReads.length;
+      let total = 0;
+      while (total < remoteBytes.length) {
+        const n = await io.read(buffer);
+        assert.ok(n > 0);
+        buffer.copy(reconstructed, total, 0, n);
+        total += n;
+      }
+      assert.equal(total, remoteBytes.length);
+      assert.ok(upstreamReads.length > readsBeforeWindows);
+      assert.equal(windows.stats().deliveryMode, mode);
+      assert.equal(windows.stats().strippedTracks, 1);
+      assert.ok(windows.stats().strippedBytes > 0);
+      assert.equal(windows.stats().fallbackReason, undefined);
+      assert.ok(sparseReads.length > 0);
+      const subtitlePosition = remoteBytes.indexOf('Library dialogue');
+      assert.ok(subtitlePosition > 0);
+      assert.equal(reconstructed.indexOf('Library dialogue'), subtitlePosition);
+      assert.ok(sparseReads.some(range => {
+        const [, start, end] = /^bytes (\d+)-(\d+)\//.exec(range);
+        return Number(start) <= subtitlePosition && Number(end) >= subtitlePosition;
+      }));
+      const recoveredFile = join(root, 'filtered-' + mode + '.mkv');
+      await writeFile(recoveredFile, reconstructed);
+      await verifyClusterCoverage(delegatedFile, recoveredFile, windowsRead, negotiated.audioIndices.indexOf(negotiated.audioIndex));
+      const captions = file => execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' });
+      assert.match(captions(recoveredFile), /Library dialogue/);
+      assert.equal(captions(recoveredFile), captions(delegatedFile));
+    } finally { await io.stop(); }
+    assert.ok(firstWindow);
+    return firstWindow;
+  }
   async function readConfiguration(suffix = '', prefix = '') {
     const response = await fetch(address + prefix + '/System/Configuration' + suffix, {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
@@ -298,8 +356,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const fonts = observeEditionFonts();
   const fontSettings = { media, root: media, read: () => readConfiguration('/encoding'),
     write: value => provision('/System/Configuration/encoding', value) };
+  const policies = [];
   const catalog = await createViewer('Movie viewer', 'fra', async (input, init) => {
     const response = await fetch(input, init);
+    if (new URL(input).pathname === '/Playback/MatroskaProxy') policies.push(await response.clone().json());
     await observe(new URL(input), response);
     if (response.ok && new URL(input).pathname.endsWith('/PlaybackInfo')) {
       const { MediaSources, PlaySessionId } = await response.clone().json();
@@ -307,7 +367,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       headset.observe(init, MediaSources);
     }
     return response;
-  });
+  }, options => connectCatalog({ ...options, supportsMatroskaWindows: true }));
   try {
     await headset.verify(t, catalog, panoramas, async name =>
       (await catalog.browse(name, 0)).entries[0], new URL(address).origin);
@@ -653,6 +713,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.notEqual(resumed.id, stream.id);
     await catalog.update(resumed.id, 'start', saved.position, false);
     await catalog.update(resumed.id, 'stop', 24, true);
+    const [remote] = (await catalog.browse(delegatedTitle, 0)).entries;
+    assert.equal(remote?.title, delegatedTitle);
+    const prepareWindows = () => catalog.prepare(remote.id, 0, playbackTypes, true, { supportsMatroskaWindows: true });
     const other = await createViewer('Second viewer', 'eng');
     try {
       assert.equal((await other.prepare(mkv.id, 0, playbackTypes, true)).audioIndex, 1);
@@ -662,6 +725,90 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await other.update(separate.id, 'start', 0, false);
       await other.update(separate.id, 'stop', 15, true);
       assert.equal((await other.details(movie.id)).position, 15);
+      await t.test('only an opted-in account receives MKV changes and reloads the authorized selection', async child => {
+        assert.equal(new URL(catalog.realtime.url).searchParams.get('matroskaWindows'), '1');
+        assert.equal(new URL(other.realtime.url).searchParams.has('matroskaWindows'), false);
+        assert.equal(other.refreshPlaybackSettings, undefined);
+        const frames = [], refreshes = [];
+        const sockets = createRealtimeSockets(notice => {
+          if (notice.type === 'playback-settings' && notice.slotId === 'eligible') {
+            refreshes.push(catalog.refreshPlaybackSettings());
+          }
+        }, undefined, undefined, url => {
+          const socket = new WebSocket(url);
+          socket.addEventListener('message', ({ data }) => {
+            const frame = JSON.parse(data);
+            if (frame.MessageType === 'MatroskaProxyChanged')
+              frames.push({ eligible: url === catalog.realtime.url, data: frame.Data });
+          });
+          return socket;
+        });
+        child.after(() => sockets.close());
+        const expected = [];
+        async function delivered(data) {
+          expected.push({ eligible: true, data });
+          const until = Date.now() + 12000;
+          while (Date.now() < until && (refreshes.length < expected.length || !sockets.isConnected('legacy'))) await delay(25);
+          assert.ok(sockets.isConnected('eligible') && sockets.isConnected('legacy'));
+          assert.deepEqual(frames, expected);
+          assert.equal(refreshes.length, expected.length);
+          await refreshes.at(-1);
+          assert.deepEqual(policies.at(-1), data);
+        }
+        sockets.replace([{ ...catalog.realtime, slotId: 'eligible' }, { ...other.realtime, slotId: 'legacy' }]);
+        await delivered({ Mode: 'Disabled' });
+        const initial = await adminSession.loadAdminState();
+        assert.equal(initial.values.matroskaProxy, 'disabled');
+        const disabled = await prepareWindows();
+        assert.equal(disabled.matroskaWindows, undefined);
+        await catalog.update(disabled.id, 'stop', 0, true);
+
+        // No proxy service or credentials exist yet. Exercise the complete
+        // in-process reader before starting either of the independent services.
+        const builtIn = await adminSession.saveAdminState({ matroskaProxy: 'built-in' }, initial.baselineSnapshot);
+        assert.equal(builtIn.values.matroskaProxy, 'built-in');
+        await delivered({ Mode: 'BuiltIn' });
+        const local = await prepareWindows();
+        assert.equal(local.matroskaWindows?.windowRedirect, null);
+        assert.equal(local.streamStripStats.deliveryMode, 'server');
+        const window = await verifyFilteredMovie(local, address, 'server', child.signal);
+        const off = await adminSession.saveAdminState({ matroskaProxy: 'disabled' }, builtIn.baselineSnapshot);
+        assert.equal(off.values.matroskaProxy, 'disabled');
+        await delivered({ Mode: 'Disabled' });
+        for (const method of ['GET', 'HEAD']) {
+          const retired = await fetch(window.endpoint, { method, redirect: 'manual' });
+          assert.equal(retired.status, 409);
+          await retired.body?.cancel();
+        }
+        const original = await fetch(local.url, { headers: { Range: 'bytes=8-47' } });
+        assert.equal(original.status, 206);
+        assert.deepEqual(Buffer.from(await original.arrayBuffer()), remoteBytes.subarray(8, 48));
+        await catalog.update(local.id, 'stop', 0, true);
+
+        await registerProxies();
+        const registered = await adminSession.loadAdminState();
+        assert.equal(registered.values.streamProxy, 'PRIMARY');
+        assert.equal(registered.values.matroskaProxy, 'disabled');
+        const ordinary = await prepareWindows();
+        assert.equal(ordinary.streamStripStats.deliveryMode, 'redirect-proxy');
+        assert.equal(ordinary.matroskaWindows, undefined);
+        await catalog.update(ordinary.id, 'stop', 0, true);
+        const external = await adminSession.saveAdminState({ matroskaProxy: 'external:PRIMARY' }, registered.baselineSnapshot);
+        assert.equal(external.values.matroskaProxy, 'external:PRIMARY');
+        assert.equal(external.values.streamProxy, 'PRIMARY');
+        await delivered({ Mode: 'External', ProxyUrl: new URL(proxy).href });
+        const reads = upstreamReads.length;
+        assert.equal((await adminSession.performAdminAction('checkProxy.PRIMARY', {}, external.baselineSnapshot)).outcome, 'completed');
+        assert.equal(upstreamReads.length, reads);
+        for (const viewer of [other, catalog]) {
+          // A title that cannot use the window reader keeps ordinary VFS delivery.
+          const unsupported = await viewer.prepare(remote.id, 0, playbackTypes, true);
+          assert.equal(unsupported.matroskaWindows, undefined);
+          assert.equal(unsupported.streamStripStats.deliveryMode, 'redirect-proxy');
+          await viewer.update(unsupported.id, 'stop', 0, true);
+        }
+        assert.deepEqual(frames, expected);
+      });
     } finally { await other.signOut(); }
     assert.equal((await catalog.details(movie.id)).position, 24);
     const final = await catalog.prepare(movie.id, 24, playbackTypes);
@@ -669,15 +816,41 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     await catalog.update(final.id, 'stop', movie.duration, true);
     assert.equal((await catalog.details(movie.id)).position, 0);
     assert.deepEqual((await catalog.browse('', 0, true)).entries, []);
-    const [remote] = (await catalog.browse(delegatedTitle, 0)).entries;
-    assert.equal(remote?.title, delegatedTitle);
-    const negotiated = await catalog.prepare(remote.id, 0, playbackTypes, true);
+    await t.test('switch large Matroska track numbers through the server and proxy without moving cues', child =>
+      verifyWideTracks(child, { load, listen, proxy: { url: proxy, signingSecret: secret, sealingSecret: sealing } }));
+    const negotiated = await prepareWindows();
     assert.equal(negotiated.streamStripStats.deliveryMode, 'redirect-proxy');
-    assert.ok(negotiated.matroskaWindows);
+    assert.equal(negotiated.matroskaWindows?.windowRedirect, proxy + '/stream');
     const raw = await fetch(negotiated.url, { headers: { Range: 'bytes=8-47' } });
     assert.equal(new URL(raw.url).origin, proxy);
     assert.deepEqual(Buffer.from(await raw.arrayBuffer()), remoteBytes.subarray(8, 48));
+    async function readTicket(url, version) {
+      const ticket = new URL(url).searchParams.get('ticket');
+      assert.ok(ticket);
+      const payload = await verifyProxyTicket(ticket, secret, undefined, sealing);
+      assert.equal(JSON.parse(Buffer.from(ticket.split('.')[0], 'base64url').toString()).v, version);
+      return payload;
+    }
+    async function rejectedSelection(endpoint, method, query, headers) {
+      const request = new URL(endpoint);
+      for (const [key, value] of Object.entries(query)) {
+        if (value === undefined) request.searchParams.delete(key);
+        else request.searchParams.set(key, value);
+      }
+      const response = await fetch(request, { method, redirect: 'manual', headers });
+      assert.equal(response.status, 400);
+      await response.body?.cancel();
+    }
+    const rawTicket = await readTicket(raw.url, 1);
+    assert.equal(rawTicket.mediaScope, 'raw');
+    assert.equal(rawTicket.keepTracks, undefined);
     const beforeInvalid = upstreamReads.length;
+    for (const method of ['GET', 'HEAD']) {
+      await rejectedSelection(raw.url, method, { window: '8-47', keepTracks: '1,2', layout: 'sparse' });
+      await rejectedSelection(raw.url, method, { keepTracks: '1,2' });
+      await rejectedSelection(raw.url, method, { strip: '1' });
+      await rejectedSelection(raw.url, method, {}, { 'X-Stream-Strip-Tracks': '1,2' });
+    }
     for (const [endpoint, extent, tracks] of [[negotiated.url, 'mkvWindow', 'mkvTracks'], [raw.url, 'window', 'keepTracks']]) {
       const window = new URL(endpoint);
       window.searchParams.set(extent, '8-47');
@@ -696,57 +869,49 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       }
     }
     assert.equal(upstreamReads.length, beforeInvalid);
-    const sparseReads = [], windowsRead = [];
-    const windows = await openMatroskaWindows({ rangeHeaders: negotiated.rangeHeaders, descriptor: negotiated.matroskaWindows, audioIndices: negotiated.audioIndices,
-      selectedAudioIndex: negotiated.audioIndex, signal: t.signal,
-      async fetcher(input, init) {
-        const response = await fetch(input, init);
-        const extent = new URL(input).searchParams.get('mkvWindow');
-        if (extent) windowsRead.push(extent);
-        if (new URL(input).searchParams.get('mkvLayout') === 'sparse') {
-          assert.equal(new URL(response.url).origin, proxy);
-          assert.equal(response.headers.get('X-Stream-Window-Layout'), 'sparse');
-          assert.equal(response.headers.get('X-Stream-Source-Last-Modified'), modified);
-          sparseReads.push(response.headers.get('X-Stream-Window-Range'));
-        }
-        return response;
-      } });
-    assert.ok(windows, 'The client must read the real Matroska Cues through the external proxy');
-    const io = windows.createLoader(class {});
-    try {
-      assert.equal(await io.open(), 0);
-      assert.equal(await io.size(), BigInt(remoteBytes.length));
-      const buffer = Buffer.alloc(32768);
-      const reconstructed = Buffer.alloc(remoteBytes.length);
-      const readsBeforeWindows = upstreamReads.length;
-      let total = 0;
-      while (total < remoteBytes.length) {
-        const n = await io.read(buffer);
-        assert.ok(n > 0);
-        buffer.copy(reconstructed, total, 0, n);
-        total += n;
-      }
-      assert.equal(total, remoteBytes.length);
-      assert.ok(upstreamReads.length > readsBeforeWindows);
-      assert.equal(windows.stats().deliveryMode, 'redirect-proxy');
-      assert.equal(windows.stats().strippedTracks, 1);
-      assert.ok(windows.stats().strippedBytes > 0);
-      assert.equal(windows.stats().fallbackReason, undefined);
-      assert.ok(sparseReads.length > 0);
-      const subtitlePosition = remoteBytes.indexOf('Library dialogue');
-      assert.ok(subtitlePosition > 0);
-      assert.equal(reconstructed.indexOf('Library dialogue'), subtitlePosition);
-      assert.ok(sparseReads.some(range => {
-        const [, start, end] = /^bytes (\d+)-(\d+)\//.exec(range);
-        return Number(start) <= subtitlePosition && Number(end) >= subtitlePosition;
-      }));
-      const recoveredFile = join(root, 'filtered.mkv');
-      await writeFile(recoveredFile, reconstructed);
-      await verifyClusterCoverage(delegatedFile, recoveredFile, windowsRead, negotiated.audioIndices.indexOf(negotiated.audioIndex));
-      const captions = file => execFileSync('ffmpeg', ['-loglevel', 'error', '-i', file, '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' });
-      assert.match(captions(recoveredFile), /Library dialogue/);
-      assert.equal(captions(recoveredFile), captions(delegatedFile));
-    } finally { await io.stop(); }
+    const firstWindow = await verifyFilteredMovie(negotiated, proxy, 'redirect-proxy', t.signal);
+    const [windowStart, windowEnd] = firstWindow.extent.split('-').map(Number);
+    async function windowGrant(method) {
+      // Always ask the server for a fresh short-lived grant. A VFS route
+      // change must not change the administrator's filtering destination.
+      const response = await fetch(firstWindow.endpoint, { method, redirect: 'manual' });
+      assert.equal(response.status, 302);
+      const issued = new URL(response.headers.get('Location'));
+      await response.body?.cancel();
+      assert.equal(issued.origin + issued.pathname, negotiated.matroskaWindows.windowRedirect);
+      assert.equal(issued.searchParams.get('window'), firstWindow.extent);
+      assert.equal(issued.searchParams.get('layout'), 'sparse');
+      assert.equal(issued.searchParams.has('keepTracks'), false);
+      const ticket = await readTicket(issued, 2);
+      assert.equal(ticket.keepTracks.join(','), firstWindow.tracks);
+      const scope = ticket.mediaScope;
+      assert.deepEqual([scope.start, scope.end, scope.method, scope.layout], [windowStart, windowEnd, method, 'sparse']);
+      return issued;
+    }
+    for (const method of ['GET', 'HEAD']) {
+      const issued = await windowGrant(method);
+      const filtered = await fetch(issued, { method });
+      assert.equal(filtered.status, 200);
+      assert.equal(filtered.headers.get('X-Stream-Keep-Tracks'), firstWindow.tracks);
+      assert.equal((await filtered.arrayBuffer()).byteLength === 0, method === 'HEAD');
+      const reads = upstreamReads.length;
+      await rejectedSelection(issued, method === 'GET' ? 'HEAD' : 'GET', {});
+      await rejectedSelection(issued, method, { window: windowStart + '-' + (windowEnd - 1) });
+      await rejectedSelection(issued, method, { layout: undefined });
+      await rejectedSelection(issued, method, { keepTracks: '1,2' });
+      await rejectedSelection(issued, method, { strip: '0' });
+      await rejectedSelection(issued, method, {}, { 'X-Stream-Strip-Tracks': '1,2' });
+      await rejectedSelection(issued, method, {}, { Range: 'bytes=' + firstWindow.extent });
+      assert.equal(upstreamReads.length, reads);
+    }
+    const tunneled = new URL(firstWindow.endpoint);
+    tunneled.searchParams.set('streamDelivery', 'server');
+    const throughServer = await fetch(tunneled, { redirect: 'manual' });
+    assert.equal(throughServer.status, 200);
+    assert.equal(throughServer.headers.get('X-Stream-Strip-Mode'), 'proxy-via-server');
+    assert.equal(throughServer.headers.get('X-Stream-Keep-Tracks'), firstWindow.tracks);
+    assert.equal(throughServer.headers.get('X-Stream-Window-Layout'), 'sparse');
+    assert.ok((await throughServer.arrayBuffer()).byteLength > 0);
     const stale = await fetch(raw.url, { headers: { Range: 'bytes=8-47', 'If-Range': '"other-edition"' } });
     assert.equal(stale.status, 502);
     await stale.body?.cancel();
@@ -1842,8 +2007,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.equal((await checkProxy('MISMATCH')).outcome, 'blocked');
     assert.equal(upstreamReads.length, beforeCheck);
     assert.equal(edited.values.streamProxy, 'PRIMARY');
+    assert.equal(edited.values.matroskaProxy, 'external:PRIMARY');
     const configured = await reopenedAdmin.saveAdminState({ [deliveryField]: deliveryRules, streamProxy: 'EDGE' }, edited.baselineSnapshot);
     assert.equal(configured.values.streamProxy, 'EDGE');
+    assert.equal(configured.values.matroskaProxy, 'external:PRIMARY');
     const savedStorage = await readFile(storageConfiguration, 'utf8');
     for (const key of [secret, sealing, edgeSigning, edgeSealing]) {
       assert.ok(!JSON.stringify(configured).includes(key));
@@ -1851,12 +2018,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     }
     await assert.rejects(checkProxy('EDGE'), /configuration-changed/);
     await verifyDelivery(edge);
+    await windowGrant('GET');
     assert.deepEqual(configured.values[deliveryField], deliveryRules);
     assert.deepEqual(runtime.storage.configuration().instances, beforeDelivery.instances);
     await assert.rejects(reopenedAdmin.saveAdminState({ [deliveryField]: [] }, edited.baselineSnapshot), /configuration-changed/);
     await assert.rejects(reopenedAdmin.performAdminAction('checkMount.' + mountIndex, {}, edited.baselineSnapshot), /configuration-changed/);
     const disabled = await reopenedAdmin.saveAdminState({ streamProxy: 'disabled' }, configured.baselineSnapshot);
     assert.equal(disabled.values.streamProxy, 'disabled');
+    assert.equal(disabled.values.matroskaProxy, 'external:PRIMARY');
     await verifyDelivery(address);
     const restored = await reopenedAdmin.saveAdminState({ [deliveryField]: edited.values[deliveryField], streamProxy: 'PRIMARY' }, disabled.baselineSnapshot);
     await verifyDelivery(proxy);

@@ -71,7 +71,8 @@ export async function verifyWideTracks(t, { load, listen, proxy }) {
     try {
       const { searchParams } = new URL(req.url, 'http://localhost');
       const selection = bindStreamDeliveryQuery(searchParams, req.headers.range);
-      const result = await negotiateStreamDelivery(storage, '/numbered.mkv', 'video/x-matroska', selection, proxy);
+      const result = await negotiateStreamDelivery(storage, '/numbered.mkv', 'video/x-matroska', selection, proxy,
+        { matroskaProxy: { mode: 'external', proxy } });
       await result.send(req, res);
     } catch (error) { t.diagnostic(error.stack); res.destroy(error); }
   }));
@@ -80,6 +81,7 @@ export async function verifyWideTracks(t, { load, listen, proxy }) {
     assert.deepEqual(decode(bytes, i), audio[i]);
     const selected = [];
     const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { endpoint: server + '/movie?streamDelivery=auto',
+      windowRedirect: proxy.url + '/stream',
       windowParameter: 'mkvWindow', tracksParameter: 'mkvTracks', layoutParameter: 'mkvLayout' },
       signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: i ? 7 : 3,
       async fetcher(input, init) {
