@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform, ScrollView, Text, View } from 'react-native';
 import { formatMeasurement, formatNumber } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
@@ -9,7 +9,8 @@ import { downloadRepairs, downloadSequence, followsDownload, type DownloadReques
 import { downloadFailure, downloadStatus, sameFile, transferring, type DownloadEntry, type DownloadItem } from '@mediamanager/app-state/offline-model';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { Action, ConfirmationDialog, PanelHeading } from './Action';
-import { VideoPlayer, type PlaybackState } from './VideoPlayer';
+import { VideoPlayer } from './VideoPlayer';
+import { offlineProgress } from './offline-progress';
 import type { DeviceDownloads as Downloads } from '@mediamanager/app-state/device-downloads';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
@@ -82,41 +83,36 @@ function OfflineVideo({ store, opened, finish, insets }: {
   store: Downloads; opened: Opened; finish(ended: boolean, lost: boolean): void; insets: Insets;
 }) {
   useForegroundPlayback(true);
-  const last = useRef<PlaybackState | undefined>(undefined);
   const mounted = useRef(false);
-  const closing = useRef(false), reported = useRef(0), lost = useRef(false);
+  const closing = useRef(false);
   const { item } = opened;
-  const forwardedAt = useRef(Date.now());
-  const flush = useCallback(async (ended: boolean, final = false) => {
-    const state = last.current;
-    if (!state || !opened.current()) return;
-    const duration = state.duration > 0 ? state.duration : item.duration;
-    const now = Date.now(), forward = final || state.paused || now - forwardedAt.current >= 30_000;
-    if (forward) forwardedAt.current = now;
-    try { await store.position(item, state.time, duration, ended, forward); lost.current = false; }
-    catch { lost.current = true; }
-  }, [store, item, opened]);
+  const progress = useMemo(() => offlineProgress(opened, store), [opened, store]);
   function close(ended = false) {
     if (closing.current) return;
     closing.current = true;
-    void flush(ended, true).then(() => { if (mounted.current) finish(ended && opened.current(), lost.current); });
+    void progress.save(ended).then(saved => { if (mounted.current) finish(ended && opened.current(), !saved); });
   }
   useBackAction('stage', () => close());
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; if (!closing.current) void flush(false, true); };
-  }, [flush]);
+    // A launcher switch can stop the video surface before another clock
+    // sample, and the OS can terminate the suspended process without cleanup.
+    let active = !AppState.currentState || AppState.currentState === 'active';
+    const changes = AppState.addEventListener('change', state => {
+      if (active && state !== 'active' && !closing.current) void progress.save(false);
+      active = state === 'active';
+    });
+    return () => {
+      changes.remove();
+      mounted.current = false;
+      if (!closing.current) void progress.save(false);
+    };
+  }, [progress]);
   return <VideoPlayer item={{ uri: opened.file, name: item.title }} insets={insets} close={() => close()}
     offline={{ item, observe(state) {
       if (closing.current) return;
-      if (!opened.current()) return close();
-      const paused = last.current?.paused;
-      last.current = state;
-      if (state.ended) return close(true);
-      if (paused !== state.paused || (!state.paused && Date.now() - reported.current >= 5000)) {
-        reported.current = Date.now();
-        void flush(false);
-      }
+      const result = progress.observe(state);
+      if (result) close(result === 'ended');
     } }} />;
 }
 

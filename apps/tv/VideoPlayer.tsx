@@ -76,6 +76,7 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState extends TransportState, StreamClock {
+  timeAvailable?: boolean;
   subtitleCollision?: boolean;
   subtitleRows?: number;
   receiverTracks?: ReceiverTracks;
@@ -1005,7 +1006,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         ? async () => ({ audio: cached.audio, subtitle: cached.subtitle }) : tracks);
     }
     if (offline && !offlineStart.current && playbackClock.current?.trackRevision === event.revision) {
-      offlineObserver.current?.({ ...playbackClock.current, time: event.time, paused: event.paused, ended: event.ended });
+      // AVKit reports its own confirmed time after foreground polling stops.
+      // The last Metal snapshot may still have been waiting for a seek.
+      offlineObserver.current?.({ ...playbackClock.current, time: event.time, timeAvailable: true, buffering: false,
+        paused: event.paused, ended: event.ended });
     }
     if (event.closed) close();
   }

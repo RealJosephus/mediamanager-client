@@ -398,8 +398,11 @@ if (sqlite) {
   const database = new DatabaseSync(sqlite, { readOnly: true });
   assert.equal(database.prepare('SELECT count(*) AS files FROM offline_download').get().files, 0);
   try {
-    const saved = database.prepare('SELECT slot_id, position_seconds, synced FROM watch_progress WHERE media_source_id = ?').get('2'.repeat(32));
-    assert.ok(saved?.slot_id && saved.position_seconds >= 31 && saved.synced === 1, JSON.stringify(saved));
+    const saved = database.prepare('SELECT slot_id, position_seconds, synced FROM watch_progress WHERE item_id = ? AND media_source_id = ?')
+      .get('2'.repeat(32), '2'.repeat(32));
+    // The local seek supersedes the earlier server resume point. No other
+    // account is connected and this playback did not use a server session.
+    assert.ok(saved?.slot_id && saved.position_seconds >= 10 && saved.position_seconds < 30 && saved.synced === 0, JSON.stringify(saved));
     const cache = database.prepare("SELECT instance_slot_id FROM plugin_storage WHERE storage_key LIKE 'response-comment-%'").all();
     assert.deepEqual(cache.map(r => r.instance_slot_id).sort(), [saved.slot_id, 'local'].sort());
     const preference = database.prepare('SELECT enabled FROM source_plugin_preference WHERE plugin_id = ?');

@@ -540,6 +540,22 @@ final class FocusTests: XCTestCase {
         selectButton("Downloads")
         selectButton("Play offline")
         _ = try pixel([255, 0, 254], name: "Offline resume after relaunch")
+        remote.press(.playPause)
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
+        for seconds in ["0:2[0-9]", "0:1[0-9]"] {
+            selectButton("Back 10 s")
+            let clock = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", seconds)).firstMatch
+            XCTAssertTrue(clock.waitForExistence(timeout: 10), app.debugDescription)
+        }
+        _ = try pixel([0, 255, 0], name: "Paused offline seek")
+        // Terminate on the paused frame without a normal player dismissal.
+        app.terminate()
+        openLibrary()
+        selectButton("Downloads")
+        selectButton("Play offline")
+        let resumedClock = app.staticTexts.matching(NSPredicate(format: "label MATCHES '0:1[0-9]'")).firstMatch
+        XCTAssertTrue(resumedClock.waitForExistence(timeout: 10), app.debugDescription)
+        _ = try pixel([0, 255, 0], name: "Paused offline seek after relaunch")
         remote.press(.menu)
         XCTAssertTrue(app.buttons["Play offline"].waitForExistence(timeout: 10), app.debugDescription)
         selectButton("Remove download")
