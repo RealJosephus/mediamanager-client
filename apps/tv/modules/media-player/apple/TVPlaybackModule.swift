@@ -37,7 +37,10 @@ final class TVPlaybackView: ExpoView {
     private var failure: String?
     private var backgrounded = false
     private var keepingAwake = false
+    // Reopen at the requested seek target after losing Metal. Until a new
+    // frame settles, reporting and AVKit still own the previous sample.
     private var resumePosition = 0.0
+    private var confirmedPosition = 0.0
     private var resumePaused = false
     private var observers: [NSObjectProtocol] = []
 
@@ -148,6 +151,7 @@ final class TVPlaybackView: ExpoView {
         sourcePluginId = ""
         localRecovery = ""
         resumePosition = 0.0
+        confirmedPosition = 0.0
         resumePaused = false
         setNeedsLayout()
     }
@@ -165,6 +169,7 @@ final class TVPlaybackView: ExpoView {
         sourcePluginId = options["sourcePluginId"] ?? ""
         localRecovery = options["localRecovery"] ?? ""
         resumePosition = position
+        confirmedPosition = position
         resumePaused = paused
         setNeedsLayout()
         if window != nil { openIfReady() }
@@ -196,7 +201,7 @@ final class TVPlaybackView: ExpoView {
         // A sleeping TV may no longer own a Metal decoder. Keep its last
         // actual revision, and discard the URL before any foreground work.
         var state = player.flatMap { try? snapshot($0, statistics: false) } ?? releasedClock
-            ?? ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false]
+            ?? ["time": confirmedPosition, "timeAvailable": false, "duration": 0.0, "paused": true, "ended": false]
         source = nil
         if let pip {
             resumePaused = true
@@ -241,7 +246,7 @@ final class TVPlaybackView: ExpoView {
 
     private func pictureChange(_ session: TVPictureInPicture, active: Bool, closed: Bool, ended: Bool = false) {
         onPictureInPictureChange(["revision": session.revision, "active": active, "closed": closed,
-                                  "time": resumePosition, "paused": closed || resumePaused, "ended": ended])
+                                  "time": confirmedPosition, "paused": closed || resumePaused, "ended": ended])
     }
 
     func refreshPicture(_ session: TVPictureInPicture) -> Bool {
@@ -284,8 +289,9 @@ final class TVPlaybackView: ExpoView {
                 let duration = state["duration"] as? Double
                 // The network session owner distinguishes an archived movie
                 // from the temporary end of a growing recording.
-                if !networkSource, let duration, duration > 0 { resumePosition = duration }
-                endedPicture = (resumePosition, duration)
+                if !networkSource, let duration, duration > 0 { confirmedPosition = duration }
+                resumePosition = confirmedPosition
+                endedPicture = (confirmedPosition, duration)
                 _ = mm_ios_player_set_paused(player, true)
             }
         }
@@ -387,6 +393,7 @@ final class TVPlaybackView: ExpoView {
                 mediaReferrer = ""
                 localRecovery = ""
                 resumePosition = 0
+                confirmedPosition = 0
                 resumedMusicFrom = queued.from
                 queuedMusic = nil
             }
@@ -401,10 +408,12 @@ final class TVPlaybackView: ExpoView {
             } else if state["timeAvailable"] as? Bool != false, state["buffering"] as? Bool != true,
                       let time = state["time"] as? Double, time.isFinite, time >= 0 {
                 resumePosition = time
+                confirmedPosition = time
             } else {
                 // A background cutoff or a signed URL replacement can read
                 // this sample before the first post-seek timestamp arrives.
-                state["time"] = resumePosition
+                state["time"] = confirmedPosition
+                state["timeAvailable"] = false
             }
         }
         return state
@@ -420,7 +429,7 @@ final class TVPlaybackView: ExpoView {
             // Return decoder status codes in the state just like Android.
             // Expo can wrap a thrown NSError in a platform-specific sentence.
             guard let failure, failure.hasPrefix("media-") else { throw error }
-            let state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "error": failure, "subtitleRows": 0]
+            let state: [String: Any] = ["time": confirmedPosition, "timeAvailable": false, "duration": 0.0, "paused": true, "ended": false, "error": failure, "subtitleRows": 0]
             return String(decoding: try JSONSerialization.data(withJSONObject: state), as: UTF8.self)
         }
     }
@@ -430,7 +439,7 @@ final class TVPlaybackView: ExpoView {
             updateIdleTimer(playing: false)
             throw playbackError(failure)
         }
-        var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
+        var state: [String: Any] = ["time": confirmedPosition, "timeAvailable": false, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
         if let player {
             state = try snapshot(player, statistics: false)
             if let pip, state["ended"] as? Bool == true {

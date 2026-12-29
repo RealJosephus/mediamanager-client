@@ -86,7 +86,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private String documentError;
     private String title;
     private String documentLabel = "MediaManager";
-    private double resumeTime;
+    // Surface recreation should repeat an accepted seek, but a Stop or
+    // lease expiry must only publish a position the decoder reached.
+    private double resumeTime, confirmedTime;
     private long resumeRevision;
     private double resumeDuration;
     private boolean resumeEnded;
@@ -118,7 +120,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
     private Runnable beforeSurfaceResume;
 
     private void resetClock(double seconds) {
-        resumeTime = seconds;
+        confirmedTime = resumeTime = seconds;
         resumeRevision = 0;
         resumeDuration = 0;
         resumeEnded = false;
@@ -639,6 +641,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void rememberClock(JSONObject state) throws JSONException {
         long revision = state.optLong("trackRevision");
+        boolean available = revision > 0 && !state.optBoolean("buffering") && !state.isNull("time");
+        state.put("timeAvailable", available);
         // Prefetch does not switch the current item. Only mpv's entry identity
         // confirms a gapless handover, including two occurrences of one URL.
         if (revision > 0 && queuedMusic != null && state.optLong("musicFrom") == queuedMusic.from) {
@@ -664,7 +668,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             // not mean the user replayed the title. Only a seek or play (or
             // the next playlist entry) clears a confirmed end.
             if (resumeEnded) {
-                state.put("time", resumeTime).put("duration", resumeDuration).put("paused", paused).put("ended", true);
+                state.put("time", confirmedTime).put("duration", resumeDuration).put("paused", paused).put("ended", true);
                 return;
             }
             if (state.optBoolean("ended") && !state.optBoolean("buffering")) {
@@ -672,9 +676,11 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 paused = state.optBoolean("paused", paused);
             }
         }
-        if (revision > 0 && !state.optBoolean("buffering") && !state.isNull("time"))
-            resumeTime = state.getDouble("time");
-        else state.put("time", resumeTime);
+        if (available) confirmedTime = resumeTime = state.getDouble("time");
+        else {
+            if (resumeEnded && document != null && resumeDuration > 0) confirmedTime = resumeTime = resumeDuration;
+            state.put("time", confirmedTime);
+        }
     }
 
     public JSONObject status() throws JSONException {
@@ -697,7 +703,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         }
         if (state == null) state = new JSONObject()
             .put("subtitleRows", 0)
-            .put("time", resumeTime).put("duration", 0).put("paused", paused || title == null).put("ended", false);
+            .put("time", confirmedTime).put("timeAvailable", false).put("duration", 0).put("paused", paused || title == null).put("ended", false);
         if (tvOutput != null) state.put("outputMode", tvOutput.preference().key);
         if (protectedSource || directVideo) {
             state.put("videoShaderAvailable", false);
@@ -723,7 +729,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             catch (IllegalStateException unavailable) { /* Use the last confirmed sample. */ }
         }
         if (resumeRevision == 0) return null;
-        return new JSONObject().put("trackRevision", resumeRevision).put("time", resumeTime)
+        return new JSONObject().put("trackRevision", resumeRevision).put("time", confirmedTime)
             .put("duration", resumeDuration).put("paused", stoppedPaused).put("ended", resumeEnded);
     }
 

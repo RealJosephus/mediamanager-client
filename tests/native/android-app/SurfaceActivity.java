@@ -118,7 +118,8 @@ public final class SurfaceActivity extends Activity {
             case "Stop":
                 surface.stop();
                 JSONObject empty = status();
-                if (finalClock() != null || !empty.isNull("title") || empty.optDouble("time") != 0 || empty.optDouble("duration") != 0
+                if (finalClock() != null || !empty.isNull("title") || empty.optBoolean("timeAvailable", true)
+                        || empty.optDouble("time") != 0 || empty.optDouble("duration") != 0
                         || !empty.optBoolean("paused") || empty.optBoolean("ended") || FixtureDocuments.openHandles(getContentResolver(), document) != 0)
                     throw new IllegalStateException("Stopping did not clear the transport and descriptor: " + empty);
                 report("Stopped document " + empty);
@@ -139,6 +140,15 @@ public final class SurfaceActivity extends Activity {
                             || !(Math.abs(detached.optDouble("time") - 40) < 0.3)
                             || !(Math.abs(detached.optDouble("duration") - 60) < 0.2))
                         throw new AssertionError("Lost the detached document's clock: " + detached);
+                    // A seek queued while SurfaceView is absent will be used
+                    // on recreation. No decoder has reached that target yet.
+                    surface.seek(8);
+                    JSONObject pending = status(), confirmed = finalClock();
+                    if (pending.optBoolean("timeAvailable", true) || pending.optDouble("time") != detached.optDouble("time")
+                            || confirmed == null || confirmed.optDouble("time") != detached.optDouble("time")
+                            || surface.currentTime() != 8)
+                        throw new AssertionError("Reported an unconfirmed seek on the retired surface: " + pending + " " + confirmed);
+                    surface.seek(40);
                     stage.addView(surface, 0, size);
                     observeRestoredSurface(0);
                 });
@@ -160,7 +170,7 @@ public final class SurfaceActivity extends Activity {
     private void observeDocument(int attempts, boolean replay) {
         stage.postDelayed(() -> {
             JSONObject state = status();
-            if (state.optDouble("time") > 0.1 && state.optDouble("time") < 30 && Math.abs(state.optDouble("duration") - 60) < 0.2
+            if (state.optBoolean("timeAvailable") && state.optDouble("time") > 0.1 && state.optDouble("time") < 30 && Math.abs(state.optDouble("duration") - 60) < 0.2
                     && "MediaManager surface fixture.mkv".equals(state.optString("title"))
                     && !state.optBoolean("paused") && !state.optBoolean("ended")
                     && surface.statistics().contains("ffv1") && FixtureDocuments.openHandles(getContentResolver(), document) > 0) {
