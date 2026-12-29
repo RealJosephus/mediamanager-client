@@ -46,7 +46,7 @@ const keyColumns = 'slot_id = ? AND item_id = ? AND version_id = ?';
 const keyValues = (key: DownloadKey) => [key.slotId, key.itemId, key.versionId];
 
 export class DownloadStore<Media> {
-  private readonly db: SqlExecutor;
+  private readonly db: Pick<SqlExecutor, 'query' | 'run'>;
   private readonly files: DownloadFiles<Media>;
   private readonly watch: WatchStore;
   private readonly coordinator: DownloadCoordinator;
@@ -54,7 +54,7 @@ export class DownloadStore<Media> {
   private readonly jobs = new Map<string, { slotId: string; controller: AbortController; done: Promise<void> }>();
   private closed = false;
 
-  constructor(db: SqlExecutor, files: DownloadFiles<Media>, watch: WatchStore, coordinator: DownloadCoordinator,
+  constructor(db: Pick<SqlExecutor, 'query' | 'run'>, files: DownloadFiles<Media>, watch: WatchStore, coordinator: DownloadCoordinator,
     preparePlayback?: (file: Media, signal: AbortSignal) => Promise<void>) {
     this.db = db;
     this.files = files;
@@ -165,7 +165,10 @@ export class DownloadStore<Media> {
         await this.receive(record, saved, open, signal, checkpoint);
         file = undefined;
       }
-      if (this.preparePlayback) await this.preparePlayback(file ?? await this.mediaFile(record), signal);
+      // Storage may have been reclaimed during the transfer, especially
+      // on TV. Reopen the persisted bytes before making the file playable.
+      const verified = file ?? await this.mediaFile(record);
+      await this.preparePlayback?.(verified, signal);
       await checkpoint(() => { record.phase = 'ready'; record.owner = null; });
     } catch (reason) {
       await this.withSlot(slotId, async () => {

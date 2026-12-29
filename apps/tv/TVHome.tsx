@@ -36,7 +36,7 @@ type Props = {
   files(): void; sources(): void; retry(): void; reconnect(slot: ConnectionSlot): void;
   open(entry: CatalogCard, action: 'open' | 'play' | 'series'): void;
   shelf(section: 'movie' | 'series' | 'resume' | 'next'): void;
-  live?(): void; music?(): void; photos?(): void; books?(): void;
+  live?(): void; music?(): void; photos?(): void; books?(): void; downloads?(): void;
   folders?(): void; catalog: boolean; personal: boolean;
   groups: readonly ConnectionSlot[]; group(slotId: string): void;
 };
@@ -199,9 +199,10 @@ export function TVHome(props: Props) {
   if (props.catalog || home.scope.slots.some(slot => slot.capabilities.includes('search'))) nav.push({ label: t('library:search'), icon: 'search',
     press: () => navigate({ path: [{ type: 'search' }] }) });
   if (live) nav.push({ label: t('library:liveTv'), icon: 'tv', press: live });
+  if (props.downloads) nav.push({ label: t('library:downloads'), icon: 'download', press: props.downloads });
   nav.push({ label: t('home:files'), icon: 'folder', press: props.files }, { label: t('library:sources'), icon: 'user', press: props.sources });
   if (home.template) nav.push({ label: t('home:customize'), icon: 'settings', press: () => navigate({ path: ['settings'] }) });
-  const visible = home.rows.filter(row => row.section.kind !== 'downloads');
+  const visible = home.rows.filter(row => row.section.kind !== 'downloads' || props.downloads);
   const spotlight = visible[0]?.section.viewType === 'spotlight' ? visible[0] : undefined;
   const candidates = spotlight?.entries ?? (home.hero.value === 'true' ? visible.flatMap(row => row.entries).filter(({ card }) =>
     !card.spoilerHidden && !!(card.backdropUrl || card.thumbUrl) && ['movie', 'series', 'episode', 'video'].includes(card.kind)) : []);
@@ -269,6 +270,8 @@ export function TVHome(props: Props) {
           </View>}
           {visible.map(row => {
             const { section, entries } = row, key = row.sources[0]!.key;
+            if (section.kind === 'downloads') return props.downloads && <Action key={key} icon="download"
+              label={homeSectionTitle(section, t)} press={props.downloads} />;
             if (row.pending.length && !entries.length && !row.failed.length) return <Skeleton key={key} type={section.viewType} width={width} />;
             if (row === spotlight && !row.failed.length) return null;
             const vertical = section.direction === 'vertical' || section.viewType === 'list';

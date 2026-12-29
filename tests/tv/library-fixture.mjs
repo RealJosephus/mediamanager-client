@@ -22,7 +22,7 @@ const userId = '1'.repeat(32), movieId = '2'.repeat(32), playSessionId = '3'.rep
 const token = 'tv-fixture-token', title = 'Network television';
 const viewer = {
   Id: userId, Name: 'viewer', ServerId: 'native-tv-library', Configuration: { HidePlayedInLatest: true },
-  Policy: { IsAdministrator: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
+  Policy: { IsAdministrator: true, EnableContentDownloading: true, EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableCollectionManagement: true },
 };
 const collection = { Id: 'ce'.repeat(16), Type: 'BoxSet', Name: 'Coastlines', IsFolder: true };
 const programme = { Id: 'af'.repeat(16), Type: 'Playlist', Name: 'Matinee', IsFolder: true, Etag: 'programme-4' };
@@ -240,6 +240,12 @@ const server = createServer(async (req, res) => {
     return res.writeHead(200, { 'Content-Type': 'video/mp2t' }).end(await readFile(join(media, path.slice(5))));
   }
   if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+  if (path === 'Items/' + movieId + '/Download') {
+    if (!lockMetadata || req.method !== 'GET' || req.headers.range || query.has('ApiKey')) return json(403, {});
+    record({ bytes: video.length, position });
+    return res.writeHead(200, { 'Content-Type': 'video/x-matroska', 'Content-Length': video.length,
+      'Accept-Ranges': 'bytes', ETag: '"original"' }).end(video);
+  }
   if (path === 'System/Configuration') return json(200, { ServerName: 'Television' });
   if (path === 'Backup') {
     res.setHeader('ETag', '"tv-backups"');
@@ -291,6 +297,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(204).end();
   }
   const movie = { Id: movieId, Type: 'Movie', Name: title, LockData: lockMetadata, ProductionYear: 2020, RunTimeTicks: 60 * 10_000_000,
+    CanDownload: lockMetadata,
     LocalTrailerCount: 1, RemoteTrailers: [{ Url: 'https://example.invalid/preview', Name: 'Festival preview' }],
     GenreItems: [{ Name: 'Ocean stories', Id: 'c'.repeat(32) }], Studios: [{ Name: 'Harbor Films', Id: 'd'.repeat(32) }],
     ProviderIds: { Tmdb: '221' }, UserData: { Played: false, IsFavorite: false, PlaybackPositionTicks: position } };

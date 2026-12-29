@@ -154,6 +154,10 @@ function VideoScrims() {
 }
 
 interface VideoProps {
+  offline?: {
+    item: import('@mediamanager/app-state/offline-model').DownloadItem;
+    observe(state: PlaybackState): void;
+  };
   previousInPlaylist?(): void;
   nextInPlaylist?(): void;
   item: CachedMedia; close: () => void; insets: { paddingHorizontal: number; paddingVertical: number };
@@ -218,7 +222,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     item={{ ...props.item, uri: network.stream.url }} snapshot={snapshot} />;
 }
 
-function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nextInPlaylist, insets, sleep, network, compactAudio, audioContent, snapshot }: VideoProps & {
+function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nextInPlaylist, insets, sleep, network, offline, compactAudio, audioContent, snapshot }: VideoProps & {
   snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
 }) {
   const t = useMessages();
@@ -236,6 +240,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
   const activeManifest = useRef<Renditions | undefined>(undefined);
   const playbackClock = useRef<PlaybackState | undefined>(undefined);
+  const offlineStart = useRef(offline?.item.position ?? 0);
+  const offlineObserver = useRef(offline?.observe);
+  offlineObserver.current = offline?.observe;
   const refreshClock = useRef<(() => void) | undefined>(undefined);
   const [pollError, setPollError] = useState("");
   const liveDeadline = useRef(0);
@@ -553,6 +560,17 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           if (!current()) return;
           let clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
           if (!current()) return;
+          if (offlineStart.current > 0 && clock.trackRevision && !clock.error && !clock.ended &&
+            clock.seekable && clock.duration > 0) {
+            const target = offlineStart.current;
+            if (target < clock.duration && !(await handle.seekTrack(clock.trackRevision, target))) return;
+            offlineStart.current = 0;
+            // The state read before the seek must never overwrite saved progress.
+            delay = 100;
+            return;
+          }
+          if (offlineStart.current && (clock.ended || (clock.trackRevision && !clock.buffering &&
+            clock.time >= offlineStart.current))) offlineStart.current = 0;
           if (network && alignAudio && !trackRevision.current && clock.trackRevision) {
             const revision = clock.trackRevision;
             clock = await alignMusicDecoder(network.position, clock, () => current() && handle === surface.current,
@@ -631,6 +649,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
             // revision only after restoring the selected source tracks.
             if (!network || !value.trackRevision || value.trackRevision === trackRevision.current || value.error) publish(value);
             if (value.error) throw new Error(value.error);
+            if (value.trackRevision && !offlineStart.current) offlineObserver.current?.(value);
             groupPlayer?.observe(handle, value);
             if (network?.stream.isLive && !value.trackRevision && Date.now() >= liveDeadline.current) throw new Error('playback');
             if (network && (value.trackRevision || network.audioOnly && value.ended)) {
@@ -858,6 +877,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       network.observe(output, event.closed && cached?.revision === event.revision
         ? async () => ({ audio: cached.audio, subtitle: cached.subtitle }) : tracks);
     }
+    if (offline && !offlineStart.current && playbackClock.current?.trackRevision === event.revision) {
+      offlineObserver.current?.({ ...playbackClock.current, time: event.time, paused: event.paused, ended: event.ended });
+    }
     if (event.closed) close();
   }
 
@@ -897,7 +919,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   }, []);
   const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
   const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
-  const { back, forward } = network?.audioOnly ? { back: 30, forward: 30 } : skipSteps(network?.playbackSettings);
+  const videoSettings = network?.playbackSettings ?? offline?.item.playbackSettings;
+  const { back, forward } = network?.audioOnly ? { back: 30, forward: 30 } : skipSteps(videoSettings);
   const seekTo = useCallback((seconds: number, skip?: ReturnType<typeof skipTarget>) => {
     if (!canSeek || !foreground()) return;
     const revision = network?.audioOnly ? state?.trackRevision : undefined;
@@ -1023,10 +1046,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
 
   const output = typeof surface.current?.setVideoOutputMode === 'function' ? state?.outputMode : undefined;
   const audio = !!network?.audioOnly;
-  const segments = audio ? (state?.musicStreamId === network.stream.id ? network.stream.segments : undefined) : network?.segments;
-  const prompt = useSegmentSkip(audio ? network.stream.id : network?.segments,
+  const segments = audio ? (state?.musicStreamId === network.stream.id ? network.stream.segments : undefined) : network?.segments ?? offline?.item.segments;
+  const prompt = useSegmentSkip(audio ? network.stream.id : segments,
     canSeek && (!group || group.active) ? segments : undefined,
-    state && { ...state, seekable: canSeek }, audio ? network.stream.segmentSettings : network?.playbackSettings, seekTo);
+    state && { ...state, seekable: canSeek }, audio ? network.stream.segmentSettings : videoSettings, seekTo);
   function peek(delta: number) {
     keepOsd();
     setPreviewTime(step(delta).target);
@@ -1127,7 +1150,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         expectTracks={network?.stream.playMethod === 'DirectPlay' && (network.stream.audioIndices.length > 1 || network.stream.subtitleIndices.length > network.stream.externalSubtitles.length)}
         quality={quality} delays={delays} collision={state?.subtitleCollision}
         timeline={timeline} onChapters={setLocalChapters}
-        bookChapters={network?.chapters} hideChapters={network?.hideChapters}
+        bookChapters={network?.chapters ?? offline?.item.chapters} hideChapters={network?.hideChapters ?? offline?.item.spoilerHidden}
         libraryAudio={audioControls} external={network?.stream.externalSubtitles}
         stream={network?.stream} edition={network?.edition} subtitleLabels={network?.subtitleLabels}
         attachedSubtitles={externalIds.current} loadExternal={network ? loadExternal : undefined}>

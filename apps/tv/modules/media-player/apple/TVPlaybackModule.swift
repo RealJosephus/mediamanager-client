@@ -262,8 +262,13 @@ final class TVPlaybackView: ExpoView {
                 return
             }
             let file = url.resolvingSymlinksInPath().standardizedFileURL
-            let directory = cache.appendingPathComponent("mediamanager-videos").resolvingSymlinksInPath().standardizedFileURL
-            guard file.deletingLastPathComponent().path == directory.path, files.isReadableFile(atPath: file.path) else {
+            let root = cache.resolvingSymlinksInPath().standardizedFileURL
+            let parent = file.deletingLastPathComponent()
+            let offline = parent.deletingLastPathComponent().path == root.appendingPathComponent("mediamanager-offline").path
+                && parent.lastPathComponent.range(of: "^s-[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil
+                && file.lastPathComponent.range(of: "^[a-f0-9]{32}[.]media$", options: .regularExpression) != nil
+            guard parent.path == root.appendingPathComponent("mediamanager-videos").path || offline,
+                  (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true, files.isReadableFile(atPath: file.path) else {
                 failure = "The cached video is unavailable"
                 return
             }

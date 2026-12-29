@@ -19,6 +19,8 @@ import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
 import type { openLibrary } from './library';
+import { downloadableEdition } from '@mediamanager/app-state/offline-editions';
+import { TVDownloadAction, type DownloadPage } from './TVDownloads';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Item = LibraryMovie | LibrarySeries;
@@ -42,6 +44,7 @@ type MovieProps = VideoActions & {
   trackPreferences: TrackPreferences;
   playbackAllowed?: boolean;
   canCast?: boolean;
+  downloads?(page: DownloadPage): void;
   movie: LibraryMovie; historyTarget?: string; watchTogether?(): void; groupMember?: boolean; groupBusy?: boolean;
   play(position: number, options: Preselection): void; changeVersion(id: string): void;
   showSpoiler(): void; next?(): void;
@@ -280,6 +283,7 @@ function Controls({ props, inline, values, choose }: {
 }) {
   const { movie, busy, formatLocale } = props, t = useMessages();
   const version = editionFor(movie), info = mediaFacts(version, formatLocale).join(' · ');
+  const download = props.downloads && downloadableEdition(movie);
   const currentChapter = resumeChapterIndex(movie);
   const groups = mediaTrackGroups(version?.tracks, deviceTrackPreferences());
   const [technical, explain] = useState(false);
@@ -316,6 +320,8 @@ function Controls({ props, inline, values, choose }: {
         <Action ref={primary} primary icon="play" preferred={!props.work} disabled={busy} label={movie.position ? t('library:resume') + ' · ' + formatPlaybackTime(movie.position) : t('common:play')}
           press={() => play(resumeAt(movie, props.context))} />
         {movie.position > 0 && <Action iconOnly icon="restart" label={t('library:startOver')} disabled={busy} press={() => play(0)} />}
+        {download && props.downloads && <TVDownloadAction store={props.hub.downloads} selection={download}
+          open={props.downloads} busy={busy} />}
         {props.next && <Action iconOnly icon="next" label={t('library:nextEpisode')} press={props.next} disabled={busy} />}
         {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? syncItemAction(props.movie).label
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}

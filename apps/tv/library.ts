@@ -1,7 +1,9 @@
 import { createLibraryHub } from '@mediamanager/app-state/library';
 import { systemLocale } from '@mediamanager/i18n';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
-import { ClientMediaStore, playbackPluginStorage, type SqlExecutor, type SqlRow } from '@mediamanager/sqlite-engine';
+import { playbackPluginStorage, type SqlExecutor, type SqlRow } from '@mediamanager/sqlite-engine';
+import { TVMediaStore, tvDownloads } from './downloads.ts';
+import { televisionFiles } from './offline-files.ts';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
 import { openAsync } from '@op-engineering/op-sqlite';
 import { requireOptionalNativeModule } from 'expo';
@@ -27,7 +29,9 @@ async function initializeStore() {
       async query(sql, values = []) { return (await connection.execute(sql, [...values])).rows as SqlRow[]; },
       async run(sql, values = []) { await connection.execute(sql, [...values]); },
     };
-    return new ClientMediaStore(db);
+    const store = new TVMediaStore(db, televisionFiles, createLibraryDeviceId);
+    await store.downloads.cleanDisconnectedSlots();
+    return store;
   } catch (error) {
     await connection.closeAsync();
     throw error;
@@ -48,8 +52,10 @@ export function effectStorage(pluginId: string, scope: string): ScopedStorage {
 }
 
 async function initialize(sandbox: ReturnType<typeof tvSources>) {
+  const mediaStore = await openLibraryStore();
   const hub = createLibraryHub(sandbox.plugins, version, {
-    nativeTransport: true, mediaStore: await openLibraryStore(), createId: createLibraryDeviceId,
+    nativeTransport: true, mediaStore, createId: createLibraryDeviceId,
+    pauseDownloads: slot => mediaStore.downloads.pauseAccount(slot),
     locale: systemLocale(),
     async qualityNetwork() {
       const network = requireOptionalNativeModule<{ qualityNetwork?(): string }>('TVPlayback')?.qualityNetwork?.();
@@ -57,7 +63,7 @@ async function initialize(sandbox: ReturnType<typeof tvSources>) {
     },
   });
   await hub.restorePersistedState();
-  return hub;
+  return Object.assign(hub, { downloads: tvDownloads(hub, mediaStore) });
 }
 
 let current: { ready: ReturnType<typeof initialize>; sandbox: ReturnType<typeof tvSources>; initialized: boolean } | undefined;

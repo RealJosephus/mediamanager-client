@@ -61,6 +61,7 @@ import { FormScroll } from './FormScroll';
 import { LibraryAdmin } from './LibraryAdmin';
 import { SyncPlay } from './SyncPlay';
 import { TVLocaleSettings } from './TVLocaleSettings';
+import { TVDownloads, type DownloadPage } from './TVDownloads';
 import { TVProxySettings } from './TVProxySettings';
 
 type Hub = Awaited<ReturnType<typeof openLibrary>>;
@@ -246,6 +247,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const [musicOpen, setMusicOpen] = useState(false);
   const musicPriority = usePlaybackPriority();
   const [booksOpen, setBooksOpen] = useState(false);
+  const [downloadPage, showDownloads] = useState<DownloadPage>();
+  const closeDownloads = useCallback(() => showDownloads(undefined), []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deviceSignIn = useDeviceSignIn();
@@ -313,6 +316,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, [sensitive, suspend]);
   const originSlots = overview ? accessibleMediaSlots(overview) : [];
+  const downloadSlots = overview ? accessibleMediaSlots(overview, 'downloads') : [];
   const accounts = accountChoices(slots, locales.formatLocale);
   const discoveryIds = new Set(plugins.filter(plugin => plugin.directDiscovery).map(plugin => plugin.id));
   const syncApi = useMemo<SyncLibraryView | undefined>(() => hub ? ({
@@ -345,6 +349,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     setOverview(current => !current || current.unavailable.includes(id) ? current
       : { ...current, unavailable: [...current.unavailable, id] });
     if (lists.route?.slot === id) lists.close();
+    if (downloadSlots.some(slot => slot.slotId === id)) closeDownloads();
     if (receiver?.slotId === id) leaveReceiver();
     if (targetCard?.slot.slotId === id) {
       setTargetCard(undefined); setLiveOpen(false); setBooksOpen(false); setPhotosOpen(false); setMusicOpen(false);
@@ -1031,6 +1036,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     else if (prompt) prompt.close();
     else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
+    else if (downloadPage) closeDownloads();
     else if (receiver && issue) setIssue(undefined);
     else if (receiver && receiverPreview) receiverPreview.dismiss();
     else if (receiver) leaveReceiver();
@@ -1062,7 +1068,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
   const handlesBack = !!(removal || prompt || sync.visible || player || receiver || adminSlot || login || sources || discovery || issue || movie || series || work ||
-    legacy && overview?.landing === 'home' || location.path.length || expanded || folders.slot || photosOpen || liveOpen || booksOpen);
+    legacy && overview?.landing === 'home' || location.path.length || expanded || folders.slot || photosOpen || liveOpen || booksOpen || downloadPage);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
     TVEventControl.enableTVMenuKey();
@@ -1171,12 +1177,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         </View>
         {hub && syncApi && groupSlot && sync.room && <SyncPlay key={groupSlot.slotId} slot={groupSlot} hub={hub} insets={insets}
           seed={movie?.slotId === groupSlot.slotId && !movie.missing ? movie : undefined} close={sync.hide}
-          visible={sync.visible} api={syncApi} room={sync.room} occupied={!!player || liveOpen} />}
+          visible={sync.visible} api={syncApi} room={sync.room} occupied={!!player || liveOpen || !!downloadPage} />}
       </ForegroundPlayback.Provider>
       {hub && musicSlots.length > 0 && <MusicLibrary key={JSON.stringify(overview?.locked)} lists={lists} target={musicOpen ? targetCard : undefined} consumed={() => setTargetCard(undefined)} hub={hub} slots={musicSlots} insets={insets} currentSlot={sourceSlot?.slotId}
         expanded={musicOpen && !adminSlot} expand={setMusicOpen} occupied={occupied} compactTitle={compactTitle}
         editMetadata={editMetadata} editing={musicOpen && !!adminEntry} />}
-      {hub && lists.route && lists.account && !sources &&
+      {hub && lists.route && lists.account && !sources && !downloadPage &&
         (lists.route.itemIds || !expanded && !movie && !series && !booksOpen && !photosOpen && !liveOpen && !sync.visible && !adminSlot) &&
         <TVPlaylists key={JSON.stringify([lists.route.slot, lists.route.id, lists.route.collection, lists.route.itemIds, lists.account.model.revision])}
           account={lists.account} client={hub} devices={hub} navigation={lists} route={lists.route}
@@ -1239,6 +1245,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       } else home.refresh();
     }} />;
   if (editor && !(adminEntry && (photosOpen && photoSlots.length || booksOpen && readerSlots.length))) return withMusic(editor);
+  if (hub && downloadPage && downloadSlots.length && !player && !receiver && !groupPlaying)
+    return withMusic(<TVDownloads store={hub.downloads} slots={downloadSlots} insets={insets} page={downloadPage}
+      close={closeDownloads} />);
   if (player) return withMusic(<VideoPlayer key={player.generation} item={{ uri: player.stream.url, name: player.movie.title }}
     previousInPlaylist={player.queue.receiver?.index ||
       previousPlaylistVideo(player.queue.playlist) && player.queue.steps[player.queue.index]?.role === 'main'
@@ -1322,6 +1331,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return withMusic(<>
       {movie ? <TVVideoDetail {...shared} key={JSON.stringify([movie.slotId, movie.id, movie.versionId])} movie={movie} trackPreferences={localePrefs.values}
         playbackAllowed={canPlayVideo(originSlots, movie.slotId)}
+        downloads={!groupPlaying && downloadSlots.some(slot => slot.slotId === movie.slotId) ? showDownloads : undefined}
         canCast={!group && !!slot?.enabled && slot.capabilities.includes('devicePlayback') && !overview?.unavailable.includes(slot.slotId)}
         add={add} collect={collect} edit={edit}
         historyTarget={watchHistoryTarget(movie, originSlots, destinations)} play={(at, tracks) => begin(movie, at, tracks)}
@@ -1397,6 +1407,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         applySlots(result); setRevision(value => value + 1);
       })} reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)}
       live={!groupPlaying && liveSlots.length ? () => setLiveOpen(true) : undefined}
+      downloads={!groupPlaying && downloadSlots.length ? () => showDownloads({}) : undefined}
       music={musicSlots.length ? () => setMusicOpen(true) : undefined}
       photos={photoSlots.length ? () => setPhotosOpen(true) : undefined}
       folders={openFolders} catalog={!!overview?.merged

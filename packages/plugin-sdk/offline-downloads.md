@@ -30,8 +30,15 @@ send an open-ended range from `offset` and the supplied validator in
 `If-Range`. A server may cap each response. The host checks every interval
 against the file length and resumes at its exclusive end. The final block
 of each declared interval is checkpointed only after a clean end of body.
-A full 200 replaces
-the previous bytes. An unverifiable range can trigger one fresh request.
+A full 200 replaces the previous bytes. An unverifiable range can trigger
+one fresh request.
+
+Android TV and Apple TV use the streaming method through the isolated
+source runtime. The host writes one private file per original and never
+exports it to the device's shared media browser. The operating system may
+reclaim cached files. The host verifies the length before resuming or
+opening a file and starts over if the file no longer matches its checkpoint.
+Ordinary local replay and watch history do not require a plugin session.
 
 For native transfers implement `downloadSource(itemId, versionId)`. Return a
 short-lived URL and request headers within the plugin's download policy.

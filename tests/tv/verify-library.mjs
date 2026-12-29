@@ -25,6 +25,13 @@ assert.ok(reviews.filter(r => r.match === '"unlocked"' && requests.indexOf(r) < 
   'Check the item and its choices on open and before submitting');
 const confirmed = reviews.find(r => r.match === '"locked"' && requests.indexOf(r) > requests.indexOf(edits[0]));
 assert.ok(confirmed);
+const originals = requests.filter(r => r.path === metadataPath + '/Download');
+assert.equal(originals.length, 1);
+assert.ok(originals[0].bytes > 0 && originals[0].position >= 310_000_000);
+assert.ok(requests.indexOf(originals[0]) > requests.indexOf(confirmed));
+assert.ok(!requests.slice(requests.indexOf(originals[0]) + 1).some(r =>
+  r.path === metadataPath + '/PlaybackInfo' || r.path === 'Videos/' + '2'.repeat(32) + '/stream' ||
+  r.item === 'Network television' && r.path.startsWith(start)), 'Offline replay must use only the saved file');
 assert.ok(requests.some(r => r.method === 'GET' && r.path.endsWith('/' + metadataPath)
   && r.lockMetadata && requests.indexOf(r) > requests.indexOf(confirmed)), 'Return to freshly loaded movie details');
 const collection = requests.filter(r => r.path.startsWith('Collections/'));
@@ -344,6 +351,7 @@ if (sqlite) {
     assert.ok(requests.some(r => r.path === 'api/v1/tv-comments/api/v2' + suffix && !r.status), suffix);
   }
   const database = new DatabaseSync(sqlite, { readOnly: true });
+  assert.equal(database.prepare('SELECT count(*) AS files FROM offline_download').get().files, 0);
   try {
     const saved = database.prepare('SELECT slot_id, position_seconds, synced FROM watch_progress WHERE media_source_id = ?').get('2'.repeat(32));
     assert.ok(saved?.slot_id && saved.position_seconds >= 31 && saved.synced === 1, JSON.stringify(saved));

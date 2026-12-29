@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
+import { TVMediaStore, tvDownloads } from '../../apps/tv/downloads.ts';
+import type { DownloadFiles } from '../../packages/app-state/src/offline-downloads.ts';
 import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads, saveEdition } from '../../packages/app-state/src/offline-editions.ts';
 import type { VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
@@ -91,6 +95,91 @@ async function fixture(t: TestContext) {
   }
   return { db, files, chunks, store, worker };
 }
+
+test('TV reopens private originals, repairs interrupted disk writes and retains only connected accounts', { timeout: 10000 }, async t => {
+  const { db } = await fixture(t);
+  const root = await mkdtemp(join(tmpdir(), 'tv-originals-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const writes: number[] = [];
+  const files: DownloadFiles<string> = {
+    slots: () => readdir(root),
+    async write(slot, file, _index, offset, data) {
+      await mkdir(join(root, slot), { recursive: true });
+      if (offset) assert.equal((await stat(join(root, slot, file))).size, offset);
+      writes.push(offset);
+      await appendFile(join(root, slot, file), data);
+    },
+    async open({ slotId }, file, _count, bytes) {
+      const path = join(root, slotId, file);
+      if ((await stat(path).catch(() => undefined))?.size !== bytes) throw Error('missing');
+      return path;
+    },
+    async remove(slot, file) { await rm(join(root, slot, file ?? ''), { force: true, recursive: !file }); },
+  };
+  const create = () => new TVMediaStore(db, files, () => crypto.randomUUID().replaceAll('-', ''));
+  const first = create();
+  const prefix = full('abc');
+  prefix.headers.set('Content-Length', '6');
+  await first.downloads.start(item, async () => prefix, item);
+  assert.equal((await first.downloads.list('alice'))[0]?.bytes, 3);
+  const bob = { ...item, slotId: 'bob' };
+  await first.downloads.start(bob, async () => full('other'), bob);
+  await first.downloads.close();
+
+  const next = create();
+  const changed: string[] = [];
+  const unsubscribe = next.changes.subscribe(slot => changed.push(slot));
+  const pending = Promise.withResolvers<void>();
+  const interrupted = next.downloads.start(item, async ({ signal }) => {
+    pending.resolve();
+    return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  });
+  await pending.promise;
+  assert.equal((await next.downloads.list('alice'))[0]?.state, 'downloading');
+  await next.downloads.pauseAccount('alice');
+  await interrupted;
+  assert.equal((await next.downloads.list('alice'))[0]?.state, 'paused');
+  await next.downloads.start(item, async ({ resume }) => {
+    assert.deepEqual(resume, { offset: 3, validator: '"first"' });
+    return ranged('def', 3, 5, 6);
+  });
+  assert.deepEqual(writes, [0, 0, 3]);
+  const { file } = await next.downloads.open(item);
+  assert.equal(await readFile(file, 'utf8'), 'abcdef');
+  for (const corrupt of [() => appendFile(file, 'surplus'), () => rm(file)]) {
+    await corrupt();
+    await assert.rejects(next.downloads.open(item), /missing/);
+    assert.equal((await next.downloads.list('alice'))[0]?.error, 'missing');
+    await next.downloads.start(item, async ({ resume }) => {
+      assert.equal(resume, undefined);
+      return full('healed');
+    });
+    assert.equal(await readFile((await next.downloads.open(item)).file, 'utf8'), 'healed');
+  }
+  unsubscribe();
+  assert.deepEqual([...new Set(changed)], ['alice']);
+
+  const offline: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Test', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw Error('No sign-in'); },
+    async restore() { throw Error('No network'); },
+  };
+  const hub = createLibraryHub([offline], '1', { mediaStore: next });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const tv = tvDownloads(hub, next);
+  await Promise.all([tv.position(item, 20, 100, false), tv.position(item, 42, 100, false)]);
+  assert.equal((await tv.open(item)).item.position, 42);
+  await next.deleteConnectionSlot('alice');
+  await assert.rejects(tv.open(item), /forbidden/);
+  assert.deepEqual(await readdir(root), ['bob']);
+  const saved = await tv.open(bob);
+  assert.equal(await readFile(saved.file, 'utf8'), 'other');
+  assert.equal(saved.item.position, 0);
+  await tv.remove(bob, (await tv.list('bob'))[0]!.removalRevision);
+  assert.deepEqual(await readdir(join(root, 'bob')), []);
+});
 
 function sampleEdition() {
   const movie = (id: string, count = 1) => ({

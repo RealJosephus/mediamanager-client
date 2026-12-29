@@ -45,8 +45,11 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             val uri = Uri.parse(value)
             require(uri.scheme == "file") { "Select a cached video" }
             val file = File(requireNotNull(uri.path)).canonicalFile
-            val directory = File(context.cacheDir, "mediamanager-videos").canonicalFile
-            require(file.parentFile == directory && file.isFile) { "The cached video is unavailable" }
+            val cache = context.cacheDir.canonicalFile
+            val parent = requireNotNull(file.parentFile)
+            val offline = parent.parentFile == File(cache, "mediamanager-offline") &&
+                parent.name.matches(Regex("s-[A-Za-z0-9_-]{1,128}")) && file.name.matches(Regex("[a-f0-9]{32}[.]media"))
+            require((parent == File(cache, "mediamanager-videos") || offline) && file.isFile) { "The cached video is unavailable" }
             playback.open(file.path)
             current = value
         } catch (error: Exception) {
