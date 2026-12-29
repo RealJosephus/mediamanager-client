@@ -553,7 +553,9 @@ export function createLibraryHub(
         && session.accountKind !== 'anonymous' && typeof session.approveDeviceSignIn === 'function';
       if (capability === 'profileLock') return !!session.userId && session.accountKind === 'user'
         && !!session.verifyProfilePin && !!session.profileLockEnabled && !!session.setProfileLock;
-      if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && !!session.matroskaProxyBase;
+      if (capability === 'externalMatroskaProxy') return session.playable && !!session.userId && session.accountKind !== 'anonymous'
+        && [session.prepare, session.matroskaProxyBase, session.renewMatroskaWindows].every(method => typeof method === 'function');
+      if (capability === 'photos') return session.playable && typeof session.browsePhotos === 'function';
       if (capability === 'music') return music;
       if (capability === 'instantMix') return music && typeof session.instantMix === 'function';
       if (capability === 'musicGenres') return music && typeof session.browseMusicGenres === 'function'
@@ -1618,6 +1620,13 @@ export function createLibraryHub(
     return output;
   }
 
+  function usableWindowRoute(session: SourceSession, stream: SourcePreparedStream, approved = true): SourcePreparedStream {
+    // The decoder rechecks each delegated read, including the first one.
+    // The source's ordinary stream URL has independent authorization.
+    return stream.matroskaWindows?.expiresAtMs !== undefined && (!approved || typeof session.renewMatroskaWindows !== 'function')
+      ? { ...stream, matroskaWindows: undefined } : stream;
+  }
+
   function sameRangeContract(previous: SourcePreparedStream, next: SourcePreparedStream, ticket: PlaybackBinding['windowTicket']) {
     const before = ticket?.active ?? previous.matroskaWindows, after = next.matroskaWindows;
     if (before?.windowParameter !== after?.windowParameter || before?.tracksParameter !== after?.tracksParameter
@@ -1673,12 +1682,10 @@ export function createLibraryHub(
       const tier = qualityId === undefined ? options.preferredTier ?? (options.tier ? await preferredTier(options.tier) : undefined) : undefined;
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
-      let stream = await prepare(tier);
+      const prepared = await prepare(tier);
       const authorized = await grant.verify().then(() => true, () => false);
-      // A settings change can retire delegation while the source is
-      // negotiating. The original, independently authorized URL still works.
-      if (stream.matroskaWindows?.expiresAtMs !== undefined && (proxySelection !== runtime.proxySelection || proxySelection?.approved === false))
-        stream = { ...stream, matroskaWindows: undefined };
+      // A settings change can retire delegation while the source is negotiating.
+      const stream = usableWindowRoute(session, prepared, proxySelection === runtime.proxySelection && proxySelection?.approved !== false);
       // Check the ID after the final await. A late allocation must never stop a
       // newer occurrence with the same provider ID on this account.
       const collision = Array.from(playbackSessions.values()).some(binding =>
@@ -3065,7 +3072,7 @@ export function createLibraryHub(
       const { session, slot } = requirePlayable(slotId);
       if (!isPersonalMediaSlot(slot)) throw new Error('unsupported');
       return withPersonalAccess(slotId, 'online', async () => {
-        if (!session.photo) throw new Error('unsupported');
+        if (typeof session.photo !== 'function') throw new Error('unsupported');
         const entry = await session.photo(id);
         if (entry?.kind !== 'photo' || entry.id !== id) throw new Error('response');
         return entry;
@@ -3074,7 +3081,8 @@ export function createLibraryHub(
 
     async browsePhotos(search: string, offset: number, slotId: string, albumId?: string): Promise<SourcePhotoPage> {
       const { session, slot } = requirePlayable(slotId);
-      if (!isPersonalMediaSlot(slot) || !session.browsePhotos) throw new Error('unsupported');
+      if (!isPersonalMediaSlot(slot) || !slot.capabilities.includes('photos') || typeof session.browsePhotos !== 'function')
+        throw new Error('unsupported');
       return withPersonalAccess(slotId, 'online', () => session.browsePhotos!(search, offset, albumId));
     },
 
@@ -3549,7 +3557,7 @@ export function createLibraryHub(
       const pending = (async () => {
         await grant.verify();
         if (!current()) throw new Error('request');
-        const next = await session.refreshStream!(binding.sourceSessionId!);
+        const next = usableWindowRoute(session, await session.refreshStream!(binding.sourceSessionId!));
         if (!current()) throw new Error('request');
         await grant.verify();
         if (!current() || next.id !== binding.sourceSessionId || !currentStream(next) || !sameDecoderFiles(previous, next)

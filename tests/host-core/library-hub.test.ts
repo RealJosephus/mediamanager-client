@@ -924,6 +924,59 @@ test('a sign-in input cannot grant font access when the plugin did not declare a
   await hub.update(id, 'stop', 0, true);
 });
 
+test('proxy settings require a signed-in profile that can prepare and renew delegated windows', async t => {
+  const expiry = Date.now() + 120_000;
+  const route = { endpoint: 'https://media.test/windows', windowParameter: 'extent', tracksParameter: 'select' };
+  const stream = (id: string, expiresAtMs: number) => ({ ...authorizedStream(id), expiresAtMs, rangeHeaders,
+    matroskaWindows: id === 'static' ? route : { ...route, expiresAtMs } });
+  const writes: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'alternate', name: 'Alternate', version: '1', slot: 'source',
+      sourceCapabilities: ['playback', 'externalMatroskaProxy'] },
+    async connect({ username }) {
+      return { serverId: String(username), serverName: 'Media', userId: username === 'no-id' ? undefined : 'u',
+        accountKind: username === 'guest' ? 'anonymous' : undefined, playable: true, playbackAllowed: username !== 'denied',
+        async signOut() {}, async update() {},
+        prepare: username === 'no-prepare' ? undefined : async id => stream(id, expiry),
+        async refreshStream(id) { return stream(id, expiry + 60_000); },
+        renewMatroskaWindows: username === 'no-renew' ? undefined : async () => ({ ...route, expiresAtMs: expiry }),
+        matroskaProxyBase: username === 'no-setting' ? undefined : async value => {
+          writes.push(String(username));
+          return value ?? null;
+        } };
+    },
+  };
+  const unlisted: SourcePlugin = { ...plugin, manifest: { ...plugin.manifest, id: 'unlisted', sourceCapabilities: ['playback'] } };
+  const hub = createLibraryHub([plugin, unlisted], '1');
+  t.after(() => hub.close());
+  const connect = (username: string) => hub.connectSlot({ pluginId: username === 'unlisted' ? 'unlisted' : 'alternate',
+    deviceId: 'device', values: { username } });
+  const base = 'https://edge.test/';
+  const full = await connect('full');
+  assert.ok(full.capabilities.includes('externalMatroskaProxy'));
+  assert.equal(await hub.matroskaProxyBase(full.slotId, base), base);
+  const restricted = async (name: string) => {
+    const slot = await connect(name);
+    assert.equal(slot.capabilities.includes('externalMatroskaProxy'), false, name);
+    await assert.rejects(hub.matroskaProxyBase(slot.slotId, base), /forbidden/);
+    return slot;
+  };
+  for (const name of ['no-id', 'guest', 'denied', 'no-setting', 'no-prepare', 'unlisted']) await restricted(name);
+  const noRenewal = await restricted('no-renew');
+  assert.deepEqual(writes, ['full']);
+  for (const id of ['static', 'delegated']) {
+    const prepared = await hub.prepare(id, 0, [], true, { slotId: noRenewal.slotId });
+    const refreshed = await hub.refreshStream(prepared.id, expiry);
+    for (const result of [prepared, refreshed]) {
+      assert.deepEqual(result.matroskaWindows, id === 'static' ? route : undefined);
+      assert.deepEqual(result.rangeHeaders, rangeHeaders);
+      assert.equal(result.url, authorizedStream(id).url);
+    }
+    assert.equal(await hub.renewMatroskaWindows(prepared.id), undefined);
+    await hub.update(prepared.id, 'stop', 0, true);
+  }
+});
+
 test('a source must bind unambiguous response fields before publishing a filtered stream', async t => {
   const stopped: string[] = [];
   const expiry = Date.now() + 120_000;
@@ -1234,6 +1287,39 @@ test('catalog cursors, late home pages and detail URLs are bound to one profile 
   await assert.rejects(hub.browseMerged('movie', '', { cursor: fresh.cursor }), /unavailable/);
   await assert.rejects(hub.details('1', undefined, slotId), /forbidden/);
   assert.equal(calls, before);
+});
+
+test('photo albums need a declared browser while individual catalog photos resolve independently', async t => {
+  const still = { kind: 'photo' as const, id: 'sun', title: 'The sun', imageUrl: 'https://gallery.test/photo' };
+  const album = { kind: 'album' as const, id: 'sky', title: 'Sky' };
+  const requests: (string | undefined)[] = [];
+  const gallery: SourcePlugin = {
+    manifest: { id: 'gallery', name: 'Gallery', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'photos'] },
+    async connect({ username }) {
+      return { serverId: String(username), serverName: 'Gallery', accountKind: 'anonymous', playable: true,
+        playbackAllowed: false, async signOut() {},
+        photo: username === 'albums' ? undefined : async () => still,
+        browsePhotos: username === 'single' ? undefined : async (_search, _offset, albumId) => {
+          requests.push(albumId);
+          return { entries: [albumId ? still : album], next: null };
+        } };
+    },
+  };
+  const catalog: SourcePlugin = { ...gallery, manifest: { ...gallery.manifest, id: 'catalog', sourceCapabilities: ['catalog'] } };
+  const hub = createLibraryHub([gallery, catalog], '1');
+  t.after(() => hub.close());
+  const connect = (username: string, pluginId = 'gallery') => hub.connectSlot({ pluginId, deviceId: 'device', values: { username } });
+  const albums = await connect('albums');
+  assert.ok(albums.capabilities.includes('photos'));
+  assert.deepEqual(await hub.browsePhotos('', 0, albums.slotId), { entries: [album], next: null });
+  assert.deepEqual(await hub.browsePhotos('', 0, albums.slotId, album.id), { entries: [still], next: null });
+  await assert.rejects(hub.photo(albums.slotId, still.id), /unsupported/);
+  for (const slot of [await connect('single'), await connect('unlisted', 'catalog')]) {
+    assert.equal(slot.capabilities.includes('photos'), false);
+    assert.deepEqual(await hub.photo(slot.slotId, still.id), still);
+    await assert.rejects(hub.browsePhotos('', 0, slot.slotId), /unsupported/);
+  }
+  assert.deepEqual(requests, [undefined, album.id]);
 });
 
 test('a late photo or album cannot publish private URLs after a profile lock or removal', async t => {

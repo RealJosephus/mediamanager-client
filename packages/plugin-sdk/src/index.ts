@@ -524,7 +524,8 @@ export function unfilteredMedia(headers: Headers, fields?: Readonly<SourceMediaR
 export interface SourceMatroskaWindows {
   /** Base stream URL returned by the source's negotiated delivery route. */
   endpoint: string;
-  /** Expiration of a renewable window ticket. The ordinary stream URL stays source-authorized. */
+  /** Expiration of a renewable window ticket. Requires renewMatroskaWindows
+   * even for the first read. Omit for a route that needs no separate renewal. */
   expiresAtMs?: number;
   fallbackEndpoint?: string;
   /** Distinct, unused query keys for the inclusive byte window and the
@@ -1372,7 +1373,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
    * for this session and its current authorization, under the connected
    * source base. Discard old links on renewal or stop. Sizes are in bytes. */
   subtitleFonts?(sessionId: string): Promise<readonly SourceSubtitleFont[]>;
-  /** Read the approved stream base, set it for this profile, or withdraw consent with null. */
+  /** Read the approved stream base, set it for this profile, or withdraw consent with null.
+   * For account settings, declare externalMatroskaProxy and supply prepare and renewMatroskaWindows. */
   matroskaProxyBase?(value?: string | null): Promise<string | null>;
   /** Enumerate all immediate children, starting at /. The host grants further
    * navigation from this listing and matches sidecars across the whole folder. */
@@ -1407,7 +1409,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Open the authorized original for this edition, preserving status, byte headers and streaming body. */
   openDownload?(itemId: string, versionId: string, request: SourceDownloadRequest): Promise<Response>;
   reportBookProgress?(itemId: string, progress: SourceBookProgressInput, signal?: AbortSignal): Promise<void>;
+  /** Resolve a photo card by ID, independently of album browsing. Optional for refreshing a photo from a page. */
   photo?(id: string): Promise<SourcePhotoEntry>;
+  /** Declare photos to expose the gallery. Include a usable imageUrl for every photo on the page. */
   browsePhotos?(search: string, offset: number, albumId?: string): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';
   listChannels?(offset?: number, limit?: number, settings?: SourceChannelQuery): Promise<readonly SourceChannelEntry[]>;

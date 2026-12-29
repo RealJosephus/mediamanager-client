@@ -85,6 +85,33 @@ selects unlocked items. Apply these conditions before paging and counting.
 Reject conflicting, duplicate or unadvertised conditions. Return individual
 matching films when a collection would hide the metadata being reviewed.
 
+## Photo albums and individual photos
+
+Declare `photos` and implement `browsePhotos(search, offset, albumId?)` to
+offer a gallery on a playable media account. Return complete photo entries
+with an authorized `imageUrl`. The viewer can open these entries directly
+and retry the supplied URL if the session omits `photo(id)`. Video playback
+permission is independent of gallery access.
+
+Implement `photo(id)` for individual photo cards in home rows, catalogs or
+lists. Return the requested ID. This also lets the gallery refresh an image.
+A source that only resolves cards can omit both `photos` and `browsePhotos`.
+
+## Matroska proxy settings
+
+Declare `externalMatroskaProxy` to offer a per-profile proxy setting. The
+host requires a signed-in media account with a user ID, playback permission
+and the methods `prepare`, `matroskaProxyBase` and `renewMatroskaWindows`.
+Read the approved base with no argument, save a base on explicit approval
+and withdraw approval with `null`.
+
+Window delivery can operate independently of this setting. Return
+`rangeHeaders` with `matroskaWindows`. Omit `matroskaWindows.expiresAtMs`
+when the route needs no separate ticket, even if the stream itself expires.
+For a ticket, implement `renewMatroskaWindows` to verify authorization on
+every read. Without this method the host keeps the original authorized URL
+and omits the ticket on both preparation and stream refresh.
+
 ## Live input diagnostics
 
 A source may implement `liveMedia(sessionId)` for a channel already in playback.
