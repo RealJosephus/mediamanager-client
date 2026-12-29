@@ -83,7 +83,7 @@ export function serverPackages(request, root) {
           targetAbi: display(release.targetAbi), changelog: display(release.description) };
       });
       return { ...current, description: display(info.shortDescription), overview: display(info.overview),
-        premium: info.isPremium === true, versions };
+        premium: info.isPremium === true, imageUrl: text(info.imageUrl), versions };
     },
     async install(pkg, release, previous) {
       if (!release.channel) throw Error('forbidden');

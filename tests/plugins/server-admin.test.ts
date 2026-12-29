@@ -1126,6 +1126,38 @@ test('declared settings keep private fields in the source, mask custom credentia
   assert.ok(!Object.hasOwn((await session.loadAdminState(page)).values, 'Primary'));
 });
 
+test('plugin artwork is scoped to the offered version and the current private review', async () => {
+  const image = 'https://catalog.example/images/reader.png';
+  const pkg = { name: 'Reader', guid: id, owner: 'Example', imageUrl: image,
+    versions: [{ version: '1.0.0', repositoryUrl: 'https://catalog.example/manifest.json', repositoryName: 'Catalog' }] };
+  const rows = [{ Id: id, Version: '1.0.0', Name: 'Reader', Status: 'Active', HasImage: true },
+    { Id: id, Version: '0.9.0', Name: 'Reader', Status: 'Superseded', HasImage: false }];
+  const session = adminOperations(async path => {
+    if (path === 'Plugins') return Response.json(rows);
+    if (path === 'Packages') return Response.json([pkg]);
+    throw new Error('Unexpected image request');
+  }, address + '?token=private');
+  const installed = await session.loadAdminState('installed');
+  assert.ok(validateUiSchema(installed.schema).valid);
+  assert.deepEqual(installed.schema.sections.flatMap(section => section.fields.filter(field => field.kind === 'image-preview')
+    .map(field => field.id)), ['icon:0']);
+  assert.equal(await session.readAdminImage(installed.baselineSnapshot, 'icon:0'), address + '/Plugins/' + id + '/1.0.0/Image');
+  for (const field of ['icon', 'icon:1', 'icon:00', 'icon:2', 'icon:0/../1']) {
+    await assert.rejects(session.readAdminImage(installed.baselineSnapshot, field), /forbidden/);
+  }
+  const page = 'package:' + id;
+  const first = await session.loadAdminState(page);
+  assert.equal(await session.readAdminImage(first.baselineSnapshot, 'icon'), image);
+  for (const url of [image + '?token=private', 'file:///local.png', 'http://user:pass@catalog.example/icon', 'data:image/png;base64,AAAA']) {
+    pkg.imageUrl = url;
+    const changed = await session.loadAdminState(page);
+    assert.ok(!changed.schema.sections.some(section => section.fields.some(field => field.kind === 'image-preview')));
+    assert.doesNotMatch(JSON.stringify(changed), /private|catalog\.example\/icon|local\.png|data:image/);
+    await assert.rejects(session.readAdminImage(changed.baselineSnapshot, 'icon'), /forbidden/);
+    await assert.rejects(session.readAdminImage(first.baselineSnapshot, 'icon'), /configuration-changed/);
+  }
+});
+
 test('a selected plugin release cannot change its checksum or silently cross repositories', async () => {
   const release = { version: '1.2.3', checksum: 'a'.repeat(64), sourceUrl: 'https://downloads.example/test.zip',
     repositoryUrl: 'https://repository.example/index.json?flavor=stable&v=1', repositoryName: 'Stable' };

@@ -435,7 +435,7 @@ export function adminOperations(request, root, options = {}) {
   const logs = logAdmin(tr, request, options);
   const system = systemAdmin(tr, request, options);
   const schedule = taskSchedule(tr, request, options);
-  const manager = packageAdmin(tr, request, packages, options.reviewConfiguration);
+  const manager = packageAdmin(tr, request, packages, options.reviewConfiguration, root);
   const backup = backupAdmin(tr, request, options);
   const validateDirectory = options.validateDirectory ?? directoryValidator(request);
   /** @type {WeakMap<object, ReturnType<typeof serverPaths>>} */
@@ -1088,7 +1088,7 @@ export function adminOperations(request, root, options = {}) {
     async readAdminImage(baseline, fieldId) {
       if (typeof baseline.page !== 'string') throw new Error('forbidden');
       const owner = metadata.owns(baseline.page) ? metadata : baseline.page.startsWith('user:') ? accounts
-        : baseline.page === 'Branding' ? branding : undefined;
+        : baseline.page === 'Branding' ? branding : manager.owns(baseline.page) ? manager : undefined;
       if (!owner) throw new Error('forbidden');
       const image = await owner.readImage(resolveForm(baseline), fieldId);
       resolveForm(baseline);

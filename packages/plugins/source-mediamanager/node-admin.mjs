@@ -104,6 +104,7 @@ async function installedPackages(request) {
     guids.add(key);
     return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
       versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings,
+      hasImage: row.HasImage === true,
       features: extensions(pkg.extensions), updates: updatePolicy(pkg.updates) };
   });
 }
@@ -158,13 +159,13 @@ export function packageGuard(request) {
         }
         // The merged description belongs to one catalog only.
         return { ...row, versions, ...(!sameName && { name: info.id }), ...(!sameOwner && { owner: '' }),
-          ...(!sameName || !sameOwner ? { description: '', overview: '' } : {}) };
+          ...(!sameName || !sameOwner ? { description: '', overview: '', imageUrl: undefined } : {}) };
       });
     },
     async installations() {
       return (await installedPackages(request)).map(row => ({
         Id: row.guid, Name: row.name, Version: row.versionNumber, Status: row.status, CanUninstall: row.uninstallable,
-        selection: selection(row.digest, row.enabled), features: row.features, updates: row.updates,
+        selection: selection(row.digest, row.enabled), features: row.features, updates: row.updates, HasImage: row.hasImage,
       }));
     },
     describe(features, tr) {

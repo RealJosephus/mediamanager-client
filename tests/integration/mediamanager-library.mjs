@@ -36,7 +36,7 @@ import { verifyAccountCopy, verifyAccountTemplate } from './account-copy.mjs';
 import { verifyShelfEditing } from './books.mjs';
 import { verifySamiDocument, verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
-import { verifyArtwork } from './artwork.mjs';
+import { artworkSamples, assertArtwork, verifyArtwork } from './artwork.mjs';
 import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
@@ -967,8 +967,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await mkdir(source, { recursive: true });
       const manifest = {
         name: '@example/dashboard-fixture', version: '1.0.0', type: 'module',
-        mediamanager: { id: 'dashboard-fixture', name: 'Dashboard fixture', entry: 'index.js' },
+        mediamanager: { id: 'dashboard-fixture', name: 'Dashboard fixture', entry: 'index.js', imagePath: 'icon.png' },
       };
+      const [icon] = artworkSamples();
+      await writeFile(join(source, 'icon.png'), icon);
       await writeFile(join(source, 'package.json'), JSON.stringify(manifest));
       await writeFile(join(source, 'index.js'), `
       import { rename, writeFile } from 'node:fs/promises';
@@ -1042,6 +1044,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(pkg);
       const detail = await view(pkg.value);
       assert.ok(detail.values['release:0'].includes(url));
+      const preview = detail.schema.sections[0].fields.find(field => field.kind === 'image-preview');
+      assert.ok(preview);
+      assert.equal(await reopenedAdmin.readAdminImage(detail.baselineSnapshot, preview.id), 'data:image/png;base64,' + icon.toString('base64'));
+      assert.doesNotMatch(JSON.stringify(detail), /data:image/);
       const admission = Promise.withResolvers();
       const originalInstall = runtime.plugins.installRelease;
       runtime.plugins.installRelease = async function (inspected, signal, installed, options) {
@@ -1067,6 +1073,17 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await assert.rejects(act(detail, 'install:0'), /configuration-changed/);
       await act(await view(pkg.value), 'install:0');
       assert.equal(runtime.plugins.get('dashboard-fixture').enabled, true);
+      await assert.rejects(reopenedAdmin.readAdminImage(detail.baselineSnapshot, preview.id), /configuration-changed/);
+      const managed = await view('installed');
+      const iconField = managed.schema.sections.find(section => section.title === 'Dashboard fixture 1.0.0')
+        .fields.find(field => field.kind === 'image-preview');
+      assert.ok(iconField);
+      const iconAddress = new URL(await reopenedAdmin.readAdminImage(managed.baselineSnapshot, iconField.id));
+      assert.equal(iconAddress.origin, new URL(address).origin);
+      assert.equal(iconAddress.search, '');
+      const downloaded = await fetch(iconAddress, { redirect: 'error' });
+      await assertArtwork(downloaded.clone(), 'red');
+      assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), icon);
       const sample = join(runtime.plugins.directory, 'data', 'dashboard-fixture', 'sample.json');
       const deadline = AbortSignal.timeout(15_000);
       let contents;

@@ -1,5 +1,6 @@
 // @ts-check
 import { action, adminGuid } from './media-browser-controls.mjs';
+import { validImagePreview } from '../plugin-sdk/src/image-data.ts';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaSection} Section */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
@@ -11,7 +12,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{ Name: string | null, Url: string, Enabled: boolean }} Repository */
 /** @typedef {{ source: string, address: string | null, enabled: boolean }} UpdatePolicy */
 /** @typedef {{ Id: string, Name: string, Version: string, Status: string, CanUninstall: boolean, selection?: string,
- * features?: readonly string[], updates?: UpdatePolicy }} Installed */
+ * features?: readonly string[], updates?: UpdatePolicy, HasImage?: boolean }} Installed */
 /** @typedef {{ value: unknown, parse(input: unknown, priorAccounts?: unknown): unknown }} PackageEditor */
 /** @typedef {{
  * fields: import('./media-browser-admin.mjs').AdminField[],
@@ -38,7 +39,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
 /** @typedef {{ id: string, retained: boolean, name: string, owner: string, source: string }} ReleaseReview */
 /** @typedef {{ version: string, channel?: string, repositoryName: string, repositoryUrl: string, checksum: string,
  * sourceUrl: string, changelog: string, targetAbi: string, review?: ReleaseReview }} Release */
-/** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, premium?: boolean, versions: Release[] }} Package */
+/** @typedef {{ guid: string, name: string, owner: string, description: string, overview: string, premium?: boolean, versions: Release[], imageUrl?: string }} Package */
 /** @typedef {{
  * installations(): Promise<Installed[]>,
  * packages(): Promise<Pick<Package, 'guid' | 'name' | 'owner'>[]>,
@@ -63,6 +64,14 @@ function key(id) { return id.replace(/-/g, '').toLowerCase(); }
 
 /** @param {unknown} value */
 function text(value) { return typeof value === 'string' ? value.trim() : ''; }
+
+/** @param {unknown} source */
+function catalogImage(source) {
+  if (!validImagePreview(source)) return;
+  if (source.startsWith('data:image/')) return source;
+  if (/[?#\r\n\t]/.test(source)) return;
+  return new URL(source).href;
+}
 
 // Keep signed addresses on the connection. A repository supplied by another
 // client may also contain credentials in its authority.
@@ -97,8 +106,31 @@ function operations(plugin) {
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{ localRepositories?: boolean, bundledRepository?: string, pinRepository?: boolean, local?: PackagePage, guard?: PackageGuard, channels?: ChannelCatalog }} [options]
  * @param {import('./media-browser-admin.mjs').ReviewConfiguration} [reviewConfiguration]
+ * @param {string} [root]
  */
-export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local, guard, channels } = {}, reviewConfiguration) {
+export function packageAdmin(tr, request, { localRepositories = false, bundledRepository, pinRepository = false, local, guard, channels } = {}, reviewConfiguration, root) {
+  /** @param {Installed} row */
+  function installedImage(row) {
+    if (channels || !root || row.HasImage !== true || !adminGuid.test(row.Id) || !numericVersion.test(row.Version)) return;
+    // The versioned image is anonymous. Never pass session headers or
+    // credentials from the server address to the preview renderer.
+    const base = new URL(root);
+    if (!base.pathname.endsWith('/')) base.pathname += '/';
+    return catalogImage(new URL('Plugins/' + row.Id + '/' + row.Version + '/Image', base).href);
+  }
+
+  /** @param {Snapshot} baseline @param {string} field */
+  async function readImage(baseline, field) {
+    if (baseline.page === 'installed' && /^icon:(0|[1-9]\d*)$/.test(field) && Array.isArray(baseline.rows)) {
+      const row = baseline.rows[Number(field.slice(5))];
+      const url = row && installedImage(row);
+      if (url) return url;
+    } else if (typeof baseline.page === 'string' && baseline.page.startsWith('package:') && field === 'icon') {
+      const url = catalogImage(/** @type {Package | undefined} */ (baseline.pkg)?.imageUrl);
+      if (url) return url;
+    }
+    throw new Error('forbidden');
+  }
   /** @param {string} path @param {AbortSignal} [signal] @returns {Promise<any[]>} */
   async function list(path, signal) {
     const rows = await (await request(path, { timeoutMs: 120_000,
@@ -165,6 +197,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         location || tr('The update repository is unavailable.'),
         updates.enabled && row.Status === 'Disabled' && tr('Updates pause while the plugin is disabled.')].filter(Boolean).join('\n');
       return { id: identity, title, fields: [
+        ...(installedImage(row) ? [{ id: 'icon:' + i, kind: /** @type {const} */ ('image-preview'), label: title }] : []),
         { id, kind: 'status-card', label: tr('Status') },
         ...(details ? [{ id: features, kind: /** @type {const} */ ('status-card'), label: details.label }] : []),
         ...(updates ? [{ id: policy, kind: /** @type {const} */ ('status-card'), label: tr('Automatic updates') }] : []),
@@ -224,6 +257,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     const values = { description: text(pkg.description) || text(pkg.overview) || pkg.name };
     /** @type {Section[]} */
     const sections = [{ id: 'overview', title: pkg.name, fields: [
+      ...(catalogImage(pkg.imageUrl) ? [{ id: 'icon', kind: /** @type {const} */ ('image-preview'), label: pkg.name }] : []),
       { id: 'description', kind: 'status-card', label: text(pkg.owner) || tr('Description') },
       ...(current.length ? [{ id: 'installed', kind: /** @type {const} */ ('status-card'), label: tr('Installed version') }] : []),
     ] }];
@@ -554,6 +588,6 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     return { outcome: 'completed', message: tr('Plugin change accepted. Check the installed versions for restart requirements.') };
   }
 
-  return { load, act, owns: (/** @type {string} */ page) =>
+  return { load, act, readImage, owns: (/** @type {string} */ page) =>
     page === 'plugins' || page === local?.link.value || page.startsWith('package:') || navigation.some(entry => entry.value === page) };
 }
