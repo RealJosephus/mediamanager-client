@@ -139,6 +139,12 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
   }
   const both = select('studios', 'Mountain Pictures', 'Harbor Films');
   assert.notEqual(both[0], both[1]);
+  if (emby) assert.equal(choices.discFormats?.length ?? 0, 0, 'No disc structures in this library');
+  else {
+    const allDiscs = select('discFormats', 'DVD', 'Blu-ray', 'ISO');
+    for (const value of allDiscs) assert.deepEqual(await browse({ discFormats: [value] }), []);
+    assert.deepEqual(await browse({ ...filters, discFormats: allDiscs }), []);
+  }
   assert.deepEqual((await browse({ studios: both, years: filters.years }, 'release')).sort(), [title, layoutTitle].sort());
   assert.deepEqual(await browse({ studios: [both[1]] }), [layoutTitle]);
   assert.deepEqual(await browse({ ...filters, studios: both }), [title]);

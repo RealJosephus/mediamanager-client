@@ -103,6 +103,7 @@
   "resolution": "해상도",
   "sd": "표준 화질",
   "hd": "고화질",
+  "discFormats": "디스크 형식",
   "featureList": "모두 포함",
   "featureExtras": "부가 영상",
   "featureSongs": "테마곡",

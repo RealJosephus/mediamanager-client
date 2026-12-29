@@ -6,7 +6,7 @@ import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { canPlayVideo, currentVideoSources, videoSelection } from '../../packages/app-state/src/video.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import { checkSuggestionGroups, suggestionChoices } from '../../packages/app-state/src/catalog-suggestions.ts';
-import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-state/src/catalog-filters.ts';
+import { mergeLibraryFilters, scopeLibraryFilters, selectLibraryFacet } from '../../packages/app-state/src/catalog-filters.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
@@ -37,6 +37,21 @@ test('studios use every matching local company ID and never widen a pinned compa
   assert.deepEqual(scopeLibraryFilters({ studios: ['A & B', 'C, D'] }, second), { studios: ['47', '01'] });
   assert.equal(scopeLibraryFilters({ studios: ['C, D'] }, first), undefined);
   assert.deepEqual(mergeLibraryFilters([first], { studioId: '01' }), []);
+});
+
+test('disc selection expands individual titles and resolves available formats per source', () => {
+  const first = { discFormats: [{ value: 'blue', label: 'Blu-ray' }, { value: 'image', label: 'ISO' }] };
+  const second = { discFormats: [{ value: 'optical', label: 'Blu-ray' }] };
+  const selection = selectLibraryFacet({ groupCollections: true, favorite: true }, 'discFormats', ['Blu-ray', 'ISO']);
+  const menu = catalogMetadataChoices([], (key: string, ..._args: unknown[]) => key);
+  assert.equal(selection.groupCollections, undefined);
+  assert.equal(menu.canGroup(selection), false);
+  assert.equal(menu.canGroup(selectLibraryFacet(selection, 'discFormats', [])), true);
+  assert.deepEqual(scopeLibraryFilters(selection, first)?.discFormats, ['blue', 'image']);
+  assert.deepEqual(scopeLibraryFilters(selection, second)?.discFormats, ['optical']);
+  assert.equal(scopeLibraryFilters(selection, {}), undefined);
+  assert.deepEqual(selectLibraryFacet({ groupCollections: true }, 'containers', ['mkv']),
+    { groupCollections: true, containers: ['mkv'] });
 });
 
 test('merged filter menus resolve each selection into that library alone before crossing the session boundary', () => {

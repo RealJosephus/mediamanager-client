@@ -1,6 +1,6 @@
 // @ts-check
 import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
-import { applyFilters, fetchFilters } from './library-filters.mjs';
+import { applyFilters, fetchFilters, matchesDisc } from './library-filters.mjs';
 import { movieRecommendationShelves } from './movie-recommendations.mjs';
 import { libraryShelves, suggestionPage } from './library-suggestions.mjs';
 import { applyMetadataFilters } from './metadata-filters.mjs';
@@ -195,9 +195,10 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   const metadata = applyMetadataFilters(params, view, tab, filters);
   // Year and metadata searches must include titles without a known premiere.
   // Keep the server sort and any explicit episode availability predicates.
-  if (metadata || filters.duplicates || filters.years?.length) params.delete('MaxPremiereDate');
-  if (metadata && !filters.duplicates && mainTab === 'movies') {
-    // A collection card cannot represent the metadata or lock of the matching film.
+  if (metadata || filters.duplicates || filters.years?.length || filters.discFormats) params.delete('MaxPremiereDate');
+  const individual = !!(metadata || filters.discFormats);
+  if (individual && !filters.duplicates && (mainTab === 'movies' || mainTab === 'mixed')) {
+    // A collection card cannot represent the metadata or disc of the matching film.
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', 'false');
   }
   if (filters.duplicates) {
@@ -211,7 +212,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   }
   if (selection === 'empty') return { entries: [], next: null };
   if (native && (selection === 'media' || filters.lyrics !== undefined || filters.duplicates)) path = 'emby/' + path;
-  if (!filters.duplicates && !metadata && filters.groupCollections !== undefined) {
+  if (!filters.duplicates && !individual && filters.groupCollections !== undefined) {
     if (view.collectionGrouping !== 'optional' || typeof filters.groupCollections !== 'boolean'
       || !['movies', 'series', 'mixed'].includes(mainTab)) throw new Error('request');
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', String(filters.groupCollections));
@@ -252,6 +253,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   const page = spokenTitles && limit
     ? await spokenPage(read, params, start, limit, sort === 'random', map)
     : cardPage(await read(), start, limit, row => {
+      if (variant && filters.discFormats && !matchesDisc(row, filters.discFormats)) throw Error('response');
       if (spokenTitles && row.Type === 'Audio' && validId(row.AlbumId)) return;
       if (!group && (view.kind === 'photos' || tab === 'photos' || tab === 'photo-albums') &&
           !['Photo', 'PhotoAlbum', 'Folder'].includes(row.Type)) return;

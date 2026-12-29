@@ -52,6 +52,11 @@ Match any selected value within one facet and all selected facets together.
 When the route already fixes a studio through `studioId`, omit the studios
 menu and reject requests combining that ID with a second studio selection.
 
+Use `discFormats` for video items that can be filtered by disc structure
+or image format. A source may label a DVD image as both DVD and ISO. Keep
+the format independent of the file container, video codec and resolution.
+Apply it to individual titles before counting and paginating the results.
+
 ## Metadata filters
 
 Publish `metadataFilters[tab]` for each library tab that can filter by metadata.

@@ -190,6 +190,8 @@ test('legacy and current library controllers bind their own facet identifiers an
         assert.equal(query.get(field), connect === mediaManager ? ids : null);
       assert.equal(query.get(modern ? 'GenreIds' : 'Genres'), modern ? a : 'Drama');
       assert.equal(query.get('StudioIds'), song + ',' + set);
+      assert.equal(query.get('VideoTypes'), 'Dvd,BluRay,Iso');
+      assert.equal(query.get('CollapseBoxSetItems'), 'false');
       assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
       assert.equal(query.get('MaxPremiereDate'), null);
       assert.equal(query.get('Years'), '2020,2021');
@@ -212,6 +214,9 @@ test('legacy and current library controllers bind their own facet identifiers an
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { ratings: ['PG|TV'] } }), /request/);
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { studioId: set, studios: [song] } }), /request/);
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { studios: [set + ',' + song] } }), /request/);
+    for (const discFormats of [['VideoFile'], ['Dvd', 'Dvd'], ['Iso,Dvd'], []]) {
+      await assert.rejects(session.libraryPage!(revision, { ...request, filters: { discFormats } }), /request/);
+    }
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { audioLayouts: ['mono,stereo'] } }), /request/);
     if (connect === jellyfin) await assert.rejects(session.libraryPage!(revision, { ...request, filters: { videoCodecs: ['hevc'] } }), /request/);
     assert.equal(calls.length, count);
@@ -568,11 +573,54 @@ test('movie features are conjunctive and resolution uses each source’s own bou
   }
 });
 
+test('Emby disc options require scoped matches and reject replies ignoring a previously supported filter', async () => {
+  for (const mode of ['supported', 'ignored', 'rejected', 'offline']) {
+    let ignore = mode === 'ignored';
+    const disc = { Id: show, Name: 'Disc', Type: 'Movie', VideoType: 'Iso', IsoType: 'BluRay' };
+    const { session } = await fixture(emby, { pager(path, query) {
+      if (path !== 'Users/' + user + '/Items') return mediaMenu(path, query) ?? Response.json({ Items: [] });
+      assert.equal(query.get('ParentId'), b);
+      assert.equal(query.get('IncludeItemTypes'), 'Movie');
+      assert.equal(query.get('GroupItemsIntoCollections'), 'false');
+      if (mode === 'rejected' || mode === 'offline') return new Response(null, { status: mode === 'rejected' ? 400 : 503 });
+      const types = query.get('VideoTypes');
+      if (types === 'BluRay,Iso') {
+        assert.equal(query.get('Limit'), '20');
+        assert.equal(query.has('MaxPremiereDate'), false);
+      } else {
+        assert.equal(query.get('Limit'), '1');
+        assert.equal(query.get('EnableImages'), 'false');
+        assert.equal(query.get('EnableUserData'), 'false');
+      }
+      const Items = ignore ? [{ ...disc, VideoType: 'VideoFile' }] : types === 'Dvd' ? [] : [disc];
+      return Response.json({ Items, TotalRecordCount: Items.length });
+    } });
+    const { revision } = await session.presentation!({ television: false });
+    const scope = { viewId: b, tab: 'videos' as const };
+    if (mode === 'offline') {
+      await assert.rejects(session.libraryFilters!(revision, scope), /request/);
+      continue;
+    }
+    const filters = await session.libraryFilters!(revision, scope);
+    if (mode !== 'supported') {
+      assert.equal(filters.discFormats, undefined);
+      continue;
+    }
+    assert.deepEqual(filters.discFormats, [{ value: 'BluRay', label: 'Blu-ray' }, { value: 'Iso', label: 'ISO' }]);
+    const query = { ...scope, limit: 20, offset: 0, sort: 'release' as const,
+      filters: { discFormats: ['BluRay', 'Iso'], groupCollections: true } };
+    assert.deepEqual((await session.libraryPage!(revision, query)).entries.map(row => row.title), ['Disc']);
+    ignore = true;
+    await assert.rejects(session.libraryPage!(revision, query), /response/);
+  }
+});
+
 test('Emby retrieves every page of scoped choices and intersects HDR with selected dynamic ranges', async () => {
   const offsets: number[] = [];
   const { session, calls } = await fixture(emby, { pager(path, query) {
     assert.equal(query.get('IncludeItemTypes'), 'Movie');
     assert.equal(query.get('ParentId'), b);
+    if (query.has('VideoTypes')) return Response.json({ Items: [] });
     if (path === 'Tags') {
       const start = Number(query.get('StartIndex'));
       offsets.push(start);
@@ -651,6 +699,7 @@ test('filter scopes follow photo, album, collection, playlist and trailer pages 
         assert.equal(query.get('Recursive'), 'true');
         if (path === 'Items/Filters2') return Response.json({ Genres: [], Years: [2018], Tags: ['Lake'], OfficialRatings: [] });
         if (type === 'Trailer') {
+          if (query.has('VideoTypes')) return Response.json({ Items: [] });
           const page = mediaMenu(path, query);
           if (page) return page;
         }

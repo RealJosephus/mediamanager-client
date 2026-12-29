@@ -8605,7 +8605,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     const fields = [...node.querySelectorAll('.choice-trigger, input')];
     const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return fields.length === 20 && fields.every(field => {
+    return fields.length === 21 && fields.every(field => {
       const rect = field.getBoundingClientRect();
       return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
         getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
@@ -8684,6 +8684,7 @@ test('restores a filtered home, browses the selected library and renews an expir
   await chooseFilter('Parental rating', ['PG', 'PG-13']);
   await chooseFilter('Audio language', ['English (eng)']);
   await chooseFilter('Subtitle language', ['Japanese (jpn)']);
+  await chooseFilter('Disc format', ['Blu-ray', 'ISO']);
   await chooseFilter('Container', ['Matroska']);
   await chooseFilter('Audio codec', ['AAC']);
   await chooseFilter('Audio channel layout', ['Stereo']);
@@ -8704,11 +8705,12 @@ test('restores a filtered home, browses the selected library and renews an expir
   assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Duplicates in each library',
     'Metadata lock · Unlocked', 'Has fields · Overview', 'Missing fields · IMDb · TMDB', 'Genres Drama, History', 'Tags Alpine',
     'Studios A & B, Ocean Films', 'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)',
-    'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT',
+    'Disc format Blu-ray, ISO', 'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT',
     '4K', 'Must include Subtitles, Special features']);
   const combined = reads.find(url => url.pathname === '/emby/Items' && url.searchParams.get('Years') === '1901').searchParams;
   assert.equal(combined.get('IsDuplicate'), 'true');
   assert.equal(combined.get('StudioIds'), '3'.repeat(32) + ',' + '4'.repeat(32));
+  assert.equal(combined.get('VideoTypes'), 'BluRay,Iso');
   assert.deepEqual(['HasOverview', 'HasImdbId', 'HasTmdbId', 'HasOfficialRating', 'IsLocked'].map(key => combined.get(key)),
     ['true', 'false', 'false', null, 'false']);
   assert.equal(combined.get('GroupItemsIntoCollections'), 'false');

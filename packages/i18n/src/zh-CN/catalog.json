@@ -103,6 +103,7 @@
   "resolution": "分辨率",
   "sd": "标清",
   "hd": "高清",
+  "discFormats": "光盘格式",
   "featureList": "必须包含",
   "featureExtras": "花絮",
   "featureSongs": "主题曲",

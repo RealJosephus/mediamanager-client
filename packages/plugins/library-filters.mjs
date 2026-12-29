@@ -13,6 +13,14 @@ const videoFormats = [['videoCodecs', 'VideoCodecs'], ['subtitleCodecs', 'Subtit
 /** @type {[Facet, string]} */
 const rangeFormat = ['videoRanges', 'ExtendedVideoTypes'];
 const hdrTypes = ['DolbyVision', 'Hdr10', 'Hdr10Plus', 'HyperLogGamma'];
+const discFormats = [{ value: 'Dvd', label: 'DVD' }, { value: 'BluRay', label: 'Blu-ray' }, { value: 'Iso', label: 'ISO' }];
+/** @param {string} types */
+const supportsDisc = types => ['Movie', 'Video', 'MusicVideo', 'Episode', 'Trailer', 'Movie,Series'].includes(types);
+
+/** @param {Record<string, unknown>} item @param {readonly string[]} formats */
+export function matchesDisc(item, formats) {
+  return formats.some(type => item.VideoType === type || item.VideoType === 'Iso' && item.IsoType === type);
+}
 
 /** @param {unknown} entries @param {'years' | 'ids' | 'languages' | 'names' | 'tokens'} format */
 function choices(entries, format) {
@@ -49,6 +57,7 @@ export async function fetchFilters({ variant, modern, native, extendedVideo, use
       genres: choices(data.Genres, modern ? 'ids' : 'names'),
       years: choices(data.Years ?? additional.Years, 'years'), ratings: choices(data.OfficialRatings ?? additional.OfficialRatings, 'names'),
       tags: choices(data.Tags, 'names'), studios,
+      ...(supportsDisc(types) && { discFormats: discFormats.map(choice => ({ ...choice })) }),
       ...(modern && { audioLanguages: choices(data.AudioLanguages ?? [], 'languages'),
         subtitleLanguages: choices(data.SubtitleLanguages ?? [], 'languages') }),
       ...media,
@@ -105,16 +114,45 @@ export async function fetchFilters({ variant, modern, native, extendedVideo, use
     return Object.fromEntries(await Promise.all(fields.map(async ([name, endpoint, stream]) =>
       [name, await collect((native ? 'emby/' : '') + endpoint, 'tokens', stream)])));
   }
-  const [genres, tags, studios, years, ratings, media] = await Promise.all([
+  // Emby has no disc directory. Check each option against an actual item
+  // in this library. A server ignoring VideoTypes will return an unrelated
+  // item for at least one of the mutually exclusive DVD and Blu-ray queries.
+  async function discs() {
+    if (!supportsDisc(types)) return {};
+    const matches = await Promise.all(discFormats.map(async choice => {
+      const query = new URLSearchParams(params.toString());
+      for (const [key, value] of Object.entries({ VideoTypes: choice.value, StartIndex: '0', Limit: '1',
+        EnableImages: 'false', EnableUserData: 'false', EnableTotalRecordCount: 'false', GroupItemsIntoCollections: 'false',
+        SortBy: 'SortName', SortOrder: 'Ascending' })) query.set(key, value);
+      let response;
+      try { response = await get('Users/' + encodeURIComponent(userId) + '/Items?' + query); }
+      catch (error) {
+        if (/** @type {{status?: number}} */ (error)?.status === 400) return false;
+        throw error;
+      }
+      const items = record(response).Items;
+      if (!Array.isArray(items)) throw Error('response');
+      if (!items.length) return;
+      return items.length === 1 && matchesDisc(record(items[0]), [choice.value]) ? { ...choice } : false;
+    }));
+    return matches.includes(false) ? {} : { discFormats: matches.flatMap(choice => choice ? [choice] : []) };
+  }
+  const [genres, tags, studios, years, ratings, media, disc] = await Promise.all([
     collect(music ? 'MusicGenres' : 'Genres', 'ids'), collect('Tags', 'ids'), collect('Studios', 'ids'),
-    collect('Years', 'years'), collect('OfficialRatings', 'names'), formats(),
+    collect('Years', 'years'), collect('OfficialRatings', 'names'), formats(), discs(),
   ]);
-  return { genres, tags, studios, years, ratings, ...media };
+  return { genres, tags, studios, years, ratings, ...media, ...disc };
 }
 
 /** @param {URLSearchParams} params @param {NonNullable<Query['filters']>} filters @param {boolean} variant */
 function videoFilters(params, filters, variant) {
   const { resolution, videoFeatures } = filters;
+  const discs = filters.discFormats;
+  if (discs !== undefined) {
+    if (!supportsDisc(params.get('IncludeItemTypes') ?? '') || !Array.isArray(discs) || !discs.length ||
+      discs.length !== new Set(discs).size || discs.some(value => !discFormats.some(row => row.value === value))) throw Error('request');
+    params.set('VideoTypes', discs.join(','));
+  }
   if (resolution !== undefined) {
     if (variant) {
       // The Web client uses inclusive width intervals, including for 4K.

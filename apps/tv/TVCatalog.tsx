@@ -237,7 +237,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               loading={facets.loading} retry={facets.retry} />}
             {facets.menus.map(({ name, title, choices }) => <TVChoices key={name} label={t(title)} multiple
               disabled={false} selected={draft[name] ?? []} choices={choices}
-              choose={next => edit({ ...draft, [name]: next.length ? next : undefined })} />)}
+              choose={next => edit(facets.select(draft, name, next))} />)}
             {(film || catalogResultTab(tab, draft) === 'episodes') && <>
               {!!video.resolutions.length && <TVChoices label={t('catalog:resolution')} disabled={false} choices={video.resolutions}
                 selected={[draft.resolution ?? 'any']} choose={next => edit({ ...draft, resolution: video.resolution(next[0]) })} />}

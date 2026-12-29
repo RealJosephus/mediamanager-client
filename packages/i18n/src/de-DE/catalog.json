@@ -103,6 +103,7 @@
   "resolution": "Auflösung",
   "sd": "SD",
   "hd": "HD",
+  "discFormats": "Disc-Format",
   "featureList": "Muss enthalten",
   "featureExtras": "Extras",
   "featureSongs": "Titelmusik",

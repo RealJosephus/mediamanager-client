@@ -11,10 +11,16 @@ type Choice = { label: string; value: string };
 export const facetTitles = {
   genres: 'catalog:genres', tags: 'catalog:tags', studios: 'catalog:studios', years: 'catalog:year', ratings: 'catalog:parental',
   audioLanguages: 'catalog:trackLanguages', subtitleLanguages: 'catalog:captionLanguages',
+  discFormats: 'catalog:discFormats',
   containers: 'catalog:containers', audioCodecs: 'catalog:audioCodecs', audioLayouts: 'catalog:audioLayouts',
   videoCodecs: 'catalog:videoCodecs', videoRanges: 'catalog:videoRanges', subtitleCodecs: 'catalog:subtitleCodecs',
 } as const satisfies Record<SourceLibraryFacet, string>;
 export const facetNames = Object.keys(facetTitles) as SourceLibraryFacet[];
+
+export function selectLibraryFacet(previous: Filters, name: SourceLibraryFacet, values: readonly string[]): Filters {
+  return { ...previous, [name]: values.length ? values : undefined,
+    ...(name === 'discFormats' && values.length && { groupCollections: undefined }) };
+}
 
 // Display names can be shared across libraries. Source-specific identifiers
 // never leave the scope that resolved them, including after a refresh.
@@ -96,7 +102,7 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
   const menus = useMemo(() => current ? mergeLibraryFilters(current.facets, pinned, collator) : [],
     [current, pinned?.genreId, pinned?.tagId, pinned?.studioId, collator]);
   return {
-    menus, loading: open && current?.attempt !== attempt,
+    menus, select: selectLibraryFacet, loading: open && current?.attempt !== attempt,
     failed: current?.failed.map(target => home.sourceName(target.slot)) ?? [],
     retry() {
       if (current?.failed.some(target => target.presentationState)) home.refresh();

@@ -258,7 +258,8 @@ export function catalogMetadataChoices(targets: readonly MetadataTarget[], t: ty
       return { ...previous, metadataLocked, groupCollections: metadataLocked === undefined ? previous.groupCollections : undefined };
     },
     canGroup(filters: CatalogSelection) {
-      return !filters.duplicates && filters.metadataLocked === undefined && !filters.hasMetadata?.length && !filters.missingMetadata?.length;
+      return !filters.duplicates && !filters.discFormats?.length && filters.metadataLocked === undefined &&
+        !filters.hasMetadata?.length && !filters.missingMetadata?.length;
     },
   };
 }

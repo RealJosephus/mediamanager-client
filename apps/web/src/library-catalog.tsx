@@ -694,7 +694,7 @@ function FilterPanel({ values, change, facets, film, playbackFilter, group, hdr,
         {facets.menus.map(({ name, title, choices }) => <MultiChoiceMenu<string> key={name}
           label={t(title)} placeholder={t('catalog:any')} choices={choices} value={values[name] ?? []}
           searchKeywords={choices.length >= 10 ? row => row.value : undefined}
-          onChange={next => change({ ...values, [name]: next.length ? next : undefined })} />)}
+          onChange={next => change(facets.select(values, name, next))} />)}
         {film && <>
           {!!video.resolutions.length && <ChoiceMenu<string> label={t('catalog:resolution')} choices={video.resolutions}
             value={values.resolution ?? 'any'} onChange={next => change({ ...values, resolution: video.resolution(next) })} />}
