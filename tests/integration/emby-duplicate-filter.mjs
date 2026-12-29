@@ -31,7 +31,7 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
     const tags = imdb ? '<uniqueid type="imdb">' + imdb + '</uniqueid><uniqueid type="tmdb">' + tmdb +
       '</uniqueid><imdbid>' + imdb + '</imdbid><tmdbid>' + tmdb + '</tmdbid>' : '';
     await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>' + year + '</year>' +
-      tags + '<lockdata>true</lockdata></movie>');
+      tags + '<tag>Control ' + label + '</tag><lockdata>true</lockdata></movie>');
     for (const suffix of label === 'edition' ? [' - Original', ' - Alternative'] : ['']) {
       await copyFile(file, join(folder, stem + suffix + '.mp4'));
     }
@@ -41,27 +41,35 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   const read = async (extra, route = 'Users/' + userId + '/Items') =>
     (await admin(route + '?' + new URLSearchParams({ ...query, ...extra }))).json();
   await admin('Library/Refresh', 'POST');
-  const expected = new Map();
-  for (const [, title] of cases) expected.set(title, (expected.get(title) ?? 0) + 1);
+  // The unfiltered user grid folds films with the same provider ids into
+  // a single presentation. Resolve each independently, before asking which
+  // records the server considers duplicates. Names are not identities.
   let observed;
-  const movies = await eventually('the independently scanned duplicate controls', async () => {
-    const page = await read({});
-    const rows = page.Items.filter(row => expected.has(row.Name));
-    const counts = [...expected].map(([title, count]) => [title, rows.filter(row => row.Name === title).length, count]);
-    const progress = JSON.stringify({ total: page.TotalRecordCount, counts });
+  const controls = await eventually('the ten independent movie tags', async () => {
+    const page = await read({ UserId: userId, EnableUserData: 'false', Fields: 'ItemCounts', Limit: '200' }, 'Tags');
+    const ids = cases.map(([key]) => page.Items.filter(row => row.Name === 'Control ' + key).map(row => row.Id));
+    const progress = JSON.stringify({ tags: ids.map(row => row.length) });
     if (progress !== observed) t.diagnostic(progress);
     observed = progress;
-    return counts.every(([, found, needed]) => found >= needed) && rows;
+    return ids.every(row => row.length === 1 && row[0]) && ids.flat();
   });
+  assert.equal(new Set(controls).size, cases.length);
+  const movies = [];
   const identities = new Map();
-  for (const movie of movies) {
+  for (const [index, control] of controls.entries()) {
+    const sample = cases[index];
+    const page = await read({ TagIds: control, GroupItemsIntoCollections: 'false' });
+    assert.equal(page.TotalRecordCount, 1, sample[0]);
+    assert.equal(page.Items.length, 1, sample[0]);
+    const [movie] = page.Items;
+    movies.push(movie);
     // A user-scoped list can omit the physical path. Use the complete admin
     // item for identification, then compare only server ids on later pages.
     const detail = await (await admin('Users/' + userId + '/Items/' + movie.Id)).json();
     const paths = [detail.Path, ...(detail.MediaSources ?? []).map(source => source.Path)];
     const key = paths.map(path => /(?:^|[\\/])Identity ([a-z-]+)[\\/]/u.exec(path ?? '')?.[1]).find(Boolean);
-    const sample = cases.find(([label]) => label === key);
-    assert.ok(sample, 'Unexpected movie location for ' + movie.Name);
+    assert.equal(detail.Id, movie.Id);
+    assert.equal(key, sample[0], 'Unexpected movie location for ' + movie.Name);
     assert.equal(movie.Name, sample[1]);
     if (sample[3]) {
       const providers = new Map(Object.entries(detail.ProviderIds ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
@@ -75,7 +83,7 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   assert.deepEqual(new Set(identities.values()), new Set(cases.map(([key]) => key)));
   const label = row => identities.get(row.Id);
   const project = rows => rows.filter(label).map(row => [label(row), row.Id, row.ProviderIds, row.MediaSources?.length]);
-  t.diagnostic(JSON.stringify({ controls: project(movies) }));
+  t.diagnostic(JSON.stringify({ controls: project(movies), ordinary: project((await read({})).Items) }));
   const scope = { IsDuplicate: 'true' };
   const filtered = await read(scope);
   const matched = new Set(filtered.Items.map(label));
