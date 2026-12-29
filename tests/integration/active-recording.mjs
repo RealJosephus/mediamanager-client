@@ -16,7 +16,7 @@ async function until(read, message, signal) {
   assert.fail(message);
 }
 
-async function decodeRecordingSegment(t, stream, address, append) {
+function playlistReader(t, address) {
   const signal = AbortSignal.any([t.signal, AbortSignal.timeout(60000)]);
   const read = async url => {
     assert.equal(url.origin, address);
@@ -30,6 +30,19 @@ async function decodeRecordingSegment(t, stream, address, append) {
     assert.ok(path);
     return new URL(path, base);
   };
+  return { signal, read, first };
+}
+
+function decodeFrames(input) {
+  const probe = execFileSync('ffprobe', ['-v', 'error', '-count_frames',
+    '-show_entries', 'stream=codec_name,nb_read_frames', '-of', 'json', 'pipe:0'],
+  { input, timeout: 15000 });
+  const { streams } = JSON.parse(probe.toString());
+  for (const codec of ['h264', 'aac']) assert.ok(streams.some(row => row.codec_name === codec && Number(row.nb_read_frames) > 0), codec);
+}
+
+async function decodeRecordingSegment(t, stream, address, append) {
+  const { signal, read, first } = playlistReader(t, address);
   assert.ok(stream.isHls);
   const master = new URL(stream.url);
   const variant = first(await (await read(master)).text(), master);
@@ -52,11 +65,7 @@ async function decodeRecordingSegment(t, stream, address, append) {
   const decode = async path => {
     const media = await data(path);
     assert.ok(media.includes('moof') && media.includes('mdat'));
-    const probe = execFileSync('ffprobe', ['-v', 'error', '-count_frames',
-      '-show_entries', 'stream=codec_name,nb_read_frames', '-of', 'json', 'pipe:0'],
-    { input: Buffer.concat([init, media]), timeout: 15000 });
-    const { streams } = JSON.parse(probe.toString());
-    for (const codec of ['h264', 'aac']) assert.ok(streams.some(row => row.codec_name === codec && Number(row.nb_read_frames) > 0), codec);
+    decodeFrames(Buffer.concat([init, media]));
   };
   assert.ok(original.segments.length > 0 && original.seconds < 24);
   await decode(original.segments[0]);
@@ -69,6 +78,41 @@ async function decodeRecordingSegment(t, stream, address, append) {
   }, 'The HLS playlist did not include the new tuner input', signal);
   await decode(extended.segments.at(-1));
   t.diagnostic('Decoded H.264 and AAC from a growing fMP4 playlist (' + original.seconds + ' to ' + extended.seconds + ' seconds)');
+}
+
+async function verifyTunedChannel(t, address, recorder, channelId, requests, append) {
+  const { read, first } = playlistReader(t, address);
+  const stream = await recorder.prepareLiveChannel(channelId, ['application/vnd.apple.mpegurl'], false);
+  let liveId;
+  try {
+    assert.ok(stream.isLive && stream.isHls && stream.mediaSourceId);
+    const master = new URL(stream.url);
+    liveId = master.searchParams.get('LiveStreamId');
+    assert.ok(liveId);
+    assert.equal(master.searchParams.get('PlaySessionId'), stream.id);
+    assert.equal(master.searchParams.get('MediaSourceId'), stream.mediaSourceId);
+    assert.equal(await recorder.liveMedia(stream.id), undefined);
+    await recorder.beginLiveStreamRead(stream.id);
+    const variant = first(await (await read(master)).text(), master);
+    append();
+    const playlist = await (await read(variant)).text();
+    assert.ok(!playlist.includes('#EXT-X-ENDLIST'));
+    const segment = first(playlist, variant);
+    const data = Buffer.from(await (await read(segment)).arrayBuffer());
+    assert.ok(data.length && data[0] === 0x47 && data.length % 188 === 0);
+    decodeFrames(data);
+    await recorder.update(stream.id, 'start', 0, false);
+    const [stats, concurrent] = await Promise.all([recorder.liveMedia(stream.id), recorder.liveMedia(stream.id)]);
+    assert.deepEqual([stats?.videoCodec, stats?.width, stats?.height], ['h264', 128, 72]);
+    assert.ok(stats.tracks.some(track => track.kind === 'audio' && track.codec === 'aac'));
+    assert.deepEqual(concurrent, stats);
+    await recorder.update(stream.id, 'progress', 2, false);
+    assert.deepEqual(await recorder.liveMedia(stream.id), stats);
+    assert.deepEqual(requests.probes, [{ LiveStreamId: liveId }]);
+  } finally { await recorder.update(stream.id, 'stop', 2, true); }
+  assert.deepEqual(requests.stops, [[channelId, stream.id, stream.mediaSourceId, liveId]]);
+  assert.equal(await recorder.liveMedia(stream.id), undefined);
+  assert.equal(requests.probes.length, 1);
 }
 
 export async function activeRecording(t, { address, username, password, media, file, read, save }) {
@@ -103,13 +147,20 @@ export async function activeRecording(t, { address, username, password, media, f
   const jellyfin = await connectJellyfin({ address, username, password, deviceId: randomUUID(), version: '1' });
   t.after(() => jellyfin.signOut());
   const deletes = [];
+  const requests = { probes: [], stops: [] };
   const origin = 'http://127.0.0.1:' + tuner.address().port;
   return {
     url: origin + '/original.ts',
     publish(text) { channels = text; return origin + '/channels.m3u'; },
     async fetch(input, init) {
-      if (init?.method === 'DELETE' && new URL(input).pathname.startsWith('/LiveTv/')) {
-        deletes.push([new URL(input).pathname, new Headers(init.headers).get('if-match')]);
+      const { pathname } = new URL(input);
+      if (init?.method === 'DELETE' && pathname.startsWith('/LiveTv/')) {
+        deletes.push([pathname, new Headers(init.headers).get('if-match')]);
+      }
+      if (init?.method === 'POST' && pathname === '/LiveStreams/MediaInfo') requests.probes.push(JSON.parse(init.body));
+      if (init?.method === 'POST' && pathname === '/Sessions/Playing/Stopped') {
+        const { ItemId, PlaySessionId, MediaSourceId, LiveStreamId } = JSON.parse(init.body);
+        if (LiveStreamId) requests.stops.push([ItemId, PlaySessionId, MediaSourceId, LiveStreamId]);
       }
       return fetch(input, init);
     },
@@ -192,6 +243,14 @@ export async function activeRecording(t, { address, username, password, media, f
         const saved = await recorder.openDownload(id, edition.downloadId ?? edition.id, { signal: t.signal });
         assert.equal(saved.status, 200);
         assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes);
+        await verifyTunedChannel(t, address, recorder, channelId, requests, () => {
+          assert.equal(opened, 2);
+          assert.equal(writers.size, 1);
+          for (const writer of writers) writer.write(bytes.subarray(split));
+        });
+        await until(() => writers.size === 0, 'Stopping live playback did not release its tuner', t.signal);
+        assert.equal(opened, 2, 'Track inspection opened a second tuner');
+        t.diagnostic('Decoded the live MPEG-TS segment and inspected the input tracks on the same tuner');
       } catch (reason) {
         t.diagnostic(JSON.stringify({ opened, activeInputs: writers.size, scheduled }));
         if (scheduled) {
