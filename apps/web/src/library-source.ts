@@ -1,5 +1,5 @@
 import type { VideoClient } from '@mediamanager/app-state/video';
-import type { DownloadSelection } from '@mediamanager/app-state/offline-editions';
+import type { DownloadRequest } from '@mediamanager/app-state/offline-editions';
 import type { HomeClient } from '@mediamanager/app-state/home';
 import type { PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { PlaybackPluginInfo, PlaybackPluginPreference } from '@mediamanager/app-state/playback-plugins';
@@ -31,7 +31,7 @@ type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDo
   downloadsAvailable(): boolean;
   listDownloads(slotId: string): Promise<DownloadEntry[]>;
   verifyDownloads(slotId: string): Promise<void>;
-  startDownload(item: DownloadSelection): Promise<void>;
+  startDownload(item: DownloadRequest): Promise<void>;
   resumeDownload(key: DownloadKey): Promise<void>;
   pauseDownload(key: DownloadKey): Promise<void>;
   removeDownload(key: DownloadKey, expected: string): Promise<void>;

@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
 import type { DownloadEntry, DownloadItem } from './offline-media';
-import { downloadSequence, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
+import { downloadRepairs, type DownloadRequest } from '@mediamanager/app-state/offline-editions';
 import { downloadStatus, matchesDownload, transferring, useDownloadEntries, type DownloadTarget } from './download-entries';
 import { focusAndReveal } from './gamepad-navigation';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
@@ -24,8 +24,8 @@ type Source = ReturnType<typeof openLibrarySource>;
 export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings, target, repair }: {
   settings?: DownloadItem['playbackSettings']; target?: DownloadTarget;
   source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void;
-  starting: boolean; startFailed?: { item: DownloadItem; reason: 'parts' | 'forbidden' | 'request'; retry(): void };
-  repair(selection: DownloadSelection): void;
+  starting: boolean; startFailed?: { item: DownloadRequest; reason: 'parts' | 'forbidden' | 'request'; retry(): void };
+  repair(selection: DownloadRequest): void;
 }) {
   const t = useMessages();
   const { formatLocale } = useDeviceFormats();
@@ -126,13 +126,10 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t(startFailed.reason === 'parts'
           ? 'library:partsUnavailable' : startFailed.reason === 'forbidden' ? 'library:downloadForbidden' : 'library:downloadError')}
           hint={startFailed.item.title} retry={startFailed.retry} />}
-        {!loadFailed && !starting && !startFailed && entries?.map(entry => {
-          const { item } = entry;
-          if (item.part?.number !== 1 || !downloadSequence(entry, entries).incomplete) return null;
-          const partCount = item.part.count;
-          return <RetryNotice key={entry.removalRevision} emptyIcon="download" message={t('library:offlinePartMissing')}
-            hint={item.title + ' · ' + item.edition} retry={() => repair({ ...item, partCount })} />;
-        })}
+        {!loadFailed && !starting && !startFailed && entries && downloadRepairs(entries).map(item =>
+          <RetryNotice key={JSON.stringify([item.slotId, item.itemId, item.versionId, item.mediaSourceId])}
+            emptyIcon="download" message={t('library:offlinePartMissing')}
+            hint={item.title + ' · ' + item.edition} retry={() => repair(item)} />)}
         {loadFailed ? <RetryNotice emptyIcon="download" message={t('library:downloadError')} pending={retrying} retry={retry} />
           : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
           : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />

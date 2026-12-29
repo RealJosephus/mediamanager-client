@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
 import { DeviceMediaStore, deviceDownloads } from '../../packages/app-state/src/device-downloads.ts';
-import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads, saveEdition } from '../../packages/app-state/src/offline-editions.ts';
+import { downloadableEdition, downloadRepairs, downloadSequence, followsDownload, missingDownloads, planDownloads, saveEdition } from '../../packages/app-state/src/offline-editions.ts';
 import { videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
 import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
@@ -356,6 +356,7 @@ test('one offline edition follows all ordered pages, stores only file keys and r
   await save(first);
   await save(third);
   const incomplete = await worker().list('alice');
+  assert.equal(downloadRepairs(incomplete).length, 1);
   assert.deepEqual(missingDownloads(files, incomplete), [second]);
   assert.ok(downloadSequence(incomplete.find(row => row.item.itemId === first.itemId)!, incomplete).incomplete);
   await save(second);
@@ -366,6 +367,22 @@ test('one offline edition follows all ordered pages, stores only file keys and r
   assert.ok(followsDownload(opened[1]!.item, opened[2]!.item));
   const ready = await worker().list('alice');
   assert.deepEqual(missingDownloads(files, ready), []);
+  assert.deepEqual(downloadRepairs(ready), []);
+  const withoutHead = ready.filter(entry => entry.item.itemId !== first.itemId);
+  const repairs = downloadRepairs(withoutHead);
+  assert.equal(repairs.length, 1);
+  assert.deepEqual(repairs[0], { ...first.part!.root, slotId: 'alice', title: second.title,
+    edition: second.edition, repair: true, partCount: 3 });
+  const started: DownloadItem[] = [];
+  const repair = (entries: typeof ready) => saveEdition(client, repairs[0]!, () => true,
+    async () => entries, async file => { started.push(file); });
+  const changed = withoutHead.map(entry => ({ ...entry, item: { ...entry.item, itemId: 'obsolete-' + entry.item.itemId } }));
+  await assert.rejects(repair(changed), /parts/);
+  await assert.rejects(repair([]), /parts/);
+  await assert.rejects(repair(withoutHead.map(entry => ({ ...entry, item: { ...entry.item, slotId: 'bob' } }))), /parts/);
+  assert.deepEqual(started, []);
+  await repair(withoutHead);
+  assert.deepEqual(started, [first]);
   const head = ready.find(row => row.item.itemId === first.itemId)!;
   assert.deepEqual(downloadSequence(head, ready), { entry: head, incomplete: false });
   const stale = { ...first, part: { ...first.part!, next: { itemId: 'other', versionId: 'other' } } };

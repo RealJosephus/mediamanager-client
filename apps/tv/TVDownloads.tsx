@@ -5,7 +5,7 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
-import { downloadSequence, followsDownload, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
+import { downloadRepairs, downloadSequence, followsDownload, type DownloadRequest, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
 import { sameFile, type DownloadEntry, type DownloadItem } from '@mediamanager/app-state/offline-model';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { Action, ConfirmationDialog, PanelHeading } from './Action';
@@ -183,7 +183,8 @@ export function TVDownloads({ store, slots, page, close, insets }: {
     item.part && t('library:downloadPart', { part: item.part.number, total: item.part.count })].filter(Boolean).join(' · ');
   const selection = page.selection?.slotId === slot ? page.selection : undefined;
   const target = selection && entries?.find(entry => sameFile(entry.item, selection));
-  const repair = selection && entries && (!target || downloadSequence(target, entries).incomplete);
+  const repairs: DownloadRequest[] = entries ? downloadRepairs(entries) : [];
+  if (selection && entries && !target && !repairs.some(item => sameFile(item, selection))) repairs.push(selection);
   return <View style={insets} className="flex-1 bg-canvas gap-4">
     <PanelHeading title={t('library:downloads')} close={close} />
     {Platform.OS === 'ios' && <Text className="text-secondary text-lg">{t('home:deviceStorage')}</Text>}
@@ -197,8 +198,10 @@ export function TVDownloads({ store, slots, page, close, insets }: {
       {failed && <Action label={t('common:retry')} description={t('library:downloadError')} press={retry} />}
       {!failed && (!entries || opening || starting && !entries.length) && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
       {entries && !entries.length && !starting && <Text className="text-secondary text-xl">{t('library:noDownloads')}</Text>}
-      {repair && selection && !starting && <Action icon="download" label={t('library:saveOffline')} description={label(selection)}
-        press={() => { startingNow(true); manage(store.start(selection).finally(() => startingNow(false))); }} />}
+      {!starting && repairs.map(item => <Action key={JSON.stringify([item.slotId, item.itemId, item.versionId, item.mediaSourceId])}
+        icon="download" label={t('library:saveOffline')} disabled={opening}
+        description={'repair' in item ? [item.title, item.edition, t('library:offlinePartMissing')].join(' · ') : label(item)}
+        press={() => { startingNow(true); manage(store.start(item).finally(() => startingNow(false))); }} />)}
       {entries?.map(entry => {
         const { item, state, bytes, total } = entry;
         const ready = state === 'ready', active = running(entry);

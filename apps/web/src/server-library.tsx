@@ -43,7 +43,7 @@ import {
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
 import { LibraryDownloads } from './library-downloads';
-import { downloadableEdition, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
+import { downloadableEdition, type DownloadRequest } from '@mediamanager/app-state/offline-editions';
 import { DownloadAction } from './download-action';
 import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
@@ -202,7 +202,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>();
   const [localResult, setLocalResult] = useState<{ item: DownloadItem; file?: File }>();
-  const [downloadStart, setDownloadStart] = useState<{ item: DownloadSelection; failed?: 'parts' | 'forbidden' | 'request' }>();
+  const [downloadStart, setDownloadStart] = useState<{ item: DownloadRequest; failed?: 'parts' | 'forbidden' | 'request' }>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicTarget, setMusicTarget] = useState<CatalogCard>();
   const [liveTarget, setLiveTarget] = useState<CatalogCard>();
@@ -966,7 +966,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     // Cancel even an in-flight start so an inline movie cannot begin behind downloads.
     void run(async () => { await release.current?.(); }, () => { setAutoplay(false); action(); });
   }
-  function saveOffline(item: DownloadSelection) {
+  function saveOffline(item: DownloadRequest) {
     const worker = source.current;
     if (!worker) return;
     showDownloads(item);
