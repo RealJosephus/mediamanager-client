@@ -1846,6 +1846,45 @@ test('frame selection remains bound to one document through changes in media and
   await api.closeTab(tabId);
 });
 
+test('reader progress cannot supersede a shader decision or undo a failed revocation', async () => {
+  const { transport, storage } = environment();
+  let blocked = false;
+  transport.storage = slot => {
+    const data = storage(slot);
+    return { ...data, async delete(key) {
+      if (key === '@host/video-shaders' && blocked) throw Error('Storage busy');
+      await data.delete(key);
+    } };
+  };
+  const active = new Set<string>();
+  transport.frames = { initialization: '', async inspect() { return { status: 'available' }; },
+    async select(id) { active.add(id); return { active: true, protectedContentBypassed: false }; },
+    close(id) { active.delete(id); } };
+  const host = await createWebEngine(transport), api = host.controller;
+  const { tabId } = await api.openTab({ url: 'https://movie.example/' });
+  await api.readTab(tabId);
+  const video = () => api.setFrameCaptureTarget!(tabId, 'webgpu-canvas');
+  const preferences = host.shaderPreferences('default'), book = host.readerStorage('default', 'e'.repeat(32));
+  const choice = { provider: 'color', preset: 'scale', values: {}, allowSdr: true };
+  const off = { provider: '', preset: '', values: {}, allowSdr: false };
+  await preferences.write(choice);
+  assert.ok((await video()).active);
+  blocked = true;
+  await Promise.all([assert.rejects(preferences.write(off), /Storage busy/), book.set('position', '2')]);
+  assert.equal(active.size, 0);
+  assert.deepEqual(await preferences.read(), off);
+  await assert.rejects(video(), /consent/);
+  blocked = false;
+  await Promise.all([preferences.write(choice), book.set('position', '3')]);
+  assert.equal(await book.get('position'), '3');
+  assert.deepEqual(await preferences.read(), choice);
+  assert.ok((await video()).active);
+  await Promise.all([preferences.write(choice), preferences.write(off), book.delete('position')]);
+  assert.equal(await book.get('position'), null);
+  await assert.rejects(video(), /consent/);
+  await api.closeTab(tabId);
+});
+
 test('frame consent is a host-only profile setting and cannot survive profile deletion or private teardown', async () => {
   const { transport, storage } = environment();
   const active = new Set<string>();
