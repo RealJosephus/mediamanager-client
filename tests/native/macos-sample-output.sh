@@ -6,10 +6,11 @@ out=$2
 mkdir -p "$out"
 clang -fobjc-arc -mmacosx-version-min=14.4 "$(dirname "$0")/macos-sample-output.m" \
   -I"$prefix/include" -L"$prefix/lib" -Wl,-rpath,"$prefix/lib" -lmpv \
-  -framework AppKit -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo \
+  -framework AppKit -framework QuartzCore -framework AVFoundation -framework AVKit -framework CoreMedia -framework CoreVideo \
   -o "$out/check-samples"
 otool -L "$out/check-samples"
 shasum -a 256 "$prefix/lib/libmpv.dylib" apps/tauri/ios/{vo_avsamplebuffer.m,ImageSample.h} \
+  apps/tauri/desktop/src/picture_in_picture.m \
   apps/tauri/playback/apple/SamplePixels.h tools/patches/mpv-apple-sample-output.patch > "$out/inputs.sha256"
 
 node tests/native/dual-subtitles.mjs "$out"

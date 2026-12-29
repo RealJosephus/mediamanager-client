@@ -9,7 +9,7 @@
 // Each request gets a distinct display layer. Late system callbacks cannot
 // control a replacement movie, even when it uses the same NSView.
 typedef void (*MMEvent)(void *layer, uint32_t event, double value);
-enum { MMStarted = 1, MMEnded, MMFailed, MMPlay, MMPause, MMSkip, MMRefresh };
+enum { MMStarted = 1, MMEnded, MMFailed, MMPlay, MMPause, MMSkip, MMRefresh, MMPresenterStop };
 static char sessionKey;
 
 // Some macOS releases accept an AVKit sample source without ever consulting
@@ -103,9 +103,13 @@ API_AVAILABLE(macos(12.0))
 - (void)send:(uint32_t)event forController:(id)controller
       value:(double)value completion:(void (^)(void))completion {
     dispatch_async(dispatch_get_main_queue(), ^{
+        // A system dismissal may have begun after this callback was
+        // queued. Only the explicit presenter Stop and final notification
+        // can still mutate playback, never a delayed Play or Skip.
         if (controller && (self.controller == controller || self.presenter == controller)
-            && (self.started || event == MMEnded))
-            self.event((__bridge void *)self.layer, event, value);
+            && (event == MMEnded || (self.started && (!self.dismissing || event == MMPresenterStop)))
+            && (event != MMSkip || (self.seekable && isfinite(value))))
+            self.event((__bridge void *)self.layer, event == MMPresenterStop ? MMPause : event, value);
         if (completion) completion();
     });
 }
@@ -239,6 +243,7 @@ API_AVAILABLE(macos(12.0))
 
 - (BOOL)pipShouldClose:(id)presenter {
     if (presenter == self.presenter) {
+        self.dismissing = YES;
         [self prepareReturn];
         [self.view.window deminiaturize:nil];
         [self.view.window makeKeyAndOrderFront:nil];
@@ -263,7 +268,7 @@ API_AVAILABLE(macos(12.0))
 - (void)pipActionStop:(id)presenter {
     if (presenter != self.presenter) return;
     self.dismissing = YES;
-    [self send:MMPause forController:presenter value:0 completion:nil];
+    [self send:MMPresenterStop forController:presenter value:0 completion:nil];
 }
 
 - (void)pipAction:(id)presenter skipInterval:(NSTimeInterval)interval {
@@ -271,7 +276,7 @@ API_AVAILABLE(macos(12.0))
 }
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
-    if (controller != self.controller) return;
+    if (controller != self.controller || self.dismissing) return;
     self.started = YES;
     [self send:MMStarted forController:controller value:0 completion:nil];
 }
@@ -282,7 +287,13 @@ API_AVAILABLE(macos(12.0))
         [self failStart:[NSString stringWithFormat:@"failed (%@ %ld)", error.domain, (long)error.code]];
 }
 
+- (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller == self.controller) self.dismissing = YES;
+}
+
 - (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller != self.controller) return;
+    self.dismissing = YES;
     [self send:MMEnded forController:controller value:0 completion:nil];
 }
 
@@ -290,6 +301,7 @@ API_AVAILABLE(macos(12.0))
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completion {
     NSWindow *window = controller == self.controller ? self.view.window : nil;
     if (window) {
+        self.dismissing = YES;
         [window deminiaturize:nil];
         [window makeKeyAndOrderFront:nil];
         [NSApp activateIgnoringOtherApps:YES];
@@ -298,12 +310,12 @@ API_AVAILABLE(macos(12.0))
 }
 
 - (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)controller {
-    if (!self.view || self.presenter || (self.controller && self.controller != controller)) return YES;
+    if (!self.view || self.dismissing || self.presenter || (self.controller && self.controller != controller)) return YES;
     return self.paused;
 }
 
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)controller {
-    if (!self.view || self.presenter || (self.controller && self.controller != controller)) return kCMTimeRangeInvalid;
+    if (!self.view || self.dismissing || self.presenter || (self.controller && self.controller != controller)) return kCMTimeRangeInvalid;
     self.queriedTimeline = YES;
     if (self.duration <= 0) return CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity);
     return CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(self.duration, 1000000));

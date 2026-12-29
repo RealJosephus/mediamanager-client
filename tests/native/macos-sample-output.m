@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include <mpv/client.h>
+#import "../../apps/tauri/desktop/src/picture_in_picture.m"
 
 static mpv_handle *player;
 static AVSampleBufferDisplayLayer *layer;
@@ -60,6 +61,65 @@ static void waitFor(const char *action, bool (^done)(void))
         if (done()) return;
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
+}
+
+static unsigned delivered[MMRefresh + 1];
+
+static void pictureEvent(void *output, uint32_t event, double value)
+{
+    if (output != (__bridge void *)layer || event > MMRefresh || (event == MMSkip && value != 2)) exit(1);
+    delivered[event]++;
+}
+
+// Exercise the real delegate against the decoded layer. The separate desktop
+// test owns presentation, keyboard input and window pixel checks.
+static void checkRetiringPicture(NSView *view)
+{
+    MMDesktopPicture *owner = [MMDesktopPicture new];
+    owner.view = view;
+    owner.layer = layer;
+    owner.event = pictureEvent;
+    owner.seekable = YES;
+    owner.duration = 12;
+    AVPictureInPictureControllerContentSource *source = [[AVPictureInPictureControllerContentSource alloc]
+        initWithSampleBufferDisplayLayer:layer playbackDelegate:owner];
+    AVPictureInPictureController *controller = [[AVPictureInPictureController alloc] initWithContentSource:source];
+    if (controller) {
+        owner.controller = controller;
+        __block unsigned completed = 0;
+        [owner pictureInPictureControllerDidStartPictureInPicture:controller];
+        [owner pictureInPictureController:controller setPlaying:YES];
+        [owner pictureInPictureController:controller skipByInterval:CMTimeMake(2, 1) completionHandler:^{ completed++; }];
+        waitFor("active picture controls", ^bool { return completed == 1; });
+        if (delivered[MMStarted] != 1 || delivered[MMPlay] != 1 || delivered[MMSkip] != 1) exit(1);
+        [owner pictureInPictureController:controller skipByInterval:CMTimeMake(3, 1) completionHandler:^{ completed++; }];
+        [owner pictureInPictureControllerWillStopPictureInPicture:controller];
+        [owner pictureInPictureControllerDidStartPictureInPicture:controller];
+        [owner pictureInPictureController:controller setPlaying:YES];
+        [owner pictureInPictureControllerDidStopPictureInPicture:controller];
+        waitFor("retired picture controls", ^bool { return delivered[MMEnded] == 1; });
+        if (completed != 2 || delivered[MMStarted] != 1 || delivered[MMPlay] != 1 || delivered[MMSkip] != 1 ||
+            ![owner pictureInPictureControllerIsPlaybackPaused:controller] ||
+            CMTIMERANGE_IS_VALID([owner pictureInPictureControllerTimeRangeForPlayback:controller])) exit(1);
+        owner.controller = nil;
+        controller.contentSource = nil;
+        printf("AVKit ignored late transport and completed the pending skip\n");
+    } else printf("AVKit sample controller unavailable\n");
+
+    NSViewController<MMSystemPresenter> *presenter = systemPresenter();
+    if (presenter) {
+        memset(delivered, 0, sizeof(delivered));
+        owner.presenter = presenter;
+        owner.started = YES;
+        owner.dismissing = NO;
+        [owner pipActionPlay:presenter];
+        [owner pipActionStop:presenter];
+        [owner pipAction:presenter skipInterval:3];
+        [owner pipDidClose:presenter];
+        waitFor("presenter stop", ^bool { return delivered[MMEnded] == 1; });
+        if (delivered[MMPlay] != 0 || delivered[MMPause] != 1 || delivered[MMSkip] != 0) exit(1);
+        printf("System presenter delivered Stop once and discarded late playback commands\n");
+    } else printf("Optional system presenter unavailable\n");
 }
 
 static void set(const char *name, const char *value)
@@ -366,6 +426,7 @@ int main(int argc, char **argv)
         });
         set("pause", "yes");
         waitFor("pause", ^bool { return CMTimebaseGetRate(clockBase) == 0; });
+        checkRetiringPicture(window.contentView);
         set("vo", "null");
         set("vo-avsamplebuffer-layer", "0");
         waitFor("output removal", ^bool {
