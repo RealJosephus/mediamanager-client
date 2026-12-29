@@ -6,6 +6,8 @@
   "license": "GPL-3.0-or-later",
   "exports": {
     ".": "./src/index.ts",
+    "./media-range": "./src/media-range.ts",
+    "./offline-transfer": "./src/offline-transfer.ts",
     "./player-osd": "./osd/controls.mjs",
     "./player-feedback": "./osd/feedback.mjs",
     "./viewport-adapter": "./osd/site-player.mjs",

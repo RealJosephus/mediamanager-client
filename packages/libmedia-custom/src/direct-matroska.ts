@@ -1,5 +1,5 @@
 import { byteWindow, createMatroskaLoader } from './cluster-window.ts';
-import { awaitMedia, type MediaHttpError, type RangeHeaders } from './media-range.ts';
+import { awaitMedia, type MediaHttpError, type RangeHeaders } from '@mediamanager/host-core/media-range';
 import { directRanges, type DirectRangeFallback } from './direct-ranges.ts';
 export type { DirectRangeFallback };
 

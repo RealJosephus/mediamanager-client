@@ -1,4 +1,4 @@
-import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, unfilteredMedia, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from './media-range.ts';
+import { awaitMedia, boundedBody, discardMedia, fetchMediaResponse, readAttachmentResponse, singleMediaBody, unfilteredMedia, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from '@mediamanager/host-core/media-range';
 
 export interface SubtitleFontFace {
   names: string[];

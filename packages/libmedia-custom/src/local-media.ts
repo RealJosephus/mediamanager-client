@@ -1,4 +1,4 @@
-import { fetchMediaResponse, rangeValidator, readMediaRange, type MediaVersion, type RangeHeaders } from './media-range.ts';
+import { fetchMediaResponse, rangeValidator, readMediaRange, type MediaVersion, type RangeHeaders } from '@mediamanager/host-core/media-range';
 import { av1ContentCodec, hevcContentCodec, vp9ContentCodec } from './mp4-video-codec.ts';
 import { quickTimeChapters, type Mp4Box as Box } from './quicktime-chapters.ts';
 import { inspectStandaloneAudio } from './standalone-audio.ts';

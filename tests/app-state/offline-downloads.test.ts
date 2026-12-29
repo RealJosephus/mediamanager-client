@@ -7,7 +7,7 @@ import { downloadableEdition, downloadSequence, followsDownload, missingDownload
 import type { VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
 import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
-import { openDownloadBody, writeDownloadBody } from '../../packages/libmedia-custom/src/offline-transfer.ts';
+import { openDownloadBody, writeDownloadBody } from '../../packages/host-core/src/offline-transfer.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
 import { ClientMediaStore, type SqlExecutor, type SqlRow } from '../../packages/sqlite-engine/src/index.ts';

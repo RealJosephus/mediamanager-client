@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { openDownloadBody, writeDownloadBody } from '../../packages/libmedia-custom/src/offline-transfer.ts';
+import { openDownloadBody, writeDownloadBody } from '../../packages/host-core/src/offline-transfer.ts';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 
 export async function verifyUpstreamOriginals(t, account, { itemId, sourceIds }, paths, origin) {

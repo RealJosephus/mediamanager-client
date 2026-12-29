@@ -1,5 +1,5 @@
 import { streamAddress } from '@mediamanager/app-state/stream-address';
-import { discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
+import { discardMedia, fetchMediaResponse } from '@mediamanager/host-core/media-range';
 
 export interface ParsedDirectStream {
   readonly url: string;

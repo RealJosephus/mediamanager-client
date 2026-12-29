@@ -3,7 +3,7 @@ import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
 import { openMatroskaWindows, readMatroskaRange } from '../../packages/libmedia-custom/src/cluster-window.ts';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-import { boundedBody } from '../../packages/libmedia-custom/src/media-range.ts';
+import { boundedBody } from '../../packages/host-core/src/media-range.ts';
 import { compactFrame, concat, ebmlElement, ebmlUint, indexedMovie } from './ebml.ts';
 
 const header = ebmlElement([0x1a, 0x45, 0xdf, 0xa3], new Uint8Array());

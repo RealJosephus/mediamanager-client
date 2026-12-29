@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { rangeHeaders } from '../../packages/plugins/media-range-headers.mjs';
 import test from 'node:test';
-import { MediaHttpError } from '../../packages/libmedia-custom/src/media-range.ts';
+import { MediaHttpError } from '../../packages/host-core/src/media-range.ts';
 import { readRemoteSubtitle } from '../../packages/libmedia-custom/src/remote-subtitle.ts';
 
 const address = 'https://media.example/subtitles?token=private';

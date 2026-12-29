@@ -4,7 +4,7 @@ import { applySoundCommand, type LevelController } from '@mediamanager/app-state
 import { formatWallClockTime } from '@mediamanager/i18n';
 import { chapterIndexAt, chapterName, chapterOption, useSegmentSkip } from '@mediamanager/app-state/timeline';
 import { useMessages } from '@mediamanager/i18n/react';
-import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
+import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/host-core/media-range';
 import { inspectBookChapters } from '@mediamanager/libmedia-custom/local-media';
 import { createPlaybackPresentation } from '@mediamanager/libmedia-custom/playback-presentation';
 import { useEffect, useRef, useState } from 'react';

@@ -5,7 +5,7 @@ import { initWasm, DvbParser, VobSubParserLowLevel } from 'libbitsub';
 import { SupTimeline } from './sup-timeline.ts';
 import { BitmapTimeline, dvbDisplay, vobSubPacket, type BitmapUpdate } from './embedded-bitmap.ts';
 import { readRemoteSubtitle } from './remote-subtitle.ts';
-import type { RangeHeaders } from './media-range.ts';
+import type { RangeHeaders } from '@mediamanager/host-core/media-range';
 import { maxVobSubBytes, vobSubTiming } from './vobsub-index.ts';
 import type { BroadcastTrack } from './broadcast-subtitle.ts';
 

@@ -1,5 +1,5 @@
 import { checkMediaStatus, discardMedia, fetchMediaResponse, mediaVersion, parseContentRange, rangeValidator,
-  readMediaRange, unfilteredMedia, type RangeHeaders } from './media-range.ts';
+  readMediaRange, unfilteredMedia, type RangeHeaders } from '@mediamanager/host-core/media-range';
 import { maxVobSubBytes } from './vobsub-index.ts';
 
 export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx' | 'ttml' | 'sami';

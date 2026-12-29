@@ -18,7 +18,7 @@ import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudio
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows } from '@mediamanager/libmedia-custom/cluster-window';
 import { broadcastRecording, type FileInputConstructor, type SeekableMediaInput } from '@mediamanager/libmedia-custom/seekable-input';
-import { MediaHttpError } from '@mediamanager/libmedia-custom/media-range';
+import { MediaHttpError } from '@mediamanager/host-core/media-range';
 import { openDirectMatroska, type DirectRangeFallback, type FetchInputConstructor } from '@mediamanager/libmedia-custom/direct-matroska';
 import type { MatroskaPreviewSource } from '@mediamanager/libmedia-custom/matroska-preview';
 import type { PlaybackStatistics } from './playback-statistics';

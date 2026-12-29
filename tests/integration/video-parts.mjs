@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { videoPlan, resolveVideoStep } from '../../packages/app-state/src/video.ts';
 import { downloadableEdition, followsDownload, planDownloads } from '../../packages/app-state/src/offline-editions.ts';
-import { openDownloadBody, writeDownloadBody } from '../../packages/libmedia-custom/src/offline-transfer.ts';
+import { openDownloadBody, writeDownloadBody } from '../../packages/host-core/src/offline-transfer.ts';
 
 const title = 'Harbour Crossing';
 

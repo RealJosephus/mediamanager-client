@@ -1,6 +1,6 @@
 import { validMatroskaWindows, type SourceMatroskaWindows } from '@mediamanager/plugin-sdk';
 import { awaitMedia, boundedBody, checkMediaStatus, discardMedia, fetchMediaResponse, matchesMediaVersion, MediaHttpError, parseContentRange, rangeValidator,
-  readMediaRange as readMatroskaRange, singleMediaBody, storageOrigin, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from './media-range.ts';
+  readMediaRange as readMatroskaRange, singleMediaBody, storageOrigin, withMediaReadDeadline, type MediaVersion, type RangeHeaders } from '@mediamanager/host-core/media-range';
 export { readMatroskaRange };
 import { CLUSTER_ID, matroskaElementHeader, maxEncodedClusterBytes, parseMatroskaCues, parseMatroskaHeaderIndex, readMatroskaHeaderIndex, validateClusterPayload,
   type IndexedBlock, type TrackClock } from './matroska-cues.ts';

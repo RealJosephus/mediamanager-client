@@ -1,6 +1,6 @@
 import { awaitMedia, checkMediaStatus, discardMedia, fetchMediaResponse, MediaHttpError, mediaVersion, originalMediaBytes,
   parseContentRange, rangeValidator, readAttachmentResponse, readMediaRange, storageOrigin, withMediaReadDeadline,
-  type MediaVersion, type RangeHeaders } from './media-range.ts';
+  type MediaVersion, type RangeHeaders } from '@mediamanager/host-core/media-range';
 
 class InvalidRange extends Error {}
 

@@ -7,8 +7,6 @@
     "./subtitle-ink": "./src/subtitle-ink.ts",
     "./bitmap-overlay": "./src/bitmap-overlay.ts",
     "./chapters": "./src/chapters.ts",
-    "./media-range": "./src/media-range.ts",
-    "./offline-transfer": "./src/offline-transfer.ts",
     "./cluster-window": "./src/cluster-window.ts",
     "./seekable-input": "./src/seekable-input.ts",
     "./direct-matroska": "./src/direct-matroska.ts",
@@ -30,6 +28,7 @@
   "dependencies": {
     "@fontsource/noto-sans-jp": "5.3.2",
     "@fontsource/noto-sans-sc": "5.3.2",
+    "@mediamanager/host-core": "workspace:*",
     "@mediamanager/plugin-sdk": "workspace:*",
     "aribb24.js": "2.0.37",
     "css-tree": "3.2.1",

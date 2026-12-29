@@ -1,7 +1,7 @@
 import type { MusicDecoderClock, MusicOutput, QueueMusic } from '@mediamanager/app-state/music-playback';
 import { musicGainDb } from '@mediamanager/app-state/music-playback';
 import type { QueuedTrack } from '@mediamanager/app-state/music';
-import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/libmedia-custom/media-range';
+import { boundedBody, discardMedia, fetchMediaResponse } from '@mediamanager/host-core/media-range';
 import { levelNode } from './music-levels';
 import type { PcmOutput } from './playback-audio-filters';
 

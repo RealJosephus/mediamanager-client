@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { directRanges } from '../../packages/libmedia-custom/src/direct-ranges.ts';
-import { boundedBody, fetchMediaResponse, readMediaRange } from '../../packages/libmedia-custom/src/media-range.ts';
+import { boundedBody, fetchMediaResponse, readMediaRange } from '../../packages/host-core/src/media-range.ts';
 
 const address = 'https://media.example/movie.mkv';
 const headers = { 'Content-Range': 'bytes 0-3/4', ETag: '"one"' };
