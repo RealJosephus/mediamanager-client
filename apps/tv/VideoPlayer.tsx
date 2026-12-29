@@ -13,6 +13,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
   separateVideoRenditions, type Renditions } from '@mediamanager/app-state/renditions';
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
+import { collectLeaseState, type LeaseDecoder } from './lease-handover';
 import { receiverCommands, seekReceiver } from './receiver-transport';
 import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
 import { manifestSubtitle, resolveManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
@@ -177,12 +178,12 @@ export function VideoPlayer(props: VideoProps) {
   return <LeasedVideo key={network.stream.id} {...props} network={network} />;
 }
 
-interface LeaseSnapshot {
+interface LeaseSnapshot extends LeaseDecoder {
   state: PlaybackState;
-  tracks: Parameters<NetworkPlayback['observe']>[1];
   levels?: LevelController;
   delays: TrackDelays;
   qualityId?: string;
+  reportEnd(time: number, paused: boolean, tracks: ReturnType<LeaseDecoder['savedTracks']>): void;
   reportExpiry(): Promise<void>;
 }
 
@@ -193,7 +194,8 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
   const snapshot = useRef<LeaseSnapshot | undefined>(undefined);
   useEffect(() => {
     if (!network?.refreshStream) return;
-    let active = true, stopping = false;
+    let active = true, stopping = false, leftScreen = !foreground();
+    let limit: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (!active) return;
       active = false;
@@ -206,6 +208,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     const stop = () => {
       if (!active || stopping) return;
       stopping = true;
+      clearTimeout(limit);
       const current = snapshot.current;
       if (!access?.aborted && current && network.stream.expiresAtMs !== undefined && Date.now() >= network.stream.expiresAtMs) {
         // The native deadline has already closed the decoder, even if React
@@ -215,30 +218,36 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
     };
     const lease = watchStreamLease(network.stream, network.refreshStream, next => {
       const current = snapshot.current;
-      if (current?.state.ended) return stop();
+      if (current?.state.ended) return; // The owner has already received EOF.
       // The old lease has closed, but the surface still owns the decoder
       // until the asynchronous track handover finishes.
       access?.addEventListener('abort', stop, { once: true });
       // Keep the old URL's cutoff in force while the native view supplies its track snapshot.
-      const limit = setTimeout(stop, Math.max(0, network.stream.expiresAtMs! - Date.now()));
-      void (current?.tracks() ?? Promise.resolve(undefined)).catch(() => undefined).then(tracks => {
+      const deadline = network.stream.expiresAtMs!;
+      limit = setTimeout(stop, Math.max(0, deadline - Date.now()));
+      void collectLeaseState(() => snapshot.current, () => active && !stopping && !access?.aborted && Date.now() < deadline).then(saved => {
         clearTimeout(limit);
         if (!active || stopping) return;
-        const latest = snapshot.current;
-        if (access?.aborted || Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
+        const latest = saved?.latest, tracks = saved?.tracks;
+        if (access?.aborted || Date.now() >= deadline || saved?.expired) return stop();
+        if (saved?.ended) {
+          if (!saved.latest.state.ended) saved.latest.reportEnd(saved.time, saved.paused, saved.tracks);
+          return;
+        }
         snapshot.current = undefined;
         setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
           restoreRendition: latest?.state.rendition ?? network.restoreRendition,
-          position: next.isLive ? 0 : latest?.state.time ?? network.position,
-          paused: latest?.state.paused ?? network.paused, delays: latest?.delays ?? network.delays,
+          position: next.isLive ? 0 : saved?.time ?? network.position,
+          paused: saved?.paused ?? (leftScreen || network.paused), delays: latest?.delays ?? network.delays,
           levels: latest?.levels?.saved() ?? network.levels,
           restoreAudio: tracks?.audio ?? network.restoreAudio, restoreSubtitle: tracks?.subtitle ?? network.restoreSubtitle });
-      });
+      }, stop);
     }, stop);
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') lease.check();
+      else leftScreen = true;
     });
-    return () => { active = false; access?.removeEventListener('abort', stop); subscription.remove(); lease.close(); };
+    return () => { active = false; clearTimeout(limit); access?.removeEventListener('abort', stop); subscription.remove(); lease.close(); };
   }, [network]);
   if (!network || network.stream.accessSignal?.aborted) return null;
   return <PlayerSurface {...props} key={network.stream.expiresAtMs} network={network}
@@ -777,10 +786,28 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
               const rendition = selectedRendition(activeManifest.current);
               const output = { ...observed, rendition, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
                 ? levelState.current?.controller.saved() : undefined };
+              const readClock = async () => {
+                const value: PlaybackState = JSON.parse(await handle.playbackState(false));
+                return network.audioOnly ? musicTrackClock(value, network.stream, network.trackDuration ?? 0) : value;
+              };
               if (snapshot) snapshot.current = { state: { ...observed, rendition }, tracks: readTracks, delays,
                 levels: levelState.current?.controller, qualityId: split?.controls?.selected(),
+                interrupted: () => !foreground() || turn !== interruptions.current,
+                clock: readClock,
+                savedTracks() {
+                  const cached = pictureTracks.current;
+                  const previous = cached?.revision === observed.trackRevision ? cached : undefined;
+                  return { audio: nativeAudio ? desiredAudio.current : manualTracks.current.audio ?? previous?.audio,
+                    subtitle: manualTracks.current.subtitle ?? previous?.subtitle };
+                },
+                reportEnd(time, paused, tracks) {
+                  if (handle !== surface.current || trackRevision.current !== observed.trackRevision) return;
+                  const ended = { ...output, time, paused, ended: true };
+                  groupPlayer?.observe(handle, ended);
+                  network.observe(ended, async () => tracks);
+                },
                 async reportExpiry() {
-                  const final = expiredVideoClock(output, JSON.parse(await handle.playbackState(false)));
+                  const final = expiredVideoClock(output, await readClock());
                   if (!final || handle !== surface.current || network.stream.accessSignal?.aborted
                     || final.trackRevision !== trackRevision.current) return;
                   const cached = pictureTracks.current;
