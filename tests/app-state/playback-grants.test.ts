@@ -81,6 +81,60 @@ test('a delayed preference read cannot reuse a replacement grant after disable a
   assert.equal(policy.grant('video-mask'), current);
 });
 
+for (const state of ['on-demand', 'disabled']) test('a late ' + state + ' restore cannot cancel a new selection', async () => {
+  const store = preferences(), read = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  if (state === 'disabled') await store.setPluginEnabled('video-shader', false);
+  let delayed = true;
+  const policy = playbackPluginPolicy(entries, async () => ({ ...store, async listPluginEnabledStates() {
+    const snapshot = await store.listPluginEnabledStates();
+    if (delayed) { delayed = false; read.resolve(); await finish.promise; }
+    return snapshot;
+  } }));
+  const restore = assert.rejects(policy.resume('video-shader', 'video-shader'), /forbidden/);
+  await read.promise;
+  if (state === 'disabled') await policy.set('video-shader', true);
+  const active = await policy.activate('video-shader', 'video-shader');
+  finish.resolve();
+  await restore;
+  assert.equal(policy.grant('video-shader'), active);
+  assert.equal(active.aborted, false);
+  // Losing a pre-existing permission must still retire the effect if the
+  // persistent change was observed before the broadcast arrived.
+  await store.resetPluginPreference('video-shader');
+  await assert.rejects(policy.resume('video-shader', 'video-shader'), /forbidden/);
+  assert.ok(active.aborted);
+  policy.close();
+});
+
+test('retiring a worker blocks late activation, reentrant abort callbacks and queued preference changes', async () => {
+  const store = preferences(), waiting = Promise.withResolvers<void>(), ready = Promise.withResolvers<void>();
+  let blocked = false, opens = 0;
+  const policy = workerPlaybackPolicy(entries, async () => {
+    opens++;
+    if (blocked) { waiting.resolve(); await ready.promise; }
+    return store;
+  });
+  const active = await policy.activate('danmaku', 'danmaku');
+  let reentrant: Promise<void> | undefined;
+  active.addEventListener('abort', () => {
+    reentrant = assert.rejects(policy.activate('danmaku', 'danmaku'), /forbidden/);
+  }, { once: true });
+  blocked = true;
+  const write = assert.rejects(policy.set('video-mask', true), /forbidden/);
+  const starting = assert.rejects(policy.activate('playback-filter', 'playback-filter'), /forbidden/);
+  await waiting.promise;
+  const before = opens;
+  policy.close();
+  ready.resolve();
+  assert.ok(active.aborted && reentrant);
+  await Promise.all([write, starting, reentrant]);
+  await assert.rejects(policy.resume('danmaku', 'danmaku'), /forbidden/);
+  await assert.rejects(policy.list(), /forbidden/);
+  assert.throws(() => policy.grant('danmaku'), /forbidden/);
+  assert.equal(opens, before);
+  assert.deepEqual([...await store.listPluginEnabledStates()], [['danmaku', true]]);
+});
+
 test('listing playback providers uses current grants and excludes disabled, unknown and mismatched entries', async () => {
   const store = preferences(), policy = playbackPluginPolicy(entries, async () => store);
   const list = () => policy.preferences('danmaku', [{ id: 'danmaku', enabled: true }, { id: 'other', enabled: true },
