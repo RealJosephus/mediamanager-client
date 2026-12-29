@@ -72,7 +72,22 @@ export function televisionStream(address: string): CachedMedia | undefined {
 
 export interface NetworkSurface {
   openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean,
-    options: { referrer?: string; sourcePluginId?: string; localRecovery?: string }): Promise<void>;
+    options: { referrer?: string; sourcePluginId?: string; localRecovery?: string; expiresAtMs?: string }): Promise<void>;
+}
+
+// Expo passes this options map as strings on both platforms. Keep the
+// original absolute cutoff across fallback URLs and local decoder retries.
+export function networkVideoOptions(stream?: { mediaReferrer?: string; sourcePluginId?: string; expiresAtMs?: number }, localRecovery?: string) {
+  return { referrer: stream?.mediaReferrer ?? '', sourcePluginId: stream?.sourcePluginId ?? '', localRecovery: localRecovery ?? '',
+    ...stream?.expiresAtMs !== undefined && { expiresAtMs: String(stream.expiresAtMs) } };
+}
+
+type DecoderClock = { trackRevision?: number; time: number; duration: number; paused: boolean; ended: boolean };
+export function expiredVideoClock<T extends DecoderClock>(previous: T, final: DecoderClock & { error?: string }) {
+  if (final?.error !== 'expired' || !previous.trackRevision || previous.trackRevision !== final.trackRevision
+    || !Number.isFinite(final.time) || final.time < 0 || !Number.isFinite(final.duration) || final.duration < 0
+    || typeof final.paused !== 'boolean' || typeof final.ended !== 'boolean') return;
+  return { ...previous, time: final.time, duration: final.duration || previous.duration, paused: final.paused, ended: final.ended };
 }
 
 /** The native source property is restricted to the TV cache. A pasted URL has

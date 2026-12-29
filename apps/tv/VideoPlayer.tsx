@@ -46,7 +46,7 @@ import { DanmakuOverlay, type CommentDisplay } from './DanmakuOverlay';
 import { topScrimPercent } from './danmaku-timeline';
 import type { CommentMedia } from './danmaku-media';
 import type { ShaderTier } from '@mediamanager/host-core/video-shaders';
-import { deviceVideoInput, type CachedMedia, type NetworkSurface } from "./media-files";
+import { deviceVideoInput, expiredVideoClock, networkVideoOptions, type CachedMedia, type NetworkSurface } from "./media-files";
 import type { SourceChapter, SourceExternalSubtitle, SourceMediaSegment, SourceTimelinePreview } from '@mediamanager/plugin-sdk';
 import { embeddedSubtitles, samiChoice, samiOwner, subtitleSource, type PlaybackTracks, type SamiChoice, type TrackKind } from '../tauri/playback/tracks';
 
@@ -175,22 +175,42 @@ export function VideoPlayer(props: VideoProps) {
   return <LeasedVideo key={network.stream.id} {...props} network={network} />;
 }
 
+interface LeaseSnapshot {
+  state: PlaybackState;
+  tracks: Parameters<NetworkPlayback['observe']>[1];
+  levels?: LevelController;
+  delays: TrackDelays;
+  qualityId?: string;
+  reportExpiry(): Promise<void>;
+}
+
 function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
   const [network, setNetwork] = useState<NetworkPlayback | undefined>(props.network);
   const close = useRef(props.close);
   close.current = props.close;
-  const snapshot = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined>(undefined);
+  const snapshot = useRef<LeaseSnapshot | undefined>(undefined);
   useEffect(() => {
     if (!network?.refreshStream) return;
-    let active = true;
-    const stop = () => {
+    let active = true, stopping = false;
+    const finish = () => {
       if (!active) return;
       active = false;
       setNetwork(undefined);
-      if (network.failed) network.failed(network.stream.accessSignal?.aborted ? 'forbidden' : 'expired');
+      if (network.failed) network.failed(network.stream.accessSignal?.aborted ? 'forbidden' : 'expired',
+        snapshot.current?.delays, snapshot.current?.levels?.saved());
       else close.current();
     };
     const access = network.stream.accessSignal;
+    const stop = () => {
+      if (!active || stopping) return;
+      stopping = true;
+      const current = snapshot.current;
+      if (!access?.aborted && current && network.stream.expiresAtMs !== undefined && Date.now() >= network.stream.expiresAtMs) {
+        // The native deadline has already closed the decoder, even if React
+        // was suspended. Collect its last clock before unmounting the view.
+        void current.reportExpiry().then(finish, finish);
+      } else finish();
+    };
     const lease = watchStreamLease(network.stream, network.refreshStream, next => {
       const current = snapshot.current;
       if (current?.state.ended) return stop();
@@ -201,9 +221,10 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
       const limit = setTimeout(stop, Math.max(0, network.stream.expiresAtMs! - Date.now()));
       void (current?.tracks() ?? Promise.resolve(undefined)).catch(() => undefined).then(tracks => {
         clearTimeout(limit);
-        if (!active) return;
+        if (!active || stopping) return;
         const latest = snapshot.current;
         if (access?.aborted || Date.now() >= network.stream.expiresAtMs! || latest?.state.ended) return stop();
+        snapshot.current = undefined;
         setNetwork({ ...network, stream: retainVideoQuality(next, latest?.qualityId),
           restoreRendition: latest?.state.rendition ?? network.restoreRendition,
           position: next.isLive ? 0 : latest?.state.time ?? network.position,
@@ -223,7 +244,7 @@ function LeasedVideo(props: VideoProps & { network: NetworkPlayback }) {
 }
 
 function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nextInPlaylist, insets, sleep, network, offline, compactAudio, audioContent, snapshot }: VideoProps & {
-  snapshot?: { current: { state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1]; levels?: LevelController; delays: TrackDelays; qualityId?: string } | undefined };
+  snapshot?: { current: LeaseSnapshot | undefined };
 }) {
   const t = useMessages();
   const { formatLocale } = useDeviceFormats();
@@ -527,8 +548,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         if (current()) setCommandError(t('library:trackError'));
       }
     }
-    const sourceOptions = { referrer: network?.stream.mediaReferrer ?? '', sourcePluginId: network?.stream.sourcePluginId ?? '',
-      localRecovery: network?.localRecovery ?? '' };
+    const sourceOptions = networkVideoOptions(network?.stream, network?.localRecovery);
     let reading = false, refreshPending = false;
     // A command can finish while a previous decoder snapshot is still in flight.
     // Read again after it settles without running track restoration twice.
@@ -561,6 +581,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           if (!current()) return;
           let clock: PlaybackState = JSON.parse(await handle.playbackState(statistics));
           if (!current()) return;
+          if (clock.error === 'expired') throw Error('expired');
           if (offlineStart.current > 0 && clock.trackRevision && !clock.error && !clock.ended &&
             clock.seekable && clock.duration > 0) {
             const target = offlineStart.current;
@@ -729,10 +750,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 return tracks;
               };
               const rendition = selectedRendition(activeManifest.current);
-              if (snapshot) snapshot.current = { state: { ...observed, rendition }, tracks: readTracks, delays,
-                levels: levelState.current?.controller, qualityId: split?.controls?.selected() };
               const output = { ...observed, rendition, receiverTracks: receiverTracks.current, levels: levelState.current?.revision === observed.trackRevision
                 ? levelState.current?.controller.saved() : undefined };
+              if (snapshot) snapshot.current = { state: { ...observed, rendition }, tracks: readTracks, delays,
+                levels: levelState.current?.controller, qualityId: split?.controls?.selected(),
+                async reportExpiry() {
+                  const final = expiredVideoClock(output, JSON.parse(await handle.playbackState(false)));
+                  if (!final || handle !== surface.current || network.stream.accessSignal?.aborted
+                    || final.trackRevision !== trackRevision.current) return;
+                  const cached = pictureTracks.current;
+                  network.observe(final, async () => {
+                    if (!cached || cached.revision !== final.trackRevision) throw Error('Playback changed');
+                    return { audio: cached.audio, subtitle: cached.subtitle };
+                  });
+                } };
               pictureReport.current = { state: output, tracks: readTracks };
               network.observe(output, readTracks);
             }
@@ -741,7 +772,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       } catch (reason) {
         if (!current()) return;
         const handle = surface.current;
-        if (handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
+        const expired = network?.stream.expiresAtMs !== undefined && Date.now() >= network.stream.expiresAtMs;
+        if (expired && snapshot) return; // The lease owns the single stop and final report.
+        if (!expired && handle && !nativeAudio && network?.stream.fallbackUrl && !triedFallback.current && !trackRevision.current) {
           triedFallback.current = true;
           remoteOpen.current = handle.openNetwork(network.stream.fallbackUrl, item.name, network.position, openPaused,
             !!network.stream.protectedContent, sourceOptions);

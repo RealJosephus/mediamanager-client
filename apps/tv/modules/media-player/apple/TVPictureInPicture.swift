@@ -18,10 +18,8 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
     private var startup: Promise?
     private var exit: Promise?
     private var timeout: DispatchWorkItem?
-    private var expiry: DispatchWorkItem?
     private var tick: DispatchWorkItem?
     private var restoring = false
-    private var deadline: UInt64?
     private(set) var started = false
 
     init(view: TVPlaybackView, revision: Int, live: Bool, state: [String: Any], promise: Promise) {
@@ -38,15 +36,8 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         return seconds
     }
     private var linear: Bool { duration == nil || state["seekable"] as? Bool != true }
-    var expired: Bool {
-        guard let deadline else { return false }
-        return Date().timeIntervalSince1970 * 1000 >= Double(deadline)
-    }
 
-    func start(on player: OpaquePointer, in picture: UIView, expiresAtMs: Double) -> Bool {
-        guard let end = UInt64(exactly: expiresAtMs) else { return false }
-        deadline = end == 0 ? nil : end
-        guard !expired else { return false }
+    func start(on player: OpaquePointer, in picture: UIView) -> Bool {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .moviePlayback)
@@ -82,16 +73,6 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         }
         self.timeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
-        if let deadline {
-            // React timers may be suspended while the system owns the picture.
-            let expiry = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.view?.finishPicture(self, close: true)
-            }
-            self.expiry = expiry
-            let end = timespec(tv_sec: Int(deadline / 1000), tv_nsec: Int(deadline % 1000) * 1_000_000)
-            DispatchQueue.main.asyncAfter(wallDeadline: DispatchWallTime(timespec: end), execute: expiry)
-        }
         return true
     }
 
@@ -121,7 +102,6 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
     func disconnect(restored: Bool = false) {
         ready = nil
         timeout?.cancel()
-        expiry?.cancel()
         tick?.cancel()
         controller?.delegate = nil
         controller?.stopPictureInPicture()

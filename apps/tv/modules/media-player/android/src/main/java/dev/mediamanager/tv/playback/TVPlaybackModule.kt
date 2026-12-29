@@ -4,6 +4,8 @@ import android.content.Context
 import android.icu.util.ULocale
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -43,13 +45,32 @@ private fun offlineFileSize(context: Context, slot: String, id: String, limit: L
 
 class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
     private val onSurfaceAttached by EventDispatcher()
-    val playback = PlaybackSurface(context, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
+    private val surface = PlaybackSurface(context, Build.HARDWARE in setOf("ranchu", "goldfish", "cuttlefish"))
+    private val handler = Handler(Looper.getMainLooper())
+    private var released: String? = null
+    private val deadline = PlaybackDeadline(System::currentTimeMillis, { task, delay -> handler.postDelayed(task, delay) },
+        { handler.removeCallbacks(it) }, ::expireNetwork)
+    val playback: PlaybackSurface
+        get() {
+            check(deadline.check()) { "expired" }
+            return surface
+        }
     private var current: String? = null
     private var openError: String? = null
     private var playbackError: String? = null
 
     init {
-        addView(playback, FrameLayout.LayoutParams(-1, -1))
+        surface.setBeforeSurfaceResume { deadline.check() }
+        addView(surface, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    private fun expireNetwork() {
+        val clock = runCatching { surface.finalClock() }.getOrNull()
+            ?: org.json.JSONObject().put("time", 0).put("duration", 0).put("paused", true).put("ended", false)
+        released = clock.put("error", "expired").put("subtitleRows", 0).toString()
+        current = null
+        setAwake(false)
+        surface.stop()
     }
 
     override fun onAttachedToWindow() {
@@ -63,6 +84,8 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
 
     fun open(value: String?) {
         if (value == current && openError == null) return
+        deadline.clear()
+        released = null
         current = null
         openError = null
         playbackError = null
@@ -87,8 +110,9 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     }
 
     fun state(includeStatistics: Boolean): String {
+        if (!deadline.check()) return checkNotNull(released)
         val state = try {
-            playback.status()
+            surface.status()
         } catch (error: Exception) {
             setAwake(false)
             playbackError = error.message ?: "Cannot read playback state"
@@ -117,16 +141,18 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     }
 
     fun openNetwork(url: String, title: String, position: Double, paused: Boolean, protectedContent: Boolean, options: Map<String, String>) {
-        playback.stop()
-        current = null
-        openError = null
-        playbackError = null
-        setAwake(false)
         val uri = Uri.parse(url)
         require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrEmpty() && uri.userInfo == null && uri.fragment == null) {
             "Invalid network video address"
         }
         require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
+        deadline.replace(options["expiresAtMs"])
+        released = null
+        surface.stop()
+        current = null
+        openError = null
+        playbackError = null
+        setAwake(false)
         playback.openNetwork(url, title, position, paused, protectedContent, options["referrer"].orEmpty(),
             options["sourcePluginId"].orEmpty(), options["localRecovery"].orEmpty())
         current = url
@@ -159,8 +185,10 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     }
 
     fun closePlayback() {
+        deadline.clear()
+        released = null
         setAwake(false)
-        playback.close()
+        surface.close()
     }
 }
 

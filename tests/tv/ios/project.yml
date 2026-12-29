@@ -21,6 +21,8 @@ targets:
       - DanmakuTests.swift
       - RuleFileTests.swift
       - MediaDownloadTests.swift
+      - PlaybackDeadlineTests.swift
+      - ../../../apps/tv/modules/media-player/apple/PlaybackDeadline.swift
       - ../../../apps/tv/modules/media-player/apple/MediaDownload.swift
       - ../../../apps/tv/modules/media-player/apple/TVOfflineFile.swift
       - ../../../apps/tv/modules/media-player/apple/TVHTTPRoute.swift

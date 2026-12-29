@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adjacentMedia, deviceVideoInput, mediaAddress, mediaLibrary, mediaName, mediaPrefix, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
+import { adjacentMedia, deviceVideoInput, expiredVideoClock, mediaAddress, mediaLibrary, mediaName, mediaPrefix, networkVideoOptions, sameCachedFile, televisionStream } from "../../apps/tv/media-files.ts";
 
 test("TV cache only publishes media with a recognized prefix and a consistent file length", () => {
   const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000a00000005a', 'hex');
@@ -30,6 +30,20 @@ test("TV cache only publishes media with a recognized prefix and a consistent fi
       assert.equal(mediaPrefix(kind, Buffer.from(body), body.length), false);
     }
   }
+});
+
+test("TV source options retain the absolute cutoff and only accept the expired decoder's own clock", () => {
+  const expiresAtMs = Date.now() + 30_000;
+  assert.deepEqual(networkVideoOptions({ sourcePluginId: 'source-test', expiresAtMs }, 'software'), {
+    localRecovery: 'software', referrer: '', sourcePluginId: 'source-test', expiresAtMs: String(expiresAtMs),
+  });
+  assert.equal('expiresAtMs' in networkVideoOptions({}), false);
+  const prior = { time: 12.25, paused: false, duration: 60, ended: false, trackRevision: 7, levels: { rate: 1.5 } };
+  const last = { ...prior, error: 'expired', paused: true, time: 18.625, duration: 0 };
+  assert.deepEqual(expiredVideoClock(prior, last), { ...prior, paused: true, time: 18.625 });
+  assert.equal(expiredVideoClock(prior, { ...last, trackRevision: 6 }), undefined);
+  assert.equal(expiredVideoClock(prior, { ...last, time: Number.NaN }), undefined);
+  assert.equal(expiredVideoClock(prior, { ...last, error: undefined }), undefined);
 });
 
 test("anonymous streams use the native network command while cached movies use the restricted file property", async () => {
