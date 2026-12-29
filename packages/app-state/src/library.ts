@@ -260,6 +260,8 @@ export function createLibraryHub(
   plugins: readonly SourcePlugin[],
   version: string,
   options: { nativeTransport?: boolean; qualityNetwork?: () => Promise<QualityNetwork | undefined>; mediaStore?: LibraryPersistence; storageBackend?: KeyValueBackend; locale?: string;
+    /** TV can use native API requests while consuming download bodies through the source session. */
+    downloadTransport?: 'stream' | 'native' | 'unavailable';
     pauseDownloads?: (slotId: string) => Promise<void>;
     fetchSource?: (address: string, pluginId: string) => SourceFetch; createId?: () => string } = {},
 ) {
@@ -554,7 +556,9 @@ export function createLibraryHub(
       if (capability === 'musicGenres') return music && typeof session.browseMusicGenres === 'function'
         && typeof session.browseGenreTracks === 'function';
       if (capability === 'audiobooks') return music && typeof session.browseAudiobooks === 'function';
-      if (capability === 'offlineDownload') return session.playable && !!session.userId && typeof session.openDownload === 'function';
+      if (capability === 'offlineDownload') return session.playable && !!session.userId && session.accountKind !== 'anonymous'
+        && options.downloadTransport !== 'unavailable'
+        && typeof (options.downloadTransport === 'native' ? session.downloadSource : session.openDownload) === 'function';
       if (capability === 'transferTest') return session.playable && !!session.userId && session.accountKind === 'user'
         && typeof session.sampleTransfer === 'function';
       if (capability === 'streamExtractor') return session.playable && declared.includes('urlResolver')

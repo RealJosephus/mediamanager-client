@@ -11,7 +11,7 @@ import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plug
 import { videoSelection } from '../../packages/app-state/src/video.ts';
 import { HOST_PLAYBACK_MIME_TYPES } from '../../apps/web/src/playback-probe.ts';
 import { accessibleMediaSlots, buildDiscoveredSourcePlugins, type RawDiscoveredPlugin } from '../../packages/host-core/src/index.ts';
-import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, type CrossSourceWatchEvent, type QualityOption, type SourcePreparedStream, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { libraryDatabase } from '../sqlite/library-database.ts';
 
@@ -509,6 +509,106 @@ test('a late live input probe cannot describe another account or the next use of
     await hub.update(stream.id, 'stop', 0, true);
   }
   assert.deepEqual(reads, ['one/shared', 'two/shared']);
+});
+
+test('download grants follow the active transfer service across login, offline restore and account changes', async t => {
+  for (const downloadTransport of ['native', 'stream', undefined, 'unavailable'] as const) {
+    // The TV host has a native API transport but uses the default streaming download path.
+    const nativeTransport = downloadTransport !== 'stream';
+    const native = downloadTransport === 'native', available = downloadTransport !== 'unavailable';
+    const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+    const pauses: string[] = [], requests: string[] = [];
+    let methods = native ? 'native' : 'stream', offline = false;
+    function session(): SourceSession {
+      const offered = methods;
+      return {
+        address: 'https://files.test/library', serverId: 'files', serverName: 'Files',
+        userId: 'viewer', accountKind: 'user', playable: true, async signOut() {},
+        async reviewAccess() { return { reload: offered !== methods }; },
+        ...(offered === 'native' || offered === 'both') && {
+          async downloadSource(item, version, stream) {
+            requests.push(['native', item, version, stream].join('/'));
+            return { url: 'https://files.test/library/original', headers: {} };
+          },
+        },
+        ...(offered === 'stream' || offered === 'both') && {
+          async openDownload(item, version, request) {
+            requests.push(['stream', item, version, request.mediaSourceId].join('/'));
+            return new Response('original');
+          },
+        },
+      };
+    }
+    const plugin: SourcePlugin = {
+      manifest: { id: 'alternate-files', name: 'Files', version: '1', slot: 'source', sourceCapabilities: ['playback', 'offlineDownload'] },
+      async connect() { return session(); },
+      async restore() { if (offline) throw Error('unreachable'); return session(); },
+    };
+    const start = () => createLibraryHub([plugin], '1', {
+      mediaStore, nativeTransport, downloadTransport, async pauseDownloads(id) { pauses.push(id); },
+    });
+    const first = start();
+    const slot = await first.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'device', values: {} });
+    assert.equal(slot.capabilities.includes('offlineDownload'), available);
+    await first.close();
+    const hub = start(), id = slot.slotId;
+    try {
+      async function verify(admitted: boolean) {
+        const scope = await hub.connectionOverview();
+        assert.deepEqual(accessibleMediaSlots(scope, 'downloads').map(s => s.slotId), admitted ? [id] : []);
+        assert.equal((await mediaStore.listConnectionSlots())[0]?.capabilities.includes('offlineDownload'), admitted);
+        const local = hub.readOffline(id, async current => current());
+        if (admitted) assert.equal(await local, true);
+        else await assert.rejects(local, /forbidden/);
+      }
+      const transfer = async () => native
+        ? (await hub.downloadSource(id, 'film', 'file', 'edition')).url
+        : (await hub.openDownload(id, 'film', 'file', { signal: t.signal, mediaSourceId: 'edition' })).text();
+      offline = true;
+      await hub.restorePersistedState();
+      await verify(available);
+      await assert.rejects(transfer, /unauthorized/);
+      offline = false;
+      await hub.restorePersistedState();
+      await verify(available);
+      if (available) assert.equal(await transfer(), native ? 'https://files.test/library/original' : 'original');
+      else await assert.rejects(transfer, /forbidden/);
+      for (const offer of [native ? 'stream' : 'native', 'both', 'none']) {
+        methods = offer;
+        assert.equal(await hub.refreshAccess(id), true);
+        const admitted = available && methods === 'both';
+        await verify(admitted);
+        if (admitted) await transfer();
+        else await assert.rejects(transfer, /forbidden/);
+      }
+      assert.deepEqual(requests, available ? Array(2).fill((native ? 'native' : 'stream') + '/film/file/edition') : []);
+      assert.deepEqual(pauses, available ? [id, id] : []);
+    } finally { await hub.close(); }
+  }
+});
+
+test('download methods alone grant no access to an anonymous or undeclared source', async t => {
+  for (const anonymous of [false, true]) {
+    const plugin: SourcePlugin = {
+      manifest: { id: 'guest-files', name: 'Files', version: '1', slot: 'source',
+        sourceCapabilities: anonymous ? ['playback', 'offlineDownload'] : ['playback'] },
+      async connect() {
+        return { serverId: 'files', serverName: 'Files', userId: 'id', accountKind: anonymous ? 'anonymous' : 'user',
+          playable: true, async signOut() {},
+          async openDownload() { throw Error('unexpected transfer'); },
+          async downloadSource() { throw Error('unexpected transfer'); } };
+      },
+    };
+    for (const downloadTransport of ['native', 'stream'] as const) {
+      const hub = createLibraryHub([plugin], '1', { downloadTransport });
+      try {
+        const slot = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'device', values: {} });
+        assert.ok(!slot.capabilities.includes('offlineDownload'));
+        await assert.rejects(hub.downloadSource(slot.slotId, 'film', 'file'), /forbidden/);
+        await assert.rejects(hub.openDownload(slot.slotId, 'film', 'file', { signal: t.signal }), /forbidden/);
+      } finally { await hub.close(); }
+    }
+  }
 });
 
 test('waiting playback work never switches accounts and local resume writes retain their original admission', async t => {

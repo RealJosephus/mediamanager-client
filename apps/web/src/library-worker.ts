@@ -51,6 +51,7 @@ async function initialize() {
   const sourceCapabilities = librarySourceCapabilities(detectWebHostCapabilities(!!fetchSource));
   const hub = createLibraryHub(discoverSourcePlugins(sourceCapabilities, available),
     version, { nativeTransport: !!fetchSource, locale: systemLocale(), mediaStore: store, fetchSource, qualityNetwork,
+      downloadTransport: native ? 'native' : downloads ? 'stream' : 'unavailable',
       pauseDownloads: async slotId => { await (native ?? downloads)?.pauseAccount(slotId); } });
   hub.subscribeCatalogRevoked(slotId => self.postMessage({ catalogRevoked: slotId }));
   await hub.restorePersistedState();

@@ -5,6 +5,13 @@ account through `versions[].downloadable`. Only offer editions whose original
 file the account can save. Keep authorization checks in the source and on the
 server for every request, including retries.
 
+Declare `offlineDownload` and implement the transfer method for each target
+host. Web, PWA, Android TV and Apple TV consume `openDownload`. The Tauri
+transfer service uses `downloadSource`. Implement both to support both paths.
+At sign-in, session restoration and access refresh the host checks for the
+method its download service uses. An account without that method or a host
+without a download service cannot start a transfer.
+
 The host uses the edition's `id` as the offline key by default. If a distinct
 catalog item identifies the file, supply its stable key in `downloadId`.
 The host uses that key for the offline record and passes it as `versionId`
