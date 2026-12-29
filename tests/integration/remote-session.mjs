@@ -121,22 +121,23 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     assert.deepEqual(video.remote.keys, ['up', 'select', 'fullscreen']);
     const offset = commands.length;
     await assert.rejects(remoteController.sendDeviceCommand(idle.id, input, idle.remote.revision), /configuration-changed/);
-    await deliver(video, key('fullscreen'), 'ToggleFullscreen');
+    await deliver(video, key('fullscreen'), 'ToggleFullscreen', { type: 'toggle-fullscreen' });
     await receiver.setPlaybackReceiver(true, controls);
     await screen(true, false);
     await assert.rejects(remoteController.sendDeviceCommand(video.id, input, video.remote.revision), /configuration-changed/);
     assert.equal(commands.length, offset + 1);
-    await receiver.setPlaybackReceiver(true, { ...controls, statistics: true, onScreenDisplay: true });
+    await receiver.setPlaybackReceiver(true, { ...controls, statistics: true, onScreenDisplay: true, fullscreen: true });
     const overlays = await screen(true);
-    assert.deepEqual(overlays.remote.keys, ['osd', 'stats']);
+    assert.deepEqual(overlays.remote.keys, ['osd', 'stats', 'fullscreen']);
     await deliver(overlays, key('stats'), 'ToggleStats', { type: 'toggle-stats' });
     await deliver(overlays, key('osd'), 'ToggleOsd', { type: 'toggle-osd' });
     assert.deepEqual(await receiver.decodeDeviceCommand(await send('stats')), { type: 'toggle-stats' });
     assert.deepEqual(await receiver.decodeDeviceCommand(await send('osd')), { type: 'toggle-osd' });
+    assert.deepEqual(await receiver.decodeDeviceCommand(await send('fullscreen')), { type: 'toggle-fullscreen' });
     await receiver.setPlaybackReceiver(true, controls);
     await screen(true, false);
     await assert.rejects(remoteController.sendDeviceCommand(overlays.id, key('stats'), overlays.remote.revision), /configuration-changed/);
-    assert.equal(commands.length, offset + 5);
+    assert.equal(commands.length, offset + 6);
     async function send(action, ...inputs) {
       let state, index;
       const deadline = Date.now() + 5000;

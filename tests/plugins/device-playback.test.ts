@@ -19,16 +19,17 @@ test('a receiver exposes only the active video overlays and decodes commands fro
     advertised.push(JSON.parse(String(init?.body)).SupportedCommands);
     return new Response(null, { status: 204 });
   }, 'server', user, 'here')!;
-  const controls = { volume: false, mute: false, statistics: true, onScreenDisplay: true };
+  const controls = { volume: false, mute: false, statistics: true, onScreenDisplay: true, fullscreen: true };
   await receiver.setPlaybackReceiver(true, controls);
-  await receiver.setPlaybackReceiver(true, { ...controls, onScreenDisplay: false });
+  await receiver.setPlaybackReceiver(true, { ...controls, onScreenDisplay: false, fullscreen: false });
   await receiver.setPlaybackReceiver(false, controls);
-  assert.deepEqual(advertised, [['ToggleOsd', 'ToggleStats'], ['ToggleStats'], []]);
+  assert.deepEqual(advertised, [['ToggleOsd', 'ToggleStats', 'ToggleFullscreen'], ['ToggleStats'], []]);
   const decode = (Name: string, ControllingUserId = user, ServerId = 'server') =>
     receiver.decodeDeviceCommand({ MessageType: 'GeneralCommand', ServerId, Data: { Name, ControllingUserId } });
   assert.deepEqual(decode('ToggleOsd'), { type: 'toggle-osd' });
   assert.deepEqual(decode('ToggleStats'), { type: 'toggle-stats' });
-  for (const name of ['ToggleOsd', 'ToggleStats']) {
+  assert.deepEqual(decode('ToggleFullscreen'), { type: 'toggle-fullscreen' });
+  for (const name of ['ToggleOsd', 'ToggleStats', 'ToggleFullscreen']) {
     assert.equal(decode(name, 'another'), undefined);
     assert.equal(decode(name, ''), undefined);
     assert.equal(decode(name, user, 'other'), undefined);
@@ -93,9 +94,11 @@ test('screen input follows fresh account, receiver, item and capability checks w
     await assert.rejects(send(revision), /configuration-changed/);
   }
   assert.deepEqual(writes, [{ Name: 'MoveUp' }, { Name: 'SendString', Arguments: { String: input.text } }, { Name: 'ToggleFullscreen' }]);
-  for (const data of writes) assert.equal(controller.decodeDeviceCommand({
+  for (const data of writes.slice(0, 2)) assert.equal(controller.decodeDeviceCommand({
     MessageType: 'GeneralCommand', Data: { ControllingUserId: user, ...data as object },
   }), undefined);
+  assert.deepEqual(controller.decodeDeviceCommand({ MessageType: 'GeneralCommand',
+    Data: { ControllingUserId: user, ...writes[2] as object } }), { type: 'toggle-fullscreen' });
 });
 
 test('displaying details reads the current catalog and rechecks the idle session and account before sending', async () => {

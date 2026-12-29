@@ -1,4 +1,4 @@
-import { createContext, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createContext, useCallback, useEffectEvent, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { LibraryPlayer } from './library-movie-player';
 import { videoOrientation } from './window-appearance';
 import { useDevicePreferences } from './device-preferences';
@@ -132,16 +132,24 @@ export function useVideoFullscreen(stage: RefObject<HTMLElement | null>, player:
     };
   }, [active, player, player?.video, stage, pending, preferred]);
 
-  function toggle() {
+  // Remote input may arrive twice before the next render. It may change
+  // the app's presentation, but cannot spend a local user activation.
+  const presented = useRef(active);
+  useLayoutEffect(() => { presented.current = active; }, [active, player]);
+  const togglePresentation = useCallback(() => {
     if (!player) return;
-    if (!shared && active) player.setImmersive(false);
-    setActive(!active);
-    if (!active) enter();
+    if (!shared && presented.current) player.setImmersive(false);
+    presented.current = !presented.current;
+    setActive(presented.current);
+    return presented.current;
+  }, [player, shared, setActive]);
+  function toggle() {
+    if (togglePresentation()) enter();
   }
   function enterOnPlay() {
     if (active) return;
     setActive(true);
     enter(true);
   }
-  return { toggle, enterOnPlay };
+  return { toggle, togglePresentation, enterOnPlay };
 }

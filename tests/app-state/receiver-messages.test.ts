@@ -13,7 +13,7 @@ test('overlay commands stay with the video that received the frame and never rea
     realtimeSlots: () => [{ slotId: 'desk', url: 'wss://source.invalid/', messageTypeField: 'type',
       deviceMessageTypes: ['device'], invalidationTypes: {} }],
     setPlaybackReceiver: async (_slot, enabled, controls) => {
-      if (enabled) published.push([!!controls?.statistics, !!controls?.onScreenDisplay]);
+      if (enabled) published.push([!!controls?.statistics, !!controls?.onScreenDisplay, !!controls?.fullscreen]);
     },
     decodeDeviceCommand: async (_id, frame) => {
       if (delay) { decoding.resolve(); await pending.promise; }
@@ -30,14 +30,17 @@ test('overlay commands stay with the video that received the frame and never rea
   await tick();
   send({ type: 'toggle-osd' });
   const tracks = { audio: [1], subtitle: [] };
-  const video = { ...tracks, toggleStatistics() { rendered.push('stats'); }, toggleControls() { rendered.push('controls'); } };
+  const video = { ...tracks, toggleStatistics() { rendered.push('stats'); }, toggleControls() { rendered.push('controls'); },
+    toggleFullscreen() { rendered.push('fullscreen'); } };
   receiver.output(undefined, video);
   await tick();
   send({ type: 'toggle-stats' });
   send({ type: 'toggle-osd' });
+  send({ type: 'toggle-fullscreen' });
   await tick();
   delay = true;
   send({ type: 'toggle-stats' });
+  send({ type: 'toggle-fullscreen' });
   await decoding.promise;
   receiver.output(undefined, { ...video });
   pending.resolve();
@@ -45,10 +48,11 @@ test('overlay commands stay with the video that received the frame and never rea
   receiver.output(undefined, tracks);
   send({ type: 'toggle-osd' });
   send({ type: 'toggle-stats' });
+  send({ type: 'toggle-fullscreen' });
   send({ type: 'pause' });
   await tick();
-  assert.deepEqual(rendered, ['stats', 'controls', 'pause']);
-  assert.deepEqual(published, [[false, false], [true, true], [false, false]]);
+  assert.deepEqual(rendered, ['stats', 'controls', 'fullscreen', 'pause']);
+  assert.deepEqual(published, [[false, false, false], [true, true, true], [false, false, false]]);
 });
 
 test('only the latest idle preview can finish and neither dismissal nor playback waits for a lookup', async t => {

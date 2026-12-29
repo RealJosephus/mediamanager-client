@@ -14,6 +14,7 @@ export interface ReceiverTracks {
   subtitle: readonly number[];
   toggleStatistics?(): void;
   toggleControls?(): void;
+  toggleFullscreen?(): void;
 }
 export interface ReceiverMessage {
   readonly title?: string;
@@ -417,9 +418,10 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       try {
         // The socket may outlive many decoders. Do not defer overlay input
         // to the next item or let an old frame act after a track replacement.
-        if (command.type === 'toggle-stats' || command.type === 'toggle-osd') {
+        if (command.type === 'toggle-stats' || command.type === 'toggle-osd' || command.type === 'toggle-fullscreen') {
           if (decoder && decoder === tracks && !opening) {
             if (command.type === 'toggle-stats') decoder.toggleStatistics?.();
+            else if (command.type === 'toggle-fullscreen') decoder.toggleFullscreen?.();
             else decoder.toggleControls?.();
           }
           return;
@@ -488,10 +490,12 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       tracks = available;
       const audioTracks = (tracks?.audio.length ?? 0) > 1, subtitleTracks = !!tracks?.subtitle.length;
       const statistics = !!tracks?.toggleStatistics, onScreenDisplay = !!tracks?.toggleControls;
+      const fullscreen = !!tracks?.toggleFullscreen;
       if (volume === controls.volume && mute === controls.mute &&
+          fullscreen === !!controls.fullscreen &&
           statistics === !!controls.statistics && onScreenDisplay === !!controls.onScreenDisplay &&
           audioTracks === !!controls.audioTracks && subtitleTracks === !!controls.subtitleTracks) return;
-      controls = { ...controls, volume, mute, audioTracks, subtitleTracks, statistics, onScreenDisplay };
+      controls = { ...controls, volume, mute, audioTracks, subtitleTracks, statistics, onScreenDisplay, fullscreen };
       if (active && announced) publish();
     },
     async close() {

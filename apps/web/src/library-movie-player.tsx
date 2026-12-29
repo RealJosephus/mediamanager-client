@@ -1001,6 +1001,8 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   const live = channel || stream?.isLive === true;
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const controlsPinned = !!player?.nativeDisplay?.keepControlsVisible;
+  const inPicture = !!player?.nativeDisplay?.pictureInPictureActive;
+  const { toggle: full, togglePresentation } = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
   const statisticsToggle = useRef<(() => void) | null>(null);
   const pipAvailable = usePictureInPictureAvailable(player);
   const controls = group && groupTransport(group);
@@ -1130,18 +1132,34 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
         if (current()) { setState(player.state()); report(); }
       },
     });
-    const tracks = {
-      audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])],
-      ...!inHeadset && {
-        toggleStatistics() { if (current()) statisticsToggle.current?.(); },
-        ...!controlsPinned && { toggleControls() { if (current()) toggle(); } },
-      },
+    const selection = { audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])] };
+    const video = player.video as (HTMLVideoElement & { webkitPresentationMode?: string }) | undefined;
+    const visible = () => current() && !document.hidden && !stage.current?.hidden && !document.querySelector('dialog[open]');
+    const available = () => {
+      if (inHeadset || inPicture || video && (document.pictureInPictureElement === video || document.fullscreenElement === video ||
+          video.webkitPresentationMode && video.webkitPresentationMode !== 'inline')) return selection;
+      return {
+        ...selection,
+        toggleStatistics() { if (visible()) statisticsToggle.current?.(); },
+        toggleFullscreen() { if (visible()) togglePresentation(); },
+        ...!controlsPinned && { toggleControls() { if (visible()) toggle(); } },
+      };
     };
+    let tracks = available();
     const publish = () => { if (current()) receiverVideo.receiver.output(player.levels?.saved(), tracks); };
+    // A native video window does not render this stage. Retire the old
+    // handlers even if the same decoder comes back to the page later.
+    const presentation = () => { tracks = available(); publish(); };
+    const changes = new AbortController();
+    if (video) {
+      for (const name of ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged', 'fullscreenchange']) {
+        video.addEventListener(name, presentation, { signal: changes.signal });
+      }
+    }
     const unsubscribe = player.levels?.subscribe(publish);
     publish();
-    return () => { unsubscribe?.(); detach(); };
-  }, [receiverVideo, active, player, stream, phase, group, live, inHeadset, controlsPinned, toggle]);
+    return () => { changes.abort(); unsubscribe?.(); detach(); };
+  }, [receiverVideo, active, player, player?.video, stream, phase, group, live, inHeadset, inPicture, controlsPinned, toggle, togglePresentation, stage]);
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
   const audioLabels = new Map<number, TrackLabel>();
@@ -1174,7 +1192,6 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   const recovery = recovering && phase === 'idle';
   const safeArea = hostSafeArea(player?.nativeDisplay?.safeAreaPixels);
   useWindowAppearance(nativeActive || immersive ? 'video' : undefined, immersive, useVideoDirection(player?.nativeDisplay?.displayAspect));
-  const { toggle: full } = useVideoFullscreen(stage, player, immersive, setImmersive, screen?.system);
   useLayoutEffect(() => {
     if (sharedScreen && player) player.setImmersive(immersive);
   }, [player, immersive, sharedScreen]);

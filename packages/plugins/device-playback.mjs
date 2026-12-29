@@ -605,6 +605,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (enabled && controls?.subtitleTracks) commands.push('SetSubtitleStreamIndex');
     if (enabled && controls?.onScreenDisplay) commands.push('ToggleOsd');
     if (enabled && controls?.statistics) commands.push('ToggleStats');
+    if (enabled && controls?.fullscreen) commands.push('ToggleFullscreen');
     await authorized(signal)((editing ? queuePrefix : '') + 'Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
       PlayableMediaTypes: enabled ? controls?.audioPlayback ? ['Video', 'Audio'] : ['Video'] : [],
       SupportedCommands: commands, SupportsMediaControl: enabled,
@@ -624,6 +625,7 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (!matches(data.ControllingUserId, userId)) return;
     if (MessageType === 'GeneralCommand' && data.Name === 'ToggleStats') return { type: 'toggle-stats' };
     if (MessageType === 'GeneralCommand' && data.Name === 'ToggleOsd') return { type: 'toggle-osd' };
+    if (MessageType === 'GeneralCommand' && data.Name === 'ToggleFullscreen') return { type: 'toggle-fullscreen' };
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayContent') {
       const itemId = previewId(data.Arguments?.ItemId);
       return itemId ? { type: 'preview', itemId } : undefined;

@@ -36,8 +36,13 @@ Only advertise the statistics overlay when the receiver requests
 `SourceReceiverControls.statistics`. Advertise the playback controls overlay
 when it requests `onScreenDisplay`. Withdraw each capability as soon as the
 corresponding surface is unavailable. Recheck the controlling user and
-server for every event. Decode the two display commands into
+server for every event. Decode the two overlay commands into
 `{ type: 'toggle-stats' }` and `{ type: 'toggle-osd' }`, respectively.
+
+Advertise fullscreen only when the host requests `fullscreen`. Decode it
+as `{ type: 'toggle-fullscreen' }`. Use the current player's presentation
+controls. A remote command cannot supply a browser user gesture. Keep
+system fullscreen requests behind a local gesture.
 
 The host calls only the matching handler of the video that received the
 event. Drop events while idle, during audio playback and after the decoder

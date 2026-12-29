@@ -1132,6 +1132,8 @@ export interface SourceReceiverControls {
   /** Available only while the current video owns the corresponding overlay. */
   statistics?: boolean;
   onScreenDisplay?: boolean;
+  /** The current player can switch between inline and fullscreen presentation. */
+  fullscreen?: boolean;
 }
 
 /** Only for the receiving surface. Never a media control or an outgoing command. */
@@ -1152,7 +1154,7 @@ export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand
 export interface SourceReceiverPreview { type: 'preview'; itemId: string }
 export type SourceDeviceRequest = SourceDeviceCommand | SourceRemoteInput | (SourceReceiverPreview & { media?: SourceDeviceMedia });
 /** These events target a live video surface. They cannot navigate the application or synthesize input. */
-export type SourceReceiverOverlay = { type: 'toggle-stats' } | { type: 'toggle-osd' };
+export type SourceReceiverOverlay = { type: 'toggle-stats' } | { type: 'toggle-osd' } | { type: 'toggle-fullscreen' };
 export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage | SourceReceiverPreview | SourceReceiverOverlay;
 /** Resolve a remote item under the receiving account. No playback grant is
  * issued until the host chooses the appropriate preparation method. */

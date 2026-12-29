@@ -631,7 +631,8 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await temporary.waitFor({ state: 'detached' });
       const offered = () => requests.slice(offset).filter(row => row.route === '/emby/Sessions/Capabilities/Full')
         .at(-1)?.body.SupportedCommands ?? [];
-      await until(() => offered().includes('ToggleStats') && offered().includes('ToggleOsd'));
+      const displays = ['ToggleStats', 'ToggleOsd', 'ToggleFullscreen'];
+      await until(() => displays.every(name => offered().includes(name)));
       const stats = surface.getByRole('region', { name: 'Playback statistics' });
       assert.equal(await stats.count(), 0);
       await surface.evaluate(() => {
@@ -650,6 +651,27 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await surface.locator('.receiver-page .stage.inactive').waitFor();
       mode('ToggleOsd', {});
       await surface.locator('.receiver-page .stage:not(.inactive)').waitFor();
+      const fullscreen = surface.locator('.receiver-page .stage[data-immersive]');
+      assert.equal(await fullscreen.count(), 0);
+      mode('ToggleFullscreen', {});
+      await fullscreen.waitFor();
+      assert.equal(await surface.evaluate(() => document.fullscreenElement === null), true);
+      mode('ToggleFullscreen', {});
+      await fullscreen.waitFor({ state: 'detached' });
+      if (await stage.locator('video').evaluate(video => document.pictureInPictureEnabled &&
+        !!video.requestPictureInPicture && !video.disablePictureInPicture)) {
+        await stage.locator('video').evaluate(async video => { await video.requestPictureInPicture(); });
+        await until(() => !displays.some(name => offered().includes(name)));
+        for (const name of displays) mode(name, {});
+        send('Seek', { SeekPositionTicks: 55000000 });
+        await until(() => Math.abs(last()?.PositionTicks - 55000000) < 1000000);
+        assert.equal(await surface.evaluate(() => !!document.pictureInPictureElement), true);
+        await surface.evaluate(() => document.exitPictureInPicture());
+        await until(() => displays.every(name => offered().includes(name)));
+        assert.equal(await stats.count(), 0);
+        assert.equal(await fullscreen.count(), 0);
+        await surface.locator('.receiver-page .stage:not(.inactive)').waitFor();
+      }
       assert.equal(await stage.locator('video').evaluate(video => video.paused), true);
       assert.deepEqual(await surface.evaluate(() => window.unrelatedInput), []);
       assert.equal(started().length, 1);
@@ -711,6 +733,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       assert.deepEqual(ended().map(row => row.PlaySessionId), started().map(row => row.PlaySessionId));
       assert.ok(ended().every(row => JSON.stringify(row.NowPlayingQueue) === JSON.stringify(queue)));
       await surface.locator('.receiver-page .stage').waitFor({ state: 'detached' });
+      await until(() => !displays.some(name => offered().includes(name)));
       play('PlayNow', { ItemIds: [item, item, item] });
       await until(() => started().length === 6);
       const [a, b, c] = started()[5].NowPlayingQueue.map(entry => entry.PlaylistItemId);
