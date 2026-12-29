@@ -218,7 +218,16 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   runtime = await createTestRuntime({ database, importedMarkerReader: true, serverId: randomUUID().replaceAll('-', ''),
     pluginOptions: { options: { 'schedules-direct': { fetch: guide.service }, hdhomerun: tuners.options } },
     programDataPath: join(root, 'program'), configurationDirectoryPath: join(root, 'config'), storageConfiguration,
-    onError: error => t.diagnostic(String(error)),
+    onError: error => {
+      t.diagnostic(String(error));
+      // FFmpeg output can contain authenticated URLs. Report known causes only.
+      if (typeof error?.details?.diagnostic !== 'string') return;
+      const causes = ['aac_adtstoasc', 'Malformed AAC bitstream', 'Non-monotonic DTS', 'non monotonically increasing dts',
+        'Could not write header', 'Invalid data found', 'Broken pipe', 'Error muxing', 'No space left on device',
+        'Invalid argument', 'Error opening output', 'Permission denied', 'Connection refused'];
+      t.diagnostic(JSON.stringify({ exit: Number(error.details.exitCode),
+        causes: causes.filter(cause => error.details.diagnostic.toLowerCase().includes(cause.toLowerCase())) }));
+    },
     configuration: { UICulture: 'en-US', IsStartupWizardCompleted: true, MinResumePct: 1, MaxResumePct: 95, MinResumeDurationSeconds: 1 },
   });
   const address = 'http://127.0.0.1:' + runtime.networkHost.listeners.find(listener => listener.scheme === 'http').port;
