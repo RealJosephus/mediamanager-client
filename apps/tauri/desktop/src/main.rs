@@ -74,8 +74,8 @@ struct Playback {
 #[serde(rename_all = "camelCase")]
 struct FinalClock {
     track_revision: u64,
-    time: f64,
-    duration: f64,
+    time: Option<f64>,
+    duration: Option<f64>,
     paused: bool,
     ended: bool,
 }
