@@ -149,7 +149,15 @@ const api = createServer(async (req, res) => {
 });
 // Realtime uses the webview's WebSocket API. Keep its handshake out of the
 // HTTP log used to verify native catalogue requests and libmpv media reads.
-api.on('upgrade', (_req, socket) => socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'));
+api.on('upgrade', (_req, socket) => {
+  // Node hands the raw connection to this listener. Closing the webview can
+  // reset a pending upgrade before the rejection reaches the renderer.
+  socket.on('error', error => {
+    if (error.code !== 'ECONNRESET' && error.code !== 'EPIPE') throw error;
+    socket.destroy();
+  });
+  socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+});
 
 async function openPort(server) {
   server.listen(0, '127.0.0.1');
