@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileRuntime } from '../../packages/plugins/source-emby/file-runtime.mjs';
-import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
+import { filmClassification, verifyLibraryFilters, verifyStreamFilters } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { execFileSync } from 'node:child_process';
@@ -94,6 +94,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     '-f', 'lavfi', '-i', 'sine=frequency=480:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=960:sample_rate=48000',
     '-f', 'srt', '-i', 'pipe:0', '-t', '6', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s',
     '-c:v', 'libx264', '-g', '8', '-c:a', 'pcm_s16le', '-c:s', kind === 'emby' ? 'ass' : 'srt', '-cluster_time_limit', '300',
+    ...(kind === 'emby' ? ['-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn', '-metadata:s:s:0', 'language=zho'] : []),
     ...editionFontArgs, mkv],
     { input: '1\n00:00:00,000 --> 00:00:03,000\nMountain opening\n\n2\n00:00:03,000 --> 00:00:06,000\nMountain ending\n' });
   await writeFile(join(mkvFolder, 'movie.nfo'), '<movie><title>' + mkvTitle + '</title><year>2026</year>' + filmClassification + '<lockdata>true</lockdata></movie>');
@@ -333,6 +334,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     (await reader.browseMovies(name, 0)).entries.find(row => row.title === name)), root.origin);
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
     verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind, musicResponses }));
+  if (kind === 'emby') await t.test('restore and apply format and stream selections from the Web filter menu', child =>
+    verifyStreamFilters(child, admin, login.User.Id, mkvTitle));
   if (kind === 'emby') await t.test('index the visible media, artists, users and guide tags for the Web alphabet picker', async child => {
     const movies = { Recursive: 'true', IncludeItemTypes: 'Movie' };
     const results = new Map();
