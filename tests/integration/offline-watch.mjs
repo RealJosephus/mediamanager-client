@@ -25,10 +25,11 @@ export async function verifyOfflineHistory(t, { freshInstance, provision, addres
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(await readFile(new URL('../../packages/sqlite-engine/schema/schema.sql', import.meta.url), 'utf8'));
   const { files } = await deviceFiles(t);
+  const playbackTime = Date.now();
   const store = new DeviceMediaStore({
     run(sql, params = []) { sqlite.prepare(sql).run(...params); },
     query: (sql, params = []) => sqlite.prepare(sql).all(...params),
-  }, files, () => randomUUID().replaceAll('-', ''));
+  }, files, () => randomUUID().replaceAll('-', ''), () => playbackTime);
   const requests = [];
   const hub = createLibraryHub([
     { manifest: originManifest, connect: jellyfin.connectSource, restore: jellyfin.restoreSource },
@@ -65,9 +66,14 @@ export async function verifyOfflineHistory(t, { freshInstance, provision, addres
     assert.deepEqual([entry.originServerId, entry.originProfileId, entry.originItemId, entry.editionKey],
       [origin.serverId, origin.userId, movie, detail.versionId]);
     assert.deepEqual([entry.playback.positionSeconds, entry.playback.durationSeconds, entry.playback.played], [19, 60, false]);
+    assert.equal(entry.playback.updatedAt, playbackTime);
     assert.deepEqual((await hub.listWatchStates({ ...detail, slotId: unselected.slotId })).entries, []);
     await downloads.position(item, 59, 60, true);
     await hub.flushWatchQueue();
+    const completed = (await hub.listWatchStates(detail)).entries[0].playback;
+    assert.equal(completed.updatedAt, playbackTime);
+    assert.ok(completed.eventId > entry.playback.eventId);
+    assert.deepEqual([completed.positionSeconds, completed.played], [60, true]);
     assert.equal((await store.pendingWatchEvents(selected.slotId)).length, 0);
     assert.equal(requests.filter(row => row.method === 'POST' && row.path.endsWith('/ExternalWatchHistory')).length, 2);
     assert.ok(!originRequests().some(row => /\/PlaybackInfo$|\/Sessions\/Playing|\/ExternalWatchHistory/.test(row.path)));

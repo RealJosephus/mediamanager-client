@@ -44,6 +44,7 @@ export class WatchSyncEngine {
   readonly #transport: WatchSyncTransport;
   readonly #now: () => number;
   readonly #createId: () => string;
+  #sequence = 0;
 
   constructor(store: WatchSyncPersistence, transport: WatchSyncTransport, now: () => number = Date.now,
     createId: () => string = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')) {
@@ -58,6 +59,7 @@ export class WatchSyncEngine {
     forwardedHubSlots: string[];
   }> {
     const updatedAt = mutation.updatedAt ?? this.#now();
+    const sequence = ++this.#sequence;
     await this.#store.upsertWatchProgress({
       slotId: mutation.originSlot.slotId,
       itemId: mutation.itemId,
@@ -91,7 +93,7 @@ export class WatchSyncEngine {
       }
     }
 
-    const forwardedHubSlots = forward ? await this.#queueEvent(mutation, allSlots, updatedAt, 'playback', defer) : [];
+    const forwardedHubSlots = forward ? await this.#queueEvent(mutation, allSlots, updatedAt, 'playback', defer, sequence) : [];
     return { originSynced, forwardedHubSlots };
   }
 
@@ -105,12 +107,14 @@ export class WatchSyncEngine {
   }
 
   async #queueEvent(mutation: WatchProgressMutation, allSlots: readonly ConnectionSlot[], updatedAt: number,
-    kind: NonNullable<CrossSourceWatchEvent['kind']>, defer: boolean) {
+    kind: NonNullable<CrossSourceWatchEvent['kind']>, defer: boolean, sequence = ++this.#sequence) {
     const providerIds = normalizeProviderIds(mutation.providerIds);
     if (!Object.keys(providerIds).length || !this.#transport.forwardCrossSourceEvents) return [];
     const { originSlot, itemId, mediaSourceId, domain, durationSeconds, positionSeconds, played, favorite } = mutation;
     const editionKey = mutation.editionKey ?? `${mediaSourceId}@${Math.round(durationSeconds)}`;
-    const eventId = this.#createId();
+    // Both SQLite replay and the receiver break timestamp ties by event ID.
+    // Preserve call order through asynchronous writes without advancing the clock.
+    const eventId = String(sequence).padStart(16, '0') + '-' + this.#createId();
     const crossSourceEvent: CrossSourceWatchEvent = {
       eventId, originServerId: originSlot.serverId, originProfileId: originSlot.userId ?? originSlot.slotId,
       originItemId: itemId, domain, providerIds, editionKey, kind, positionSeconds, durationSeconds, played, favorite, updatedAt,

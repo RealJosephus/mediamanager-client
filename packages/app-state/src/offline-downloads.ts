@@ -58,12 +58,14 @@ export class DownloadStore<Media> {
   private readonly preparePlayback?: (file: Media, signal: AbortSignal) => Promise<void>;
   private readonly jobs = new Map<string, { slotId: string; controller: AbortController; done: Promise<void> }>();
   private closed = false;
+  private readonly now: () => number;
 
   constructor(db: Pick<SqlExecutor, 'query' | 'run'>, files: DownloadFiles<Media>, watch: WatchStore, coordinator: DownloadCoordinator,
-    preparePlayback?: (file: Media, signal: AbortSignal) => Promise<void>) {
+    preparePlayback?: (file: Media, signal: AbortSignal) => Promise<void>, now: () => number = Date.now) {
     this.db = db;
     this.files = files;
     this.watch = watch;
+    this.now = now;
     this.coordinator = coordinator;
     this.preparePlayback = preparePlayback;
     coordinator.listen?.((slotId, owner) => this.abort(slotId, owner));
@@ -351,7 +353,7 @@ export class DownloadStore<Media> {
       const record = await this.read(key);
       if (record?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
       const { itemId, type, providerIds } = record.item;
-      const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId, updatedAt = Date.now();
+      const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId, updatedAt = this.now();
       await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId, mediaSourceId, updatedAt,
         positionSeconds: Math.max(0, ended ? duration : position), durationSeconds: Math.max(0, duration), played: ended, synced: false });
       return { itemId, mediaSourceId, type, providerIds, updatedAt };

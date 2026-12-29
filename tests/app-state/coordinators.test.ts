@@ -149,6 +149,25 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
   assert.equal(hubEvents.length, 2);
   assert.notEqual(hubEvents[0]?.event.editionKey, hubEvents[1]?.event.editionKey);
   assert.equal(hubEvents.some(e => e.slotId === 'stealth-b'), false);
+
+  // A low-resolution clock can assign all these positions the same timestamp.
+  // Descending nonces must not push the final report ahead of the pause.
+  let nonce = 100;
+  const tied = new WatchSyncEngine(store, transport, () => 3000, () => String(--nonce));
+  const progress = { originSlot: stealthSlotA, itemId: 'item-2', mediaSourceId: 'stream', domain: 'movie' as const,
+    providerIds: { tmdb: '701' }, durationSeconds: 100, played: false, updatedAt: 3000 };
+  await tied.recordProgress({ ...progress, positionSeconds: 3, originSynced: true }, allSlots, { defer: true });
+  for (let second = 4; second < 16; second++) {
+    await tied.queueSavedPlayback({ ...progress, positionSeconds: second }, hubSlot);
+  }
+  await tied.queueSavedPlayback({ ...progress, positionSeconds: 100, played: true }, hubSlot);
+  const pending = await store.pendingWatchEvents(hubSlot.slotId);
+  assert.deepEqual(pending.map(row => row.positionSeconds), [...Array.from({ length: 13 }, (_, i) => i + 3), 100]);
+  assert.ok(pending.every(row => row.updatedAt === 3000));
+  const replay = new WatchSyncEngine(new ClientMediaStore(db), transport);
+  assert.equal((await replay.flushOfflineQueue(allSlots)).replayedHubCount, pending.length);
+  assert.deepEqual(hubEvents.slice(2).map(row => row.event.eventId), pending.map(row => row.eventId));
+  assert.equal(hubEvents.at(-1)?.event.played, true);
 });
 
 test('SlotRealtimeCoordinator multiplexes multiple consumers onto one WebSocket and flags SyncPlay rejoin on reconnect', () => {

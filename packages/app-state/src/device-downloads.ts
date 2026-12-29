@@ -31,10 +31,10 @@ export class DeviceDownloadCoordinator implements DownloadCoordinator {
 export class DeviceMediaStore extends ClientMediaStore {
   readonly downloads: DownloadStore<string>;
   readonly changes: DeviceDownloadCoordinator;
-  constructor(db: Pick<SqlExecutor, 'query' | 'run'>, files: DownloadFiles<string>, createId: () => string) {
-    super(db);
+  constructor(db: Pick<SqlExecutor, 'query' | 'run'>, files: DownloadFiles<string>, createId: () => string, now = Date.now) {
+    super(db, now);
     this.changes = new DeviceDownloadCoordinator(createId);
-    this.downloads = new DownloadStore(db, files, this, this.changes);
+    this.downloads = new DownloadStore(db, files, this, this.changes, undefined, now);
   }
   override deleteConnectionSlot(slotId: string) {
     return this.downloads.disconnect(slotId, () => super.deleteConnectionSlot(slotId));
