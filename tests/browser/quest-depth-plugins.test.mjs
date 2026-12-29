@@ -19,16 +19,39 @@ test('a second packaged model can be selected from the headset panel and runs on
   t.after(() => browser.close());
   const page = await browser.newPage();
   const scripts = [];
+  const catalog = JSON.parse(await readFile(join(assets, 'spatial-depth/catalog.json')));
+  const fixture = catalog.find(item => item.id === fixtureId);
+  let installed = true;
   await page.context().route('**/spatial-depth/**', async route => {
     const path = new URL(route.request().url()).pathname.slice(1);
+    if (path === 'spatial-depth/catalog.json') {
+      return route.fulfill({ json: [
+        ...catalog.filter(item => installed || item.id !== fixtureId),
+        { ...fixture, id: 'web-browser', name: 'Conflicting package' },
+        { ...fixture, id: 'duplicate-model', name: 'Duplicate model A' },
+        { ...fixture, id: 'duplicate-model', name: 'Duplicate model B' },
+        { ...fixture, id: 'other-platform', name: 'Incompatible model', requiredHostCapabilities: ['tvRemote'] },
+      ] });
+    }
     if (!path.endsWith('.json')) scripts.push(path);
     await route.fulfill({ contentType: path.endsWith('.json') ? 'application/json' : 'text/javascript',
       body: await readFile(join(assets, path)) });
   });
   await page.addInitScript(() => {
     window.movie = { title: 'Depth test.mkv', displayAspect: 16 / 9, documentRevision: 1 };
+    window.providers = new Map();
+    window.activations = [];
     window.__TAURI_INTERNALS__ = { invoke: async (method, args) => {
-      if (method === 'library_storage') window.depthStorage = args.request;
+      if (method === 'library_storage') {
+        const request = args.request;
+        if (request.operation === 'pluginEnabledStates') return [...window.providers];
+        if (request.operation === 'setPluginEnabled') {
+          window.activations.push(request.pluginId);
+          if (window.pauseGrant) await new Promise(resolve => { window.resumeGrant = resolve; });
+          if (!request.onlyIfUnset || !window.providers.has(request.pluginId)) window.providers.set(request.pluginId, request.enabled);
+        }
+        if (request.operation === 'set') window.depthStorage = request;
+      }
       if (method === 'playback_status') return { ...window.movie, time: 0, duration: 60, paused: true,
         ended: false, immersiveAvailable: true, spatialDepthAvailable: true };
       if (method === 'enter_immersive') window.headsetRequest = args;
@@ -40,6 +63,7 @@ test('a second packaged model can be selected from the headset panel and runs on
   const studio = page.getByRole('switch', { name: /Studio Depth/ });
   assert.equal(await first.getAttribute('aria-checked'), 'false');
   assert.equal(await studio.getAttribute('aria-checked'), 'false');
+  assert.equal(await page.getByRole('switch', { name: /Conflicting|Duplicate|Incompatible/ }).count(), 0);
   await page.getByRole('button', { name: 'Enter headset view' }).click();
   assert.equal(await page.evaluate(() => window.headsetRequest.depth), undefined);
   await first.click(); await studio.click();
@@ -48,7 +72,31 @@ test('a second packaged model can be selected from the headset panel and runs on
   assert.equal(await delay.inputValue(), String(fixtureDescriptor.targetDelayFrames));
   await delay.fill('2');
   assert.deepEqual(scripts, []);
-  await page.getByRole('button', { name: 'Enter headset view' }).click();
+  const enter = page.getByRole('button', { name: 'Enter headset view' });
+  const rejected = page.locator('.headset-options [role=alert]');
+  installed = false;
+  await enter.click();
+  await rejected.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.activations), [], 'a removed package cannot write an enable preference');
+  installed = true;
+  await page.evaluate(() => { window.pauseGrant = true; });
+  await enter.click();
+  await page.waitForFunction(() => !!window.resumeGrant);
+  await page.evaluate(async id => {
+    // A settings change arrives in this window while the first activation is in flight.
+    const sender = new BroadcastChannel('mediamanager.playback.revoked');
+    const observed = new BroadcastChannel(sender.name);
+    window.providers.set(id, false);
+    await new Promise(resolve => { observed.onmessage = resolve; sender.postMessage(id); });
+    sender.close(); observed.close();
+    window.providers.set(id, true);
+    window.pauseGrant = false;
+    window.resumeGrant();
+  }, fixtureId);
+  await rejected.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.activations), [fixtureId]);
+  assert.deepEqual(scripts, [], 'an old request cannot import a re-enabled descriptor');
+  await enter.click();
   await page.waitForFunction(() => window.headsetRequest?.depth);
   assert.deepEqual(await page.evaluate(() => window.headsetRequest.depth), { ...fixtureDescriptor, targetDelayFrames: 2, pluginId: fixtureId, strength: 0.5 });
   const { updatedAt, ...write } = await page.evaluate(() => window.depthStorage);

@@ -68,6 +68,7 @@ export default defineConfig({
   }] },
   build: { license: { fileName: 'THIRD-PARTY-NOTICES.md' } },
   define: { __MM_ENGINE_PATH__: JSON.stringify(enginePath), __MM_PROGRAMS__: JSON.stringify(index),
+    __MM_PROVIDER_IDS__: JSON.stringify([...programs.keys()]),
     __MM_DEPTH_PACKAGES__: depthEntries.get('spatial-depth/catalog.json')!,
     __MM_SITE_PLAYER__: JSON.stringify(sitePlayerSource), __MM_FRAME_RENDERER__: JSON.stringify(rendererSource) },
   server: {

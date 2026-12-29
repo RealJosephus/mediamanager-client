@@ -77,8 +77,11 @@ export interface LibraryHost {
 }
 
 export function hostPluginStorage(send: LibraryHost['storage']):
-  Pick<LibraryPersistence, 'scopedPluginStorage' | 'linkPlaybackPlugin'> {
+  Pick<LibraryPersistence, 'scopedPluginStorage' | 'linkPlaybackPlugin' | 'listPluginEnabledStates' | 'setPluginEnabled' | 'resetPluginPreference'> {
   return {
+    listPluginEnabledStates: async () => new Map(await send({ operation: 'pluginEnabledStates' }) as [string, boolean][]),
+    async setPluginEnabled(pluginId, enabled, onlyIfUnset) { await send({ operation: 'setPluginEnabled', pluginId, enabled, onlyIfUnset }); },
+    async resetPluginPreference(pluginId) { await send({ operation: 'resetPluginPreference', pluginId }); },
     linkPlaybackPlugin: async (pluginId, slotId) =>
       await send({ operation: 'linkPlaybackPlugin', pluginId, slotId }) === true,
     scopedPluginStorage(pluginId, slotId, requireConnection = false, loginRevision) {
@@ -204,9 +207,6 @@ export function libraryServicesFromPort(port: MessagePort) {
     swapConnectionPriorities: (first, second) => call({ operation: 'swapPriorities', first, second }),
     activeSlot: async () => (await call<string | null>({ operation: 'activeSlot' })) ?? undefined,
     setActiveSlot: slotId => call({ operation: 'setActiveSlot', slotId }),
-    listPluginEnabledStates: async () => new Map(await call<[string, boolean][]>({ operation: 'pluginEnabledStates' })),
-    setPluginEnabled: (pluginId, enabled, onlyIfUnset) => call({ operation: 'setPluginEnabled', pluginId, enabled, onlyIfUnset }),
-    resetPluginPreference: pluginId => call({ operation: 'resetPluginPreference', pluginId }),
     upsertWatchProgress: progress => call({ operation: 'upsertWatchProgress', progress: { ...progress, updatedAt: progress.updatedAt ?? Date.now() } }),
     getWatchProgress: (slotId, itemId, mediaSourceId) => call({ operation: 'getWatchProgress', slotId, itemId, mediaSourceId }),
     listUnsyncedWatchProgress: () => call({ operation: 'listUnsyncedWatchProgress' }),

@@ -83,7 +83,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: flatExpiry ? undefined : limits });
     const fixture = window.fixture = { grants: [], renewals: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
-    const slots = new Map(), kv = new Map(), linked = new Set();
+    const slots = new Map(), kv = new Map(), linked = new Set(), providers = new Map();
     let activeSlot, revision = 0, externalId = 0, secondaryId = 0, loadedRevision = 0;
     const channelId = source => 100 + 10 * loadedRevision + (JSON.parse(source).sami.channel ?? 0);
     fixture.controls = [];
@@ -99,6 +99,11 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
           case 'readPreference': return kv.get('preference.' + r.name) ?? null;
           case 'writePreference': kv.set('preference.' + r.name, r.value); return;
           case 'activeSlot': return activeSlot;
+          case 'pluginEnabledStates': return [...providers];
+          case 'setPluginEnabled':
+            if (!r.onlyIfUnset || !providers.has(r.pluginId)) providers.set(r.pluginId, r.enabled);
+            return;
+          case 'resetPluginPreference': providers.delete(r.pluginId); return;
           case 'setActiveSlot': activeSlot = r.slotId; return;
           case 'listSlots': return Array.from(slots.values());
           case 'upsertSlot': slots.set(r.slot.slotId, r.slot); return true;
