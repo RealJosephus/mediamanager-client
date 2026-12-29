@@ -2,7 +2,7 @@ import { message as localText } from '@mediamanager/i18n';
 import { mapSourceTracks } from '@mediamanager/host-core/decoder-tracks';
 import { manifestSubtitle, resolveManifestSubtitle, type ManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { PlayerPanels } from './player-panels';
-import { playbackProgress } from './playback-progress';
+import { confirmedPlaybackClock, playbackProgress } from './playback-progress';
 import { rewindSubtitles, useRewindTrack, type RewindSubtitles } from '@mediamanager/app-state/rewind-subtitles';
 import { applySoundCommand, type PlaybackLevels } from '@mediamanager/app-state/playback-levels';
 import { canSeekMedia, canTogglePlayback } from '@mediamanager/app-state/player-controls';
@@ -102,6 +102,12 @@ interface FailedAttempt {
   playMethod?: LibraryStream['playMethod'];
 }
 const idle = { time: 0, duration: 0, paused: true, ended: false };
+
+function playbackClock(active: Attempt, player: LibraryPlayer, fallback: number) {
+  const reading = player.state();
+  return confirmedPlaybackClock(player, reading) ? reading
+    : active.lastClock ?? active.resume?.clock ?? { ...reading, time: fallback, ended: false };
+}
 
 // Only the two edges of the inline player are scroll targets. Keep small wheel steps free elsewhere.
 function alignInlinePlayer(frame: HTMLElement, present?: LibraryPlaybackBackend['presentInline']) {
@@ -517,7 +523,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
     const active = attempt.current;
     attempt.current = null;
     if (!active) return Promise.resolve(false);
-    const snapshot = active.player?.state() ?? active.resume?.clock;
+    const snapshot = active.player ? playbackClock(active, active.player, position) : active.resume?.clock;
     const output = receiverVideo && { ...(active.player?.levels?.saved() ?? active.resume?.levels), queue: receiverVideo.reportQueue };
     // Both the media element and the decoder release their clocks during teardown.
     const tracks = active.stream && active.player ? trackSelection(active.player, active.stream, active.rewind) : active.resume && {
@@ -629,7 +635,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
     async function fail(reason: unknown, recover = true): Promise<void> {
       if (signal.aborted || attempt.current !== active) return;
       const stream = active.stream ?? options.previous;
-      const clock = active.player?.state();
+      const clock = active.player && playbackClock(active, active.player, startPosition);
       const time = channel || stream?.isLive ? 0 : clock && Number.isFinite(clock.time) && (clock.time > 0 || clock.time === 0 && active.player?.nativeDisplay)
         ? clock.time : active.lastClock?.time ?? startPosition;
       const canRetry = !group && !channel && !stream?.isLive && !movie.protectedContent &&
@@ -757,8 +763,9 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
         lease = watchStreamLease(stream, (id, deadline) => source.call('refreshStream', id, deadline), next => {
           if (signal.aborted || attempt.current !== active) return;
           const previous = active.player;
-          if (!previous || previous.state().ended) return expire();
-          const clock = previous.state();
+          if (!previous) return expire();
+          const clock = playbackClock(active, previous, startPosition);
+          if (clock.ended) return expire();
           // Keep the source session and its watch binding alive across decoder lifetimes.
           const resume = { clock, tracks: localTracks(previous, stream, active.rewind), levels: previous.levels?.saved(),
             rendition: selectedRendition(previous.renditions) };
@@ -850,7 +857,8 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
       if ((restore || sound) && !signal.aborted && !options.paused && !group && player.state().paused) await player.play();
       if ((options.paused || group) && !player.state().paused) await player.pause();
       if (signal.aborted) return;
-      let previous = player.state();
+      let previous = playbackClock(active, player, startPosition);
+      let settling = false;
       let previousShaderTarget = player.shaderTarget;
       let previousMaskSource = player.maskSource;
       let previousFilterTarget = player.filterTarget;
@@ -879,7 +887,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
           live ? undefined : duration, levels));
       }
       function complete() {
-        if (signal.aborted) return;
+        if (signal.aborted || player.seeking?.() || player.video?.seeking) return;
         if (group) { group.observe(); return; }
         if (live) { void finish(); return; }
         // A completed stream can already have rewound its clock when WebKit dispatches ended.
@@ -913,9 +921,16 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
         bindVideo();
         group?.observe();
         const snapshot = player.state();
-        if (snapshot.ended) { complete(); return; }
         lease?.check();
         if (signal.aborted) return;
+        if (!confirmedPlaybackClock(player, snapshot)) {
+          settling = true;
+          setState(snapshot);
+          return;
+        }
+        if (snapshot.ended) { complete(); return; }
+        immediate ||= settling;
+        settling = false;
         if (!player.video?.error && (snapshot.time > 0 || !active.lastClock?.time || immediate)) active.lastClock = snapshot;
         const display = player.nativeDisplay;
         active.recovery.observe(snapshot.time, snapshot.paused || !!display?.buffering || !!player.video?.seeking,
@@ -924,7 +939,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
           ? JSON.stringify([display.documentRevision, display.stereoMode, display.projectionMode, display.displayAspect,
             display.hasSubtitles, display.spatialDepthAvailable, display.layoutPending, display.savedLayout, display.headsetViewFailed]) : undefined;
         const moved = snapshot.paused !== previous.paused || Math.abs(snapshot.time - previous.time) > 1;
-        if (moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
+        if (immediate || moved || snapshot.time !== previous.time || snapshot.duration !== previous.duration || snapshot.seekable !== previous.seekable
           || snapshot.pausable !== previous.pausable
           || previousMaskSource !== player.maskSource || previousFilterTarget !== player.filterTarget
           || previousShaderTarget !== player.shaderTarget || headsetOptions !== previousHeadsetOptions
@@ -975,7 +990,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
     const currentPlayer = active?.player;
     const currentStream = active?.stream;
     if (!currentPlayer || !currentStream || phase !== 'playing') return;
-    const snapshot = currentPlayer.state();
+    const snapshot = playbackClock(active, currentPlayer, position);
     if (group) {
       try { await group.reopening(snapshot.time, !snapshot.paused); } catch { return; }
       if (!group.active || attempt.current !== active) return;
@@ -1077,7 +1092,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
     async select(index: number) {
       if (!active || active !== attempt.current || !stream || phase !== 'playing') return;
       if (!player.changeAudioFile!(index)) return playingAudio.select(index);
-      const current = { clock: player.state(), tracks: localTracks(player, stream, active.rewind), levels: player.levels?.saved(),
+      const current = { clock: playbackClock(active, player, position), tracks: localTracks(player, stream, active.rewind), levels: player.levels?.saved(),
         rendition: selectedRendition(player.renditions) };
       return replaceDecoder(active, stream, { ...current, tracks: { ...current.tracks, audio: index } },
         { quality: active.quality }, current);

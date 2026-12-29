@@ -1,5 +1,5 @@
 import { libraryCard, librarySettings, signOut } from './library-controls.mjs';
-import { transportReachable } from './playback-controls.mjs';
+import { holdSeekToStart, transportReachable } from './playback-controls.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -412,25 +412,10 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
   await offline.waitForFunction(() => window.bookmarks.length > 0);
   await button(offline, 'Skip intro').click();
   await offline.waitForFunction(() => window.bookmarks.at(-1) >= 2.5);
-  if (decoder) {
-    // Close with a second, still unacknowledged seek. The visible slider
-    // moves to zero while the last decoded frame is still past the intro.
-    await offline.evaluate(() => {
-      const engine = window.AVPlayer.prototype, { seek } = engine;
-      engine.seek = function (...args) {
-        if (Number(args[0]) !== 0) return seek.apply(this, args);
-        engine.seek = seek;
-        return new Promise((_, reject) => {
-          window.cancelPendingSeek = () => reject(new DOMException('Player closed', 'AbortError'));
-        });
-      };
-    });
-    await offline.locator('input[aria-label="Seek"]').press('Home');
-    await offline.waitForFunction(() => !!window.cancelPendingSeek);
-  }
+  const cancelSeek = decoder && await holdSeekToStart(offline);
   const savedBeforeClosing = await offline.evaluate(() => window.bookmarks.length);
   await button(offline, 'Stop playback').click();
-  if (decoder) await offline.evaluate(() => window.cancelPendingSeek());
+  if (cancelSeek) await cancelSeek();
   await offline.waitForFunction(count => window.bookmarks.length > count, savedBeforeClosing);
   assert.ok(await offline.evaluate(() => window.bookmarks.at(-1) >= 2.5));
   await offline.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Play offline');

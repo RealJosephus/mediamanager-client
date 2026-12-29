@@ -1,3 +1,24 @@
+/** Keep a real libmedia session at its last frame while its next seek is
+ * outstanding. Cancel the outstanding command once the player is closed. */
+export async function holdSeekToStart(page) {
+  await page.evaluate(() => {
+    const engine = window.AVPlayer.Instances[0], { seek } = engine;
+    engine.seek = function (...args) {
+      if (Number(args[0]) !== 0) return seek.apply(this, args);
+      engine.seek = seek;
+      return new Promise((_, reject) => {
+        window.cancelPendingSeek = () => reject(new DOMException('Player closed', 'AbortError'));
+      });
+    };
+  });
+  await page.locator('input[aria-label="Seek"]').press('Home');
+  await page.waitForFunction(() => !!window.cancelPendingSeek && Number(document.querySelector('input[aria-label="Seek"]')?.value) === 0);
+  return () => page.evaluate(() => {
+    window.cancelPendingSeek();
+    delete window.cancelPendingSeek;
+  });
+}
+
 export async function transportReachable(page) {
   return page.locator('.stage .controls button:visible').evaluateAll(nodes => {
     const buttons = nodes.filter(node => !node.closest('[aria-hidden=true]'));

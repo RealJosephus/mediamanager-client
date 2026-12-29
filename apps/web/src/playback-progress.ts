@@ -1,3 +1,9 @@
+/** A scrubber can display the requested position before either the ordered
+ * decoder queue or the browser media element has completed the seek. */
+export function confirmedPlaybackClock(player: { seeking?(): boolean; video?: { seeking: boolean } }, clock: { time: number }) {
+  return Number.isFinite(clock.time) && clock.time >= 0 && !player.seeking?.() && !player.video?.seeking;
+}
+
 /** Keep the latest paused and playing snapshots in observation order. A
  * slow progress request must not suppress a pause followed by Stop, or
  * let repeated seeks create an unbounded queue of obsolete positions. */

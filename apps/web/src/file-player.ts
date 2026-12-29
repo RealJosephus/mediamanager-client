@@ -402,7 +402,7 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
 function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters = playback.chapters): FilePlayback {
   let latest = 0, pending = Promise.resolve(), closing = false;
   let seekTarget: number | undefined;
-  return { ...playback, chapters, seeking: () => seekTarget !== undefined || !!playback.video?.seeking, state() {
+  return { ...playback, chapters, seeking: () => seekTarget !== undefined || !!playback.seeking?.(), state() {
     const snapshot = playback.state();
     return seekTarget === undefined ? snapshot : { ...snapshot, time: seekTarget };
   }, seek(time) {

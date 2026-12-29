@@ -12,7 +12,7 @@ import { PNG } from 'pngjs';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { presentationGraphics } from '../subtitles/bitmap-fixture.mjs';
 import { parseMatroskaCues, parseMatroskaHeaderIndex } from '../../packages/libmedia-custom/src/matroska-cues.ts';
-import { attachController, chooseTrack, outputTone, openPanel, closePanel, toggleStats, videoBack } from './playback-controls.mjs';
+import { attachController, chooseTrack, outputTone, openPanel, closePanel, holdSeekToStart, toggleStats, videoBack } from './playback-controls.mjs';
 
 const playbackCultures = [
   { DisplayName: 'English', TwoLetterISOLanguageName: 'en', ThreeLetterISOLanguageName: 'eng' },
@@ -2984,10 +2984,11 @@ async function openAdaptiveFilm(t, protocol, source, captions = false) {
   return { player, page, pause, play, quality, api, itemId, token, requests, fixture };
 }
 
-async function closeAdaptiveFilm(page, fixture) {
+async function closeAdaptiveFilm(page, fixture, cancelSeek) {
   await page.waitForFunction(() => Number(window.AVPlayer?.Instances[0]?.currentTime) >= 1000);
   const before = await page.evaluate(() => Number(window.AVPlayer.Instances[0].currentTime));
   await videoBack(page).click();
+  await cancelSeek?.();
   try {
     await page.getByRole('button', { name: 'Resume playback', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Start over', exact: true }).waitFor();
@@ -3060,7 +3061,12 @@ for (const protocol of ['HLS', 'DASH']) test(`two authorized ${protocol} subtitl
       if (protocol === 'HLS') assert.ok(fetched('subtitles.m3u8'));
       assert.ok(fetched('5.vtt'));
     }
-    await closeAdaptiveFilm(page, fixture);
+    const pending = requests.length;
+    const cancelSeek = await holdSeekToStart(page);
+    await closeAdaptiveFilm(page, fixture, cancelSeek);
+    for (const { url, body } of requests.slice(pending)) {
+      if (url.pathname.startsWith('/media/Sessions/Playing/')) assert.ok(body.PositionTicks >= 120000000);
+    }
     const reports = requests.filter(({ url }) => url.pathname.startsWith('/media/Sessions/Playing'));
     assert.equal(reports.filter(({ url }) => url.pathname.endsWith('/Stopped')).length, 3);
     assert.ok(reports.every(({ body }) => body.SubtitleStreamIndex == null || body.SubtitleStreamIndex === -1));

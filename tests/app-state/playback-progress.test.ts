@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { playbackProgress } from '../../apps/web/src/playback-progress.ts';
+import { confirmedPlaybackClock, playbackProgress } from '../../apps/web/src/playback-progress.ts';
+
+test('only the settled decoder and media element can commit a playback position', () => {
+  let pending = true;
+  const player = { seeking: () => pending, video: { seeking: false } };
+  assert.equal(confirmedPlaybackClock(player, { time: 23 }), false);
+  player.video.seeking = true;
+  pending = false;
+  assert.equal(confirmedPlaybackClock(player, { time: 23 }), false);
+  player.video.seeking = false;
+  for (const time of [0, 23.125]) assert.equal(confirmedPlaybackClock(player, { time }), true);
+  for (const time of [NaN, -1, Infinity]) assert.equal(confirmedPlaybackClock({}, { time }), false);
+});
 
 test('pause and final seek survive teardown behind a slow progress report', async () => {
   const owner = new AbortController();

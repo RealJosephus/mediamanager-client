@@ -11,6 +11,7 @@ import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { playFile } from './file-player';
+import { confirmedPlaybackClock } from './playback-progress';
 import { preparePlaybackAudio } from './browser-levels';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
@@ -40,10 +41,6 @@ type OfflineProps = {
 
 type Clock = ReturnType<LibraryPlayer['state']>;
 type Attempt = { controller: AbortController; player?: LibraryPlayer; confirmed?: Clock };
-
-function confirmed(player: LibraryPlayer, state: Clock) {
-  return Number.isFinite(state.time) && state.time >= 0 && !player.seeking?.() && !player.video?.seeking;
-}
 
 export function OfflinePlayback(props: OfflineProps) {
   const { source, back, backLabel } = props;
@@ -151,7 +148,7 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
     const attempt = active.current;
     active.current = null;
     const reading = snapshot ?? attempt?.player?.state();
-    const last = reading && attempt?.player && confirmed(attempt.player, reading) ? reading : attempt?.confirmed;
+    const last = reading && attempt?.player && confirmedPlaybackClock(attempt.player, reading) ? reading : attempt?.confirmed;
     attempt?.controller.abort();
     if (last) position.current = last.ended ? 0 : last.time;
     const progress = last && save(last, true).catch(() => undefined);
@@ -176,7 +173,7 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
       if (player !== attempt?.player) return;
       const current = player.state();
       setState(current);
-      if (!confirmed(player, current)) return;
+      if (!confirmedPlaybackClock(player, current)) return;
       const prior = attempt.confirmed;
       attempt.confirmed = current;
       if (current.ended) {
@@ -235,7 +232,7 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
       if (signal.aborted) { await player.destroy(); return; }
       attempt.player = player;
       const initial = player.state();
-      if (confirmed(player, initial)) attempt.confirmed = initial;
+      if (confirmedPlaybackClock(player, initial)) attempt.confirmed = initial;
       setState(initial);
     } catch (reason) {
       failed(reason);
