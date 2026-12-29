@@ -47,6 +47,22 @@ An authenticated source may also declare `realtime.adminFeeds[topic]` with a `st
 
 Use `additionalEvents` for up to 15 other message types delivered on the same connection. Message types must contain 1 to 128 characters. Topics with identical start and stop frames share one subscription. Each topic receives an invalidation only for its own declared message types. The subscription ends when the last interested topic leaves.
 
+## Shared viewing
+
+A source that supports shared history can expose a personal account
+page listing the screens the viewer can control. Limit a personal action
+to joining or leaving as the signed-in user. Keep other viewers and the
+account directory private. Expose membership management for other users
+only through a separately authorized administration page.
+
+Use an opaque page ID and a single-use action review. Identify the screen
+and affected viewer in the confirmation. Explain the effect on playback
+and watched history. Recheck the session owner, target, playback identity,
+membership and permissions before sending. Use a conditional write where
+the server provides a validator. Consume the review before writing and
+check the result against the server. Leaving can remove the viewer's last
+grant to the screen. A missing reply must never trigger automatic replay.
+
 ## Keep account grants current
 
 Implement `reviewAccess(signal)` to read the authenticated account and return

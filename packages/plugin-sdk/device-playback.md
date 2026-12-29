@@ -7,6 +7,30 @@ host binds each receiver to one connection slot. A source must check the
 account, server and session on every read, command and incoming frame.
 Never forward playback URLs, credentials or local paths between devices.
 
+## Navigation and text on another screen
+
+Set `SourcePlaybackDevice.remote` on a controllable screen belonging to
+the current account. The screen can be idle. Offer only the keys it
+advertises from [the standard key list](src/remote-input.ts). Offer
+`fullscreen` only during video playback and `text` only for receivers
+that explicitly support text input. Omit the controls when none apply.
+
+Bind `remote.revision` to the connection, account, target session, device,
+playback identity and available controls. Keep the revision stable as
+the playback clock advances. Retire it when the screen disappears, the
+viewer loses access, the item changes or the controls change.
+
+`sendDeviceCommand` receives the reviewed revision with `remote-key` or
+`remote-text`. Recheck the target and its capabilities just before sending.
+Validate text with `validRemoteText` and preserve whitespace and Unicode.
+Keep text out of URLs, logs, persisted state and retry queues. A successful
+send acknowledges delivery to the server. The screen determines how to
+apply the command.
+
+These are outbound requests. `decodeDeviceCommand` must never translate
+them into local keystrokes or actions. Accepting playback controls or
+notifications does not grant remote keyboard access.
+
 ## Receiver notices
 
 Only advertise the server's display capability while the host requests

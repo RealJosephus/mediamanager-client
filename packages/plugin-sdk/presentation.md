@@ -57,6 +57,19 @@ or image format. A source may label a DVD image as both DVD and ISO. Keep
 the format independent of the file container, video codec and resolution.
 Apply it to individual titles before counting and paginating the results.
 
+## Collection grouping
+
+Declare `collectionGrouping` for each view. With `optional`, the viewer
+can choose automatic, on or off. With `ungroup`, the viewer can follow
+the server policy or request individual movies. Use `server` for a fixed
+server decision and `none` when the view has no grouping feature. Merged
+libraries expose only the choices shared by every participating view.
+
+An omitted `filters.groupCollections` preserves the server default.
+Explicit `false` requests separate movies. Reject explicit `true` if
+the server cannot force grouping. Apply the server's grouping decision
+before calculating the total and the next page.
+
 ## Metadata filters
 
 Publish `metadataFilters[tab]` for each library tab that can filter by metadata.
