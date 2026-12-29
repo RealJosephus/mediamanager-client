@@ -1,6 +1,7 @@
 // @ts-check
 import { action } from './media-browser-controls.mjs';
 import { sessionViewers } from './media-browser-viewers.mjs';
+import { streamInfo } from './media-browser-stream-info.mjs';
 import { canNavigate, controllableSessions, modePayload, playbackIdentity, playstatePath, queueState, seconds, seekPath, soundControls, soundPayload,
   trackControls, trackPayload } from './device-playback.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminState} State */
@@ -12,6 +13,7 @@ import { canNavigate, controllableSessions, modePayload, playbackIdentity, plays
  *   AppVersion?: string, DateLastActivity?: string }} Device */
 /** @typedef {{ Id: string, DeviceId?: string, DeviceName?: string, UserId?: string, UserName?: string, Client?: string, ApplicationVersion?: string,
  *   LastActivityDate?: string, NowPlayingItem?: {Id?: string, Name?: string, RunTimeTicks?: string | number, MediaStreams?: unknown[]}, IsActive?: boolean, SupportsRemoteControl?: boolean,
+ *   TranscodingInfo?: unknown, NowViewingItem?: {Id?: string, Name?: string},
  *   ServerId?: string, PlaylistItemId?: string, SupportedCommands?: string[], AdditionalUsers?: {UserId: string, UserName: string}[],
  *   PlayState?: {PlaySessionId?: string, MediaSourceId?: string, LiveStreamId?: string, IsPaused?: boolean, PlayMethod?: string,
  *     PositionTicks?: string | number, CanSeek?: boolean, IsMuted?: boolean, VolumeLevel?: number, AudioStreamIndex?: number, SubtitleStreamIndex?: number} }} Session */
@@ -207,10 +209,20 @@ export function connectedClients(tr, request, { currentUser, deviceId, postDelet
         : method === 'Transcode' ? tr('Transcoding') : method;
       values[id] = [line([row.Client, row.ApplicationVersion, tr.timestamp(row.LastActivityDate)]),
         line([row.NowPlayingItem?.Name, stream, position]),
+        !target.item && row.NowViewingItem?.Id && typeof row.NowViewingItem.Name === 'string' && row.NowViewingItem.Name.trim() &&
+          tr('Last viewed {name}', { name: row.NowViewingItem.Name }),
         queue && tr('Queue item {current} of {total}', { current: tr.number(queue.index + 1), total: tr.number(queue.length) }),
       ].filter(Boolean).join('\n') || tr('Unknown');
       /** @type {Field[]} */
       const fields = [{ id, kind: 'status-card', label: !target.item ? tr('Session') : target.paused ? tr('Paused') : tr('Playing') }];
+      // Encoder progress changes independently of the remote command target.
+      // Keep it out of sessionIdentity, the controls and editable drafts.
+      const output = target.item && method !== 'DirectPlay' &&
+        streamInfo(tr, row.TranscodingInfo, row.NowPlayingItem?.MediaStreams, row.PlayState?.AudioStreamIndex);
+      if (output) {
+        values['output:' + i] = output;
+        fields.push({ id: 'output:' + i, kind: 'status-card', label: tr('Server output') });
+      }
       if (target.item && permitted.has(row.Id)) {
         const verb = target.paused ? 'Resume' : 'Pause';
         fields.push(action((target.paused ? 'resume:' : 'pause:') + i, tr(verb),

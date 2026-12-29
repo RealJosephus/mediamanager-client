@@ -123,8 +123,22 @@ async function withTunedChannel(t, address, client, channelId, assertInput, insp
   assert.equal(await guide.liveMedia(stream.id), undefined);
 }
 
-async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelId, requests, assertInput) {
+async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelId, requests, assertInput, admin) {
   const watch = (client, inspect) => withTunedChannel(t, address, client, channelId, assertInput, inspect);
+  const outputs = async count => {
+    const view = await admin.loadAdminState('sessions');
+    const active = view.schema.sections.flatMap(section => section.fields.filter(field => field.id.startsWith('output:')));
+    assert.equal(active.length, count);
+    for (const field of active) {
+      assert.equal(field.kind, 'status-card');
+      assert.equal(field.label, 'Server output');
+      const summary = view.values[field.id];
+      assert.match(summary, /Video · H264\b/);
+      assert.match(summary, /Audio · AAC\b/);
+      assert.doesNotMatch(summary, /LiveStreamId|PlaySessionId|api_key|https?:\/\//i);
+    }
+    assertInput();
+  };
   let stopped;
   await watch(recorder, async ({ stream, liveId, checkGrowth }) => {
     stopped = [channelId, stream.id, stream.mediaSourceId, liveId];
@@ -133,6 +147,7 @@ async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelI
     assert.ok(stats.tracks.some(track => track.kind === 'audio' && track.codec === 'aac'));
     assert.deepEqual(concurrent, stats);
     await recorder.update(stream.id, 'progress', 2, false);
+    await outputs(1);
     assert.deepEqual(await recorder.liveMedia(stream.id), stats);
     assert.deepEqual(requests.probes, [{ LiveStreamId: liveId }]);
     // The operator watches on a second device. A different account then
@@ -150,18 +165,23 @@ async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelI
       await watch(emby, async third => {
         checkViewer(third);
         await emby.update(third.stream.id, 'progress', 2, false);
+        await outputs(3);
       });
       await jellyfin.update(second.stream.id, 'progress', 2, false);
+      await outputs(2);
       await second.checkGrowth();
     });
     // Track discovery and both stops must preserve the initial encoder.
+    await outputs(1);
     await checkGrowth();
   });
+  const idle = await admin.loadAdminState('sessions');
+  assert.ok(!Object.keys(idle.values).some(key => key.startsWith('output:')));
   assert.deepEqual(requests.stops, [stopped]);
   assert.equal(requests.probes.length, 1);
 }
 
-export async function activeRecording(t, { address, username, password, media, file, read, save }) {
+export async function activeRecording(t, { address, username, password, media, file, read, save, admin }) {
   // Give the live encoder regular keyframes while keeping the tuner socket
   // open. No EOF or final duration is available to produce this playlist.
   const encode = ['-map', '0:v:0', '-map', '0:a:0', '-c:v', 'libx264', '-threads', '1', '-g', '4', '-sc_threshold', '0'];
@@ -322,7 +342,7 @@ export async function activeRecording(t, { address, username, password, media, f
         await verifyTunedChannel(t, address, recorder, jellyfin, embyChannels, channelId, requests, () => {
           assert.equal(opened, 2);
           assert.equal(writers.size, 1);
-        });
+        }, admin);
         await until(() => writers.size === 0, 'Stopping live playback did not release its tuner', t.signal);
         assert.equal(opened, 2, 'Track inspection opened a second tuner');
         t.diagnostic('Decoded three live HLS sessions sharing one tuner across two accounts and verified growth after each stop');

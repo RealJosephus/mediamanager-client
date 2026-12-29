@@ -2256,6 +2256,71 @@ test('account settings keep private fields in the source and resolve prefixed se
   assert.deepEqual(record.Configuration, { AudioLanguagePreference: 'ita', ServiceToken: '' });
 });
 
+test('session output follows the selected streams and live encoder without disclosing raw diagnostics or changing control grants', async () => {
+  const tracks = [
+    { Type: 'Video', Index: 0, Codec: 'hevc' }, { Type: 'Video', Index: 7, IsImage: true, Codec: 'mjpeg' },
+    { Type: 'Audio', Index: 1, Codec: 'truehd' }, { Type: 'Audio', Index: 2, Codec: 'aac' },
+  ];
+  const job = { VideoCodec: 'h264', AudioCodec: 'aac', IsVideoDirect: false, IsAudioDirect: true,
+    Container: 'ts', Width: 1920, Height: 1080, AudioChannels: 2, Bitrate: 3750000, CompletionPercentage: 0,
+    Framerate: 23.976, HardwareAccelerationType: 'qsv', CommandLine: '-i /private/file',
+    TranscodeReasons: ['VideoCodecNotSupported', 'VideoResolutionNotSupported, VideoCodecNotSupported', 'https://private/token'] };
+  const row = { Id: 'screen', DeviceName: 'Cinema', UserId: id, DeviceId: 'desk', SupportsRemoteControl: true,
+    NowPlayingItem: { Id: 'item', Name: 'Film', MediaStreams: tracks },
+    NowViewingItem: { Id: 'book', Name: 'Old book' },
+    PlayState: { PlaySessionId: 'film', PlayMethod: 'Transcode', IsPaused: false, AudioStreamIndex: 2 },
+    TranscodingInfo: job };
+  const actions: string[] = [];
+  const session = adminOperations(async (path, init) => {
+    if (path === 'Sessions') return Response.json([row,
+      { Id: 'idle', NowViewingItem: { Id: 'book', Name: 'Atlas', Path: '/private/atlas' }, TranscodingInfo: job },
+      { Id: 'local', NowPlayingItem: row.NowPlayingItem, PlayState: { PlayMethod: 'DirectPlay' }, TranscodingInfo: job }]);
+    if (path === 'Sessions?controllableByUserId=' + id) return Response.json([{ ...row, TranscodingInfo: null }]);
+    assert.equal(init?.method, 'POST');
+    actions.push(path);
+    return new Response(null, { status: 204 });
+  }, address, { currentUser: id, deviceId: 'this' });
+  const first = await session.loadAdminState('sessions');
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.equal(first.schema.sections[0]?.fields[1]?.label, 'Server output');
+  const output = String(first.values['output:0']);
+  assert.match(output, /Video · HEVC → H264 · 1920 × 1080 · Transcoding/);
+  assert.match(output, /Audio · AAC · Channels 2 · Stream copy/);
+  assert.match(output, /TS · 3\.75 Mb\/s · Acceleration QSV/);
+  assert.match(output, /Encoding progress · 0% · 23\.98 fps/);
+  assert.equal(output.match(/Unsupported video codec/g)?.length, 1);
+  assert.match(output, /Unsupported resolution/);
+  assert.match(output, /Other playback constraint/);
+  assert.equal(first.values['session:1'], 'Last viewed Atlas');
+  assert.doesNotMatch(JSON.stringify(first), /output:[12]|Old book|private|CommandLine|TranscodeReasons/);
+  job.CompletionPercentage = 81.75;
+  await session.performAdminAction('pause:0', {}, first.baselineSnapshot);
+  assert.deepEqual(actions, ['Sessions/screen/Playing/Pause']);
+  row.PlayState.AudioStreamIndex = 1;
+  job.IsAudioDirect = false;
+  const translated = await session.loadAdminState('sessions', undefined, 'zh-CN', { formatLocale: 'de-DE' });
+  const current = String(translated.values['output:0']);
+  assert.match(current, /音频 · TRUEHD → AAC · 声道数 2 · 转码/);
+  assert.match(current, /81,8\s*% · 23,98 fps/);
+  assert.match(current, /不支持视频编码/);
+  assert.match(current, /不支持分辨率/);
+  assert.doesNotMatch(current, /Unsupported|private/);
+});
+
+test('audio-only output tolerates absent flags and drops malformed dimensions, progress and codec fields', async () => {
+  const job = { AudioCodec: 'opus', Bitrate: 128000, Width: -1, Height: 1080, AudioChannels: '6',
+    CompletionPercentage: 100.01, VideoCodec: 'file:///private', Framerate: -1, HardwareAccelerationType: 'none',
+    TranscodeReasons: 'AudioIsExternal, AudioCodecNotSupported, DirectPlayError' };
+  const session = adminOperations(async () => Response.json([{ Id: 'speaker', NowPlayingItem: { Id: 'song' },
+    TranscodingInfo: job, PlayState: { PlayMethod: 'DirectStream' } }]), address);
+  const view = await session.loadAdminState('sessions');
+  const output = String(view.values['output:0']);
+  assert.match(output, /^Audio · OPUS\n128 kb\/s\nTranscoding reasons · External audio/);
+  assert.match(output, /Unsupported audio codec/);
+  assert.match(output, /Direct play failed/);
+  assert.doesNotMatch(output, /Channels|Stream copy|private|Video|Encoding|Acceleration/);
+});
+
 test('session commands follow current server grants and cannot affect a replacement playback', async () => {
   const receiver = { DeviceId: 'desk', Id: 'receiver', UserId: id, DeviceName: 'Office', UserName: 'Owner',
     SupportsRemoteControl: true, SupportedCommands: ['DisplayMessage'], AccessToken: 'hidden-token',

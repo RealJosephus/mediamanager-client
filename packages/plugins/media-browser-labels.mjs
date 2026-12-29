@@ -5,6 +5,7 @@ import identificationLabels from './identification-labels.mjs';
 import versionLabels from './version-labels.mjs';
 import deletionLabels from './deletion-labels.mjs';
 import activityLabels from './activity-labels.mjs';
+import streamLabels from './media-browser-stream-labels.mjs';
 import accountCopyLabels from './account-copy-labels.mjs';
 import guideLabels from './guide-labels.mjs';
 import libraryLabels from './media-browser-library-labels.mjs';
@@ -64,6 +65,7 @@ export default {
   "Channel updated.": ["Channel updated.", "频道已更新。", "已更新頻道。", "已更新頻道。", "チャンネルを更新しました。", "채널을 업데이트했습니다.", "Kanal aktualisiert.", "Chaîne mise à jour.", "Canal actualizado.", "تم تحديث القناة.", "הערוץ עודכן."],
   ...deletionLabels,
   ...activityLabels,
+  ...streamLabels,
   ...libraryLabels,
   "Previous item": ["Previous item", "上一项", "上一項", "上一項", "前の項目", "이전 항목", "Vorheriger Eintrag", "Élément précédent", "Elemento anterior", "العنصر السابق", "הפריט הקודם"],
   "Next item": ["Next item", "下一项", "下一項", "下一項", "次の項目", "다음 항목", "Nächster Eintrag", "Élément suivant", "Elemento siguiente", "العنصر التالي", "הפריט הבא"],

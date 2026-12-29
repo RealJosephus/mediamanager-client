@@ -828,7 +828,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await provision('/Users/' + operator.Id + '/Policy', { ...operator.Policy, IsAdministrator: false,
         EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableContentDownloading: true, EnableAllFolders: true,
         EnableMediaPlayback: true, EnableVideoPlaybackTranscoding: true, EnableAudioPlaybackTranscoding: true, EnablePlaybackRemuxing: true });
-      const capture = await activeRecording(child, { address, username, password, file: mkvFile, media,
+      const capture = await activeRecording(child, { address, username, password, file: mkvFile, media, admin: reopenedAdmin,
         read: () => readConfiguration('/LiveTv'), save: config => provision('/System/Configuration/LiveTv', config) });
       const recorder = await connectSource({ address, username, password }, {
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
