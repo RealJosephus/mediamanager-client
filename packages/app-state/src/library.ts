@@ -49,7 +49,7 @@ export type ReviewedDeviceQueue = SourceDeviceQueue & { slotId: string; deviceId
 export type DeviceQueueEdit = SourceQueueEditCommand;
 /** Some playlist entries name a playable item without pinning an edition. */
 export type DeviceItem = Pick<LibraryMovie, 'id' | 'slotId'> & { versionId?: string; media?: SourceDeviceMedia };
-export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }> | SourceRemoteInput;
+export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }>;
 type DeviceSession = SourceSession & Required<Pick<SourceSession, 'listPlaybackDevices' | 'sendDeviceCommand'
   | 'setPlaybackReceiver' | 'decodeDeviceCommand'>>;
 
@@ -2883,7 +2883,7 @@ export function createLibraryHub(
         ...playlist && { queue: { itemIds: playlist.entries.map(entry => entry.id), index: playlist.index } },
       });
     },
-    controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
+    controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport | SourceRemoteInput) {
       if (command.type === 'remote-key' || command.type === 'remote-text') {
         if (!target.revision || !(command.type === 'remote-key' ? sourceRemoteKeys.includes(command.key) : validRemoteText(command.text))) {
           throw Error('forbidden');

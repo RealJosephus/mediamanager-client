@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } 
 import { deviceQueue, remoteKeyLabels, useDeviceQueue, usePlaybackDevices, validRemoteText, volumeStep, type DeviceMedia, type DeviceQueueProps,
   type PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
+import type { SourceRemoteInput } from '@mediamanager/plugin-sdk';
 import { mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { skipTarget } from '@mediamanager/host-core/player-osd';
@@ -150,7 +151,7 @@ const padIcons = { up: 'up', left: 'chevron-left', select: 'check', right: 'chev
 type Remote = NonNullable<PlaybackDevice['remote']>;
 
 function ReceiverRemote({ remote, expanded, pending, toggle, send }: {
-  remote: Remote; expanded: boolean; pending: boolean; toggle(): void; send(command: DeviceTransport): void;
+  remote: Remote; expanded: boolean; pending: boolean; toggle(): void; send(command: SourceRemoteInput): void;
 }) {
   const id = useId(), disclosure = useRef<HTMLButtonElement>(null);
   const label = localText('library:castRemote');

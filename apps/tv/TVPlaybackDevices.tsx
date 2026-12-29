@@ -3,7 +3,7 @@ import { AppState, TextInput, View } from 'react-native';
 import { deviceQueue, remoteKeyLabels, useDeviceQueue, usePlaybackDevices, validRemoteText, volumeStep, type DeviceMedia, type DeviceQueueProps,
   type PlaybackController } from '@mediamanager/app-state/device-playback';
 import type { DeviceTransport, PlaybackDevice } from '@mediamanager/app-state/library';
-import type { SourceRemoteKey } from '@mediamanager/plugin-sdk';
+import type { SourceRemoteInput, SourceRemoteKey } from '@mediamanager/plugin-sdk';
 import { displayTrack, mediaTrackGroups, type Preselection } from '@mediamanager/app-state/video';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { skipSteps, skipTarget } from '@mediamanager/host-core/player-osd';
@@ -16,7 +16,7 @@ import { TVChoices } from './PluginFields';
 
 type Playing = NonNullable<PlaybackDevice['playing']>;
 type Remote = NonNullable<PlaybackDevice['remote']>;
-type Controls = { pending: boolean; send(command: DeviceTransport): void };
+type Controls<Command = DeviceTransport> = { pending: boolean; send(command: Command): void };
 
 export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
   hub: PlaybackController; movie: DeviceMedia; tracks: Preselection; server?: string; resume: number;
@@ -117,7 +117,7 @@ export function TVPlaybackDevices({ hub, movie, tracks, server, resume }: {
 
 type ToggleRef = RefObject<FocusButton | null>;
 
-function RemoteControl({ remote, pending, send, toggle, inputKey, attachStart }: Controls & {
+function RemoteControl({ remote, pending, send, toggle, inputKey, attachStart }: Controls<SourceRemoteInput> & {
   remote: Remote; toggle: ToggleRef; inputKey: string; attachStart: ReturnType<typeof useFocusTarget>[1];
 }) {
   const t = useMessages(), rtl = useInterfaceDirection() === 'rtl';
@@ -154,7 +154,7 @@ function RemoteControl({ remote, pending, send, toggle, inputKey, attachStart }:
   </View>;
 }
 
-function RemoteText({ pending, send, toggle }: Controls & { toggle: ToggleRef }) {
+function RemoteText({ pending, send, toggle }: Controls<SourceRemoteInput> & { toggle: ToggleRef }) {
   const t = useMessages();
   const editor = useRef<ComponentRef<typeof TextInput>>(null);
   const submit = useRef<FocusButton>(null), clearButton = useRef<FocusButton>(null);

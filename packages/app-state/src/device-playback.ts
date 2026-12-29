@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
-import { validRemoteText, type SourceRemoteKey } from '@mediamanager/plugin-sdk';
+import { validRemoteText, type SourceRemoteInput, type SourceRemoteKey } from '@mediamanager/plugin-sdk';
 export { validRemoteText };
 import type { createLibraryHub, DeviceItem, DeviceQueueEdit, DeviceTransport, LibraryMovie, PlaybackDevice, ReviewedDeviceQueue } from './library.ts';
 import type { VideoPlaylist } from './home.ts';
@@ -14,7 +14,7 @@ type DeviceSelection = DeviceItem & {
   allowIndividualPlayback?: boolean;
 };
 export type DeviceMedia = DeviceSelection & Pick<LibraryMovie, 'title'>;
-type Request = DeviceTransport | number | 'next' | 'last' | 'playlist' | 'preview';
+type Request = DeviceTransport | SourceRemoteInput | number | 'next' | 'last' | 'playlist' | 'preview';
 type QueueRequest = { type: 'queue-edit'; review: ReviewedDeviceQueue; edit: DeviceQueueEdit };
 type Playing = NonNullable<PlaybackDevice['playing']>;
 const nextRepeat = { none: 'all', all: 'one', one: 'none' } as const;
