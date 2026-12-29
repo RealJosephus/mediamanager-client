@@ -1,6 +1,7 @@
 import { isMediaAddress, matchMediaLink, type MediaLinkRule, type SourceCardPage, type SourceCardShape, type SourceLibraryRequest, type SourceLibraryKind, type SourceLibrarySort, type SourceLibraryTab, type SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { message } from '@mediamanager/i18n';
+import { useDeviceFormats } from '@mediamanager/i18n/react';
 import { appendCards, artwork, cardKey, cardVersionKey, refreshVisiblePages, type AccountHome, type CatalogCard, type CatalogView, type HomeClient, type LibraryHome } from './home.ts';
 export { refreshVisiblePages } from './home.ts';
 import type { WorkSelection } from './video.ts';
@@ -560,6 +561,7 @@ export function searchFeed(cards: CatalogCard[], historySlots: ReadonlySet<strin
 
 export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true,
   visitFolder?: (route: LibraryRoute) => void, draft?: CatalogSelection) {
+  const { collator } = useDeviceFormats();
   if (route.type === 'search' && options.text && !options.group && !options.excludeGroups) {
     options = { ...options, excludeGroups: defaultSearchExclusions };
   }
@@ -722,7 +724,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       { duplicates: options.filters?.duplicates }) : cards;
     const selectedGroup = suggestions.find(row => row.value === group);
     const entries = selectedGroup?.entries ?? (targets.length > 1 && route.type !== 'search' && options.tab !== 'suggestions'
-      ? orderCatalogCards(combined, options.sort, options.descending) : combined);
+      ? orderCatalogCards(combined, options.sort, options.descending, collator) : combined);
     const loadingMore = pending.some(target => pages.get(target.id)?.direction === 'more');
     const loadingPrevious = pending.some(target => pages.get(target.id)?.direction === 'previous');
     const initial = pending.some(target => {
@@ -732,7 +734,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial,
       suggestions: suggestions.map(({ value, label }) => ({ value, label })), group: selectedGroup?.value,
       recent: feed?.selected === 'recent' ? recent : [], both: feed?.both, feed: feed?.selected };
-  }, [pages, sources, preferred, group, options.filters?.duplicates]);
+  }, [pages, sources, preferred, group, options.filters?.duplicates, options.sort, options.descending, options.tab, collator]);
   useEffect(() => {
     if (pickedGroup && (pickedGroup.key !== key || !result.group && !result.pending.length))
       pickGroup(undefined);

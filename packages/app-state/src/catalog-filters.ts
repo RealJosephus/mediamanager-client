@@ -1,5 +1,6 @@
 import type { SourceLibraryFacet, SourceLibraryFacets, SourceLibraryRequest, SourceLibraryTab } from '@mediamanager/plugin-sdk';
 import { useEffect, useMemo, useState } from 'react';
+import { mediaOrder, useDeviceFormats } from '@mediamanager/i18n/react';
 import type { AccountHome, CatalogView, HomeClient, LibraryHome } from './home.ts';
 import type { CatalogRoute } from './catalog.ts';
 
@@ -20,7 +21,7 @@ export const facetNames = Object.keys(facetTitles) as SourceLibraryFacet[];
 function sharedValue(name: SourceLibraryFacet, choice: Choice) {
   return name === 'audioLanguages' || name === 'subtitleLanguages' ? choice.value : choice.label;
 }
-export function mergeLibraryFilters(sources: readonly SourceLibraryFacets[], pinned?: Filters) {
+export function mergeLibraryFilters(sources: readonly SourceLibraryFacets[], pinned?: Filters, collator = mediaOrder()) {
   return facetNames.flatMap(name => {
     if (name === 'genres' && pinned?.genreId || name === 'tags' && pinned?.tagId) return [];
     const items = new Map<string, Choice>();
@@ -29,7 +30,7 @@ export function mergeLibraryFilters(sources: readonly SourceLibraryFacets[], pin
       if (!items.has(value)) items.set(value, { value, label: item.label });
     }
     const choices = [...items.values()].sort((a, b) => name === 'years' ? Number(b.value) - Number(a.value)
-      : a.label.localeCompare(b.label));
+      : collator.compare(a.label, b.label));
     return choices.length ? [{ name, title: facetTitles[name], choices }] : [];
   });
 }
@@ -49,6 +50,7 @@ export function scopeLibraryFilters(filters: Filters, source: SourceLibraryFacet
 }
 
 export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets: readonly Target[], route: CatalogRoute, open: boolean) {
+  const { collator } = useDeviceFormats();
   const parentId = route.type === 'library' ? route.parentId : undefined;
   const pinned = route.type === 'library' ? route.filters : undefined;
   const key = JSON.stringify([home.key, home.revision, parentId, pinned, targets.map(target =>
@@ -77,7 +79,7 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
   }
   const [attempt, retry] = useState(0);
   const [loaded, set] = useState<{ cache: typeof cache; tabs: string; attempt: number; failed: Target[];
-    menus: ReturnType<typeof mergeLibraryFilters> }>();
+    facets: SourceLibraryFacets[] }>();
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -85,14 +87,16 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
     void Promise.allSettled(available.map(read)).then(results => {
       if (!active) return;
       const failed = available.filter((_, i) => results[i]?.status === 'rejected');
-      const menus = mergeLibraryFilters(results.flatMap(row => row.status === 'fulfilled' ? [row.value] : []), pinned);
-      set({ cache, tabs, attempt, failed, menus });
+      const facets = results.flatMap(row => row.status === 'fulfilled' ? [row.value] : []);
+      set({ cache, tabs, attempt, failed, facets });
     });
     return () => { active = false; };
   }, [open, attempt, cache, tabs]);
   const current = loaded?.cache === cache && loaded.tabs === tabs ? loaded : undefined;
+  const menus = useMemo(() => current ? mergeLibraryFilters(current.facets, pinned, collator) : [],
+    [current, pinned?.genreId, pinned?.tagId, collator]);
   return {
-    menus: current?.menus ?? [], loading: open && current?.attempt !== attempt,
+    menus, loading: open && current?.attempt !== attempt,
     failed: current?.failed.map(target => home.sourceName(target.slot)) ?? [],
     retry() {
       if (current?.failed.some(target => target.presentationState)) home.refresh();

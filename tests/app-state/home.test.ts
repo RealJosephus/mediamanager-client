@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createMediaCollator } from '../../packages/i18n/src/index.ts';
 import { appendCards, appendEntries, artwork, cardIcon, cardKey, homeRows, homeSlots, mediaCategories, musicSource, populateRows, type AccountHome, type CatalogView, type HomePage } from '../../packages/app-state/src/home.ts';
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { canPlayVideo, currentVideoSources, videoSelection } from '../../packages/app-state/src/video.ts';
@@ -646,6 +647,42 @@ test('MusicBrainz cards honor source priority without merging entities, queues, 
     pages.set(source.key, { entries: [record(source, 'track').card], next: null });
   assert.deepEqual(populateRows(rows, pages, true).map(row => row.entries.map(item => item.card.id)),
     [['a-track'], ['a-track', 'b-track']]);
+});
+
+test('changing media collation reorders loaded titles, release ties and filter choices without mutating sources', () => {
+  const a = account('a', 'episode-releases'), b = account('b', 'episode-releases');
+  const rows = homeRows([a, b], a, true);
+  const first = ['Zebra 10', 'Zebra 2'], second = ['Åland'];
+  const pages = new Map<string, HomePage>();
+  const facets = [first, second].map((titles, index) => {
+    const source = rows[0]!.sources[index]!;
+    pages.set(source.key, { entries: titles.map(title => ({ ...card(title), premiereDate: '2026-02-01' })), next: null });
+    return { tags: titles.map(title => ({ value: title, label: title })) };
+  });
+  const entries = [...first, ...second].map(id => ({ slot: a.slot, card: card(id) }));
+  for (const [locale, expected] of [['sv-SE', ['Zebra 2', 'Zebra 10', 'Åland']],
+    ['de-DE', ['Åland', 'Zebra 2', 'Zebra 10']]] as const) {
+    const order = createMediaCollator(locale, 'en-US');
+    assert.deepEqual(orderCatalogCards(entries, 'title', false, order).map(entry => entry.card.id), expected);
+    assert.deepEqual(orderCatalogCards(entries, 'title', true, order).map(entry => entry.card.id), [...expected].reverse());
+    assert.deepEqual(populateRows(rows, pages, true, order)[0]!.entries.map(entry => entry.card.id), expected);
+    assert.deepEqual(mergeLibraryFilters(facets, undefined, order)[0]!.choices.map(row => row.value), expected);
+  }
+  assert.deepEqual(entries.map(row => row.card.id), [...first, ...second]);
+});
+
+test('cross-server resume sorts instants across offsets and leaves undated and invalid positions in place', () => {
+  const a = account('a', 'resume-video'), b = account('b', 'resume-video');
+  const rows = homeRows([a, b], a, true);
+  const [first, second] = rows[0]!.sources;
+  const pages = new Map<string, HomePage>([
+    [first!.key, { entries: [card('old', '', '2026-07-12T03:00:00+09:00'), card('unknown'),
+      card('first tie', '', '2026-07-11T21:00:00Z')], next: null }],
+    [second!.key, { entries: [card('bad', '', 'unknown'), card('second tie', '', '2026-07-11T17:00:00-04:00'),
+      card('recent', '', '2026-07-11T16:00:00-07:00')], next: null }],
+  ]);
+  assert.deepEqual(populateRows(rows, pages, true)[0]!.entries.map(entry => entry.card.id),
+    ['recent', 'unknown', 'first tie', 'bad', 'second tie', 'old']);
 });
 
 test('resume wins over next up only for the same slot, item and version, even if next up comes first', () => {

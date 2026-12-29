@@ -2,6 +2,7 @@ import {
   mergeCatalogEntries, releaseTimestamp, resolveCardPresentation, resolveDetailTarget,
   type CatalogCandidate, type ConnectionSlot, type MergedMediaGroup,
 } from '@mediamanager/host-core';
+import { createMediaCollator } from '@mediamanager/i18n';
 import type { SourceCatalogEntry, SourceLibrarySort, SourceMediaCard } from '@mediamanager/plugin-sdk';
 import type { MergedCatalogEntry, MergedSourceRef } from './library.ts';
 import type { CatalogCard } from './home.ts';
@@ -87,9 +88,9 @@ function identity(domain: string, slot: string, item: string) {
 
 // Each server sorts its own page. Interleave loaded pages without using account priority
 // as a substitute for a date, or changing the selected playback source of a merged card.
-export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySort | undefined, descending = false) {
+export function orderCatalogCards(entries: CatalogCard[], sort: SourceLibrarySort | undefined, descending = false,
+  titles = createMediaCollator()) {
   if (!sort || sort === 'order' || sort === 'random') return entries;
-  const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const byName = (a: CatalogCard, b: CatalogCard) => titles.compare(a.card.title, b.card.title);
   if (sort === 'title') return [...entries].sort((a, b) => descending ? byName(b, a) : byName(a, b));
   const now = Date.now();

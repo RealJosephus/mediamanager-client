@@ -1,6 +1,7 @@
 import { isDirectoryOnly, type ConnectionSlot } from '@mediamanager/host-core';
 import type { IconName } from '@mediamanager/design-tokens';
 import type { message } from '@mediamanager/i18n';
+import { mediaOrder, useDeviceFormats } from '@mediamanager/i18n/react';
 import type {
   SourceCardKind, SourceCardPage, SourceCardShape, SourceHomeSection, SourceHomeView, SourceLibraryKind, SourceLibraryView,
   SourceLibrarySort, SourceMediaCard, SourcePresentation, SourcePresentationRequest,
@@ -211,13 +212,15 @@ export function homeRows(accounts: readonly AccountHome[], template: AccountHome
 }
 
 function activityOrder(cards: CatalogCard[]) {
-  // Undated entries keep their positions. Sorting with a partial comparator would be non-transitive.
-  const dated = cards.filter(entry => entry.card.activityAt).sort((a, b) => b.card.activityAt!.localeCompare(a.card.activityAt!));
+  // Compare instants from servers in different time zones. Undated entries
+  // retain their original positions and equal times retain source priority.
+  const rows = cards.map(entry => ({ entry, time: Date.parse(entry.card.activityAt ?? '') }));
+  const dated = rows.filter(row => Number.isFinite(row.time)).sort((a, b) => b.time - a.time);
   let index = 0;
-  return cards.map(entry => entry.card.activityAt ? dated[index++]! : entry);
+  return rows.map(({ entry, time }) => Number.isFinite(time) ? dated[index++]!.entry : entry);
 }
 
-export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string, HomePage>, merged: boolean) {
+export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string, HomePage>, merged: boolean, collator = mediaOrder()) {
   const resumed = new Set<string>();
   const populated = rows.map(row => {
     const cards = new Map<string, CatalogCard>();
@@ -241,7 +244,7 @@ export function populateRows(rows: readonly HomeRow[], pages: ReadonlyMap<string
       ? mergeCatalogCards(entries, [...new Set(row.sources.map(source => source.slot.slotId))]) : entries;
     const sort = row.sources[0]?.order ?? (releases ? 'release' : undefined);
     return { ...row, pending, failed, more, entries: merged && activity ? activityOrder(entries)
-      : row.sources.length > 1 ? orderCatalogCards(combined, sort, row.sources[0]?.descending ?? true) : combined };
+      : row.sources.length > 1 ? orderCatalogCards(combined, sort, row.sources[0]?.descending ?? true, collator) : combined };
   });
   return populated.map(row => row.section.kind === 'next-up' ? { ...row, entries: row.entries.filter(e => !resumed.has(cardKey(e))) } : row)
     .filter(row => row.entries.length || row.pending.length || row.failed.length || row.more.length ||
@@ -360,6 +363,7 @@ function useSearchProfiles(scope: Scope, initial: HomeState, revision: string) {
 
 export function useLibraryHome(client: HomeClient | undefined, scope: Scope, options: SourcePresentationRequest, version: string,
   store: PreferenceStore | null | undefined, plugins: readonly { id: string; sourceMark?: string }[]) {
+  const { collator } = useDeviceFormats();
   const movies = usePreference(store, 'video_shelf_order', 'release');
   const series = usePreference(store, 'episode_shelf_order', 'release');
   const sourceBadges = usePreference(store, 'show_source_badges', 'true');
@@ -538,7 +542,8 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     for (const key of currentRef.current.pages.keys()) stale.current.add(key);
     setCardVersion(n => n + 1);
   }
-  const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged), [layout.plans, current.pages, scope.merged]);
+  const rows = useMemo(() => populateRows(layout.plans, current.pages, scope.merged, collator),
+    [layout.plans, current.pages, scope.merged, collator]);
   const sourceName = sourceNames(scope.slots, undefined, plugins);
   return { ...layout, searchProfiles, rows, request, refresh, refreshCards, replace, key, revision: JSON.stringify([revision, cardVersion]),
     scope, options, presentationRevision: revision, sourceName, sourceBadges, hero, videoPrefs,
