@@ -68,7 +68,7 @@ export function accountProfile(request, id, serverId, options = {}) {
               return self;
             } }) : directory;
         if (!sharing) throw Error('configuration-changed');
-        const state = listing ? await sharing.directory() : await sharing.load(page);
+        const state = listing ? await sharing.directory() : await sharing.load(page, tr);
         if (attempt !== generation) throw Error('configuration-changed');
         directory = sharing;
         const actions = new Map(state.schema.sections.flatMap(section => section.fields

@@ -83,9 +83,9 @@ export function sessionViewers(tr, request, sessions, options, operator, device,
     if (local || permitted.has(row.Id)) return { id: row.Id, device: row.DeviceId, owner, local,
       name: row.UserName, screen: row.DeviceName, client: row.Client };
   }
-  /** @param {Session} row @param {Target} owner */
-  function label(row, owner) {
-    return [owner.local && tr('This device'), row.DeviceName || row.Client, row.UserName].filter(Boolean).join(' · ');
+  /** @param {Session} row @param {Target} owner @param {Translate} [translate] */
+  function label(row, owner, translate = tr) {
+    return [owner.local && translate('This device'), row.DeviceName || row.Client, row.UserName].filter(Boolean).join(' · ');
   }
   /** @param {Link} link @param {string} label */
   function linkTo(link, label) {
@@ -156,29 +156,29 @@ export function sessionViewers(tr, request, sessions, options, operator, device,
         return [{ value: cached.value, label: title }];
       });
     },
-    /** @param {string} page @returns {Promise<State>} */
-    async load(page) {
+    /** @param {string} page @param {Translate} [translate] @returns {Promise<State>} */
+    async load(page, translate = tr) {
       const { owner, viewer, row, accounts, enabled, joined, review, current, playback } = await read(page);
-      const title = label(row, owner);
+      const title = label(row, owner, translate);
       const names = current.viewers.map(member => accounts.get(member.id)?.name ?? member.name);
       const values = { primary: [title, current.title].filter(Boolean).join('\n'),
-        ...(!personal && { viewers: names.length ? tr.list?.(names) ?? names.join(', ') : tr('None') }) };
+        ...(!personal && { viewers: names.length ? translate.list?.(names) ?? names.join(', ') : translate('None') }) };
       /** @type {import('./media-browser-admin.mjs').AdminField[]} */
-      const fields = [{ id: 'primary', kind: 'status-card', label: tr('Primary viewer') }];
-      if (!personal) fields.push({ id: 'viewers', kind: 'status-card', label: tr('Additional viewers') });
+      const fields = [{ id: 'primary', kind: 'status-card', label: translate('Primary viewer') }];
+      if (!personal) fields.push({ id: 'viewers', kind: 'status-card', label: translate('Additional viewers') });
       const schema = { version: /** @type {const} */ (1), sections: [{ id: 'audience', title, fields }] };
       if (!viewer) {
         for (const [id, link] of links) if (link.viewer) links.delete(id);
         const pages = Array.from(accounts, ([id, user]) => {
           const present = current.viewers.some(member => member.id === id);
           if (id === owner.owner || !present && !enabled.has(id)) return [];
-          return [linkTo({ owner, viewer: { id, name: user.name } }, tr(present ? 'Remove viewer' : 'Add viewer') + ' · ' + user.name)];
+          return [linkTo({ owner, viewer: { id, name: user.name } }, translate(present ? 'Remove viewer' : 'Add viewer') + ' · ' + user.name)];
         }).flat();
         return { schema, values, pages, baselineSnapshot: { page } };
       }
-      const button = personal ? tr(joined ? 'Leave this session' : 'Join this session') : tr(joined ? 'Remove viewer' : 'Add viewer');
+      const button = personal ? translate(joined ? 'Leave this session' : 'Join this session') : translate(joined ? 'Remove viewer' : 'Add viewer');
       fields.push(action(joined ? 'removeViewer' : 'addViewer', button + ' · ' + viewer.name,
-        tr(joined ? 'Stop sharing playback and watched status on {device} with {name}? Existing history will be kept.'
+        translate(joined ? 'Stop sharing playback and watched status on {device} with {name}? Existing history will be kept.'
           : 'Share playback and watched status on {device} with {name} until removed or the session ends?',
         { device: title, name: viewer.name })));
       return { schema, values, baselineSnapshot: { page, current, playback, tag: review?.revisionTag } };

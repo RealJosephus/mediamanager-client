@@ -40,7 +40,7 @@ function personalSetup(native: boolean) {
   };
   const profile = accountProfile(request, guest, server, { viewingDevice: 'phone',
     ...(native && { reviewConfiguration: configurationEditor(request) }) })!;
-  const load = (page?: string) => profile.loadAccountState!(page, 'en-US');
+  const load = (page?: string, locale = 'en-US') => profile.loadAccountState!(page, locale);
   async function review() {
     const directory = await load('watch-together');
     assert.equal(directory.pages!.length, 1);
@@ -85,6 +85,20 @@ test('a personal viewer binds only their own history to a controllable screen wi
     assert.deepEqual((await load('watch-together')).pages, []);
     await assert.rejects(load(join.choice.value), /configuration-changed/);
   }
+});
+
+test('changing language refreshes a personal confirmation and retires the previous review', async () => {
+  const { load, review, writes } = personalSetup(true);
+  const { choice, submit } = await review();
+  const form = await load(choice.value, 'zh-CN');
+  const fields = form.schema.sections[0]!.fields;
+  assert.equal(fields[0]!.label, '主观看账号');
+  const action = fields.find(field => field.kind === 'danger-action')!;
+  assert.equal(action.label, '加入此会话 · Pat');
+  assert.ok(action.confirmMessage?.includes('Lounge'));
+  assert.ok(action.confirmMessage?.includes('Pat'));
+  await assert.rejects(submit(), /configuration-changed/);
+  assert.deepEqual(writes, []);
 });
 
 test('a successful leave without a change in the personal directory is never reported as verified', async () => {
