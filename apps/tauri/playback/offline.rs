@@ -192,10 +192,10 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_err(|_| "request")?
                 .as_millis() as i64;
-            Database::with_store(webview, move |store| {
+            return Database::with_store(webview, move |store| {
                 store.save_download_position(&key, position, duration, ended, now)
             })
-            .await?;
+            .await;
         }
         operation => {
             let (key, expected) = match operation {

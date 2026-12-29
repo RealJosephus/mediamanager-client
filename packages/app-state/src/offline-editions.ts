@@ -1,3 +1,4 @@
+import { normalizeProviderIds } from '@mediamanager/host-core';
 import { resolveVideoStep, videoPlan, type VideoClient } from './video.ts';
 import type { LibraryMovie } from './library.ts';
 import { sameDownloadPlan, sameFile, type DownloadEntry, type DownloadFile, type DownloadItem } from './offline-model.ts';
@@ -10,6 +11,7 @@ export function downloadableEdition(movie: LibraryMovie): DownloadSelection | un
   const container = version.container?.split(',')[0]?.trim().toLowerCase();
   // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
   const settings = movie.playbackSettings;
+  const providerIds = normalizeProviderIds(movie.providerIds);
   return { slotId: movie.slotId, itemId: movie.id, versionId: version.downloadId ?? version.id, title: movie.title, edition: version.name, spoilerHidden: movie.spoilerHidden,
     ...(version.downloadId !== undefined && version.id !== version.downloadId && { mediaSourceId: version.id }),
     ...(version.partCount !== undefined && version.partCount > 1 && { partCount: version.partCount }),
@@ -18,6 +20,7 @@ export function downloadableEdition(movie: LibraryMovie): DownloadSelection | un
       commercialSkip: settings.commercialSkip, showSubtitlesOnSkipBack: settings.showSubtitlesOnSkipBack },
     extension: container === 'matroska' ? 'mkv' : container && /^[a-z0-9]+$/.test(container) ? container : undefined,
     type: movie.type, duration: version.duration, position: version.position,
+    ...(Object.keys(providerIds).length && { providerIds }),
     segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label, inferredEnd }) => ({ kind, start, end, label, inferredEnd })),
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
 }

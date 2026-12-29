@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { appendFile, readFile, readdir, rm } from 'node:fs/promises';
+import { deviceFiles } from './device-files.ts';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
-import { TVMediaStore, tvDownloads } from '../../apps/tv/downloads.ts';
-import type { DownloadFiles } from '../../packages/app-state/src/offline-downloads.ts';
+import { DeviceMediaStore, deviceDownloads } from '../../packages/app-state/src/device-downloads.ts';
 import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads, saveEdition } from '../../packages/app-state/src/offline-editions.ts';
 import type { VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
@@ -15,7 +14,7 @@ import { openDownloadBody, writeDownloadBody } from '../../packages/host-core/sr
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { createConnectionSlot } from '../../packages/host-core/src/index.ts';
 import { ClientMediaStore, type SqlExecutor, type SqlRow } from '../../packages/sqlite-engine/src/index.ts';
-import type { SourceDownloadRequest, SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
+import type { CrossSourceWatchEvent, SourceDownloadRequest, SourcePlugin } from '../../packages/plugin-sdk/src/index.ts';
 
 const item: DownloadItem = { slotId: 'alice', itemId: 'movie', versionId: 'cut', title: 'A movie', edition: 'A cut',
   extension: 'mp4', duration: 100, position: 0, type: 'movie', chapters: [] };
@@ -98,25 +97,8 @@ async function fixture(t: TestContext) {
 
 test('TV reopens private originals, repairs interrupted disk writes and retains only connected accounts', { timeout: 10000 }, async t => {
   const { db } = await fixture(t);
-  const root = await mkdtemp(join(tmpdir(), 'tv-originals-'));
-  t.after(() => rm(root, { force: true, recursive: true }));
-  const writes: number[] = [];
-  const files: DownloadFiles<string> = {
-    slots: () => readdir(root),
-    async write(slot, file, _index, offset, data) {
-      await mkdir(join(root, slot), { recursive: true });
-      if (offset) assert.equal((await stat(join(root, slot, file))).size, offset);
-      writes.push(offset);
-      await appendFile(join(root, slot, file), data);
-    },
-    async open({ slotId }, file, _count, bytes) {
-      const path = join(root, slotId, file);
-      if ((await stat(path).catch(() => undefined))?.size !== bytes) throw Error('missing');
-      return path;
-    },
-    async remove(slot, file) { await rm(join(root, slot, file ?? ''), { force: true, recursive: !file }); },
-  };
-  const create = () => new TVMediaStore(db, files, () => crypto.randomUUID().replaceAll('-', ''));
+  const { root, files, writes } = await deviceFiles(t);
+  const create = () => new DeviceMediaStore(db, files, () => crypto.randomUUID().replaceAll('-', ''));
   const first = create();
   const prefix = full('abc');
   prefix.headers.set('Content-Length', '6');
@@ -168,7 +150,7 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   const hub = createLibraryHub([offline], '1', { mediaStore: next });
   t.after(() => hub.close());
   await hub.restorePersistedState();
-  const tv = tvDownloads(hub, next);
+  const tv = deviceDownloads(hub, next);
   await Promise.all([tv.position(item, 20, 100, false), tv.position(item, 42, 100, false)]);
   assert.equal((await tv.open(item)).item.position, 42);
   await next.deleteConnectionSlot('alice');
@@ -179,6 +161,83 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   assert.equal(saved.item.position, 0);
   await tv.remove(bob, (await tv.list('bob'))[0]!.removalRevision);
   assert.deepEqual(await readdir(join(root, 'bob')), []);
+});
+
+test('a disconnected download queues only its saved edition for the chosen watch account and checks both grants on replay', async t => {
+  const { store, worker } = await fixture(t);
+  const downloads = worker();
+  const { main } = sampleEdition();
+  const selected = downloadableEdition({ ...main, providerIds: { tmdb: ' 221 ', imdb: 'TT001', ...{ local: 'private' } } })!;
+  const { partCount: _count, ...original } = selected;
+  assert.deepEqual(original.providerIds, { tmdb: '221', imdb: 'tt001' });
+  await downloads.start(original, async () => full('original'), original);
+  const received: { user: string; event: CrossSourceWatchEvent }[] = [];
+  let online = false;
+  for (const id of ['alice', 'bob', 'selected', 'other']) {
+    if (id !== 'alice' && id !== 'bob') await store.upsertConnectionSlot(createConnectionSlot({
+      slotId: id, pluginId: 'history', serverId: 'recipient', serverName: 'Destination', userId: id,
+      deviceId: 'device-' + id, capabilities: ['playback', 'crossSourceSyncHub'],
+    }));
+    await store.scopedPluginStorage(id === 'alice' || id === 'bob' ? 'fixture' : 'history', id).set('user', id);
+  }
+  const origin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Source', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      if (!online) throw Error('offline');
+      const userId = await storage.get('user');
+      assert.ok(userId);
+      return { userId, serverId: 'same-server', serverName: 'Server', accountKind: 'user', playable: true,
+        async openDownload() { throw Error('No transfer during replay'); }, async signOut() {} };
+    },
+  };
+  const target: SourcePlugin = {
+    manifest: { id: 'history', name: 'History', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'crossSourceSyncHub'] },
+    async connect() { throw Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      const user = await storage.get('user');
+      assert.ok(user);
+      return { userId: user, serverId: 'recipient', serverName: 'Destination', accountKind: 'user', playable: true,
+        async listCrossSourceWatchStates() { return { entries: [], next: null }; },
+        async ingestCrossSourceWatchEvents(events) {
+          for (const event of events) received.push({ user, event });
+          return { accepted: events.length };
+        }, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([origin, target], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const forged = { ...original, mediaSourceId: 'forged' };
+  const save = (time: number, forward: boolean) => hub.saveOfflinePosition(Promise.resolve(), 'alice',
+    () => downloads.savePosition(forged, time, 100, time === 100), forward);
+  await save(10, true);
+  assert.deepEqual(await store.pendingWatchEvents('selected'), []);
+  await store.setWatchSyncDestination('alice', 'selected');
+  await save(15, false);
+  assert.deepEqual(await store.pendingWatchEvents('selected'), []);
+  await save(45, true);
+  await save(100, true);
+  await hub.flushWatchQueue();
+  const queued = await store.pendingWatchEvents('selected');
+  assert.deepEqual(queued.map(event => event.positionSeconds).sort((a, b) => a - b), [45, 100]);
+  assert.ok(queued.every(event => event.originServerId === 'same-server' && event.originProfileId === 'alice'
+    && event.originItemId === 'first' && event.editionKey === 'first-stream' && event.providerIds.tmdb === '221'
+    && event.played === (event.positionSeconds === 100)));
+  assert.deepEqual(await store.pendingWatchEvents('other'), []);
+  assert.equal(received.length, 0);
+  await store.setWatchSyncDestination('alice', null);
+  online = true;
+  await hub.restorePersistedState();
+  await hub.flushWatchQueue();
+  assert.equal(received.length, 0);
+  await hub.setWatchSyncDestination('alice', 'selected');
+  await hub.flushWatchQueue();
+  assert.deepEqual(received.map(({ user, event }) => [user, event.eventId]), queued.map(event => ['selected', event.eventId]));
+  assert.deepEqual(await store.pendingWatchEvents('selected'), []);
+  assert.equal((await store.getWatchProgress('alice', 'first', 'first-stream'))?.synced, false);
 });
 
 function sampleEdition() {
@@ -805,7 +864,7 @@ test('locking and unlocking a profile revokes pending media, directory, native U
   const cancelled = Promise.withResolvers<void>();
   let pending = 0;
   async function waitForLock() {
-    if (++pending === 6) entered.resolve();
+    if (++pending === 7) entered.resolve();
     await finish.promise;
   }
   const plugin: SourcePlugin = {
@@ -839,6 +898,7 @@ test('locking and unlocking a profile revokes pending media, directory, native U
   const { client, selection } = sampleEdition();
   const started: string[] = [];
   const stale = [
+    hub.saveOfflinePosition(waitForLock(), 'alice', async () => assert.fail('queued position survived a lock'), true),
     hub.readOffline('alice', current => saveEdition(client, selection, current, async () => [], async file => {
       started.push(file.itemId);
       await waitForLock();

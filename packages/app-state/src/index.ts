@@ -95,6 +95,11 @@ export class WatchSyncEngine {
     return { originSynced, forwardedHubSlots };
   }
 
+  /** Queue a committed local playback position without starting a remote playback session. */
+  queueSavedPlayback(mutation: WatchProgressMutation & { updatedAt: number }, target: ConnectionSlot) {
+    return this.#queueEvent(mutation, [target], mutation.updatedAt, 'playback', true);
+  }
+
   recordFavorite(mutation: WatchProgressMutation & { favorite: boolean }, allSlots: readonly ConnectionSlot[], { defer = false } = {}) {
     return this.#queueEvent(mutation, allSlots, mutation.updatedAt ?? this.#now(), 'favorite', defer);
   }

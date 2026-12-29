@@ -8,6 +8,7 @@ import { sameDecoderFiles, validDecoderTracks } from '@mediamanager/host-core/de
 import { connectionFlows } from './connection-flows.ts';
 import { connectionName, detectServer, serverDisplayName } from './server-probe.ts';
 import { WatchSyncEngine, type WatchProgressMutation } from './index.ts';
+import type { OfflineProgress } from './offline-model.ts';
 import { defaultQualitySettings, measureTransfer, parseQualityDefaults, playbackTier, preferredSeparateVideo,
   type QualityDefaults, type QualityNetwork } from './quality-preferences.ts';
 import { readMusicQueue, type SavedMusicQueue } from './music-queue.ts';
@@ -854,22 +855,35 @@ export function createLibraryHub(
       return authorized(slot) && !!runtime?.session.ingestCrossSourceWatchEvents
         && runtime.slot.capabilities.includes('crossSourceSyncHub');
     }
-    function candidates(origin: ConnectionSlot) {
-      if (!mediaStore || !authorized(origin)) return [];
+    function recipients(origin: ConnectionSlot) {
       return accounts.filter(slot => slot.serverId !== origin.serverId
         && canSyncCrossSourceStateToSlot(origin.slotId, slot)
         && pluginMap.get(slot.pluginId)?.manifest.sourceCapabilities?.includes('crossSourceSyncHub'));
     }
-    function destination(origin: ConnectionSlot, queueOffline = false) {
-      const options = candidates(origin), preferred = preferences.get(origin.slotId);
+    function candidates(origin: ConnectionSlot) {
+      return mediaStore && authorized(origin) ? recipients(origin) : [];
+    }
+    function selected(origin: ConnectionSlot, options: ConnectionSlot[], queueOffline: boolean) {
+      const preferred = preferences.get(origin.slotId);
       const target = preferred === undefined && options.length === 1 ? options[0]
         : options.find(slot => slot.slotId === preferred);
       if (target && eligible(target) && (queueOffline || online(target))) return target;
     }
+    function destination(origin: ConnectionSlot, queueOffline = false) {
+      return selected(origin, candidates(origin), queueOffline);
+    }
+    // A disconnected profile can write only to its existing outbox. Sending
+    // still requires both accounts to be online and authorized at flush time.
+    function offlineRoute(slotId: string, grant: ReturnType<typeof personalGrant>) {
+      const origin = saved.get(slotId);
+      if (!mediaStore || !origin || !grant.accepts(saved)) return;
+      const target = selected(origin, recipients(origin), true);
+      if (target) return { origin, target };
+    }
     function history(origin: ConnectionSlot) {
       return online(origin) ? origin : destination(origin);
     }
-    return { candidates, destination, online, authorized, history };
+    return { candidates, destination, online, authorized, history, offlineRoute };
   }
 
   function slotLabel(slot: ConnectionSlot) {
@@ -2948,6 +2962,23 @@ export function createLibraryHub(
     },
 
     readOffline, withPlaybackTurn,
+    async saveOfflinePosition(previous: Promise<void>, slotId: string, save: () => Promise<OfflineProgress | undefined>, forward: boolean) {
+      const grant = personalGrant(slotId, 'downloads');
+      await previous;
+      await grant.verify();
+      if (!grant.current()) throw Error('forbidden');
+      const saved = await save();
+      if (!forward || !saved?.providerIds || !mediaStore || !watchSync || !grant.current()) return;
+      const { itemId, mediaSourceId, type, providerIds, updatedAt } = saved;
+      const progress = await mediaStore.getWatchProgress(slotId, itemId, mediaSourceId);
+      if (!progress || progress.synced || progress.updatedAt !== updatedAt) return;
+      const route = (await watchRoutes()).offlineRoute(slotId, grant);
+      if (!route) return;
+      await watchSync.queueSavedPlayback({ originSlot: route.origin, itemId, mediaSourceId, editionKey: mediaSourceId,
+        domain: type, providerIds, updatedAt, played: progress.played, positionSeconds: progress.positionSeconds,
+        durationSeconds: progress.durationSeconds }, route.target);
+      flushWatchQueue();
+    },
     async downloadSource(slotId: string, itemId: string, versionId: string) {
       const { slot, session } = requirePlayable(slotId);
       if (!slot.userId || !isPersonalMediaSlot(slot) || !slot.capabilities.includes('offlineDownload') || !session.downloadSource) {

@@ -2,6 +2,14 @@ import type { SourceVideoDetail } from '@mediamanager/plugin-sdk';
 
 export interface DownloadFile { itemId: string; versionId: string; mediaSourceId?: string }
 export interface DownloadKey { slotId: string; itemId: string; versionId: string }
+/** Returned by the store after writing a position against the saved original. */
+export interface OfflineProgress {
+  itemId: string;
+  mediaSourceId: string;
+  type: SourceVideoDetail['type'];
+  providerIds?: SourceVideoDetail['providerIds'];
+  updatedAt: number;
+}
 export interface DownloadItem extends DownloadKey {
   /** Watch history uses the playback source, which can differ from the offline file key. */
   mediaSourceId?: string;
@@ -11,6 +19,7 @@ export interface DownloadItem extends DownloadKey {
   edition: string;
   extension?: string;
   type: SourceVideoDetail['type'];
+  providerIds?: SourceVideoDetail['providerIds'];
   duration: number;
   position: number;
   spoilerHidden?: boolean;

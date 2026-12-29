@@ -1,5 +1,5 @@
 import type { SourceDownloadRequest } from '@mediamanager/plugin-sdk';
-import { sameDownloadPlan, type DownloadEntry, type DownloadItem, type DownloadKey, type DownloadFailure as Failure } from './offline-model.ts';
+import { sameDownloadPlan, type DownloadEntry, type DownloadItem, type DownloadKey, type DownloadFailure as Failure, type OfflineProgress } from './offline-model.ts';
 import type { ClientMediaStore, SqlExecutor } from '@mediamanager/sqlite-engine';
 import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from '@mediamanager/host-core/offline-transfer';
 
@@ -288,13 +288,15 @@ export class DownloadStore<Media> {
     });
   }
 
-  async savePosition(key: DownloadKey, position: number, duration: number, ended: boolean) {
-    await this.withSlot(key.slotId, async () => {
+  async savePosition(key: DownloadKey, position: number, duration: number, ended: boolean): Promise<OfflineProgress | undefined> {
+    return this.withSlot(key.slotId, async () => {
       const record = await this.read(key);
       if (record?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
-      await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId: key.itemId,
-        mediaSourceId: record.item.mediaSourceId ?? record.item.versionId,
+      const { itemId, type, providerIds } = record.item;
+      const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId, updatedAt = Date.now();
+      await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId, mediaSourceId, updatedAt,
         positionSeconds: Math.max(0, ended ? duration : position), durationSeconds: Math.max(0, duration), played: ended, synced: false });
+      return { itemId, mediaSourceId, type, providerIds, updatedAt };
     });
   }
 

@@ -1,11 +1,11 @@
-import type { createLibraryHub } from '@mediamanager/app-state/library';
-import { DownloadStore, type DownloadCoordinator, type DownloadFiles } from '@mediamanager/app-state/offline-downloads';
-import { saveEdition, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
-import type { DownloadKey, DownloadItem } from '@mediamanager/app-state/offline-model';
+import type { createLibraryHub } from './library.ts';
+import { DownloadStore, type DownloadCoordinator, type DownloadFiles } from './offline-downloads.ts';
+import { saveEdition, type DownloadSelection } from './offline-editions.ts';
+import type { DownloadKey, DownloadItem } from './offline-model.ts';
 import { ClientMediaStore, type SqlExecutor } from '@mediamanager/sqlite-engine';
 
-/** All TV surfaces share a single connection and transfer coordinator. */
-export class TVDownloadCoordinator implements DownloadCoordinator {
+/** For devices with one SQLite connection and one process managing downloads. */
+export class DeviceDownloadCoordinator implements DownloadCoordinator {
   private readonly pending = new Map<string, Promise<void>>();
   private readonly listeners = new Set<(slot: string) => void>();
   readonly createId: () => string;
@@ -28,12 +28,12 @@ export class TVDownloadCoordinator implements DownloadCoordinator {
   changed(slot: string) { for (const listener of this.listeners) listener(slot); }
 }
 
-export class TVMediaStore extends ClientMediaStore {
+export class DeviceMediaStore extends ClientMediaStore {
   readonly downloads: DownloadStore<string>;
-  readonly changes: TVDownloadCoordinator;
+  readonly changes: DeviceDownloadCoordinator;
   constructor(db: Pick<SqlExecutor, 'query' | 'run'>, files: DownloadFiles<string>, createId: () => string) {
     super(db);
-    this.changes = new TVDownloadCoordinator(createId);
+    this.changes = new DeviceDownloadCoordinator(createId);
     this.downloads = new DownloadStore(db, files, this, this.changes);
   }
   override deleteConnectionSlot(slotId: string) {
@@ -41,7 +41,7 @@ export class TVMediaStore extends ClientMediaStore {
   }
 }
 
-export function tvDownloads(hub: ReturnType<typeof createLibraryHub>, store: TVMediaStore) {
+export function deviceDownloads(hub: ReturnType<typeof createLibraryHub>, store: DeviceMediaStore) {
   const { downloads } = store;
   function transfer(key: DownloadKey, current: () => boolean, item?: DownloadItem) {
     if (!current()) throw Error('forbidden');
@@ -64,11 +64,11 @@ export function tvDownloads(hub: ReturnType<typeof createLibraryHub>, store: TVM
       if (!current()) throw Error('forbidden');
       return { ...await downloads.open(key), current };
     }),
-    position(key: DownloadKey, time: number, duration: number, ended: boolean) {
-      const next = hub.withPlaybackTurn(saved, key.slotId, () => downloads.savePosition(key, time, duration, ended), 'downloads');
+    position(key: DownloadKey, time: number, duration: number, ended: boolean, forward = false) {
+      const next = hub.saveOfflinePosition(saved, key.slotId, () => downloads.savePosition(key, time, duration, ended), forward || ended);
       saved = next.catch(() => {});
       return next;
     },
   };
 }
-export type TVDownloads = ReturnType<typeof tvDownloads>;
+export type DeviceDownloads = ReturnType<typeof deviceDownloads>;

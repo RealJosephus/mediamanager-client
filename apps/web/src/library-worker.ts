@@ -263,8 +263,11 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
     case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);
     case 'openDownloadedFile': return hub.readOffline(command.args[0].slotId, () => manager().open(...command.args));
-    case 'saveOfflinePosition': return hub.withPlaybackTurn(previousPlayback, command.args[0].slotId,
-      () => manager().savePosition(...command.args), 'downloads');
+    case 'saveOfflinePosition': {
+      const [key, position, duration, ended, forward] = command.args;
+      return hub.saveOfflinePosition(previousPlayback, key.slotId,
+        () => manager().savePosition(key, position, duration, ended), forward || ended);
+    }
     case 'reportBookProgress': return hub.reportBookProgress(...command.args);
     case 'selectSlot': return hub.selectSlot(...command.args);
     case 'moveSlot': return hub.moveSlot(...command.args);

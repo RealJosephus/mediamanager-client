@@ -13,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { beginConnectionFlow, beginDeviceSignIn, connectCatalog, connectSource, playbackTypes, restoreSource } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { verifyFirstRun } from './first-run.mjs';
 import { activeRecording } from './active-recording.mjs';
+import { verifyOfflineHistory } from './offline-watch.mjs';
 import { verifyAudioReceiver } from './remote-audio.mjs';
 import { verifyDirectoryAccount } from './directory-account.mjs';
 import { verifyWideTracks } from './wide-track-numbers.mjs';
@@ -2005,6 +2006,10 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         assert.equal(found.next, null);
         assert.deepEqual(await manager.matchCatalog('series', { imdb: 'tt0000510' }, 0), { entries: [], next: null });
         assert.deepEqual(await manager.matchCatalog('movie', { imdb: 'tt0000510' }, 1), { entries: [], next: null });
+      });
+      await child.test('offline progress reaches only the selected account on another server', async scenario => {
+        const { freshInstance } = await load('tests/helpers/fresh-instance.ts');
+        await verifyOfflineHistory(scenario, { freshInstance, provision, address, movie: mkv.id, file: mkvFile });
       });
       const saved = await verifyMetadata(child, manager, 'mediamanager', movie.id, read, async () => {
         const nfo = await readFile(join(dir, 'movie.nfo'), 'utf8');

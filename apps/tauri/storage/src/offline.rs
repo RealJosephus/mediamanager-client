@@ -134,6 +134,21 @@ impl DownloadPart {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderIds {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tmdb: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    imdb: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tvdb: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    musicbrainz: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    anilist: Option<String>,
+}
+
 // Only the selected edition and its playback metadata cross the persistence boundary.
 // Source credentials, URLs, image tags, preview templates and file paths are not part of this type.
 #[derive(Deserialize, Serialize)]
@@ -152,6 +167,8 @@ pub struct DownloadItem {
     extension: Option<String>,
     #[serde(rename = "type")]
     media_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_ids: Option<ProviderIds>,
     duration: f64,
     pub position: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -689,13 +706,14 @@ impl MediaStore {
         duration: f64,
         ended: bool,
         now: i64,
-    ) -> Result<()> {
+    ) -> Result<Value> {
         let transaction = self.download_transaction()?;
         let (_, item) = self.open_download(key)?;
+        let stream = item.media_source_id.unwrap_or(item.version_id);
         self.upsert_watch_progress(&WatchProgress {
             slot_id: key.slot_id.clone(),
             item_id: key.item_id.clone(),
-            media_source_id: item.media_source_id.unwrap_or(item.version_id),
+            media_source_id: stream.clone(),
             position_seconds: if ended { duration } else { position },
             duration_seconds: duration,
             played: ended,
@@ -703,7 +721,11 @@ impl MediaStore {
             updated_at: now,
         })
         .map_err(database)?;
-        transaction.commit().map_err(database)
+        transaction.commit().map_err(database)?;
+        Ok(json!({
+            "itemId": key.item_id, "mediaSourceId": stream, "type": item.media_type,
+            "providerIds": item.provider_ids, "updatedAt": now
+        }))
     }
 
     pub(super) fn clean_downloads(&self) -> Result<()> {
@@ -754,7 +776,7 @@ mod tests {
         serde_json::from_value(json!({
             "title":"Movie", "edition":"Ed.", "slotId":key.slot_id, "itemId":key.item_id, "versionId":key.version_id,
             "type":"movie", "duration":50.0, "position":0.0, "chapters":[{"start":0,"title":"Start"}],
-            "segments":[{"kind":"intro","start":1,"end":10}]
+            "segments":[{"kind":"intro","start":1,"end":10}], "providerIds":{"tmdb":"221"}
         })).unwrap()
     }
     #[test]
@@ -838,8 +860,16 @@ mod tests {
                 .is_err()
         );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "ready");
-        db.save_download_position(&key, 17., 50., false, 1000)
+        let saved = db
+            .save_download_position(&key, 17., 50., false, 1000)
             .unwrap();
+        assert_eq!(
+            saved,
+            json!({
+                "itemId": "movie", "mediaSourceId": "stream", "type": "movie",
+                "providerIds": { "tmdb": "221" }, "updatedAt": 1000
+            })
+        );
         let (file, data) = again.open_download(&key).unwrap();
         assert_eq!(data.position, 17.);
         assert_eq!(data.media_source_id.as_deref(), Some("stream"));

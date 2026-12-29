@@ -35,7 +35,7 @@ type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDo
   pauseDownload(key: DownloadKey): Promise<void>;
   removeDownload(key: DownloadKey, expected: string): Promise<void>;
   openDownloadedFile(key: DownloadKey): Promise<{ item: DownloadItem; file?: File }>;
-  saveOfflinePosition(key: DownloadKey, position: number, duration: number, ended: boolean): Promise<void>;
+  saveOfflinePosition(key: DownloadKey, position: number, duration: number, ended: boolean, forward: boolean): Promise<void>;
 };
 
 export type {

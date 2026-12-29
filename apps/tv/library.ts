@@ -2,7 +2,7 @@ import { createLibraryHub } from '@mediamanager/app-state/library';
 import { systemLocale } from '@mediamanager/i18n';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { playbackPluginStorage, type SqlExecutor, type SqlRow } from '@mediamanager/sqlite-engine';
-import { TVMediaStore, tvDownloads } from './downloads.ts';
+import { DeviceMediaStore, deviceDownloads } from '@mediamanager/app-state/device-downloads';
 import { televisionFiles } from './offline-files.ts';
 import { schema, sources } from '@mediamanager/tv-library-bundle';
 import { openAsync } from '@op-engineering/op-sqlite';
@@ -29,7 +29,7 @@ async function initializeStore() {
       async query(sql, values = []) { return (await connection.execute(sql, [...values])).rows as SqlRow[]; },
       async run(sql, values = []) { await connection.execute(sql, [...values]); },
     };
-    const store = new TVMediaStore(db, televisionFiles, createLibraryDeviceId);
+    const store = new DeviceMediaStore(db, televisionFiles, createLibraryDeviceId);
     await store.downloads.cleanDisconnectedSlots();
     return store;
   } catch (error) {
@@ -63,7 +63,7 @@ async function initialize(sandbox: ReturnType<typeof tvSources>) {
     },
   });
   await hub.restorePersistedState();
-  return Object.assign(hub, { downloads: tvDownloads(hub, mediaStore) });
+  return Object.assign(hub, { downloads: deviceDownloads(hub, mediaStore) });
 }
 
 let current: { ready: ReturnType<typeof initialize>; sandbox: ReturnType<typeof tvSources>; initialized: boolean } | undefined;

@@ -10,7 +10,7 @@ import { sameFile, type DownloadEntry, type DownloadItem } from '@mediamanager/a
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { Action, ConfirmationDialog, PanelHeading } from './Action';
 import { VideoPlayer, type PlaybackState } from './VideoPlayer';
-import type { TVDownloads as Downloads } from './downloads.ts';
+import type { DeviceDownloads as Downloads } from '@mediamanager/app-state/device-downloads';
 
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 type Opened = Awaited<ReturnType<Downloads['open']>>;
@@ -75,22 +75,25 @@ function OfflineVideo({ store, opened, finish, insets }: {
   const mounted = useRef(false);
   const closing = useRef(false), reported = useRef(0), lost = useRef(false);
   const { item } = opened;
-  const flush = useCallback(async (ended: boolean) => {
+  const forwardedAt = useRef(Date.now());
+  const flush = useCallback(async (ended: boolean, final = false) => {
     const state = last.current;
     if (!state || !opened.current()) return;
     const duration = state.duration > 0 ? state.duration : item.duration;
-    try { await store.position(item, state.time, duration, ended); lost.current = false; }
+    const now = Date.now(), forward = final || state.paused || now - forwardedAt.current >= 30_000;
+    if (forward) forwardedAt.current = now;
+    try { await store.position(item, state.time, duration, ended, forward); lost.current = false; }
     catch { lost.current = true; }
   }, [store, item, opened]);
   function close(ended = false) {
     if (closing.current) return;
     closing.current = true;
-    void flush(ended).then(() => { if (mounted.current) finish(ended && opened.current(), lost.current); });
+    void flush(ended, true).then(() => { if (mounted.current) finish(ended && opened.current(), lost.current); });
   }
   useBackAction('stage', () => close());
   useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; if (!closing.current) void flush(false); };
+    return () => { mounted.current = false; if (!closing.current) void flush(false, true); };
   }, [flush]);
   return <VideoPlayer item={{ uri: opened.file, name: item.title }} insets={insets} close={() => close()}
     offline={{ item, observe(state) {

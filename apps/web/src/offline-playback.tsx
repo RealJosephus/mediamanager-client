@@ -125,9 +125,12 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
     } else if (!player) playButton.current?.focus();
   }, [opening, player, stage]);
 
-  function save(current: ReturnType<LibraryPlayer['state']>) {
-    const duration = Number.isFinite(current.duration) ? current.duration : item.duration;
-    return source.call('saveOfflinePosition', item, current.time, duration, current.ended);
+  const forwardedAt = useRef(performance.now());
+  function save(current: ReturnType<LibraryPlayer['state']>, final = false) {
+    const duration = Number.isFinite(current.duration) && current.duration > 0 ? current.duration : item.duration;
+    const now = performance.now(), forward = final || current.paused || now - forwardedAt.current >= 30_000;
+    if (forward) forwardedAt.current = now;
+    return source.call('saveOfflinePosition', item, current.time, duration, current.ended, forward);
   }
   function stop(snapshot?: ReturnType<LibraryPlayer['state']>) {
     const attempt = active.current;
@@ -135,7 +138,7 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
     const last = snapshot ?? attempt?.player?.state();
     attempt?.controller.abort();
     if (last) position.current = last.ended ? 0 : last.time;
-    const progress = last && save(last).catch(() => undefined);
+    const progress = last && save(last, true).catch(() => undefined);
     const release = attempt?.player?.destroy().catch(() => undefined);
     return Promise.all([progress, release]).then(() => undefined);
   }

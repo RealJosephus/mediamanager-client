@@ -40,6 +40,13 @@ reclaim cached files. The host verifies the length before resuming or
 opening a file and starts over if the file no longer matches its checkpoint.
 Ordinary local replay and watch history do not require a plugin session.
 
+The host retains normalized provider IDs for the saved edition. When a
+cross-source history destination is configured, a pause, exit, completion
+or periodic checkpoint can enqueue playback against the original stream ID.
+The host verifies both accounts and the current destination before delivery.
+Local playback never creates a remote streaming session. A history upload
+does not mark the original server's playback position as synchronized.
+
 For native transfers implement `downloadSource(itemId, versionId)`. Return a
 short-lived URL and request headers within the plugin's download policy.
 The host sets the range and encoding headers. Keep request credentials out

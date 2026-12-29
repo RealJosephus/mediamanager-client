@@ -1,4 +1,5 @@
 import type { SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
+import type { OfflineProgress } from '@mediamanager/app-state/offline-model';
 import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media.ts';
 import { downloadChannel } from './offline-media.ts';
 
@@ -47,7 +48,7 @@ export async function nativeDownloads(call: <T>(command: NativeTransferCommand) 
       return { item: await call<DownloadItem>({ operation: 'open', key: downloadKey(key) }) };
     },
     savePosition: (key: DownloadKey, position: number, duration: number, ended: boolean) =>
-      call<void>({ operation: 'savePosition', key: downloadKey(key), position, duration, ended }),
+      call<OfflineProgress>({ operation: 'savePosition', key: downloadKey(key), position, duration, ended }),
     close() { channel?.close(); },
   };
 }
