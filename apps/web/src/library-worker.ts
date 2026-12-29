@@ -217,6 +217,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'recordings': return hub.recordings(...command.args);
     case 'recordingTimers': return hub.recordingTimers(...command.args);
     case 'activeRecordingTimer': return hub.activeRecordingTimer(...command.args);
+    case 'recordingForProgram': return hub.recordingForProgram(...command.args);
     case 'programTimer': return hub.programTimer(...command.args);
     case 'recordingDefaults': return hub.recordingDefaults(...command.args);
     case 'scheduleRecording': return hub.scheduleRecording(...command.args);

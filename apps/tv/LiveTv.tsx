@@ -47,6 +47,12 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
   const { channel, program, timer, setup, settings } = guide;
   const canRecord = slot.capabilities.includes('manageRecordings');
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
+  const { copy, retry: retryCopy } = guide.airingCopy ?? {};
+  const watchCopy = canWatch && (copy ?
+    <Action label={t('library:playRecording')} disabled={guide.saving} press={() => watch(copy)} /> : retryCopy && <>
+      <Text accessibilityRole="alert" className="text-ink text-lg">{t('library:requestError')}</Text>
+      <Action label={t('common:retry')} press={retryCopy} />
+    </>);
   const back = () => {
     if (watching && target && target.kind !== 'program') { close(); return; }
     if (watching) { if ('inProgress' in watching) guide.refresh(); watch(undefined); }
@@ -88,6 +94,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
         timer.days && recordingDays(timer.days, guide.locale, t('library:everyDay'))].filter(Boolean).join(' · ')}</Text>}
       {!setup && selectedChannel && program && canWatch && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
         <Action label={t('library:watchChannel')} primary disabled={guide.saving} press={() => watch(selectedChannel)} />}
+      {watchCopy}
       {canRecord && guide.programTimers.map(item => <Action key={item.label} label={t(item.label)}
         disabled={guide.saving} press={() => void item.open()} />)}
       {canRecord && !guide.saving && !setup && program && Date.parse(program.endIso) > Date.now() && <>
@@ -182,6 +189,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
         <Action label={t('library:guideNow')} press={guide.now} />
         <Action iconOnly icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} press={() => guide.move(1)} />
         {channel && canWatch && <Action label={t('library:watchChannel')} disabled={guide.saving} primary press={() => watch(channel)} />}
+        {channel && watchCopy}
       </TVFocusGuideView>}
       <Text className="text-ink text-xl">{guide.formats.date.format(new Date(guide.startIso))} · {channel
         ? t('library:channelSchedule') : programTime(guide, guide, true)}</Text>

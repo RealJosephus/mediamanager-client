@@ -1376,6 +1376,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Recheck cancellation between a recorder preflight and its write. Never replay a lost response. */
   scheduleRecording?(request: SourceRecordingScheduleRequest, signal?: AbortSignal): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
   listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
+  /** Resolve the active, viewable copy of this exact airing without starting playback or managing its timer. */
+  recordingForProgram?(airing: SourceEpgProgram): Promise<SourceRecordingEntry | undefined>;
   listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
   /** Fetch one existing recording or series rule by its account-local identity. */
   recordingTimer?(id: string, series: boolean, recordingId?: string): Promise<SourceRecordingTimer>;

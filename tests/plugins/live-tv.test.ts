@@ -640,6 +640,47 @@ for (const profile of profiles) {
     await assert.rejects(session.listRecordingTimers!(), /response/);
   });
 
+  test(profile.name + ' links one playable recording to an airing without granting timer controls', async t => {
+    const timerId = 'capture-timer', id = '8'.repeat(32);
+    const program = { ...defaultTimer, Id: programId, TimerId: timerId, ChannelName: 'Station', Status: 'InProgress' };
+    const capture = { ...program, Id: id, Type: 'Recording' };
+    let rows: object[] = [capture];
+    const { session, requests } = await fixture(profile, ({ path, method, url }) => {
+      assert.equal(method, 'GET');
+      assert.equal(url.searchParams.get('UserId'), userId);
+      if (path === 'LiveTv/Programs/' + programId) return Response.json(program);
+      assert.equal(path, 'LiveTv/Recordings');
+      assert.equal(url.searchParams.get('IsInProgress'), 'true');
+      assert.equal(url.searchParams.get('TimerId'), profile.name === 'Emby' ? timerId : null);
+      assert.ok(!url.searchParams.has('StartIndex') && !url.searchParams.has('Limit'));
+      return Response.json({ Items: [{ ...capture, Id: '7'.repeat(32), TimerId: 'other' }, ...rows] });
+    }, { EnableLiveTvAccess: true, EnableLiveTvManagement: false });
+    const hub = createLibraryHub([{ manifest: { id: 'watch-test', name: 'Guide', version: '1.0.0', slot: 'source',
+      sourceCapabilities: ['liveTvDvr', 'playback'] }, connect: async () => session }], '1');
+    t.after(() => hub.close());
+    const { slotId } = await hub.connectSlot({ pluginId: 'watch-test', values: {}, deviceId: 'A' });
+    const airing = await session.programDetails!(programId);
+    const resolve = () => hub.recordingForProgram(slotId, airing);
+    const linked = await resolve();
+    assert.ok(linked?.inProgress && linked.canPlay && linked.hasVideoDetails);
+    assert.deepEqual([linked.id, linked.timerId], [id, timerId]);
+    await assert.rejects(hub.activeRecordingTimer(slotId, id, timerId), /forbidden/);
+    for (const change of [{ Status: 'Completed' }, { PlayAccess: 'None' }, { Type: 'Program' }, { ChannelId: 'other' },
+      { EndDate: guideEnd }, { StartDate: guideStart }, { ProgramId: 'other' }, { TimerId: 'other' }]) {
+      rows = [{ ...capture, ...change }];
+      assert.equal(await resolve(), undefined);
+    }
+    rows = [capture, { ...capture, Id: '6'.repeat(32) }];
+    assert.equal(await resolve(), undefined);
+    rows = [capture];
+    program.TimerId = 'replacement';
+    const count = requests.length;
+    assert.equal(await resolve(), undefined);
+    assert.deepEqual(requests.slice(count).map(row => row.path), ['LiveTv/Programs/' + programId]);
+    program.StartDate = guideStart;
+    await assert.rejects(resolve(), /broadcast-changed/);
+  });
+
   test(profile.name + ' rechecks the recording, its airing and the active timer before cancellation', async t => {
     const timer = { ...defaultTimer, Id: 'capture-timer', Status: 'InProgress' };
     const recording = { Id: '8'.repeat(32), Name: 'Series', EpisodeTitle: timer.Name, Type: 'Recording',

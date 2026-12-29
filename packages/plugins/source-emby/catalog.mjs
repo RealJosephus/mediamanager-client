@@ -14,7 +14,7 @@ import { atLeast } from '../presentation.mjs';
 import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
 import { negotiateSubtitles, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
-import { recordingList, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
+import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { transcodedVideo, playbackTicks, reportablePosition, transferSampler, buildQualities, matchVideoProfile, qualityBudget, videoContainer, musicBudget, musicQualities, musicStartTicks, musicTimelineStart } from '../library-quality.mjs';
@@ -1298,7 +1298,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
   const { tune, closeTuner } = liveTuner({ request, userId, resolveUrl, token, identifier, variant: true });
   return { tune, closeTuner, guide: {
     seriesTimeBasis: /** @type {const} */ ('server'), ...channels, guideRange, epgGrid, programDetails, listSuggestedPrograms,
-    listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
+    listRecordingTimers, ...recordingLibrary(read, userId, identifier, true),
     ...(canRecord ? { recordingDefaults, scheduleRecording, recordingTimer, editRecordingTimer, cancelRecordingTimer } : {}),
   } };
 }

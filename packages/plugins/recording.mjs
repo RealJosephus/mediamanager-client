@@ -284,40 +284,59 @@ export function programBadges(row, explicitNewFlag) {
  * incomplete items, keeping the server's offset independent of the deduplicated list.
  * @param {(path: string, query: URLSearchParams) => Promise<{ Items: Record<string, any>[], TotalRecordCount?: number }>} read
  * @param {string} userId @param {(value: string) => string} identifier
- * @returns {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['listRecordings']>}
+ * @param {boolean} [filterByTimer]
  */
-export function recordingList(read, userId, identifier) {
-  return async (offset = 0, limit = 30) => {
+export function recordingLibrary(read, userId, identifier, filterByTimer = false) {
+  const base = { UserId: userId, Fields: 'Overview,DateCreated', EnableUserData: 'true', EnableImages: 'false' };
+  /** @param {Record<string, any>} row @param {boolean} active */
+  function entry(row, active) {
+    const id = identifier(row.Id);
+    if (typeof row.Name !== 'string') throw new Error('response');
+    const inProgress = active || row.Status === 'InProgress' || row.IsRecording === true;
+    const duration = Number.isFinite(row.RunTimeTicks) ? Math.max(0, row.RunTimeTicks / 10000000) : 0;
+    const resume = row.UserData?.PlaybackPositionTicks;
+    return {
+      id, title: row.Name, duration: inProgress ? 0 : duration, overview: typeof row.Overview === 'string' ? row.Overview : '',
+      position: !inProgress && Number.isFinite(resume) && resume > 0 ? resume / 10000000 : 0,
+      hasVideoDetails: true,
+      recordedAt: Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
+      channelName: typeof row.ChannelName === 'string' ? row.ChannelName : undefined,
+      canPlay: row.PlayAccess !== 'None' && !row.IsFolder && (row.MediaType === 'Video'
+        || ['Movie', 'Episode', 'Video', 'Recording', 'LiveTvRecording'].includes(row.Type)),
+      inProgress,
+      ...(isCapture(row) && { timerId: timerLink(row.TimerId, identifier) }),
+      ...(typeof row.EpisodeTitle === 'string' && row.EpisodeTitle.trim() && row.EpisodeTitle !== row.Name && { episodeTitle: row.EpisodeTitle }),
+    };
+  }
+
+  /** @type {NonNullable<Session['recordingForProgram']>} */
+  const recordingForProgram = async airing => {
+    if (!airing.timerId) return;
+    const query = new URLSearchParams({ ...base, IsInProgress: 'true' });
+    if (filterByTimer) query.set('TimerId', identifier(airing.timerId));
+    const page = await read('LiveTv/Recordings', query);
+    if (!Array.isArray(page?.Items)) throw new Error('response');
+    const matches = page.Items.filter(row => row?.TimerId === airing.timerId);
+    if (matches.length !== 1) return;
+    const row = matches[0];
+    if (!isCapture(row) || row.ProgramId && row.ProgramId !== airing.id || row.ChannelId && row.ChannelId !== airing.channelId
+      || row.StartDate && Date.parse(row.StartDate) !== Date.parse(airing.startIso)
+      || row.EndDate && Date.parse(row.EndDate) !== Date.parse(airing.endIso)) return;
+    const copy = entry(row, true);
+    if (copy.canPlay) return copy;
+  };
+  /** @type {NonNullable<Session['listRecordings']>} */
+  const listRecordings = async (offset = 0, limit = 30) => {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
-    const base = { UserId: userId, Fields: 'Overview,DateCreated', EnableUserData: 'true', EnableImages: 'false' };
     const [active, all] = await Promise.all([
       read('LiveTv/Recordings', new URLSearchParams({ ...base, IsInProgress: 'true' })),
       read('LiveTv/Recordings', new URLSearchParams({ ...base, StartIndex: String(offset), Limit: String(limit + 1) })),
     ]);
     const activeIds = new Set(active.Items.map(row => identifier(row.Id)));
     if (activeIds.size !== active.Items.length) throw new Error('response');
-    /** @param {Record<string, any>} row */
-    function entry(row) {
-      const id = identifier(row.Id);
-      if (typeof row.Name !== 'string') throw new Error('response');
-      const inProgress = activeIds.has(id) || row.Status === 'InProgress' || row.IsRecording === true;
-      const duration = Number.isFinite(row.RunTimeTicks) ? Math.max(0, row.RunTimeTicks / 10000000) : 0;
-      const resume = row.UserData?.PlaybackPositionTicks;
-      return {
-        id, title: row.Name, duration: inProgress ? 0 : duration, overview: typeof row.Overview === 'string' ? row.Overview : '',
-        position: !inProgress && Number.isFinite(resume) && resume > 0 ? resume / 10000000 : 0,
-        hasVideoDetails: true,
-        recordedAt: Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
-        channelName: typeof row.ChannelName === 'string' ? row.ChannelName : undefined,
-        canPlay: row.PlayAccess !== 'None' && !row.IsFolder && (row.MediaType === 'Video'
-          || ['Movie', 'Episode', 'Video', 'Recording', 'LiveTvRecording'].includes(row.Type)),
-        inProgress,
-        ...(isCapture(row) && { timerId: timerLink(row.TimerId, identifier) }),
-        ...(typeof row.EpisodeTitle === 'string' && row.EpisodeTitle.trim() && row.EpisodeTitle !== row.Name && { episodeTitle: row.EpisodeTitle }),
-      };
-    }
-    const archived = all.Items.slice(0, limit).filter(row => !activeIds.has(row.Id)).map(entry);
-    return { entries: offset === 0 ? [...active.Items.map(entry), ...archived] : archived,
+    const archived = all.Items.slice(0, limit).filter(row => !activeIds.has(row.Id)).map(row => entry(row, false));
+    return { entries: offset === 0 ? [...active.Items.map(row => entry(row, true)), ...archived] : archived,
       next: all.Items.length > limit || all.Items.length === limit && (all.TotalRecordCount ?? 0) > offset + limit ? offset + limit : null };
   };
+  return { listRecordings, recordingForProgram };
 }

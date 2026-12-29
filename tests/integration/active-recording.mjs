@@ -109,6 +109,10 @@ export async function activeRecording(t, { address, username, password, media, f
         deletes.length = 0;
         let reviewed;
         for (const guide of [jellyfin.liveTv, emby, recorder]) {
+          const airing = await guide.programDetails(programId);
+          assert.equal(airing.timerId, timerId);
+          const copy = await guide.recordingForProgram(airing);
+          assert.deepEqual([copy?.id, copy?.timerId, copy?.inProgress, copy?.canPlay], [id, timerId, true, true]);
           await assert.rejects(guide.recordingTimer(timerId, false, programId), /timer-changed/);
           const matches = (await guide.listRecordings()).entries.filter(row => row.id === id);
           assert.deepEqual(matches.map(row => [row.inProgress, row.timerId, row.canPlay]), [[true, timerId, true]]);
@@ -146,6 +150,9 @@ export async function activeRecording(t, { address, username, password, media, f
         assert.equal(deletes[0][0], '/LiveTv/Timers/' + timerId);
         assert.match(deletes[0][1], /^"[a-f0-9]{64}"$/);
         await until(() => writers.size === 0, 'The tuner input was not released', t.signal);
+        for (const guide of [jellyfin.liveTv, emby, recorder]) {
+          assert.equal(await guide.recordingForProgram({ ...program, timerId }), undefined);
+        }
         await assert.rejects(recorder.cancelRecordingTimer(timerId, false, reviewed), /timer-changed/);
         assert.equal(deletes.length, 1);
         const archived = (await recorder.listRecordings()).entries.filter(row => row.id === id);

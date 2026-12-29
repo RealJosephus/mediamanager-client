@@ -5,7 +5,7 @@ import type { SourceChannelEntry, SourceChannelTag, SourceEpgProgram, SourceGuid
 import type { createLibraryHub } from './library.ts';
 
 export type LiveTvLibrary = Pick<ReturnType<typeof createLibraryHub>, 'liveChannels' | 'liveChannelTags' | 'setChannelFavorite' | 'livePrograms' | 'recordings' | 'recordingTimers'
-  | 'liveGuideRange' | 'liveProgram' | 'programTimer' | 'activeRecordingTimer' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
+  | 'liveGuideRange' | 'liveProgram' | 'recordingForProgram' | 'programTimer' | 'activeRecordingTimer' | 'suggestedPrograms' | 'recordingDefaults' | 'scheduleRecording' | 'cancelRecordingTimer' | 'editRecordingTimer'>;
 
 export const guideSections = {
   onNow: 'library:onNow', grid: 'library:programGuide', channels: 'library:guideChannels', suggestions: 'library:guideSuggestions',
@@ -79,6 +79,27 @@ export function guideDates(range: SourceGuideRange, anchor: number, format: Intl
       return Math.max(Date.parse(range.startIso), Math.min(+requested, end - 1));
     },
   };
+}
+
+function useAiringCopy(api: LiveTvLibrary, slotId: string, airing: SourceEpgProgram | undefined, revision: number, clock: number) {
+  const [attempt, retry] = useState(0);
+  const lookup = useMemo(() => airing?.recording && airing.timerId ? { api, slotId, airing, revision, attempt } : undefined,
+    [api, slotId, airing, revision, attempt]);
+  const [result, receive] = useState<{ lookup: NonNullable<typeof lookup>; copy?: SourceRecordingEntry; failed?: boolean }>();
+  useEffect(() => {
+    if (!lookup) { receive(undefined); return; }
+    let active = true;
+    void lookup.api.recordingForProgram(lookup.slotId, lookup.airing).then(copy => {
+      if (active) receive({ lookup, copy });
+    }, reason => {
+      if (active) receive({ lookup, failed: !(reason instanceof Error && ['forbidden', 'broadcast-changed'].includes(reason.message)) });
+    });
+    return () => { active = false; };
+    // The writer may publish its first bytes after the timer update. Check
+    // again on the next guide tick while this detail is still in view.
+  }, [lookup, clock]);
+  if (!lookup || result?.lookup !== lookup) return;
+  return result.failed ? { retry: () => retry(value => value + 1) } : { copy: result.copy };
 }
 
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
@@ -548,7 +569,13 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     }
     return grouped;
   }, [programs]);
+  const current = (row: SourceEpgProgram) => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock;
+  const onChannel = channel && byChannel.get(channel.id)?.filter(current);
+  const airing = program ?? (onChannel?.length === 1 ? onChannel[0] : undefined);
+  const airingCopy = useAiringCopy(api, slotId,
+    foreground && !setup && !timer && !loading && !error && airing && current(airing) ? airing : undefined, recordingRevision, clock);
   return {
+    airingCopy,
     sections, section, setSection, recordings, isRecordings, suggestions, isSuggestions, filter, setFilter,
     inspectRecording: (row: SourceRecordingEntry) => {
       if (row.inProgress && row.timerId && !capture && !pendingWrite.current) { setNotice(undefined); setCapture(row); }
@@ -563,7 +590,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       ...program.timerId ? [{ label: 'library:customizeTimer' as const, series: false }] : [],
       ...program.seriesTimerId ? [{ label: 'library:customizeSeries' as const, series: true }] : [],
     ].map(item => ({ ...item, open: () => customize(item.series, true) })),
-    airing: (id: string) => byChannel.get(id)?.filter(row => Date.parse(row.startIso) <= clock && Date.parse(row.endIso) > clock) ?? [],
+    airing: (id: string) => byChannel.get(id)?.filter(current) ?? [],
     startIso, endIso, basis, formats, locale, next, hasPrevious: offsets.length > 1, anyTime, fields, canSave, submission,
     calendar, dateError, retryDates: () => retryDates(value => value + 1),
     selectDate: (value: string) => {

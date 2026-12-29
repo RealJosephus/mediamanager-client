@@ -126,14 +126,15 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       }).filter(row => !query.has('IsNews') || row.IsNews);
       return json({ Items: rows.slice(skip, skip + Number(query.get('Limit'))), TotalRecordCount: 0 });
     }
-    if (path === 'LiveTv/Programs/' + program) return json({ ...item, TimerId: reservation?.Id,
+    if (path === 'LiveTv/Programs/' + program) return json({ ...item, TimerId: reservation?.Id, Status: reservation?.Status,
       SeriesTimerId: rule?.Id, ChannelName: 'Studio TV', ChannelNumber: '7' });
     if (path === 'LiveTv/Programs') {
       const first = Date.parse(url.searchParams.get('MinEndDate'));
       if (!Number.isFinite(first)) return json({ Items: [item], TotalRecordCount: 1 });
       const brief = { ...item, Id: '6'.repeat(32), Name: 'Bulletin', StartDate: new Date(first + 16 * 60000).toISOString(),
         EndDate: new Date(first + 17 * 60000).toISOString() };
-      const rows = [brief, { ...item, TimerId: reservation?.Id, SeriesTimerId: rule?.Id }, { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show',
+      const rows = [brief, { ...item, TimerId: reservation?.Id, Status: reservation?.Status, SeriesTimerId: rule?.Id },
+        { ...item, Id: '7'.repeat(32), ChannelId: other, Name: 'Morning show',
         EndDate: new Date(first + 95 * 60000).toISOString() }];
       const items = rows.filter(row => url.searchParams.get('ChannelIds').includes(row.ChannelId));
       return json({ Items: items, TotalRecordCount: items.length });
@@ -794,6 +795,33 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(watched.find(req => req.path === 'Sessions/Playing').body.CanSeek, false);
     assert.equal(watched.filter(req => req.path === 'Videos/ActiveEncodings').length, 1);
     assert.equal(watched.filter(req => req.path.startsWith('LiveStreams/')).length, 0);
+    reservation = { ...item, Id: capture.TimerId, ProgramId: program, Status: 'InProgress' };
+    await button('On now').click();
+    await button('7 · Studio TV').click();
+    await button('Watch live').waitFor();
+    await button('Play recording').waitFor();
+    await broadcast.click();
+    await button('Watch live').waitFor();
+    const fromProgram = requests.length;
+    await button('Play recording').click();
+    await liveBadge.waitFor();
+    await button('Stop playback').click();
+    await button('Watch live').waitFor();
+    const direct = requests.slice(fromProgram);
+    assert.deepEqual(direct.filter(req => req.path === 'Sessions/Playing' || req.path === 'Sessions/Playing/Stopped')
+      .map(req => [req.path, req.body.ItemId, req.body.MediaSourceId]), [
+      ['Sessions/Playing', capture.Id, 'capture-growing'], ['Sessions/Playing/Stopped', capture.Id, 'capture-growing'],
+    ]);
+    assert.ok(!direct.some(req => req.path.startsWith('LiveStreams/') || req.path === 'Items/' + channel + '/PlaybackInfo'));
+    reservation = undefined;
+    announce('TimerCancelled', { Id: capture.TimerId });
+    await button('Record this program').waitFor();
+    assert.equal(await button('Play recording').count(), 0);
+    await button('Back').click();
+    await broadcast.waitFor();
+    await button('Back').click();
+    await button('Recordings').click();
+    await recording.waitFor();
     followWriter = false;
     // The row is stale. The completed library item now has its own resume
     // position and edition even though the guide still says "Recording".

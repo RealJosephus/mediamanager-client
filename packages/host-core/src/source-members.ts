@@ -33,7 +33,7 @@ export const sourceMembers = {
   programDetails: 'method',
   prepareLiveChannel: 'method', beginLiveStreamRead: 'method',
   recordingDefaults: 'method', scheduleRecording: 'method', listRecordings: 'method', listRecordingTimers: 'method',
-  recordingTimer: 'method',
+  recordingTimer: 'method', recordingForProgram: 'method',
   editRecordingTimer: 'method', cancelRecordingTimer: 'method',
   searchSyncItems: 'method', canCreateSyncGroup: 'method',
   listPlaybackDevices: 'method', sendDeviceCommand: 'method', setPlaybackReceiver: 'method', decodeDeviceCommand: 'method',

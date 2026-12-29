@@ -71,6 +71,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
     recordings: (...args) => source.call('recordings', ...args),
     recordingTimers: (...args) => source.call('recordingTimers', ...args),
     activeRecordingTimer: (...args) => source.call('activeRecordingTimer', ...args),
+    recordingForProgram: (...args) => source.call('recordingForProgram', ...args),
     programTimer: (...args) => source.call('programTimer', ...args),
     recordingDefaults: (...args) => source.call('recordingDefaults', ...args),
     scheduleRecording: (...args) => source.call('scheduleRecording', ...args),
@@ -104,6 +105,14 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
   const onAir = watching && guide.airing(watching.id);
   const airing = onAir?.find(row => row.id === program?.id) ?? onAir?.[0];
   const selectedChannel = program && guide.channels.find(row => row.id === program.channelId);
+  const { copy, retry: retryCopy } = guide.airingCopy ?? {};
+  const watchCopy = canWatch && (copy ?
+    <button className="secondary" data-live-item="play-recording" disabled={guide.saving} onClick={() => play(copy)}>
+      <span><Icon name="play" size={16} />{t('library:playRecording')}</span>
+    </button> : retryCopy && <>
+      <span role="alert">{t('library:requestError')}</span>
+      <button className="secondary" onClick={retryCopy}>{t('common:retry')}</button>
+    </>);
   const station = selectedChannel ? channelLabel(selectedChannel) : timer?.channelName;
   const screen = movie ? 'player' : setup || guide.timerFromProgram ? 'setup' : detail ? 'detail' : channel ? 'schedule' : guide.section;
   const root = useRef<HTMLElement>(null);
@@ -190,6 +199,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             onClick={() => void item.open()}>{t(item.label)}</button>)}
           {canWatch && selectedChannel && Date.parse(program.startIso) <= Date.now() && Date.parse(program.endIso) > Date.now() &&
             <button className="primary" data-live-item="watch" disabled={guide.saving} onClick={() => watch(selectedChannel)}><span><Icon name="play" size={16} />{t('library:watchChannel')}</span></button>}
+          {watchCopy}
           {!program.timerId && !program.recording && canRecord && Date.parse(program.endIso) > Date.now() && <>
             <RecordingAction guide={guide} action="program" label={t('library:recordProgram')} />
             {guide.customize && <button className="secondary" data-live-item="customize-program" disabled={guide.saving}
@@ -282,6 +292,7 @@ function Guide({ source, target, slots, slot, playback, locale, hourCycle = 'aut
             <IconButton icon="chevron-right" label={t(channel ? 'library:guideNextDay' : 'library:guideLater')} onClick={() => guide.move(1)} />
           </nav>}
           {canWatch && channel && <button className="primary" disabled={guide.saving} data-live-item="watch" onClick={() => watch(channel)}>{t('library:watchChannel')}</button>}
+          {channel && watchCopy}
         </div>}
         {!guide.loading && !guide.error && !guide.channels.length && <EmptyState icon={guide.favorites ? 'heart' : 'tv'}
           title={t(guide.favorites ? 'library:noFavoriteChannels' : 'library:noLiveChannels')} />}

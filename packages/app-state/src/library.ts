@@ -2303,6 +2303,17 @@ export function createLibraryHub(
       return { entry, recordingOptionsAvailable: !!session.recordingDefaults, programTimerAvailable: programTimerAccess(session),
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
+    async recordingForProgram(slotId: string, expected: SourceEpgProgram) {
+      const session = liveSession(slotId);
+      if (!session.recordingForProgram || !session.programDetails || !expected.timerId) return;
+      const airing = await resolveBroadcast(slotId, session, { id: expected.id, channelId: expected.channelId,
+        broadcast: { startIso: expected.startIso, endIso: expected.endIso } });
+      if (liveSession(slotId) !== session) throw new Error('forbidden');
+      if (airing.timerId !== expected.timerId) return;
+      const copy = await withPersonalAccess(slotId, 'online', () => session.recordingForProgram!(airing));
+      if (liveSession(slotId) !== session) throw new Error('forbidden');
+      if (copy?.id && copy.inProgress && copy.canPlay && copy.timerId === expected.timerId) return copy;
+    },
     async programTimer(slotId: string, expected: Pick<SourceEpgProgram, 'id' | 'channelId' | 'startIso' | 'endIso' | 'timerId' | 'seriesTimerId'>,
       series: boolean) {
       const session = liveSession(slotId, true);
