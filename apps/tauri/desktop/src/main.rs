@@ -63,6 +63,8 @@ struct Playback {
     picture: Option<platform::Picture>,
     #[cfg(target_os = "macos")]
     picture_capable_revision: Option<u64>,
+    #[cfg(target_os = "macos")]
+    ended_picture: Option<FinalClock>,
     title: Option<String>,
     local_file: Option<PathBuf>,
     window_title: String,
@@ -87,10 +89,9 @@ fn remaining(deadline: u64) -> Duration {
     Duration::from_millis(deadline).saturating_sub(now)
 }
 
-impl Playback {
-    fn clock(&self) -> FinalClock {
-        let last = self.player.status();
-        FinalClock {
+impl From<&mediamanager_native_playback::PlaybackStatus> for FinalClock {
+    fn from(last: &mediamanager_native_playback::PlaybackStatus) -> Self {
+        Self {
             track_revision: last.track_revision,
             time: last.position,
             duration: last.duration,
@@ -98,10 +99,37 @@ impl Playback {
             ended: last.ended,
         }
     }
+}
+
+impl Playback {
+    fn status(&self) -> mediamanager_native_playback::PlaybackStatus {
+        let mut status = self.player.status();
+        let last = self.expired_clock;
+        #[cfg(target_os = "macos")]
+        let last = last.or(self
+            .ended_picture
+            .filter(|clock| clock.track_revision == status.track_revision));
+        if let Some(last) = last {
+            status.position = last.time;
+            status.duration = last.duration;
+            status.paused = last.paused;
+            status.ended = last.ended;
+        }
+        status
+    }
+
+    fn clock(&self) -> FinalClock {
+        self.expired_clock
+            .unwrap_or_else(|| FinalClock::from(&self.status()))
+    }
 
     fn clear_authorization(&mut self) {
         self.deadline = None;
         self.expired_clock = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.ended_picture = None;
+        }
     }
 
     fn arm_deadline(&mut self, window: WebviewWindow, deadline: u64) {
@@ -282,13 +310,7 @@ fn playback_status(window: WebviewWindow) -> Result<Status, String> {
             state.title = None;
             return Err(error);
         }
-        let mut status = state.player.status();
-        if let Some(last) = &state.expired_clock {
-            status.position = last.time;
-            status.duration = last.duration;
-            status.paused = last.paused;
-            status.ended = last.ended;
-        }
+        let status = state.status();
         #[cfg(target_os = "macos")]
         let picture_in_picture_available = platform::update_picture(state, &status)?;
         let name = state.title.clone();
@@ -601,18 +623,32 @@ fn choose_file(window: WebviewWindow, audio_only: Option<bool>) -> Result<(), St
 
 #[tauri::command]
 fn set_paused(paused: bool) -> Result<(), String> {
-    with_player(|state| state.player.set_paused(paused))
+    with_player(|state| {
+        state.player.set_paused(paused)?;
+        #[cfg(target_os = "macos")]
+        if !paused {
+            state.ended_picture = None;
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
 fn seek(seconds: f64) -> Result<(), String> {
-    with_player(|state| state.player.seek(seconds))
+    with_player(|state| {
+        state.player.seek(seconds)?;
+        #[cfg(target_os = "macos")]
+        {
+            state.ended_picture = None;
+        }
+        Ok(())
+    })
 }
 
 #[tauri::command]
 fn stop() -> Result<Option<FinalClock>, String> {
     with_player(|state| {
-        let last = state.expired_clock.unwrap_or_else(|| state.clock());
+        let last = state.clock();
         #[cfg(target_os = "macos")]
         platform::close_picture(state)?;
         state.player.surface().present(None);
@@ -708,6 +744,8 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
             picture: None,
             #[cfg(target_os = "macos")]
             picture_capable_revision: None,
+            #[cfg(target_os = "macos")]
+            ended_picture: None,
             title: None,
             local_file: None,
             window_title: String::new(),

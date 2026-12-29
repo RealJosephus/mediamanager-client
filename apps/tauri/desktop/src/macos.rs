@@ -116,6 +116,8 @@ fn can_start(state: &Playback, status: &PlaybackStatus) -> bool {
     !state.protected_content
         && state.picture.is_none()
         && state.title.is_some()
+        && !status.ended
+        && !status.idle
         && !status.buffering
         && status.width.is_some_and(|v| v > 0)
         && status.height.is_some_and(|v| v > 0)
@@ -150,6 +152,11 @@ pub(super) fn update_picture(
             || status.idle
             || state.protected_content
         {
+            // Rebuilding the Metal video chain can clear mpv's EOF flag
+            // before a suspended WebView has a chance to observe it.
+            if status.ended && status.track_revision == picture.revision {
+                state.ended_picture = Some(status.into());
+            }
             close_picture(state)?;
         } else {
             let length = duration(status, picture.live);
@@ -196,16 +203,20 @@ extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
     const PLAY: u32 = 4;
     const PAUSE: u32 = 5;
     const SKIP: u32 = 6;
+    const REFRESH: u32 = 7;
     let _ = with_player(|state| {
         let Some(picture) = state.picture.as_mut().filter(|p| p.layer.as_ptr() == layer) else {
             return Ok(());
         };
         let status = state.player.status();
-        if status.track_revision != picture.revision
+        if event == REFRESH
+            || status.track_revision != picture.revision
             || status.idle
             || status.ended
-            || matches!(event, ENDED | FAILED)
         {
+            return update_picture(state, &status).map(|_| ());
+        }
+        if matches!(event, ENDED | FAILED) {
             return close_picture(state);
         }
         match event {
@@ -247,7 +258,7 @@ fn prepare_picture(
     revision: u64,
     live: bool,
 ) -> Result<PictureRequest, String> {
-    let status = state.player.status();
+    let status = state.status();
     if status.track_revision == revision && awaiting_seek(state, &status) {
         return Ok(PictureRequest::Seeking);
     }

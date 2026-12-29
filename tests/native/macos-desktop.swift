@@ -185,7 +185,7 @@ _ = try waitColor(restored.id, magenta: true, after: "the second keyboard seek o
 guard let paused = current(), paused.title.contains("(Paused)") else {
     throw TestFailure("The fullscreen transition or keyboard seek resumed the movie")
 }
-func checkPictureCycle() throws {
+func checkPictureCycle(playToEnd: Bool = false) throws {
     let before = pictureWindows()
     press(35) // P opens the system controller using the current paused frame.
     var firstSamples: [CGWindowID: [Int]] = [:]
@@ -205,9 +205,30 @@ func checkPictureCycle() throws {
     press(18) // 1 seeks the same player to 10% of the movie.
     _ = try waitColor(picture, after: "seeking in Picture in Picture")
     guard let w = current(), w.title.contains("(Paused)") else { throw TestFailure("Picture in Picture resumed a paused movie") }
-    press(35)
-    let _: Bool = try wait("dismiss the system picture") { pictureWindows().contains(picture) ? nil : true }
-    _ = try waitColor(restored.id)
+    if playToEnd {
+        press(25) // 9 seeks to the last six seconds.
+        _ = try waitColor(picture, magenta: true, after: "seeking near the end of the picture")
+        press(40) // K toggles playback without moving keyboard focus.
+        let _: Bool = try wait("play the final segment in Picture in Picture") {
+            guard let w = current(), !w.title.contains("(Paused)"), pictureWindows().contains(picture) else { return nil }
+            return true
+        }
+        let _: Bool = try wait("retire the system window at movie end") {
+            guard let w = current(), w.title.contains("(Paused)"), !pictureWindows().contains(picture) else { return nil }
+            return true
+        }
+        _ = application.activate(options: [])
+        let _: Bool = try wait("return keyboard control after movie end") { application.isActive ? true : nil }
+        press(40)
+        _ = try waitColor(restored.id, after: "replaying the completed movie on Metal")
+        press(40)
+        let _: Bool = try wait("pause after replay") { current()?.title.contains("(Paused)") == true ? true : nil }
+        print("Picture in Picture ended and the same movie replayed on Metal")
+    } else {
+        press(35)
+        let _: Bool = try wait("dismiss the system picture") { pictureWindows().contains(picture) ? nil : true }
+        _ = try waitColor(restored.id)
+    }
     press(26)
     _ = try waitColor(restored.id, magenta: true, after: "seeking on the restored Metal surface")
     guard let resumed = current(), resumed.title.contains("(Paused)") else {
@@ -223,7 +244,7 @@ if #available(macOS 12.0, *), AVPictureInPictureController.isPictureInPictureSup
     _ = try waitColor(restored.id, after: "returning to green before a seek into Picture in Picture")
     // Request the new frame without waiting for a WebView status poll.
     press(26)
-    try checkPictureCycle()
+    try checkPictureCycle(playToEnd: true)
 } else {
     print("AVKit reports no Picture in Picture capability on this Mac")
 }

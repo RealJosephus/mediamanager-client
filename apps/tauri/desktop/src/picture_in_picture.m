@@ -9,7 +9,7 @@
 // Each request gets a distinct display layer. Late system callbacks cannot
 // control a replacement movie, even when it uses the same NSView.
 typedef void (*MMEvent)(void *layer, uint32_t event, double value);
-enum { MMStarted = 1, MMEnded, MMFailed, MMPlay, MMPause, MMSkip };
+enum { MMStarted = 1, MMEnded, MMFailed, MMPlay, MMPause, MMSkip, MMRefresh };
 static char sessionKey;
 
 // Some macOS releases accept an AVKit sample source without ever consulting
@@ -60,6 +60,7 @@ API_AVAILABLE(macos(12.0))
 @property(nonatomic) BOOL queriedTimeline;
 @property(nonatomic) double duration;
 - (void)checkReady;
+- (void)watchPlayback;
 - (void)failStart:(NSString *)reason;
 - (void)close;
 @end
@@ -93,6 +94,7 @@ API_AVAILABLE(macos(12.0))
         [self.layer.sampleBufferRenderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil];
     else
         [self.layer flushAndRemoveImage];
+    self.layer.controlTimebase = nil;
     [self.layer removeFromSuperlayer];
 }
 
@@ -101,7 +103,8 @@ API_AVAILABLE(macos(12.0))
 - (void)send:(uint32_t)event forController:(id)controller
       value:(double)value completion:(void (^)(void))completion {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (controller && (self.controller == controller || self.presenter == controller))
+        if (controller && (self.controller == controller || self.presenter == controller)
+            && (self.started || event == MMEnded))
             self.event((__bridge void *)self.layer, event, value);
         if (completion) completion();
     });
@@ -110,6 +113,21 @@ API_AVAILABLE(macos(12.0))
 - (AVQueuedSampleBufferRenderingStatus)renderingStatus {
     if (@available(macOS 14.0, *)) return self.layer.sampleBufferRenderer.status;
     return self.layer.status;
+}
+
+// WKWebView can throttle its clock reads while only the system window
+// is visible. End the picture on EOF even without another delegate action.
+- (void)watchPlayback {
+    __weak MMDesktopPicture *weak = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        MMDesktopPicture *owner = weak;
+        NSView *view = owner.view;
+        if (!view || objc_getAssociatedObject(view, &sessionKey) != owner) return;
+        BOOL failed = !view.window || owner.renderingStatus == AVQueuedSampleBufferRenderingStatusFailed;
+        owner.event((__bridge void *)owner.layer, failed ? MMFailed : MMRefresh, 0);
+        if (owner.view == view && objc_getAssociatedObject(view, &sessionKey) == owner)
+            [owner watchPlayback];
+    });
 }
 
 - (void)failStart:(NSString *)reason {
@@ -280,10 +298,12 @@ API_AVAILABLE(macos(12.0))
 }
 
 - (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)controller {
+    if (!self.view || self.presenter || (self.controller && self.controller != controller)) return YES;
     return self.paused;
 }
 
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)controller {
+    if (!self.view || self.presenter || (self.controller && self.controller != controller)) return kCMTimeRangeInvalid;
     self.queriedTimeline = YES;
     if (self.duration <= 0) return CMTimeRangeMake(kCMTimeZero, kCMTimePositiveInfinity);
     return CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(self.duration, 1000000));
@@ -336,6 +356,7 @@ void *mm_pip_prepare(void *view, double position, double duration, double aspect
         session.paused = paused;
         session.seekable = seekable;
         objc_setAssociatedObject(video, &sessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [session watchPlayback];
         __weak MMDesktopPicture *weak = session;
         dispatch_async(dispatch_get_main_queue(), ^{ [weak checkReady]; });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
