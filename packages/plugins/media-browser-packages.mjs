@@ -34,7 +34,7 @@ import { validImagePreview } from '../plugin-sdk/src/image-data.ts';
  * install(path: string, guid: string, version: string, consume: () => void, review: ReleaseReview, previous?: Installed, operation?: import('../plugin-sdk/src/index.ts').SourceAdminOperation): Promise<false | { name: string, version: string, enabled: boolean }>,
  * change(path: string, method: 'DELETE' | 'POST', selection: string, id: string, verb: string, policy?: UpdatePolicy): Promise<void>,
  * changeUpdates(id: string, selection: string, policy: UpdatePolicy): Promise<void>,
- * selection(id: string): Promise<string>,
+ * dashboard(id: string, selection: unknown, name?: string): Promise<Response>,
  * configuration(id: string, locale: string, expected?: unknown): Promise<PackageConfiguration>
  * }} PackageGuard */
 /** @typedef {{ id: string, retained: boolean, name: string, owner: string, source: string }} ReleaseReview */

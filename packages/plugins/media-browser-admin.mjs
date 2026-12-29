@@ -570,8 +570,20 @@ export function adminOperations(request, root, options = {}) {
   async function get(resource) {
     return readConfiguration(resource, await request(resource));
   }
-  /** @param {string} id */
-  async function pageResources(id) {
+  /** @param {string} id @param {unknown} selection */
+  async function pageResources(id, selection) {
+    if (packages?.guard) {
+      const resources = await (await packages.guard.dashboard(id, selection)).json();
+      const names = new Set();
+      if (!Array.isArray(resources) || resources.some(entry => {
+        if (typeof entry?.Name !== 'string' || !entry.Name.trim() || names.has(entry.Name.toLowerCase())
+          || typeof entry.DisplayName !== 'string' || typeof entry.ResourceOnly !== 'boolean'
+          || !['text/html', 'application/javascript', 'application/x-javascript', 'text/css'].includes(entry.ContentType)) return true;
+        names.add(entry.Name.toLowerCase());
+        return false;
+      })) throw Error('response');
+      return resources;
+    }
     const resources = await get('web/ConfigurationPages');
     if (!Array.isArray(resources)) throw new Error('response');
     // ConfigurationPage resolves resources by case-insensitive name alone.
@@ -586,6 +598,16 @@ export function adminOperations(request, root, options = {}) {
     const owner = id.replace(/-/g, '').toLowerCase();
     return resources.filter(entry => typeof entry?.PluginId === 'string' && typeof entry.Name === 'string'
       && !duplicates.has(entry.Name.toLowerCase()) && entry.PluginId.replace(/-/g, '').toLowerCase() === owner);
+  }
+  /** @param {Record<string, unknown>} entry */
+  function editorPage(entry) {
+    return packages?.guard ? entry.ContentType === 'text/html' && entry.ResourceOnly === false
+      : !/\.(?:m?js|css)$/i.test(String(entry.Name));
+  }
+  /** @param {string} id @param {unknown} selection @param {string} name */
+  function pageContent(id, selection, name) {
+    return packages?.guard ? packages.guard.dashboard(id, selection, name)
+      : request('web/ConfigurationPage?' + new URLSearchParams({ name }));
   }
   /** @param {string} resource @param {unknown} body @param {number} [timeoutMs] */
   async function post(resource, body, timeoutMs) {
@@ -660,9 +682,9 @@ export function adminOperations(request, root, options = {}) {
         return { schema: { version: 1, sections: [section] }, values, editableFields,
           baselineSnapshot: { ...snapshot, accounts: current.settings.accounts, overrides: current.settings.overrides } };
       }
-      const owned = await pageResources(id);
+      const owned = await pageResources(id, current?.selection);
       if (type === 'html') {
-        const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && !/\.(?:m?js|css)$/i.test(entry.Name));
+        const resource = owned.find(entry => encodeURIComponent(entry.Name) === name && editorPage(entry));
         if (!resource) throw new Error('forbidden');
         if (presentation === 'form') {
           /** @type {Record<string, unknown>} */
@@ -671,7 +693,7 @@ export function adminOperations(request, root, options = {}) {
           return { schema: { version: 1, sections: [section] }, values, editableFields: section.fields.map(field => field.id),
             baselineSnapshot: { ...snapshot, presentation } };
         }
-        const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name: resource.Name }));
+        const response = await pageContent(id, current?.selection, resource.Name);
         if (response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/html') {
           await response.body?.cancel();
           throw new Error('unsupported');
@@ -688,7 +710,7 @@ export function adminOperations(request, root, options = {}) {
       /** @type {Record<string, unknown>} */
       const values = {};
       const section = { ...settingsSection('Plugin configuration', record, '', values, undefined, tr), titleKey: 'server:pluginSettings' };
-      const pages = owned.filter(entry => !/\.(?:m?js|css)$/i.test(entry.Name)).map(entry => ({
+      const pages = owned.filter(editorPage).map(entry => ({
           value: 'html:' + id + ':' + encodeURIComponent(entry.Name), label: entry.DisplayName || entry.Name, requiresHtml: true,
         }));
       const editableFields = section.fields.map(field => field.id);
@@ -1165,6 +1187,7 @@ export function adminOperations(request, root, options = {}) {
     /** @type {NonNullable<import('../plugin-sdk/src/index.ts').SourceSession['readAdminResource']>} */
     async readAdminResource(baseline, reference, kind) {
       if (typeof baseline.page !== 'string' || !baseline.page.startsWith('html:')) throw new Error('forbidden');
+      const grant = baseline;
       baseline = resolveForm(baseline);
       const endpoint = new URL('web/ConfigurationPage', root);
       const target = new URL(reference, endpoint);
@@ -1172,16 +1195,17 @@ export function adminOperations(request, root, options = {}) {
       if (!name || target.origin !== endpoint.origin || target.pathname.toLowerCase() !== endpoint.pathname.toLowerCase()
         || typeof baseline.pluginId !== 'string' || !adminGuid.test(baseline.pluginId)
         || !Array.isArray(baseline.resources) || !baseline.resources.includes(name)
-        || !(await pageResources(baseline.pluginId)).some(entry => entry.Name === name)) throw new Error('forbidden');
-      if (packages?.guard && await packages.guard.selection(baseline.pluginId) !== baseline.selection)
-        throw new Error('configuration-changed');
-      const response = await request('web/ConfigurationPage?' + new URLSearchParams({ name }));
+        || !(await pageResources(baseline.pluginId, baseline.selection)).some(entry => entry.Name === name)) throw new Error('forbidden');
+      resolveForm(grant);
+      const response = await pageContent(baseline.pluginId, baseline.selection, name);
       const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
       if (kind === 'style' ? mime !== 'text/css' : !/^(?:text|application)\/(?:x-)?javascript$/.test(mime ?? '')) {
         await response.body?.cancel();
         throw new Error('unsupported');
       }
-      return response.text();
+      const content = await response.text();
+      resolveForm(grant);
+      return content;
     },
     /** @param {Readonly<Record<string, unknown>>} changes @param {Readonly<Record<string, unknown>>} baseline */
     async saveAdminState(changes, baseline) {

@@ -261,9 +261,17 @@ export function packageGuard(request) {
         || current.updates.enabled === policy.enabled || !policy.enabled && current.updates.address !== policy.address)
         throw Error('configuration-changed');
     },
-    async selection(id) {
-      const row = await installed(id);
-      return selection(row.digest, row.enabled);
+    async dashboard(id, expected, name) {
+      if (!adminGuid.test(id) || typeof expected !== 'string'
+        || !/^installedDigest=[a-f0-9]{64}&enabled=(?:true|false)$/.test(expected)) throw Error('forbidden');
+      const path = 'Plugins/' + id + '/ConfigurationPage';
+      try {
+        return await request(name === undefined ? path + 's?' + expected : path + '?' + expected + '&' + new URLSearchParams({ name }));
+      } catch (error) {
+        const status = /** @type {{status?: number}} */ (error)?.status;
+        if (status === 404 || status === 409) throw Error('configuration-changed');
+        throw error;
+      }
     },
     async configuration(id, locale, expected) {
       const row = await installed(id);

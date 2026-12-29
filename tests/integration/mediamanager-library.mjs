@@ -1100,7 +1100,18 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
           }
         });
         await context.register('configurationPage', {
-          name: 'FixtureEditor', displayName: 'Fixture editor', content: '<div data-role="page">Plugin content</div>'
+          name: 'FixtureEditor', displayName: 'Fixture editor',
+          content: '<div data-role="page" data-controller="__plugin/FixtureController">Plugin content</div>'
+        });
+        await context.register('configurationPage', {
+          name: 'FixtureController', contentType: 'application/javascript', resourceOnly: true,
+          content: 'export default class FixtureController {}'
+        });
+        await context.register('configurationPage', {
+          name: 'Fixture style', contentType: 'text/css', resourceOnly: true, content: 'form { display: grid }'
+        });
+        await context.register('configurationPage', {
+          name: 'FixturePartial', resourceOnly: true, content: '<div>Partial</div>'
         });
       }`);
       async function view(page) {
@@ -1206,9 +1217,19 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(items[0].type, 'Movie');
       assert.equal(Object.hasOwn(items[0], 'path'), false);
       const page = (await view('plugins')).pages.find(entry => entry.label === 'Dashboard fixture');
-      const editor = (await view(page.value)).pages.find(entry => entry.label === 'Fixture editor');
+      const editors = (await view(page.value)).pages;
+      assert.deepEqual(editors.map(row => row.label), ['Fixture editor']);
+      const editor = editors[0];
       assert.ok(editor.requiresHtml);
-      assert.match((await view(editor.value)).document.html, /Plugin content/);
+      const dashboard = await view(editor.value);
+      assert.match(dashboard.document.html, /Plugin content/);
+      const readAsset = (name, kind) => reopenedAdmin.readAdminResource(dashboard.baselineSnapshot,
+        'configurationpage?' + new URLSearchParams({ name }), kind);
+      assert.equal(await readAsset('FixtureController', 'script'), 'export default class FixtureController {}');
+      assert.equal(await readAsset('Fixture style', 'style'), 'form { display: grid }');
+      await assert.rejects(readAsset('Fixture style', 'script'), /unsupported/);
+      await assert.rejects(readAsset('FixturePartial', 'script'), /unsupported/);
+      await assert.rejects(view(editor.value.replace('FixtureEditor', 'FixturePartial')), /forbidden/);
       async function manage(verb, version, { resolvesItems = true } = {}) {
         const installed = await view('installed');
         const row = installed.schema.sections.find(section => section.title === 'Dashboard fixture ' + version);

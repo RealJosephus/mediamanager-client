@@ -1607,6 +1607,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   const createdViewers = [];
   let profilePicture;
   const pluginId = 'd'.repeat(32);
+  const dashboardPath = '/Plugins/' + pluginId + '/ConfigurationPage';
+  const dashboardSelection = '?installedDigest=' + 'a'.repeat(64) + '&enabled=true';
   const declaredId = 'b'.repeat(32);
   let declaredConfiguration = { Access: 'stored-access-code', Retained: 'internal-marker', Fetch: false, Limit: 2 };
   let declaredWrites = 0;
@@ -1738,15 +1740,15 @@ test('administrator API keys manage backups, viewer templates and plugin release
         declaredWrites++;
         return res.writeHead(204).end();
       }
-      case '/web/ConfigurationPages': return json(200, [
-        { PluginId: declaredId, Name: 'OldEditor', DisplayName: 'Legacy artwork form' },
-        { PluginId: pluginId, Name: 'Example', DisplayName: 'Example editor' },
-        { PluginId: pluginId, Name: 'Example.js', DisplayName: 'Controller' },
-        { PluginId: pluginId, Name: 'Form.mjs', DisplayName: 'Module controller' },
+      case dashboardPath + 's' + dashboardSelection: return json(200, [
+        { Name: 'Example', DisplayName: 'Example editor', ContentType: 'text/html', ResourceOnly: false },
+        { Name: 'Internal', DisplayName: 'Private template', ContentType: 'text/html', ResourceOnly: true },
+        { Name: 'Example.js', DisplayName: 'Controller', ContentType: 'application/javascript', ResourceOnly: true },
+        { Name: 'Form.mjs', DisplayName: 'Module controller', ContentType: 'application/x-javascript', ResourceOnly: true },
       ]);
-      case '/web/ConfigurationPage?name=Example':
+      case dashboardPath + dashboardSelection + '&name=Example':
         return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<form data-role="page" data-controller="__plugin/Form.mjs"><label>Title<input id="title" disabled></label><button>Submit title</button></form><script src="configurationpage?name=Example.js"></script>');
-      case '/web/ConfigurationPage?name=Form.mjs':
+      case dashboardPath + dashboardSelection + '&name=Form.mjs':
         return res.writeHead(200, { 'Content-Type': 'application/x-javascript' }).end([
           'export default class Controller {',
           '  constructor(view, params) {',
@@ -1759,7 +1761,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
           '  }',
           '}',
         ].join('\n'));
-      case '/web/ConfigurationPage?name=Example.js':
+      case dashboardPath + dashboardSelection + '&name=Example.js':
         return res.writeHead(200, { 'Content-Type': 'application/javascript' }).end([
           'let configuration;',
           'document.querySelector("form").addEventListener("pageshow", async () => {',
@@ -2127,6 +2129,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.equal(await code.inputValue(), '');
   await adminButton('Back to Server plugins').click();
   await page.getByRole('button', { name: 'Example plugin' }).click();
+  await adminButton('Example editor').waitFor();
+  assert.equal(await adminButton('Private template').count(), 0);
   await page.getByRole('button', { name: 'Example editor' }).click();
   const editor = page.frameLocator('iframe[title="Example editor"]');
   await editor.locator('form[data-initial="Example: First title"]').waitFor();

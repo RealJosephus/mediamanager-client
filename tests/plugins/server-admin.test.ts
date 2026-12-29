@@ -658,6 +658,24 @@ test('administrator script grants bind to a unique resource and its current plug
   assert.deepEqual(fetched, ['web/ConfigurationPage?name=Editor', 'web/ConfigurationPage?name=Editor.mjs']);
 });
 
+test('a late script cannot enter the editor that replaced its original form', async () => {
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+  const admin = adminOperations(async path => {
+    if (path === 'web/ConfigurationPages') return Response.json([{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.js' }]);
+    if (path === 'Plugins/' + id + '/Configuration') return Response.json({});
+    if (path === 'web/ConfigurationPage?name=Editor') return new Response('<form></form>', { headers: { 'Content-Type': 'text/html' } });
+    assert.equal(path, 'web/ConfigurationPage?name=Editor.js');
+    entered.resolve();
+    return finish.promise;
+  }, address + '/');
+  const editor = await admin.loadAdminState('html:' + id + ':Editor');
+  const script = admin.readAdminResource(editor.baselineSnapshot, 'ConfigurationPage?name=Editor.js', 'script');
+  await entered.promise;
+  await admin.loadAdminState('html:' + id + ':Editor');
+  finish.resolve(new Response('void 0', { headers: { 'Content-Type': 'application/javascript' } }));
+  await assert.rejects(script, /configuration-changed/);
+});
+
 test('plugin actions bind to the installed version, its latest status and the uninstall grant', async () => {
   const rows = [
     { Id: id, Name: 'Extensions', Version: '2.0.0.0', CanUninstall: false, Status: 'Active' },
@@ -856,9 +874,16 @@ test('a same-version replacement invalidates the settings editor, script grants 
   const request = async (url: string, init?: RequestInit) => {
     if (url === 'Plugins?includeNodeDetails=true') return Response.json(removed ? [] : [{ Id: id, Name: 'Example', Version: '1.0.0',
       Status: 'Active', CanUninstall: true, NodePackage: { extensions: [], ...node } }]);
-    if (url === 'web/ConfigurationPages') return Response.json([{ PluginId: id, Name: 'Editor' }, { PluginId: id, Name: 'Editor.js' }]);
-    if (url === 'web/ConfigurationPage?name=Editor')
+    if (url.startsWith(path + '/ConfigurationPage')) {
+      const selected = '?installedDigest=' + node.digest + '&enabled=' + node.enabled;
+      if (!url.includes(selected)) throw Object.assign(Error('request'), { status: 409 });
+      if (url === path + '/ConfigurationPages' + selected) return Response.json([
+        { Name: 'Editor', DisplayName: 'Editor', ContentType: 'text/html', ResourceOnly: false },
+        { Name: 'Editor.js', DisplayName: 'Controller', ContentType: 'application/javascript', ResourceOnly: true },
+      ]);
+      assert.equal(url, path + '/ConfigurationPage' + selected + '&name=Editor');
       return new Response('<form></form>', { headers: { 'Content-Type': 'text/html' } });
+    }
     if (url === path + '/Configuration') {
       if (!init?.method) return Response.json({ title: 'Initial' }, { headers: { ETag: '"settings,1"' } });
       assert.equal(new Headers(init.headers).get('if-match'), '"settings,1"');
