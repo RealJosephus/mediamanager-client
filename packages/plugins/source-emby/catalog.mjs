@@ -1,6 +1,7 @@
 // @ts-check
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
+import { fileRuntime } from './file-runtime.mjs';
 import { embeddedIndices, uniqueMediaSource } from '../video-metadata.mjs';
 import { bodyType } from '../artwork-data.mjs';
 import { connectionFlow } from '../media-browser-access.mjs';
@@ -645,6 +646,15 @@ export async function connectEmby({ address, username, password, deviceId, versi
 
   const videos = videoLibrary({ request, userId: String(login.User.Id), root, providerIds: extractProviderIds,
     variant: true, native: false, token: () => token, loginPolicy: policy, sectionEditor, downloadKey,
+    async originalDuration(itemId, versionId) {
+      const current = token;
+      const grant = await downloads.downloadSource(itemId, versionId);
+      if (!current || current !== token) throw Error('unauthorized');
+      return fileRuntime((url, init) => {
+        if (token !== current) throw Error('unauthorized');
+        return transport(url, init);
+      }, grant);
+    },
     isId: isSafePathSegment, chapters: (entries, duration) => extractChapters(entries, duration, true), spatial: videoMetadata,
     segments: readMarkers, preview: readThumbnails });
   return {

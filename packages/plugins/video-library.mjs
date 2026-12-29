@@ -104,6 +104,7 @@ export function insertSpecials(episodes, specials, season) {
  *   isId(id: string): boolean;
  *   isSourceId?(id: string): boolean;
  *   downloadKey?(file: string, source: string): string;
+ *   originalDuration?(itemId: string, versionId: string): Promise<number | undefined>;
  *   preferItemSource?: boolean;
  *   chapters(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
  *   spatial(source?: Row, item?: Row): Pick<Detail, 'spatialVideo' | 'protectedContent'>;
@@ -390,7 +391,8 @@ export function videoLibrary(options) {
       // identifying its original. Never download the parent as a substitute.
       const file = row && (key(row.Id) === key(id) || key(row.Id) === key(source.ItemId)) ? row
         : options.downloadKey && (own || key(source.ItemId) === key(item.Id)) ? item : undefined;
-      const downloadId = !growing && file?.CanDownload === true && isId(file.Id) &&
+      const spatial = options.spatial(source, row ?? file ?? (sources.length === 1 ? item : undefined));
+      const downloadId = !growing && !spatial.protectedContent && file?.CanDownload === true && isId(file.Id) &&
         options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false
         ? options.downloadKey?.(file.Id, id) ?? file.Id : undefined;
       /** @type {Edition} */
@@ -400,7 +402,7 @@ export function videoLibrary(options) {
         chapters: growing ? [] : options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount, ...summary(streams) };
-      return { source, row, version };
+      return { source, row, version, spatial };
     }));
     const wanted = selectedVersionId ?? item.UserData?.MediaSourceId ?? item.MediaSourceId;
     const selected = candidates.find(entry => key(entry.version.id) === key(wanted));
@@ -408,7 +410,19 @@ export function videoLibrary(options) {
     const active = selected ?? (options.preferItemSource ? candidates.find(entry => key(entry.version.id) === key(itemId)) : undefined)
       ?? candidates[0];
     if (!active) throw new Error('unsupported');
-    const { source, row, version } = active;
+    const { source, row, version, spatial } = active;
+    if (options.originalDuration && value.playable && !spatial.protectedContent && !growing && !version.duration &&
+      version.downloadable && needsRuntime(source) && (!source.Protocol || source.Protocol === 'File') && !source.IsRemote) {
+      const session = model, token = options.token();
+      try {
+        const measured = await options.originalDuration(itemId, version.downloadId ?? version.id);
+        if (measured) version.duration = measured;
+      } catch (reason) {
+        if (reason instanceof Error && reason.message === 'forbidden') throw reason;
+        optional(reason);
+      }
+      if (token !== options.token() || session !== model) throw Error('configuration-changed');
+    }
     if (value.metadataPage && source !== main) {
       delete value.metadataPage;
       delete value.metadataPageLabel;
@@ -424,7 +438,7 @@ export function videoLibrary(options) {
         timelinePreview = options.preview(data, value.id, id, String(root), options.token());
       } catch (reason) { optional(reason); }
     } else if (!growing && !value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
-    return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
+    return { ...value, ...metadata(item, value, root), ...spatial,
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
       ...((value.kind === 'trailer' || value.kind === 'video' && item.ExtraType != null) && { isSupplement: true }),
       ...(row && (source !== main || key(row.Id) !== key(id)) && { versionItemId: row.Id }),

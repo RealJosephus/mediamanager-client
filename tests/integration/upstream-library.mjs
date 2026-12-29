@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fileRuntime } from '../../packages/plugins/source-emby/file-runtime.mjs';
 import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
@@ -239,6 +240,26 @@ test('upstream source plays real media and persists per-account sessions', { tim
   }
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id, fontSettings }));
+  if (kind === 'emby') await t.test('read original MP4 and Matroska clocks through bounded account ranges', async () => {
+    for (const [name, expected] of [[title, 600], [mkvTitle, 6]]) {
+      const card = await eventually('indexed ' + name, async () =>
+        (await reader.browseMovies(name, 0)).entries.find(item => item.title === name));
+      const detail = await reader.details(card.id);
+      const version = detail.versions.find(row => row.id === detail.versionId);
+      assert.ok(version.downloadable);
+      const grant = await reader.downloadSource(card.id, version.downloadId ?? version.id);
+      assert.equal(new URL(grant.url).origin, root.origin);
+      let requests = 0;
+      const duration = await fileRuntime((url, init) => {
+        assert.ok(++requests <= 4);
+        assert.equal(init.redirect, 'error');
+        const range = /^bytes=(\d+)-(\d+)$/.exec(init.headers.get('Range'));
+        assert.ok(range && Number(range[2]) - Number(range[1]) < 16384);
+        return fetch(url, init);
+      }, grant);
+      assert.ok(Math.abs(duration - expected) < 0.25, 'Expected ' + name + ' to last ' + expected + 's, got ' + duration);
+    }
+  });
   await t.test('two-part movies retain separate playback and resume state', child =>
     verifyMovieParts(child, reader, parts, plugin.playbackTypes, root.origin,
       async id => (await admin('Users/' + reader.userId + '/Items/' + id)).json()));
