@@ -249,8 +249,17 @@ fn regular(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|info| info.is_file())
 }
 
-fn matches(path: &Path, bytes: u64) -> bool {
-    bytes > 0 && fs::symlink_metadata(path).is_ok_and(|info| info.is_file() && info.len() == bytes)
+// A transient filesystem error does not invalidate a durable checkpoint.
+fn media_size(path: &Path) -> Result<Option<u64>> {
+    match fs::symlink_metadata(path) {
+        Ok(info) => Ok(info.is_file().then_some(info.len())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(disk(error)),
+    }
+}
+
+fn file_matches(path: &Path, bytes: u64) -> Result<bool> {
+    Ok(bytes > 0 && media_size(path)? == Some(bytes))
 }
 
 // A process can exit between any two checkpoints. A kernel lock distinguishes a live
@@ -401,10 +410,17 @@ impl MediaStore {
                 .owner
                 .as_ref()
                 .is_some_and(|owner| Lease::running(&root, owner));
-            if row.phase == Phase::Ready && !matches(&root.join(&row.file), row.bytes) {
+            if !running
+                && row.bytes > 0
+                && media_size(&root.join(&row.file))?.is_none_or(|size| {
+                    size < row.bytes || size > row.bytes && row.phase != Phase::Partial
+                })
+            {
                 row.phase = Phase::Partial;
                 row.error = Some("missing".into());
                 row.owner = None;
+                row.bytes = 0;
+                row.validator = None;
                 self.save_download(&row)?;
             }
             let state = if row.phase == Phase::Ready {
@@ -468,14 +484,14 @@ impl MediaStore {
             .owner
             .as_ref()
             .is_some_and(|owner| Lease::running(&root, owner))
-            || record.phase == Phase::Ready && matches(&path, record.bytes)
+            || record.phase == Phase::Ready && file_matches(&path, record.bytes)?
         {
             return Ok(None);
         }
         let lease = Lease::acquire(&root, self.file_id()?)?;
         if record.bytes > 0
-            && regular(&path)
-            && fs::metadata(&path).map_err(disk)?.len() > record.bytes
+            && record.phase == Phase::Partial
+            && media_size(&path)?.is_some_and(|size| size > record.bytes)
         {
             // The process may have died after syncing the file but before SQLite committed.
             OpenOptions::new()
@@ -485,7 +501,7 @@ impl MediaStore {
                 .set_len(record.bytes)
                 .map_err(disk)?;
         }
-        if !matches(&path, record.bytes) || record.error.as_deref() == Some("missing") {
+        if !file_matches(&path, record.bytes)? || record.error.as_deref() == Some("missing") {
             record.bytes = 0;
             record.total = None;
             record.validator = None;
@@ -544,14 +560,14 @@ impl MediaStore {
                 if row.validator.is_none()
                     || validator != row.validator
                     || row.bytes != task.bytes
-                    || !matches(path, row.bytes)
+                    || !file_matches(path, row.bytes)?
                     || row.total.is_some() && row.total != total
                     || total.is_none_or(|len| len <= row.bytes)
                 {
                     return Err("response".into());
                 }
             } else {
-                if regular(path) {
+                if media_size(path)?.is_some() {
                     fs::remove_file(path).map_err(disk)?;
                 }
                 File::create_new(path).map_err(disk)?;
@@ -569,7 +585,7 @@ impl MediaStore {
             if row.phase != Phase::Partial || size > row.total.unwrap_or(MAX_BYTES) {
                 return Err("response".into());
             }
-            if !regular(path) {
+            if media_size(path)? != Some(row.bytes) {
                 return Err("missing".into());
             }
             let mut file = OpenOptions::new().append(true).open(path).map_err(disk)?;
@@ -593,7 +609,7 @@ impl MediaStore {
             {
                 return Err("response".into());
             }
-            if !matches(path, row.bytes) {
+            if !file_matches(path, row.bytes)? {
                 return Err("missing".into());
             }
             row.total = Some(row.bytes);
@@ -605,7 +621,7 @@ impl MediaStore {
     pub fn prepare_download(&self, task: &Transfer) -> Result<()> {
         self.checkpoint(task, |row, path| {
             // Native decoders ship in the application. Check the persisted file is readable and seekable.
-            if row.phase != Phase::Stored || !matches(path, row.bytes) {
+            if row.phase != Phase::Stored || !file_matches(path, row.bytes)? {
                 return Err("missing".into());
             }
             let mut file = File::open(path).map_err(disk)?;
@@ -678,7 +694,7 @@ impl MediaStore {
         self.download_account(&key.slot_id)?;
         let row = self.manifest(key)?.ok_or("missing")?;
         let path = self.download_root()?.join(&row.file);
-        if row.phase != Phase::Ready || !matches(&path, row.bytes) {
+        if row.phase != Phase::Ready || !file_matches(&path, row.bytes)? {
             return Err("missing".into());
         }
         let mut item = row.item;
@@ -813,6 +829,36 @@ mod tests {
             .unwrap()
     }
     #[test]
+    fn interrupted_files_preserve_only_the_durable_prefix() {
+        let (_dir, db, key) = fixture();
+        let task = start(&db, &key);
+        db.begin_response(&task, false, Some(8), Some("\"tag\"".into()))
+            .unwrap();
+        db.append_download(&task, b"abcd").unwrap();
+        let file = db
+            .download_root()
+            .unwrap()
+            .join(db.manifest(&key).unwrap().unwrap().file);
+        drop(task);
+        fs::write(&file, b"abcdef").unwrap();
+        let paused = db.list_downloads("a").unwrap();
+        assert_eq!(paused[0]["state"], "paused");
+        assert_eq!(paused[0]["bytes"], 4);
+        let resumed = db.claim_download(key.clone(), None).unwrap().unwrap();
+        assert_eq!(resumed.bytes, 4);
+        assert_eq!(fs::read(&file).unwrap(), b"abcd");
+        drop(resumed);
+        fs::write(&file, b"ab").unwrap();
+        let failed = db.list_downloads("a").unwrap();
+        assert_eq!(failed[0]["error"], "missing");
+        assert_eq!(failed[0]["bytes"], 0);
+        let retry = db.claim_download(key, None).unwrap().unwrap();
+        assert_eq!(retry.bytes, 0);
+        assert!(retry.validator.is_none());
+        assert!(media_size(Path::new("invalid\0name")).is_err());
+    }
+
+    #[test]
     fn only_a_current_owner_can_publish_or_resume_a_download() {
         let (dir, db, key) = fixture();
         db.downloads_available().unwrap();
@@ -894,7 +940,9 @@ mod tests {
         assert_eq!(db.open_download(&key).unwrap().1.position, 0.);
         fs::remove_file(file).unwrap();
         assert!(db.open_download(&key).is_err());
-        assert_eq!(db.list_downloads("a").unwrap()[0]["error"], "missing");
+        let missing = db.list_downloads("a").unwrap();
+        assert_eq!(missing[0]["error"], "missing");
+        assert_eq!(missing[0]["bytes"], 0);
         let fourth = start(&db, &key);
         assert_eq!(fourth.bytes, 0);
         assert!(!fourth.stored);
