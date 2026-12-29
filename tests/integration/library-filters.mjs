@@ -5,7 +5,7 @@ export const filmClassification = '<mpaa>PG</mpaa><genre>Travel</genre><tag>Alpi
 // emby-select uses Name for token-only entries (for example audio codecs)
 // and the explicit Id for localized choices such as ExtendedVideoTypes.
 const selectionValue = row => row.Id ?? row.Name;
-export async function verifyStreamFilters(t, request, userId, title) {
+export async function verifyStreamFilters(t, request, userId, title, layoutTitle) {
   const scope = { UserId: userId, IncludeItemTypes: 'Movie', Recursive: 'true', EnableUserData: 'false',
     EnableImages: 'false', SortBy: 'SortName', SortOrder: 'Ascending' };
   const read = async (endpoint, extra = {}) => {
@@ -15,7 +15,11 @@ export async function verifyStreamFilters(t, request, userId, title) {
   };
   const films = await read('Items', { Fields: 'MediaStreams,MediaSources' });
   const movie = films.find(row => row.Name === title);
-  assert.ok(movie);
+  const mono = films.find(row => row.Name === layoutTitle);
+  assert.ok(movie && mono);
+  const audio = row => (row.MediaStreams ?? row.MediaSources?.[0]?.MediaStreams ?? [])
+    .filter(stream => stream.Type === 'Audio').map(({ Codec, Channels, ChannelLayout }) => [Codec, Channels, ChannelLayout]);
+  t.diagnostic(JSON.stringify({ matroskaAudio: audio(movie), mp4Audio: audio(mono) }));
   const known = new Set(films.map(row => row.Id));
   const cases = [
     ['Containers'], ['AudioCodecs'], ['AudioLayouts'], ['VideoCodecs'], ['ExtendedVideoTypes'],
@@ -38,8 +42,15 @@ export async function verifyStreamFilters(t, request, userId, title) {
       assert.ok(matches.length && matches.every(row => known.has(row.Id)), field);
       for (const row of matches) selected.add(row.Id);
     }
-    // The sample is SDR. Some servers list only enhanced video formats.
-    if (field !== 'ExtendedVideoTypes') assert.ok(selected.has(movie.Id), field + ' for the Matroska movie');
+    // The MP4 has an explicit AAC mono configuration. Raw PCM in Matroska
+    // can declare the channel count without a corresponding speaker layout.
+    if (field === 'AudioLayouts') {
+      assert.ok(values.includes('mono'));
+      assert.ok(selected.has(mono.Id));
+      const combined = await read('Items', { Containers: 'mp4', AudioLayouts: 'mono', AudioCodecs: 'aac' });
+      assert.ok(combined.some(row => row.Id === mono.Id));
+      assert.ok(!combined.some(row => row.Id === movie.Id));
+    } else if (field !== 'ExtendedVideoTypes') assert.ok(selected.has(movie.Id), field + ' for the Matroska movie');
     if (choices.length > 1) {
       const combined = await read('Items', { [field]: values.join(',') });
       assert.deepEqual(new Set(combined.map(row => row.Id)), selected, field + ' combines selections');
@@ -47,7 +58,7 @@ export async function verifyStreamFilters(t, request, userId, title) {
   });
 }
 
-export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby } = {}) {
+export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby, layoutTitle } = {}) {
   const model = await source.presentation({ television: false });
   const movies = model.library.views.find(view => view.name === 'Movies');
   assert.ok(movies?.canListFilters);
@@ -95,6 +106,14 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
     for (const field of ['containers', 'videoCodecs', 'audioCodecs', 'audioLayouts', 'subtitleCodecs', 'videoRanges']) {
       const options = choices[field];
       assert.ok(Array.isArray(options), field);
+      if (emby && field === 'audioLayouts') {
+        assert.ok(options.some(row => row.value === 'mono'));
+        const mono = await browse({ audioLayouts: ['mono'] });
+        assert.ok(mono.includes(layoutTitle));
+        const aac = await browse({ audioLayouts: ['mono'], audioCodecs: ['aac'], containers: ['mp4'] });
+        assert.ok(aac.includes(layoutTitle) && !aac.includes(title));
+        continue;
+      }
       if (emby && field === 'videoRanges' && !options.length) continue;
       for (const { value } of options) {
         if ((await browse({ [field]: [value] })).includes(title)) {

@@ -359,7 +359,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   if (songFile) await t.test('FLAC and MP3 quality changes preserve the audible cue and the exact edition', child =>
     verifyMusicQuality(child, { catalog: reader, file: songFile, origin: root.origin, eventually, kind, musicResponses }));
   if (kind === 'emby') await t.test('restore and apply format and stream selections from the Web filter menu', child =>
-    verifyStreamFilters(child, admin, login.User.Id, mkvTitle));
+    verifyStreamFilters(child, admin, login.User.Id, mkvTitle, title));
   if (kind === 'emby') await t.test('index the visible media, artists, users and guide tags for the Web alphabet picker', async child => {
     const movies = { Recursive: 'true', IncludeItemTypes: 'Movie' };
     const results = new Map();
@@ -530,7 +530,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
-      verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby' }));
+      verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby', layoutTitle: title }));
     if (kind === 'emby') await child.test('jump through an indexed movie list from a single-card window', async () => {
       const { revision, library } = await account.presentation({ television: true });
       const view = library.views.find(item => item.name === 'Movies');
