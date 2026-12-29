@@ -1523,7 +1523,8 @@ test('administrator API keys manage backups, viewer templates and plugin release
   let declaredConfiguration = { Access: 'stored-access-code', Retained: 'internal-marker', Fetch: false, Limit: 2 };
   let declaredWrites = 0;
   const signedManifest = name => ({ Name: name, Url: 'https://repo.example/list?token=hidden-' + name, Enabled: false });
-  let repositories = [signedManifest('Archive'), signedManifest('Mirror')], repositoryWrites = 0;
+  const bundledRepository = { Name: 'MediaManager', Url: 'mediamanager://plugins/bundled', Enabled: true };
+  let repositories = [signedManifest('Archive'), bundledRepository, signedManifest('Mirror')], repositoryWrites = 0;
   const installing = Promise.withResolvers(), cancelled = Promise.withResolvers();
   const revealing = Promise.withResolvers(), releaseKey = Promise.withResolvers();
   t.after(() => releaseKey.resolve());
@@ -1599,7 +1600,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
       return json(200, { MovieCount: url.searchParams.has('IsFavorite') ? 42 : 201, EpisodeCount: 0 });
     }
     switch (req.url) {
-      case '/Repositories': {
+      case '/Repositories?includeNodeDetails=true': {
         const tag = '"' + String(repositoryWrites).padStart(64, '0') + '"';
         if (req.method === 'GET') {
           res.setHeader('ETag', tag);
@@ -1985,7 +1986,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('heading', { name: '2 · Archive' }).waitFor();
   assert.equal(await rank.inputValue(), '2');
   assert.equal(repositoryWrites, 1);
-  assert.deepEqual(repositories, [signedManifest('Mirror'), signedManifest('Archive')]);
+  assert.deepEqual(repositories, [bundledRepository, signedManifest('Archive'), signedManifest('Mirror')]);
   assert.doesNotMatch(await page.locator('.admin-panel').innerText(), /hidden-Archive|hidden-Mirror/);
   await adminButton('Back to Server plugins').click();
   await adminButton('Manage installed versions').click();
