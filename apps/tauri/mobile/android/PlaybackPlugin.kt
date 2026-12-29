@@ -1167,8 +1167,14 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             if (movie.failed || clock.ended) clearExpiry()
             wakeLibrary()
         }
-        stopping.forEachIndexed { index, request -> request.resolve(if (index == 0) clockResult(clock) else null) }
+        stopping.forEachIndexed { index, request -> resolveStop(request, if (index == 0) clockResult(clock) else null) }
         stopping.clear()
+    }
+
+    // Tauri wraps a nullable JSObject in PluginResult, which serializes
+    // null as {}. Only the no-argument overload returns a JSON null.
+    private fun resolveStop(request: Invoke, clock: JSObject?) {
+        if (clock == null) request.resolve() else request.resolve(clock)
     }
 
     private fun clockResult(clock: QuestStreamLease.Clock) = JSObject().apply {
@@ -1327,7 +1333,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 } else null
                 clearNetwork()
                 video?.stop()
-                if (lease == null) invoke.resolve(result)
+                if (lease == null) resolveStop(invoke, result)
                 else {
                     stopping.add(invoke)
                     lease.revoke()

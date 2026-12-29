@@ -120,8 +120,16 @@ public final class HeadsetHandoff extends Instrumentation {
             "const media={url:'http://127.0.0.1:17823/lease.mkv',title:'Timed movie',seconds:4,paused:true};" +
             "const read=()=>invoke('playback_status'),wait=ms=>new Promise(r=>setTimeout(r,ms));" +
             "const ready=async(seconds,until)=>{while(Date.now()<until){const s=await read();" +
-            "if(s.trackRevision>0&&s.paused&&!s.buffering&&s.duration>0&&Math.abs(s.time-seconds)<0.3)return s;" +
+            "if(s.trackRevision>0&&s.paused&&!s.buffering&&s.timeAvailable&&s.duration>0&&Math.abs(s.time-seconds)<0.3)return s;" +
             "await wait(100);}throw Error('flat decoder unavailable');};" +
+            "if(await invoke('stop')!==null)throw Error('idle stop returned a clock');" +
+            "const playingUntil=Date.now()+15000;" +
+            "await invoke('open_network',{media:{...media,expiresAtMs:playingUntil}});" +
+            "const active=await ready(4,playingUntil);" +
+            "const stops=await Promise.all([invoke('stop'),invoke('stop')]);" +
+            "const once=stops.filter(clock=>clock!==null);" +
+            "if(once.length!==1||once[0].trackRevision!==active.trackRevision||!once[0].paused||" +
+            "Math.abs(once[0].time-active.time)>0.05)throw Error('concurrent stops returned '+JSON.stringify(stops));" +
             "for(const detached of [false,true]){" +
             "const obsolete=Date.now()+6000,until=Date.now()+15000;" +
             "if(detached)await invoke('open_network',{media:{...media,seconds:1,expiresAtMs:obsolete}});" +
@@ -145,9 +153,11 @@ public final class HeadsetHandoff extends Instrumentation {
             "const final=await invoke('stop');" +
             "if(final.trackRevision!==before.trackRevision||final.time!==after.time||!final.paused||" +
             "final.duration!==before.duration)throw Error('lost final sample');" +
-            "if((await read()).networkPlaybackError||await invoke('stop'))throw Error('expired grant retained');}" +
+            "if((await read()).networkPlaybackError)throw Error('expired grant retained');" +
+            "const again=await invoke('stop');" +
+            "if(again!==null)throw Error('expired stop returned a second clock '+JSON.stringify(again));}" +
             "})().then(()=>window.leaseResult='released',e=>window.leaseResult=String(e));void 0");
-        long deadline = SystemClock.uptimeMillis() + 45000;
+        long deadline = SystemClock.uptimeMillis() + 60000;
         boolean hidden = false;
         while (SystemClock.uptimeMillis() < deadline) {
             String result = evaluate(panel, "window.leaseResult");
