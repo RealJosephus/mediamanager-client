@@ -25,6 +25,7 @@ import { action, adminGuid } from './media-browser-controls.mjs';
  * settings?: PackageSettings,
  * }} PackageConfiguration */
 /** @typedef {{
+ * repositoriesPath: string,
  * catalog(load: (path: string) => Promise<any[]>): Promise<Package[]>,
  * installations(): Promise<Installed[]>,
  * describe(features: readonly string[], tr: import('./media-browser-admin.mjs').Translate): { label: string, value: string },
@@ -262,7 +263,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
 
   /** @param {import('./media-browser-admin.mjs').ConfigurationReview} [review] @returns {Promise<Repository[]>} */
   async function repositories(review) {
-    const rows = review ? review.document : await list('Repositories');
+    const rows = review ? review.document : await list(guard?.repositoriesPath ?? 'Repositories');
     if (!Array.isArray(rows) || rows.some(row => !text(row?.Url) || typeof row.Enabled !== 'boolean'
       || (row.Name != null && typeof row.Name !== 'string'))) throw new Error('response');
     return rows;
@@ -337,7 +338,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
         { id: 'enabled:' + i, kind: 'switch', label: tr('Enabled') },
         ...ordering('position:' + i, key, i + 1, rows.length),
         action('repository:update:' + i, tr('Update repository'), tr('Update {url}?', { url: location })),
-        ...(row.Url === bundledRepository ? []
+        ...(row.Url === bundledRepository && unique ? []
           : [action('repository:remove:' + i, tr('Remove repository'), tr('Remove {name} from this server?', { name: location }))]),
       ] };
     });
@@ -468,7 +469,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
   /** @param {string} verb @param {number} i @param {Snapshot} inputs @param {Snapshot} baseline @param {() => void} consume */
   async function editRepositories(verb, i, inputs, baseline, consume) {
     if (baseline.page !== 'repositories' || !Array.isArray(baseline.rows)) throw new Error('forbidden');
-    const review = await reviewConfiguration?.('Repositories');
+    const path = guard?.repositoriesPath ?? 'Repositories';
+    const review = await reviewConfiguration?.(path);
     const rows = await repositories(review);
     if (JSON.stringify(rows) !== JSON.stringify(baseline.rows)) throw new Error('configuration-changed');
     /** @param {unknown} position @param {number} size @param {number} fallback */
@@ -486,7 +488,8 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
       const row = rows[i];
       if (!row) throw new Error('forbidden');
       if (verb === 'remove') {
-        if (row.Url === bundledRepository) throw new Error('forbidden');
+        if (row.Url === bundledRepository && !rows.some((entry, j) => j !== i && entry.Url === bundledRepository))
+          throw new Error('forbidden');
         rows.splice(i, 1);
       } else {
         const target = destination(inputs['position:' + i], rows.length, i);
@@ -510,7 +513,7 @@ export function packageAdmin(tr, request, { localRepositories = false, bundledRe
     }
     consume();
     if (review) await review.commit(rows);
-    else await request('Repositories', { method: 'POST', body: JSON.stringify(rows) });
+    else await request(path, { method: 'POST', body: JSON.stringify(rows) });
     // Both endpoints replace the entire list. Compare the private addresses
     // in order, even when two rows have the same redacted display address.
     const saved = await repositories().catch(() => undefined);

@@ -137,6 +137,7 @@ export function packageGuard(request) {
     }
   }
   return {
+    repositoriesPath: 'Repositories?includeNodeDetails=true',
     async catalog(load) {
       const rows = await load('Packages?includeNodeDetails=true');
       const seen = new Set();

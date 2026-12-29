@@ -1644,7 +1644,7 @@ test('repository URL replacements keep signed addresses in the reviewed connecti
   let rows: unknown[] = [bundled, { Name: secret, Url: secret, Enabled: false, Private: 123 }, other];
   let writes = 0;
   const request = async (path: string, init?: RequestInit) => {
-    assert.equal(path, 'Repositories');
+    assert.equal(path, 'Repositories?includeNodeDetails=true');
     if (init?.method === 'POST') {
       assert.equal(new Headers(init.headers).get('if-match'), '"before"');
       rows = JSON.parse(String(init.body));
@@ -1653,7 +1653,7 @@ test('repository URL replacements keep signed addresses in the reviewed connecti
     }
     return Response.json(rows, { headers: { ETag: '"before"' } });
   };
-  const session = adminOperations(request, address, { packages: { localRepositories: true, bundledRepository },
+  const session = adminOperations(request, address, { packages: { localRepositories: true, bundledRepository, guard: packageGuard(request) },
     reviewConfiguration: configurationEditor(request) });
   const view = await session.loadAdminState('repositories');
   assert.ok(validateUiSchema(view.schema).valid);
@@ -1677,6 +1677,16 @@ test('repository URL replacements keep signed addresses in the reviewed connecti
   const refreshed = await session.loadAdminState('repositories');
   assert.equal(refreshed.values['url:1'], 'https://repo.example/index…');
   assert.doesNotMatch(JSON.stringify({ view, receipt, refreshed }), /key=|previous|rotated/);
+  rows.push({ ...bundled, Name: 'Duplicate', Enabled: false });
+  const duplicate = await session.loadAdminState('repositories');
+  assert.ok(duplicate.schema.sections[3]!.fields.some(field => field.id === 'repository:remove:3'));
+  assert.equal((await session.performAdminAction('repository:remove:3', {}, duplicate.baselineSnapshot)).outcome, 'completed');
+  assert.equal(writes, 2);
+  assert.deepEqual(rows[0], bundled);
+  const single = await session.loadAdminState('repositories');
+  assert.ok(!single.schema.sections[0]!.fields.some(field => field.id === 'repository:remove:0'));
+  await assert.rejects(session.performAdminAction('repository:remove:0', {}, single.baselineSnapshot), /forbidden/);
+  assert.equal(writes, 2);
 });
 
 test('repository changes require ordered readback of all private addresses, names and flags without replaying writes', async () => {

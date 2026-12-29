@@ -922,6 +922,45 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         await provision('/Repositories', original);
       }
     });
+    await t.test('manage the implicit bundled catalog without disabling installed plugins', async () => {
+      const original = (await readConfiguration()).PluginRepositories;
+      const bundled = 'mediamanager://plugins/bundled';
+      const other = { Name: 'Disabled', Url: 'https://disabled.invalid/index.json', Enabled: false };
+      const installed = runtime.plugins.nativeList().map(({ Id, Version, Status }) => ({ Id, Version, Status }));
+      const packages = async () => {
+        const response = await fetch(address + '/Packages', {
+          headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      try {
+        await provision('/Repositories', [other]);
+        const initial = await reopenedAdmin.loadAdminState('repositories');
+        assert.equal(initial.values['url:0'], bundled);
+        assert.equal(initial.values['enabled:0'], true);
+        assert.equal(initial.values['url:1'], other.Url);
+        assert.ok((await packages()).length > 0);
+        assert.equal((await reopenedAdmin.performAdminAction('repository:update:0', {
+          'name:0': 'Included', 'enabled:0': false, 'position:0': 2,
+        }, initial.baselineSnapshot)).outcome, 'completed');
+        assert.deepEqual((await readConfiguration()).PluginRepositories, [other, { Name: 'Included', Url: bundled, Enabled: false }]);
+        assert.deepEqual(await packages(), []);
+        const disabled = await reopenedAdmin.loadAdminState('repositories');
+        assert.equal(disabled.values['url:1'], bundled);
+        assert.equal(disabled.values['enabled:1'], false);
+        assert.equal((await reopenedAdmin.performAdminAction('repository:update:1', {
+          'name:1': 'Included', 'enabled:1': true, 'position:1': 1,
+        }, disabled.baselineSnapshot)).outcome, 'completed');
+        const restored = await packages();
+        assert.ok(restored.length > 0);
+        for (const pkg of restored) for (const version of pkg.versions) {
+          assert.equal(version.repositoryName, 'Included');
+          assert.equal(version.repositoryUrl, bundled);
+        }
+        assert.deepEqual(runtime.plugins.nativeList().map(({ Id, Version, Status }) => ({ Id, Version, Status })), installed);
+      } finally { await provision('/Repositories', original); }
+    });
     await t.test('manage a third-party plugin and its independent dashboard page through the restored connection', async () => {
       const directory = join(root, 'plugin repository');
       const source = join(directory, 'fixture');
