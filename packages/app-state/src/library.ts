@@ -538,8 +538,8 @@ export function createLibraryHub(
     return declared.filter(capability => {
       if (!mayPlay && ['playback', 'devicePlayback', 'qualitySelection', 'syncPlay', 'externalMatroskaProxy', 'streamExtractor'].includes(capability)) return false;
       if (capability === 'syncPlay') return hasGroupPlayback(session);
-      if (capability === 'crossSourceSyncHub') return !!session.userId && session.playable
-        && !!session.ingestCrossSourceWatchEvents && !!session.listCrossSourceWatchStates;
+      if (capability === 'crossSourceSyncHub') return session.accountKind === 'user' && !!session.userId && session.playable
+        && typeof session.ingestCrossSourceWatchEvents === 'function' && typeof session.listCrossSourceWatchStates === 'function';
       if (capability === 'devicePlayback') return hasDevicePlayback(session);
       if (capability === 'audioCasting') return music && declared.includes('devicePlayback') && hasDevicePlayback(session);
       if (capability === 'approveDeviceSignIn') return !!session.userId && session.playable
@@ -589,7 +589,8 @@ export function createLibraryHub(
   }
 
   function restoredSlot(slot: ConnectionSlot, plugin: SourcePlugin, session: SourceSession) {
-    if (session.serverId !== slot.serverId || session.userId !== slot.userId) return;
+    const userId = session.accountKind === 'anonymous' ? undefined : session.userId;
+    if (session.serverId !== slot.serverId || userId !== slot.userId) return;
     const admin = session.accountKind === 'admin-api-key' || session.isApiKeyAdmin === true;
     if (admin !== slot.isApiKeyAdmin || (!admin && session.playable !== slot.playable)) return;
     const capabilities = sessionCapabilities(plugin, session);

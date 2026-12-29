@@ -1,13 +1,14 @@
 import { checkHostCapabilities, validatePluginManifest, type HostCapability, type PluginManifest,
   type PluginSlot } from '@mediamanager/plugin-sdk';
 import type { TVProgram } from './plugin-program.ts';
+import { librarySourceCapabilities } from '@mediamanager/app-state';
 
 type TVSlot = Exclude<PluginSlot, 'workspace' | 'spatial-depth'>;
 type TVEffect = { manifest: PluginManifest; bytecode(): string };
 
 // Remote support belongs to the platform. Each slot still exposes only its own host services.
 const services: Record<TVSlot, readonly HostCapability[]> = {
-  source: ['rawHttpHeaders', 'crossSourceSyncHub'],
+  source: ['rawHttpHeaders'],
   danmaku: ['rawHttpHeaders'],
   'video-mask': ['tfliteGpu'],
   'video-shader': ['rawHttpHeaders', 'videoShader'],
@@ -15,7 +16,8 @@ const services: Record<TVSlot, readonly HostCapability[]> = {
 };
 
 export function tvCapabilities(slot: TVSlot): ReadonlySet<HostCapability> {
-  return new Set<HostCapability>(['tvRemote', ...services[slot]]);
+  const available = new Set<HostCapability>(['tvRemote', ...services[slot]]);
+  return slot === 'source' ? librarySourceCapabilities(available) : available;
 }
 
 /** Settings and playback share the same manifest-only inventory. Reject collisions before

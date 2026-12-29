@@ -73,15 +73,15 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
 
   const stealthSlotA = createConnectionSlot({
     slotId: 'stealth-a', pluginId: 'third-party-a', serverId: 'srv-a', serverName: 'Stealth A',
-    deviceId: 'dev-1', capabilities: ['playback', 'userState'],
+    deviceId: 'dev-1', userId: 'viewer-a', capabilities: ['playback', 'userState'],
   });
   const stealthSlotB = createConnectionSlot({
     slotId: 'stealth-b', pluginId: 'third-party-b', serverId: 'srv-b', serverName: 'Stealth B',
-    deviceId: 'dev-1', capabilities: ['playback', 'userState'],
+    deviceId: 'dev-1', userId: 'viewer-b', capabilities: ['playback', 'userState'],
   });
   const hubSlot = createConnectionSlot({
     slotId: 'hub-1', pluginId: 'sync-hub', serverId: 'srv-hub', serverName: 'Hub',
-    deviceId: 'dev-1', capabilities: ['playback', 'userState', 'crossSourceSyncHub'],
+    deviceId: 'dev-1', userId: 'owner', capabilities: ['playback', 'userState', 'crossSourceSyncHub'],
   });
   const allSlots = [stealthSlotA, stealthSlotB, hubSlot];
   for (const slot of allSlots) await store.upsertConnectionSlot(slot);
@@ -124,12 +124,26 @@ test('WatchSyncEngine queues offline progress, sends zero cross-writes to stealt
   online = true;
   const restored = new WatchSyncEngine(new ClientMediaStore(db), transport);
   assert.deepEqual(await restored.flushOfflineQueue(allSlots, new Map()), { replayedOriginCount: 1, replayedHubCount: 0 });
-  const flushed = await restored.flushOfflineQueue(allSlots, new Map([[hubSlot.slotId, [stealthSlotA.slotId]]]));
+  const secondHub = createConnectionSlot({ ...hubSlot, slotId: 'hub-2', userId: 'other' });
+  await store.upsertConnectionSlot(secondHub);
+  const ambiguous = [...allSlots, secondHub];
+  assert.equal((await restored.flushOfflineQueue(ambiguous)).replayedHubCount, 0);
+  assert.equal((await restored.flushOfflineQueue(ambiguous, new Map([
+    [hubSlot.slotId, [stealthSlotA.slotId]], [secondHub.slotId, [stealthSlotA.slotId]],
+  ]))).replayedHubCount, 0);
+  assert.deepEqual(await restored.recordFavorite({ originSlot: stealthSlotA, favorite: true, itemId: 'item-1',
+    mediaSourceId: 'theatrical-cut', domain: 'movie', providerIds: { tmdb: '603' }, positionSeconds: 0,
+    durationSeconds: 8160, played: false }, ambiguous), []);
+  assert.deepEqual(await store.pendingWatchEvents(secondHub.slotId), []);
+  assert.equal((await store.pendingWatchEvents(hubSlot.slotId)).length, 1);
+  assert.equal(hubEvents.length, 0);
+  const flushed = await restored.flushOfflineQueue(ambiguous, new Map([[hubSlot.slotId, [stealthSlotA.slotId]]]));
   assert.equal(flushed.replayedOriginCount, 0);
   assert.equal(flushed.replayedHubCount, 1);
   assert.deepEqual(originReports, ['stealth-a:item-1:theatrical-cut@450']);
   assert.equal(hubEvents.length, 1);
   assert.equal(hubEvents[0]?.slotId, 'hub-1');
+  assert.equal(hubEvents[0]?.event.originProfileId, 'viewer-a');
   assert.equal(hubEvents[0]?.event.eventId, queuedId);
   assert.equal((await restored.flushOfflineQueue(allSlots)).replayedHubCount, 0);
   assert.equal((await store.listUnsyncedWatchProgress()).length, 0);

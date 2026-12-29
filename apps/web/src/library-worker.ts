@@ -2,6 +2,7 @@ import { version } from '../package.json';
 import { systemLocale } from '@mediamanager/i18n';
 import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages, installedPlaybackPackages } from './plugin-loader';
 import { workerPlaybackPolicy } from './playback-plugin-policy';
+import { librarySourceCapabilities } from '@mediamanager/app-state';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
@@ -47,7 +48,8 @@ async function initializeDanmaku() {
 async function initialize() {
   const { store, qualityNetwork, fetchSource, extractors, extract } = await (servicesReady ??= openServices());
   const available = hasExtractorPackages && extractors ? { allowed: new Set(await extractors()), extract } : undefined;
-  const hub = createLibraryHub(discoverSourcePlugins(detectWebHostCapabilities(!!fetchSource), available),
+  const sourceCapabilities = librarySourceCapabilities(detectWebHostCapabilities(!!fetchSource));
+  const hub = createLibraryHub(discoverSourcePlugins(sourceCapabilities, available),
     version, { nativeTransport: !!fetchSource, locale: systemLocale(), mediaStore: store, fetchSource, qualityNetwork,
       pauseDownloads: async slotId => { await (native ?? downloads)?.pauseAccount(slotId); } });
   hub.subscribeCatalogRevoked(slotId => self.postMessage({ catalogRevoked: slotId }));

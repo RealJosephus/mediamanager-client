@@ -80,6 +80,16 @@ test('enforces capability-driven cross-source sync, single-stream reporting, and
   assert.equal(canSyncCrossSourceStateToSlot('hub-1', thirdPartyA), false);
   assert.equal(canSyncCrossSourceStateToSlot('ext-a', thirdPartyB), false);
   assert.equal(canSyncCrossSourceStateToSlot('ext-a', adminKey), false);
+  for (const denied of [
+    createConnectionSlot({ ...syncHubSlot, accountKind: 'anonymous' }),
+    createConnectionSlot({ ...syncHubSlot, playable: false }),
+    createConnectionSlot({ ...syncHubSlot, userId: undefined }),
+  ]) {
+    assert.ok(!denied.capabilities.includes('crossSourceSyncHub'));
+    assert.equal(canSyncCrossSourceStateToSlot('ext-a', denied), false);
+  }
+  assert.equal(canSyncCrossSourceStateToSlot('ext-a', { ...syncHubSlot, playable: false }), false);
+  assert.equal(canSyncCrossSourceStateToSlot('ext-a', { ...syncHubSlot, userId: undefined }), false);
 });
 
 test('merges ProviderIds conservatively within the same domain without transitive conflicts', () => {

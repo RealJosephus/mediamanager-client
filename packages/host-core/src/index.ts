@@ -44,9 +44,14 @@ export function createConnectionSlot(input: Omit<ConnectionSlot, 'capabilities' 
   const capabilities = [...new Set(rest.capabilities ?? [])];
   const isApiKeyAdmin = accountKind === 'admin-api-key' || rest.isApiKeyAdmin === true;
   const declaredPlayable = rest.playable ?? capabilities.includes('playback');
+  // An anonymous provider may use a guest identifier internally. It is not a
+  // signed-in account that can own a persistent cross-source watch route.
+  const userId = accountKind === 'anonymous' ? undefined : rest.userId;
   return {
     ...rest,
-    capabilities: isApiKeyAdmin ? capabilities.filter(value => value === 'declarativeAdmin') : capabilities,
+    ...(accountKind === 'anonymous' && { userId }),
+    capabilities: isApiKeyAdmin ? capabilities.filter(value => value === 'declarativeAdmin')
+      : capabilities.filter(value => value !== 'crossSourceSyncHub' || (declaredPlayable && !!userId)),
     playable: isApiKeyAdmin ? false : declaredPlayable,
     isApiKeyAdmin,
     enabled: rest.enabled ?? true,
@@ -92,7 +97,7 @@ export function canReportPlaybackToSlot(activeStreamSlotId: string, targetSlot: 
  * is exclusively permitted toward slots declaring the `crossSourceSyncHub` capability.
  */
 export function canSyncCrossSourceStateToSlot(originSlotId: string, targetSlot: ConnectionSlot): boolean {
-  if (!targetSlot.enabled || targetSlot.isApiKeyAdmin) return false;
+  if (!isPersonalMediaSlot(targetSlot) || !targetSlot.userId) return false;
   if (originSlotId === targetSlot.slotId) return true;
   return targetSlot.capabilities.includes('crossSourceSyncHub');
 }
