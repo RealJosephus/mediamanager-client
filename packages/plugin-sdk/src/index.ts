@@ -591,6 +591,8 @@ export interface SourcePreparedStream {
   spatialVideo?: SourceSpatialVideo;
   /** Absolute deadline of this source-issued playback authorization, when limited. */
   expiresAtMs?: number;
+  /** Nonblank playback occurrence ID. Keep it unique within this account
+   * across all active streams, including prefetch and pending stops. */
   id: string;
   /** Secure output only. Hosts must bypass frame sampling and shader presentation. */
   protectedContent?: boolean;

@@ -229,6 +229,8 @@ interface SlotRuntime {
   grantEpoch?: number;
   /** Replaced when a settings write starts and again on a successful opt-in. */
   proxySelection?: { readonly approved: boolean };
+  /** Unpublished sessions whose stop request has not yet settled. */
+  releasingPlayback?: Set<string>;
 }
 
 export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'previewFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live' | 'query'> & {
@@ -1684,22 +1686,29 @@ export function createLibraryHub(
       if (!grant.current()) throw new Error('forbidden');
       const prepared = await prepare(tier);
       const authorized = await grant.verify().then(() => true, () => false);
+      if (typeof prepared?.id !== 'string' || !prepared.id.trim()) throw new Error('response');
       // A settings change can retire delegation while the source is negotiating.
       const stream = usableWindowRoute(session, prepared, proxySelection === runtime.proxySelection && proxySelection?.approved !== false);
       // Check the ID after the final await. A late allocation must never stop a
       // newer occurrence with the same provider ID on this account.
       const collision = Array.from(playbackSessions.values()).some(binding =>
         binding.slotId === slotId && binding.sourceSessionId === stream.id);
-      if (options.music && (typeof stream.id !== 'string' || !stream.id.trim() || collision)) throw new Error('response');
+      if (collision || runtime.releasingPlayback?.has(stream.id)) throw new Error('response');
       const mismatch = options.musicEdition && stream.mediaSourceId !== options.musicEdition
         || qualityId !== undefined && (stream.selectedQualityId !== qualityId || !Array.isArray(stream.qualities)
           || stream.qualities.filter(option => option?.id === qualityId).length !== 1);
       if (!authorized || !grant.current() || !currentStream(stream) || mismatch) {
-        if (!collision && disabling.has(runtime.slot.pluginId) && runtimes.get(slotId) === runtime) {
+        if (disabling.has(runtime.slot.pluginId) && runtimes.get(slotId) === runtime) {
           // The disable transaction owns stop/retry. Keep only the report target,
           // without publishing an address or recording a watch mutation.
           playbackSessions.set(createId(), { slotId, sourceSessionId: stream.id, position, paused: true });
-        } else if (!collision) await session.update?.(stream.id, 'stop', position, true);
+        } else if (session.update) {
+          // A second preparation may complete while this stop is in flight.
+          const releasing = runtime.releasingPlayback ??= new Set<string>();
+          releasing.add(stream.id);
+          try { await session.update(stream.id, 'stop', position, true); }
+          finally { releasing.delete(stream.id); }
+        }
         throw new Error(mismatch ? 'response' : 'request');
       }
       // The server's playback ID may be identical on two accounts.

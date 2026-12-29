@@ -112,6 +112,18 @@ For a ticket, implement `renewMatroskaWindows` to verify authorization on
 every read. Without this method the host keeps the original authorized URL
 and omits the ticket on both preparation and stream refresh.
 
+## Playback session identity
+
+Return a nonblank `SourcePreparedStream.id` for each playback occurrence.
+The host addresses reports, refreshes and release by this ID within one
+account. Keep it unique across video, live TV, music and prefetched tracks
+until the stop operation settles. A stream refresh keeps its current ID.
+When multiple viewers share a tuner, give each playback its own ID and
+manage the underlying tuner lease inside the source.
+
+The host rejects a duplicate without stopping the existing session. A
+different account can use the same provider ID independently.
+
 ## Live input diagnostics
 
 A source may implement `liveMedia(sessionId)` for a channel already in playback.

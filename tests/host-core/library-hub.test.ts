@@ -464,6 +464,66 @@ function authorizedStream(id: string): SourcePreparedStream {
     externalSubtitles: [], isHls: false, playMethod: 'DirectPlay' };
 }
 
+test('a late allocation cannot replace or stop an active session across video, live TV and account boundaries', { timeout: 5000 }, async t => {
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  let closing = Promise.withResolvers<void>(), stopped = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback', 'liveTvDvr'] },
+    async connect({ username }) {
+      return { serverId: 's', serverName: 'Media', userId: String(username), accountKind: 'user', playable: true,
+        async signOut() {}, async listChannels() { return []; }, async epgGrid() { return []; },
+        async prepareLiveChannel() { return authorizedStream('shared'); },
+        async prepare(id) {
+          if (id === 'late') { entered.resolve(); await finish.promise; }
+          if (id === 'broken') return { ...authorizedStream('shared'), timelineStartMs: -1 };
+          return authorizedStream(id === 'empty' ? '  ' : 'shared');
+        },
+        async update(id, event) {
+          events.push([username, id, event].join('/'));
+          if (username === 'one' && event === 'stop') { closing.resolve(); await stopped.promise; }
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => { finish.resolve(); stopped.resolve(); return hub.close(); });
+  const connect = (username: string) => hub.connectSlot({ pluginId: 'media', deviceId: 'tv-' + username,
+    values: { address: 'https://media.test/', username } });
+  const first = await connect('one'), second = await connect('two');
+  const film = (id: string) => hub.prepare(id, 0, [], true, { slotId: first.slotId });
+  const channel = () => hub.prepareLiveChannel(first.slotId, 'station', [], true);
+  await assert.rejects(film('empty'), /response/);
+  const late = assert.rejects(film('late'), /response/);
+  await entered.promise;
+  const current = await channel();
+  await hub.update(current.id, 'start', 0, false);
+  const other = await hub.prepare('film', 0, [], true, { slotId: second.slotId });
+  finish.resolve();
+  await late;
+  await assert.rejects(film('broken'), /response/);
+  await hub.update(current.id, 'progress', 3, true);
+  await hub.update(other.id, 'stop', 0, true);
+  assert.deepEqual(events, ['one/shared/start', 'one/shared/progress', 'two/shared/stop']);
+  const close = hub.update(current.id, 'stop', 3, true);
+  await closing.promise;
+  await assert.rejects(film('new'), /response/);
+  stopped.resolve();
+  await close;
+  // An unusable response also owns its ID until cleanup completes, even
+  // though the host never published a stream to the player.
+  closing = Promise.withResolvers<void>();
+  stopped = Promise.withResolvers<void>();
+  const invalid = assert.rejects(film('broken'), /request/);
+  await closing.promise;
+  await assert.rejects(channel(), /response/);
+  stopped.resolve();
+  await invalid;
+  const next = await film('new');
+  await assert.rejects(channel(), /response/);
+  await hub.update(next.id, 'stop', 0, true);
+  assert.deepEqual(events.slice(3), ['one/shared/stop', 'one/shared/stop', 'one/shared/stop']);
+});
+
 test('a late live input probe cannot describe another account or the next use of the same source session id', async t => {
   let release!: () => void, entered!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -504,7 +564,8 @@ test('a late live input probe cannot describe another account or the next use of
   assert.deepEqual(input?.tracks.map(track => track.index), [3]);
   assert.ok(!JSON.stringify(input).includes('private'));
   await hub.update(current.id, 'stop', 0, true);
-  for (const stream of [await open(second.slotId, 'protected'), await hub.prepare('movie', 0, [], true, { slotId: second.slotId })]) {
+  for (const prepare of [() => open(second.slotId, 'protected'), () => hub.prepare('movie', 0, [], true, { slotId: second.slotId })]) {
+    const stream = await prepare();
     assert.equal(await hub.liveMedia(stream.id), undefined);
     await hub.update(stream.id, 'stop', 0, true);
   }
