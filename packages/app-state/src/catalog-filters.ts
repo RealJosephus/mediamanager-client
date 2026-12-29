@@ -10,6 +10,8 @@ type Choice = { label: string; value: string };
 export const facetTitles = {
   genres: 'catalog:genres', tags: 'catalog:tags', years: 'catalog:year', ratings: 'catalog:parental',
   audioLanguages: 'catalog:trackLanguages', subtitleLanguages: 'catalog:captionLanguages',
+  containers: 'catalog:containers', audioCodecs: 'catalog:audioCodecs', audioLayouts: 'catalog:audioLayouts',
+  videoCodecs: 'catalog:videoCodecs', videoRanges: 'catalog:videoRanges', subtitleCodecs: 'catalog:subtitleCodecs',
 } as const satisfies Record<SourceLibraryFacet, string>;
 export const facetNames = Object.keys(facetTitles) as SourceLibraryFacet[];
 

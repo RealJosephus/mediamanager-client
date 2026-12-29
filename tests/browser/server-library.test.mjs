@@ -8045,6 +8045,13 @@ test('restores a filtered home, browses the selected library and renews an expir
         Years: [1901, 2023, 2024], OfficialRatings: ['PG', 'PG-13'],
         AudioLanguages: [{ Name: 'English (eng)', Value: 'eng' }], SubtitleLanguages: [{ Name: 'Japanese (jpn)', Value: 'jpn' }] });
     }
+    if (path.startsWith('/emby/') && !path.endsWith('/Items')) {
+      const formats = { Containers: ['mkv', 'Matroska'], AudioCodecs: ['aac', 'AAC'], AudioLayouts: ['stereo', 'Stereo'],
+        VideoCodecs: ['hevc', 'HEVC'], ExtendedVideoTypes: ['Hdr10', 'HDR10'], SubtitleCodecs: ['subrip', 'SRT'] };
+      const [Id, Name] = formats[path.slice(6)];
+      assert.equal(url.searchParams.get('IncludeItemTypes'), 'Movie');
+      return json(200, { Items: [{ Id, Name }], TotalRecordCount: 1 });
+    }
     if (path === '/Localization/Cultures') return json(200, playbackCultures);
     if (path === '/Users/' + user + '/GroupingOptions') return json(200,
       views.filter(view => view.CollectionType === 'movies' || view.CollectionType === 'tvshows'));
@@ -8322,7 +8329,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     const fields = [...node.querySelectorAll('.choice-trigger, input')];
     const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return fields.length === 7 && fields.every(field => {
+    return fields.length === 13 && fields.every(field => {
       const rect = field.getBoundingClientRect();
       return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
         getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
@@ -8394,12 +8401,21 @@ test('restores a filtered home, browses the selected library and renews an expir
   await chooseFilter('Parental rating', ['PG', 'PG-13']);
   await chooseFilter('Audio language', ['English (eng)']);
   await chooseFilter('Subtitle language', ['Japanese (jpn)']);
+  await chooseFilter('Container', ['Matroska']);
+  await chooseFilter('Audio codec', ['AAC']);
+  await chooseFilter('Audio channel layout', ['Stereo']);
+  await chooseFilter('Video codec', ['HEVC']);
+  await chooseFilter('Dynamic range', ['HDR10']);
+  await chooseFilter('Subtitle codec', ['SRT']);
   await filters.getByRole('button', { name: 'Apply' }).click();
   const chips = page.locator('.catalog-applied');
   await page.locator('.mm-empty-state').waitFor();
   assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Genres Drama, History', 'Tags Alpine',
-    'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)']);
-  const combined = reads.find(url => url.pathname === '/Items' && url.searchParams.get('Years') === '1901').searchParams;
+    'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)',
+    'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT']);
+  const combined = reads.find(url => url.pathname === '/emby/Items' && url.searchParams.get('Years') === '1901').searchParams;
+  assert.deepEqual(['Containers', 'AudioCodecs', 'AudioLayouts', 'VideoCodecs', 'ExtendedVideoTypes', 'SubtitleCodecs']
+    .map(key => combined.get(key)), ['mkv', 'aac', 'stereo', 'hevc', 'Hdr10', 'subrip']);
   assert.deepEqual(['GenreIds', 'Tags', 'OfficialRatings', 'AudioLanguages', 'SubtitleLanguages', 'IsFavorite'].map(key => combined.get(key)),
     ['7'.repeat(32) + ',' + '6'.repeat(32), 'Alpine', 'PG|PG-13', 'eng', 'jpn', 'true']);
   assert.ok(await chips.evaluate(node => node.scrollWidth <= node.clientWidth));

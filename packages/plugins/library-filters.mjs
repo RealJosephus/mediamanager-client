@@ -6,7 +6,15 @@ import { checkedId, record } from './presentation-cards.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {{ value: string; label: string }} Choice */
 
-/** @param {unknown} entries @param {'years' | 'ids' | 'languages' | 'names'} format */
+/** @type {[Facet, string][]} */
+const audioFormats = [['containers', 'Containers'], ['audioCodecs', 'AudioCodecs'], ['audioLayouts', 'AudioLayouts']];
+/** @type {[Facet, string][]} */
+const videoFormats = [['videoCodecs', 'VideoCodecs'], ['subtitleCodecs', 'SubtitleCodecs']];
+/** @type {[Facet, string]} */
+const rangeFormat = ['videoRanges', 'ExtendedVideoTypes'];
+const hdrTypes = ['DolbyVision', 'Hdr10', 'Hdr10Plus', 'HyperLogGamma'];
+
+/** @param {unknown} entries @param {'years' | 'ids' | 'languages' | 'names' | 'tokens'} format */
 function choices(entries, format) {
   if (!Array.isArray(entries)) throw new Error('response');
   /** @type {Map<string, Choice>} */
@@ -18,16 +26,17 @@ function choices(entries, format) {
     if (format === 'years' && (!/^\d+$/.test(String(name)) || Number(name) < 1 || !Number.isSafeInteger(Number(name)))) continue;
     const label = format === 'years' ? String(Number(name)) : name;
     if (typeof label !== 'string' || !label.trim()) throw new Error('response');
-    const value = format === 'ids' ? checkedId(row?.Id) : format === 'languages' ? row?.Value ?? label : label;
-    if (typeof value !== 'string' || !value.trim() || value.includes(format === 'names' ? '|' : ',')) continue;
+    const value = format === 'ids' ? checkedId(row?.Id) : format === 'languages' ? row?.Value ?? label
+      : format === 'tokens' ? row?.Id ?? label : label;
+    if (typeof value !== 'string' || !value.trim() || /\p{Cc}/u.test(value) || value.includes(format === 'names' ? '|' : ',')) continue;
     result.set(value, { value, label });
   }
   return [...result.values()];
 }
 
-/** @param {{variant: boolean; modern: boolean; userId: string; parentId: string; types: string;
+/** @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; parentId: string; types: string;
  *   music: boolean; get(path: string): Promise<any>}} input @returns {Promise<Facets>} */
-export async function fetchFilters({ variant, modern, userId, parentId, types, music, get }) {
+export async function fetchFilters({ variant, modern, native, extendedVideo, userId, parentId, types, music, get }) {
   const params = new URLSearchParams({ UserId: userId, ParentId: checkedId(parentId), IncludeItemTypes: types, Recursive: 'true' });
   if (!variant) {
     const data = record(await get((modern ? 'Items/Filters2?' : 'Items/Filters?') + params));
@@ -41,13 +50,20 @@ export async function fetchFilters({ variant, modern, userId, parentId, types, m
       tags: choices(data.Tags, 'names'),
       ...(modern && { audioLanguages: choices(data.AudioLanguages ?? [], 'languages'),
         subtitleLanguages: choices(data.SubtitleLanguages ?? [], 'languages') }),
+      ...await formats(),
     };
   }
   // The Emby endpoints have independent cursors. In 4.9 even a populated
   // tag page can report a zero count, so continue through the last full page.
-  /** @param {string} endpoint @param {'years' | 'ids' | 'names'} format */
-  async function collect(endpoint, format) {
+  /** @param {string} endpoint @param {'years' | 'ids' | 'names' | 'tokens'} format @param {string} [stream] */
+  async function collect(endpoint, format, stream) {
     const query = new URLSearchParams(params.toString());
+    if (stream) query.set('StreamType', stream);
+    if (native) {
+      // These facets describe the playable children of shows and albums.
+      const playable = types.split(',').map(kind => kind === 'Series' ? 'Episode' : kind === 'MusicAlbum' ? 'Audio' : kind);
+      query.set('IncludeItemTypes', [...new Set(playable)].join(','));
+    }
     const limit = 200;
     query.set('Limit', String(limit));
     query.set('EnableTotalRecordCount', 'true');
@@ -69,15 +85,35 @@ export async function fetchFilters({ variant, modern, userId, parentId, types, m
       if (result.size === before) throw new Error('response');
     }
   }
-  const [genres, tags, years, ratings] = await Promise.all([
+  /** @returns {Promise<Facets>} */
+  async function formats() {
+    if (!variant && !native) return {};
+    const kinds = types.split(',');
+    const video = kinds.some(type => ['Movie', 'Series', 'Episode', 'MusicVideo', 'Video', 'Trailer'].includes(type));
+    if (!video && !kinds.some(type => ['Audio', 'AudioBook', 'MusicAlbum'].includes(type))) return {};
+    /** @type {[Facet, string, string?][]} */
+    const fields = [...audioFormats];
+    if (video) {
+      fields.push(...videoFormats);
+      if (extendedVideo) fields.push(rangeFormat);
+    }
+    if (variant) {
+      fields.push(['audioLanguages', 'StreamLanguages', 'Audio']);
+      if (video) fields.push(['subtitleLanguages', 'StreamLanguages', 'Subtitle']);
+    }
+    return Object.fromEntries(await Promise.all(fields.map(async ([name, endpoint, stream]) =>
+      [name, await collect((native ? 'emby/' : '') + endpoint, 'tokens', stream)])));
+  }
+  const [genres, tags, years, ratings, media] = await Promise.all([
     collect(music ? 'MusicGenres' : 'Genres', 'ids'), collect('Tags', 'ids'),
-    collect('Years', 'years'), collect('OfficialRatings', 'names'),
+    collect('Years', 'years'), collect('OfficialRatings', 'names'), formats(),
   ]);
-  return { genres, tags, years, ratings };
+  return { genres, tags, years, ratings, ...media };
 }
 
-/** @param {URLSearchParams} params @param {NonNullable<Query['filters']>} filters @param {boolean} variant @param {boolean} modern */
-export function applyFilters(params, filters, variant, modern) {
+/** @param {URLSearchParams} params @param {NonNullable<Query['filters']>} filters
+ * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean}} capabilities */
+export function applyFilters(params, filters, { variant, modern, native, extendedVideo }) {
   /** @type {[Facet, string, string][]} */
   const fields = [
     ['years', 'Years', ','], ['ratings', 'OfficialRatings', '|'],
@@ -85,12 +121,28 @@ export function applyFilters(params, filters, variant, modern) {
     ['tags', variant ? 'TagIds' : 'Tags', variant ? ',' : '|'],
     ['audioLanguages', 'AudioLanguages', ','], ['subtitleLanguages', 'SubtitleLanguages', ','],
   ];
+  let media = false;
+  for (const [field, name] of [...audioFormats, ...videoFormats, rangeFormat]) {
+    if (!filters[field]?.length) continue;
+    if (!variant && !native || field === 'videoRanges' && !extendedVideo) throw new Error('request');
+    media = true;
+    fields.push([field, name, ',']);
+  }
   for (const [field, name, delimiter] of fields) {
     const values = filters[field];
     if (!values?.length) continue;
-    if (!Array.isArray(values) || params.has(name) || !modern && name.endsWith('Languages') ||
-      values.some(value => typeof value !== 'string' || !value.trim() || value.includes(delimiter) ||
+    if (!Array.isArray(values) || params.has(name) || !modern && !variant && name.endsWith('Languages') ||
+      values.some(value => typeof value !== 'string' || !value.trim() || /\p{Cc}/u.test(value) || value.includes(delimiter) ||
         field === 'years' && (!/^\d+$/.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value))))) throw new Error('request');
     params.set(name, [...new Set(values)].join(delimiter));
   }
+  if (filters.hdr) {
+    if (!extendedVideo) throw new Error('request');
+    const ranges = filters.videoRanges?.length ? filters.videoRanges.filter(value =>
+      hdrTypes.some(type => type.toLowerCase() === value.toLowerCase())) : hdrTypes;
+    if (!ranges.length) return 'empty';
+    params.set('ExtendedVideoTypes', [...new Set(ranges)].join(','));
+    media = true;
+  }
+  return media ? 'media' : 'standard';
 }

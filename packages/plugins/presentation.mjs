@@ -134,6 +134,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const server = !!sectionEditor && atLeast(version, '4.10.0.4');
     const supportsNextUpOptions = native || !variant && atLeast(version, '10.9');
     const modernFilters = native || !variant && atLeast(version, '10.12');
+    const extendedVideo = native || variant && atLeast(version, '4.8.0.47');
     const rules = playlistRules?.(version);
     const playlistEntryIds = rules?.entryIds ?? (native || variant), playlistMove = rules?.move;
     /** @type {import('./playlist-settings.mjs').SettingsMode | undefined} */
@@ -146,6 +147,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     ]);
     const admin = policy.IsAdministrator === true;
     const views = mapViews(sources, config, prefs, false, admin);
+    if (variant && !extendedVideo) for (const view of views) view.canFilterHdr = false;
     const live = policy.EnableLiveTvAccess !== false || admin;
     const plan = homePlan({ server, sources, views, variant, options, dynamicRows, prefs, live, excludes: config.LatestItemsExcludes });
     const settings = readSettings(config, prefs, variant, options.locale);
@@ -184,7 +186,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       return card;
     }
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
-      modernFilters, supportsNextUpOptions, accessibleCaptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
+      modernFilters, extendedVideo, supportsNextUpOptions, accessibleCaptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
   }
   /** @param {string} revision @param {AbortSignal} [signal] */
   function check(revision, signal) {
@@ -220,7 +222,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {NonNullable<Contract['libraryFilters']>} */
   const libraryFilters = async (revision, scope) => {
     const state = check(revision);
-    const facets = await fetchLibraryFilters({ variant, modern: state.modernFilters, userId, views: state.views, scope,
+    const facets = await fetchLibraryFilters({ variant, native, modern: state.modernFilters, extendedVideo: state.extendedVideo,
+      userId, views: state.views, scope,
       get(path) { check(revision); return get(path); } });
     check(revision);
     return facets;
@@ -229,7 +232,8 @@ export function presentationMethods({ request, userId, root, variant, native, pr
   /** @type {Contract['libraryPage']} */
   const libraryPage = async (revision, query) => {
     const state = check(revision);
-    const page = await fetchLibrary({ variant, modern: state.modernFilters, userId, query, get, views: state.views, map: state.map,
+    const page = await fetchLibrary({ variant, native, modern: state.modernFilters, extendedVideo: state.extendedVideo,
+      userId, query, get, views: state.views, map: state.map,
       hideMissing: state.model.library.hideMissingEpisodes, hidePlayed: state.config.HidePlayedInSuggestions === true });
     check(revision);
     return page;

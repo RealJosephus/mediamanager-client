@@ -144,6 +144,21 @@ test('on-now home sections keep native channel rank and do not page by the candi
   }
 });
 
+function mediaMenu(path: string, query: URLSearchParams) {
+  const choices: Record<string, [string, string][]> = {
+    Containers: [['mkv', 'Matroska']], VideoCodecs: [['hevc', 'HEVC'], ['h264', 'H.264']],
+    AudioCodecs: [['aac', 'AAC']], AudioLayouts: [['5.1(side)', '5.1']],
+    ExtendedVideoTypes: [['None', 'SDR'], ['Hdr10', 'HDR10']], SubtitleCodecs: [['subrip', 'SRT']],
+    StreamLanguages: query.get('StreamType') === 'Audio' ? [['fra', 'French']] : [['jpn', 'Japanese']],
+  };
+  const items = choices[path];
+  if (!items) return;
+  assert.equal(query.get('Recursive'), 'true');
+  assert.equal(query.get('EnableImages'), 'false');
+  if (path === 'StreamLanguages') assert.ok(['Audio', 'Subtitle'].includes(query.get('StreamType')!));
+  return Response.json({ Items: items.map(([Id, Name]) => ({ Id, Name })), TotalRecordCount: items.length });
+}
+
 test('legacy and current library controllers bind their own facet identifiers and scoped media types', async () => {
   for (const [connect, version, modern] of [[jellyfin, '10.11.11', false], [jellyfin, '12.4', true], [mediaManager, '', true]] as const) {
     const { session, calls } = await fixture(connect, { version, pager(path, query) {
@@ -158,7 +173,14 @@ test('legacy and current library controllers bind their own facet identifiers an
         ...(version !== '12.4' && { OfficialRatings: ['PG', 'R'], Years: [2020, 2021] }),
         AudioLanguages: ['und', { Name: 'French', Value: 'fra' }], SubtitleLanguages: ['jpn'],
       });
-      assert.equal(path, modern ? 'Items' : 'Users/' + user + '/Items');
+      if (connect === mediaManager && path.startsWith('emby/')) {
+        const page = mediaMenu(path.slice(5), query);
+        if (page) return page;
+      }
+      assert.equal(path, connect === mediaManager ? 'emby/Items' : modern ? 'Items' : 'Users/' + user + '/Items');
+      for (const [field, ids] of Object.entries({ Containers: 'mkv', AudioCodecs: 'aac', AudioLayouts: '5.1(side)',
+        VideoCodecs: 'hevc,h264', ExtendedVideoTypes: 'None,Hdr10', SubtitleCodecs: 'subrip' }))
+        assert.equal(query.get(field), connect === mediaManager ? ids : null);
       assert.equal(query.get(modern ? 'GenreIds' : 'Genres'), modern ? a : 'Drama');
       assert.equal(query.get('Years'), '2020,2021');
       assert.equal(query.get('Tags'), 'Alpine|Tour');
@@ -177,13 +199,15 @@ test('legacy and current library controllers bind their own facet identifiers an
     const count = calls.length;
     await assert.rejects(session.libraryFilters!(revision, { ...scope, viewId: episode }), /forbidden/);
     await assert.rejects(session.libraryPage!(revision, { ...request, filters: { ratings: ['PG|TV'] } }), /request/);
+    await assert.rejects(session.libraryPage!(revision, { ...request, filters: { audioLayouts: ['mono,stereo'] } }), /request/);
+    if (connect === jellyfin) await assert.rejects(session.libraryPage!(revision, { ...request, filters: { videoCodecs: ['hevc'] } }), /request/);
     assert.equal(calls.length, count);
   }
 });
 
-test('Emby retrieves every page of scoped choices even when tags omit counts', async () => {
+test('Emby retrieves every page of scoped choices and intersects HDR with selected dynamic ranges', async () => {
   const offsets: number[] = [];
-  const { session } = await fixture(emby, { pager(path, query) {
+  const { session, calls } = await fixture(emby, { pager(path, query) {
     assert.equal(query.get('IncludeItemTypes'), 'Movie');
     assert.equal(query.get('ParentId'), b);
     if (path === 'Tags') {
@@ -195,10 +219,16 @@ test('Emby retrieves every page of scoped choices even when tags omit counts', a
     if (path === 'Genres') return Response.json({ Items: [{ Id: '72', Name: 'Railways' }], TotalRecordCount: 1 });
     if (path === 'Years') return Response.json({ Items: [{ Name: '2025' }], TotalRecordCount: 1 });
     if (path === 'OfficialRatings') return Response.json({ Items: [{ Name: 'PG' }], TotalRecordCount: 1 });
+    const page = mediaMenu(path, query);
+    if (page) return page;
     assert.equal(path, 'Users/' + user + '/Items');
     assert.equal(query.get('GenreIds'), '72');
     assert.equal(query.get('TagIds'), '11,211');
     assert.equal(query.get('OfficialRatings'), 'PG');
+    assert.equal(query.get('VideoCodecs'), 'hevc,h264');
+    assert.equal(query.get('AudioLanguages'), 'fra');
+    assert.equal(query.get('SubtitleLanguages'), 'jpn');
+    assert.equal(query.has('IsHDR'), false);
     return Response.json({ Items: [], TotalRecordCount: 0 });
   } });
   const { revision } = await session.presentation!({ television: false });
@@ -207,8 +237,34 @@ test('Emby retrieves every page of scoped choices even when tags omit counts', a
   assert.deepEqual(offsets, [0, 200]);
   assert.equal(filters.tags?.length, 201);
   assert.equal(filters.tags?.at(-1)?.value, '211');
-  await session.libraryPage!(revision, { ...scope, offset: 0, limit: 1,
-    filters: { tags: ['11', '211'], genres: ['72'], ratings: ['PG'] } });
+  const request = { ...scope, offset: 0, limit: 1 };
+  const selected = { tags: ['11', '211'], genres: ['72'], ratings: ['PG'], hdr: true,
+    videoCodecs: filters.videoCodecs!.map(row => row.value), audioLanguages: filters.audioLanguages!.map(row => row.value),
+    subtitleLanguages: filters.subtitleLanguages!.map(row => row.value) };
+  await session.libraryPage!(revision, { ...request, filters: selected });
+  assert.equal(calls.at(-1)?.query.get('ExtendedVideoTypes'), 'DolbyVision,Hdr10,Hdr10Plus,HyperLogGamma');
+  await session.libraryPage!(revision, { ...request, filters: { ...selected, videoRanges: filters.videoRanges!.map(row => row.value) } });
+  assert.equal(calls.at(-1)?.query.get('ExtendedVideoTypes'), 'Hdr10');
+  const before = calls.length;
+  assert.deepEqual(await session.libraryPage!(revision, { ...request, filters: { ...selected, videoRanges: ['None'] } }),
+    { entries: [], next: null });
+  assert.equal(calls.length, before);
+});
+
+test('older Emby libraries never request or apply dynamic ranges', async () => {
+  const { session, calls } = await fixture(emby, { version: '4.8.0.46', pager(path, query) {
+    assert.notEqual(path, 'ExtendedVideoTypes');
+    return mediaMenu(path, query) ?? Response.json({ Items: [], TotalRecordCount: 0 });
+  } });
+  const { revision, library } = await session.presentation!({ television: true });
+  const scope = { viewId: b, tab: 'videos' as const };
+  assert.equal(library.views.find(view => view.id === b)?.canFilterHdr, false);
+  const choices = await session.libraryFilters!(revision, scope);
+  assert.equal(choices.videoRanges, undefined);
+  assert.equal(choices.videoCodecs?.length, 2);
+  const before = calls.length;
+  await assert.rejects(session.libraryPage!(revision, { ...scope, offset: 0, limit: 1, filters: { hdr: true } }), /request/);
+  assert.equal(calls.length, before);
 });
 
 test('filter scopes follow photo, album, collection, playlist and trailer pages across sources and offsets', async () => {
@@ -222,6 +278,10 @@ test('filter scopes follow photo, album, collection, playlist and trailer pages 
         assert.equal(query.get('UserId'), user);
         assert.equal(query.get('Recursive'), 'true');
         if (path === 'Items/Filters2') return Response.json({ Genres: [], Years: [2018], Tags: ['Lake'], OfficialRatings: [] });
+        if (type === 'Trailer') {
+          const page = mediaMenu(path, query);
+          if (page) return page;
+        }
         if (path === 'Years' || path === 'Tags' || path === 'Genres' || path === 'OfficialRatings') {
           const Items = path === 'Years' ? [{ Name: '2018' }] : path === 'Tags' ? [{ Name: 'Lake', Id: '42' }] : [];
           return Response.json({ Items, TotalRecordCount: Items.length });

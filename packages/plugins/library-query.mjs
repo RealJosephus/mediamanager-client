@@ -54,12 +54,12 @@ function libraryTypes(view, tab, variant) {
   return itemTypes[tab] ?? contents[view.kind];
 }
 
-/** @param {{variant: boolean; modern: boolean; userId: string; views: View[];
+/** @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; views: View[];
  *   scope: import('../plugin-sdk/src/index.ts').SourceLibraryScope; get(path: string): Promise<any>}} input */
-export async function fetchLibraryFilters({ variant, modern, userId, views, scope, get }) {
+export async function fetchLibraryFilters({ variant, modern, native, extendedVideo, userId, views, scope, get }) {
   const view = views.find(row => row.id === scope.viewId);
   if (!view?.canListFilters || !view.tabs.includes(scope.tab) || !Object.hasOwn(itemTypes, scope.tab)) throw new Error('forbidden');
-  return fetchFilters({ variant, modern, userId, parentId: scope.parentId ?? view.id,
+  return fetchFilters({ variant, modern, native, extendedVideo, userId, parentId: scope.parentId ?? view.id,
     types: libraryTypes(view, scope.tab, variant), music: view.kind === 'music' || view.kind === 'audiobooks', get });
 }
 
@@ -92,11 +92,11 @@ async function libraryPrefixes(path, params, get) {
 }
 
 /**
- * @param {{variant: boolean; modern: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
+ * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
  *   query: Query; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchLibrary({ variant, modern, userId, views, hideMissing, hidePlayed, query, get, map }) {
+export async function fetchLibrary({ variant, modern, native, extendedVideo, userId, views, hideMissing, hidePlayed, query, get, map }) {
   const view = views.find(row => row.id === query.viewId);
   if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
@@ -116,7 +116,8 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
   else params.set('Fields', params.get('Fields') + ',ChildCount');
   if (search?.trim()) params.set('SearchTerm', search.trim());
   // Jellyfin exposes language filters only on the current Items controller.
-  let path = filters.audioLanguages?.length || filters.subtitleLanguages?.length ? 'Items' : 'Users/' + encodeURIComponent(userId) + '/Items';
+  let path = !variant && (filters.audioLanguages?.length || filters.subtitleLanguages?.length)
+    ? 'Items' : 'Users/' + encodeURIComponent(userId) + '/Items';
   const spoken = variant && view.kind === 'audiobooks';
   const group = named[spoken && tab === 'authors' ? 'artists' : tab];
   let types = libraryTypes(view, tab, variant);
@@ -154,9 +155,10 @@ export async function fetchLibrary({ variant, modern, userId, views, hideMissing
   if (typeof filters.played === 'boolean') params.set('IsPlayed', String(filters.played));
   if (typeof filters.favorite === 'boolean') params.set('IsFavorite', String(filters.favorite));
   if (filters.resumable) params.set('Filters', 'IsResumable');
-  applyFilters(params, filters, variant, modern);
+  const selection = applyFilters(params, filters, { variant, modern, native, extendedVideo });
+  if (selection === 'empty') return { entries: [], next: null };
+  if (native && selection === 'media') path = 'emby/' + path;
   if (filters.ultraHd) params.set('Is4K', 'true');
-  if (filters.hdr && variant) params.set('IsHDR', 'true');
   if (view.collectionGrouping === 'optional' && typeof filters.groupCollections === 'boolean') {
     params.set('GroupItemsIntoCollections', String(filters.groupCollections));
   }

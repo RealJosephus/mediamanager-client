@@ -49,6 +49,19 @@ test('merged filter menus resolve each selection into that library alone before 
     [{ key: 'audioLanguages', label: 'catalog:trackLanguages French, und' }]);
 });
 
+test('a shared format label resolves to each source value and excludes libraries without that format', () => {
+  const first = { videoCodecs: [{ value: 'hevc', label: 'HEVC' }], audioLayouts: [{ value: '6', label: '5.1' }] };
+  const second = { videoCodecs: [{ value: 'h265', label: 'HEVC' }, { value: 'av1', label: 'AV1' }] };
+  const choices = mergeLibraryFilters([first, second]);
+  assert.deepEqual(choices.map(group => [group.name, group.choices.map(row => row.value)]),
+    [['audioLayouts', ['5.1']], ['videoCodecs', ['AV1', 'HEVC']]]);
+  const selected = { videoCodecs: ['HEVC'] };
+  assert.deepEqual(scopeLibraryFilters(selected, first), { videoCodecs: ['hevc'] });
+  assert.deepEqual(scopeLibraryFilters(selected, second), { videoCodecs: ['h265'] });
+  assert.equal(scopeLibraryFilters({ ...selected, audioLayouts: ['5.1'] }, second), undefined);
+  assert.equal(scopeLibraryFilters(selected, {}), undefined);
+});
+
 test('switching search scope temporarily falls back to usable media types without forgetting the prior filter', () => {
   const preferred = ['photos', 'videos', 'series', 'episodes', 'seasons'] as const;
   const local = searchTypeSelection(['photos', 'videos'], preferred);

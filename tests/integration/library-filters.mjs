@@ -44,7 +44,7 @@ export async function verifyStreamFilters(t, request, userId, title) {
   });
 }
 
-export async function verifyLibraryFilters(t, source, title, { sidecarTitle } = {}) {
+export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby } = {}) {
   const model = await source.presentation({ television: false });
   const movies = model.library.views.find(view => view.name === 'Movies');
   assert.ok(movies?.canListFilters);
@@ -82,6 +82,24 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle } = 
     assert.deepEqual(await browse({ audioLanguages: ['deu'], subtitleLanguages: ['und'] }), []);
   }
   assert.deepEqual(await browse(filters), [title]);
+  if (sidecarTitle || emby) {
+    const formats = {};
+    for (const field of ['containers', 'videoCodecs', 'audioCodecs', 'audioLayouts', 'subtitleCodecs', 'videoRanges']) {
+      const options = choices[field];
+      assert.ok(Array.isArray(options), field);
+      if (emby && field === 'videoRanges' && !options.length) continue;
+      for (const { value } of options) {
+        if ((await browse({ [field]: [value] })).includes(title)) {
+          formats[field] = [value];
+          break;
+        }
+      }
+      assert.ok(formats[field], field + ' matches the scanned sample');
+    }
+    assert.deepEqual(await browse({ ...filters, ...formats }), [title]);
+  } else {
+    assert.equal(choices.containers, undefined);
+  }
   const next = await source.presentation({ television: true });
   assert.notEqual(model.revision, next.revision);
   await assert.rejects(source.libraryFilters(model.revision, scope), /configuration-changed/);

@@ -506,7 +506,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
-      verifyLibraryFilters(scenario, account, mkvTitle));
+      verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby' }));
     if (kind === 'emby') await child.test('jump through an indexed movie list from a single-card window', async () => {
       const { revision, library } = await account.presentation({ television: true });
       const view = library.views.find(item => item.name === 'Movies');
