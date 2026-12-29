@@ -120,22 +120,39 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     func openNetwork(_ address: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false,
                      referrer: String = "", sourcePluginId: String = "", localRecovery: String = "",
                      expiresAtMs: UInt64? = nil) throws {
-        if let expiresAtMs, Double(expiresAtMs) <= Date().timeIntervalSince1970 * 1000 {
+        if let expiresAtMs, expiresAtMs > 9_007_199_254_740_991 || Double(expiresAtMs) <= Date().timeIntervalSince1970 * 1000 {
             throw NativePlaybackError("expired")
         }
         try openSource(address, title: title, seconds: seconds, paused: paused, protectedContent: protectedContent,
-                       referrer: referrer, sourcePluginId: sourcePluginId, localRecovery: localRecovery)
+                       referrer: referrer, sourcePluginId: sourcePluginId, localRecovery: localRecovery, expiresAtMs: expiresAtMs)
         protectedSource = protectedContent
         if let expiresAtMs {
             networkDeadline = expiresAtMs
-            // WKWebView timers can be suspended while AVKit still owns the picture.
-            let work = DispatchWorkItem { [weak self] in self?.expireIfDue() }
-            expiry = work
-            let end = timespec(tv_sec: Int(expiresAtMs / 1000), tv_nsec: Int(expiresAtMs % 1000) * 1_000_000)
-            DispatchQueue.main.asyncAfter(wallDeadline: DispatchWallTime(timespec: end), execute: work)
             expireIfDue()
             if expiredClock != nil { throw NativePlaybackError("expired") }
+            scheduleExpiry(expiresAtMs)
         }
+    }
+
+    private func scheduleExpiry(_ deadline: UInt64) {
+        // WKWebView timers can be suspended while AVKit owns the picture.
+        // Keep Dispatch's nanosecond conversion inside its representable
+        // range even when the source supplies a distant millisecond epoch.
+        let at = min(deadline, UInt64(Date().timeIntervalSince1970 * 1000) + 86_400_000)
+        let end = timespec(tv_sec: Int(at / 1000), tv_nsec: Int(at % 1000) * 1_000_000)
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.networkDeadline == deadline else { return }
+            self.expireIfDue()
+            if self.networkDeadline == deadline { self.scheduleExpiry(deadline) }
+        }
+        expiry?.cancel()
+        expiry = work
+        DispatchQueue.main.asyncAfter(wallDeadline: DispatchWallTime(timespec: end), execute: work)
+    }
+
+    private var authorizedPlayer: OpaquePointer? {
+        expireIfDue()
+        return player
     }
 
     private func expireIfDue() {
@@ -157,7 +174,8 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false,
-                            referrer: String = "", sourcePluginId: String = "", localRecovery: String = "") throws {
+                            referrer: String = "", sourcePluginId: String = "", localRecovery: String = "",
+                            expiresAtMs: UInt64? = nil) throws {
         stop()
         surface.resumeMetal()
         surface.isHidden = false
@@ -175,6 +193,10 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         if let assets = Bundle.main.url(forResource: "VideoMasks", withExtension: nil) {
             mm_ios_player_set_mask_directory(handle, assets.path)
         }
+        if let expiresAtMs, Double(expiresAtMs) <= Date().timeIntervalSince1970 * 1000 {
+            mm_ios_player_destroy(handle)
+            throw NativePlaybackError("expired")
+        }
         guard mm_ios_player_open_media(handle, input, seconds, paused, protectedContent, referrer, sourcePluginId, localRecovery) else {
             mm_ios_player_destroy(handle)
             throw NativePlaybackError("Cannot open the selected media")
@@ -184,16 +206,14 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func seek(_ seconds: Double) throws {
-        expireIfDue()
-        guard let player, mm_ios_player_seek(player, seconds) else { throw NativePlaybackError("Cannot seek the media") }
+        guard let player = authorizedPlayer, mm_ios_player_seek(player, seconds) else { throw NativePlaybackError("Cannot seek the media") }
         endedPicture = nil
         pipState?.time = seconds
         pip?.invalidatePlaybackState()
     }
 
     func setPaused(_ paused: Bool) throws {
-        expireIfDue()
-        guard let player, mm_ios_player_set_paused(player, paused) else { throw NativePlaybackError("Cannot change playback state") }
+        guard let player = authorizedPlayer, mm_ios_player_set_paused(player, paused) else { throw NativePlaybackError("Cannot change playback state") }
         if !paused { endedPicture = nil }
         pipState?.paused = paused
         pip?.invalidatePlaybackState()
@@ -254,31 +274,31 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func tracks() throws -> [String: Any] {
-        guard let player else { return ["revision": 0, "tracks": []] }
+        guard let player = authorizedPlayer else { return ["revision": 0, "tracks": []] }
         return try readJSON(mm_ios_player_tracks(player))
     }
 
     func selectRendition(revision: UInt64, id: UInt32) throws {
-        guard let player, mm_ios_player_select_rendition(player, revision, id) else {
+        guard let player = authorizedPlayer, mm_ios_player_select_rendition(player, revision, id) else {
             throw NativePlaybackError("The requested rendition is unavailable")
         }
     }
 
     func selectTrack(revision: UInt64, subtitle: Bool, id: UInt32) throws {
-        guard let player, mm_ios_player_select_track(player, revision, subtitle, id) else {
+        guard let player = authorizedPlayer, mm_ios_player_select_track(player, revision, subtitle, id) else {
             throw NativePlaybackError("The requested track is unavailable")
         }
     }
 
     func updateForegroundMask(revision: UInt64, update: String) throws {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               mm_ios_player_update_foreground_mask(player, revision, update) else {
             throw NativePlaybackError("Foreground mask surface unavailable")
         }
     }
 
     func playbackFilter(revision: UInt64, request: String) throws -> String {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               let reply = mm_ios_playback_filter(player, revision, request) else {
             throw NativePlaybackError("Playback filter unavailable")
         }
@@ -287,57 +307,57 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     }
 
     func timelinePreview(revision: UInt64, request: String) -> String {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               let reply = mm_ios_timeline_preview(player, revision, request) else { return "empty" }
         defer { mm_ios_player_free_string(reply) }
         return String(cString: reply)
     }
 
     func setVideoShaders(revision: UInt64, selection: String) throws {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               mm_ios_player_set_video_shaders(player, revision, selection, NSTemporaryDirectory()) else {
             throw NativePlaybackError("Video shader surface unavailable")
         }
     }
 
     func setPlaybackLevel(revision: UInt64, key: String, value: Double) throws {
-        guard let player, mm_ios_player_set_level(player, revision, key, value) else {
+        guard let player = authorizedPlayer, mm_ios_player_set_level(player, revision, key, value) else {
             throw NativePlaybackError("Cannot change this playback setting")
         }
     }
 
     func setTrackDelay(revision: UInt64, subtitle: Bool, milliseconds: Double) throws {
-        guard let player, mm_ios_player_track_delay(player, revision, subtitle, milliseconds) else {
+        guard let player = authorizedPlayer, mm_ios_player_track_delay(player, revision, subtitle, milliseconds) else {
             throw NativePlaybackError("Cannot change the playback track delay")
         }
     }
 
     func selectLibraryVideo(revision: UInt64, url: String) throws {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               mm_ios_player_library_video(player, revision, url) else { throw NativePlaybackError("Video rendition unavailable") }
     }
 
     func queueMusic(revision: UInt64, url: String, gainDb: Double, sourcePluginId: String) throws {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               mm_ios_player_music_queue(player, revision, url, gainDb, sourcePluginId) else { throw NativePlaybackError("Music queue unavailable") }
     }
 
     func loadLibraryAudio(revision: UInt64, url: String) throws -> String {
-        guard !protectedSource, !usingMovieSamples, let player,
+        guard !protectedSource, !usingMovieSamples, let player = authorizedPlayer,
               let ids = mm_ios_player_library_audio(player, revision, url) else { throw NativePlaybackError("Library audio unavailable") }
         defer { mm_ios_player_free_string(ids) }
         return String(cString: ids)
     }
 
     func subtitleControl(revision: UInt64, request: String) throws -> Int {
-        guard let player else { throw NativePlaybackError("Open a movie first") }
+        guard let player = authorizedPlayer else { throw NativePlaybackError("Open a movie first") }
         let id = mm_ios_player_subtitle_control(player, revision, request)
         guard id >= 0 else { throw NativePlaybackError("Subtitle control unavailable") }
         return Int(id)
     }
 
     func loadRemoteSubtitle(revision: UInt64, source: String, title: String, language: String) throws -> UInt32 {
-        guard let player else { throw NativePlaybackError("Open a movie first") }
+        guard let player = authorizedPlayer else { throw NativePlaybackError("Open a movie first") }
         let id = mm_ios_player_add_remote_subtitle(player, revision, source, title, language)
         guard id != 0 else { throw NativePlaybackError("The requested subtitle is unavailable") }
         return id

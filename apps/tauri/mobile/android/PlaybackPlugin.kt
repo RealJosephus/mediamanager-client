@@ -1048,7 +1048,9 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             override fun run() {
                 if (expiry !== this) return
                 val left = until - System.currentTimeMillis()
-                if (left > 0) main.postDelayed(this, left)
+                // Handler uses uptime. Recheck wall time after a clock
+                // correction even if no WebView command or resume follows.
+                if (left > 0) main.postDelayed(this, minOf(left, 1000L))
                 else expireIfDue()
             }
         }

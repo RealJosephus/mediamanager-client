@@ -138,12 +138,14 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                 let url = "http://127.0.0.1:17823/lease.mkv"
                 try session.openNetwork(url, title: "Short lease", seconds: 0, paused: true, expiresAtMs: expires)
                 if replace {
-                    try session.openNetwork(url, title: "Replacement", seconds: 5, paused: true)
-                    do {
-                        try session.openNetwork(url, title: "Expired", seconds: 0, paused: true, expiresAtMs: 1)
-                        status("Expired movie replaced a valid grant")
-                        return
-                    } catch let error as NativePlaybackError where error.message == "expired" { }
+                    try session.openNetwork(url, title: "Replacement", seconds: 5, paused: true, expiresAtMs: 9_007_199_254_740_991)
+                    for invalid in [UInt64(1), 9_007_199_254_740_992] {
+                        do {
+                            try session.openNetwork(url, title: "Expired", seconds: 0, paused: true, expiresAtMs: invalid)
+                            status("Invalid deadline replaced a valid grant")
+                            return
+                        } catch let error as NativePlaybackError where error.message == "expired" { }
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.inspectVideo() }
                 } else { status("Opened lease") }
             } catch { status(error.localizedDescription) }

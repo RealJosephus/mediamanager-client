@@ -128,6 +128,10 @@ public final class HeadsetHandoff extends Instrumentation {
             "await invoke('open_network',{media:{...media,expiresAtMs:until}});" +
             "const before=await ready(4,until);" +
             "if(before.immersiveAvailable)throw Error('unexpected headset grant');" +
+            "for(const invalid of [1,Number.MAX_SAFE_INTEGER+1]){" +
+            "const result=await invoke('open_network',{media:{...media,expiresAtMs:invalid}})" +
+            ".then(()=>false,e=>String(e).includes('expired'));" +
+            "if(!result||(await read()).trackRevision!==before.trackRevision)throw Error('invalid grant replaced playback');}" +
             "if(detached){window.leaseResult='hide';" +
             "while((await read()).trackRevision&&Date.now()<until)await wait(100);" +
             "window.leaseResult=null;await wait(Math.max(0,obsolete-Date.now())+200);" +
