@@ -30,7 +30,7 @@ import {
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
   type SourceCardPage, type SourceCatalogPage, type SourceDomainCapability, type SourceEpisodeEntry, type SourceMediaCard, type SourceNextUpPage,
-  type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions, type SourceSubtitleFont,
+  type SourcePlugin, type SourcePluginFieldValues, type SourcePreparedStream, type SourcePrepareOptions, type SourceSubtitleFont, type SourceMatroskaWindows,
   type SourceSeriesDetail, type SourceSession, type SourceVideoDetail, type SourceVideoExtra, type SourceVideoFilter, type UiSchemaDocument, type SourceRealtimeConnection,
 } from '@mediamanager/plugin-sdk';
 import { checkPreference, type LibraryPersistence, type PreferenceName } from '@mediamanager/sqlite-engine';
@@ -227,6 +227,8 @@ interface SlotRuntime {
   slot: ConnectionSlot;
   session: SourceSession;
   grantEpoch?: number;
+  /** Replaced when a settings write starts and again on a successful opt-in. */
+  proxySelection?: { readonly approved: boolean };
 }
 
 export type AdminView = Pick<SourceAdminState, 'schema' | 'values' | 'editableFields' | 'previewFields' | 'actionDraftKeys' | 'asymmetricProtectedFields' | 'pages' | 'document' | 'live' | 'query'> & {
@@ -241,7 +243,8 @@ interface PlaybackBinding {
   expiresAtMs?: number;
   lease?: { stream: SourcePreparedStream; selectedQualityId: string; preferredTier?: SourcePrepareOptions['preferredTier'];
     pending?: Promise<LibraryStream> };
-  windowTicket?: SourcePreparedStream['matroskaWindows'];
+  /** The source identifies the original selection even after rotating its ticket. */
+  windowTicket?: { initialEndpoint: string; active: SourceMatroskaWindows };
   slotId: string;
   sourceSessionId?: string;
   position: number;
@@ -1615,10 +1618,11 @@ export function createLibraryHub(
     return output;
   }
 
-  function sameRangeContract(previous: SourcePreparedStream, next: SourcePreparedStream) {
-    const before = previous.matroskaWindows, after = next.matroskaWindows;
+  function sameRangeContract(previous: SourcePreparedStream, next: SourcePreparedStream, ticket: PlaybackBinding['windowTicket']) {
+    const before = ticket?.active ?? previous.matroskaWindows, after = next.matroskaWindows;
     if (before?.windowParameter !== after?.windowParameter || before?.tracksParameter !== after?.tracksParameter
       || before?.layoutParameter !== after?.layoutParameter || !!before?.expiresAtMs !== !!after?.expiresAtMs) return false;
+    if (before?.expiresAtMs !== undefined && !validMatroskaWindows(after, before)) return false;
     const fields = previous.rangeHeaders, renewed = next.rangeHeaders;
     if (!fields || !renewed) return fields === renewed;
     return (Object.keys(fields) as (keyof typeof fields)[]).every(key => fields[key].toLowerCase() === renewed[key].toLowerCase());
@@ -1626,6 +1630,7 @@ export function createLibraryHub(
 
   function currentStream(stream: SourcePreparedStream) {
     if (stream.matroskaWindows !== undefined && !validMatroskaWindows(stream.matroskaWindows)) return false;
+    if (stream.matroskaWindows?.expiresAtMs !== undefined && stream.matroskaWindows.expiresAtMs <= Date.now()) return false;
     if ((stream.matroskaWindows !== undefined || stream.rangeHeaders !== undefined) && !validMediaRangeHeaders(stream.rangeHeaders)) return false;
     if (stream.timelineStartMs !== undefined && !playbackMilliseconds(stream.timelineStartMs)) return false;
     if (stream.segments !== undefined && (!Array.isArray(stream.segments) || !stream.segments.every(segment =>
@@ -1661,14 +1666,19 @@ export function createLibraryHub(
     const runtime = runtimes.get(slotId);
     const grant = personalGrant(slotId, 'online');
     if (!runtime || runtime.session !== session || !grant.current()) throw new Error('closed');
+    const proxySelection = runtime.proxySelection;
     const pending = (async () => {
       const { qualityId } = options;
       if (qualityId !== undefined && (typeof qualityId !== 'string' || !qualityId.trim())) throw Error('request');
       const tier = qualityId === undefined ? options.preferredTier ?? (options.tier ? await preferredTier(options.tier) : undefined) : undefined;
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
-      const stream = await prepare(tier);
+      let stream = await prepare(tier);
       const authorized = await grant.verify().then(() => true, () => false);
+      // A settings change can retire delegation while the source is
+      // negotiating. The original, independently authorized URL still works.
+      if (stream.matroskaWindows?.expiresAtMs !== undefined && (proxySelection !== runtime.proxySelection || proxySelection?.approved === false))
+        stream = { ...stream, matroskaWindows: undefined };
       // Check the ID after the final await. A late allocation must never stop a
       // newer occurrence with the same provider ID on this account.
       const collision = Array.from(playbackSessions.values()).some(binding =>
@@ -1697,7 +1707,8 @@ export function createLibraryHub(
         liveInput: stream.isLive && !stream.protectedContent && !!session.liveMedia,
         subtitles: options.watchFor && !stream.isLive && !stream.protectedContent ? subtitleCatalog(stream) : undefined,
         access: new AbortController(), expiresAtMs: stream.expiresAtMs,
-        windowTicket: stream.matroskaWindows?.expiresAtMs ? stream.matroskaWindows : undefined });
+        windowTicket: stream.matroskaWindows?.expiresAtMs
+          ? { initialEndpoint: stream.matroskaWindows.endpoint, active: { ...stream.matroskaWindows } } : undefined });
       const published = publishedStream(selected, id, slotId, !!lease);
       return !options.music && tier ? { ...published, preferredTier: tier } : published;
     })();
@@ -3527,10 +3538,14 @@ export function createLibraryHub(
       if (lease.pending) return lease.pending;
       const { slotId } = binding;
       const previous = lease.stream;
+      const ticket = binding.windowTicket;
       const session = runtimes.get(slotId)?.session;
       if (!session?.refreshStream || !binding.sourceSessionId) throw new Error('unsupported');
       const grant = personalGrant(slotId, 'online');
-      const current = () => grant.current() && !binding.stopping && playbackSessions.get(id) === binding && Date.now() < deadline;
+      // A separate window renewal can finish while the provider refreshes
+      // the entire stream. Retry from that newer grant on the next attempt.
+      const current = () => grant.current() && !binding.stopping && !binding.access?.signal.aborted
+        && binding.windowTicket === ticket && playbackSessions.get(id) === binding && Date.now() < deadline;
       const pending = (async () => {
         await grant.verify();
         if (!current()) throw new Error('request');
@@ -3538,7 +3553,7 @@ export function createLibraryHub(
         if (!current()) throw new Error('request');
         await grant.verify();
         if (!current() || next.id !== binding.sourceSessionId || !currentStream(next) || !sameDecoderFiles(previous, next)
-          || !sameRangeContract(previous, next)
+          || !sameRangeContract(previous, next, ticket)
           || next.expiresAtMs === undefined || next.expiresAtMs <= deadline
           || next.mediaSourceId !== previous.mediaSourceId || next.selectedQualityId !== previous.selectedQualityId
           || next.audioIndex !== previous.audioIndex || next.playMethod !== previous.playMethod
@@ -3548,7 +3563,7 @@ export function createLibraryHub(
           throw new Error('request');
         lease.stream = { ...next, isLive: previous.isLive };
         binding.expiresAtMs = next.expiresAtMs;
-        binding.windowTicket = next.matroskaWindows?.expiresAtMs ? next.matroskaWindows : undefined;
+        if (ticket && next.matroskaWindows) binding.windowTicket = { ...ticket, active: { ...next.matroskaWindows } };
         const renewed = publishedStream({ ...lease.stream, selectedQualityId: lease.selectedQualityId }, id, slotId, true);
         return lease.preferredTier ? { ...renewed, preferredTier: lease.preferredTier } : renewed;
       })();
@@ -3615,10 +3630,24 @@ export function createLibraryHub(
       const session = runtimes.get(binding.slotId)?.session;
       if (!session?.renewMatroskaWindows) return;
       const ticket = binding.windowTicket;
-      const current = () => !binding.stopping && binding.windowTicket === ticket && playbackSessions.get(id) === binding;
+      const current = () => !closed && !binding.stopping && !binding.access?.signal.aborted
+        && binding.windowTicket === ticket && playbackSessions.get(id) === binding
+        && (binding.expiresAtMs === undefined || binding.expiresAtMs > Date.now());
+      if (!current()) return;
       const descriptor = await withPersonalAccess(binding.slotId, 'online', async () => current()
-        ? session.renewMatroskaWindows!(binding.sourceSessionId!, ticket.endpoint) : undefined);
-      if (current() && validMatroskaWindows(descriptor, ticket)) return descriptor;
+        ? session.renewMatroskaWindows!(binding.sourceSessionId!, ticket.initialEndpoint) : undefined);
+      if (!current()) return;
+      if (!validMatroskaWindows(descriptor, ticket.active)) {
+        // A failed check also invalidates any older outstanding reply.
+        // A later read can ask the source to verify approval again.
+        binding.windowTicket = { ...ticket };
+        return;
+      }
+      // Reusing a valid ticket on each read must not interrupt a concurrent
+      // stream refresh. A rotation invalidates any older outstanding result.
+      if (descriptor.endpoint !== ticket.active.endpoint || descriptor.expiresAtMs !== ticket.active.expiresAtMs)
+        binding.windowTicket = { ...ticket, active: { ...descriptor } };
+      return descriptor;
     },
 
     async subtitlePair(id: string, value?: SubtitlePair | null): Promise<SubtitlePair | undefined> {
@@ -3636,9 +3665,20 @@ export function createLibraryHub(
     },
 
     async matroskaProxyBase(slotId: string, value?: string | null) {
-      const { slot, session } = requirePlayable(slotId);
+      const runtime = requirePlayable(slotId);
+      const { slot, session } = runtime;
       if (!isPersonalMediaSlot(slot) || !slot.capabilities.includes('externalMatroskaProxy') || !session.matroskaProxyBase) throw Error('forbidden');
-      return withPersonalAccess(slotId, 'online', () => session.matroskaProxyBase!(value));
+      const change = () => withPersonalAccess(slotId, 'online', () => session.matroskaProxyBase!(value));
+      if (value === undefined) return change();
+      const updating = runtime.proxySelection = { approved: false };
+      for (const binding of playbackSessions.values()) {
+        if (binding.slotId !== slotId || !binding.windowTicket) continue;
+        binding.windowTicket = undefined;
+        if (binding.lease) binding.lease.stream = { ...binding.lease.stream, matroskaWindows: undefined };
+      }
+      const saved = await change();
+      if (runtime.proxySelection === updating && value !== null && saved) runtime.proxySelection = { approved: true };
+      return saved;
     },
 
     async update(

@@ -965,12 +965,13 @@ test('a source must bind unambiguous response fields before publishing a filtere
   renewFields = { ...rangeHeaders, sourceTag: 'Changed-Tag' };
   await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
   renewFields = { ...rangeHeaders, sourceTag: rangeHeaders.sourceTag.toUpperCase() };
-  replacement = { ...ticket, windowParameter: 'changed' };
-  assert.equal(await hub.renewMatroskaWindows(valid.id), undefined);
-  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
-  replacement = { ...ticket, endpoint: 'https://media.test/windows?%73elect=collision' };
-  assert.equal(await hub.renewMatroskaWindows(valid.id), undefined);
-  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  for (const change of [{ windowParameter: 'changed' }, { endpoint: 'https://media.test/windows?%73elect=collision' },
+    { endpoint: 'https://other.test/windows' }, { endpoint: 'https://media.test/other' },
+    { endpoint: 'http://media.test/windows' }, { expiresAtMs: Date.now() - 1 }]) {
+    replacement = { ...ticket, ...change };
+    assert.equal(await hub.renewMatroskaWindows(valid.id), undefined);
+    await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  }
   replacement = { ...ticket, endpoint: 'https://media.test/windows?signature=next', expiresAtMs: expiry + 60_000 };
   assert.deepEqual(await hub.renewMatroskaWindows(valid.id), replacement);
   assert.deepEqual((await hub.refreshStream(valid.id, expiry)).rangeHeaders, renewFields);
@@ -978,6 +979,144 @@ test('a source must bind unambiguous response fields before publishing a filtere
   const plain = await hub.prepare('plain', 0, [], true, { slotId });
   assert.equal(plain.rangeHeaders, undefined);
   await hub.update(plain.id, 'stop', 0, true);
+});
+
+test('whole-stream and window renewals cannot replace a newer authorization in either order', { timeout: 5000 }, async t => {
+  const expiry = Date.now() + 120_000;
+  const ticket = (n: number) => ({ endpoint: 'https://media.test/windows?revision=' + n,
+    expiresAtMs: expiry + n * 10_000, windowParameter: 'extent', tracksParameter: 'select' });
+  const stream = (n: number) => ({ ...authorizedStream('film'), rangeHeaders,
+    matroskaWindows: ticket(n), expiresAtMs: expiry + n * 10_000 });
+  const windowStarted = Promise.withResolvers<void>(), lateWindow = Promise.withResolvers<ReturnType<typeof ticket>>();
+  const streamStarted = Promise.withResolvers<void>(), lateStream = Promise.withResolvers<ReturnType<typeof stream>>();
+  let renew = () => { windowStarted.resolve(); return lateWindow.promise; };
+  let refresh = async () => stream(1);
+  const plugin: SourcePlugin = {
+    manifest: { id: 'alternate', name: 'Alternate', version: '1', slot: 'source', sourceCapabilities: ['playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {}, async update() {},
+        async prepare() { return stream(0); },
+        async refreshStream() { return refresh(); },
+        async renewMatroskaWindows(id, initial) {
+          assert.equal(id, 'film');
+          assert.equal(initial, ticket(0).endpoint);
+          return renew();
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => { lateWindow.resolve(ticket(5)); lateStream.resolve(stream(5)); return hub.close(); });
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'device', values: {} });
+  const { id } = await hub.prepare('film', 0, [], true, { slotId });
+  const stale = hub.renewMatroskaWindows(id);
+  await windowStarted.promise;
+  const first = await hub.refreshStream(id, expiry);
+  assert.deepEqual(first.matroskaWindows, ticket(1));
+  // Even a long-lived response from the previous decoder has lost its authority.
+  lateWindow.resolve(ticket(5));
+  assert.equal(await stale, undefined);
+  renew = async () => ticket(0);
+  assert.equal(await hub.renewMatroskaWindows(id), undefined);
+  refresh = () => { streamStarted.resolve(); return lateStream.promise; };
+  const previous = hub.refreshStream(id, first.expiresAtMs!);
+  await streamStarted.promise;
+  renew = async () => ticket(3);
+  assert.deepEqual(await hub.renewMatroskaWindows(id), ticket(3));
+  lateStream.resolve(stream(5));
+  await assert.rejects(previous, /request/);
+  // A retry can extend the main lease but cannot roll back just the ticket.
+  refresh = async () => stream(2);
+  await assert.rejects(hub.refreshStream(id, first.expiresAtMs!), /request/);
+  const reading = Promise.withResolvers<void>(), complete = Promise.withResolvers<void>();
+  refresh = async () => { reading.resolve(); await complete.promise; return stream(4); };
+  const retry = hub.refreshStream(id, first.expiresAtMs!);
+  await reading.promise;
+  try { assert.deepEqual(await hub.renewMatroskaWindows(id), ticket(3)); }
+  finally { complete.resolve(); }
+  assert.deepEqual((await retry).matroskaWindows, ticket(4));
+  renew = async () => ticket(4);
+  assert.deepEqual(await hub.renewMatroskaWindows(id), ticket(4));
+  const checked = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  renew = async () => { checked.resolve(); await finish.promise; return ticket(6); };
+  const beyondLease = hub.renewMatroskaWindows(id);
+  await checked.promise;
+  const clock = t.mock.method(Date, 'now', () => expiry + 40_000);
+  finish.resolve();
+  try { assert.equal(await beyondLease, undefined); }
+  finally { clock.mock.restore(); }
+  await hub.update(id, 'stop', 0, true);
+  assert.equal(await hub.renewMatroskaWindows(id), undefined);
+});
+
+test('withdrawing proxy consent retires pending selections and both renewal methods on just that account', {
+  timeout: 5000,
+}, async t => {
+  const expiry = Date.now() + 120_000;
+  const ticket = { endpoint: 'https://edge.test/video', expiresAtMs: expiry, windowParameter: 'extent', tracksParameter: 'select' };
+  const started = Promise.withResolvers<void>(), saved = Promise.withResolvers<void>();
+  const prepare = Promise.withResolvers<void>(), renew = Promise.withResolvers<void>(), refresh = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let originalOnly = false;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'alternate', name: 'Alternate', version: '1', slot: 'source',
+      sourceCapabilities: ['playback', 'externalMatroskaProxy'] },
+    async connect({ username }) {
+      return { serverId: 's', serverName: 'Media', userId: String(username), accountKind: 'user', playable: true,
+        async signOut() {}, async update() {},
+        async prepare(id) {
+          if (id === 'opening') { prepare.resolve(); await release.promise; }
+          return { ...authorizedStream(id), expiresAtMs: expiry, rangeHeaders, matroskaWindows: ticket };
+        },
+        async matroskaProxyBase(value) {
+          if (value === undefined) return 'https://edge.test/';
+          if (value === 'https://failed.test/') throw Error('unavailable');
+          if (value !== null) return value;
+          started.resolve(); await saved.promise; return null;
+        },
+        async renewMatroskaWindows() {
+          if (username === 'first') { renew.resolve(); await release.promise; }
+          return ticket;
+        },
+        async refreshStream(id) {
+          refresh.resolve(); await release.promise;
+          return { ...authorizedStream(id), expiresAtMs: expiry + 60_000, rangeHeaders,
+            ...!originalOnly && { matroskaWindows: ticket } };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1');
+  t.after(() => { saved.resolve(); release.resolve(); return hub.close(); });
+  const connect = (username: string) => hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'device', values: { username } });
+  const first = await connect('first'), other = await connect('other');
+  const open = (id: string, slotId = first.slotId) => hub.prepare(id, 0, [], true, { slotId });
+  const one = await open('film'), two = await open('film', other.slotId);
+  assert.equal(await hub.matroskaProxyBase(first.slotId), 'https://edge.test/');
+  const pending = open('opening'), window = hub.renewMatroskaWindows(one.id), full = hub.refreshStream(one.id, expiry);
+  await Promise.all([prepare.promise, renew.promise, refresh.promise]);
+  const revoke = hub.matroskaProxyBase(first.slotId, null);
+  await started.promise;
+  assert.deepEqual(await hub.renewMatroskaWindows(two.id), ticket);
+  assert.equal((await open('during')).matroskaWindows, undefined);
+  saved.resolve();
+  await revoke;
+  release.resolve();
+  await assert.rejects(full, /request/);
+  assert.equal(await window, undefined);
+  const late = await pending;
+  assert.equal(late.matroskaWindows, undefined);
+  assert.equal(late.url, authorizedStream('opening').url);
+  assert.equal(await hub.renewMatroskaWindows(one.id), undefined);
+  assert.equal((await open('after')).matroskaWindows, undefined);
+  await assert.rejects(hub.matroskaProxyBase(first.slotId, 'https://failed.test/'), /unavailable/);
+  assert.equal((await open('failed')).matroskaWindows, undefined);
+  await hub.matroskaProxyBase(first.slotId, 'https://edge.test/');
+  assert.deepEqual((await open('new')).matroskaWindows, ticket);
+  assert.equal(await hub.renewMatroskaWindows(one.id), undefined);
+  await assert.rejects(hub.refreshStream(one.id, expiry), /request/);
+  originalOnly = true;
+  const direct = await hub.refreshStream(one.id, expiry);
+  assert.equal(direct.matroskaWindows, undefined);
+  assert.equal(direct.url, authorizedStream('film').url);
 });
 
 test('lease, font and window reads cannot return private URLs after another window removes the account', async t => {

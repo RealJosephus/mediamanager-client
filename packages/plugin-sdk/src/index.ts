@@ -556,6 +556,7 @@ export function validMatroskaWindows(value: unknown, ticket?: SourceMatroskaWind
     if (!ticket) return true;
     const before = new URL(ticket.endpoint), after = new URL(route.endpoint);
     return route.expiresAtMs !== undefined && route.expiresAtMs > Date.now()
+      && (ticket.expiresAtMs === undefined || route.expiresAtMs >= ticket.expiresAtMs)
       && before.origin === after.origin && before.pathname === after.pathname
       && ticket.windowParameter === route.windowParameter && ticket.tracksParameter === route.tracksParameter
       && ticket.layoutParameter === route.layoutParameter;
@@ -1362,7 +1363,9 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
    * Keep the same id, edition, quality, track selection and protection. Return
    * the complete stream with new URLs and a later absolute expiresAtMs. */
   refreshStream?(sessionId: string): Promise<SourcePreparedStream>;
-  /** Recheck this slot's approval and return the current ticket, renewing near expiry. */
+  /** Recheck this slot's approval and return the current ticket, renewing near expiry.
+   * initialEndpoint identifies the original selection across both renewal methods.
+   * Keep the same origin, path and query keys. A replacement cannot shorten the ticket lifetime. */
   renewMatroskaWindows?(sessionId: string, initialEndpoint: string): Promise<SourceMatroskaWindows | undefined>;
   /** Original edition attachments followed by optional fallback fonts.
    * Called only for an active, unprotected on-demand video. Return links
