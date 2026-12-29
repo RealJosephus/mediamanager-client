@@ -927,7 +927,9 @@ test('upstream source plays real media and persists per-account sessions', { tim
         }, () => ({ elapsed, unreadable: true })));
       };
       try {
-        const result = await verifyCollections(account, kind, first, second);
+        const restricted = kind === 'jellyfin' && /^10\.11\.(\d+)/.exec(info.Version);
+        const result = await verifyCollections(account, kind, first, second,
+          restricted && Number(restricted[1]) >= 3 ? admin : undefined);
         if (kind === 'emby') await queue(scenario, first, second, result.id, 'collection');
         await verifyListDeletion(scenario, account, result.revision, result.id, 'collection');
         assert.equal((await admin('Users/' + login.User.Id + '/Items/' + second)).status, 200);

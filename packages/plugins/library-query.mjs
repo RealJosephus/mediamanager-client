@@ -213,7 +213,8 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   if (selection === 'empty') return { entries: [], next: null };
   if (native && (selection === 'media' || filters.lyrics !== undefined || filters.duplicates)) path = 'emby/' + path;
   if (!filters.duplicates && !individual && filters.groupCollections !== undefined) {
-    if (view.collectionGrouping !== 'optional' || typeof filters.groupCollections !== 'boolean'
+    const supported = view.collectionGrouping === 'optional' || view.collectionGrouping === 'ungroup' && filters.groupCollections === false;
+    if (!supported || typeof filters.groupCollections !== 'boolean'
       || !['movies', 'series', 'mixed'].includes(mainTab)) throw new Error('request');
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', String(filters.groupCollections));
   }

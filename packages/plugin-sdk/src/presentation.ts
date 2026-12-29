@@ -81,7 +81,9 @@ export interface SourceLibraryView {
   landingConfigured?: boolean;
   defaultSort: SourceLibrarySort;
   defaultViewShape: SourceCardShape;
-  collectionGrouping: 'server' | 'optional' | 'none';
+  /** A source offering 'ungroup' can expose separate items or follow the
+   * server setting, but cannot force a collection card for this account. */
+  collectionGrouping: 'server' | 'optional' | 'ungroup' | 'none';
   /** Mixed pages have per-library shelves and account shelves shared across libraries of this kind. */
   suggestionScope?: 'account' | 'library' | 'mixed';
   posterUrl?: string;

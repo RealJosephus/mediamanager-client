@@ -149,6 +149,12 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     ]);
     const admin = policy.IsAdministrator === true;
     const views = mapViews(sources, config, prefs, false, admin);
+    // In the 10.11.3 in-memory query, the final grouping pass still checks
+    // the server setting even for an explicit true. The repository query
+    // introduced in 12 honors the request independently.
+    if (!native && !variant && atLeast(version, '10.11.3') && !atLeast(version, '12')) {
+      for (const view of views) if (view.kind === 'movies') view.collectionGrouping = 'ungroup';
+    }
     if (admin && !policy.IsDisabled) for (const view of views) {
       view.metadataFilters = metadataFilters(view, variant, options.locale);
     }

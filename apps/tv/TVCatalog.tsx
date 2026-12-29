@@ -254,9 +254,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             {!!metadata.locks.length && <TVChoices label={t('catalog:metadataLock')} choices={metadata.locks} disabled={false}
               selected={metadata.locks.filter(choice => choice.locked === draft.metadataLocked).map(choice => choice.value)}
               choose={next => edit(metadata.lock(draft, next[0]))} />}
-            {tab === 'movies' && metadata.canGroup(draft) && views.every(v => v.view.collectionGrouping === 'optional') && <TVChoices label={t('catalog:group')}
+            {tab === 'movies' && !!metadata.grouping.length && metadata.canGroup(draft) && <TVChoices label={t('catalog:group')}
               disabled={false} selected={[draft.groupCollections === undefined ? 'auto' : draft.groupCollections ? 'on' : 'off']}
-              choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
+              choices={metadata.grouping}
               choose={value => edit({ ...draft, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
           </ScrollView>
           <View className="flex-row gap-3">

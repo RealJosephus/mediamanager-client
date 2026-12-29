@@ -235,6 +235,10 @@ function metadataSupport(target: MetadataTarget) {
 
 export function catalogMetadataChoices(targets: readonly MetadataTarget[], t: typeof message) {
   const supported = targets.map(metadataSupport);
+  const modes = targets.map(target => target.view?.collectionGrouping);
+  const grouping = modes.length && modes.every(mode => mode === 'optional' || mode === 'ungroup')
+    ? (['auto', 'on', 'off'] as const).filter(value => value !== 'on' || !modes.includes('ungroup'))
+      .map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) })) : [];
   const fields = (supported[0]?.fields ?? []).filter(field =>
     supported.every(row => row?.fields.some(choice => choice.value === field.value)));
   const locks = supported.length && supported.every(row => row?.lock) ? [
@@ -243,7 +247,7 @@ export function catalogMetadataChoices(targets: readonly MetadataTarget[], t: ty
     { value: 'unlocked', label: t('catalog:unlocked'), locked: false },
   ] : [];
   return {
-    fields, locks,
+    fields, locks, grouping,
     conditions: fields.length ? (['hasMetadata', 'missingMetadata'] as const)
       .map(key => ({ key, label: t(`catalog:${key}` as const) })) : [],
     change(previous: CatalogSelection, key: 'hasMetadata' | 'missingMetadata', next: readonly string[]): CatalogSelection {

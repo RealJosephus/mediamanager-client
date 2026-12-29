@@ -650,7 +650,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
       duplicates={pages.canFilterDuplicates}
       lyrics={catalogLyricChoices(pages.targets, t)}
       hdr={pages.filterTargets.every(item => item.view?.canFilterHdr)}
-      group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
+      group={tab === 'movies'}
       close={() => open(undefined)} apply={next => { filter(next); open(undefined); }} />}
   </section>;
 }
@@ -711,8 +711,8 @@ function FilterPanel({ values, change, facets, film, playbackFilter, group, hdr,
         {!!metadata.locks.length && <ChoiceMenu<string> label={t('catalog:metadataLock')} choices={metadata.locks}
           value={metadata.locks.find(choice => choice.locked === values.metadataLocked)?.value}
           onChange={next => change(metadata.lock(values, next))} />}
-        {group && metadata.canGroup(values) && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
-          choices={(['auto', 'on', 'off'] as const).map(value => ({ value, label: t(value === 'auto' ? 'common:automatic' : `common:${value}` as const) }))}
+        {group && !!metadata.grouping.length && metadata.canGroup(values) && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}
+          choices={metadata.grouping}
           onChange={value => change({ ...values, groupCollections: value === 'auto' ? undefined : value === 'on' })} />}
       </div>
       <footer className="catalog-filter-footer">

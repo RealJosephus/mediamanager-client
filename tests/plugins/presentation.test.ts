@@ -496,6 +496,31 @@ test('movie grouping uses the selected protocol and preserves the server default
   }
 });
 
+test('only servers that can override collection policy offer forced grouping', async () => {
+  for (const [version, restricted] of [['10.11.2', false], ['10.11.3', true], ['10.11.11', true],
+    ['12.0', false], ['12.4', false]] as const) {
+    const { session, calls } = await fixture(jellyfin, { version, pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
+    const { revision, library } = await session.presentation!({ television: false });
+    const view = library.views.find(view => view.id === b)!;
+    assert.equal(view.collectionGrouping, restricted ? 'ungroup' : 'optional', version);
+    const films = (groupCollections?: boolean) => session.libraryPage!(revision, {
+      viewId: b, tab: 'movies', limit: 24, offset: 0, filters: { groupCollections },
+    });
+    await films();
+    assert.equal(calls.at(-1)!.query.has('CollapseBoxSetItems'), false);
+    await films(false);
+    assert.equal(calls.at(-1)!.query.get('CollapseBoxSetItems'), 'false');
+    if (restricted) {
+      const count = calls.length;
+      await assert.rejects(films(true), /request/);
+      assert.equal(calls.length, count);
+    } else {
+      await films(true);
+      assert.equal(calls.at(-1)!.query.get('CollapseBoxSetItems'), 'true');
+    }
+  }
+});
+
 test('duplicate queries target the current library and never regroup copies as collections', async () => {
   for (const [connect, version, supported] of [[mediaManager, '', true], [jellyfin, '12.4', false],
     [emby, '4.9.0.41', false], [emby, '4.9.0.42', true]] as const) {

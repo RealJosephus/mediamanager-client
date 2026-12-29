@@ -13,7 +13,7 @@ async function waitForProjection(read, matches) {
   }
 }
 
-export async function verifyCollections(source, kind, first, second) {
+export async function verifyCollections(source, kind, first, second, admin) {
   const name = 'Double feature & encore';
   const { revision, collectionEditing, library } = await source.presentation({ television: false });
   assert.equal(collectionEditing.onlineMetadata, kind !== 'emby');
@@ -43,14 +43,48 @@ export async function verifyCollections(source, kind, first, second) {
   await source.editCollection(revision, { type: 'add', id, itemIds: [second] });
   const both = await members(revision, [first, second]);
   const movies = library.views.find(view => view.kind === 'movies' && view.name === 'Movies');
-  assert.equal(movies?.collectionGrouping, 'optional');
+  assert.equal(movies?.collectionGrouping, admin ? 'ungroup' : 'optional');
   const films = async groupCollections => {
     const page = await source.libraryPage(revision, { viewId: movies.id, tab: movies.tabs.includes('movies') ? 'movies' : 'videos',
       offset: 0, limit: 100, sort: 'title', filters: { groupCollections } });
     return page.entries.filter(row => [first, second, id].includes(row.id)).map(row => [row.kind, row.id]);
   };
-  await waitForProjection(() => films(true), rows => rows.length === 1 && rows[0][0] === 'collection' && rows[0][1] === id);
-  assert.deepEqual((await films(false)).sort(), [['movie', first], ['movie', second]].sort());
+  const separate = [['movie', first], ['movie', second]].sort();
+  const collapsed = rows => rows.length === 1 && rows[0][0] === 'collection' && rows[0][1] === id;
+  if (admin) {
+    const field = 'EnableGroupingMoviesIntoCollections';
+    const setting = async () => (await (await admin('System/Configuration')).json())[field];
+    const configure = async value => {
+      const state = await source.loadAdminState('server');
+      assert.ok(state.editableFields.includes(field));
+      const saved = await source.saveAdminState({ [field]: value }, state.baselineSnapshot);
+      assert.equal(saved.values[field], value);
+      assert.equal(await setting(), value);
+    };
+    const native = async () => {
+      const query = new URLSearchParams({ UserId: source.userId, ParentId: movies.id,
+        Recursive: 'true', IncludeItemTypes: 'Movie', SortBy: 'SortName', CollapseBoxSetItems: 'true' });
+      const page = await (await admin('Items?' + query)).json();
+      return page.Items.filter(row => [first, second, id].includes(row.Id))
+        .map(row => [row.Type === 'BoxSet' ? 'collection' : row.Type.toLowerCase(), row.Id]);
+    };
+    const original = await setting();
+    assert.equal(typeof original, 'boolean');
+    try {
+      if (original) await configure(false);
+      // These servers ignore an explicit true when the global setting is off.
+      assert.deepEqual((await native()).sort(), separate);
+      assert.deepEqual((await films(undefined)).sort(), separate);
+      await assert.rejects(films(true), /request/);
+      await configure(true);
+      await waitForProjection(native, collapsed);
+      await waitForProjection(() => films(undefined), collapsed);
+      assert.deepEqual((await films(false)).sort(), separate);
+    } finally { if (await setting() !== original) await configure(original); }
+  } else {
+    await waitForProjection(() => films(true), collapsed);
+    assert.deepEqual((await films(false)).sort(), separate);
+  }
   const index = both.find(row => row.id === first).index;
   const remove = { type: 'remove', id, index, itemId: first };
   await source.editCollection(revision, remove);

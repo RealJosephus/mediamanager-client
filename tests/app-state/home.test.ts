@@ -253,6 +253,19 @@ test('resolution and required feature choices follow all active video sources', 
   assert.deepEqual(catalogVideoChoices([{ view }, {}], t).features, []);
 });
 
+test('merged libraries show only collection modes honored by every target', () => {
+  const choices = (...modes: CatalogView['view']['collectionGrouping'][]) => catalogMetadataChoices(
+    modes.map(collectionGrouping => ({ tab: 'movies', view: { id: 'cinema', name: 'Movies', kind: 'movies',
+      defaultLandingTab: 'movies', tabs: ['movies'], defaultSort: 'title', defaultViewShape: 'poster',
+      collectionGrouping, excludeFromHome: false } })), (key: string, ..._args: unknown[]) => key).grouping.map(choice => choice.value);
+  assert.deepEqual(choices('optional'), ['auto', 'on', 'off']);
+  assert.deepEqual(choices('ungroup'), ['auto', 'off']);
+  assert.deepEqual(choices('optional', 'ungroup'), ['auto', 'off']);
+  assert.deepEqual(choices('ungroup', 'server'), []);
+  assert.deepEqual(choices('optional', 'none'), []);
+  assert.deepEqual(choices(), []);
+});
+
 test('metadata conditions use only shared fields, move conflicting choices and reset at episode scope', () => {
   const fields = [{ value: 'overview', label: 'Plot' }, { value: 'external', label: 'External ID' }];
   const view: CatalogView['view'] = { id: 'cinema', name: 'Drama', kind: 'series',
