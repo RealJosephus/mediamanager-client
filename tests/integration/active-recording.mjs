@@ -78,8 +78,10 @@ export async function activeRecording(t, { address, username, password, media, f
           assert.deepEqual([reviewed.recordingId, reviewed.programId, reviewed.channelId, reviewed.status, reviewed.canEdit],
             [id, programId, channelId, 'InProgress', false]);
         }
-        assert.ok((await recorder.details(id)).versions.every(version => !version.downloadable));
-        const stream = await recorder.prepare(id, 0, ['application/vnd.apple.mpegurl'], true, { growingRecording: true });
+        const growing = await recorder.details(id);
+        assert.ok(growing.growingRecording && growing.versionIdIsPlaceholder);
+        assert.ok(growing.versions.every(version => !version.downloadable));
+        const stream = await recorder.prepare(id, 0, ['application/vnd.apple.mpegurl'], true, { growingRecording: growing.growingRecording });
         try {
           assert.ok(stream.isLive && stream.mediaSourceId && stream.mediaSourceId !== id);
           const url = new URL(stream.url);
@@ -103,6 +105,7 @@ export async function activeRecording(t, { address, username, password, media, f
         const archived = (await recorder.listRecordings()).entries.filter(row => row.id === id);
         assert.deepEqual(archived.map(row => [row.inProgress, row.timerId]), [[false, undefined]]);
         const movie = await recorder.details(id);
+        assert.ok(!movie.growingRecording && !movie.versionIdIsPlaceholder);
         const edition = movie.versions.find(version => version.id === movie.versionId);
         assert.equal(edition?.downloadable, true);
         const saved = await recorder.openDownload(id, edition.downloadId ?? edition.id, { signal: t.signal });

@@ -244,6 +244,11 @@ for (const profile of profiles) {
     const video = { Container: 'mp4', Protocol: 'File', DefaultAudioStreamIndex: 1,
       MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] };
     const { session, requests } = await fixture(profile, ({ path }) => {
+      if (path === 'Users/' + userId + '/Items/' + channelId) return Response.json({
+        Id: channelId, Name: 'Studio broadcast', Type: 'Recording', MediaType: 'Video', Status: 'InProgress',
+        CanDownload: true, RunTimeTicks: 900000000, PartCount: 2, UserData: { Played: true, PlaybackPositionTicks: 310000000 },
+        MediaSources: [{ ...video, Id: channelId, Type: 'Placeholder' }],
+      });
       if (path === 'Items/' + channelId + '/PlaybackInfo') return Response.json({
         PlaySessionId: playId, MediaSources: [
           { ...video, Id: channelId, SupportsDirectPlay: true, SupportsDirectStream: true },
@@ -258,7 +263,19 @@ for (const profile of profiles) {
       throw new Error('Unexpected request ' + path);
     });
     t.after(() => session.signOut());
-    const live = await session.prepare!(channelId, 0, supported, true, { growingRecording: true });
+    const detail = await session.details!(channelId);
+    const queued = await session.receiverMedia!(channelId, channelId);
+    assert.ok(queued.kind === 'video');
+    for (const movie of [detail, queued.movie]) {
+      assert.equal(movie.growingRecording, true);
+      assert.equal(movie.versionIdIsPlaceholder, true);
+      assert.equal(movie.position, 0);
+      assert.equal(movie.duration, 0);
+      assert.equal(movie.played, undefined);
+      assert.equal(movie.versions[0]?.downloadable, false);
+      assert.equal(movie.versions[0]?.partCount, undefined);
+    }
+    const live = await session.prepare!(channelId, 0, supported, true, { growingRecording: detail.growingRecording });
     assert.equal(live.mediaSourceId, capture);
     assert.ok(live.isHls && live.isLive);
     assert.equal(new URL(live.url).origin, 'https://guide.invalid');

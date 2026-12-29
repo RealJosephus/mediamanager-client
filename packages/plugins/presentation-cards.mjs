@@ -146,6 +146,7 @@ export const cardKinds = {
   BoxSet: 'collection', Playlist: 'playlist', MusicArtist: 'artist', MusicAlbum: 'album', Audio: 'track', AudioBook: 'audiobook',
   Book: 'book', Photo: 'photo', PhotoAlbum: 'photo-album', Folder: 'folder', CollectionFolder: 'library', UserView: 'library',
   TvChannel: 'channel', LiveTvChannel: 'channel', Program: 'program', LiveTvProgram: 'program', TvProgram: 'program', Recording: 'recording',
+  LiveTvRecording: 'recording',
   Genre: 'genre', MusicGenre: 'genre', Tag: 'tag', Studio: 'studio', Person: 'person', Author: 'author',
 };
 /** @param {unknown} ticks */
@@ -196,6 +197,7 @@ export function mediaCard(row, options) {
   const backdrop = hide ? undefined : image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 1600);
   const thumb = hide ? undefined : image(root, id, 'Thumb', row.ImageTags?.Thumb, 960) ?? backdrop ?? own;
   const video = ['movie', 'episode', 'video', 'trailer', 'recording'].includes(kind);
+  const growing = video && isGrowingRecording(row);
   const missing = row.IsMissing === true || row.LocationType === 'Virtual';
   const activity = row.UserData?.LastPlayedDate ?? row.DatePlayed;
   const name = typeof row.Name === 'string' && row.Name.trim() ? row.Name : undefined;
@@ -208,7 +210,7 @@ export function mediaCard(row, options) {
     id, kind, title: name ?? 'S' + String(seasonNumber ?? 0).padStart(2, '0') + 'E' + String(episodeNumber).padStart(2, '0'),
     overview: !hide && typeof row.Overview === 'string' ? row.Overview : '',
     childCount: childCount != null && childCount >= 0 ? childCount : undefined,
-    position: seconds(row.UserData?.PlaybackPositionTicks), duration: seconds(row.RunTimeTicks),
+    position: growing ? 0 : seconds(row.UserData?.PlaybackPositionTicks), duration: growing ? 0 : seconds(row.RunTimeTicks),
     activityAt: typeof activity === 'string' && Number.isFinite(Date.parse(activity)) ? new Date(activity).toISOString() : undefined,
     communityRating: Number.isFinite(row.CommunityRating) ? row.CommunityRating : undefined,
     dateAdded: typeof row.DateCreated === 'string' && Number.isFinite(Date.parse(row.DateCreated)) ? row.DateCreated : undefined,
@@ -223,7 +225,7 @@ export function mediaCard(row, options) {
       && { broadcast: { startIso: new Date(row.StartDate).toISOString(), endIso: new Date(row.EndDate).toISOString() } }),
     seriesName: typeof row.SeriesName === 'string' ? row.SeriesName : undefined,
     seasonNumber, episodeNumber, episodeNumberEnd: integer(row.IndexNumberEnd),
-    unplayedCount: integer(row.UserData?.UnplayedItemCount), played: typeof played === 'boolean' ? played : undefined,
+    unplayedCount: integer(row.UserData?.UnplayedItemCount), played: !growing && typeof played === 'boolean' ? played : undefined,
     favorite: typeof row.UserData?.IsFavorite === 'boolean' ? row.UserData.IsFavorite : undefined,
     posterUrl: own ?? (kind === 'episode' ? thumb : undefined) ?? wide,
     thumbUrl: kind === 'episode' && !options.episodeImages ? wide ?? thumb : thumb ?? wide,
@@ -231,9 +233,14 @@ export function mediaCard(row, options) {
     spoilerHidden: hide, missing, providerIds: cardIdentity(kind, row.ProviderIds, options.providerIds?.(row.ProviderIds)),
     episodeOrder: kind === 'series' ? episodeOrder(row) : undefined,
     playable: options.playbackAllowed !== false && !missing && !row.IsFolder && (video || ['track', 'audiobook', 'channel'].includes(kind)),
-    canDownload: !!options.canDownload && !missing && row.CanDownload === true && (video || ['track', 'audiobook', 'book'].includes(kind)),
-    canSetPlayed: !missing && (video || ['series', 'season', 'track', 'audiobook'].includes(kind)), canHideFromResume: options.canHide === true,
+    canDownload: !!options.canDownload && !missing && !growing && row.CanDownload === true && (video || ['track', 'audiobook', 'book'].includes(kind)),
+    canSetPlayed: !missing && !growing && (video || ['series', 'season', 'track', 'audiobook'].includes(kind)), canHideFromResume: options.canHide === true,
   };
+}
+
+/** @param {Row} row */
+export function isGrowingRecording(row) {
+  return row.IsRecording === true || (row.Type === 'Recording' || row.Type === 'LiveTvRecording') && row.Status === 'InProgress';
 }
 
 /** @param {unknown} response @param {number} offset @param {number} limit @param {(row: Row) => Card | undefined} map @returns {Page} */

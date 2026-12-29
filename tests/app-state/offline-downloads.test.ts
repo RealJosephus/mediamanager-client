@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
 import { DeviceMediaStore, deviceDownloads } from '../../packages/app-state/src/device-downloads.ts';
 import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads, saveEdition } from '../../packages/app-state/src/offline-editions.ts';
-import type { VideoClient } from '../../packages/app-state/src/video.ts';
+import { videoPlan, type VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
 import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
 import { openDownloadBody, writeDownloadBody } from '../../packages/host-core/src/offline-transfer.ts';
@@ -281,6 +281,54 @@ function sampleEdition() {
   const selection = downloadableEdition(main)!;
   return { client, selection, main, movie, card };
 }
+
+test('a recording in a library queue neither resumes nor replaces a private offline checkpoint', async t => {
+  const { store } = await fixture(t);
+  const { main, client } = sampleEdition();
+  const prior = { slotId: 'alice', itemId: main.id, mediaSourceId: main.versionId,
+    updatedAt: Date.now() - 15000, positionSeconds: 42, durationSeconds: 100, played: false, synced: false };
+  await store.upsertWatchProgress(prior);
+  const checkpoint = () => store.getWatchProgress('alice', main.id, main.versionId);
+  const saved = await checkpoint();
+  assert.equal(saved?.positionSeconds, 42);
+  for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('user', id);
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Source', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      const userId = await storage.get('user');
+      assert.ok(userId);
+      return { userId, serverId: 'same-server', serverName: 'Server', accountKind: 'user', playable: true,
+        async details() { return { ...main, growingRecording: true }; },
+        async openDownload() { throw Error('Recording is not a finished file'); },
+        async prepare(_id, _position, _supported, _useDecoder, options) {
+          return { id: 'view', mediaSourceId: main.versionId, url: 'https://media.example/view', hasAudio: true,
+            audioIndices: [1], audioTracks: [{ index: 1 }], subtitleIndices: [], externalSubtitles: [],
+            playMethod: 'DirectPlay', isHls: false, ...(!options?.growingRecording && { isLive: true as const }),
+            qualities: [], selectedQualityId: 'auto' };
+        },
+        async update() {}, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const detail = await hub.details(main.id, undefined, 'alice');
+  assert.equal(detail.position, 0);
+  assert.equal(downloadableEdition(detail), undefined);
+  assert.equal(detail.canSetPlayed, false);
+  assert.deepEqual(await videoPlan(client, detail, 42, true),
+    [{ role: 'main', id: main.id, version: main.versionId, position: 0 }]);
+  // Either a known growing file or a live source discovered during
+  // negotiation must protect the local position, even with a finite clock.
+  for (const growingRecording of [true, false]) {
+    const stream = await hub.prepare(main.id, 0, [], true, { slotId: 'alice', watchItem: detail, growingRecording });
+    await hub.update(stream.id, 'start', 0, false);
+    await hub.update(stream.id, 'stop', 100, true, undefined, true, 100);
+    assert.deepEqual(await checkpoint(), saved);
+  }
+});
 
 test('one offline edition follows all ordered pages, stores only file keys and repairs only absent members', async t => {
   const { worker } = await fixture(t);

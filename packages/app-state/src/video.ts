@@ -510,6 +510,7 @@ export function playbackSourceChoices(sources: readonly MergedSourceRef[], item:
   } };
 }
 export function resumeAt(movie: LibraryMovie, settings?: SourceDisplaySettings) {
+  if (movie.growingRecording) return 0;
   return Math.max(0, movie.position - (settings?.resumeRewindSeconds ?? 0));
 }
 
@@ -654,6 +655,7 @@ async function sequenceEntries(client: VideoClient, slot: string, id: string, ki
 export async function videoPlan(client: VideoClient, movie: LibraryMovie, position: number, cinema: boolean,
   onlyCurrent = false, active: () => boolean = () => true): Promise<VideoStep[]> {
   const main: VideoStep = { role: 'main', id: movie.id, version: movie.versionId, position };
+  if (movie.growingRecording) return [{ ...main, position: 0 }];
   if (onlyCurrent || !movie.slotId) return [main];
   const parts = videoParts(movie);
   const plan: VideoStep[] = [];
@@ -690,6 +692,7 @@ export async function resolveVideoStep(client: VideoClient, main: LibraryMovie, 
 
 export function watchHistoryTarget(movie: LibraryMovie, slots: readonly { slotId: string; capabilities: readonly string[] }[],
   destinations: readonly WatchSyncDestination[]) {
+  if (movie.growingRecording) return;
   const ids = movie.providerIds;
   if (!(ids?.imdb?.trim() || ids?.tmdb?.trim() || ids?.tvdb?.trim())) return;
   const origin = slots.find(slot => slot.slotId === movie.slotId);

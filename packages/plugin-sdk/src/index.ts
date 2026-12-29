@@ -352,6 +352,8 @@ export interface SourceSpatialVideo {
 }
 
 export interface SourceVideoDetail extends SourceVideoMetadata {
+  /** The source is still writing this recording. Its current length is not a final runtime. */
+  growingRecording?: boolean;
   /** Trailers and other supplementary clips play without a cinema pre-roll. */
   isSupplement?: boolean;
   /** Opaque account-local choices for readDanmakuSidecar. Empty means this
@@ -380,7 +382,7 @@ export interface SourceVideoDetail extends SourceVideoMetadata {
   versionId: string;
   /** Verified catalog item for the selected edition. Use this for parts when it differs from the stream ID. */
   versionItemId?: string;
-  /** Details did not list an edition. Let prepare resolve it on first playback. */
+  /** Details did not identify a fixed edition. Let prepare resolve it on first playback. */
   versionIdIsPlaceholder?: boolean;
   chapters: readonly SourceChapter[];
   segments?: readonly SourceMediaSegment[];

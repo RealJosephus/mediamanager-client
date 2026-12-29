@@ -7,7 +7,7 @@ export type DownloadSelection = DownloadItem & { partCount?: number };
 
 export function downloadableEdition(movie: LibraryMovie): DownloadSelection | undefined {
   const version = movie.versions.find(version => version.id === movie.versionId);
-  if (!movie.slotId || movie.missing || movie.protectedContent || version?.downloadable !== true) return;
+  if (!movie.slotId || movie.missing || movie.growingRecording || movie.protectedContent || version?.downloadable !== true) return;
   const container = version.container?.split(',')[0]?.trim().toLowerCase();
   // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
   const settings = movie.playbackSettings;

@@ -2889,7 +2889,7 @@ export function createLibraryHub(
       if (media.kind !== 'video' || media.movie.id !== id || media.movie.missing ||
           versionId && versionId !== media.movie.versionId) throw Error('configuration-changed');
       return { kind: 'video', movie: { ...media.movie, slotId,
-        ...!owner.setPlayed && { canSetPlayed: false },
+        ...(!owner.setPlayed || media.movie.growingRecording) && { canSetPlayed: false },
         ...owner.readDanmakuSidecar && media.movie.danmakuSidecars?.length !== 0 && { canReadDanmakuSidecar: true } } };
     },
     setPlaybackReceiver(slotId: string, enabled: boolean, controls?: import('@mediamanager/plugin-sdk').SourceReceiverControls) {
@@ -3330,6 +3330,7 @@ export function createLibraryHub(
         const detail = await runtime.session.details!(id, selectedVersionId, revealSpoilers);
         if (selection && (detail.type !== 'movie' || detail.id !== id)) throw new Error('response');
         const versions = await Promise.all(detail.versions.map(async version => {
+          if (detail.growingRecording) return { ...version, position: 0, positionKnown: true, downloadable: false };
           const saved = await mediaStore?.getWatchProgress(runtime.slot.slotId, id, version.id);
           if (!saved || saved.synced) return version;
           const finished = saved.played && saved.durationSeconds > 0 && saved.positionSeconds >= saved.durationSeconds - 0.1;
@@ -3338,7 +3339,7 @@ export function createLibraryHub(
         const active = versions.find(version => version.id === detail.versionId);
         if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
         return { ...detail, versions, positionKnown: active?.positionKnown, position: active?.position ?? detail.position, slotId: runtime.slot.slotId,
-          ...(!runtime.session.setPlayed && { canSetPlayed: false }),
+          ...(!runtime.session.setPlayed || detail.growingRecording) && { canSetPlayed: false },
           ...(runtime.session.readDanmakuSidecar && detail.danmakuSidecars?.length !== 0 && { canReadDanmakuSidecar: true }) };
       });
       if (selection) await confirmVideo(runtime, selection, movie, cachedAt);
@@ -3463,7 +3464,8 @@ export function createLibraryHub(
         });
       }, {
         tier: 'Video', preferredTier, qualityId,
-        watchFor: stream => watchItem && { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId },
+        watchFor: stream => !stream.isLive && !streamOptions.growingRecording && watchItem
+          ? { ...watchItem, itemId, versionId: stream.mediaSourceId ?? streamOptions.mediaSourceId ?? itemId } : undefined,
       });
     },
 

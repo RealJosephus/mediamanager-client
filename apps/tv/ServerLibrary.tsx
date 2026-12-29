@@ -747,6 +747,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const stream = await (localRecovery && previous ? Promise.resolve(previous.stream)
       : recovery.prepare(previous?.stream, recoveryId => hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
         mediaSourceId: resume.mediaSourceId ?? (target.versionIdIsPlaceholder ? undefined : target.versionId),
+        ...(target.growingRecording && { growingRecording: true }),
         slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, subtitleStreamIndex: resume.subtitleStreamIndex,
         preferSeparateSubtitles: (resume.delays?.secondaryIndex ?? -1) >= 0 || !!resume.delays?.manifestSecondary || !!resume.delays?.samiSecondary || undefined,
         qualityId: resume.quality?.id, preferredTier: previous?.stream.preferredTier, recoveryId,

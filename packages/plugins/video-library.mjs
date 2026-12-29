@@ -1,5 +1,5 @@
 // @ts-check
-import { cardPage, checkedId, episodeOrder, image, key, mediaCard, record, validId } from './presentation-cards.mjs';
+import { cardPage, checkedId, episodeOrder, image, isGrowingRecording, key, mediaCard, record, validId } from './presentation-cards.mjs';
 import { photoLibrary } from './photos.mjs';
 import { musicTrack } from './library-music.mjs';
 import { playbackSettings, readActions } from './segment-preferences.mjs';
@@ -325,6 +325,7 @@ export function videoLibrary(options) {
     const value = card(item, revealSpoilers);
     if (!value || key(value.id) !== key(itemId) || !['movie', 'episode', 'recording', 'video', 'trailer'].includes(value.kind))
       throw new Error(item.PlayAccess === 'None' ? 'forbidden' : 'response');
+    const growing = isGrowingRecording(item);
     const raw = Array.isArray(item.MediaSources) ? list(item.MediaSources) : [];
     const seen = new Set();
     const isSourceId = options.isSourceId ?? isId;
@@ -352,25 +353,25 @@ export function videoLibrary(options) {
           // A stream may have no independent item. Never copy the main item's playback position.
         }
       }
-      const position = ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
-      const partCount = count(source.PartCount ?? row?.PartCount);
+      const position = growing ? 0 : ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
+      const partCount = growing ? undefined : count(source.PartCount ?? row?.PartCount);
       // The title can describe an entire stack. Playback, progress and
       // downloads advance by one physical source at a time.
       const fileTicks = ticks(source.RunTimeTicks);
-      const duration = ((partCount && partCount > 1 && fileTicks) || ticks(row?.RunTimeTicks) || fileTicks || 0) / 10000000;
+      const duration = growing ? 0 : ((partCount && partCount > 1 && fileTicks) || ticks(row?.RunTimeTicks) || fileTicks || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
       // An opaque channel stream may inherit the item's metadata without
       // identifying its original. Never download the parent as a substitute.
       const file = row && (key(row.Id) === key(id) || key(row.Id) === key(source.ItemId)) ? row
         : options.downloadKey && (own || key(source.ItemId) === key(item.Id)) ? item : undefined;
-      const downloadId = file?.CanDownload === true && isId(file.Id) &&
+      const downloadId = !growing && file?.CanDownload === true && isId(file.Id) &&
         options.loginPolicy?.EnableContentDownloading !== false && policy.EnableContentDownloading !== false
         ? options.downloadKey?.(file.Id, id) ?? file.Id : undefined;
       /** @type {Edition} */
       const version = { id, name: value.spoilerHidden ? value.title : label(source.Name) ?? value.title, duration, position: (position ?? 0) / 10000000,
         positionKnown: position !== undefined, downloadable: downloadId !== undefined,
         ...(downloadId !== undefined && downloadId !== id && { downloadId }),
-        chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
+        chapters: growing ? [] : options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
         bitrate: count(source.Bitrate), partCount, ...summary(streams) };
       return { source, row, version };
@@ -388,20 +389,22 @@ export function videoLibrary(options) {
       if (row) Object.assign(value, itemEditor(row, policy, variant, editorLocale));
     }
     const { id, position, positionKnown, duration, chapters } = version;
-    const segments = await selectedSegments(row?.Id ?? id, source, row, duration);
+    const segments = growing ? undefined : await selectedSegments(row?.Id ?? id, source, row, duration);
     let timelinePreview;
-    if (!value.spoilerHidden && variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
+    if (!growing && !value.spoilerHidden && variant && (source.HasThumbnailSet || row?.HasThumbnailSet)) {
       try {
         const query = new URLSearchParams({ MediaSourceId: id, Width: '320' });
         const data = await get('Items/' + pathId(value.id) + '/ThumbnailSet?' + query);
         timelinePreview = options.preview(data, value.id, id, String(root), options.token());
       } catch (reason) { optional(reason); }
-    } else if (!value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
+    } else if (!growing && !value.spoilerHidden && !variant) timelinePreview = options.preview(row?.Trickplay ?? item.Trickplay, value.id, id, String(root), options.token());
     return { ...value, ...metadata(item, value, root), ...options.spatial(source, row ?? (sources.length === 1 ? item : undefined)),
       type: value.kind === 'episode' ? 'episode' : 'movie', versionId: id, duration, position, positionKnown,
       ...((value.kind === 'trailer' || value.kind === 'video' && item.ExtraType != null) && { isSupplement: true }),
       ...(row && (source !== main || key(row.Id) !== key(id)) && { versionItemId: row.Id }),
-      ...(unlisted && selectedVersionId === undefined ? { versionIdIsPlaceholder: true } : {}),
+      ...(growing && { growingRecording: true, played: undefined }),
+      ...((growing ? unlisted || selectedVersionId === undefined : unlisted && selectedVersionId === undefined)
+        && { versionIdIsPlaceholder: true }),
       chapters, segments, timelinePreview, playbackSettings: playbackSettings(model?.settings), versions: candidates.map(entry => entry === active && segments
         ? { ...entry.version, segments } : entry.version) };
   }
