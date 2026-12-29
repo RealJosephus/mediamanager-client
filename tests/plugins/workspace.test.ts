@@ -315,6 +315,43 @@ test('a packaged workspace uses separate interface, date and clock preferences f
   } finally { await registry.disposeAll(); }
 });
 
+test('a restricted workspace applies its site list to permissions, website data and native navigation reports', async () => {
+  const { transport, pages, commands } = environment('independent-site');
+  transport.viewportPolicy = await compileViewportPolicy([{ matches: ['https://video.example/*'] }], async () => '');
+  const send = transport.request;
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    if (command.operation === 'webDataSites') return { items: [
+      'video.example', 'auth.example', 'video.example:443', 'video.example/other', 'video.example@other.example',
+    ] } as T;
+    return send<T>(command);
+  };
+  const fullscreen: string[] = [];
+  transport.onFullscreen = id => fullscreen.push(id);
+  const site = 'https://video.example', other = 'https://other.example';
+  for (const siteScope of ['origin', 'domain', 'record'] as const) {
+    transport.dataRemoval = { kinds: ['storage'], recent: [], bySite: ['storage'], siteScope };
+    const { controller } = await createWebEngine(transport);
+    commands.length = 0;
+    await assert.rejects(controller.setSitePermissions('default', [{ origin: other, downloads: true, popups: true }]), /outside/);
+    await assert.rejects(controller.clearWebData('default', { kind: 'storage', site: siteScope === 'record' ? 'other.example' : other }), /outside/);
+    assert.equal(commands.length, 0);
+    if (siteScope === 'record') assert.deepEqual(await controller.listWebDataSites('default'), ['video.example']);
+    await controller.setSitePermissions('default', [{ origin: site, downloads: false, popups: false }]);
+    await controller.clearWebData('default', { kind: 'storage', site: siteScope === 'record' ? 'video.example' : site });
+    assert.deepEqual(commands.map(item => item.operation), ['setSitePermissions', 'clearWebData']);
+  }
+  const { controller } = await createWebEngine(transport);
+  const tab = await controller.openTab({ url: site });
+  const page = pages.get(tab.tabId)!;
+  page.url = other;
+  await assert.rejects(controller.readTab(tab.tabId), /outside/);
+  assert.equal(fullscreen.length, 0);
+  page.url = site;
+  page.popups.push('about:blank', other, 'invalid', site + '/next');
+  assert.deepEqual((await controller.readTab(tab.tabId)).popups, [site + '/next']);
+  assert.deepEqual(fullscreen, [tab.tabId]);
+});
+
 test('a site runs without a browser plugin and cannot leave the declared origins', async () => {
   const program = await portablePlugin('packages/plugins/source-bilibili/manifest.json');
   const { manifest } = program;

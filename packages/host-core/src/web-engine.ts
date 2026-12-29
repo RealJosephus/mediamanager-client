@@ -198,6 +198,13 @@ export async function createWebEngine(transport: WebEngineTransport) {
     if (policy && !policy.accepts(url)) throw Error('Address outside the workspace sites');
     return url;
   }
+  function acceptsRecord(site: string) {
+    if (!policy) return true;
+    try {
+      const url = new URL('https://' + site);
+      return site === url.hostname && policy.accepts(url.href);
+    } catch { return false; }
+  }
   const catalog = await createWebProfiles(transport);
   const { profiles, stores, removing: removalPending } = catalog;
   const tabs = new Map<string, WebEngineTabViewport>();
@@ -459,7 +466,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       const seen = new Set<string>();
       const permissions = rules.map(({ origin, popups, downloads }) => {
         if (typeof popups !== 'boolean' || typeof downloads !== 'boolean' || seen.has(origin)
-          || new URL(target(origin)).origin !== origin) throw Error('Invalid site permissions');
+          || new URL(destination(origin)).origin !== origin) throw Error('Invalid site permissions');
         seen.add(origin);
         return { origin, popups, downloads };
       });
@@ -472,7 +479,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     async listWebDataSites(profileId) {
       if (removal?.siteScope !== 'record') throw Error('Site records unavailable');
       const { items } = await profileRequest<{ items: string[] }>(profileId, { operation: 'webDataSites', profile: partition(profileId) });
-      return [...new Set(items.filter(site => typeof site === 'string' && site.length > 0 && site.length <= 512))].sort();
+      return [...new Set(items.filter(site => typeof site === 'string' && site.length > 0 && site.length <= 512 && acceptsRecord(site)))].sort();
     },
     async clearWebData(profileId, { kind, site, hours }) {
       if (!removal?.kinds.includes(kind)) throw Error('Unsupported data type');
@@ -482,7 +489,9 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (site !== undefined) {
         if (typeof site !== 'string' || !site.trim() || site.length > 512 || site.includes('\0') || hours !== undefined
           || removal.siteScope === 'none' || !removal.bySite.includes(kind)) throw Error('Invalid site selection');
-        if (removal.siteScope !== 'record' && new URL(target(site)).origin !== site) throw Error('Expected an HTTP origin');
+        if (removal.siteScope === 'record') {
+          if (!acceptsRecord(site)) throw Error('Record outside the workspace sites');
+        } else if (new URL(destination(site)).origin !== site) throw Error('Expected an HTTP origin');
       }
       await profileRequest(profileId, { operation: 'clearWebData', profile: partition(profileId), kind, site, hours });
     },
@@ -627,12 +636,12 @@ export async function createWebEngine(transport: WebEngineTransport) {
       // Discard an obsolete read before it can touch script channels, close a
       // replacement video, or cache a login probe against the wrong document.
       if (tabs.get(tabId) !== old) return { view: { ...tab(tabId) }, popups: [] };
-      transport.onFullscreen?.(tabId, !state.crashed ? nativeFullscreen : false);
       // Disconnected controllers may return their initial URL, a blank document
       // or stale popups. Restore only the last trusted top-level navigation.
       const view = state.crashed
         ? { ...old, matches: undefined, crashed: true, loading: false, canGoBack: false, canGoForward: false }
         : { ...old, ...state, matches: state.matches ?? undefined, url: destination(state.url), tabId, profileId: old.profileId };
+      transport.onFullscreen?.(tabId, !state.crashed ? nativeFullscreen : false);
       view.adblockPaused = paused(view.profileId, view.url);
       const owner = scriptProfiles.get(view.profileId);
       view.scriptsPaused = owner?.paused(view.url) ?? false;
@@ -669,7 +678,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
       } : undefined;
       if (state.crashed || state.loading || hits.get(tabId)?.page !== view.url) hits.delete(tabId);
       if (hit) hits.set(tabId, { page: view.url, urls: new Set([hit.link, hit.media].filter((url): url is string => !!url)) });
-      return { view: { ...view }, popups: state.crashed ? [] : popups.map(target).filter(url => !policy || policy.accepts(url)),
+      return { view: { ...view }, popups: state.crashed ? [] : popups.map(hitAddress)
+        .filter((url): url is string => !!url && (!policy || policy.accepts(url))),
         scriptLink: !policy && owner && !state.crashed ? hitAddress(scriptLink) : undefined, contextMenu: hit };
     },
     async controlTab(tabId, command, text = '', backwards = false) {
