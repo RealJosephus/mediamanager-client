@@ -36,6 +36,15 @@ export function timerLink(value, identifier) {
   return identifier(value);
 }
 
+// The recording detail route can resolve *any* library item, including
+// the guide program carrying the very same timer, status and dates.
+/** @param {Record<string, any>} row */
+function isCapture(row) {
+  return !row.IsFolder && row.Status === 'InProgress' &&
+    (row.Type === 'Recording' || row.Type === 'LiveTvRecording'
+      || row.IsRecording === true && ['Video', 'Episode', 'Movie'].includes(row.Type));
+}
+
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingTimer} Timer */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingDefaults} Defaults */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceRecordingScheduleRequest} Schedule */
@@ -214,7 +223,9 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     if (timer.series || timer.status !== 'InProgress') throw new Error('timer-changed');
     const path = 'LiveTv/Recordings/' + encodeURIComponent(identifier(recordingId));
     const row = await (await request(path, { signal: bounded(signal) }).catch(recorderFailure)).json();
-    if (row?.Id !== recordingId || timerLink(row.TimerId, identifier) !== timer.id || row.Status !== 'InProgress'
+    if (row?.Id !== recordingId || !isCapture(row) || timerLink(row.TimerId, identifier) !== timer.id
+      || row.ProgramId && timer.programId && row.ProgramId !== timer.programId
+      || row.ChannelId && timer.channelId && row.ChannelId !== timer.channelId
       || row.StartDate && timer.startIso !== instant(row.StartDate) || row.EndDate && timer.endIso !== instant(row.EndDate)) {
       throw new Error('timer-changed');
     }
@@ -301,7 +312,7 @@ export function recordingList(read, userId, identifier) {
         canPlay: row.PlayAccess !== 'None' && !row.IsFolder && (row.MediaType === 'Video'
           || ['Movie', 'Episode', 'Video', 'Recording', 'LiveTvRecording'].includes(row.Type)),
         inProgress,
-        ...(inProgress && row.Status === 'InProgress' && { timerId: timerLink(row.TimerId, identifier) }),
+        ...(isCapture(row) && { timerId: timerLink(row.TimerId, identifier) }),
         ...(typeof row.EpisodeTitle === 'string' && row.EpisodeTitle.trim() && row.EpisodeTitle !== row.Name && { episodeTitle: row.EpisodeTitle }),
       };
     }

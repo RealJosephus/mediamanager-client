@@ -647,6 +647,9 @@ for (const profile of profiles) {
     const { session, requests } = await fixture(profile, ({ path, method, match }) => {
       if (path === 'LiveTv/Recordings') return Response.json({ Items: [recording] });
       if (path === 'LiveTv/Recordings/' + recording.Id) return Response.json(recording);
+      if (path === 'LiveTv/Recordings/' + timer.ProgramId) return Response.json({
+        ...recording, Id: timer.ProgramId, Type: 'Program', MediaType: 'Video', IsRecording: true,
+      });
       if (path === 'LiveTv/Timers/' + timer.Id && method === 'GET') return timerResponse(timer);
       assert.equal(path, 'LiveTv/Timers/' + timer.Id + (profile.name === 'Emby' ? '/Delete' : ''));
       assert.equal(method, profile.name === 'Emby' ? 'POST' : 'DELETE');
@@ -667,6 +670,19 @@ for (const profile of profiles) {
     assert.equal(expected.recordingId, recording.Id);
     assert.equal(expected.canEdit, false);
     const cancel = () => hub.cancelRecordingTimer(slotId, timer.Id, false, expected);
+    await assert.rejects(hub.activeRecordingTimer(slotId, timer.ProgramId, timer.Id), /timer-changed/);
+    await assert.rejects(session.cancelRecordingTimer!(timer.Id, false, { ...expected, recordingId: timer.ProgramId }), /timer-changed/);
+    for (const type of ['Program', 'TvChannel', 'Folder', 'Video', '']) {
+      recording.Type = type;
+      assert.equal((await session.listRecordings!()).entries[0]?.timerId, undefined);
+      await assert.rejects(cancel(), /timer-changed/);
+    }
+    recording.Type = 'Recording';
+    Object.assign(recording, { ChannelId: 'other' });
+    await assert.rejects(cancel(), /timer-changed/);
+    Object.assign(recording, { ChannelId: timer.ChannelId, ProgramId: 'other' });
+    await assert.rejects(cancel(), /timer-changed/);
+    Object.assign(recording, { ProgramId: timer.ProgramId });
     await assert.rejects(hub.editRecordingTimer(slotId, timer.Id, false,
       { prePaddingSeconds: 30, postPaddingSeconds: 70, expected }), /timer-changed/);
     recording.TimerId = 'other-timer';

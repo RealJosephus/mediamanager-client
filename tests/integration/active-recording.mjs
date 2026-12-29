@@ -103,11 +103,13 @@ export async function activeRecording(t, { address, username, password, media, f
           'The recording did not appear in the existing library', t.signal);
         const { id, timerId } = entry;
         assert.notEqual(id, timerId);
+        assert.notEqual(id, programId);
         assert.equal(entry.channelName, 'Local channel');
         assert.ok(writers.size > 0);
         deletes.length = 0;
         let reviewed;
         for (const guide of [jellyfin.liveTv, emby, recorder]) {
+          await assert.rejects(guide.recordingTimer(timerId, false, programId), /timer-changed/);
           const matches = (await guide.listRecordings()).entries.filter(row => row.id === id);
           assert.deepEqual(matches.map(row => [row.inProgress, row.timerId, row.canPlay]), [[true, timerId, true]]);
           reviewed = await guide.recordingTimer(timerId, false, id);
