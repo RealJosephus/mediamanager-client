@@ -1,6 +1,7 @@
 // @ts-check
 import { strongETag } from './media-browser-configuration.mjs';
 import { independentSource } from './video-metadata.mjs';
+import { checkOffset } from './library-guide-pages.mjs';
 
 /**
  * An active recording can have both its ordinary library file and a stream
@@ -281,7 +282,7 @@ export function programBadges(row, explicitNewFlag) {
 /**
  * IsInProgress=false may still contain active items. Fetch the recorder's own set of
  * incomplete items, keeping the server's offset independent of the deduplicated list.
- * @param {(path: string, query: URLSearchParams) => Promise<{ Items: Record<string, any>[], StartIndex?: number, TotalRecordCount?: number }>} read
+ * @param {import('./library-guide-pages.mjs').Read} read
  * @param {string} userId @param {(value: string) => string} identifier
  * @param {boolean} [filterByTimer]
  */
@@ -290,9 +291,7 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
   /** @param {URLSearchParams} query @param {number} offset */
   async function recordingPage(query, offset) {
     const page = await read('LiveTv/Recordings', query);
-    if (!Array.isArray(page?.Items) || page.StartIndex != null && page.StartIndex !== offset) throw new Error('response');
-    const total = page.TotalRecordCount;
-    if (total != null && (!Number.isSafeInteger(total) || total < 0 || total > 2147483647)) throw new Error('response');
+    checkOffset(page, offset);
     return page;
   }
 

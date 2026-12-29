@@ -2,11 +2,12 @@
 import { programBadges, timerLink } from './recording.mjs';
 import { image } from './presentation-cards.mjs';
 import { orders } from './presentation-settings.mjs';
+import { checkOffset, offsetRows } from './library-guide-pages.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceProgramFilter} Filter */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceSession} Session */
 /** @typedef {Record<string, any>} Row */
-/** @typedef {(path: string, query: URLSearchParams) => Promise<{ Items: Row[], TotalRecordCount?: number }>} Read */
+/** @typedef {import('./library-guide-pages.mjs').Read} Read */
 
 const categories = { movie: 'IsMovie', series: 'IsSeries', kids: 'IsKids', news: 'IsNews', sports: 'IsSports' };
 
@@ -27,10 +28,10 @@ export function guideChannels(read, userId, identifier, resolveUrl, { channelOrd
     if (!tagRoot || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 ||
         typeof search !== 'string') throw new Error('request');
     const query = new URLSearchParams({ UserId: userId, SortBy: 'SortName', SortOrder: 'Ascending',
-      EnableImages: 'false', EnableUserData: 'false', StartIndex: String(offset), Limit: String(limit) });
+      EnableImages: 'false', EnableUserData: 'false' });
     if (search.trim()) query.set('SearchTerm', search.trim());
-    const page = await read(tagRoot + 'ChannelTags', query);
-    return page.Items.map(tag => {
+    const rows = await offsetRows(read, tagRoot + 'ChannelTags', query, offset, limit);
+    return rows.map(tag => {
       if (typeof tag?.Name !== 'string' || !tag.Name.trim()) throw new Error('response');
       return { id: tagId(tag.Id), name: tag.Name };
     });
@@ -38,8 +39,7 @@ export function guideChannels(read, userId, identifier, resolveUrl, { channelOrd
   /** @param {boolean} favorites @returns {NonNullable<Session['listChannels']>} */
   const listing = favorites => async (offset = 0, limit = 40, settings = {}) => {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
-    const query = new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true', EnableUserData: 'true',
-      StartIndex: String(offset), Limit: String(limit) });
+    const query = new URLSearchParams({ UserId: userId, AddCurrentProgram: 'true', EnableUserData: 'true' });
     if (favorites) query.set('IsFavorite', 'true');
     const selected = settings.tagIds;
     if (selected?.length) {
@@ -53,8 +53,8 @@ export function guideChannels(read, userId, identifier, resolveUrl, { channelOrd
     } else query.set('EnableFavoriteSorting', 'true');
     if (settings.guideChannelStyle === 'name') query.set('EnableImages', 'false');
     else query.set('EnableImageTypes', 'Primary');
-    const page = await read((selected?.length ? tagRoot : 'LiveTv/') + 'Channels', query);
-    return page.Items.map(channel => {
+    const rows = await offsetRows(read, (selected?.length ? tagRoot : 'LiveTv/') + 'Channels', query, offset, limit);
+    return rows.map(channel => {
       const favorite = channel.UserData?.IsFavorite;
       if (typeof channel.Name !== 'string' || (favorites && favorite !== true)) throw new Error('response');
       const id = identifier(channel.Id);
@@ -92,14 +92,17 @@ export async function suggestedPage(read, query, filter, offset, limit) {
     query.set('SortOrder', 'Ascending');
   }
   query.set('Fields', [query.get('Fields'), 'ChannelInfo'].filter(Boolean).join(','));
-  query.set('StartIndex', String(airing ? 0 : offset));
-  query.set('Limit', String((airing ? offset : 0) + limit + 1));
-  query.set('EnableTotalRecordCount', 'false');
-  const page = await read(airing ? 'LiveTv/Programs/Recommended' : 'LiveTv/Programs', query);
-  if (!Array.isArray(page?.Items)) throw new Error('response');
+  if (airing) {
+    query.set('StartIndex', '0');
+    query.set('Limit', String(offset + limit + 1));
+  }
+  query.set('EnableTotalRecordCount', airing ? 'false' : 'true');
+  const rows = airing ? (await read('LiveTv/Programs/Recommended', query))?.Items
+    : await offsetRows(read, 'LiveTv/Programs', query, offset, limit + 1);
+  if (!Array.isArray(rows)) throw new Error('response');
   const start = airing ? offset : 0;
-  const more = page.Items.length > start + limit;
-  const Items = page.Items.slice(start, start + limit);
+  const more = rows.length > start + limit;
+  const Items = rows.slice(start, start + limit);
   return { Items, next: more ? offset + limit : null };
 }
 
@@ -140,6 +143,7 @@ export function guidePrograms(read, request, userId, identifier, instant, explic
     for (let offset = 0;;) {
       query.set('StartIndex', String(offset));
       const page = await read('LiveTv/Programs', query);
+      checkOffset(page, offset);
       if (!page.Items.length) break;
       const signature = JSON.stringify(page.Items.map(row => row.Id));
       if (seenPages.has(signature)) throw new Error('response');

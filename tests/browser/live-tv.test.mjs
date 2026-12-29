@@ -28,7 +28,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     TimerId: 'active-slot', Status: 'InProgress', StartDate: start, EndDate: end };
   let followWriter = false, archived = false;
   const requests = [];
-  const tagReads = [], filteredReads = [];
+  const tagReads = [], filteredReads = [], upcomingReads = [];
   const tagRows = [{ Id: 'coast', Name: 'Coastal' },
     ...Array.from({ length: 19 }, (_, i) => ({ Id: 'market-' + i, Name: 'Market ' + (i + 1) })),
     { Id: 'region', Name: 'Regional' }];
@@ -127,7 +127,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
           IsLive: false, IsNews: index === 1, IsSeries: false, StartDate: new Date(time).toISOString(),
           EndDate: new Date(time + 3600000).toISOString() };
       }).filter(row => !query.has('IsNews') || row.IsNews);
-      return json({ Items: rows.slice(skip, skip + Number(query.get('Limit'))), TotalRecordCount: 0 });
+      assert.equal(query.get('EnableTotalRecordCount'), 'true');
+      const requested = Number(query.get('Limit'));
+      upcomingReads.push([skip, requested]);
+      return json({ Items: rows.slice(skip, skip + Math.min(10, requested)), StartIndex: skip, TotalRecordCount: rows.length });
     }
     if (path === 'LiveTv/Programs/' + program) return json({ ...item, TimerId: reservation?.Id, Status: reservation?.Status,
       SeriesTimerId: rule?.Id, ChannelName: 'Studio TV', ChannelNumber: '7' });
@@ -364,6 +367,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.getByRole('option', { name: 'Coming up', exact: true }).click();
     await button('Next page').click();
     await page.locator('.live-list button').filter({ hasText: 'Report 25' }).waitFor();
+    assert.deepEqual(upcomingReads.slice(-4), [[0, 25], [10, 15], [20, 5], [24, 25]]);
     assert.equal(await page.locator('.live-list button').count(), 1);
     await button('Previous page').waitFor();
     await page.locator('.live-filters').getByRole('button', { name: /Program category/ }).click();

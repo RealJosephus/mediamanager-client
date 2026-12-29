@@ -98,6 +98,55 @@ for (const profile of profiles) {
     }
   });
 
+  test(profile.name + ' fills only the requested guide page when the server caps offsets and retains every filter', async () => {
+    let mode = '';
+    const calls: number[][] = [];
+    const { session } = await fixture(profile, ({ url, path, method }) => {
+      assert.equal(method, 'GET');
+      if (path === 'LiveTv/GuideInfo') return Response.json({ StartDate: guideStart, EndDate: guideEnd });
+      const q = url.searchParams;
+      assert.equal(q.get('UserId'), userId);
+      const start = Number(q.get('StartIndex')), limit = Number(q.get('Limit'));
+      calls.push([start, limit]);
+      if (path.endsWith('/ChannelTags')) {
+        assert.equal(q.get('SearchTerm'), 'Station');
+      } else if (path.endsWith('/Channels')) {
+        assert.equal(q.get('IsFavorite'), 'true');
+        assert.equal(q.get('TagIds'), profile.name === 'Jellyfin' ? null : 'coast');
+      } else {
+        assert.equal(path, 'LiveTv/Programs');
+        assert.equal(q.get('EnableTotalRecordCount'), 'true');
+        if (q.has('MinStartDate')) {
+          assert.equal(q.get('IsSports'), 'true');
+          assert.equal(q.get('HasAired'), 'false');
+        } else assert.equal(q.get('ChannelIds'), channelId);
+      }
+      const Items = Array.from({ length: Math.min(2, limit) }, (_, index) => {
+        const id = (mode === 'repeated' ? 0 : start) + index;
+        return { Id: 'row-' + id, Name: 'Station ' + id, UserData: { IsFavorite: true },
+          ChannelName: 'Station', ChannelId: channelId, StartDate: beforeDst, EndDate: guideEnd };
+      });
+      return Response.json({ Items: mode === 'empty' && start > 1 ? [] : Items,
+        StartIndex: mode === 'rewind' ? 0 : start, TotalRecordCount: 80 });
+    });
+    const expected = ['row-1', 'row-2', 'row-3', 'row-4', 'row-5'];
+    const channels = () => session.listFavoriteChannels!(1, 5, session.listChannelTags ? { tagIds: ['coast'] } : {});
+    assert.deepEqual((await channels()).map(row => row.id), expected);
+    assert.deepEqual(calls.splice(0), [[1, 5], [3, 3], [5, 1]]);
+    if (session.listChannelTags) {
+      assert.deepEqual((await session.listChannelTags(1, 5, 'Station')).map(row => row.id), expected);
+      assert.deepEqual(calls.splice(0), [[1, 5], [3, 3], [5, 1]]);
+    }
+    const next = await session.listSuggestedPrograms!({ when: 'upcoming', category: 'sports' }, 1, 4);
+    assert.deepEqual(next.entries.map(row => row.id), expected.slice(0, 4));
+    assert.equal(next.next, 5);
+    assert.deepEqual(calls.splice(0), [[1, 5], [3, 3], [5, 1]]);
+    for (mode of ['rewind', 'empty', 'repeated']) {
+      await assert.rejects(channels(), /response/);
+      await assert.rejects(session.epgGrid!(guideStart, guideEnd, [channelId]), /response/);
+    }
+  });
+
   test(profile.name + ' treats profile and policy notices as authenticated settings invalidations', async () => {
     const { session, requests } = await fixture(profile, () => assert.fail('Unexpected settings request'));
     for (const name of ['UserUpdated', 'UserConfigurationUpdated', 'UserPolicyUpdated', 'ServerConfigurationUpdated']) {
@@ -772,10 +821,12 @@ for (const profile of profiles) {
     const { session } = await fixture(profile, ({ url, path, method }) => {
       assert.equal(method, 'GET');
       if (path === 'LiveTv/Programs/' + programId) return Response.json({ ...capture, Id: programId, Type: 'Program' });
+      if (path === 'LiveTv/Channels/' + channelId) return Response.json({ Id: channelId, Name: 'Station' });
       assert.equal(path, 'LiveTv/Recordings');
       const offset = Number(url.searchParams.get('StartIndex'));
       const active = url.searchParams.get('IsInProgress') === 'true';
       const rows = active ? [other, capture] : [other, capture, archive];
+      if (!active && mode === 'gap' && offset === 2) return Response.json({ Items: [], TotalRecordCount: rows.length });
       if (active && offset === 1) {
         if (mode === 'stuck') return Response.json({ Items: [other], TotalRecordCount: 2 });
         if (mode === 'empty') return Response.json({ Items: [], TotalRecordCount: 2 });
@@ -784,11 +835,15 @@ for (const profile of profiles) {
         StartIndex: offset > 0 && mode === 'rewind' ? 0 : offset });
     }, { EnableLiveTvAccess: true, EnableLiveTvManagement: false });
     const airing = await session.programDetails!(programId);
+    assert.equal(airing.channel.name, 'Station');
     const find = () => session.recordingForProgram!(airing);
     assert.equal((await find())?.id, capture.Id);
     const first = await session.listRecordings!(0, 3);
     assert.deepEqual(first.entries.map(row => row.id), [other.Id, capture.Id]);
     assert.equal(first.next, 1);
+    mode = 'gap';
+    await assert.rejects(session.listRecordings!(first.next, 3), /response/);
+    mode = '';
     const second = await session.listRecordings!(first.next, 3);
     assert.deepEqual(second.entries.map(row => row.id), [archive.Id]);
     assert.equal(second.next, null);
