@@ -1237,11 +1237,15 @@ test('a restored player acknowledges only the mounted transport of the current d
       window.samples++;
       if (args?.mountedControls !== undefined) {
         const bounds = selector => document.querySelector('.native-stage ' + selector)?.getBoundingClientRect();
+        const header = document.querySelector('.native-stage .native-header');
         window.mounted.push([args.mountedControls, bounds('.transport-play')?.width > 0,
-          bounds('.timeline-scrubber input')?.width > 0]);
+          bounds('.timeline-scrubber input')?.width > 0, header?.getAttribute('role'),
+          header?.hasAttribute('tabindex'), header?.hasAttribute('aria-label'),
+          ...['Stop playback', 'Open file', 'Playback settings'].map(name =>
+            bounds('.native-header button[aria-label="' + name + '"]')?.width > 0)]);
       } else if (window.mounted.length) window.acknowledged = true;
       return { title: 'Movie.mkv', time: 12, duration: 96, paused: true, ended: false,
-        restoredDocument: window.mounted.length ? undefined : 31, trackRevision: window.loaded ? 75 : 0 };
+        restoredDocument: window.mounted.length ? undefined : 31, separateHeaderControls: true, trackRevision: window.loaded ? 75 : 0 };
     } };
   });
   await page.goto('http://127.0.0.1:' + server.address().port + '/?native');
@@ -1250,7 +1254,12 @@ test('a restored player acknowledges only the mounted transport of the current d
   assert.deepEqual(await page.evaluate(() => window.mounted), []);
   await page.evaluate(() => { window.loaded = true; });
   await page.waitForFunction(() => window.acknowledged);
-  assert.deepEqual(await page.evaluate(() => window.mounted), [[31, true, true]]);
+  assert.deepEqual(await page.evaluate(() => window.mounted), [[31, true, true, 'presentation', false, false, true, true, true]]);
+  const strip = page.locator('.native-stage header[role=presentation]');
+  await strip.getByRole('heading', { name: 'Movie.mkv' }).waitFor();
+  for (const name of ['Stop playback', 'Open file', 'Playback settings']) {
+    await strip.getByRole('button', { name, exact: true }).waitFor();
+  }
 });
 
 test('native seek previews stay on the current video and abort a pending read when leaving the rail', async t => {

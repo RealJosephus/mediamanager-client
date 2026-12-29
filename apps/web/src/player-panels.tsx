@@ -43,6 +43,7 @@ export function usePlayerAction(key: 'c' | 'd' | 'i', action?: () => void, ownSt
 type Props = Partial<Record<Group, ReactNode>> & {
   notices?: Partial<Record<Group, ReactNode>>;
   title: string; stage: Stage; leading?: ReactNode; files?: ReactNode; exitPlayback?(): void; exitImmersive?(): void; wake(): void;
+  separateHeaderControls?: boolean;
   chapters?: readonly PlaybackChapter[];
   playback?: Omit<TransportProps, 'wake' | 'chapters' | 'header' | 'actions' | 'layout' | 'menuRef'>;
   logo?: string; episode?: string; audioOnly?: boolean; roomName?: string; onSyncPlay?(): void;
@@ -230,7 +231,7 @@ export function PlayerPanels(props: Props) {
   if (props.onSyncPlay) actions.room = <OsdPanelButton panel="room" label={label('room')} open={props.onSyncPlay} />;
   const subtitle = props.audioOnly ? chapterTitleAt(chapters, playback?.state.time ?? 0) : props.episode;
   const strip = playerHeader({
-    ref: header, label: title,
+    ref: header, label: title, separate: props.separateHeaderControls,
     navigation: exitImmersive ? <button className="panel-button" aria-label={t('library:musicBack')} title={t('player:exitImmersive')}
       aria-description={t('player:exitImmersive')} onClick={exitImmersive}><Icon name="back" size={24} /></button>
       : exitPlayback && <button className="panel-button" aria-label={t('player:stop')} title={t('player:stop')}

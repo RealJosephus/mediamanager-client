@@ -62,14 +62,16 @@ export function OsdPanelButton({ panel, label, open, expanded, controls, shortcu
   </button>;
 }
 
-export function playerHeader({ ref, label, title, subtitle, navigation, artwork, tools }: {
-  ref?: Ref<HTMLElement>; label: string; title: ReactNode; subtitle?: ReactNode;
+export function playerHeader({ ref, label, title, subtitle, navigation, artwork, tools, separate }: {
+  ref?: Ref<HTMLElement>; label: string; title: ReactNode; subtitle?: ReactNode; separate?: boolean;
   navigation?: ReactNode; artwork?: OsdHeaderProps['artwork']; tools?: ReactNode;
 }): OsdHeaderProps {
   return {
-    // Keep the named group focusable for Android WebView when its accessibility
-    // tree is rebuilt. The first Tab stop remains the first actual button.
-    bar: content => <header className="player-strip native-header" ref={ref} role="group" aria-label={label} tabIndex={-1}>{content}</header>,
+    // A replacement renderer can flatten the named group, hiding all actions
+    // from a screen reader. Keep the actual heading and buttons as peers.
+    bar: content => separate
+      ? <header className="player-strip native-header" ref={ref} role="presentation">{content}</header>
+      : <header className="player-strip native-header" ref={ref} role="group" aria-label={label} tabIndex={-1}>{content}</header>,
     navigation, artwork, title, subtitle,
     tools: content => <>{tools}<div className="player-tools">{content}</div></>,
     identity: content => <div className="osd-title">{content}</div>,

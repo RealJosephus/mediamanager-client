@@ -742,7 +742,13 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
                 (movie != null && networkView == null && !movie.failed && !movie.expired() && optLong("trackRevision") > 0 && optBoolean("seekable")))
             safeAreaPixels?.let { area -> put("safeAreaPixels", area) }
             put("keepControlsVisible", accessibility?.isTouchExplorationEnabled == true)
-            if (restoredPanel != null && !restoredControlsReady) put("restoredDocument", restoredRevision)
+            if (restoredPanel != null) {
+                // Some replacement WebViews expose a named, focusable parent as one
+                // node even when the child buttons are visible. Keep them separate
+                // for this document, including services attached after acknowledgement.
+                put("separateHeaderControls", true)
+                if (!restoredControlsReady) put("restoredDocument", restoredRevision)
+            }
             put("immersiveAvailable", available)
             put("immersiveActive", sentToHeadset != null || networkView != null)
             if (available) {

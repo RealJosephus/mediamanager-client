@@ -42,6 +42,7 @@ setLibraryAssetTransport(invoke);
 
 interface Status extends NativePlaybackStatus {
   restoredDocument?: number;
+  separateHeaderControls?: boolean;
   windowFullscreen?: boolean | null;
   immersiveActive?: boolean;
   headsetPanel?: boolean;
@@ -453,6 +454,7 @@ export function NativePlayerApp() {
     data-empty={!state.title || undefined} data-immersive={immersive || undefined}
     inert={state.immersiveActive} aria-label={t('player:mediaPlayer')}>
     {state.title ? <PlayerPanels stage={stage} wake={wake} title={state.title} audioOnly={audioOnly} leading={download ? undefined : returnButton}
+      separateHeaderControls={state.separateHeaderControls}
       exitImmersive={immersive ? () => void full(false) : undefined}
       exitPlayback={() => void stopOrReturn()} files={files} chapters={media?.chapters}
       quality={media?.manifest && <NativeDirectQuality key={media.revision} manifest={media.manifest} revision={media.revision}

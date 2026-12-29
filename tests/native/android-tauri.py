@@ -553,8 +553,9 @@ try:
     # Check the restored strip separately. A usable timeline does not imply
     # that the title and file actions were published to accessibility services.
     find(filename)
-    find("Open file")
-    find("Playback settings")
+    for action in ("Stop playback", "Open file", "Playback settings"):
+        control = find(action)
+        assert control.get("clickable") == "true" and control.get("enabled") == "true", action
     # Attach a persistent reader after the new renderer and its paused controls
     # are already visible. Keep UIAutomator disconnected during this check.
     with playback_screen_reader():
