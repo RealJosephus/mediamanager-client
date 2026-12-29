@@ -4,8 +4,8 @@ import { useForegroundPlayback } from '@mediamanager/app-state/music-playback';
 import { channelLabel, guideSections, programFilters, programTags, programTime, suggestedInfo, recordingDays, recordingInfo, useLiveGuide, type LiveGuide } from '@mediamanager/app-state/live-tv';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { i18n } from '@mediamanager/i18n';
-import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceMediaCard, SourceChannelEntry, SourceGuideSettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
+import { deviceTrackPreferences, useMessages } from '@mediamanager/i18n/react';
+import type { SourceMediaCard, SourceChannelEntry, SourceDisplaySettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { FlashList } from '@shopify/flash-list';
 import { useEffect, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
@@ -21,7 +21,7 @@ type Hub = Awaited<ReturnType<typeof openLibrary>>;
 type Insets = { paddingHorizontal: number; paddingVertical: number };
 type Props = { target?: SourceMediaCard; hub: Hub; slots: readonly ConnectionSlot[]; currentSlot?: string; insets: Insets;
   recordingRevisions: ReadonlyMap<string, number>; foreground: boolean;
-  guideSettings(slotId: string): SourceGuideSettings | undefined; close(): void };
+  guideSettings(slotId: string): SourceDisplaySettings | undefined; close(): void };
 
 export function LiveTv(props: Props) {
   const [chosen, choose] = useState(props.currentSlot);
@@ -42,7 +42,8 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
     if (target?.kind === 'channel') return { id: target.id, name: target.title };
     return undefined;
   });
-  const guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US', 'auto', guideSettings(slot.slotId), target,
+  const display = guideSettings(slot.slotId);
+  const guide = useLiveGuide(hub, slot.slotId, i18n.resolvedLanguage ?? 'en-US', 'auto', display, target,
     recordingRevisions.get(slot.slotId), foreground && !watching);
   const { channel, program, timer, setup, settings } = guide;
   const canRecord = slot.capabilities.includes('manageRecordings');
@@ -64,7 +65,7 @@ function Guide({ hub, target, slots, slot, insets, choose, close, guideSettings,
     const handler = BackHandler.addEventListener('hardwareBackPress', () => { onBack.current(); return true; });
     return () => handler.remove();
   }, []);
-  if (watching) return <LiveChannel key={watching.id} hub={hub} slotId={slot.slotId} channel={watching} insets={insets} close={back} />;
+  if (watching) return <LiveChannel key={watching.id} hub={hub} slotId={slot.slotId} channel={watching} insets={insets} close={back} display={display} />;
   const title = program?.title ?? timer?.title ?? target?.title ?? (channel ? channelLabel(channel) : t('library:liveTv'));
   const detail = program ?? timer;
   const tags = program && programTags(program).map(key => t(key)).join(' · ');
@@ -255,21 +256,22 @@ function Airtime({ guide, start }: { guide: LiveGuide; start?: string }) {
   </>;
 }
 
-function LiveChannel({ hub, slotId, channel, insets, close }: { hub: Hub; slotId: string; channel: SourceChannelEntry | SourceRecordingEntry; insets: Insets; close(): void }) {
+function LiveChannel({ hub, slotId, channel, insets, close, display }: { hub: Hub; slotId: string; channel: SourceChannelEntry | SourceRecordingEntry;
+  insets: Insets; close(): void; display?: SourceDisplaySettings }) {
   useForegroundPlayback(true);
-  const t = useMessages(), onClose = useRef(close);
+  const t = useMessages(), onClose = useRef(close), settings = useRef(display);
   onClose.current = close;
   const [view, show] = useState<TelevisionPlayback>({ kind: 'opening' });
   useEffect(() => {
-    const stop = tuneTelevision(hub, slotId, channel, show, () => onClose.current());
+    const stop = tuneTelevision(hub, slotId, channel, show, () => onClose.current(), settings.current, deviceTrackPreferences());
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'background') { stop(); onClose.current(); }
     });
     return () => { subscription.remove(); stop(); };
   }, [hub, slotId, channel]);
   if (view.kind === 'playing') return <VideoPlayer key={view.revision}
-    item={{ uri: view.network.stream.url, name: 'name' in channel ? channel.name : channel.title }}
-    network={view.network} insets={insets} close={close} />;
+    item={{ uri: view.network.stream.url, name: view.movie?.title ?? ('name' in channel ? channel.name : channel.title) }}
+    movie={view.movie} network={view.network} insets={insets} close={close} />;
   const error = view.kind === 'failed' ? view.error : undefined;
   return <View style={insets} className="flex-1 bg-canvas gap-3">
     <Text accessibilityRole={error ? 'alert' : 'header'} className="text-ink text-xl">

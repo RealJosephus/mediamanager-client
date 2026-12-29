@@ -1,12 +1,16 @@
 import { PlaybackRecovery } from '@mediamanager/app-state/playback-recovery';
-import { playbackFailure, recordingVideo, retryTranscode } from '@mediamanager/app-state/video';
-import type { QualityOption, SourceChannelEntry, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
+import { editionFor, playbackFailure, recordingVideo, resumeAt, retryTranscode } from '@mediamanager/app-state/video';
+import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
+import type { QualityOption, SourceChannelEntry, SourceDisplaySettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
 import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
-import type { StreamPlayback as NetworkPlayback, StreamClock as PlaybackState } from './stream-playback.ts';
+import type { StreamPlayback, StreamClock as PlaybackState } from './stream-playback.ts';
+import { openSubtitleChoice } from './subtitle-choice.ts';
+import { videoContext, type VideoResources } from './video-context.ts';
 
-type Hub = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>
+type Hub = VideoResources & Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>
   & Partial<Pick<ReturnType<typeof createLibraryHub>, 'liveMedia'>>;
+type NetworkPlayback = StreamPlayback & Partial<ReturnType<typeof videoContext>>;
 type Stream = NetworkPlayback['stream'];
 type Tracks = Parameters<NetworkPlayback['observe']>[1];
 type Restore = Pick<NetworkPlayback, 'levels' | 'delays' | 'restoreAudio' | 'restoreSubtitle' | 'restoreRendition' | 'paused' | 'position'> &
@@ -24,30 +28,32 @@ type Session = {
 
 export type TelevisionPlayback =
   | { kind: 'opening' }
-  | { kind: 'playing'; network: NetworkPlayback; revision: number }
+  | { kind: 'playing'; network: NetworkPlayback; revision: number; movie?: LibraryMovie }
   | { kind: 'failed'; error: ReturnType<typeof playbackFailure> | 'library:recordingError'; retry(): void; transcode?: () => void };
 
 /** A tuner is opened once. A recording uses the ordinary video negotiation
  * path. Only an explicit decoder retry may reuse a playback session. */
 export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntry | SourceRecordingEntry,
-  render: (view: TelevisionPlayback) => void, ended: () => void) {
+  render: (view: TelevisionPlayback) => void, ended: () => void, settings?: SourceDisplaySettings, preferences?: TrackPreferences) {
   const recording = 'inProgress' in item ? item : undefined;
   let video: LibraryMovie | undefined;
   let onDemand = !!recording && !recording.inProgress;
   const supported = ['application/vnd.apple.mpegurl'];
   let active: Session | undefined, revision = 0, closed = false;
   let recovery = new PlaybackRecovery();
-  let restore: Restore = { position: onDemand ? recording!.position : 0 };
+  let restore: Restore = { position: onDemand ? Math.max(0, recording!.position - (settings?.resumeRewindSeconds ?? 0)) : 0 };
 
   function report(session: Session, event: 'start' | 'progress' | 'stop') {
     const { state, stream } = session;
-    const completed = !stream.isLive && !!state?.ended;
+    const archived = onDemand && !stream.isLive;
+    const completed = archived && !!state?.ended;
     const position = completed && state && state.duration > 0 ? state.duration : state?.time ?? restore.position;
     const tracks = session.read?.().catch(() => undefined);
     const paused = state?.paused ?? true;
     session.reports = session.reports.catch(() => {}).then(async () => {
       session.selected = await tracks ?? session.selected;
-      return hub.update(stream.id, event, position, paused, session.selected, completed);
+      return hub.update(stream.id, event, position, paused, session.selected, completed,
+        archived ? state?.duration : undefined, state?.levels);
     });
     return session.reports;
   }
@@ -75,12 +81,18 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
     const stale = () => closed || revision !== generation;
     render({ kind: 'opening' });
     try {
-      if (recording?.hasVideoDetails && !video) {
+      if (recording?.hasVideoDetails && (!video || video.growingRecording)) {
         const detail = await recordingVideo(slotId, recording.id, (id, slot) => hub.details(id, undefined, slot));
         if (stale()) return;
+        // A manual retry can cross the end of a recording. Reauthorize the
+        // archived cut before reusing a position, track or quality choice.
+        if (!video || video.versionId !== detail.versionId || !detail.growingRecording) {
+          const defaults = preferredTracks(editionFor(detail)?.tracks, preferences);
+          restore = { position: resumeAt(detail, settings), mediaSourceId: detail.versionIdIsPlaceholder ? undefined : detail.versionId,
+            restoreAudio: defaults.audio, restoreSubtitle: defaults.subtitle, levels: restore.levels, paused: restore.paused };
+        }
         video = detail;
         onDemand = !video.growingRecording;
-        restore = { position: video.position, mediaSourceId: video.versionIdIsPlaceholder ? undefined : video.versionId };
       }
       if (!localRecovery) {
         const { position, mediaSourceId, quality, restoreAudio, restoreSubtitle } = restore;
@@ -104,6 +116,11 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
       if (!active) throw Error('cancelled');
       const session = active;
       const { stream } = session;
+      const choice = video && onDemand && !stream.isLive ? await openSubtitleChoice(hub, stream, {
+        mediaSourceId: restore.mediaSourceId, subtitleStreamIndex: restore.restoreSubtitle, delays: restore.delays,
+      }) : undefined;
+      if (stale()) return;
+      if (stream.accessSignal?.aborted) throw Error('forbidden');
       let retiring = false;
       const valid = () => !stale() && !retiring && active === session;
       type Switch = Parameters<NonNullable<NetworkPlayback['switchStream']>>[0];
@@ -136,13 +153,15 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         else if (!retry) { failed(reason, stream); return; }
         await open(change ? undefined : stream);
       }
-      render({ kind: 'playing', revision: generation, network: {
+      render({ kind: 'playing', revision: generation, movie: video, network: {
         stream, localRecovery, refreshStream: hub.refreshStream, liveMedia: recording ? undefined : hub.liveMedia,
         position: restore.position, paused: restore.paused,
-        restoreAudio: restore.restoreAudio, restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
+        restoreAudio: !restore.mediaSourceId || restore.mediaSourceId === stream.mediaSourceId ? restore.restoreAudio : undefined,
+        restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
+        ...(video && !stream.isLive && videoContext(hub, video, stream)), ...choice,
         restoreRendition: restore.restoreRendition,
         beginSeek: () => recovery.beginSeek(),
-        switchStream: onDemand && !stream.isLive && !stream.protectedContent
+        switchStream: onDemand && !stream.isLive && !stream.protectedContent && !video?.protectedContent
           ? (change, delays, levels) => replace(undefined, delays, levels, change) : undefined,
         failed: (reason, delays, levels) => { void replace(reason, delays, levels); },
         observe(state, read) {

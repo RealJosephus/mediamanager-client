@@ -11,16 +11,30 @@ const tracks = async () => ({ audio: 2, subtitle: -1 });
 const delays = { audio: 20, subtitle: -30 }, levels = { rate: 1.25, volume: 74, muted: true };
 const edition = 'Cut-B';
 const quality = { id: 'low', label: 'Low', original: false, bitrate: 300000, deliveryKind: 'transcode' as const };
+const unused = {
+  async readDanmakuSidecar() { throw Error('Unexpected comments'); },
+  async subtitleFonts() { throw Error('Unexpected fonts'); },
+  async subtitlePair() { throw Error('Unexpected subtitle preference'); },
+};
 
 function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, live = false,
-  details: Hub['details'] = async () => { throw Error('A standalone recording cannot use the catalog'); }) {
+  details: Hub['details'] = async () => { throw Error('A standalone recording cannot use the catalog'); },
+  settings?: Parameters<typeof tuneTelevision>[5], preferences?: Parameters<typeof tuneTelevision>[6]) {
   const calls: Parameters<Hub['prepare']>[] = [];
   const reports: Parameters<Hub['update']>[] = [];
   const views: TelevisionPlayback[] = [];
+  const resources: string[] = [];
   let ended = 0;
   let ready: Promise<void> | undefined, released: Promise<void> | undefined;
   const hub: Hub = {
     details,
+    async readDanmakuSidecar(slot, reference) { return slot + '/' + reference; },
+    async subtitleFonts(id) { resources.push('fonts/' + id); return []; },
+    async subtitlePair(id, value) {
+      resources.push((value === undefined ? 'read/' : 'save/') + id);
+      return { primary: 4, secondary: 3, primaryDelay: 100, secondaryDelay: -50,
+        layout: { mode: 'bar', lock: 'primary', primaryMargin: 8, secondaryMargin: -3 } };
+    },
     async prepare(...args) {
       calls.push(args);
       const id = 'stream-' + calls.length;
@@ -28,7 +42,7 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
       const options = args[4], low = options?.qualityId === 'low';
       return { id, url: 'https://media.example/' + id, mediaSourceId: edition, hasAudio: true, ...(live && { isLive: true as const }),
         audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }], audioIndex: options?.audioStreamIndex ?? 1,
-        serverAudioSelection: true, subtitleIndices: [3], externalSubtitles: [],
+        serverAudioSelection: true, subtitleIndices: [3, 4], externalSubtitles: [],
         playMethod: low ? 'Transcode' : 'DirectPlay', isHls: low,
         qualities: [{ id: 'original', label: 'Original', original: true }, quality],
         selectedQualityId: low ? 'low' : 'original', recovery: { alternatives: [] } };
@@ -37,13 +51,13 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     async prepareLiveChannel() { throw Error('A recording does not own a tuner'); },
     async refreshStream() { throw Error('Unscheduled refresh'); },
   };
-  const close = tuneTelevision(hub, 'slot', item, view => views.push(view), () => ended++);
+  const close = tuneTelevision(hub, 'slot', item, view => views.push(view), () => ended++, settings, preferences);
   function network() {
     const view = views.at(-1);
     assert.ok(view?.kind === 'playing');
     return view.network;
   }
-  return { calls, reports, views, network, close, ended: () => ended,
+  return { calls, reports, views, network, resources, close, ended: () => ended,
     holdRelease(promise: Promise<void>) { released = promise; },
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
@@ -51,6 +65,7 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
 test('a tuned channel describes its input through the bound session', async () => {
   const views: TelevisionPlayback[] = [];
   const hub: Hub = {
+    ...unused,
     async details() { throw Error('Unexpected video'); },
     async prepare() { throw Error('Unexpected recording'); },
     async refreshStream() { throw Error('Unexpected refresh'); },
@@ -101,6 +116,70 @@ test('a recording that finished in the guide opens the current episode edition a
   pending.resolve(detail);
   await setImmediate();
   assert.equal(cancelled.calls.length, 0);
+});
+
+test('a guide retry reauthorizes the archived version and applies its playback, language and dual subtitle settings', async () => {
+  const row = { ...replay, hasVideoDetails: true, inProgress: true };
+  const detail = { id: row.id, slotId: 'slot', title: 'Archived', overview: '', type: 'episode' as const,
+    versionId: edition, seasonId: 'season', seriesId: 'show', duration: 60, position: 17,
+    chapters: [{ start: 5, title: 'Opening' }], segments: [{ start: 20, end: 29, kind: 'commercial' as const }],
+    timelinePreview: { kind: 'images' as const, aspectRatio: 1.5, frames: [{ time: 4, url: 'https://media.example/sheet.jpg' }] },
+    canReadDanmakuSidecar: true, playbackSettings: { skipBackSeconds: 7, skipForwardSeconds: 42, commercialSkip: 'ask' as const },
+    versions: [{ id: edition, position: 17, duration: 60, name: 'Selected', chapters: [], tracks: [
+      { kind: 'audio' as const, index: 1, language: 'ja' }, { kind: 'audio' as const, index: 2, language: 'zh' },
+      { kind: 'subtitle' as const, index: 3, language: 'ja', title: 'Dialog' },
+      { kind: 'subtitle' as const, index: 4, language: 'zh', title: 'Translated' },
+    ] }] };
+  let queries = 0;
+  const run = setup(row, false, async () => ++queries === 1 ? { ...detail, growingRecording: true } : detail,
+    { ...detail.playbackSettings, autoplayNext: false, hidePlayedInLatest: false, resumeRewindSeconds: 5 },
+    { uiLocale: 'en-US', audioLanguage: 'zh', subtitleLanguage: 'ja', subtitleMode: 'Always', preferAudio: true, preferSubtitles: true });
+  await setImmediate();
+  const loading = run.network();
+  assert.equal(loading.position, 0);
+  assert.equal(run.calls[0]![4]!.growingRecording, true);
+  assert.equal(run.calls[0]![4]!.watchItem, undefined);
+  assert.deepEqual(run.resources, []);
+  loading.observe(state, async () => ({ audio: 1, subtitle: -1 }));
+  loading.failed?.('media-decoder', delays, levels);
+  await setImmediate();
+  const failure = run.views.at(-1);
+  assert.ok(failure?.kind === 'failed');
+  failure.retry();
+  await setImmediate();
+  const archived = run.network(), request = run.calls[1]![4]!;
+  assert.equal(queries, 2);
+  assert.equal(archived.position, 12);
+  assert.equal(archived.paused, true);
+  assert.equal(request.growingRecording, undefined);
+  assert.equal(request.watchItem?.seasonId, 'season');
+  assert.equal(request.audioStreamIndex, 2);
+  assert.equal(request.subtitleStreamIndex, 3);
+  assert.equal(archived.restoreSubtitle, 4);
+  assert.equal(archived.delays?.secondaryIndex, 3);
+  assert.equal(archived.delays?.secondary, -50);
+  assert.equal(archived.subtitleLabels?.get(4)?.title, 'Translated');
+  assert.equal(archived.playbackSettings, detail.playbackSettings);
+  assert.equal(archived.chapters, detail.chapters);
+  assert.equal(archived.timelinePreview, detail.timelinePreview);
+  assert.equal(archived.segments, detail.segments);
+  assert.equal(await archived.comments?.readSidecar?.(new AbortController().signal), 'slot/episode');
+  await archived.subtitleFonts!();
+  await archived.saveSubtitlePair!(null);
+  assert.deepEqual(run.resources, ['read/stream-2', 'fonts/stream-2', 'save/stream-2']);
+  archived.observe({ ...state, levels, ended: true }, tracks);
+  await setImmediate();
+  assert.deepEqual(run.reports.at(-1), ['stream-2', 'stop', 60, true, await tracks(), true, 60, levels]);
+  run.close();
+});
+
+test('the current EOF of a seekable growing file is not an archived completion', async () => {
+  const run = setup({ ...replay, inProgress: true });
+  await setImmediate();
+  run.network().observe({ ...state, ended: true }, tracks);
+  await setImmediate();
+  assert.deepEqual(run.reports, [['stream-1', 'stop', 23, true, await tracks(), false, undefined, undefined]]);
+  run.close();
 });
 
 test('a growing recording negotiates again after a failure and never reports its live window as completed', async () => {
@@ -173,7 +252,7 @@ test('television recording switches audio and quality in order and reports a com
   assert.deepEqual(run.reports.map(([id, event]) => [id, event]), [1, 2, 3].flatMap(n => [
     ['stream-' + n, 'start'], ['stream-' + n, 'stop'],
   ]));
-  assert.deepEqual(run.reports.at(-1), ['stream-3', 'stop', 60, true, { audio: 1, subtitle: -1 }, true]);
+  assert.deepEqual(run.reports.at(-1), ['stream-3', 'stop', 60, true, { audio: 1, subtitle: -1 }, true, 60, undefined]);
 });
 
 test('recording recovery reuses local sessions, retires failed sessions, and discards late replacement streams', async () => {
@@ -194,7 +273,7 @@ test('recording recovery reuses local sessions, retires failed sessions, and dis
   await setImmediate();
   assert.equal(run.calls.length, 2);
   assert.equal(run.calls[1]![4]?.mediaSourceId, edition);
-  assert.deepEqual(run.reports.at(-1), ['stream-1', 'stop', 23, true, await tracks(), false]);
+  assert.deepEqual(run.reports.at(-1), ['stream-1', 'stop', 23, true, await tracks(), false, 60, undefined]);
   run.close();
   pending.resolve();
   await setImmediate();
