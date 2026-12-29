@@ -7,7 +7,7 @@ import { commentDefaults, commentOptions, commentPreferenceKey, commentWrites, d
 import { RuleFileError } from '@mediamanager/app-state/schema-fields';
 import { i18n, type MessageKey } from '@mediamanager/i18n';
 import { useMessages } from '@mediamanager/i18n/react';
-import { pluginInputValues, restoreSchemaValues, type DanmakuFilterRule, type DanmakuMatch,
+import { pluginInputValues, restoreSchemaValues, type DanmakuFilterRule, type DanmakuFingerprint, type DanmakuMatch,
   type DanmakuMatches, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { File } from 'expo-file-system';
 import { memo, useEffect, useRef, useState } from 'react';
@@ -24,7 +24,8 @@ import { localFingerprint, openComments, providers as installed, type CommentSes
 
 type Panel = 'main' | 'xml' | 'online' | 'connection' | 'filters' | 'appearance';
 type CommentSource = { kind: 'xml'; file: File | string } | { kind: 'server'; reference?: string }
-  | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues };
+  | { kind: 'online'; match: DanmakuMatch; values: SourcePluginFieldValues }
+  | { kind: 'direct'; fingerprint: DanmakuFingerprint; values: SourcePluginFieldValues };
 const settingsFile = { id: 'filters', kind: 'rule-io', label: localText('danmaku:filter'), ruleFormat: 'json' } as const;
 function Input({ label, value, change, disabled, numeric = false, url = false }: {
   label: string; value: string; change(value: string): void; disabled: boolean; numeric?: boolean; url?: boolean;
@@ -185,8 +186,9 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
     if (signal.aborted) return;
     const prefs = currentSettings.current;
     const match = source.kind === 'online' ? source.match : undefined;
-    const n = await session.call<number>('load', { ...media.fingerprint, durationSeconds: duration || media.fingerprint.durationSeconds,
-      sidecarXmlText: xml }, source.kind === 'online' ? source.values : {}, match, prefs.rules, prefs.layout);
+    const fingerprint = source.kind === 'direct' ? source.fingerprint : media.fingerprint;
+    const n = await session.call<number>('load', { ...fingerprint, durationSeconds: duration || fingerprint.durationSeconds,
+      sidecarXmlText: xml }, 'values' in source ? source.values : {}, match, prefs.rules, prefs.layout);
     if (signal.aborted) return;
     lastSource.current = { media, provider, source };
     setSelected(match?.id); display(session, n, prefs);
@@ -194,11 +196,18 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
   function find(method: 'search' | 'match') {
     run(async (session, signal) => {
       resetMatches();
+      if (/^[a-z][\w+.-]*:\/\//i.test(query.trim())) throw Error('query');
       const values = pluginInputValues(schema, fields);
       const file = method === 'match' && media.localUri ? await localFingerprint(media.localUri) : undefined;
       if (signal.aborted) return;
-      const result = await session.call<DanmakuMatches>('find', { ...media.fingerprint, ...file, title: query.trim(),
-        durationSeconds: duration || media.fingerprint.durationSeconds, episodeNumber: episode ? Number(episode) : undefined }, values, method);
+      const fingerprint = { ...media.fingerprint, ...file, title: query.trim(),
+        durationSeconds: duration || media.fingerprint.durationSeconds, episodeNumber: episode ? Number(episode) : undefined };
+      if (!session.canFindMatches) {
+        await load(session, signal, { kind: 'direct', fingerprint, values });
+        if (!signal.aborted) await session.storage.set('connection', JSON.stringify(values));
+        return;
+      }
+      const result = await session.call<DanmakuMatches>('find', fingerprint, values, method);
       if (signal.aborted) return;
       await session.storage.set('connection', JSON.stringify(values));
       if (signal.aborted) return;
@@ -308,7 +317,8 @@ export const DanmakuControls = memo(function DanmakuControls({ media, duration, 
               <Input label={t('danmaku:searchTitle')} value={query} disabled={busy || restoring} change={v => { setQuery(v); resetMatches(); }} />
               <Input label={t('danmaku:episode')} value={episode} numeric disabled={busy || restoring} change={v => { setEpisode(v); resetMatches(); }} />
               <Action focusable={!restoring} label={t(media.localUri ? 'danmaku:match' : 'danmaku:matchDetails')} disabled={lookupDisabled} press={() => find('match')} />
-              <Action focusable={!restoring} label={t('danmaku:search')} disabled={lookupDisabled} press={() => find('search')} />
+              {client.current?.canFindMatches && <Action focusable={!restoring} label={t('danmaku:search')}
+                disabled={lookupDisabled} press={() => find('search')} />}
               {matches?.slice(page, page + 12).map(match => <Action focusable={!restoring} label={match.label} key={match.id} disabled={unavailable}
                 checked={match.id === selected} press={() => run((s, signal) => load(s, signal, {
                   kind: 'online', match, values: pluginInputValues(schema, fields),

@@ -6,6 +6,23 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, type QualityOption } from '../../packages/plugin-sdk/src/index.ts';
 import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/portable-plugin.mjs';
+import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
+
+test('standalone comment packages can consume a fingerprint without a search operation', async () => {
+  const { manifest, code, exports } = await portablePlugin('tests/tv/plugin-fixtures/direct-comments/manifest.json');
+  assert.deepEqual(exports, ['fetchDanmakuComments', 'filterDanmakuComments']);
+  const registry = createPluginRuntimeRegistry([{
+    manifest, loadModule: () => import('data:text/javascript;base64,' + Buffer.from(code).toString('base64')),
+  }]);
+  const fingerprint = { title: 'Moon', episodeNumber: 7, prefixMd5: 'a'.repeat(32) };
+  await assert.rejects(registry.fetchDanmaku(manifest.id, fingerprint), /forbidden/);
+  await registry.setPluginEnabled(manifest.id, true);
+  const timeline = await registry.fetchDanmaku(manifest.id, fingerprint);
+  assert.equal(timeline.length, 2);
+  const visible = await registry.filterDanmaku(manifest.id, timeline, [{ id: 'hide', kind: 'keyword', enabled: true, pattern: 'blocked' }]);
+  assert.deepEqual(visible.map(item => item.text), ['Moon 7 aaaa en-US']);
+  await registry.disposeAll();
+});
 
 test('browser and Hermes provider inputs are standalone modules exposing only SDK operations', async () => {
   const programs = await webPrograms();

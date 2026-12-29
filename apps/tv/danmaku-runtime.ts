@@ -31,8 +31,8 @@ export async function openComments(provider: CommentProvider, scope: string, loc
     (url, headers, delivery) => access?.authorize(url, headers, delivery) === true, true);
   const port = openPluginPort(tvPluginHost, provider, service, dispose, grant);
   try {
-    await port.call('initialize', { appVersion: version, locale, deviceId: 'host-runtime' });
-    return { ...port, storage, async call<T>(method: string, ...args: unknown[]): Promise<T> {
+    const info = await port.call<{ canFindMatches: boolean } | undefined>('initialize', { appVersion: version, locale, deviceId: 'host-runtime' });
+    return { ...port, storage, canFindMatches: info?.canFindMatches === true, async call<T>(method: string, ...args: unknown[]): Promise<T> {
       if (method !== 'find' && method !== 'load') return port.call<T>(method, ...args);
       if (access) throw Error('busy');
       access = providerAccess(provider.manifest, args[1] as SourcePluginFieldValues);

@@ -1534,7 +1534,7 @@ export interface DanmakuPlugin {
   filterComments?(
     comments: readonly DanmakuComment[],
     rules: readonly DanmakuFilterRule[],
-  ): readonly DanmakuComment[];
+  ): readonly DanmakuComment[] | Promise<readonly DanmakuComment[]>;
 }
 
 export interface VideoMaskDescriptor {

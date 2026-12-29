@@ -1,0 +1,8 @@
+{
+  "id": "direct-comments",
+  "slot": "danmaku",
+  "name": "Direct comments",
+  "version": "1.0.0",
+  "entry": "src/comments.mjs",
+  "defaultEnabled": false
+}

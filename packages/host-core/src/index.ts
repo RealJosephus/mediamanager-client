@@ -510,7 +510,7 @@ export interface RawPluginModuleExports {
   beginConnectionFlow?: SourcePlugin['beginConnectionFlow'];
   fetchDanmakuComments?: DanmakuPlugin['fetchComments'];
   findDanmakuMatches?: DanmakuPlugin['findMatches'];
-  filterDanmakuComments?(comments: readonly DanmakuComment[], rules: readonly DanmakuFilterRule[]): readonly DanmakuComment[] | Promise<readonly DanmakuComment[]>;
+  filterDanmakuComments?: DanmakuPlugin['filterComments'];
   describeVideoMask?: VideoMaskPlugin['describeMask'];
   describeSpatialDepth?: SpatialDepthPlugin['describeDepth'];
   listPlaybackFilters?: PlaybackFilterPlugin['listPlaybackFilters'];

@@ -11,6 +11,10 @@ const manifestModules = import.meta.glob<Record<string, unknown>>(
 
 declare const __MM_PROGRAMS__: Record<string, { file: string; exports: readonly string[]; pages: Record<string, string> }>;
 
+export function providesPluginMethod(id: string, method: keyof RawPluginModuleExports) {
+  return __MM_PROGRAMS__[id]?.exports.includes(method) === true;
+}
+
 export function installedPlaybackPackages() {
   // Depth descriptors are packaged in their own catalog, separate from the provider workers.
   return Object.values(manifestModules).filter(manifest => typeof manifest.id === 'string'

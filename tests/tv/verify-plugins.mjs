@@ -303,7 +303,7 @@ try {
   const fixture = path.join(import.meta.dirname, 'plugin-fixtures/alternate-source');
   const raw = spawnSync(driver, [path.join(fixture, 'provider.mjs')], { encoding: 'utf8' });
   assert.equal(raw.status, 1); assert.match(raw.stderr, /Invalid plugin bytecode/);
-  const fixtures = ['alternate-shader', 'alternate-filter'].map(name => path.join(import.meta.dirname, 'plugin-fixtures', name));
+  const fixtures = ['alternate-shader', 'alternate-filter', 'direct-comments'].map(name => path.join(import.meta.dirname, 'plugin-fixtures', name));
   const compiled = [fixture, ...fixtures].map(dir => path.join(dir, 'manifest.json')), discovered = [];
   for (const dir of await readdir(dirs, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
@@ -659,6 +659,17 @@ try {
   await reopened.close(); await second.close();
 
   const programs = tvPlaybackPrograms(effects);
+  const [comments] = programs.danmaku;
+  const direct = commentPort(await open(comments.bytecode()), async () => { throw Error('Unexpected service'); }, () => {});
+  try {
+    const info = await direct.call('initialize', { appVersion: '1', locale: 'en-US', deviceId: 'player' });
+    assert.equal(info.canFindMatches, false);
+    const fp = { title: 'Moon', episodeNumber: 7, prefixMd5: 'a'.repeat(32) };
+    const rules = [{ id: 'hide', kind: 'keyword', enabled: true, pattern: 'blocked' }];
+    assert.equal(await direct.call('load', fp, {}, undefined, rules), 1);
+    assert.deepEqual((await direct.call('window', 3)).map(row => row.text), ['Moon 7 aaaa en-US']);
+    assert.equal(await direct.call('filter', []), 2);
+  } finally { await direct.close(); }
   const shaderOwner = scope => tvShaderCatalog(programs['video-shader'], scope, host, (id, slot) => store.scopedPluginStorage(id, slot), '1', 'en-US');
   const shaders = shaderOwner('first'), otherShaders = shaderOwner('second');
   const passes = await shaders.passes('shader-pack', 'hq');

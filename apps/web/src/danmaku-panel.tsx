@@ -42,6 +42,7 @@ interface PlaybackComments {
 }
 
 type CommentRequest = { source: 'online' | 'file' | 'panel' | 'retry' | 'match'; id?: string };
+type CommentPlugin = RegisteredPluginStatus & { canFindMatches: boolean };
 type CommentError = CommentRequest & { message: MessageKey };
 const pageSize = 12;
 
@@ -91,7 +92,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   const t = useMessages(), client = useRef<ReturnType<typeof openPluginWorker>>(null);
   const closePanel = useClosePlayerPanel(), group = useId();
   const [choosing, setChoosing] = useState(false), [automaticStatus, setAutomaticStatus] = useState<MessageKey>();
-  const [plugins, setPlugins] = useState<RegisteredPluginStatus[]>([]), [plugin, setPlugin] = useState<RegisteredPluginStatus>();
+  const [plugins, setPlugins] = useState<CommentPlugin[]>([]), [plugin, setPlugin] = useState<CommentPlugin>();
   const [writes] = useState(commentWrites);
   const [saveError, setSaveError] = useState(false);
   const [page, setPage] = useState(0);
@@ -125,7 +126,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       subtitleRows: rows || 0 };
   }
 
-  async function activate(worker: ReturnType<typeof openPluginWorker>, next: RegisteredPluginStatus) {
+  async function activate(worker: ReturnType<typeof openPluginWorker>, next: CommentPlugin) {
     await writes.flush();
     if (client.current !== worker) return;
     const saved = await worker.call('activateDanmaku', next.id, scope);
@@ -162,7 +163,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
       } catch { /* An optional server companion may not exist for this episode. */ }
     }
     if (client.current !== worker) return;
-    await matchAutomatically(worker, pluginInputValues(next.manifest.uiSchema, fields));
+    await matchAutomatically(worker, pluginInputValues(next.manifest.uiSchema, fields), next.canFindMatches);
   }
 
   useLayoutEffect(() => {
@@ -197,10 +198,10 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
   const schema = plugin?.manifest.uiSchema;
   const serviceValues = () => pluginInputValues(schema, values);
   async function load(worker: ReturnType<typeof openPluginWorker>, match?: DanmakuMatch, xml?: File | string,
-    fields: SourcePluginFieldValues = match ? serviceValues() : {}, serverFile?: string) {
-    const fp = typeof xml === 'string' ? { ...fingerprint, sidecarXmlText: xml } : fingerprint;
+    fields: SourcePluginFieldValues = match ? serviceValues() : {}, serverFile?: string, direct?: DanmakuFingerprint) {
+    const fp = typeof xml === 'string' ? { ...fingerprint, sidecarXmlText: xml } : direct ?? fingerprint;
     const { timeline, visible } = await worker.call('loadDanmaku', fp, fields, selection.current.settings.rules,
-      match, typeof xml === 'string' ? undefined : xml);
+      match, typeof xml === 'string' ? undefined : xml, direct ? media : undefined);
     if (client.current !== worker) return;
     selection.current.timeline = timeline;
     selection.current.match = match;
@@ -209,13 +210,14 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     setComments(visible); setSelected(match?.id); setRendererFailed(false);
   }
   async function lookup(worker: ReturnType<typeof openPluginWorker>, method: 'match' | 'search',
-    fields: SourcePluginFieldValues, automatic: boolean) {
+    fields: SourcePluginFieldValues, automatic: boolean, canFindMatches = plugin?.canFindMatches) {
     setMatches(undefined); setSelected(undefined);
     const fp = automatic ? fingerprint : { ...fingerprint, title: query.trim(), episodeNumber: episode ? Number(episode) : undefined };
     // A native stream can use its address as the fallback title. Never send that address to a comment service.
     if (/^[a-z][\w+.-]*:\/\//i.test(fp.title.trim())) throw Error('query');
     const info = method === 'match' ? await readFingerprint?.().catch(() => undefined) : undefined;
     if (worker !== client.current) return;
+    if (!canFindMatches) return load(worker, undefined, undefined, fields, undefined, { ...fp, ...info });
     const result = await worker.call('findDanmaku', { ...fp, ...info }, fields, method, method === 'match' ? media : undefined);
     if (worker !== client.current) return;
     if (automatic && !result.matches.length) {
@@ -227,8 +229,9 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
     if (match) await load(worker, match, undefined, fields);
     else if (automatic && result.matches.length) setChoosing(true);
   }
-  async function matchAutomatically(worker: ReturnType<typeof openPluginWorker>, fields: SourcePluginFieldValues) {
-    try { await lookup(worker, 'match', fields, true); }
+  async function matchAutomatically(worker: ReturnType<typeof openPluginWorker>, fields: SourcePluginFieldValues,
+    canFindMatches = plugin?.canFindMatches) {
+    try { await lookup(worker, 'match', fields, true, canFindMatches); }
     catch (reason) { if (client.current === worker) setAutomaticStatus(errorKey(reason)); }
   }
   function changeQuery() {
@@ -331,7 +334,7 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
           if (busy) return;
           const submitter = (event.nativeEvent as SubmitEvent).submitter;
           if (submitter instanceof HTMLButtonElement) followResults(submitter);
-          const method = submitter?.getAttribute('value') === 'match' ? 'match' : 'search';
+          const method = !plugin.canFindMatches || submitter?.getAttribute('value') === 'match' ? 'match' : 'search';
           run(worker => lookup(worker, method, serviceValues(), false), 'online');
         }}>
           {schema && <PluginFields key={plugin.id} scope={plugin.id + '/' + scope} schema={schema} locale={i18n.resolvedLanguage ?? i18n.language}
@@ -345,8 +348,9 @@ function DanmakuSession({ stage, maskSource, fingerprint, clock, levels, host, s
               onChange={event => { setEpisode(event.target.value); changeQuery(); }} /></label>
           </div>
           <div className="danmaku-actions">
-            <button type="submit" className="primary" aria-disabled={busy}>{t('danmaku:search')}</button>
-            <button type="submit" value="match" className="secondary" aria-disabled={busy}>{t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
+            {plugin.canFindMatches && <button type="submit" className="primary" aria-disabled={busy}>{t('danmaku:search')}</button>}
+            <button type="submit" value="match" className={plugin.canFindMatches ? 'secondary' : 'primary'} aria-disabled={busy}>
+              {t(media || readFingerprint ? 'danmaku:match' : 'danmaku:matchDetails')}</button>
           </div>
         </form>
         {request?.source === 'online' && <CommentFeedback role="status">{t('danmaku:loading')}</CommentFeedback>}
