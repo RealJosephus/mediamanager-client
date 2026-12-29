@@ -21,6 +21,7 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
     private var expiry: DispatchWorkItem?
     private var tick: DispatchWorkItem?
     private var restoring = false
+    private var deadline: UInt64?
     private(set) var started = false
 
     init(view: TVPlaybackView, revision: Int, live: Bool, state: [String: Any], promise: Promise) {
@@ -37,8 +38,15 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         return seconds
     }
     private var linear: Bool { duration == nil || state["seekable"] as? Bool != true }
+    var expired: Bool {
+        guard let deadline else { return false }
+        return Date().timeIntervalSince1970 * 1000 >= Double(deadline)
+    }
 
     func start(on player: OpaquePointer, in picture: UIView, expiresAtMs: Double) -> Bool {
+        guard let end = UInt64(exactly: expiresAtMs) else { return false }
+        deadline = end == 0 ? nil : end
+        guard !expired else { return false }
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .moviePlayback)
@@ -62,7 +70,8 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         controller.delegate = self
         ready = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
             DispatchQueue.main.async {
-                guard let self, self.controller === controller, self.ready != nil, controller.isPictureInPicturePossible else { return }
+                guard let self, self.controller === controller, self.ready != nil, controller.isPictureInPicturePossible,
+                      self.view?.refreshPicture(self) == true else { return }
                 self.ready = nil
                 controller.startPictureInPicture()
             }
@@ -73,14 +82,15 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
         }
         self.timeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 8, execute: timeout)
-        if expiresAtMs > 0 {
+        if let deadline {
             // React timers may be suspended while the system owns the picture.
             let expiry = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.view?.finishPicture(self, close: true)
             }
             self.expiry = expiry
-            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, expiresAtMs / 1000 - Date().timeIntervalSince1970), execute: expiry)
+            let end = timespec(tv_sec: Int(deadline / 1000), tv_nsec: Int(deadline % 1000) * 1_000_000)
+            DispatchQueue.main.asyncAfter(wallDeadline: DispatchWallTime(timespec: end), execute: expiry)
         }
         return true
     }
@@ -134,15 +144,14 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
 
     private func refresh() {
         tick?.cancel()
-        view?.refreshPicture(self)
-        guard controller != nil, started else { return }
+        guard controller != nil, started, !restoring, view?.refreshPicture(self) == true else { return }
         let tick = DispatchWorkItem { [weak self] in self?.refresh() }
         self.tick = tick
         DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: tick)
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
-        guard controller === self.controller else { return }
+        guard controller === self.controller, startup != nil, !restoring, view?.refreshPicture(self) == true else { return }
         started = true
         timeout?.cancel()
         startup?.resolve()
@@ -151,24 +160,30 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
-        if controller === self.controller { view?.finishPicture(self) }
+        if controller === self.controller, startup != nil { view?.finishPicture(self) }
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
         timeout?.cancel()
-        view?.finishPicture(self, close: started && !restoring && UIApplication.shared.applicationState != .active)
+        let close = started && !restoring && UIApplication.shared.applicationState != .active
+        restoring = true
+        tick?.cancel()
+        view?.finishPicture(self, close: close)
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,
                                     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        restoring = controller === self.controller && view?.window != nil
+        guard controller === self.controller else { completion(false); return }
+        restoring = view?.window != nil
         completion(restoring)
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-        guard controller === self.controller else { return }
-        try? view?.setPaused(!playing)
+        // A system command can arrive after EOF, before the next tick.
+        // Only an explicit transport action can replay a finished movie.
+        guard controller === self.controller, started, !restoring else { return }
+        view?.setPicturePaused(!playing, session: self)
         refresh()
     }
 
@@ -186,7 +201,8 @@ final class TVPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, 
     func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval interval: CMTime,
                                     completion completionHandler: @escaping () -> Void) {
         defer { completionHandler() }
-        guard controller === self.controller, !linear, let duration, interval.seconds.isFinite,
+        guard controller === self.controller, started, !restoring, view?.refreshPicture(self) == true,
+              !linear, let duration, interval.seconds.isFinite,
               let time = state["time"] as? Double, time.isFinite else { return }
         _ = try? view?.seekTrack(revision: revision, seconds: max(0, min(duration, time + interval.seconds)))
         refresh()

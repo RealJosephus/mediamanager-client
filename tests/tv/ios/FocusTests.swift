@@ -83,6 +83,17 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func waitForPicture(_ button: XCUIElement, active expected: Bool) {
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard button.exists, button.isEnabled else { return false }
+            let value = button.value as? String
+            let active = value == "1" || value?.components(separatedBy: ", ").contains("checked") == true
+            return active == expected
+        }, object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed, app.debugDescription)
+    }
+
+    @MainActor
     func exercisePictureInPicture(background: Bool, codec: String = "h264") {
         let remote = XCUIRemote.shared
         let label = "Picture in picture"
@@ -95,16 +106,7 @@ final class FocusTests: XCTestCase {
         if AVPictureInPictureController.isPictureInPictureSupported() {
             selectButton(label, type: .any)
             XCTAssertTrue(samples.waitForExistence(timeout: 12), app.debugDescription)
-            func waitForPicture(_ expected: Bool) {
-                let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    guard button.exists, button.isEnabled else { return false }
-                    let value = button.value as? String
-                    let active = value == "1" || value?.components(separatedBy: ", ").contains("checked") == true
-                    return active == expected
-                }, object: button)
-                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 12), .completed, app.debugDescription)
-            }
-            waitForPicture(true)
+            waitForPicture(button, active: true)
             let evidence = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
             evidence.name = codec + " movie in system Picture in Picture"
             evidence.lifetime = .keepAlways
@@ -125,8 +127,19 @@ final class FocusTests: XCTestCase {
             // tvOS can restore the inline renderer when the app is activated.
             if samples.exists { selectButton(label, type: .any) }
             XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
-            waitForPicture(false)
+            waitForPicture(button, active: false)
             XCTAssertFalse(samples.exists, app.debugDescription)
+            if codec == "ffv1" {
+                // A late dismissal from the first controller must not
+                // dismiss the second one or start the paused software movie.
+                selectButton(label, type: .any)
+                waitForPicture(button, active: true)
+                XCTAssertTrue(samples.waitForExistence(timeout: 10), app.debugDescription)
+                XCTAssertTrue(app.buttons["Play"].exists, app.debugDescription)
+                selectButton(label, type: .any)
+                waitForPicture(button, active: false)
+                XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
+            }
         } else {
             XCTAssertFalse(button.exists, app.debugDescription)
             print("Picture in Picture is unavailable on this device or decoder: \(metal.label)")
@@ -939,11 +952,25 @@ final class FocusTests: XCTestCase {
         print("Metal playback: \(green), paused seek: \(magenta), \(stats.label)")
         remote.press(.left)
         XCTAssertTrue(focused("Forward 5 s").waitForExistence(timeout: 5))
+        let picture = AVPictureInPictureController.isPictureInPictureSupported()
+        if picture {
+            for _ in 0..<4 { remote.press(.select) }
+            selectButton("Picture in picture", type: .any)
+            let button = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Picture in picture'")).firstMatch
+            waitForPicture(button, active: true)
+            let samples = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'avsamplebuffer' AND label CONTAINS 'h264'")).firstMatch
+            XCTAssertTrue(samples.waitForExistence(timeout: 10), app.debugDescription)
+            selectButton("Forward 5 s", activate: false)
+        }
         remote.press(.playPause)
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
         XCTAssertTrue(focused("Forward 5 s").exists, app.debugDescription)
-        for _ in 0..<6 { remote.press(.select) }
-        XCTAssertTrue(app.buttons["Replay"].waitForExistence(timeout: 10), app.debugDescription)
+        if !picture { for _ in 0..<6 { remote.press(.select) } }
+        XCTAssertTrue(app.buttons["Replay"].waitForExistence(timeout: picture ? 18 : 10), app.debugDescription)
+        if picture {
+            XCTAssertTrue(stats.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(app.buttons["Replay"].exists, app.debugDescription)
+        }
         remote.press(.playPause)
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 5))
         _ = try pixel([0, 255, 0], name: "Replayed video")

@@ -19,6 +19,7 @@ final class TVPlaybackView: ExpoView {
     let onPictureInPictureChange = EventDispatcher()
     private let picture = MetalPicture()
     private var pip: TVPictureInPicture?
+    private var endedPicture: (time: Double, duration: Double?)?
     private var pendingMetal = false
     private var player: OpaquePointer?
     private var source: String?
@@ -169,6 +170,7 @@ final class TVPlaybackView: ExpoView {
     private func releasePlayer() {
         updateIdleTimer(playing: false)
         destroyDecoder()
+        endedPicture = nil
         resumedMusicFrom = nil
         failure = nil
         attempted = false
@@ -181,7 +183,7 @@ final class TVPlaybackView: ExpoView {
 
     func pictureInPicture(revision: Int, exit: Bool, live: Bool, expiresAtMs: Double, promise: Promise) {
         guard let player, !backgrounded, window != nil, UIApplication.shared.applicationState == .active,
-              expiresAtMs.isFinite, expiresAtMs == 0 || expiresAtMs > Date().timeIntervalSince1970 * 1000,
+              expiresAtMs.isFinite, expiresAtMs <= 9_007_199_254_740_991, expiresAtMs == 0 || expiresAtMs > Date().timeIntervalSince1970 * 1000,
               let state = try? snapshot(player, statistics: false), state["trackRevision"] as? Int == revision
         else { promise.reject("ERR_TV_PIP", "The movie is no longer available"); return }
         if exit {
@@ -209,30 +211,55 @@ final class TVPlaybackView: ExpoView {
                                   "time": resumePosition, "paused": closed || resumePaused, "ended": ended])
     }
 
-    func refreshPicture(_ session: TVPictureInPicture) {
-        guard session === pip, let player else { return }
-        guard let state = try? snapshot(player, statistics: false), state["trackRevision"] as? Int == session.revision else {
+    func refreshPicture(_ session: TVPictureInPicture) -> Bool {
+        guard session === pip, !pendingMetal, let player else { return false }
+        guard let state = try? snapshot(player, statistics: false) else {
             finishPicture(session, close: true)
-            return
+            return false
+        }
+        if state["trackRevision"] as? Int != session.revision || state["ended"] as? Bool == true || session.expired {
+            finishPicture(session, last: state)
+            return false
         }
         resumePaused = state["paused"] as? Bool != false
         session.update(state)
-        let inactive = backgrounded || UIApplication.shared.applicationState != .active
-        if state["ended"] as? Bool == true { finishPicture(session, close: inactive, ended: true) }
-        else if inactive { pictureChange(session, active: true, closed: false) }
+        if session.started && (backgrounded || UIApplication.shared.applicationState != .active) {
+            pictureChange(session, active: true, closed: false)
+        }
+        return session === pip
     }
 
-    func finishPicture(_ session: TVPictureInPicture, close: Bool = false, ended: Bool = false) {
+    func setPicturePaused(_ paused: Bool, session: TVPictureInPicture) {
+        guard refreshPicture(session), let player, mm_ios_player_set_paused(player, paused) else { return }
+        resumePaused = paused
+        updateIdleTimer(playing: !paused && !backgrounded)
+    }
+
+    func finishPicture(_ session: TVPictureInPicture, close requested: Bool = false, last: [String: Any]? = nil) {
         guard session === pip, let player else { return }
+        // A system dismissal can beat the next playback tick. Read EOF
+        // before restoring Metal, which rebuilds mpv's video chain.
+        let state = last ?? (try? snapshot(player, statistics: false))
+        guard session === pip else { return }
         let inactive = backgrounded || UIApplication.shared.applicationState != .active
+        let changed = (state?["trackRevision"] as? Int).map { $0 > 0 && $0 != session.revision } ?? false
+        let ended = !changed && state?["ended"] as? Bool == true
+        let close = !changed && (requested || session.expired || ended && inactive)
+        if !changed, let state {
+            resumePaused = ended || state["paused"] as? Bool != false
+            if ended {
+                let duration = state["duration"] as? Double
+                if let duration, duration > 0 { resumePosition = duration }
+                endedPicture = (resumePosition, duration)
+                _ = mm_ios_player_set_paused(player, true)
+            }
+        }
         if !close, inactive, session.started {
             // AVKit may finish restoring the window before didBecomeActive.
             // Keep the sample renderer until Metal submissions are safe again.
             pendingMetal = true
             return
         }
-        if let state = try? snapshot(player, statistics: false) { resumePaused = state["paused"] as? Bool != false }
-        guard session === pip else { return }
         pendingMetal = false
         pip = nil
         let restored = !close && !inactive && mm_ios_player_set_sample_output(player, nil)
@@ -315,6 +342,7 @@ final class TVPlaybackView: ExpoView {
             // Prefetch alone must never replace a source. mpv identifies the
             // predecessor only after it has started the queued entry.
             if let queued = queuedMusic, (state["musicFrom"] as? NSNumber)?.uint64Value == queued.from {
+                endedPicture = nil
                 source = queued.url
                 sourcePluginId = queued.pluginId
                 mediaReferrer = ""
@@ -326,7 +354,12 @@ final class TVPlaybackView: ExpoView {
             // Keep the handover visible if the app went into the background
             // before the queue owner could observe the new decoder.
             if let resumedMusicFrom, !(state["musicFrom"] is NSNumber) { state["musicFrom"] = resumedMusicFrom }
-            if state["buffering"] as? Bool != true, let time = state["time"] as? Double, time.isFinite, time >= 0 {
+            if let endedPicture {
+                state["time"] = endedPicture.time
+                if let duration = endedPicture.duration { state["duration"] = duration }
+                state["paused"] = true
+                state["ended"] = true
+            } else if state["buffering"] as? Bool != true, let time = state["time"] as? Double, time.isFinite, time >= 0 {
                 resumePosition = time
             }
         }
@@ -353,6 +386,11 @@ final class TVPlaybackView: ExpoView {
         var state: [String: Any] = ["time": resumePosition, "duration": 0.0, "paused": true, "ended": false, "subtitleRows": 0]
         if let player {
             state = try snapshot(player, statistics: false)
+            if let pip, state["ended"] as? Bool == true || pip.expired {
+                finishPicture(pip, last: state)
+                // finishPicture can destroy or replace the decoder.
+                if self.pip !== pip { return try currentState(includeStatistics: includeStatistics) }
+            }
             state["pictureInPictureAvailable"] = pip != nil || canPresentPicture(player, state: state)
             state["pictureInPictureActive"] = pip?.started == true
             if protectedSource || pip != nil {
@@ -397,6 +435,7 @@ final class TVPlaybackView: ExpoView {
 
     func seek(_ seconds: Double) throws {
         guard let player, mm_ios_player_seek(player, seconds) else { throw playbackError("Cannot seek the video") }
+        endedPicture = nil
         resumePosition = max(0.0, seconds)
     }
 
@@ -405,7 +444,10 @@ final class TVPlaybackView: ExpoView {
         guard let player, let revision = UInt64(exactly: revision) else { return false }
         let applied = mm_ios_player_seek_track(player, revision, seconds)
         guard applied >= 0 else { throw playbackError("Cannot seek the track") }
-        if applied == 1 { resumePosition = seconds }
+        if applied == 1 {
+            endedPicture = nil
+            resumePosition = seconds
+        }
         return applied == 1
     }
 
