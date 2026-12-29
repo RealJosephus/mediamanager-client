@@ -356,6 +356,17 @@ async function checkNetworkDeadline(page) {
   const final = await stop();
   assert.equal(final.trackRevision, second.trackRevision);
   assert.equal(final.time, second.time);
+  await open(6);
+  const rewind = await at(6);
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('seek', { seconds: 0 }));
+  const beginning = await at(0);
+  assert.equal(beginning.trackRevision, rewind.trackRevision);
+  const rewound = await stop();
+  assert.equal(rewound.trackRevision, rewind.trackRevision);
+  assert.equal(rewound.time, beginning.time);
+  assert.equal(rewound.duration, rewind.duration);
+  assert.equal(rewound.paused, true);
+  assert.equal(await stop(), null);
   console.log('Native expiry preserved the paused clock, released the decoder and left the next movie alone.');
 }
 

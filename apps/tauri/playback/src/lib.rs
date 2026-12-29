@@ -6,6 +6,7 @@ use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_TRACK_REVISION: AtomicU64 = AtomicU64::new(1);
+mod clock;
 mod foreground_mask;
 mod levels;
 mod library_audio;
@@ -17,6 +18,7 @@ mod shaders;
 mod subtitle_fonts;
 mod subtitle_pair;
 mod timeline;
+pub use clock::PlaybackClock;
 pub use levels::PlaybackLevels;
 pub use playback_filters::FilterKind;
 pub use renditions::Manifest;

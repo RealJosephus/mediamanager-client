@@ -46,7 +46,9 @@ pub(crate) async fn refresh_web_proxy(webview: &tauri::Webview) -> Result<(), St
     receive.await.map_err(|_| "Cannot update browser proxy")?
 }
 
-use mediamanager_native_playback::{NativePlayer, PlaybackTracks, TrackKind};
+use mediamanager_native_playback::{
+    NativePlayer, PlaybackClock as FinalClock, PlaybackTracks, TrackKind,
+};
 use network::{NetworkMedia, RemoteSubtitle};
 use platform::Surface;
 use serde::Serialize;
@@ -70,17 +72,8 @@ struct Playback {
     local_file: Option<PathBuf>,
     window_title: String,
     deadline: Option<Arc<u64>>,
+    last_clock: FinalClock,
     expired_clock: Option<FinalClock>,
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct FinalClock {
-    track_revision: u64,
-    time: Option<f64>,
-    duration: Option<f64>,
-    paused: bool,
-    ended: bool,
 }
 
 thread_local! { static PLAYBACK: RefCell<Option<Playback>> = const { RefCell::new(None) }; }
@@ -90,20 +83,8 @@ fn remaining(deadline: u64) -> Duration {
     Duration::from_millis(deadline).saturating_sub(now)
 }
 
-impl From<&mediamanager_native_playback::PlaybackStatus> for FinalClock {
-    fn from(last: &mediamanager_native_playback::PlaybackStatus) -> Self {
-        Self {
-            track_revision: last.track_revision,
-            time: last.position,
-            duration: last.duration,
-            paused: last.paused,
-            ended: last.ended,
-        }
-    }
-}
-
 impl Playback {
-    fn status(&self) -> mediamanager_native_playback::PlaybackStatus {
+    fn status(&mut self) -> mediamanager_native_playback::PlaybackStatus {
         let mut status = self.player.status();
         let last = self.expired_clock;
         #[cfg(target_os = "macos")]
@@ -111,21 +92,30 @@ impl Playback {
             .ended_picture
             .filter(|clock| clock.track_revision == status.track_revision));
         if let Some(last) = last {
+            self.last_clock = last;
             status.position = last.time;
             status.duration = last.duration;
             status.paused = last.paused;
             status.ended = last.ended;
+        } else if status.track_revision != 0 {
+            self.last_clock.observe(&status);
+            status.position = self.last_clock.time;
+            status.duration = self.last_clock.duration;
         }
         status
     }
 
-    fn clock(&self) -> FinalClock {
-        self.expired_clock
-            .unwrap_or_else(|| FinalClock::from(&self.status()))
+    fn clock(&mut self) -> FinalClock {
+        if let Some(clock) = self.expired_clock {
+            return clock;
+        }
+        self.status();
+        self.last_clock
     }
 
     fn clear_authorization(&mut self) {
         self.deadline = None;
+        self.last_clock = FinalClock::default();
         self.expired_clock = None;
         #[cfg(target_os = "macos")]
         {
@@ -751,6 +741,7 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
             local_file: None,
             window_title: String::new(),
             deadline: None,
+            last_clock: FinalClock::default(),
             expired_clock: None,
         })
     });

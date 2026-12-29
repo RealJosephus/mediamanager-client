@@ -155,7 +155,8 @@ pub(super) fn update_picture(
             // Rebuilding the Metal video chain can clear mpv's EOF flag
             // before a suspended WebView has a chance to observe it.
             if status.ended && status.track_revision == picture.revision {
-                state.ended_picture = Some(status.into());
+                state.last_clock.observe(status);
+                state.ended_picture = Some(state.last_clock);
             }
             close_picture(state)?;
         } else {
@@ -209,6 +210,7 @@ extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
             return Ok(());
         };
         let status = state.player.status();
+        state.last_clock.observe(&status);
         if event == REFRESH
             || status.track_revision != picture.revision
             || status.idle
@@ -241,7 +243,7 @@ extern "C" fn picture_event(layer: *mut c_void, event: u32, value: f64) {
             }
             _ => {}
         }
-        let updated = state.player.status();
+        let updated = state.status();
         update_picture(state, &updated)?;
         Ok(())
     });
