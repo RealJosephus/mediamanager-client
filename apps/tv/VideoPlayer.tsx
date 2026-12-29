@@ -14,7 +14,7 @@ import { nativeRenditions, qualityMenu, resumeRendition, retainVideoQuality, sel
 import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { receiverCommands, seekReceiver } from './receiver-transport';
-import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
+import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
 import { manifestSubtitle, resolveManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { confirmedSubtitleChoice } from './subtitle-choice';
 import { loadNativeFonts } from '../tauri/playback/subtitle-fonts';
@@ -378,6 +378,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const renditions = split?.controls ?? adaptiveRenditions;
   const desiredAudio = useRef(network?.restoreAudio ?? network?.stream.audioIndex);
   const receiverTracks = useRef<ReceiverTracks | undefined>(undefined);
+  const [remoteTracks, setRemoteTracks] = useState<PlaybackTracks>();
   const levelState = useRef<{ revision: number; controller: LevelController; scope?: NetworkPlayback['audioLevels'] } | undefined>(undefined);
   const audioLevels = network?.audioLevels;
   const levels = levelState.current?.revision === state?.trackRevision && levelState.current?.scope === audioLevels &&
@@ -422,6 +423,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         const current = () => handle === surface.current && turn === interruptions.current && trackRevision.current === list.revision;
         if (!handle || !current()) throw new Error(t('player:stateUnavailable'));
         await handle.selectPlaybackTrack(list.revision, false, id);
+        await confirmedAudio(list.revision, current, async () => JSON.parse(await handle.playbackTracks()),
+          next => next.tracks.some(track => track.kind === 'audio' && track.id === id && track.selected)
+            && nativeAudio.selected(next) === index);
         if (current()) desiredAudio.current = index;
       },
     };
@@ -694,12 +698,6 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   if (list.revision !== value.trackRevision) throw new Error(t('player:stateUnavailable'));
                   const mapped = sourceTracks(list, network.stream, externalIds.current);
                   if (network.bindTransport) receiverTracks.current = receiverTrackOptions(list, network.stream, externalIds.current, audioControls);
-                  if (!nativeAudio && network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
-                    && audio !== undefined && mapped.audio.selected !== audio) {
-                    const id = mapped.audio.id(audio);
-                    if (id !== undefined) await handle.selectPlaybackTrack(list.revision, false, id);
-                  }
-                  if (!current()) return;
                   if (delays.manifestPrimary) {
                     const candidates = embeddedSubtitles(list, externalIds.current);
                     const id = resolveManifestSubtitle(network.stream, candidates, delays.manifestPrimary);
@@ -723,14 +721,29 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                       setCommandError(t('library:trackError'));
                     }
                   }
-                  if (nativeAudio && desiredAudio.current !== undefined) {
-                    await restoreLibraryAudio(desiredAudio.current, list.revision, nativeAudio, current,
-                      async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks,
-                      id => handle.selectPlaybackTrack(list.revision, false, id));
-                    if (!current()) return;
-                  }
                 }
                 if (!network.audioOnly) await restoreSecondary(handle, value.trackRevision, current);
+                // Both subtitle slots can restart the paused output. Resolve
+                // the audio against the resulting list, including sidecars.
+                const index = nativeAudio ? desiredAudio.current : audio;
+                if (!network.audioOnly && current() && index !== undefined && network.stream.playMethod === 'DirectPlay'
+                    && !network.stream.separateVideo) {
+                  const revision = value.trackRevision;
+                  const map = (list: PlaybackTracks) => sourceTracks(list, network.stream, externalIds.current).audio;
+                  const read = async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks;
+                  const select = (id: number) => handle.selectPlaybackTrack(revision, false, id);
+                  if (nativeAudio) await restoreLibraryAudio(index, revision, nativeAudio, current, read, select);
+                  else {
+                    const list = await read();
+                    if (!current()) return;
+                    if (list.revision !== revision) throw new Error(t('player:stateUnavailable'));
+                    const mapped = map(list), id = mapped.id(index);
+                    if (id !== undefined && mapped.selected !== index) {
+                      await select(id);
+                      await confirmedAudio(revision, current, read, next => map(next).selected === index);
+                    }
+                  }
+                }
                 if (current() && delays.audio) await handle.trackDelay(value.trackRevision, false, delays.audio);
                 if (current() && delays.subtitle) await handle.trackDelay(value.trackRevision, true, delays.subtitle);
                 if (current() && first && !turn && restoring && !network.paused && !group) {
@@ -1015,7 +1028,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         wake();
         await handle.setTrackPaused(revision, request.type === 'toggle' ? null : request.type === 'pause');
       } else if (request.type === 'audio-track' || request.type === 'subtitle-track') {
-        await switchReceiverTrack(request, {
+        const selected = await switchReceiverTrack(request, {
           stream: network.stream, external: externalIds.current, revision, audio: audioControls,
           active,
           read: async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks,
@@ -1023,11 +1036,12 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
           attach: track => loadExternal(revision, track), manualSubtitle: () => rewindRef.current?.cancel(),
           select: (subtitle, id) => handle.selectPlaybackTrack(revision, subtitle, id),
         });
-        if (active()) {
+        if (selected && active()) {
           const kind = request.type === 'subtitle-track' ? 'subtitle' : 'audio';
           manualTracks.current[kind] = request.index;
           if (pictureTracks.current?.revision === revision) pictureTracks.current[kind] = request.index;
-          if (kind === 'subtitle') rememberTrack(JSON.parse(await handle.playbackTracks()), kind);
+          if (kind === 'subtitle') rememberTrack(selected, kind);
+          setRemoteTracks(selected);
         }
       }
       else if (request.type !== 'stop' && request.type !== 'next' && request.type !== 'previous' &&
@@ -1191,7 +1205,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
       <PlaybackMenus key={'menu/' + item.uri} revision={state?.trackRevision ?? 0} surface={surface} insets={insets}
         chapterTime={canSeek ? state?.time : undefined} seek={seekTo} onOpenChange={setMenuOpen} onInteract={keepOsd}
         levels={levels}
-        temporary={temporary !== undefined} manualSubtitle={rewind?.cancel} onSelection={rememberTrack}
+        temporary={temporary !== undefined} manualSubtitle={rewind?.cancel} onSelection={rememberTrack} remoteTracks={remoteTracks}
         onSubtitleTiming={revision => {
           if (revision === trackRevision.current) saveSubtitles(delays.confirmedPrimary, false);
         }}

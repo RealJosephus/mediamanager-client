@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
+import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
@@ -238,6 +238,31 @@ test('a remote audio change on a reduced stream reopens the requested source tra
   assert.deepEqual(changed, [2]);
 });
 
+test('TV menus and remote audio commands confirm the selected decoder ID even when mpv publishes it later', async () => {
+  let reads = 0, writes = 0, revision = 3;
+  const read = async () => {
+    const switched = ++reads >= 3;
+    return { revision, tracks: [track('audio', 8, !switched, 1), track('audio', 9, switched, 2)] };
+  };
+  const selected = await switchReceiverTrack({ type: 'audio-track', index: 2 }, {
+    stream: edition, external: new Map(), revision, active: () => true, read, replacesStream: false,
+    manualSubtitle: () => assert.fail('Unexpected subtitle change'), attach: async () => assert.fail('Unexpected attachment'),
+    select: async (subtitle, id) => { assert.equal(subtitle, false); assert.equal(id, 9); writes++; },
+  });
+  assert.equal(writes, 1);
+  assert.equal(reads, 3);
+  assert.equal(selected?.tracks.find(row => row.selected)?.id, 9);
+  reads = 0;
+  await assert.rejects(confirmedAudio(3, () => true, async () => {
+    const list = await read();
+    revision++;
+    return list;
+  }, list => list.tracks[1]!.selected), /configuration-changed/);
+  assert.equal(reads, 2);
+  await assert.rejects(confirmedAudio(3, () => false, read, () => true), /configuration-changed/);
+  assert.equal(reads, 2);
+});
+
 test('TV restores the edition indices against the current decoder and distinguishes attached subtitles', () => {
   const first = sourceTracks({ revision: 1, tracks: [
     track('audio', 8, true, 2), track('audio', 9, false, 1),
@@ -267,6 +292,21 @@ const audioFiles = [
   { title: 'Spanish', format: 'mka', url: 'https://media.test/video.es.mka' },
   { title: 'Commentary', format: 'flac', url: 'https://media.test/video.flac' },
 ] as const;
+
+test('a stale track list between attachment and decoder restart does not cause a second companion load', async () => {
+  let reads = 0, loads = 0;
+  const writes: number[] = [];
+  const audio = nativeCompanionAudio(audioFiles, async () => { loads++; return '[8]'; });
+  const index = audioFileIndex(0, 0);
+  const read = async () => {
+    const attached = ++reads > 2;
+    return { revision: 3, tracks: [track('audio', 1, !attached, 0), ...(attached ? [track('audio', 8, true)] : [])] };
+  };
+  await restoreLibraryAudio(index, 3, audio, () => true, read, async id => { writes.push(id); });
+  assert.equal(loads, 1);
+  assert.deepEqual(writes, [8]);
+  assert.equal(audio.selected(await read()), index);
+});
 
 test('TV restoration verifies a companion track after a paused subtitle restart and never writes through a retired attachment', async () => {
   const index = audioFileIndex(0, 0), writes: number[] = [];

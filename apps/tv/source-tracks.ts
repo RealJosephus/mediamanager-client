@@ -49,6 +49,27 @@ type AudioSelection = {
   select(index: number, list: PlaybackTracks): Promise<void>;
 };
 
+// mpv acknowledges the command before its audio output necessarily switches.
+// Wait only for this load, and never retry a manual choice or a server write.
+async function pollAudio(revision: number, active: () => boolean, read: () => Promise<PlaybackTracks>,
+  selected: (list: PlaybackTracks) => boolean) {
+  for (const delay of [0, 16, 32, 64, 128]) {
+    if (delay) await new Promise<void>(resolve => setTimeout(resolve, delay));
+    if (!active()) return;
+    const list = await read();
+    if (!active()) return;
+    if (list.revision !== revision) throw new Error('configuration-changed');
+    if (selected(list)) return list;
+  }
+}
+
+export async function confirmedAudio(revision: number, active: () => boolean, read: () => Promise<PlaybackTracks>,
+  selected: (list: PlaybackTracks) => boolean) {
+  const list = await pollAudio(revision, active, read, selected);
+  if (!list) throw new Error(active() ? 'track-unavailable' : 'configuration-changed');
+  return list;
+}
+
 // Adding a subtitle to a paused movie restarts the decoder at its previous
 // picture. Resolve audio against the resulting list, after that restart, and
 // verify the source selection before publishing the replacement decoder.
@@ -56,25 +77,20 @@ export async function restoreLibraryAudio(index: number, revision: number, audio
   selected(list: PlaybackTracks): number | undefined; resolve(index: number, list: PlaybackTracks): Promise<number>;
 }, active: () => boolean, read: () => Promise<PlaybackTracks>, select: (id: number) => Promise<void>) {
   if (!active()) return;
-  let list = await read();
   for (let attempt = 0; attempt < 2; attempt++) {
+    const list = await read();
     if (!active()) return;
     if (list.revision !== revision) throw new Error('configuration-changed');
     if (audio.selected(list) === index) return;
     const id = await audio.resolve(index, list);
     if (!active()) return;
     await select(id);
-    // The command can return while the audio output is being restarted.
-    // Give that selection time to become visible before issuing another
-    // one. A replacement decoder must never receive the old numeric id.
-    for (const delay of [0, 16, 32, 64, 128]) {
-      if (delay) await new Promise<void>(resolve => setTimeout(resolve, delay));
-      if (!active()) return;
-      list = await read();
-      if (!active()) return;
-      if (list.revision !== revision) throw new Error('configuration-changed');
-      if (audio.selected(list) === index) return;
-    }
+    // A snapshot taken before mpv publishes the attachment must not remove
+    // the newly bound IDs from the source mapping.
+    const match = await pollAudio(revision, active, read, next =>
+      next.tracks.some(track => track.kind === 'audio' && track.id === id && track.selected)
+      && audio.selected(next) === index);
+    if (!active() || match) return;
   }
   throw new Error('track-unavailable');
 }
@@ -126,8 +142,9 @@ export async function switchReceiverTrack(command: SourceTrackCommand, options: 
     if (id === undefined) throw new Error('configuration-changed');
     await options.select(subtitle, id);
   }
+  if (!subtitle) return confirmedAudio(revision, options.active, read, after =>
+    (audio ? audio.selected(after) : sourceTracks(after, stream, external).audio.selected) === index);
   const after = await read();
-  const mapped = sourceTracks(after, stream, external);
-  const selected = subtitle ? mapped.subtitle.selected : audio ? audio.selected(after) : mapped.audio.selected;
-  if (selected !== index) throw new Error('track');
+  if (sourceTracks(after, stream, external).subtitle.selected !== index) throw new Error('track');
+  return after;
 }

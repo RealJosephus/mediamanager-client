@@ -19,7 +19,7 @@ import type { PlaybackTracks, SubtitleCommand, TrackKind } from '../tauri/playba
 import { sleepLabel, sleepPresets, type SleepPreset } from '@mediamanager/app-state/music';
 import type { SourceChapter, QualityOption, SourceAudioTrack, SourceExternalSubtitle } from '@mediamanager/plugin-sdk';
 import { Action, PanelHeading, actionListContent } from './Action';
-import { sourceTracks } from './source-tracks';
+import { confirmedAudio, sourceTracks } from './source-tracks';
 
 const systemNames = requireOptionalNativeModule<{ displayLanguage(tag: string, locale: string): string | null }>('TVPlayback');
 const styles = StyleSheet.create({
@@ -124,12 +124,13 @@ function TrackRows({ kind, rows, off }: { kind: TrackKind | 'secondary'; rows: T
   </>;
 }
 
-export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, temporary, manualSubtitle, onSelection, onSubtitleTiming, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels, collision }: {
+export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, delays, expectTracks, remoteTracks, temporary, manualSubtitle, onSelection, onSubtitleTiming, bookChapters, onChapters, timeline, hideChapters, libraryAudio, surface, revision, insets, chapterTime, seek, onOpenChange, onInteract, external, loadExternal, attachedSubtitles, stream, edition, subtitleLabels, collision }: {
   children?(actions: OsdActions): ReactNode;
   audioOnly?: boolean;
   sleep?: SleepMenu;
   levels?: LevelController;
   expectTracks?: boolean;
+  remoteTracks?: PlaybackTracks;
   temporary?: boolean;
   manualSubtitle?(): void;
   onSelection?(list: PlaybackTracks, kind: TrackKind, confirmedSecondary: boolean): void;
@@ -184,22 +185,31 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     const request = Symbol();
     pending.current = request;
     let currentChoice = choice;
+    const read = async () => JSON.parse(await handle.playbackTracks()) as PlaybackTracks;
     try {
       while (pending.current === request) {
+        let confirmedAudioList: PlaybackTracks | undefined;
         if (currentChoice && 'audioIndex' in currentChoice) {
-          const tracks: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-          if (tracks.revision !== revision) throw new Error(t('player:stateUnavailable'));
+          const tracks = await read();
+          if (tracks.revision !== revision || pending.current !== request || handle !== surface.current)
+            throw new Error(t('player:stateUnavailable'));
           await libraryAudio?.select(currentChoice.audioIndex, tracks);
         } else if (currentChoice && 'kind' in currentChoice) {
-          await handle.selectPlaybackTrack(revision, currentChoice.kind === 'subtitle', currentChoice.id);
+          const { kind, id } = currentChoice;
+          await handle.selectPlaybackTrack(revision, kind === 'subtitle', id);
+          if (kind === 'audio') confirmedAudioList = await confirmedAudio(revision,
+            () => pending.current === request && handle === surface.current, read,
+            list => list.tracks.some(track => track.kind === 'audio' && track.id === id && track.selected));
         } else if (currentChoice && 'control' in currentChoice) {
           await controlSubtitles(handle, revision, currentChoice.control);
         } else if (currentChoice && loadExternal) {
           const id = await loadExternal(revision, currentChoice.entry, currentChoice.secondary);
           if (pending.current === request) loadedExternal.current.set(currentChoice.entry.index, id);
         }
-        const result: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-        if (pending.current === request && result.revision === revision && (!expectTracks || result.tracks.length)) {
+        if (pending.current !== request || handle !== surface.current) break;
+        const result = confirmedAudioList ?? await read();
+        if (pending.current !== request || handle !== surface.current) break;
+        if (result.revision === revision && (!expectTracks || result.tracks.length)) {
           received = true;
           if (currentChoice && !('audioIndex' in currentChoice)) {
             const confirmed = 'control' in currentChoice ? currentChoice.control.action === 'select' || currentChoice.control.action === 'swap'
@@ -215,8 +225,10 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
         currentChoice = nextChoice;
       }
     } catch {
-      queuedChoice.current = null;
-      if (pending.current === request) setError(currentChoice ? t('library:trackError') : t('player:stateUnavailable'));
+      if (pending.current === request) {
+        queuedChoice.current = null;
+        setError(currentChoice ? t('library:trackError') : t('player:stateUnavailable'));
+      }
     } finally {
       if (pending.current === request) pending.current = null;
     }
@@ -241,6 +253,12 @@ export function PlaybackMenus({ children, quality, audioOnly, sleep, levels, del
     void read(8);
     return () => { active = false; clearTimeout(timer); pending.current = null; queuedChoice.current = null; };
   }, [load, revision, t, temporary]);
+
+  useEffect(() => {
+    if (remoteTracks?.revision !== revision || pending.current) return;
+    setList(remoteTracks);
+    setError('');
+  }, [remoteTracks, revision]);
 
   useLayoutEffect(() => { onOpenChange?.(open !== null); }, [open, onOpenChange]);
 
