@@ -14,7 +14,7 @@ import { nextPlaylistVideo, playlistVideoDetail, useListNavigation } from '@medi
 import { useAdminTarget } from '@mediamanager/app-state/admin';
 import { TVPlaylists } from './TVPlaylists';
 import { canPlayVideo, currentVideoSources, discoveryWork, followingEpisode, watchHistoryTarget, playbackFailure, resolveEpisodeSource, resolveVideoStep, resumeAt, retryTranscode,
-  editionFor, episodeHeading, mediaHeading, opensGuide, refreshEditedVideo, seasonPlayedAction, videoPlan, videoSelection, videoStartFailure, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
+  episodeHeading, mediaHeading, opensGuide, refreshEditedVideo, seasonPlayedAction, videoPlan, videoSelection, videoStartFailure, type Preselection, type VideoStep } from '@mediamanager/app-state/video';
 import { TVDiscoveryDetail, TVVideoDetail, VideoFailure, WorkPanel, type TVWork, type VideoIssue } from './TVVideoDetail';
 import { catalogWork } from '@mediamanager/app-state/catalog';
 import { appendEntries, cardKey, refreshVisiblePages, useLibraryHome, type CatalogCard, type ConnectionOverview, type VideoPlaylist } from '@mediamanager/app-state/home';
@@ -32,7 +32,6 @@ import { toBase64 } from '@exodus/bytes/base64.js';
 import { ForegroundPlayback, usePlaybackPriority } from '@mediamanager/app-state/music-playback';
 import { FlashList } from '@shopify/flash-list';
 import { useAppliedLocales, useMessages } from '@mediamanager/i18n/react';
-import { preferredTracks } from '@mediamanager/i18n';
 import type { LibraryMovie, LibrarySeries, LibraryStream, MergedCatalogEntry, MergedSourceRef, RegisteredSourcePluginInfo } from '@mediamanager/app-state/library';
 import { readTVSeries, type Series } from './series';
 import { accessibleMediaSlots, isDirectoryOnly, isPersonalMediaSlot, type ConnectionSlot } from '@mediamanager/host-core';
@@ -50,7 +49,7 @@ import { Action, BrowseSearch, LibraryHeading, NavigationAction, PageFooter, Ret
 import { TVFolioAppIcon } from './Brand';
 import { closeLibrary, createLibraryDeviceId, openLibrary } from './library';
 import { VideoPlayer, type NetworkPlayback, type PlaybackState } from './VideoPlayer';
-import { refreshRecording, videoContext } from './video-context';
+import { refreshRecording, videoContext, videoTrackRequest } from './video-context';
 import { PhotoLibrary } from './PhotoLibrary';
 import { LiveTv } from './LiveTv';
 import { MusicLibrary, TVReceivedMusic } from './MusicLibrary';
@@ -649,8 +648,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           mode === 'all' && (await hub.readPreference('cinema_mode').catch(() => null)) === 'true', mode === 'main', () => mounted.current) };
         step = queue.steps[queue.index]!;
         const target = await resolveVideoStep(hub, main, step);
-        const defaults = preferredTracks(target.versions.find(version => version.id === target.versionId)?.tracks, localePrefs.values);
-        return { queue, target, preference: step.role === 'main' ? { ...defaults, ...tracks } : defaults };
+        return { queue, target, preference: videoTrackRequest(target, localePrefs.values, step.role === 'main' ? queue.tracks : undefined) };
       } catch (reason) {
         const code = reason instanceof Error ? reason.message : '';
         if (['unauthorized', 'configuration-changed', 'forbidden'].includes(code)) throw reason;
@@ -663,8 +661,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (result.failure) { setIssue(result.failure); return; }
       const { queue, target, preference } = result;
       queueMicrotask(() => {
-        if (mounted.current) void play(queue, target, target.position, { audioStreamIndex: preference.audio, subtitleStreamIndex: preference.subtitle,
-          subtitleExplicit: queue.steps[queue.index]?.role === 'main' && queue.tracks.subtitle !== undefined });
+        if (mounted.current) void play(queue, target, target.position, preference);
       });
     });
   }
@@ -722,9 +719,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         const index = queue.index + 1;
         const target = await resolveVideoStep(hub, queue.main, queue.steps[index]!);
         if (!active()) return;
-        const preference = preferredTracks(editionFor(target)?.tracks, localePrefs.values);
         const opened = await openSession(hub, { ...queue, index }, target, target.position, {
-          audioStreamIndex: preference.audio, subtitleStreamIndex: preference.subtitle, levels: endpoint.savedSound(),
+          ...videoTrackRequest(target, localePrefs.values), levels: endpoint.savedSound(),
         }, new PlaybackRecovery(), active);
         if (active()) activate(opened);
         else await hub.update(opened.stream.id, 'stop', target.position, true);
@@ -1006,7 +1002,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const detail = media.movie;
     const tracks = { audio: entry.audio, subtitle: entry.subtitle };
     await play({ main: detail, index: 0, steps: steps!, tracks, receiver: queue }, detail, position, {
-      audioStreamIndex: tracks.audio, subtitleStreamIndex: tracks.subtitle, levels: remote.current.savedSound(),
+      ...videoTrackRequest(detail, localePrefs.values, tracks), levels: remote.current.savedSound(),
     }, active);
     if (active() && !playerRef.current) throw Error('Cannot start receiver');
   };

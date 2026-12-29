@@ -1,5 +1,5 @@
 import type { createLibraryHub, LibraryMovie, LibraryStream } from '@mediamanager/app-state/library';
-import { editionFor, recordingVideo, resumeAt, subtitleTrackLabels } from '@mediamanager/app-state/video';
+import { editionFor, recordingVideo, resumeAt, subtitleTrackLabels, type Preselection } from '@mediamanager/app-state/video';
 import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import type { DanmakuFingerprint, SourceDisplaySettings } from '@mediamanager/plugin-sdk';
 
@@ -10,6 +10,14 @@ export interface CommentMedia {
 }
 
 export type VideoResources = Pick<ReturnType<typeof createLibraryHub>, 'readDanmakuSidecar' | 'subtitleFonts' | 'subtitlePair'>;
+
+// Explicit choices belong to one queue occurrence. Smart subtitles should
+// follow the audio requested for that occurrence, even on a remote Play.
+export function videoTrackRequest(movie: LibraryMovie, preferences?: TrackPreferences, explicit?: Preselection) {
+  const defaults = preferredTracks(editionFor(movie)?.tracks, preferences, explicit?.audio);
+  return { audioStreamIndex: explicit?.audio ?? defaults.audio, subtitleStreamIndex: explicit?.subtitle ?? defaults.subtitle,
+    subtitleExplicit: explicit?.subtitle !== undefined };
+}
 
 // A recording can finish between browsing and playback, or before a manual
 // retry. Source indices and decoder offsets belong to the previous edition.

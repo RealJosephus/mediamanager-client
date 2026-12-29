@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { startGroupSession, type GroupStream } from '../../apps/tv/group-session.ts';
+import { videoTrackRequest } from '../../apps/tv/video-context.ts';
+import { openDecoderChoice } from '../../apps/tv/subtitle-choice.ts';
+import { updateReceiverQueue } from '../../packages/app-state/src/playback-receiver.ts';
 import { GroupPlayback } from '../../packages/app-state/src/sync-player.ts';
 import type { SyncAction } from '../../packages/plugin-sdk/src/index.ts';
 import type { LibraryMovie } from '../../packages/app-state/src/library.ts';
@@ -56,6 +59,33 @@ function setup(options: { stop?: Promise<void>; prepare?: Promise<void>; pair?: 
   return { close, group, calls, events, failures, sent, views, grant, fonts,
     current: () => { const view = views.at(-1); assert.ok(view); return view; } };
 }
+
+test('a remote TV Play can disable a saved subtitle pair for one occurrence without changing the next one', async () => {
+  const title: LibraryMovie = { ...movie, versions: [{ ...movie.versions[0]!, tracks: [
+    { kind: 'audio', index: 1, language: 'eng' }, { kind: 'audio', index: 2, language: 'spa' },
+    { kind: 'subtitle', index: 3, language: 'spa' }, { kind: 'subtitle', index: 4, language: 'eng' },
+  ] }] };
+  const preference = { uiLocale: 'en-US', audioLanguage: 'en', subtitleLanguage: 'es',
+    subtitleMode: 'Smart' as const, preferAudio: true, preferSubtitles: true };
+  let serial = 0;
+  const queue = updateReceiverQueue({ type: 'play', itemId: movie.id, versionId: movie.versionId, position: 0,
+    audio: 2, subtitle: -1, queue: { itemIds: [movie.id, movie.id], index: 0 } }, undefined, () => String(++serial))!;
+  const stream = { id: 'network', mediaSourceId: movie.versionId, subtitleIndices: [3, 4] };
+  const hub = { async subtitlePair() { return pair; } };
+  const explicit = videoTrackRequest(title, preference, queue.entries[0]);
+  assert.deepEqual(explicit, { audioStreamIndex: 2, subtitleStreamIndex: -1, subtitleExplicit: true });
+  const first = await openDecoderChoice(hub, stream, explicit);
+  assert.equal(first.restoreSubtitle, -1);
+  assert.equal(first.delays, undefined);
+  assert.deepEqual(videoTrackRequest(title, preference, { audio: 2 }),
+    { audioStreamIndex: 2, subtitleStreamIndex: -1, subtitleExplicit: false });
+  const next = updateReceiverQueue({ type: 'next' }, queue)!;
+  const automatic = videoTrackRequest(title, preference, next.entries[next.index]);
+  assert.deepEqual(automatic, { audioStreamIndex: 1, subtitleStreamIndex: 3, subtitleExplicit: false });
+  const second = await openDecoderChoice(hub, stream, automatic);
+  assert.equal(second.restoreSubtitle, pair.primary);
+  assert.equal(second.delays?.secondaryIndex, pair.secondary);
+});
 
 test('a TV room buffers before changing quality, waits for Stopped and restores the negotiated audio and subtitle pair', async () => {
   const stop = Promise.withResolvers<void>(), buffering = Promise.withResolvers<void>();
