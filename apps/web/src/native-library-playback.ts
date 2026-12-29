@@ -134,6 +134,16 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
     playMethod: 'DirectPlay', hasAudio: true, audioIndices: [] }, signal, onError),
 };
 
+// Both the initial open and subsequent clock polls can surface the same
+// native error. A generic 'playback' code would authorize another negotiation.
+function nativePlaybackFailure(reason: unknown) {
+  const media = mediaFailureCode(reason);
+  if (media) return media;
+  const code = reason instanceof Error ? reason.message : reason;
+  return typeof code === 'string' && ['expired', 'forbidden', 'unauthorized', 'configuration-changed', 'playback-limit'].includes(code)
+    ? code : 'native-playback-unavailable';
+}
+
 type NativeInput = Omit<NetworkMovie, 'url'> & ({ url: string; local?: never } | { local: { key: DownloadKey; expected: string }; url?: never });
 export async function openNative(movie: NativeInput, signal: AbortSignal, onError: (message: string) => void,
   onTrackError?: (message: string) => void,
@@ -192,11 +202,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
     async function readStatus() {
       const previous = status;
       status = await invoke<NativePlaybackStatus>('playback_status');
-      if (status.networkPlaybackError) {
-        const code = status.networkPlaybackError;
-        throw new Error(mediaFailureCode(code) ?? (['expired', 'forbidden', 'unauthorized', 'configuration-changed', 'playback-limit'].includes(code)
-          ? code : 'native-playback-unavailable'));
-      }
+      if (status.networkPlaybackError) throw new Error(nativePlaybackFailure(status.networkPlaybackError));
       if (expiresAtMs !== undefined && Date.now() >= expiresAtMs) throw new Error('expired');
       const revision = status.trackRevision;
       const values = status.levels && { ...status.levels, rate: movie.isLive || movie.groupTransport ? undefined : status.levels.rate };
@@ -369,8 +375,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       });
     }
     function reportFailure(reason: unknown) {
-      if (!closed && !signal.aborted) onError(mediaFailureCode(reason) ??
-        (reason instanceof Error && reason.message === 'expired' ? 'expired' : 'playback'));
+      if (!closed && !signal.aborted) onError(nativePlaybackFailure(reason));
     }
     function headsetClock() {
       void refresh().catch(reportFailure);

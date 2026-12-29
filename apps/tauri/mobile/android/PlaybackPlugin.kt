@@ -1127,7 +1127,7 @@ class PlaybackPlugin(private val host: Activity) : Plugin(host) {
             host.startActivity(request)
             // Covers a launch that never reaches the private Activity or dies before it claims the Binder.
             main.postDelayed({
-                if (networkView === lease && !lease.claimed()) { movie.failure = "media-open"; lease.revoke() }
+                if (networkView === lease) lease.failUnclaimedView()
             }, 30000)
         } catch (error: RuntimeException) {
             lease.revoke()

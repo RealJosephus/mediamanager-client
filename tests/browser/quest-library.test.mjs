@@ -10,6 +10,7 @@ const scenarios = {
   quest: 'the Quest library negotiates once, reports the immersive clock and restores the selected stream',
   nativeRoute: 'a decoder retry keeps the original address and a later media open failure uses the same session through the server',
   deniedRoute: 'a native authorization denial cannot reopen a movie on a different route',
+  revokedRoute: 'a denial reported by a running native playback clock stops once at the last position without renegotiating',
   protectedRoute: 'a protected movie cannot switch delivery routes on a native open failure',
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
@@ -349,9 +350,16 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   }
   await play.click();
   if (route) {
-    if (route === 'nativeRoute') {
+    const started = route === 'nativeRoute' || route === 'revokedRoute';
+    if (started) {
       await page.waitForFunction(() => window.fixture.reports.some(r => r.path === 'Sessions/Playing'));
-      await page.getByRole('button', { name: 'Stop playback' }).click();
+      if (route === 'revokedRoute') {
+        await page.evaluate(() => {
+          Object.assign(window.fixture.state, { networkPlaybackError: 'forbidden', time: 12.375, paused: true });
+          dispatchEvent(new Event('quest-playback-clock'));
+        });
+        await page.locator('.mm-player-error-card').getByRole('alert').filter({ hasText: 'This account does not have access.' }).waitFor();
+      } else await page.getByRole('button', { name: 'Stop playback' }).click();
       await page.waitForFunction(() => window.fixture.reports.some(r => r.path === 'Sessions/Playing/Stopped'));
     } else await page.locator('.mm-player-error-card').waitFor();
     const { grants, profiles, reports } = await page.evaluate(() => window.fixture);
@@ -361,8 +369,14 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     if (route === 'nativeRoute') {
       assert.deepEqual(grants.map(media => media.localRecovery ?? null), [null, 'software', 'software']);
       assert.ok(grants.every(media => media.headsetMovie.sessionId === grants[0].headsetMovie.sessionId));
+    }
+    if (started) {
       assert.deepEqual(reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
         ['Sessions/Playing', 'Sessions/Playing/Stopped']);
+      if (route === 'revokedRoute') {
+        assert.equal(reports.at(-1).PositionTicks, 123750000);
+        assert.equal(reports.at(-1).IsPaused, true);
+      }
     } else {
       assert.ok(!reports.some(r => r.path === 'Sessions/Playing'));
       if (route === 'protectedRoute') assert.equal(grants[0].protectedContent, true);

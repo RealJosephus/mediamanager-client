@@ -10,9 +10,10 @@ final class QuestStreamLeaseCheck {
     static void run() throws Exception {
         QuestControlsCheck.run();
         for (String message : new String[]{null, "media-http-302", "media-http-600", "media-http-403 Private",
-                "https://owner.example/issued?session=fixture: media-http-401", "media-http-404\n"}) {
+                "https://owner.example/issued?session=fixture: media-http-401", "media-http-404\n",
+                "https://owner.example/issued?session=fixture: media-open", "media-decoder Private"}) {
             int result = QuestStreamLease.streamFailure(new IllegalStateException(message));
-            if (result != QuestStreamLease.STREAM_FAILED || !"media-open".equals(QuestStreamLease.networkError(result)))
+            if (result != QuestStreamLease.STREAM_FAILED || !"native-playback-unavailable".equals(QuestStreamLease.networkError(result)))
                 throw new AssertionError("Untrusted decoder text in the release result");
         }
         for (int status : new int[]{400, 401, 403, 408, 429, 503, 599}) {
@@ -29,6 +30,25 @@ final class QuestStreamLeaseCheck {
         stream.putString("url", "https://owner.example/issued?session=fixture");
         stream.putString("subtitleSource", "{\"url\":\"https://owner.example/sub?session=fixture\"}");
         QuestStreamLease.Clock initial = new QuestStreamLease.Clock(5, 90, false, false);
+        AtomicInteger returned = new AtomicInteger(-1);
+        QuestStreamLease.Listener outcomes = new QuestStreamLease.Listener() {
+            public void sampled(QuestStreamLease lease) {}
+            public void finished(QuestStreamLease lease, int outcome) {
+                if (!returned.compareAndSet(-1, outcome)) throw new AssertionError("Repeated headset return");
+            }
+        };
+        for (String code : new String[]{"media-open", "media-format", "media-decoder", "media-audio-output", "media-video-output",
+                "media-memory", "media-decoder-load", "expired", "forbidden", "unauthorized", "configuration-changed", "playback-limit"}) {
+            returned.set(-1);
+            QuestStreamLease grant = new QuestStreamLease(stream, Long.MAX_VALUE, initial, outcomes);
+            QuestStreamLease.Client client = new QuestStreamLease.Client(grant, () -> {});
+            if (client.open() == null) throw new AssertionError("Missing grant for " + code);
+            grant.failUnclaimedView();
+            if (returned.get() != -1) throw new AssertionError("The launch timeout revoked a claimed decoder");
+            client.finish(19.25, 90, true, false, QuestStreamLease.streamFailure(new IllegalStateException(code)));
+            if (!code.equals(QuestStreamLease.networkError(returned.get())) || grant.clock().time != 19.25 || !grant.clock().paused)
+                throw new AssertionError("Lost media failure or final clock for " + code);
+        }
         AtomicInteger samples = new AtomicInteger(), releases = new AtomicInteger();
         AtomicBoolean failed = new AtomicBoolean(), cancelled = new AtomicBoolean();
         QuestStreamLease.Listener listener = new QuestStreamLease.Listener() {
@@ -37,6 +57,16 @@ final class QuestStreamLeaseCheck {
         };
         QuestStreamLease lease = new QuestStreamLease(stream, Long.MAX_VALUE, initial, listener);
         QuestStreamService service = new QuestStreamService();
+        returned.set(-1);
+        QuestStreamLease delayed = new QuestStreamLease(stream, Long.MAX_VALUE, initial, outcomes);
+        Intent launch = new Intent();
+        delayed.attachTo(launch);
+        delayed.failUnclaimedView();
+        delayed.failUnclaimedView();
+        if (returned.get() != QuestStreamLease.VIEW_FAILED || delayed.clock() != initial ||
+                service.onBind(new Intent(launch.getStringExtra(QuestStreamLease.EXTRA))) != null ||
+                new QuestStreamLease.Client(delayed, () -> {}).open() != null)
+            throw new AssertionError("An unclaimed launch changed the clock or retained access to the stream");
         Intent request = new Intent();
         lease.attachTo(request);
         String key = request.getStringExtra(QuestStreamLease.EXTRA);

@@ -15,15 +15,27 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
     static final int RETURNED = 0, VIEW_FAILED = 1, STREAM_FAILED = 2;
     // The release parcel carries a status and numeric controls. Never relay decoder messages,
     // HTTP reason phrases, signed URLs or headers to the library process.
+    private static final int FIRST_FAILURE = 3;
+    private static final String[] FAILURES = {
+        "media-open", "media-format", "media-decoder", "media-audio-output", "media-video-output",
+        "media-memory", "media-decoder-load", "expired", "forbidden", "unauthorized", "configuration-changed", "playback-limit"
+    };
+
     static int streamFailure(Throwable error) {
         String message = error.getMessage();
+        for (int i = 0; i < FAILURES.length; i++) {
+            if (FAILURES[i].equals(message)) return FIRST_FAILURE + i;
+        }
         return message != null && message.matches("media-http-[45][0-9]{2}")
             ? Integer.parseInt(message.substring("media-http-".length())) : STREAM_FAILED;
     }
 
     static String networkError(int outcome) {
         if (outcome == RETURNED || outcome == VIEW_FAILED) return null;
-        return outcome >= 400 && outcome <= 599 ? "media-http-" + outcome : "media-open";
+        if (outcome >= FIRST_FAILURE && outcome < FIRST_FAILURE + FAILURES.length) return FAILURES[outcome - FIRST_FAILURE];
+        if (outcome >= 400 && outcome <= 599) return "media-http-" + outcome;
+        // Binder death and unknown errors are not evidence of a bad address.
+        return "native-playback-unavailable";
     }
 
     static final String EXTRA = "dev.mediamanager.playback.streamLease";
@@ -106,6 +118,12 @@ final class QuestStreamLease extends Binder implements IBinder.DeathRecipient {
         pendingKey = UUID.randomUUID().toString();
         QuestStreamService.offer(pendingKey, this);
         request.putExtra(EXTRA, pendingKey);
+    }
+
+    // Atomically withdraw only a pending handoff. A decoder which won the
+    // race with the UI timeout already owns the session and its clock.
+    synchronized void failUnclaimedView() {
+        if (!released && !revoked && decoder == null) finish(VIEW_FAILED);
     }
 
     synchronized void revoke() {
