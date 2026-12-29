@@ -423,11 +423,13 @@ test('administrators can combine required and missing metadata with an explicit 
     assert.equal(info.fields[0]!.label, '简介');
     assert.equal(info.fields.some(row => row.value === 'official-rating'), connect !== emby);
     assert.equal(info.fields.some(row => row.value === 'tvdb'), false);
-    const request = { tab, viewId: a, offset: 0, limit: 6 };
+    const request = { tab, viewId: a, sort: 'release' as const, offset: 0, limit: 6 };
     const filters = { hasMetadata: ['overview', 'imdb'], missingMetadata: ['tmdb'], metadataLocked: false };
     for (const offset of [0, 6]) {
       await session.libraryPage!(model.revision, { ...request, filters, offset });
       const { query } = calls.at(-1)!;
+      assert.equal(query.has('MaxPremiereDate'), false);
+      assert.equal(query.get('SortBy'), 'PremiereDate,SortName');
       assert.deepEqual(['HasOverview', 'HasImdbId', 'HasTmdbId', 'HasTvdbId', 'IsLocked',
         connect === emby ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', 'StartIndex'].map(key => query.get(key)),
       ['true', 'true', 'false', null, 'false', 'false', String(offset)]);
@@ -484,7 +486,7 @@ test('duplicate queries target the current library and never regroup copies as c
     const tab = connect === emby ? 'videos' as const : 'movies' as const;
     const view = library.views.find(view => view.id === b)!;
     assert.equal(!!view.duplicateTabs?.includes(tab), supported);
-    const query = { viewId: b, tab, offset: 0, limit: 12, filters: { duplicates: true, groupCollections: true } };
+    const query = { viewId: b, tab, sort: 'release' as const, offset: 0, limit: 12, filters: { duplicates: true, groupCollections: true } };
     const before = calls.length;
     if (!supported) {
       await assert.rejects(session.libraryPage!(revision, query), /request/);
@@ -495,12 +497,14 @@ test('duplicate queries target the current library and never regroup copies as c
     const last = calls.at(-1)!;
     assert.equal(last.path, (connect === mediaManager ? 'emby/' : '') + 'Users/' + user + '/Items');
     assert.equal(last.query.get('IsDuplicate'), 'true');
+    assert.equal(last.query.has('MaxPremiereDate'), false);
     assert.equal(last.query.get('GroupItemsIntoCollections'), 'false');
     assert.equal(last.query.get('ParentId'), b);
     await assert.rejects(session.libraryPage!(revision, { ...query, tab: 'collections' }), /request/);
     await session.libraryPage!(revision, { ...query, filters: {} });
     assert.equal(calls.at(-1)?.path, 'Users/' + user + '/Items');
     assert.equal(calls.at(-1)?.query.has('IsDuplicate'), false);
+    assert.equal(calls.at(-1)?.query.has('MaxPremiereDate'), true);
   }
 });
 

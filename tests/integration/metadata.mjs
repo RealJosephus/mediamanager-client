@@ -161,11 +161,12 @@ export async function verifyMetadata(t, source, kind, id, read, inspectSaved) {
   assert.ok(movies);
   const tab = movies.tabs.includes('movies') ? 'movies' : 'videos';
   assert.ok(movies.metadataFilters[tab].lock);
-  const matches = async filters => {
-    const result = await source.libraryPage(model.revision, { viewId: movies.id, tab, offset: 0, limit: 48, filters });
+  const matches = async (filters, sort = 'title') => {
+    const result = await source.libraryPage(model.revision, { viewId: movies.id, tab, offset: 0, limit: 48, filters, sort });
     return result.entries.some(row => row.id === id);
   };
   assert.equal(await matches({ hasMetadata: ['overview', 'imdb'], metadataLocked: !!after.LockData }), true);
+  assert.equal(await matches({ hasMetadata: ['overview', 'imdb'], metadataLocked: !!after.LockData }, 'release'), true);
   for (const field of ['overview', 'imdb']) assert.equal(await matches({ missingMetadata: [field] }), false, field);
   assert.equal(await matches({ metadataLocked: !after.LockData }), false);
   if (kind !== 'emby') {

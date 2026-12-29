@@ -98,17 +98,19 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   const view = library.views.find(row => row.name === 'Movies');
   assert.ok(view?.duplicateTabs?.includes('videos'));
   const scoped = await read({ ...scope, ParentId: view.id, GroupItemsIntoCollections: 'false' }, 'Users/' + source.userId + '/Items');
-  const ids = new Set();
-  let offset = 0;
-  do {
-    const page = await source.libraryPage(revision, { viewId: view.id, tab: 'videos', offset, limit: 2, filters: { duplicates: true } });
-    for (const row of page.entries) {
-      assert.ok(!ids.has(row.id));
-      ids.add(row.id);
-    }
-    assert.ok(page.next == null || page.next > offset && page.next <= scoped.TotalRecordCount);
-    offset = page.next;
-  } while (offset != null);
-  assert.deepEqual(ids, new Set(scoped.Items.map(row => row.Id)));
-  assert.ok(ids.size >= 2);
+  for (const sort of ['title', 'release']) {
+    const ids = new Set();
+    let offset = 0;
+    do {
+      const page = await source.libraryPage(revision, { viewId: view.id, tab: 'videos', sort, offset, limit: 2, filters: { duplicates: true } });
+      for (const row of page.entries) {
+        assert.ok(!ids.has(row.id));
+        ids.add(row.id);
+      }
+      assert.ok(page.next == null || page.next > offset && page.next <= scoped.TotalRecordCount);
+      offset = page.next;
+    } while (offset != null);
+    assert.deepEqual(ids, new Set(scoped.Items.map(row => row.Id)), sort);
+    assert.ok(ids.size >= 2);
+  }
 }

@@ -193,6 +193,9 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   if (filters.resumable) params.set('Filters', 'IsResumable');
   const selection = applyFilters(params, filters, { variant, modern, native, extendedVideo });
   const metadata = applyMetadataFilters(params, view, tab, filters);
+  // Auditing the library must include titles without a known premiere.
+  // Keep the server sort and any explicit episode availability predicates.
+  if (metadata || filters.duplicates) params.delete('MaxPremiereDate');
   if (metadata && !filters.duplicates && mainTab === 'movies') {
     // A collection card cannot represent the metadata or lock of the matching film.
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', 'false');
