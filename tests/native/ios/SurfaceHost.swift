@@ -49,7 +49,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             buttons = "<button>Open AVC</button> <button>Open FFV1</button> <button>Movie samples</button> <button>Movie Metal</button> <button>Seek blue</button> <button>Captions on</button> <button>Captions off</button> <button>Play video</button> <button>Pause video</button> <button>Inspect output</button> <button>Close</button>"
         }
         if ProcessInfo.processInfo.arguments.contains("--picture-movie") {
-            buttons = "<button>Open FFV1</button> <button>Picture</button> <button>Stale picture</button> <button>Inspect output</button> <button>End picture</button> <button>Close</button>"
+            buttons = "<button>Open FFV1</button> <button>Picture</button> <button>Stale picture</button> <button>Inspect output</button> <button>System exit</button> <button>End picture</button> <button>Close</button>"
         }
         if ProcessInfo.processInfo.arguments.contains("--lease-movie") {
             buttons = "<button>Open lease</button> <button>Movie samples</button> <button>Seek blue</button> <button>Inspect lease</button> <button>Replace lease</button> <button>Close</button>"
@@ -275,6 +275,27 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
                     player.pictureInPictureControllerDidStartPictureInPicture(retiring)
                 }
             } catch { status(error.localizedDescription) }
+        case "System exit":
+            do {
+                guard let player, let current = player.pip, current.isPictureInPictureActive else {
+                    status("Missing active picture"); return
+                }
+                pictureInPicture = current
+                // AVKit starts closing before it issues redundant play and
+                // skip callbacks. Both must be inert before DidStop arrives.
+                player.pictureInPictureControllerWillStopPictureInPicture(current)
+                player.pictureInPictureController(current, setPlaying: true)
+                var completed = 0
+                player.pictureInPictureController(current, skipByInterval: CMTime(seconds: 3, preferredTimescale: 1000)) { completed += 1 }
+                let state = try player.snapshot()
+                guard completed == 1, state["paused"] as? Bool == true,
+                      state["pictureInPictureAvailable"] as? Bool != true,
+                      !player.pictureInPictureControllerTimeRangeForPlayback(current).isValid else {
+                    status("Retiring picture accepted transport"); return
+                }
+                current.stopPictureInPicture()
+                waitForSystemReturn(player, attempts: 0)
+            } catch { status(error.localizedDescription) }
         case "Seek blue":
             do { try player?.seek(3); status("Sought to blue") } catch { status(error.localizedDescription) }
         case "Captions on", "Captions off":
@@ -351,6 +372,21 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
     }
 
 #if MM_LIBMPV
+    private func waitForSystemReturn(_ session: NativePlaybackSession, attempts: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak session] in
+            guard let self, let session, self.player === session else { return }
+            if session.pip != nil && attempts < 75 {
+                self.waitForSystemReturn(session, attempts: attempts + 1)
+                return
+            }
+            guard session.pip == nil, !session.usingMovieSamples, let state = try? session.snapshot(),
+                  state["paused"] as? Bool == true, let time = state["time"] as? Double, time < 0.25 else {
+                self.status("System exit moved the movie"); return
+            }
+            self.status("System picture restored")
+        }
+    }
+
     private func finishPicture(_ player: NativePlaybackSession, revision: UInt64) throws {
         guard let old = pictureInPicture, let current = player.pip, old !== current,
               !current.requiresLinearPlayback, player.pictureInPictureControllerIsPlaybackPaused(current),
@@ -358,6 +394,7 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
             status("Missing picture transition"); return
         }
         var restored: Bool?, skipped = 0
+        player.pictureInPictureControllerWillStopPictureInPicture(old)
         player.pictureInPictureController(old, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler: { restored = $0 })
         player.pictureInPictureController(old, setPlaying: true)
         player.pictureInPictureController(old, skipByInterval: CMTime(seconds: 5, preferredTimescale: 1000)) { skipped += 1 }

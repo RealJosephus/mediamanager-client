@@ -238,6 +238,11 @@ final class SurfaceTests: XCTestCase {
                 .waitForExistence(timeout: 5), app.debugDescription)
             app.buttons["Picture"].tap()
             XCTAssertTrue(app.staticTexts["Picture restored"].waitForExistence(timeout: 12), app.debugDescription)
+            try waitForPixel("Paused frame before system dismissal", matching: green)
+            app.buttons["Picture"].tap()
+            XCTAssertTrue(app.staticTexts["Picture active"].waitForExistence(timeout: 12), app.debugDescription)
+            app.buttons["System exit"].tap()
+            XCTAssertTrue(app.staticTexts["System picture restored"].waitForExistence(timeout: 10), app.debugDescription)
         } else {
             XCTAssertTrue(app.staticTexts["Picture unavailable"].waitForExistence(timeout: 5), app.debugDescription)
         }

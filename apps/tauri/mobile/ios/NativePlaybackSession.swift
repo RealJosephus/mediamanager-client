@@ -402,7 +402,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
             if !protectedSource, endedPicture == nil, AVPictureInPictureController.isPictureInPictureSupported() {
                 let active = pip?.isPictureInPictureActive == true
                 result["pictureInPictureActive"] = active
-                result["pictureInPictureAvailable"] = pipCommand == nil && (active ||
+                result["pictureInPictureAvailable"] = pipCommand == nil && pipPhase != .stopping && (active ||
                     !usingMovieSamples && pip == nil && mm_ios_player_can_output_samples(player))
             }
         }
@@ -546,9 +546,14 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
 
     private func waitForPiP(_ controller: AVPictureInPictureController, _ completion: @escaping (Result<Void, Error>) -> Void) {
         pipCommand = completion
+        watchTransition(controller)
+    }
+
+    private func watchTransition(_ controller: AVPictureInPictureController) {
+        pipTimeout?.cancel()
         let expected = pipPhase
         let timeout = DispatchWorkItem { [weak self, weak controller] in
-            guard let self, let controller, self.pip === controller, self.pipCommand != nil, self.pipPhase == expected else { return }
+            guard let self, let controller, self.pip === controller, self.pipPhase == expected else { return }
             self.endPiP(controller, .failure(NativePlaybackError("Picture in Picture did not respond")))
         }
         pipTimeout = timeout
@@ -674,6 +679,16 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
         endPiP(controller, .failure(error))
     }
 
+    func pictureInPictureControllerWillStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        // A system dismissal does not go through the app's exit command.
+        // Retire controls before AVKit can send a final Play or Skip.
+        guard controller === pip, pipPhase != .stopping else { return }
+        let starting = pipPhase == .starting
+        pipPhase = .stopping
+        if starting { finishPiPCommand(.failure(NativePlaybackError("Picture in Picture stopped"))) }
+        if controller === pip { watchTransition(controller) }
+    }
+
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === pip else { return }
         // A system close can precede the next clock tick. Resolve EOF or a
@@ -684,6 +699,7 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
         guard controller === pip else { completion(false); return }
+        pictureInPictureControllerWillStopPictureInPicture(controller)
         restoringWindow = surface.window != nil
         completion(restoringWindow)
     }
