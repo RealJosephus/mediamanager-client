@@ -210,7 +210,8 @@ export function storageAdmin(request) {
           !== JSON.stringify(current.mounts.find(mount => mount.path === edit.path)?.streamDelivery))) throw Error('configuration-changed');
       }
       verify(saved);
-      if (matroskaProxy) verify(delivery(await read('Storage/Configuration')));
+      // Only the status projection includes the generation and resolved mount rules.
+      if (matroskaProxy) verify(delivery((await read('Storage/Status'))?.delivery));
     },
   };
 }

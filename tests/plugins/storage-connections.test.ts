@@ -198,23 +198,26 @@ test('an MKV proxy can be offered without any VFS proxy and needs an exact exter
   const storage = { revision: 'one', mounts: [], matroskaProxy: undefined as unknown,
     streamProxy: { selected: 'disabled', profiles: [] as { id: string; url: string; separateKey: boolean }[] } };
   const writes: Record<string, unknown>[] = [];
-  let reads = 0, conflict = '';
+  let reads = 0, conflict = '', pendingReadback = false;
   const request: AdminRequest = async (path, init) => {
     if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
-    if (path === 'Storage/Status') return Response.json({ instances: [], delivery: storage });
-    assert.equal(path, 'Storage/Configuration');
-    if (!init?.method) {
+    if (path === 'Storage/Status') {
+      const status = (delivery: unknown) => Response.json({ instances: [], delivery });
+      if (!pendingReadback) return status(storage);
+      pendingReadback = false;
       reads++;
-      if (conflict === 'address') return Response.json({ ...storage, streamProxy: { ...storage.streamProxy,
+      if (conflict === 'address') return status({ ...storage, streamProxy: { ...storage.streamProxy,
         profiles: storage.streamProxy.profiles.map(row => ({ ...row, url: 'https://other.example/' })) } });
-      return Response.json(conflict === 'readback' ? { ...storage, matroskaProxy: { mode: 'disabled' } }
+      return status(conflict === 'readback' ? { ...storage, matroskaProxy: { mode: 'disabled' } }
         : conflict === 'revision' ? { ...storage, revision: 'another-writer' } : storage);
     }
-    assert.equal(init.method, 'PATCH');
+    assert.equal(path, 'Storage/Configuration');
+    assert.equal(init?.method, 'PATCH');
     const body = JSON.parse(String(init.body));
     assert.equal(body.revision, storage.revision);
     writes.push(body);
     if (conflict === 'stale') throw Object.assign(Error('conflict'), { status: 409 });
+    pendingReadback = conflict !== 'patch';
     storage.matroskaProxy = body.matroskaProxy;
     storage.revision += '/next';
     if (body.streamProxy) storage.streamProxy.selected = body.streamProxy;

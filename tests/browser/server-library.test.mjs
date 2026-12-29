@@ -1100,6 +1100,7 @@ async function editAdminSchema(t, engine) {
         }
         return json(200, { ...connections, matroskaProxy: storage.matroskaProxy });
       case '/Storage/Status':
+        assert.equal(req.method, 'GET');
         if (url.searchParams.has('checkProxy')) {
           assert.equal(url.searchParams.get('checkProxy'), 'EDGE');
           assert.equal(url.searchParams.get('revision'), storage.revision);
@@ -1112,7 +1113,6 @@ async function editAdminSchema(t, engine) {
         }
         return json(200, { instances: [{ available: true }], delivery: storage });
       case '/Storage/Configuration':
-        if (req.method === 'GET') return json(200, storage);
         assert.equal(req.method, 'PATCH');
         if (storage.revision === 'first') {
           assert.deepEqual(body, { revision: 'first', streamProxy: 'EDGE', matroskaProxy: { mode: 'built-in' },
