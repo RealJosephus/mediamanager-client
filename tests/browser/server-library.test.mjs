@@ -3236,6 +3236,7 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
 test('TV library filters switch between series and matching episodes, then restore the series grid', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = 'a'.repeat(32), library = 'b'.repeat(32), show = 'c'.repeat(32), calls = [];
+  const menuReads = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
@@ -3252,7 +3253,11 @@ test('TV library filters switch between series and matching episodes, then resto
     if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
       Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'smalllibrarytiles'])) });
     if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Broadcasts', CollectionType: 'tvshows' }] });
-    if (pathname === '/Items/Filters2') return json({ Genres: [], Years: [], Tags: [], OfficialRatings: [] });
+    if (pathname === '/Items/Filters2') {
+      const type = searchParams.get('IncludeItemTypes');
+      menuReads.push(type);
+      return json({ Genres: [], Years: [type === 'Episode' ? 2026 : 1997], Tags: [], OfficialRatings: [] });
+    }
     if (pathname.startsWith('/emby/') || pathname.endsWith('/Resume')) return json({ Items: [], TotalRecordCount: 0 });
     if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library) {
       calls.push(searchParams);
@@ -3297,6 +3302,35 @@ test('TV library filters switch between series and matching episodes, then resto
   await page.locator('[data-condition="episodeFilters"]').click();
   await grid.getByText('Northern lights', { exact: true }).waitFor();
   assert.equal(calls.at(-1).get('IncludeItemTypes'), 'Series');
+  const filters = page.getByRole('dialog', { name: 'Filters' });
+  const select = async (label, current, choice) => {
+    await filters.getByRole('button', { name: label + ' ' + current, exact: true }).click();
+    await page.getByRole('listbox', { name: label }).getByRole('option', { name: choice, exact: true }).click();
+  };
+  const before = calls.length;
+  await button('Filters').click();
+  await select('Series view', 'TV shows', 'Episodes');
+  await filters.getByRole('button', { name: 'Resolution Any' }).waitFor();
+  await filters.getByRole('button', { name: 'Cancel' }).click();
+  assert.ok(await button('Filters').evaluate(node => node.matches(':focus')));
+  assert.equal(calls.length, before, 'a draft may load episode choices but must not change the grid');
+  await button('Filters').click();
+  await select('Series view', 'TV shows', 'Episodes');
+  await select('Resolution', 'Any', '4K');
+  await filters.getByRole('button', { name: 'Year Any', exact: true }).click();
+  const years = page.locator('.choice-panel[open]');
+  await years.getByRole('option', { name: '2026', exact: true }).click();
+  assert.equal(await years.getByRole('option', { name: '1997', exact: true }).count(), 0);
+  await years.getByRole('button', { name: 'Apply' }).click();
+  await filters.getByRole('button', { name: 'Apply' }).click();
+  await grid.getByText(/Polar night/).first().waitFor();
+  assert.deepEqual(['IncludeItemTypes', 'ParentIndexNumber', 'IsUnaired', 'SeriesStatus', 'Is4K', 'Years'].map(key => calls.at(-1).get(key)),
+    ['Episode', null, null, null, 'true', '2026']);
+  assert.deepEqual(menuReads, ['Series', 'Episode']);
+  await page.locator('[data-condition="allEpisodes"]').click();
+  await grid.getByText('Northern lights', { exact: true }).waitFor();
+  assert.deepEqual(['IncludeItemTypes', 'Is4K', 'Years'].map(key => calls.at(-1).get(key)), ['Series', null, null]);
+  assert.equal(await page.locator('[data-condition]').count(), 0);
 });
 
 for (const fromPlaylist of [false, true]) test(fromPlaylist

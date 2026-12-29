@@ -52,12 +52,15 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
   const parentId = route.type === 'library' ? route.parentId : undefined;
   const pinned = route.type === 'library' ? route.filters : undefined;
   const key = JSON.stringify([home.key, home.revision, parentId, pinned, targets.map(target =>
-    [target.id, target.slot.userId, target.model.revision, target.tab, target.presentationState, target.view?.canListFilters])]);
+    [target.id, target.slot.userId, target.model.revision, target.presentationState, target.view?.canListFilters])]);
+  const tabs = JSON.stringify(targets.map(target => target.tab));
   const cache = useMemo(() => new Map<string, Promise<SourceLibraryFacets>>(), [client, key]);
   function read(target: Target): Promise<SourceLibraryFacets> {
     if (target.presentationState) return Promise.reject(new Error('unavailable'));
     if (!target.view?.canListFilters || !target.tab) return Promise.resolve({});
-    const prior = cache.get(target.id);
+    // A visible page can be refreshed while the editor previews a different tab.
+    const id = JSON.stringify([target.id, target.model.revision, target.tab]);
+    const prior = cache.get(id);
     if (prior) return prior;
     const pending = client.libraryFilters(target.slot.slotId, target.model.revision, {
       viewId: target.view.id, tab: target.tab, parentId,
@@ -68,12 +71,12 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
           !row || typeof row.value !== 'string' || !row.value || typeof row.label !== 'string' || !row.label))) throw new Error('response');
       }
       return data;
-    }).catch(error => { cache.delete(target.id); throw error; });
-    cache.set(target.id, pending);
+    }).catch(error => { cache.delete(id); throw error; });
+    cache.set(id, pending);
     return pending;
   }
   const [attempt, retry] = useState(0);
-  const [loaded, set] = useState<{ cache: typeof cache; attempt: number; failed: Target[];
+  const [loaded, set] = useState<{ cache: typeof cache; tabs: string; attempt: number; failed: Target[];
     menus: ReturnType<typeof mergeLibraryFilters> }>();
   useEffect(() => {
     if (!open) return;
@@ -83,11 +86,11 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
       if (!active) return;
       const failed = available.filter((_, i) => results[i]?.status === 'rejected');
       const menus = mergeLibraryFilters(results.flatMap(row => row.status === 'fulfilled' ? [row.value] : []), pinned);
-      set({ cache, attempt, failed, menus });
+      set({ cache, tabs, attempt, failed, menus });
     });
     return () => { active = false; };
-  }, [open, attempt, cache]);
-  const current = loaded?.cache === cache ? loaded : undefined;
+  }, [open, attempt, cache, tabs]);
+  const current = loaded?.cache === cache && loaded.tabs === tabs ? loaded : undefined;
   return {
     menus: current?.menus ?? [], loading: open && current?.attempt !== attempt,
     failed: current?.failed.map(target => home.sourceName(target.slot)) ?? [],

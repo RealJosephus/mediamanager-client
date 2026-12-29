@@ -8,7 +8,7 @@ import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-sta
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogLyricChoices, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogLyricChoices, catalogQueryFilters, catalogResultTab, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -249,6 +249,23 @@ test('series filters switch the request type without a duplicate episode tab and
   assert.equal(libraryTargets(route, home, { ...options, filters: active.filterEpisodes(filters, []) })[0]!.tab, 'series');
   const both = catalogVideoChoices([...targets, { tab: 'series', view: { ...view, seriesStatuses: ['continuing', 'ended'],
     multipleSeriesStatuses: false, episodeFilters: undefined } }], t);
+  assert.deepEqual(both.levels.map(row => row.value), ['series', 'episodes']);
+  const all = both.filterLevel({ ...ended, years: ['1997'], tags: ['Show only'], duplicates: true }, 'episodes');
+  assert.equal(catalogResultTab(options.tab, all), 'episodes');
+  assert.deepEqual(catalogQueryFilters(all), { favorite: true });
+  assert.deepEqual(catalogFilters(all, t).map(chip => chip.key), ['favorite', 'allEpisodes']);
+  assert.equal(libraryTargets(route, home, { ...options, filters: all })[0]!.tab, 'episodes');
+  const focused = menu.filterEpisodes({ ...all, resolution: 'hd', years: ['2026'] }, ['specials']);
+  assert.deepEqual(focused, { favorite: true, resolution: 'hd', years: ['2026'], episodeFilters: ['specials'] });
+  assert.deepEqual(menu.filterLevel(focused, 'series'), { favorite: true });
+  assert.deepEqual(menu.filterStatuses(focused, ['ended']), ended);
+  const showsOnly = { ...view, tabs: ['series'] as const };
+  assert.deepEqual(catalogVideoChoices([...targets, { tab: 'series', view: showsOnly }], t).levels, []);
+  const standalone = catalogVideoChoices(matched, t, 'episodes');
+  assert.deepEqual(standalone.statuses, []);
+  assert.deepEqual(standalone.levels, []);
+  assert.deepEqual(standalone.filterEpisodes({ ...focused }, []).years, ['2026']);
+  assert.deepEqual(libraryTabs([{ ...owner, view: { ...view, tabs: ['episodes', 'favorites'] } }]), ['episodes', 'favorites']);
   assert.equal(both.multipleStatuses, false);
   assert.deepEqual(both.singleStatus.map(row => row.value), ['any', 'continuing', 'ended']);
   assert.deepEqual(both.episodes, []);

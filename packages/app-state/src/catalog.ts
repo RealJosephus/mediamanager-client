@@ -38,6 +38,32 @@ export function searchTypeSelection(groups: readonly SourceSearchGroup[], prefer
 }
 
 type Filters = NonNullable<SourceLibraryRequest['filters']>;
+/** Browsing every episode selects a source tab, never an extra source filter. */
+export type CatalogSelection = Filters & { allEpisodes?: true };
+
+export function catalogResultTab(tab?: SourceLibraryTab, filters?: CatalogSelection) {
+  return tab === 'series' && (filters?.allEpisodes || filters?.episodeFilters?.length) ? 'episodes' : tab;
+}
+
+export function catalogQueryFilters({ allEpisodes: _scope, ...filters }: CatalogSelection): Filters {
+  return filters;
+}
+
+// The choice ids and even the meanings of years and tags can change between
+// a series and its episodes. Watch status and favorites apply to either list.
+function changeSeriesScope(previous: CatalogSelection, episodes: boolean): CatalogSelection {
+  const filters = catalogQueryFilters(previous);
+  if ((catalogResultTab('series', previous) === 'episodes') !== episodes) {
+    for (const name of facetNames) delete filters[name];
+    delete filters.duplicates;
+    delete filters.resolution;
+    delete filters.videoFeatures;
+    delete filters.hdr;
+  }
+  if (episodes) delete filters.seriesStatuses;
+  else delete filters.episodeFilters;
+  return filters;
+}
 
 export const catalogAlphabet = [...'#ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
 const prefixThreshold = 30;
@@ -139,15 +165,18 @@ const episodeFilterLabels = { specials: 'catalog:specialEpisodes', missing: 'lib
   unaired: 'catalog:unairedEpisodes' } as const;
 
 /** Offer only conditions that every source in the active view can enforce. */
-export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView; tab?: SourceLibraryTab }[], t: typeof message) {
+export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView; tab?: SourceLibraryTab }[], t: typeof message,
+  tab: SourceLibraryTab | undefined = 'series') {
   const series = targets.length > 0 && targets.every(target => target.view?.kind === 'series'
     && (target.tab === 'episodes' || target.tab === 'series'));
+  const levels = tab === 'series' && series && targets.every(({ view }) => view?.tabs.includes('series') && view.tabs.includes('episodes'))
+    ? (['series', 'episodes'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) })) : [];
   const statuses = (Object.keys(seriesStatusLabels) as (keyof typeof seriesStatusLabels)[])
-    .filter(value => series && targets.every(({ view }) => view?.tabs.includes('series') && view.seriesStatuses?.includes(value)))
+    .filter(value => tab === 'series' && series && targets.every(({ view }) => view?.tabs.includes('series') && view.seriesStatuses?.includes(value)))
     .map(value => ({ value, label: t(seriesStatusLabels[value]) }));
   const multipleStatuses = statuses.length > 0 && targets.every(({ view }) => view?.multipleSeriesStatuses);
   const episodes = (Object.keys(episodeFilterLabels) as (keyof typeof episodeFilterLabels)[])
-    .filter(value => series && targets.every(({ view }) => view?.tabs.includes('episodes') && view.episodeFilters?.includes(value)))
+    .filter(value => (tab === 'episodes' || levels.length) && targets.every(({ view }) => view?.tabs.includes('episodes') && view.episodeFilters?.includes(value)))
     .map(value => ({ value, label: t(episodeFilterLabels[value]) }));
   const resolutions = (Object.keys(resolutionLabels) as SourceLibraryResolution[])
     .filter(value => targets.length && targets.every(target => target.view?.resolutions?.includes(value)))
@@ -158,17 +187,23 @@ export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView
   return {
     resolutions: resolutions.length ? [{ value: 'any' as const, label: t('catalog:any') }, ...resolutions] : [],
     features,
-    statuses, multipleStatuses, episodes,
+    statuses, multipleStatuses, episodes, levels,
     singleStatus: [{ value: 'any', label: t('catalog:any') }, ...statuses],
-    filterStatuses(previous: Filters, next: readonly string[]): Filters {
-      const selected = statuses.filter(row => next.includes(row.value)).map(row => row.value);
-      return { ...previous, seriesStatuses: selected.length ? selected : undefined,
-        episodeFilters: selected.length ? undefined : previous.episodeFilters };
+    filterLevel(previous: CatalogSelection, level?: string): CatalogSelection {
+      if (!levels.some(row => row.value === level) || level === catalogResultTab('series', previous)) return previous;
+      const filters = changeSeriesScope(previous, level === 'episodes');
+      return level === 'episodes' ? { ...filters, allEpisodes: true } : filters;
     },
-    filterEpisodes(previous: Filters, next: readonly string[]): Filters {
+    filterStatuses(previous: CatalogSelection, next: readonly string[]): CatalogSelection {
+      const selected = statuses.filter(row => next.includes(row.value)).map(row => row.value);
+      return { ...(selected.length ? changeSeriesScope(previous, false) : previous),
+        seriesStatuses: selected.length ? selected : undefined };
+    },
+    filterEpisodes(previous: CatalogSelection, next: readonly string[]): CatalogSelection {
       const selected = episodes.filter(row => next.includes(row.value)).map(row => row.value);
-      return { ...previous, episodeFilters: selected.length ? selected : undefined,
-        seriesStatuses: selected.length ? undefined : previous.seriesStatuses };
+      if (tab === 'episodes') return { ...previous, episodeFilters: selected.length ? selected : undefined };
+      if (!selected.length) return previous.episodeFilters?.length ? changeSeriesScope(previous, false) : previous;
+      return { ...changeSeriesScope(previous, true), episodeFilters: selected };
     },
     resolution: (selection: string | undefined) => resolutions.find(row => row.value === selection)?.value,
     selected(selection: readonly string[]) {
@@ -188,14 +223,15 @@ export function catalogLyricChoices(targets: readonly { view?: SourceLibraryView
 }
 
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
-export function catalogFilters(filters: Filters, t: typeof message, prefix?: string,
+export function catalogFilters(filters: CatalogSelection, t: typeof message, prefix?: string,
   menus: ReturnType<typeof useLibraryFilters>['menus'] = []) {
-  const active: { key: keyof Filters | 'letter'; label: string }[] = [];
+  const active: { key: keyof CatalogSelection | 'letter'; label: string }[] = [];
   if (prefix) active.push({ key: 'letter', label: prefix });
   if (filters.resumable) active.push({ key: 'resumable', label: t('catalog:progress') });
   else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
   if (filters.duplicates) active.push({ key: 'duplicates', label: t('catalog:duplicates') });
+  if (filters.allEpisodes) active.push({ key: 'allEpisodes', label: t('catalog:episodes') });
   if (filters.seriesStatuses?.length) active.push({ key: 'seriesStatuses',
     label: t('catalog:seriesStatus') + ' · ' + filters.seriesStatuses.map(value => t(seriesStatusLabels[value])).join(', ') });
   if (filters.episodeFilters?.length) active.push({ key: 'episodeFilters',
@@ -218,7 +254,7 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
 }
 
 export type CatalogConditions = {
-  tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: SourceLibraryRequest['filters'];
+  tab?: SourceLibraryTab; sort?: SourceLibraryRequest['sort']; descending?: boolean; filters?: CatalogSelection;
   text?: string; group?: SourceSearchGroup; sourceIds?: readonly string[]; letter?: string; limit: number;
   excludeGroups?: readonly SourceSearchGroup[];
   identifiers?: readonly { pluginId: string; id: string }[];
@@ -311,7 +347,8 @@ export function normalizedTab(tab: SourceLibraryTab, kind: SourceLibraryKind) {
 }
 export function libraryTabs(views: readonly CatalogView[]) {
   const tabs = [...new Set(views.flatMap(({ view }) => view.tabs.map(tab => normalizedTab(tab, view.kind))))];
-  if (views.every(({ view }) => view.kind === 'series') && tabs.length > 1) return tabs.filter(tab => tab !== 'episodes');
+  if (views.every(({ view }) => view.kind === 'series' && view.tabs.includes('series') && view.tabs.includes('episodes')))
+    return tabs.filter(tab => tab !== 'episodes');
   return tabs;
 }
 
@@ -328,7 +365,7 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
   const tabs = libraryTabs(views);
   const [picked, setTab] = useState<SourceLibraryTab>();
   const tab = picked && tabs.includes(picked) ? picked : catalogLanding(route, views, tabs);
-  const [filters, setFilters] = useState<Filters>({});
+  const [filters, setFilters] = useState<CatalogSelection>({});
   const [index, setIndex] = useState<{ value: string; mode: SourceCardPage['alphabet'] }>();
   const [choices, set] = useState<Partial<Record<SourceLibraryTab, { sort: SourceLibrarySort; descending: boolean }>>>({});
   const pref = tab === 'episodes' || tab === 'series' ? orders.series : tab === 'movies' ? orders.movies : undefined;
@@ -362,12 +399,13 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
     setIndex({ value, mode });
     return undefined;
   }
-  function filter(next: Filters) {
+  function filter(next: CatalogSelection) {
     setFilters(next);
     if (!prefix) setIndex(undefined);
   }
-  function removeFilter(key: keyof Filters | 'letter') {
+  function removeFilter(key: keyof CatalogSelection | 'letter') {
     if (key === 'letter') setIndex(undefined);
+    else if (tab === 'series' && (key === 'allEpisodes' || key === 'episodeFilters')) filter(changeSeriesScope(filters, false));
     else filter({ ...filters, [key]: undefined });
   }
   function reset() { setFilters({}); setIndex(undefined); }
@@ -380,7 +418,7 @@ export function useCatalogControls(route: CatalogRoute, views: readonly CatalogV
     if (library && next !== 'random' && next !== 'order') orders.saveOrder(views, { sort: next, descending: down });
   }
   const releaseLabel = tab === 'episodes' || tab === 'series' ? 'airDate' : tab === 'movies' ? 'movieDate' : 'release';
-  return { tabs, tab, selectTab, sort, descending, order, releaseLabel, ...controls,
+  return { tabs, tab, resultTab: catalogResultTab(tab, filters), selectTab, sort, descending, order, releaseLabel, ...controls,
     letter, jump, filters, filter, appliedFilters, removeFilter, reset } as const;
 }
 
@@ -428,7 +466,7 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
     return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.catalogScope]) }];
   });
   return routeViews(route, home).flatMap(entry => {
-    const requested = options.tab === 'series' && options.filters?.episodeFilters?.length ? 'episodes' : options.tab;
+    const requested = catalogResultTab(options.tab, options.filters);
     const tab = requested ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === requested) : entry.view.defaultLandingTab;
     if (!tab) return [];
     return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id, entry.model.catalogScope]) }];
@@ -457,15 +495,16 @@ export function searchFeed(cards: CatalogCard[], historySlots: ReadonlySet<strin
 }
 
 export function useCatalogPages(client: HomeClient, home: LibraryHome, route: CatalogRoute, options: CatalogConditions, foreground = true,
-  visitFolder?: (route: LibraryRoute) => void, showFilters = false) {
+  visitFolder?: (route: LibraryRoute) => void, draft?: CatalogSelection) {
   if (route.type === 'search' && options.text && !options.group && !options.excludeGroups) {
     options = { ...options, excludeGroups: defaultSearchExclusions };
   }
   const targets = libraryTargets(route, home, options);
+  const filterTargets = draft ? libraryTargets(route, home, { ...options, filters: draft }) : targets;
   // Language values are source codes. Refresh their display names with the
   // current account and library even when the filter sheet is closed.
   const needsLabels = !!(options.filters?.audioLanguages?.length || options.filters?.subtitleLanguages?.length);
-  const facets = useLibraryFilters(client, home, targets, route, foreground && (showFilters || needsLabels));
+  const facets = useLibraryFilters(client, home, filterTargets, route, foreground && (!!draft || needsLabels));
   const [revision, retry] = useState(0);
   const key = JSON.stringify([route, options, home.key]);
   const refreshToken = JSON.stringify([revision, home.revision]);
@@ -511,7 +550,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
         offset: start, limit: options.limit,
       }, operation.search?.signal);
-      const filters = await facets.scope(target, { ...options.filters, ...route.type === 'library' && route.filters });
+      const filters = await facets.scope(target, catalogQueryFilters({ ...options.filters, ...route.type === 'library' && route.filters }));
       if (!filters || cancelled()) return { entries: [], start, next: null, total: 0 };
       return client.libraryPage(slotId, model.revision, { viewId: target.view!.id, tab: target.tab!, offset: start,
         limit: previous ? old!.previous! - start : options.limit,
@@ -677,8 +716,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (target) visitFolder(target);
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
-  const canFilterDuplicates = targets.length > 0 && targets.every(target => target.tab && target.view?.duplicateTabs?.includes(target.tab));
-  return { ...result, history, key, targets, facets, mixed, single: only, alphabet, prefixes, total, parents, canFilterDuplicates,
+  const canFilterDuplicates = filterTargets.length > 0 && filterTargets.every(target => target.tab && target.view?.duplicateTabs?.includes(target.tab));
+  return { ...result, history, key, targets, filterTargets, facets, mixed, single: only, alphabet, prefixes, total, parents, canFilterDuplicates,
     entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),

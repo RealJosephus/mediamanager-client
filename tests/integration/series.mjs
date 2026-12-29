@@ -88,10 +88,14 @@ export async function verifySeries(t, { catalog, source, setPlayed, eventually, 
       const entries = await grid('series', { seriesStatuses: ['continuing', 'ended'] });
       assert.ok(entries.some(item => item.id === show.id));
     }
-    if (view.episodeFilters) {
+    if (view.tabs.includes('episodes')) {
       const entries = await grid('episodes', {});
       assert.ok(entire.every(item => entries.some(row => row.id === item.id)));
-      for (const flag of ['specials', 'unaired']) {
+      const sd = await grid('episodes', { resolution: 'sd' });
+      assert.ok(entire.every(item => sd.some(row => row.id === item.id)));
+      const ultra = await grid('episodes', { resolution: '4k' });
+      assert.ok(!ultra.some(row => row.seriesId === show.id));
+      for (const flag of ['specials', 'unaired'].filter(value => view.episodeFilters?.includes(value))) {
         const filtered = await grid('episodes', { episodeFilters: [flag] });
         assert.ok(!filtered.some(row => row.seriesId === show.id), flag);
       }

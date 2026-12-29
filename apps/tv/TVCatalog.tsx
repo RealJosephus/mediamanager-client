@@ -1,6 +1,7 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
 import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices,
+  catalogResultTab, type CatalogSelection as Filters,
   routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type CatalogCard, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
@@ -9,7 +10,7 @@ import { listMedia } from './media-cache';
 import type { CachedMedia, MediaKind } from './media-files';
 import { VideoPlayer } from './VideoPlayer';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import type { SourceCardShape, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Text } from './LocalizedText';
@@ -19,7 +20,6 @@ import { Action, CatalogTabs, ConfirmationDialog, RetryNotice, actionListContent
 import { TVChoices } from './PluginFields';
 import { TVCard, televisionGrid, type TVCardActions } from './TVCard';
 
-type Filters = NonNullable<SourceLibraryRequest['filters']>;
 export type SearchVisit = SearchScopeSelection & { term: string; group?: SourceSearchGroup };
 
 export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFolder, restore, visit }: { route: CatalogRoute; home: LibraryHome; hub: HomeClient & SearchGroupStore; actions: TVCardActions;
@@ -28,11 +28,11 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
   plugins: readonly import('@mediamanager/app-state/library').RegisteredSourcePluginInfo[];
   insets: { paddingHorizontal: number; paddingVertical: number } }) {
   const t = useMessages(), search = route.type === 'search', views = routeViews(route, home), first = views[0]?.view;
-  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film, playbackFilter,
+  const { tabs, tab, resultTab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film, playbackFilter,
     letter, jump, filters, filter, appliedFilters, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
   const [query, type] = useState(restore?.term ?? ''), [term, commit] = useState(query), [group, choose] = useState(restore?.group);
   const [draft, edit] = useState<Filters>();
-  const { shape: libraryShape, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
+  const { shape: libraryShape, size, change } = useCatalogLayout(resultTab, first?.defaultViewShape);
   const [error, fail] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const delay = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -61,9 +61,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     item.name.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : [];
   const pages = useCatalogPages(hub, home, route, { tab, sort, descending, filters, group: identifiers ? 'videos' : currentGroup,
     text: identifiers ? undefined : term, identifiers, limit: catalogPageSize, letter,
-    sourceIds: search ? scope.selected : undefined }, true, visitFolder, !!draft);
+    sourceIds: search ? scope.selected : undefined }, true, visitFolder, draft);
   const { facets } = pages;
-  const video = catalogVideoChoices(pages.targets, t);
+  const video = catalogVideoChoices(pages.filterTargets, t, tab);
   const lyrics = catalogLyricChoices(pages.targets, t);
   const applied = appliedFilters(facets.menus);
   const indexVisible = !actions.merged && !!pages.alphabet;
@@ -210,6 +210,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
           style={{ backgroundColor: '#141416', width: '52%', maxHeight: '85%', padding: 28, gap: 16, borderRadius: 24 }}>
           <Text accessibilityRole="header" className="text-ink text-2xl">{t('catalog:filter')}</Text>
           <ScrollView contentContainerStyle={actionListContent} style={{ flexShrink: 1 }}>
+            {!!video.levels.length && <TVChoices label={t('catalog:seriesDisplay')} disabled={false}
+              choices={video.levels} selected={[catalogResultTab('series', draft)!]}
+              choose={next => edit(video.filterLevel(draft, next[0]))} />}
             {playbackFilter && <TVChoices label={t('catalog:state')} disabled={false} selected={[draft.resumable ? 'progress' :
               draft.played === undefined ? 'all' : draft.played ? 'played' : 'unplayed']}
               choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
@@ -231,12 +234,12 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             {facets.menus.map(({ name, title, choices }) => <TVChoices key={name} label={t(title)} multiple
               disabled={false} selected={draft[name] ?? []} choices={choices}
               choose={next => edit({ ...draft, [name]: next.length ? next : undefined })} />)}
-            {film && <>
+            {(film || catalogResultTab(tab, draft) === 'episodes') && <>
               {!!video.resolutions.length && <TVChoices label={t('catalog:resolution')} disabled={false} choices={video.resolutions}
                 selected={[draft.resolution ?? 'any']} choose={next => edit({ ...draft, resolution: video.resolution(next[0]) })} />}
               {!!video.features.length && <TVChoices label={t('catalog:featureList')} multiple disabled={false} choices={video.features}
                 selected={draft.videoFeatures ?? []} choose={next => edit({ ...draft, videoFeatures: video.selected(next) })} />}
-              {pages.targets.every(v => v.view?.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
+              {pages.filterTargets.every(v => v.view?.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
             </>}
             {lyrics && <TVChoices label={t('library:lyrics')} choices={lyrics} disabled={false}

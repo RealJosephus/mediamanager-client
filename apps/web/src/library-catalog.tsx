@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogCount, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices,
+import { catalogCount, catalogShapes, catalogSizes, catalogVideoChoices, catalogLyricChoices, catalogResultTab, type CatalogSelection as Filters,
   defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
@@ -14,7 +14,7 @@ import { useDownloadEntries } from './download-entries';
 import { breakpoints, chrome, mediaGrid } from '@mediamanager/design-tokens';
 import { isPersonalMediaSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
-import type { SourceCardShape, SourceLibraryRequest, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
+import type { SourceCardShape, SourceLibrarySort, SourceSearchGroup } from '@mediamanager/plugin-sdk';
 import { Children, Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { BrowseCardLayout, CardButton, CatalogEmptyState, SkeletonCard, type CatalogActions } from './catalog-card';
 import { CatalogTabs } from './catalog-rail';
@@ -28,8 +28,6 @@ import { EmptyState, LoadButton, RetryNotice } from './empty-state';
 import { compactHeight, observeIntersection, observeViewport, visibleHeight } from './window-appearance';
 import { SourceNotices } from './library-source-notices';
 export { catalogTarget, type CatalogRoute } from '@mediamanager/app-state/catalog';
-
-type Filters = NonNullable<SourceLibraryRequest['filters']>;
 
 // Wait for the bar and adjacent captions to settle before revealing a row after
 // rotation or a Home/End jump. Never move a focus that has since gone elsewhere.
@@ -218,13 +216,14 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const t = useMessages(), search = route.type === 'search';
   const views = routeViews(route, home), first = views[0]?.view;
   const [photo, viewPhoto] = useState<string>();
-  const { tabs, tab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film, playbackFilter,
+  const { tabs, tab, resultTab, selectTab, sort, descending, order, releaseLabel, sorts, canFilter, film, playbackFilter,
     letter, jump, filters, filter, appliedFilters, removeFilter, reset } = useCatalogControls(route, views, home.orders, t);
   const [draft, type] = useState(''), [term, commit] = useState('');
   const [preferredExclusions, exclude] = useState<readonly SourceSearchGroup[]>(defaultSearchExclusions);
   const filterButton = useRef<HTMLButtonElement>(null);
   const sourceButton = useRef<HTMLButtonElement>(null);
-  const { shape: layout, size, change } = useCatalogLayout(tab, first?.defaultViewShape);
+  const { shape: layout, size, change } = useCatalogLayout(resultTab, first?.defaultViewShape);
+  const [filterDraft, editFilters] = useState<Filters>({});
   const viewButton = useRef<HTMLButtonElement>(null), indexControl = useRef<HTMLElement>(null);
   const [popup, open] = useState<'view' | 'filters' | 'alphabet'>();
   const [failed, setFailed] = useState(false);
@@ -292,7 +291,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const excludeGroups = search && term && !activeGroup ? excluded : undefined;
   const pages = useCatalogPages(actions.source.home, home, route, { tab, sort, descending, filters, group: activeGroup,
     excludeGroups, text: link ? undefined : term, limit: catalogPageSize, letter, sourceIds: link ? [] : search ? scope.selected : undefined },
-    foreground, visitFolder, popup === 'filters');
+    foreground, visitFolder, popup === 'filters' ? filterDraft : undefined);
   const applied = appliedFilters(pages.facets.menus);
   const slots = local && foreground && !link ? actions.offline?.slots ?? [] : [];
   const stored = useDownloadEntries(actions.source, slots);
@@ -557,7 +556,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
           {indexVisible && !indexRail && <button ref={bindIndex} title={t('catalog:alphabet')} aria-haspopup="dialog"
             aria-expanded={popup === 'alphabet'} data-active={!!letter || undefined} onClick={() => open('alphabet')}>A–Z</button>}
           {canFilter && <button ref={filterButton} aria-label={t('catalog:filter')} title={t('catalog:filter')}
-            aria-expanded={popup === 'filters'} data-active={applied.some(item => item.key !== 'letter') || undefined} onClick={() => open('filters')}>
+            aria-expanded={popup === 'filters'} data-active={applied.some(item => item.key !== 'letter') || undefined}
+            onClick={() => { editFilters(filters); open('filters'); }}>
             <Icon name="filter" size={17} /></button>}
           <button ref={viewButton} aria-haspopup="dialog" aria-expanded={popup === 'view'} aria-label={t('catalog:view')}
             title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
@@ -637,24 +637,25 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         choices={catalogSizes.map((id, i) => ({ value: i - 1, label: t(`catalog:${id}` as const) }))}
         onChange={value => { rememberAnchor(); change({ size: value as -1 | 0 | 1 }); }} />
     </AnchoredPopover>}
-    {popup === 'filters' && canFilter && <FilterPanel initial={filters} facets={pages.facets} film={film} playbackFilter={playbackFilter}
-      video={catalogVideoChoices(pages.targets, t)}
+    {popup === 'filters' && canFilter && <FilterPanel values={filterDraft} change={editFilters} facets={pages.facets}
+      film={film || catalogResultTab(tab, filterDraft) === 'episodes'} playbackFilter={playbackFilter}
+      video={catalogVideoChoices(pages.filterTargets, t, tab)}
       duplicates={pages.canFilterDuplicates}
       lyrics={catalogLyricChoices(pages.targets, t)}
-      hdr={pages.targets.every(item => item.view?.canFilterHdr)}
+      hdr={pages.filterTargets.every(item => item.view?.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
       close={() => open(undefined)} apply={next => { filter(next); open(undefined); }} />}
   </section>;
 }
 
-function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video, lyrics, duplicates, close, apply }: {
+function FilterPanel({ values, change, facets, film, playbackFilter, group, hdr, video, lyrics, duplicates, close, apply }: {
   duplicates: boolean;
-  initial: Filters; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
+  values: Filters; change(next: Filters): void; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
   lyrics: ReturnType<typeof catalogLyricChoices>;
   video: ReturnType<typeof catalogVideoChoices>;
   facets: ReturnType<typeof useCatalogPages>['facets'];
   close(): void; apply(filters: Filters): void }) {
-  const t = useMessages(), [values, change] = useState(initial);
+  const t = useMessages();
   const submit = useRef<HTMLButtonElement>(null);
   const hasFilters = Object.values(values).some(value => value !== undefined);
   return <Modal title={t('catalog:filter')} navigation={{ icon: 'back' }} className="catalog-filter-modal" onCancel={close} dismissOnBackdrop>
@@ -663,6 +664,8 @@ function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video,
       apply(values);
     }}>
       <div className="catalog-filter-fields">
+        {!!video.levels.length && <ChoiceMenu<string> label={t('catalog:seriesDisplay')} choices={video.levels}
+          value={catalogResultTab('series', values)} onChange={next => change(video.filterLevel(values, next))} />}
         {playbackFilter && <ChoiceMenu<string> label={t('catalog:state')} value={values.resumable ? 'progress' : values.played === undefined ? 'all' : values.played ? 'played' : 'unplayed'}
           choices={(['all', 'played', 'unplayed', 'progress'] as const).map(value => ({ value, label: t(`catalog:${value}` as const) }))}
           onChange={value => change({ ...values, played: value === 'all' || value === 'progress' ? undefined : value === 'played',
