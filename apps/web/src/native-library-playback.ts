@@ -420,8 +420,15 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       clearTimeout(timer);
       try { if (fullscreen) await invoke('fullscreen', { enabled: false }); }
       finally {
-        const clock = await invoke<TransportState | null>('stop');
-        if (grant && clock && Number.isFinite(clock.time)) status = { ...status, ...clock };
+        const clock = await invoke<(TransportState & { trackRevision?: number }) | null>('stop');
+        // A flat decoder identifies the tracks it released. The immersive
+        // process owns a session lease instead and never exports decoder IDs.
+        if (clock && (clock.trackRevision === undefined ? grant : clock.trackRevision > 0 && clock.trackRevision === tracks.revision)
+          && Number.isFinite(clock.time) && clock.time >= 0 && Number.isFinite(clock.duration) && clock.duration >= 0
+          && typeof clock.paused === 'boolean' && typeof clock.ended === 'boolean') {
+          const { time, duration, paused, ended } = clock;
+          status = { ...status, time, duration, paused, ended };
+        }
       }
     });
     await session.open(signal);

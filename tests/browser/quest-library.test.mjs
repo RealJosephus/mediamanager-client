@@ -10,6 +10,8 @@ const scenarios = {
   quest: 'the Quest library negotiates once, reports the immersive clock and restores the selected stream',
   errors: 'a lost headset display restores flat playback but a denied stream stops at the returned position without retry',
   renewal: 'a source can rotate short-lived URLs without losing the paused clock, captions or playback identity',
+  flatExpiry: 'a timed native transcode resumes at the released clock and closes both encoders on expiry and denial',
+  cancelExpiry: 'cancelling while the native decoder releases an expired transcode prevents a new grant',
   samiRenewal: 'a paused movie restores the second SAMI channel after opening a renewed stream with new decoder IDs',
   samiSwapped: 'renewal discovers the SAMI file again when its alternate language is already primary',
   immersiveRenewal: 'the active headset renews both addresses without leaving its tracked screen or starting a new session',
@@ -21,12 +23,13 @@ const scenarios = {
 };
 for (const [scenario, title] of Object.entries(scenarios)) test(title, async t => {
   const swapped = scenario === 'samiSwapped';
+  const flatExpiry = scenario === 'flatExpiry' || scenario === 'cancelExpiry';
   const renewal = scenario === 'renewal' || scenario === 'samiRenewal' || swapped, phone = scenario === 'phone';
   const sami = scenario === 'samiTracks' || scenario === 'samiRenewal' || swapped, pair = scenario === 'pairedTracks' || sami;
   const lateTimers = scenario === 'lateTimers' || pair && !renewal;
   const renewInHeadset = lateTimers || scenario === 'immersiveRenewal' || scenario === 'lateReturn';
   const server = await createPlayerServer(process.env.QUEST_PLAYER_DIST);
-  if (renewal || renewInHeadset) {
+  if (renewal || renewInHeadset || flatExpiry) {
     // Give the packaged source a short-lived URL using the standard source
     // callbacks. The library worker and native stage use their normal ports.
     const serve = server.listeners('request')[0];
@@ -39,11 +42,12 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         export * from ${original};
         export async function connectSource(...args) {
           const session = await original.connectSource(...args);
-          let stream;
+          let stream, opened = 0;
           return { ...session,
             async prepare(...args) {
               stream = await session.prepare(...args);
-              return { ...stream, expiresAtMs: Date.now() + ${lateTimers ? 60000 : renewInHeadset ? 12000 : 8000} };
+              if (${flatExpiry} && opened++ > 0) return stream;
+              return { ...stream, expiresAtMs: Date.now() + ${lateTimers || flatExpiry ? 60000 : renewInHeadset ? 12000 : 8000} };
             },
             async refreshStream(id) {
               if (id !== stream.id) throw Error('Wrong source session');
@@ -72,11 +76,11 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
   page.on('pageerror', e => errors.push(e.message));
   const font = scenario === 'pairedTracks'
     ? (await readFile((process.env.TTC_FIXTURE ?? '.test-input/caption.ttc') + '.ttf')).toString('base64') : undefined;
-  await page.addInitScript(({ phone, pair, sami, font }) => {
+  await page.addInitScript(({ phone, pair, sami, font, flatExpiry, renewal }) => {
     const user = 'a'.repeat(32), movie = 'b'.repeat(32), session = 'd'.repeat(32);
     const token = 'library-fixture-key', item = { Id: movie, Name: 'Gallery', Type: 'Movie', RunTimeTicks: 600_000_000 };
     const limits = { maxWidth: 8192, maxHeight: 8192, maxFrameRate: 60, maxBitDepth: 10, videoCodecs: ['hevc', 'av1', 'vp9', 'h264'] };
-    const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: limits });
+    const idle = () => ({ title: null, paused: true, ended: false, time: 0, duration: 0, videoLimits: flatExpiry ? undefined : limits });
     const fixture = window.fixture = { grants: [], renewals: [], entries: [], profiles: [], reports: [], captions: [], orphanStops: 0, bounds: [],
       state: { ...idle(), title: 'Previous owner', immersiveActive: true, libraryMovieActive: true }, mode: 'stereo' };
     const slots = new Map(), kv = new Map(), linked = new Set();
@@ -84,6 +88,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     const channelId = source => 100 + 10 * loadedRevision + (JSON.parse(source).sami.channel ?? 0);
     fixture.controls = [];
     fixture.fonts = [];
+    fixture.released = [];
     const fontReads = new Map();
     const defaultLayout = { mode: 'auto', primaryMargin: 0, secondaryMargin: 0, lock: 'none' };
     let layout = defaultLayout, firstMs = 0, secondMs = 0;
@@ -154,6 +159,14 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         } : item);
         if (path === 'Items/' + movie + '/PlaybackInfo') {
           fixture.profiles.push(JSON.parse(r.body).DeviceProfile);
+          if (flatExpiry) {
+            const id = String(fixture.profiles.length).padStart(32, 'd');
+            return reply({ PlaySessionId: id, MediaSources: [{ Id: movie, Container: 'mkv', Bitrate: 5000000,
+              SupportsDirectPlay: false, SupportsDirectStream: false, SupportsTranscoding: true,
+              TranscodingContainer: 'mp4', TranscodingSubProtocol: 'hls',
+              TranscodingUrl: '/videos/' + movie + '/master.m3u8?PlaySessionId=' + id + '&TranscodeReasons=ContainerBitrateExceedsLimit&ApiKey=' + token,
+              MediaStreams: [{ Type: 'Video', Codec: 'hevc', Index: 0 }, { Type: 'Audio', Codec: 'aac', Index: 3 }] }] });
+          }
           return reply({ PlaySessionId: session, MediaSources: [{ Id: movie, Container: 'mkv', SupportsDirectPlay: true,
             Path: fixture.mode === 'stereo' ? '/private/movies/Gallery.VR180.HSBS.mkv' : '/private/movies/Gallery.mkv',
             Video3DFormat: fixture.mode === 'stereo' ? 'FullTopAndBottom' : null,
@@ -165,6 +178,11 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
                 DeliveryUrl: 'captions.ass?ApiKey=' + token, Title: 'Gallery notes' }] : [])] }] });
         }
         if (path.startsWith('Sessions/Playing')) { fixture.reports.push({ path, ...JSON.parse(r.body) }); return reply(null, 204); }
+        if (path === 'Videos/ActiveEncodings') {
+          fixture.released.push({ method: r.method, id: url.searchParams.get('playSessionId'),
+            device: url.searchParams.get('deviceId'), after: fixture.reports.at(-1)?.path, opened: fixture.profiles.length });
+          return reply(null, 204);
+        }
         return reply({}, 404);
       }
       if (method === 'playback_status') return { ...fixture.state };
@@ -237,15 +255,22 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
       } else if (method === 'set_paused') fixture.state.paused = args.paused;
       else if (method === 'stop') {
         if (fixture.state.libraryMovieActive && !fixture.grants.length) fixture.orphanStops++;
-        const clock = fixture.state.immersiveActive && !fixture.state.ended
+        let clock = fixture.state.immersiveActive && !fixture.state.ended
           ? { time: 32.75, duration: 60, ended: false, paused: true } : undefined;
+        if ((flatExpiry || renewal && !sami) && fixture.grants.length) {
+          // A system seek and pause only reached the decoder. On the second
+          // release simulate an old reply tagged with the retired revision.
+          clock = { trackRevision: 1, duration: 60, paused: true, ended: false,
+            time: revision === 1 ? (flatExpiry ? 38.875 : 18.625) : 9.875 };
+          if (fixture.holdStop) await new Promise(resolve => { fixture.releaseStop = () => { fixture.holdStop = false; resolve(); }; });
+        }
         fixture.state = idle(); externalId = 0;
         return clock;
       }
       else if (method === 'playback_statistics') return { output: 'gpu-next' };
       else throw Error('Unexpected playback command ' + method);
     } };
-  }, { phone, pair, sami, font });
+  }, { phone, pair, sami, font, flatExpiry, renewal });
   const origin = 'http://127.0.0.1:' + server.address().port;
   await page.goto(origin + (phone ? '/?native&mobile' : '/?native'));
   await page.waitForFunction(() => window.fixture.orphanStops === 1);
@@ -309,6 +334,47 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     return;
   }
   await play.click();
+  if (flatExpiry) {
+    await page.waitForFunction(() => window.fixture.reports.some(r => r.path === 'Sessions/Playing'));
+    const cancel = scenario === 'cancelExpiry';
+    await page.evaluate(holdStop => {
+      window.fixture.holdStop = holdStop;
+      const shift = window.fixture.grants[0].expiresAtMs + 500 - new Date().getTime();
+      Date.now = () => new Date().getTime() + shift;
+      dispatchEvent(new Event('pageshow'));
+    }, cancel);
+    if (cancel) {
+      await page.waitForFunction(() => !!window.fixture.releaseStop);
+      await page.locator('.playback-opening').getByRole('button', { name: 'Cancel' }).click();
+      await page.evaluate(() => window.fixture.releaseStop());
+      await play.waitFor();
+    } else {
+      await page.waitForFunction(() => window.fixture.reports.filter(r => r.path === 'Sessions/Playing').length === 2);
+      await page.evaluate(() => { window.fixture.state.networkPlaybackError = 'media-http-401'; });
+      await page.locator('.mm-player-error-card').getByRole('button', { name: 'Retry' }).waitFor();
+    }
+    const count = cancel ? 1 : 2;
+    await page.waitForFunction(count => window.fixture.released.length === count, count);
+    const result = await page.evaluate(() => window.fixture);
+    assert.equal(result.profiles.length, count);
+    assert.equal(result.grants.length, count);
+    assert.ok(Number.isSafeInteger(result.grants[0].expiresAtMs));
+    assert.ok(result.grants.every(media => !media.headsetMovie));
+    if (!cancel) assert.equal(result.grants[1].seconds, 38.875);
+    const stops = result.reports.filter(r => r.path === 'Sessions/Playing/Stopped');
+    assert.equal(stops.length, count);
+    for (const [index, stop] of stops.entries()) {
+      assert.equal(stop.PlayMethod, 'Transcode');
+      assert.equal(stop.PlaySessionId, String(index + 1).padStart(32, 'd'));
+      assert.equal(stop.PositionTicks, 388750000);
+      assert.equal(stop.IsPaused, true);
+      const { device, ...release } = result.released[index];
+      assert.ok(device);
+      assert.deepEqual(release, { method: 'DELETE', id: stop.PlaySessionId, after: stop.path, opened: index + 1 });
+    }
+    assert.deepEqual(errors, []);
+    return;
+  }
   await openPanel(page, 'tracks');
   await page.getByRole('button', { name: /^Subtitle track/ }).click();
   await page.getByRole('option', { name: 'Gallery captions' }).click();
@@ -344,7 +410,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     assert.ok(Number.isSafeInteger(first.expiresAtMs));
     assert.ok(second.expiresAtMs > first.expiresAtMs);
     assert.equal('expiresAtMs' in second.headsetMovie, false);
-    assert.equal(second.seconds, 12.375);
+    assert.equal(second.seconds, sami ? 12.375 : 18.625);
     assert.equal(new URL(second.url).searchParams.get('lease'), 'second');
     if (sami) {
       const restored = result.controls.find(item => item.revision === 2 && item.action === 'load');
@@ -358,7 +424,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
     assert.deepEqual(result.reports.filter(r => !r.path.endsWith('/Progress')).map(r => r.path),
       ['Sessions/Playing', 'Sessions/Playing/Stopped']);
     assert.equal(result.reports.at(-1).SubtitleStreamIndex, swapped ? undefined : 7);
-    assert.equal(result.reports.at(-1).PositionTicks, 123750000);
+    assert.equal(result.reports.at(-1).PositionTicks, sami ? 123750000 : 186250000);
     assert.equal(result.reports.at(-1).IsPaused, true);
     assert.deepEqual(errors, []);
     return;
