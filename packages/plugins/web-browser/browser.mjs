@@ -953,7 +953,9 @@ export async function openWorkspace(_values, context) {
     const minutes = { moderate: 60, balanced: 30, maximum: 5 }[preferences.memory];
     if (!minutes || downloads.some(item => item.status === 'downloading')) return;
     const threshold = now - minutes * 60000;
-    const eligible = tabs.filter(item => item !== active && live.has(item.tabId) && !item.crashed &&
+    // The native find cursor belongs to this document. Opening a replacement
+    // renderer can only repeat the query from the first match.
+    const eligible = tabs.filter(item => item !== active && live.has(item.tabId) && !item.crashed && !item.finding &&
       item.idleSince <= threshold && !keepActive.includes(new URL(item.url).hostname));
     const oldest = eligible.sort((a, b) => a.idleSince - b.idleSince)[0];
     if (!oldest) return;

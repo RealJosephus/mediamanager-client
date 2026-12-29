@@ -2155,6 +2155,57 @@ test('only the declared site can probe its own profile and the engine relays pre
   await assert.rejects(browser.controller.openTab({ url, contentMode: 'hybrid-watch' }));
 });
 
+test('memory saving preserves the open Find bar and its native cursor while other tabs sleep', async t => {
+  const { transport, pages, commands } = environment();
+  transport.performance = {
+    initialization: '', async idle() { return true; },
+    async status() { return { battery: true, hardware: true, preload: true, saving: false }; },
+  };
+  const request = transport.request, matches = { query: 'track', found: true, current: 321, total: 1152 };
+  let searching: string | undefined;
+  transport.request = async <T>(command: Record<string, unknown>) => {
+    const response = await request<T>(command);
+    if (command.operation === 'find') searching = String(command.tabId);
+    if ((command.operation === 'clearMatches' || command.operation === 'close') && command.tabId === searching) searching = undefined;
+    return command.operation === 'read' && command.tabId === searching ? { ...response, matches } : response;
+  };
+  const { session, registry } = await packaged(transport);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  try {
+    await session.executeAction('preference', { profileId: 'default', key: 'memory', value: 'maximum' });
+    const first = (await session.executeAction('go', { address: 'movie.example/start' })).activeTabId!;
+    await session.getSnapshot();
+    await session.executeAction('find');
+    await session.executeAction('match', { text: matches.query });
+    await session.getSnapshot();
+    const second = (await session.executeAction('go', { address: 'movie.example/other', newTab: true })).activeTabId!;
+    await session.getSnapshot();
+    const background = async () => {
+      await session.executeAction('panel', { name: 'new' });
+      await session.getSnapshot();
+      t.mock.timers.tick(300001);
+      await session.getSnapshot();
+    };
+    const restore = async () => {
+      await session.executeAction('select', { tabId: first });
+      return (await session.getSnapshot()).controls!.chrome!.findBar!;
+    };
+    await background();
+    assert.ok(pages.has(first) && !pages.has(second));
+    assert.deepEqual((await restore()).result, matches);
+    assert.equal(commands.filter(item => item.operation === 'find').length, 1);
+    await session.executeAction('match', { text: '' });
+    await background();
+    const cleared = await restore();
+    assert.equal(cleared.open, true);
+    assert.equal(cleared.query, '');
+    assert.equal(cleared.result, undefined);
+    await session.executeAction('find');
+    await background();
+    assert.ok(!pages.has(first));
+  } finally { await registry.disposeAll(); }
+});
+
 test('only idle unprotected tabs release their renderer and retain their stack', async t => {
   const { transport, pages, commands } = environment();
   let idle = false;
