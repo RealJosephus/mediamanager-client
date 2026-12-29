@@ -166,6 +166,29 @@ test('upstream source plays real media and persists per-account sessions', { tim
     return page.Items.find(item => item.Name === title && item.MediaSources?.some(source => source.RunTimeTicks > 0));
   });
 
+  if (kind === 'emby') await t.test('recording destinations refer to individual library locations', async child => {
+    const options = await (await admin('LiveTV/AvailableRecordingOptions')).json();
+    const live = await (await admin('System/Configuration/livetv')).json();
+    const folders = (await (await admin('Library/VirtualFolders/Query')).json()).Items;
+    child.diagnostic('DVR settings ' + JSON.stringify(Object.keys(live).filter(key => /record|wake|buffer/i.test(key))));
+    for (const [prefix, library] of [['', undefined], ['Movie', 'Movies'], ['Series', 'Series']]) {
+      const key = prefix + 'RecordingFolders';
+      const rows = options[key];
+      assert.ok(Array.isArray(rows), key);
+      const folder = folders.find(item => item.Name === library);
+      child.diagnostic(key + ' ' + JSON.stringify(rows.map(item => ({
+        fields: Object.keys(item), name: item.Name, type: item.Type, idType: typeof item.Id,
+        libraryId: item.Id === folder?.ItemId, physicalId: folder?.PhysicalFolderIds?.includes(item.Id),
+      }))));
+      assert.ok(rows.every(item => item.Id && typeof item.Name === 'string'));
+      assert.equal(new Set(rows.map(item => item.Id)).size, rows.length);
+      if (library) {
+        assert.ok(folder);
+        assert.ok(rows.some(item => item.Name.includes(library)), library);
+      }
+    }
+  });
+
   // Exercise the first viewer session before other devices, playback or configuration changes.
   const writes = [];
   const musicResponses = new Map();
