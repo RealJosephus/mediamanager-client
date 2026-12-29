@@ -507,9 +507,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
   delays.current = { audio: audioDelay, subtitle: subtitleDelay };
   const [error, setError] = useState<PlaybackProblem>();
   const [failure, setFailure] = useState<FailedAttempt>();
-  const live = movie.type === 'channel';
-  const position = live ? 0 : movie.position;
-  const version = live ? undefined : movie.versionId;
+  const channel = movie.type === 'channel';
+  const position = channel ? 0 : movie.position;
+  const version = channel ? undefined : movie.versionId;
   const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended && !attempt.current?.player?.nativeDisplay?.buffering && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(finalPosition?: number, completed = false) {
@@ -532,7 +532,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (!shouldReport || !stream) return;
       if (progress) await progress;
       await source.call('update', stream.id, 'stop', finalPosition ?? clock?.time ?? position, clock?.paused ?? true, tracks,
-        completed || finalPosition === undefined && clock?.ended === true, live ? undefined : clock?.duration, output);
+        !stream.isLive && (completed || finalPosition === undefined && clock?.ended === true),
+        channel || stream.isLive ? undefined : clock?.duration, output);
     };
     if (active.retiring && active.resume) {
       // Stop can land while the immersive process is relinquishing its decoder.
@@ -579,7 +580,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     };
     window.addEventListener('pagehide', leaving);
     let active = true;
-    if (autoplay || live || group || movie.type === 'recording') queueMicrotask(() => { if (active) void start(); });
+    if (autoplay || channel || group || movie.type === 'recording') queueMicrotask(() => { if (active) void start(); });
     return () => {
       active = false;
       mounted.current = false;
@@ -587,7 +588,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       window.removeEventListener('pagehide', leaving);
       void stop().catch(() => {});
     };
-  }, [movie.id, movie.slotId, version, live, source, release, group]);
+  }, [movie.id, movie.slotId, version, channel, source, release, group]);
 
   async function finish(completedAt?: number) {
     setPhase('stopping'); setImmersive(false);
@@ -611,7 +612,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (remote) resume.clock = previous.state();
     });
     setImmersive(false);
-    return start({ ...options, position: live ? 0 : resume.clock.time, paused: resume.clock.paused }, true);
+    return start({ ...options, position: channel || stream.isLive ? 0 : resume.clock.time, paused: resume.clock.paused }, true);
   }
   async function start(options: StartOptions = {}, allowBusy = false): Promise<void> {
     const container = surface.current, frame = stage.current;
@@ -628,9 +629,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       if (signal.aborted || attempt.current !== active) return;
       const stream = active.stream ?? options.previous;
       const clock = active.player?.state();
-      const time = live ? 0 : clock && Number.isFinite(clock.time) && (clock.time > 0 || clock.time === 0 && active.player?.nativeDisplay)
+      const time = channel || stream?.isLive ? 0 : clock && Number.isFinite(clock.time) && (clock.time > 0 || clock.time === 0 && active.player?.nativeDisplay)
         ? clock.time : active.lastClock?.time ?? startPosition;
-      const canRetry = !group && !live && !movie.protectedContent && !(movie.type === 'recording' && movie.inProgress);
+      const canRetry = !group && !channel && !stream?.isLive && !movie.protectedContent && !(movie.type === 'recording' && movie.inProgress);
       const retry = recover && active.stream && stream && canRetry && !active.player?.nativeDisplay?.immersiveActive
         ? active.recovery.next(stream, reason, !!playback.nativeSurface) : undefined;
       if (retry && stream) {
@@ -656,10 +657,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           quality: options.quality, audioStreamIndex: tracks.audio ?? stream.audioIndex, restore: { tracks, levels, rendition },
           localRecovery: retry.kind === 'local' ? retry.mode : undefined }, true);
       }
-      const problem = playbackFailure(reason, live);
+      const problem = playbackFailure(reason, channel || !!stream?.isLive);
       // Discard the signed stream, decoder and session before allowing a retry.
       // The details sheet must survive an asynchronous error or lease expiry.
-      setFailure({ position: time, audioStreamIndex: stream && active.player
+      setFailure({ position: time, audioStreamIndex: stream?.isLive ? undefined : stream && active.player
         ? trackSelection(active.player, stream, active.rewind).audio : options.audioStreamIndex ?? stream?.audioIndex,
         mediaSourceId: diagnosticId(stream?.mediaSourceId), selectedQualityId: diagnosticId(stream?.selectedQualityId),
         playMethod: stream?.playMethod, transcode: canRetry && stream ? retryTranscode(stream, problem) : undefined });
@@ -679,17 +680,17 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         if (signal.aborted) return;
         if (active.resume) {
           const clock = active.resume.clock;
-          if (clock.ended) return finish(clock.duration || clock.time);
-          startPosition = live ? 0 : clock.time;
+          if (clock.ended) return finish(channel || active.stream?.isLive ? undefined : clock.duration || clock.time);
+          startPosition = channel || active.stream?.isLive ? 0 : clock.time;
           options = { ...options, position: startPosition, paused: clock.paused };
         }
       }
       if (!active.stream) {
-        active.videoLimits = live ? undefined : await playback.videoLimits?.();
+        active.videoLimits = channel ? undefined : await playback.videoLimits?.();
         if (signal.aborted) return;
         const limits = active.videoLimits;
         const decoder = playback.decoderAvailable();
-        const prepared = live
+        const prepared = channel
           ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), decoder)
           : await active.recovery.prepare(options.previous, recoveryId => source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           decoder, {
@@ -718,12 +719,16 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
           }
           return;
         }
-        if (!live && movie.versionIdIsPlaceholder && prepared.mediaSourceId) {
+        if (!channel && !prepared.isLive && movie.versionIdIsPlaceholder && prepared.mediaSourceId) {
           resolvedEdition.current = { slot: movie.slotId, item: movie.id, id: prepared.mediaSourceId };
         }
       }
       if (signal.aborted) return;
       let stream: LibraryStream = active.stream;
+      // Only a channel needs a tuner. A recording can also negotiate an
+      // unbounded stream even when the item previously exposed a finite file.
+      const live = channel || stream.isLive === true;
+      if (live) startPosition = 0;
       let lease: ReturnType<typeof watchStreamLease> | undefined;
       if (stream.expiresAtMs !== undefined || stream.accessSignal) {
         if (stream.accessSignal?.aborted) throw Error('forbidden');
@@ -754,7 +759,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
         document.addEventListener('visibilitychange', lease.check, { signal });
         window.addEventListener('pageshow', lease.check, { signal });
       }
-      if (live && !active.resume) {
+      if (channel && !active.resume) {
         await source.call('update', stream.id, 'opening', 0, true);
         if (signal.aborted) return;
       }
@@ -767,7 +772,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       const edition = !live && stream.mediaSourceId === movie.versionId ? movie : undefined;
       const protectedContent = stream.protectedContent || (!live && movie.protectedContent);
       if (protectedContent && stream.separateVideo) throw new Error('unsupported');
-      const headsetMovie = active.videoLimits && !live && !group && !stream.isLive && !stream.separateVideo && stream.slotId && !protectedContent ? {
+      const headsetMovie = active.videoLimits && !live && !group && !stream.separateVideo && stream.slotId && !protectedContent ? {
         sessionId: stream.id, layoutKey: JSON.stringify([stream.slotId, movie.id, stream.mediaSourceId ?? movie.versionId]),
         spatialVideo: { fileName: stream.spatialVideo?.fileName ?? edition?.spatialVideo?.fileName,
           packing: stream.spatialVideo?.packing ?? edition?.spatialVideo?.packing },
@@ -859,9 +864,10 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       function complete() {
         if (signal.aborted) return;
         if (group) { group.observe(); return; }
+        if (live) { void finish(); return; }
         // A completed stream can already have rewound its clock when WebKit dispatches ended.
         const reported = player.state().duration;
-        const duration = Number.isFinite(reported) && reported > 0 ? reported : live ? 0 : movie.duration;
+        const duration = Number.isFinite(reported) && reported > 0 ? reported : movie.duration;
         void finish(duration > 0 ? duration : undefined);
       }
       let boundVideo: HTMLVideoElement | undefined;
@@ -934,8 +940,9 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       }
       // Some mobile browsers require another gesture after asynchronous server negotiation.
       if (reason instanceof DOMException && reason.name === 'NotAllowedError') {
-        setError(live ? 'library:liveTapToPlay' : 'library:tapToPlay');
-        if (live || active.resume || active.stream?.expiresAtMs !== undefined) await stop().catch(() => {});
+        const realtime = channel || active.stream?.isLive;
+        setError(realtime ? 'library:liveTapToPlay' : 'library:tapToPlay');
+        if (realtime || active.resume || active.stream?.expiresAtMs !== undefined) await stop().catch(() => {});
       }
       else {
         const code = typeof MediaError !== 'undefined' && reason instanceof MediaError ? reason.code : undefined;
@@ -966,6 +973,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
     await start({ position: snapshot.time, paused: snapshot.paused, quality: next.quality, audioStreamIndex: audioIndex, restore }, true);
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
+  const live = channel || stream?.isLive === true;
   const pipAvailable = usePictureInPictureAvailable(player);
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
@@ -995,7 +1003,7 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
       ? movie.segments : undefined, state, live ? undefined : movie.playbackSettings,
     seek);
   function seek(seconds: number) {
-    if (!active || active !== attempt.current || !player) return;
+    if (live || !active || active !== attempt.current || !player) return;
     const done = active.recovery.beginSeek();
     control((async () => {
       try { await (controls ?? player).seek(seconds); }

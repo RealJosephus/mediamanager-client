@@ -11,7 +11,7 @@ const delays = { audio: 20, subtitle: -30 }, levels = { rate: 1.25, volume: 74, 
 const edition = 'Cut-B';
 const quality = { id: 'low', label: 'Low', original: false, bitrate: 300000, deliveryKind: 'transcode' as const };
 
-function setup(item = replay) {
+function setup(item = replay, live = false) {
   const calls: Parameters<Hub['prepare']>[] = [];
   const reports: Parameters<Hub['update']>[] = [];
   const views: TelevisionPlayback[] = [];
@@ -23,7 +23,7 @@ function setup(item = replay) {
       const id = 'stream-' + calls.length;
       await ready;
       const options = args[4], low = options?.qualityId === 'low';
-      return { id, url: 'https://media.example/' + id, mediaSourceId: edition, hasAudio: true,
+      return { id, url: 'https://media.example/' + id, mediaSourceId: edition, hasAudio: true, ...(live && { isLive: true as const }),
         audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }], audioIndex: options?.audioStreamIndex ?? 1,
         serverAudioSelection: true, subtitleIndices: [3], externalSubtitles: [],
         playMethod: low ? 'Transcode' : 'DirectPlay', isHls: low,
@@ -44,6 +44,33 @@ function setup(item = replay) {
     holdRelease(promise: Promise<void>) { released = promise; },
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
+
+test('a growing recording negotiates again after a failure and never reports its live window as completed', async () => {
+  const run = setup({ ...replay, inProgress: true }, true);
+  await setImmediate();
+  const first = run.network();
+  assert.equal(first.position, 0);
+  assert.equal(first.switchStream, undefined);
+  assert.equal(run.calls[0]![4]?.growingRecording, true);
+  first.observe(state, tracks);
+  first.failed?.('media-decoder', delays, levels);
+  await setImmediate();
+  const failure = run.views.at(-1);
+  assert.ok(failure?.kind === 'failed');
+  failure.retry();
+  await setImmediate();
+  assert.equal(run.calls[1]![1], 0);
+  assert.equal(run.calls[1]![4]?.mediaSourceId, undefined);
+  assert.equal(run.calls[1]![4]?.growingRecording, true);
+  const second = run.network();
+  second.observe(state, tracks);
+  second.observe({ ...state, ended: true }, tracks);
+  await setImmediate();
+  run.close();
+  assert.equal(run.ended(), 1);
+  assert.deepEqual(run.reports.filter(report => report[1] === 'stop').map(report => [report[0], report[2], report[5]]),
+    [['stream-1', 23, false], ['stream-2', 23, false]]);
+});
 
 test('television recording switches audio and quality in order and reports a completed episode once', async () => {
   const run = setup();

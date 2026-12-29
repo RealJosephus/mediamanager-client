@@ -24,6 +24,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const item = { Id: program, ChannelId: channel, Name: 'Studio broadcast', IsSeries: true, IsNews: true, IsLive: true, IsPremiere: true, StartDate: start, EndDate: end };
   const capture = { Id: '8'.repeat(32), Name: 'Current recording', Type: 'Recording', ChannelName: 'Studio TV',
     TimerId: 'active-slot', Status: 'InProgress', StartDate: start, EndDate: end };
+  let followWriter = false;
   const requests = [];
   const tagReads = [], filteredReads = [];
   const tagRows = [{ Id: 'coast', Name: 'Coastal' },
@@ -147,11 +148,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
       res.setHeader('ETag', '"capturing"');
       return json({ ...item, Id: 'active-slot', Name: 'Ongoing broadcast', Status: 'InProgress' });
     }
-    if (path === 'Items/' + capture.Id + '/PlaybackInfo') return json({
-      PlaySessionId: 'b'.repeat(32), MediaSources: [{ Id: 'capture-Edition-A', Container: 'ts', SupportsTranscoding: true,
+    if (path === 'Items/' + capture.Id + '/PlaybackInfo') {
+      const file = { Id: 'capture-Edition-A', Container: 'ts', SupportsTranscoding: true,
         TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8', DefaultAudioStreamIndex: 1,
-        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] }],
-    });
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }, { Type: 'Audio', Index: 1, Codec: 'aac', IsDefault: true }] };
+      return json({ PlaySessionId: (followWriter ? 'c' : 'b').repeat(32),
+        MediaSources: followWriter ? [file, { ...file, Id: 'capture-growing', IsInfiniteStream: true }] : [file] });
+    }
     if (path === 'LiveTv/Timers/Defaults') return json({ ...item, ProgramId: program, PrePaddingSeconds: -30, PostPaddingSeconds: 90,
       KeepUpTo: 4, RecordNewOnly: true, SkipEpisodesInLibrary: true });
     if (path === 'LiveTv/SeriesTimers' && req.method === 'POST') { rule = { ...body, Id: 'series-rule' }; return res.writeHead(204).end(); }
@@ -768,6 +771,25 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).length, 1);
     assert.equal(requests.find(req => req.path === 'Sessions/Playing/Stopped' && req.body.ItemId === capture.Id).body.MediaSourceId,
       'capture-Edition-A');
+    followWriter = true;
+    const viewing = requests.length;
+    await recording.click();
+    await liveBadge.waitFor();
+    await button('Stop playback').waitFor();
+    assert.equal(await button('Pause').count(), 0);
+    assert.equal(await page.getByRole('slider', { name: 'Seek' }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => [...window.mediaKeys].filter(key => /play|pause|seek/.test(key))), []);
+    await button('Stop playback').click();
+    await recording.and(page.locator(':focus')).waitFor();
+    const watched = requests.slice(viewing);
+    assert.deepEqual(watched.filter(req => req.path === 'Sessions/Playing' || req.path === 'Sessions/Playing/Stopped')
+      .map(req => [req.path, req.body.MediaSourceId]), [
+      ['Sessions/Playing', 'capture-growing'], ['Sessions/Playing/Stopped', 'capture-growing'],
+    ]);
+    assert.equal(watched.find(req => req.path === 'Sessions/Playing').body.CanSeek, false);
+    assert.equal(watched.filter(req => req.path === 'Videos/ActiveEncodings').length, 1);
+    assert.equal(watched.filter(req => req.path.startsWith('LiveStreams/')).length, 0);
+    followWriter = false;
     await recording.click();
     await button('Pause').waitFor();
     const beforeRevocation = requests.length;

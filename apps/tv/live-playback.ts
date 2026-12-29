@@ -39,12 +39,13 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
 
   function report(session: Session, event: 'start' | 'progress' | 'stop') {
     const { state, stream } = session;
-    const position = state?.ended && state.duration > 0 ? state.duration : state?.time ?? restore.position;
+    const completed = !stream.isLive && !!state?.ended;
+    const position = completed && state && state.duration > 0 ? state.duration : state?.time ?? restore.position;
     const tracks = session.read?.().catch(() => undefined);
     const paused = state?.paused ?? true;
     session.reports = session.reports.catch(() => {}).then(async () => {
       session.selected = await tracks ?? session.selected;
-      return hub.update(stream.id, event, position, paused, session.selected, !!state?.ended);
+      return hub.update(stream.id, event, position, paused, session.selected, completed);
     });
     return session.reports;
   }
@@ -55,8 +56,8 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
   function failed(reason: unknown, stream?: Stream) {
     if (closed) return;
     const generation = ++revision;
-    const error = playbackFailure(reason, !recording);
-    const fallback = stream && onDemand ? retryTranscode(stream, error) : undefined;
+    const error = playbackFailure(reason, !recording || !!stream?.isLive);
+    const fallback = stream && !stream.isLive && onDemand ? retryTranscode(stream, error) : undefined;
     const retry = (quality = restore.quality) => {
       if (closed || generation !== revision) return;
       recovery = new PlaybackRecovery();
@@ -82,6 +83,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
           supportsExternalAudio: true, directVideoProfiles: nativeDirectVideoProfiles,
         }), stale) : await hub.prepareLiveChannel(slotId, item.id, supported, true);
         if (stale()) { await hub.update(stream.id, 'stop', position, true); return; }
+        if (stream.isLive) restore = { position: 0, levels: restore.levels, delays: restore.delays };
         active = { stream, started: false, lastReport: 0, reports: Promise.resolve() };
         if (!recording) {
           active.reports = hub.update(stream.id, 'opening', 0, true);
@@ -102,11 +104,11 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         const quality = stream.qualities.find(row => row.id === (change?.qualityId ?? stream.selectedQualityId));
         if (change?.qualityId !== undefined && (!quality || quality.id === stream.selectedQualityId)) return;
         retiring = true;
-        const retry = !change && onDemand ? recovery.next(stream, reason, true) : undefined;
+        const retry = !change && onDemand && !stream.isLive ? recovery.next(stream, reason, true) : undefined;
         const tracks = await session.read?.().catch(() => undefined) ?? session.selected;
         if (stale()) return;
         if (tracks) { session.selected = tracks; session.read = async () => tracks; }
-        restore = {
+        restore = stream.isLive ? { position: 0, levels: levels ?? restore.levels, delays: delays ?? restore.delays } : {
           position: state?.time ?? restore.position, paused: state?.paused ?? restore.paused,
           delays: delays ?? restore.delays, levels: levels ?? restore.levels,
           mediaSourceId: stream.mediaSourceId ?? restore.mediaSourceId,
