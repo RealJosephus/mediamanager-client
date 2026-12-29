@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceQueue, sendPlaybackRequest, volumeStep, type PlaybackController } from '../../packages/app-state/src/device-playback.ts';
+import { deviceQueue, sendPlaybackRequest, validRemoteText, volumeStep, type PlaybackController } from '../../packages/app-state/src/device-playback.ts';
 import type { PlaybackDevice } from '../../packages/app-state/src/library.ts';
 
 const slotId = 'lobby', movie = { slotId, id: 'film', versionId: 'edition' };
@@ -72,6 +72,38 @@ test('TV and Web route starts with the selected edition and use the receiver rev
     ['queue', { ...target, revision: playing.revision }, { id: movie.id, slotId }, 'next'],
     ['control', { ...target, revision: playing.revision }, { type: 'repeat', mode: 'one' }],
   ]);
+});
+
+test('only the selected screen can receive a supported key or explicit single-line text, even when idle', async () => {
+  const calls: unknown[] = [];
+  const device = { ...screen, remote: { revision: 'display', keys: ['up', 'select'] as const, text: true } };
+  const controller: PlaybackController = {
+    async readDeviceQueue() { assert.fail(); },
+    async editDeviceQueue() { assert.fail(); },
+    async playbackDevices() { return [device]; },
+    async playOnDevice() { assert.fail(); },
+    async previewOnDevice() { assert.fail(); },
+    async enqueueOnDevice() { assert.fail(); },
+    async controlDevice(...args) { calls.push(args); },
+  };
+  const key = { type: 'remote-key', key: 'up' } as const;
+  const input = { type: 'remote-text', text: ' 文 🎥 ' } as const;
+  const send = (target: PlaybackDevice) => sendPlaybackRequest(controller, movie, {}, target, input);
+  for (const text of ['', 'a'.repeat(513), '\u0000', 'x\r', '\n', '\u001b[0m', '\u0085', '\u2028', '\u2029', '\ud800', '\udc00']) {
+    assert.equal(validRemoteText(text), false);
+    await assert.rejects(sendPlaybackRequest(controller, movie, {}, device, { ...input, text }), /configuration-changed/);
+  }
+  assert.ok(validRemoteText(' '.repeat(512)));
+  await assert.rejects(send({ ...device, slotId: 'private' }), /forbidden/);
+  await assert.rejects(send({ ...device, remote: { ...device.remote, text: false } }), /configuration-changed/);
+  await assert.rejects(send({ ...device, remote: { ...device.remote, revision: '' } }), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, {}, device, key, () => false), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, {}, device, { ...key, key: 'down' }), /configuration-changed/);
+  await assert.rejects(sendPlaybackRequest(controller, movie, {}, { ...screen, playing }, key), /configuration-changed/);
+  await sendPlaybackRequest(controller, movie, {}, device, key);
+  await send({ ...device, playing });
+  const target = { slotId, id: screen.id, revision: device.remote.revision };
+  assert.deepEqual(calls, [[target, key], [target, input]]);
 });
 
 test('receiver options respect queue boundaries, repeat state and the reported sound controls', () => {

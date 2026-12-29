@@ -9,6 +9,8 @@ export { isMediaAddress, matchMediaLink, scopedMediaLink, type MediaLinkRule } f
 export { matchesBrowserRecord, readableBrowserPath } from './browser-address.ts';
 
 export type * from './playback-filters.ts';
+import type { SourceRemoteControls, SourceRemoteInput } from './remote-input.ts';
+export * from './remote-input.ts';
 import type { SourceDisplaySettings, SourcePresentationContract } from './presentation.ts';
 export type * from './presentation.ts';
 
@@ -1145,7 +1147,7 @@ export type SourceQueueEditCommand =
 export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand;
 /** A controller may identify an item. Only the receiving source supplies its content. */
 export interface SourceReceiverPreview { type: 'preview'; itemId: string }
-export type SourceDeviceRequest = SourceDeviceCommand | (SourceReceiverPreview & { media?: SourceDeviceMedia });
+export type SourceDeviceRequest = SourceDeviceCommand | SourceRemoteInput | (SourceReceiverPreview & { media?: SourceDeviceMedia });
 export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage | SourceReceiverPreview;
 /** Resolve a remote item under the receiving account. No playback grant is
  * issued until the host chooses the appropriate preparation method. */
@@ -1177,6 +1179,8 @@ export interface SourcePlaybackDevice {
   client: string;
   /** The idle receiver can show details without starting playback. */
   canPreview?: boolean;
+  /** Available even when idle. Always pass the revision back with a key or text. */
+  remote?: SourceRemoteControls;
   playing?: { itemId: string; title: string; paused: boolean; position: number; duration?: number; canSeek: boolean;
     /** The source can forward a signed skip interval to the receiver. */
     relativeSeek?: boolean;

@@ -1,5 +1,6 @@
 // @ts-check
 import { trackSummaries } from './video-metadata.mjs';
+import { sourceRemoteKeys, validRemoteText } from '../plugin-sdk/src/remote-input.ts';
 import { identifier, identity, matches, receiverQueue, queueReview, applyQueueEdit } from './device-queue.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceDeviceRequest} Command */
@@ -15,6 +16,24 @@ import { identifier, identity, matches, receiverQueue, queueReview, applyQueueEd
 /** @typedef {import('../plugin-sdk/src/index.ts').SourcePlaybackReport} Output */
 /** @typedef {Record<string, any>} Row */
 /** @typedef {Row & { Id: string, SupportedCommands?: string[] }} SessionRow */
+
+/** @type {Record<import('../plugin-sdk/src/index.ts').SourceRemoteKey, string>} */
+const remoteCommands = {
+  up: 'MoveUp', down: 'MoveDown', left: 'MoveLeft', right: 'MoveRight', select: 'Select',
+  back: 'Back', home: 'GoHome', settings: 'GoToSettings', search: 'GoToSearch',
+  'page-up': 'PageUp', 'page-down': 'PageDown', 'previous-letter': 'PreviousLetter', 'next-letter': 'NextLetter',
+  context: 'ToggleContextMenu', osd: 'ToggleOsd', 'osd-menu': 'ToggleOsdMenu', stats: 'ToggleStats',
+  fullscreen: 'ToggleFullscreen', guide: 'Guide', 'channel-up': 'ChannelUp', 'channel-down': 'ChannelDown',
+};
+
+/** @param {SessionRow} session */
+function remoteControls({ SupportedCommands: commands, NowPlayingItem: item }) {
+  if (!Array.isArray(commands) || item && !identifier(item.Id)) return;
+  const keys = sourceRemoteKeys.filter(key => commands.includes(remoteCommands[key]) &&
+    (key !== 'fullscreen' || item?.MediaType === 'Video'));
+  const text = commands.includes('SendString');
+  if (keys.length || text) return { keys, ...text && { text } };
+}
 
 /** @param {Row} data @returns {Notice | undefined} */
 function displayMessage(data) {
@@ -320,8 +339,8 @@ export function playstatePath(id, command) {
 }
 
 /**
- * Remote sessions receive only catalog identities and playback preferences.
- * The receiver resolves media under its own slot, token and network policy.
+ * The receiver resolves catalog identities under its own slot, token and
+ * network policy. Explicit navigation and text input are outbound only.
  * @param {(path: string, init?: RequestInit) => Promise<Response>} request
  * @param {string} serverId
  * @param {string} userId
@@ -393,18 +412,20 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
       const canSeek = state?.CanSeek === true && !!duration;
       const edits = queue.controls.queue && Array.isArray(session.SupportedCommands) && session.SupportedCommands.filter(
         name => ['SetCurrentPlaylistItem', 'MovePlaylistItem', 'RemoveFromPlaylist'].includes(name)).sort();
-      const key = JSON.stringify([playbackIdentity(session), video, audio, tracks?.tracks, queue, edits, !!relative && canSeek]);
+      const remote = remoteControls(session);
+      const key = JSON.stringify([playbackIdentity(session), video, audio, tracks?.tracks, queue, edits, !!relative && canSeek,
+        remote && [session.DeviceName, session.Client, remote]]);
       const revision = revisions.get(key) ?? connection + '/' + ++nextRevision;
-      if (item && identifier(item.Id) && state) {
-        next.set(key, revision);
-        if (queue.controls.queue) active.set(revision, session);
-      }
+      const playing = item && identifier(item.Id) && state;
+      if (playing || remote) next.set(key, revision);
+      if (playing && queue.controls.queue) active.set(revision, session);
       if (media === 'audio' && !audio || media === 'video' && !video) continue;
       devices.push({
         id: session.Id, name: session.DeviceName.trim().slice(0, 160),
         client: typeof session.Client === 'string' ? session.Client.slice(0, 100) : '',
         ...!item && Array.isArray(session.SupportedCommands) && session.SupportedCommands.includes('DisplayContent') && { canPreview: true },
-        playing: item && identifier(item.Id) && state ? {
+        ...remote && { remote: { ...remote, revision } },
+        playing: playing ? {
           itemId: item.Id, title: typeof item.Name === 'string' ? item.Name.slice(0, 300) : '',
           paused: state.IsPaused === true, position: seconds(state.PositionTicks) ?? 0, duration,
           canSeek, ...relative && canSeek && { relativeSeek: true }, revision, ...sound, ...tracks, ...queue.controls,
@@ -473,6 +494,20 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     }
     const target = (await discover(sending ? command.media ?? 'video' : 'all', signal)).find(device => device.id === id);
     if (!target) throw Error('device');
+    if (command.type === 'remote-key' || command.type === 'remote-text') {
+      const remote = target.remote;
+      if (!remote || !revision || remote.revision !== revision) throw Error('configuration-changed');
+      let payload;
+      if (command.type === 'remote-key') {
+        if (!remote.keys.includes(command.key)) throw Error('configuration-changed');
+        payload = { Name: remoteCommands[command.key] };
+      } else {
+        if (!remote.text || !validRemoteText(command.text)) throw Error('configuration-changed');
+        payload = { Name: 'SendString', Arguments: { String: command.text } };
+      }
+      await send('Sessions/' + encodeURIComponent(id) + '/Command', { method: 'POST', body: JSON.stringify(payload) });
+      return;
+    }
     if (revision !== undefined && revision !== target.playing?.revision) throw Error('configuration-changed');
     if (command.type === 'preview') {
       if (!target.canPreview || target.playing || !preview) throw Error('configuration-changed');

@@ -25,6 +25,7 @@ import {
   createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues, schemaInputError,
   AdminPathGrants, adminPathKind, fieldValueError, fileAttachment, isInputField, isUiFieldEnabled, isUiFieldVisible, validImageAttachment, validImagePreview, validateUiSchema, type KeyValueBackend, type ProviderIds, type CrossSourceWatchState,
   isMediaAddress, scopedMediaLink, unfilteredMedia, validMatroskaWindows, validMediaRangeHeaders, type MediaLinkRule, type SourceAdminActionResult, type SourceAdminFormats, type SourceAdminState, type SyncAction, type SourceDeviceCommand, type SourcePlaybackDevice,
+  sourceRemoteKeys, validRemoteText, type SourceRemoteInput,
   type SourceCatalogDetail, type SourceDirectAudioProfile, type SourceTrackEntry, type SourceDeviceMedia, type SourceDeviceQueue, type SourceQueueEditCommand,
   type SourceDownloadRequest, type SourceListTarget, type SourceListDeletion, type SourcePlaylistAddition,
   type SourceBookManifest, type SourceBookProgressInput, type SourceDeviceSignIn, type SourceFetch, type SourcePhotoPage,
@@ -48,7 +49,7 @@ export type ReviewedDeviceQueue = SourceDeviceQueue & { slotId: string; deviceId
 export type DeviceQueueEdit = SourceQueueEditCommand;
 /** Some playlist entries name a playable item without pinning an edition. */
 export type DeviceItem = Pick<LibraryMovie, 'id' | 'slotId'> & { versionId?: string; media?: SourceDeviceMedia };
-export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }>;
+export type DeviceTransport = Exclude<SourceDeviceCommand, { type: 'play' | 'enqueue' }> | SourceRemoteInput;
 type DeviceSession = SourceSession & Required<Pick<SourceSession, 'listPlaybackDevices' | 'sendDeviceCommand'
   | 'setPlaybackReceiver' | 'decodeDeviceCommand'>>;
 
@@ -2816,8 +2817,13 @@ export function createLibraryHub(
       const owner = deviceSession(slotId, media);
       const devices = await withPersonalAccess(slotId, 'online', () => owner.listPlaybackDevices(media));
       if (owner !== deviceSession(slotId, media)) throw Error('configuration-changed');
-      return devices.map(device => ({ ...device, slotId,
-        ...owner.readDeviceQueue && device.playing?.revision && device.playing.queue && { canReviewQueue: true } }));
+      return devices.map(({ remote, ...device }) => {
+        const keys = remote && Array.isArray(remote.keys) ? sourceRemoteKeys.filter(key => remote.keys.includes(key)) : [];
+        return { ...device, slotId,
+          ...remote && typeof remote.revision === 'string' && remote.revision && (keys.length || remote.text === true) &&
+            { remote: { revision: remote.revision, keys, ...remote.text === true && { text: true } } },
+          ...owner.readDeviceQueue && device.playing?.revision && device.playing.queue && { canReviewQueue: true } };
+      });
     },
     async readDeviceQueue(device: PlaybackDevice): Promise<ReviewedDeviceQueue> {
       const { slotId, id, playing } = device;
@@ -2878,6 +2884,12 @@ export function createLibraryHub(
       });
     },
     controlDevice(target: Pick<PlaybackDevice, 'id' | 'slotId'> & { revision?: string }, command: DeviceTransport) {
+      if (command.type === 'remote-key' || command.type === 'remote-text') {
+        if (!target.revision || !(command.type === 'remote-key' ? sourceRemoteKeys.includes(command.key) : validRemoteText(command.text))) {
+          throw Error('forbidden');
+        }
+        return sendDeviceCommand(target.slotId, target.id, command, target.revision);
+      }
       if (!['pause', 'resume', 'toggle', 'stop', 'seek', 'seek-relative', 'volume', 'volume-up', 'volume-down', 'mute', 'unmute', 'toggle-mute',
         'audio-track', 'subtitle-track', 'previous', 'next', 'repeat', 'shuffle', 'rewind', 'fast-forward'].includes(command.type)) throw Error('forbidden');
       return sendDeviceCommand(target.slotId, target.id, command, target.revision);

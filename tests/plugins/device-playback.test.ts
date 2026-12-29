@@ -12,6 +12,68 @@ const target = { Id: 'receiver', DeviceName: 'Living room', Client: 'TV', Device
   NowPlayingItem: { Id: movie, Name: 'Film', RunTimeTicks: 900000000, Path: 'private' },
   PlayState: { IsPaused: true, CanSeek: true, PositionTicks: 10000000 } };
 
+test('screen input follows fresh account, receiver, item and capability checks without a keyboard grant', async () => {
+  const advertised = ['SendString', 'MoveUp', 'Select', 'MoveUp', 'ToggleFullscreen', 'SendKey', 'TakeScreenshot'];
+  const idle = { ...target, NowPlayingItem: undefined, PlayState: undefined, SupportedCommands: advertised };
+  let rows: unknown[] = [idle];
+  const writes: unknown[] = [];
+  const open = () => devicePlayback(async (path, init) => {
+    if (path === 'Sessions?controllableByUserId=' + user) {
+      assert.equal(init?.cache, 'no-store');
+      return Response.json(rows);
+    }
+    assert.equal(path, 'Sessions/receiver/Command');
+    assert.equal(init?.method, 'POST');
+    writes.push(JSON.parse(String(init.body)));
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'here')!;
+  const controller = open();
+  const read = async () => (await controller.listPlaybackDevices())[0]!.remote;
+  const remote = (await read())!;
+  assert.ok(remote.revision);
+  assert.deepEqual(remote.keys, ['up', 'select']);
+  assert.equal(remote.text, true);
+  const input = { type: 'remote-text', text: ' 日本語 + film 🎥 & <1> ' } as const;
+  const key = { type: 'remote-key', key: 'up' } as const;
+  const send = (revision: string) => controller.sendDeviceCommand(target.Id, input, revision);
+  await assert.rejects(controller.sendDeviceCommand(target.Id, key), /configuration-changed/);
+  await assert.rejects(open().sendDeviceCommand(target.Id, input, remote.revision), /configuration-changed/);
+  for (const bad of ['fullscreen', 'SendKey', 'TakeScreenshot', 'constructor', '__proto__']) {
+    await assert.rejects(controller.sendDeviceCommand(target.Id, { ...key, key: bad as 'up' }, remote.revision), /configuration-changed/);
+  }
+  for (const text of ['', '\n', '\ud800', 'a'.repeat(513)]) {
+    await assert.rejects(controller.sendDeviceCommand(target.Id, { ...input, text }, remote.revision), /configuration-changed/);
+  }
+  rows = [{ ...idle, SupportedCommands: [...advertised].reverse() }];
+  await controller.sendDeviceCommand(target.Id, key, remote.revision);
+  await send(remote.revision);
+  const video = { ...target, SupportedCommands: advertised, NowPlayingItem: { ...target.NowPlayingItem, MediaType: 'Video' } };
+  rows = [video];
+  await assert.rejects(send(remote.revision), /configuration-changed/);
+  const active = (await read())!;
+  assert.deepEqual(active.keys, ['up', 'select', 'fullscreen']);
+  rows = [{ ...video, PlayState: { ...target.PlayState, PositionTicks: 15000000 } }];
+  await controller.sendDeviceCommand(target.Id, { ...key, key: 'fullscreen' }, active.revision);
+  rows = [{ ...video, NowPlayingItem: { ...video.NowPlayingItem, MediaType: 'Audio' } }];
+  assert.deepEqual((await read())!.keys, ['up', 'select']);
+  for (const changes of [[{ ...idle, UserId: 'other' }], [{ ...idle, ServerId: 'other' }], [idle, idle],
+    [{ ...idle, IsActive: false }], [{ ...idle, SupportsRemoteControl: false }], [{ ...idle, DeviceId: 'here' }],
+    [{ ...idle, DeviceId: 'swapped' }], [{ ...idle, DeviceName: 'Another room' }],
+    [{ ...idle, SupportedCommands: ['MoveUp'] }], [{ ...idle, SupportedCommands: ['SendKey'] }],
+    [{ ...idle, SupportedCommands: ['SendString'] }], [{ ...idle, NowPlayingItem: { Name: 'Unknown' } }], []]) {
+    rows = [idle];
+    const revision = (await read())!.revision;
+    rows = changes;
+    await assert.rejects(send(revision), /configuration-changed|device/);
+    rows = [idle];
+    await assert.rejects(send(revision), /configuration-changed/);
+  }
+  assert.deepEqual(writes, [{ Name: 'MoveUp' }, { Name: 'SendString', Arguments: { String: input.text } }, { Name: 'ToggleFullscreen' }]);
+  for (const data of writes) assert.equal(controller.decodeDeviceCommand({
+    MessageType: 'GeneralCommand', Data: { ControllingUserId: user, ...data as object },
+  }), undefined);
+});
+
 test('displaying details reads the current catalog and rechecks the idle session and account before sending', async () => {
   const idle = { ...target, SupportedCommands: ['DisplayContent'], NowPlayingItem: undefined };
   let rows: unknown[] = [idle], item = movie;

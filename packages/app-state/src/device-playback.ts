@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMessages } from '@mediamanager/i18n/react';
+import { validRemoteText, type SourceRemoteKey } from '@mediamanager/plugin-sdk';
+export { validRemoteText };
 import type { createLibraryHub, DeviceItem, DeviceQueueEdit, DeviceTransport, LibraryMovie, PlaybackDevice, ReviewedDeviceQueue } from './library.ts';
 import type { VideoPlaylist } from './home.ts';
 import type { Preselection } from './video.ts';
@@ -16,6 +18,16 @@ type Request = DeviceTransport | number | 'next' | 'last' | 'playlist' | 'previe
 type QueueRequest = { type: 'queue-edit'; review: ReviewedDeviceQueue; edit: DeviceQueueEdit };
 type Playing = NonNullable<PlaybackDevice['playing']>;
 const nextRepeat = { none: 'all', all: 'one', one: 'none' } as const;
+
+export const remoteKeyLabels = {
+  up: 'library:castKeyUp', down: 'library:castKeyDown', left: 'library:castKeyLeft', right: 'library:castKeyRight',
+  select: 'library:castKeySelect', back: 'library:castKeyBack', home: 'library:castKeyHome', settings: 'library:castKeySettings',
+  search: 'library:castKeySearch', 'page-up': 'library:castKeyPageUp', 'page-down': 'library:castKeyPageDown',
+  'previous-letter': 'library:castKeyPreviousLetter', 'next-letter': 'library:castKeyNextLetter', context: 'library:castKeyContext',
+  osd: 'library:castKeyOsd', 'osd-menu': 'library:castKeyOsdMenu', stats: 'library:castKeyStats',
+  fullscreen: 'library:castKeyFullscreen', guide: 'library:castKeyGuide',
+  'channel-up': 'library:castKeyChannelUp', 'channel-down': 'library:castKeyChannelDown',
+} as const satisfies Record<SourceRemoteKey, string>;
 
 export function volumeStep(sound: NonNullable<Playing['sound']>, up: boolean): DeviceTransport | undefined {
   const { volume } = sound;
@@ -56,6 +68,13 @@ export async function sendPlaybackRequest(client: PlaybackController, movie: Dev
   }
   if (typeof command === 'number') {
     await client.playOnDevice(target, { ...item, versionId: movie.versionId }, command, tracks);
+    return;
+  }
+  if (typeof command === 'object' && (command.type === 'remote-key' || command.type === 'remote-text')) {
+    const remote = device.remote;
+    if (!active() || !remote?.revision || !(command.type === 'remote-key'
+      ? remote.keys.includes(command.key) : remote.text === true && validRemoteText(command.text))) throw Error('configuration-changed');
+    await client.controlDevice({ ...target, revision: remote.revision }, command);
     return;
   }
   const current = device.playing;
