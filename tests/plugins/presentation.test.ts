@@ -255,6 +255,92 @@ test('movie recommendations preserve the order of each reason and each edition o
   }
 });
 
+test('series suggestions request the current library and keep episode art, progress and next-up order', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const views = [{ Id: a, Name: 'Shows', CollectionType: 'tvshows' }];
+    const resume = { ...showCard, Id: b, UserData: { PlaybackPositionTicks: 210000000, Played: false } };
+    const second = { ...showCard, Id: song, Name: 'Second' };
+    const { session, calls } = await fixture(connect, { views, prefs: { hideEpisodeSpoilerInfo: 'true' },
+      pager(path, query) {
+        if (path === 'Shows/NextUp') return Response.json({ Items: [showCard, second] });
+        if (path.endsWith('/Latest')) return Response.json([second, { ...showCard, Id: set, UserData: { Played: true } }, showCard]);
+        if (path.endsWith('/Resume') || query.get('Filters') === 'IsResumable') return Response.json({ Items: [resume] });
+        return Response.json({ Items: [] });
+      } });
+    const { revision } = await session.presentation!({ television: false });
+    const input = { viewId: a, tab: 'suggestions' as const, offset: 0, limit: 48 };
+    const start = calls.length;
+    const page = await session.libraryPage!(revision, input);
+    const reads = calls.slice(start);
+    assert.equal(reads.length, 3);
+    assert.ok(reads.every(({ query }) => query.get('ParentId') === a && query.get('UserId') === user));
+    const resumeRead = reads.find(row => row.path.endsWith(connect === emby ? '/Resume' : '/Items'))!;
+    assert.equal(resumeRead.query.get('IncludeItemTypes'), 'Episode');
+    assert.equal(resumeRead.query.get('Filters'), connect === emby ? null : 'IsResumable');
+    assert.equal(reads.find(row => row.path === 'Shows/NextUp')!.query.get('LegacyNextUp'), connect === emby ? 'true' : null);
+    const latest = reads.find(row => row.path.endsWith('/Latest'))!.query;
+    assert.equal(latest.get('IsPlayed'), 'false');
+    assert.equal(latest.get('GroupItems'), connect === emby ? 'false' : null);
+    assert.deepEqual(page.suggestionGroups?.map(row => [row.label, row.items.map(item => item.id)]),
+      [['Continue watching', [b]], ['Next up', [episode, song]], ['Recently added', [song, episode]]]);
+    assert.deepEqual(page.entries.map(row => row.id), [b, episode, song]);
+    assert.equal(page.entries[0]!.position, 21);
+    if (connect === emby) assert.ok(page.entries.every(row => row.spoilerHidden && !row.overview));
+    const small = await session.libraryPage!(revision, { ...input, limit: 2 });
+    assert.deepEqual(small.entries.map(row => row.id), [b, episode]);
+    assert.ok(small.suggestionGroups!.every(row => row.items.every(item => small.entries.some(card => item.id === card.id))));
+  }
+});
+
+test('listening suggestions distinguish latest albums, played tracks and favorites without losing a shelf to duplicates', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const track = { Type: 'Audio', Id: a, Name: 'First', UserData: { Played: true } };
+    const other = { ...track, Id: b, Name: 'Second' };
+    const album = { Type: 'MusicAlbum', Id: show, Name: 'Concert' };
+    const artist = { Type: 'MusicArtist', Id: episode, Name: 'Artist' };
+    const { session, calls } = await fixture(connect, { pager(path, query) {
+      if (path.endsWith('/Latest')) return Response.json([album]);
+      if (path === 'Artists') return Response.json({ Items: [artist] });
+      const recent = query.get('SortBy') === 'DatePlayed';
+      return Response.json({ Items: query.get('Filters') === 'IsPlayed' ? recent ? [track, other] : [other, track]
+        : query.get('IncludeItemTypes') === 'MusicAlbum' ? [album] : [other] });
+    } });
+    const { revision } = await session.presentation!({ television: true });
+    const start = calls.length;
+    const page = await session.libraryPage!(revision, { viewId: song, tab: 'suggestions', offset: 0, limit: 48 });
+    const reads = calls.slice(start);
+    assert.equal(reads.length, 6);
+    assert.ok(reads.every(row => row.query.get('ParentId') === song && !row.query.has('IsPlayed')));
+    assert.deepEqual(reads.filter(row => row.query.get('Filters') === 'IsPlayed').map(row => row.query.get('SortBy')),
+      ['DatePlayed', 'PlayCount']);
+    assert.equal(reads.filter(row => row.query.get('Filters') === 'IsFavorite').length, 3);
+    assert.deepEqual(page.entries.map(row => [row.id, row.kind]), [[show, 'album'], [a, 'track'], [b, 'track'], [episode, 'artist']]);
+    assert.deepEqual(page.suggestionGroups?.map(row => [row.label, row.items.map(item => item.id)]), [
+      ['Recently added', [show]], ['Recently played', [a, b]], ['Frequently played', [b, a]],
+      ['Favorite artists', [episode]], ['Favorite albums', [show]], ['Favorite songs', [b]],
+    ]);
+  }
+});
+
+test('reading suggestions keep chapters and reject a partial response if one shelf is unavailable', async () => {
+  const views = [{ Id: a, Name: 'Books', CollectionType: 'books' }];
+  let outage = true;
+  const { session, calls } = await fixture(mediaManager, { views, pager(path) {
+    if (path.endsWith('/Latest')) return outage ? new Response(null, { status: 503 }) : Response.json([]);
+    return Response.json({ Items: [{ Id: b, Type: 'Book', Name: 'Directory' }] });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const query = { viewId: a, tab: 'suggestions' as const, offset: 0, limit: 48 };
+  await assert.rejects(session.libraryPage!(revision, query));
+  outage = false;
+  const start = calls.length;
+  const page = await session.libraryPage!(revision, query);
+  assert.ok(calls.slice(start).every(row => row.query.get('IncludeItemTypes') === 'Book,AudioBook'
+    && row.query.get('Fields')?.includes('Chapters')));
+  assert.deepEqual(page.suggestionGroups?.map(row => row.label), ['Continue reading', 'Favorites']);
+  assert.equal(page.total, 1);
+});
+
 test('a late recommendation cannot repopulate the previous viewer settings', async () => {
   let release!: (response: Response) => void, begin!: () => void;
   const pending = new Promise<Response>(resolve => { release = resolve; });

@@ -165,6 +165,28 @@ export async function verifyMusicQuality(t, { catalog, file, origin, eventually,
       }
     }
   });
+  await t.test('music suggestions use the listening account history and reflect removing a favorite', async () => {
+    const source = kind === 'mediamanager' ? catalog.presentation : catalog;
+    const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
+    const view = library.views.find(view => view.kind === 'music');
+    assert.ok(view?.tabs.includes('suggestions'));
+    const read = () => source.libraryPage(revision, { viewId: view.id, tab: 'suggestions', offset: 0, limit: 48 });
+    const contains = (page, label) => page.suggestionGroups.some(row => row.label === label && row.items.some(item => item.id === song.id));
+    await source.setPlayed(song.id, true);
+    try {
+      await catalog.setFavorite(song.id, true);
+      try {
+        const page = await read();
+        assert.ok(page.suggestionGroups.some(row => row.label === 'Recently added'));
+        for (const label of ['Recently played', 'Frequently played', 'Favorite songs']) assert.ok(contains(page, label), label);
+        assert.equal(page.entries.filter(item => item.id === song.id && item.kind === 'track').length, 1);
+        assert.equal(page.next, null);
+      } finally { await catalog.setFavorite(song.id, false); }
+      const after = await read();
+      assert.equal(contains(after, 'Favorite songs'), false);
+      assert.ok(contains(after, 'Recently played'));
+    } finally { await source.setPlayed(song.id, false); }
+  });
   await t.test('a playlist is a distinct mix seed for the listening account', async () => {
     const source = kind === 'mediamanager' ? catalog.presentation : catalog;
     const { revision } = await source.presentation({ television: false });

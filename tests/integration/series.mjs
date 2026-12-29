@@ -140,6 +140,14 @@ export async function verifySeries(t, { catalog, source, setPlayed, eventually, 
     assert.equal(upcoming?.id, second.id);
     assert.equal(upcoming?.episodeNumber, 2);
     assert.equal(!!(await catalog.details(second.id)).played, false);
+    const model = await source.presentation({ television: false, locale: 'en-US' });
+    const view = model.library.views.find(v => v.kind === 'series');
+    const page = await source.libraryPage(model.revision, { viewId: view.id, tab: 'suggestions', offset: 0, limit: 48 });
+    const recommended = page.suggestionGroups.find(row => row.label === 'Next up');
+    assert.ok(recommended?.items.some(item => item.id === second.id));
+    assert.ok(page.entries.some(row => row.seriesId === show.id && row.id === second.id && row.playable));
+    assert.ok(page.suggestionGroups.some(row => row.label === 'Recently added'));
+    assert.equal(page.next, null);
   } finally { await setPlayed(first.id, false); }
   assert.equal(!!(await catalog.details(first.id)).played, false);
   assert.equal(season.canSetPlayed, true);

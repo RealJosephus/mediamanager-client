@@ -2,6 +2,7 @@
 import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 import { applyFilters, fetchFilters } from './library-filters.mjs';
 import { movieRecommendations } from './movie-recommendations.mjs';
+import { librarySuggestions } from './library-suggestions.mjs';
 import { applyMetadataFilters } from './metadata-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
@@ -52,7 +53,7 @@ export function videoLibraryQuery(params, kind, sort, descending, variant) {
 function libraryTypes(view, tab, variant) {
   if (tab === 'videos' && view.kind === 'movies') return 'Movie';
   if (variant && view.kind === 'audiobooks' && tab === 'audiobooks') return 'MusicAlbum,Audio';
-  if (!variant && view.kind === 'books' && (tab === 'favorites' || tab === 'suggestions')) return 'Book,AudioBook';
+  if (!variant && view.kind === 'books' && tab === 'favorites') return 'Book,AudioBook';
   return itemTypes[tab] ?? contents[view.kind];
 }
 
@@ -95,10 +96,11 @@ async function libraryPrefixes(path, params, get) {
 
 /**
  * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
- *   query: Query; locale?: string; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
+ *   query: Query; locale?: string; settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
+ *   get(path: string): Promise<any>; map(row: Row, kind?: Card['kind'], canHide?: boolean, episodeImages?: boolean): Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchLibrary({ variant, modern, native, extendedVideo, userId, views, hideMissing, hidePlayed, query, get, map, locale }) {
+export async function fetchLibrary({ variant, modern, native, extendedVideo, userId, views, hideMissing, hidePlayed, query, get, map, locale, settings }) {
   const view = views.find(row => row.id === query.viewId);
   if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
@@ -107,10 +109,12 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
       !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !(variant ? initial(letter) : /^[#A-Z]$/.test(letter))) ||
       query.prefixThreshold !== undefined && (!Number.isSafeInteger(query.prefixThreshold) || query.prefixThreshold < 0))
     throw new Error('request');
-  if (tab === 'suggestions' && view.kind === 'movies') {
+  if (tab === 'suggestions') {
     if (offset || search?.trim() || letter || query.parentId || Object.values(filters).some(value => value !== undefined))
       throw new Error('request');
-    return movieRecommendations({ variant, userId, viewId: view.id, limit, locale, hidePlayed, get, map });
+    return view.kind === 'movies'
+      ? movieRecommendations({ variant, userId, viewId: view.id, limit, locale, hidePlayed, get, map })
+      : librarySuggestions({ variant, userId, view, limit, locale, settings, get, map });
   }
   const params = new URLSearchParams({
     UserId: userId, ParentId: checkedId(query.parentId ?? view.id), StartIndex: String(offset),
@@ -139,10 +143,6 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   } else if (tab === 'folders') types = view.kind === 'photos' ? 'Photo,PhotoAlbum,Folder' : '';
   else if (tab === 'upcoming') { path = 'Shows/Upcoming'; types = ''; }
   else if (tab === 'favorites') params.set('IsFavorite', 'true');
-  else if (tab === 'suggestions') {
-    params.set('SortBy', 'Random');
-    if (hidePlayed) params.set('IsPlayed', 'false');
-  }
   if (!group && (spokenTitles || types.includes('AudioBook') || tab === 'folders' && (spoken || view.kind === 'books')))
     params.set('Fields', params.get('Fields') + ',Chapters');
   if (types) params.set('IncludeItemTypes', types);
@@ -205,7 +205,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
       || !['movies', 'series', 'mixed'].includes(mainTab)) throw new Error('request');
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', String(filters.groupCollections));
   }
-  const alphabetical = sort === 'title' && !['suggestions', 'upcoming'].includes(tab);
+  const alphabetical = sort === 'title' && tab !== 'upcoming';
   let start = offset;
   /** @type {string[] | undefined} */
   let ordered;
@@ -249,7 +249,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   const prefixes = variant && alphabetical && query.prefixThreshold !== undefined && (page.total ?? 0) > query.prefixThreshold
     ? ordered ?? await libraryPrefixes(path, params, get) : undefined;
   return { ...page, start, ...(prefixes ? { prefixes } : {}), alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
-    next: tab === 'suggestions' || sort === 'random' ? null : page.next };
+    next: sort === 'random' ? null : page.next };
 }
 
 /** Some Emby releases expose stand-alone M4Bs as Audio under ordinary
