@@ -119,10 +119,11 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   await pending.promise;
   const inspect = files.open;
   files.open = async () => { throw Error('temporarily locked'); };
-  assert.equal((await next.downloads.list('alice', true))[0]?.state, 'downloading');
+  await next.downloads.verify('alice', () => true);
+  assert.equal((await next.downloads.list('alice'))[0]?.state, 'downloading');
   await next.downloads.pauseAccount('alice');
   await interrupted;
-  await assert.rejects(next.downloads.list('alice', true), /temporarily locked/);
+  await assert.rejects(next.downloads.verify('alice', () => true), /temporarily locked/);
   files.open = inspect;
   assert.equal((await next.downloads.list('alice'))[0]?.state, 'paused');
   await next.downloads.start(item, async ({ resume }) => {
@@ -890,6 +891,37 @@ test('cancelling an active transfer in another tab removes its checkpoint and a 
   await controls.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('after cancel'); }, item);
   await assert.rejects(controls.remove(item, pending.removalRevision), /download-changed/);
   assert.equal(await (await writer.open(item)).file.text(), 'after cancel');
+});
+
+test('a late inspection in another tab cannot invalidate a repaired original or reuse its old removal approval', { timeout: 5000 }, async t => {
+  const { files, chunks, worker } = await fixture(t);
+  const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const writer = worker();
+  files.verify = async () => {
+    entered.resolve();
+    await finish.promise;
+    throw Error('missing');
+  };
+  const inspector = worker();
+  await writer.start(item, async () => full('original'), item);
+  const [before] = await writer.list('alice');
+  assert.ok(before?.state === 'ready');
+  chunks.clear();
+  const inspection = inspector.verify('alice', () => true);
+  await entered.promise;
+  try {
+    await assert.rejects(writer.open(item), /missing/);
+    await writer.start(item, async () => full('replaced'));
+    assert.equal((await writer.list('alice'))[0]?.state, 'ready');
+  } finally { finish.resolve(); }
+  await inspection;
+  await assert.rejects(inspector.remove(item, before.removalRevision), /download-changed/);
+  assert.equal(await (await inspector.open(item)).file.text(), 'replaced');
+  let allowed = true;
+  const checking = inspector.verify('alice', () => allowed);
+  allowed = false;
+  await checking;
+  assert.equal((await writer.list('alice'))[0]?.state, 'ready');
 });
 
 test('a saved original survives a decoder installation failure and retries locally with zero media requests', async t => {

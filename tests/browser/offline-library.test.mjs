@@ -159,6 +159,27 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
     await button(page, 'Retry').click();
     await button(part(page, 2), 'Play offline').waitFor();
     assert.deepEqual(downloads.slice().sort(), [edition, tailId, tailId]);
+    // Evict the second original behind SQLite's back. Opening Downloads
+    // must find the damage without a failed attempt to start the decoder.
+    assert.notEqual(tailBytes.length, bytes.length);
+    await page.evaluate(async size => {
+      const root = await navigator.storage.getDirectory();
+      const media = await root.getDirectoryHandle('offline-media');
+      for await (const slot of media.values()) {
+        for await (const folder of slot.values()) {
+          const part = await (await folder.getFileHandle('0')).getFile();
+          if (part.size === size) return folder.removeEntry('0');
+        }
+      }
+      throw Error('Second original not found');
+    }, tailBytes.length);
+    await page.reload();
+    await part(page, 2).getByText('The file is incomplete. Retry to download it again.', { exact: true }).waitFor();
+    await button(part(page, 1), 'Play offline').waitFor();
+    assert.equal(await button(part(page, 2), 'Play offline').count(), 0);
+    await button(part(page, 2), 'Retry').click();
+    await button(part(page, 2), 'Play offline').waitFor();
+    assert.deepEqual(downloads.slice().sort(), [edition, tailId, tailId, tailId]);
     await page.close();
     await context.setOffline(true);
     const offline = await library();
@@ -172,7 +193,7 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
     await decoded(160);
     assert.equal(await offline.locator('video').count(), 1);
     assert.equal(await offline.getByRole('alert').count(), 0);
-    assert.deepEqual(downloads.slice().sort(), [edition, tailId, tailId]);
+    assert.deepEqual(downloads.slice().sort(), [edition, tailId, tailId, tailId]);
     assert.deepEqual(unexpected, []);
     return;
   }

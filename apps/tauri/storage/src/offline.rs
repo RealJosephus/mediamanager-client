@@ -222,6 +222,7 @@ enum Phase {
 struct Manifest {
     item: DownloadItem,
     file: String,
+    generation: String,
     owner: Option<String>,
     phase: Phase,
     bytes: u64,
@@ -237,7 +238,7 @@ impl Manifest {
         } else {
             "transfer"
         };
-        format!("{}:{state}", self.file)
+        format!("{}:{}:{state}", self.file, self.generation)
     }
 }
 
@@ -357,6 +358,7 @@ impl MediaStore {
         };
         let row: Manifest = serde_json::from_str(&raw).map_err(|_| "response")?;
         if !valid_name(&row.file)
+            || !valid_name(&row.generation)
             || row.owner.as_ref().is_some_and(|id| !valid_name(id))
             || !row.item.valid(key)
             || row.bytes > MAX_BYTES
@@ -471,6 +473,7 @@ impl MediaStore {
             None => Manifest {
                 item: item.ok_or("missing")?,
                 file: self.file_id()?,
+                generation: String::new(),
                 phase: Phase::Partial,
                 bytes: 0,
                 total: None,
@@ -507,6 +510,7 @@ impl MediaStore {
             record.validator = None;
             record.phase = Phase::Partial;
         }
+        record.generation.clone_from(&lease.owner);
         record.owner = Some(lease.owner.clone());
         record.error = None;
         self.save_download(&record)?;
@@ -847,6 +851,10 @@ mod tests {
         let resumed = db.claim_download(key.clone(), None).unwrap().unwrap();
         assert_eq!(resumed.bytes, 4);
         assert_eq!(fs::read(&file).unwrap(), b"abcd");
+        assert_eq!(
+            db.interrupt_download(&key, paused[0]["removalRevision"].as_str()),
+            Err("download-changed".into())
+        );
         drop(resumed);
         fs::write(&file, b"ab").unwrap();
         let failed = db.list_downloads("a").unwrap();

@@ -30,6 +30,7 @@ type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDo
   setPlaybackPlugin(id: string, preference: PlaybackPluginPreference): Promise<PlaybackPluginInfo[]>;
   downloadsAvailable(): boolean;
   listDownloads(slotId: string): Promise<DownloadEntry[]>;
+  verifyDownloads(slotId: string): Promise<void>;
   startDownload(item: DownloadSelection): Promise<void>;
   resumeDownload(key: DownloadKey): Promise<void>;
   pauseDownload(key: DownloadKey): Promise<void>;

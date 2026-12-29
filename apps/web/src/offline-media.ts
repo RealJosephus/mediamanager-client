@@ -10,6 +10,7 @@ export class OfflineDownloads extends DownloadStore<File> {
     locks: LockManager, channel: BroadcastChannel, preparePlayback?: (file: File, signal: AbortSignal) => Promise<void>) {
     super(db, {
       slots: () => files.slots(),
+      verify: files.verify,
       remove: (slotId, fileId) => files.remove(slotId, fileId),
       write: (slotId, fileId, index, _offset, bytes) => files.write(slotId, fileId, index, bytes),
       async open({ slotId, title, extension }, fileId, count, size, type) {

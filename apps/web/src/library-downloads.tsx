@@ -34,6 +34,25 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
   const { entries, failed: loadFailed, refresh, retry, retrying } = useDownloadEntries(source, [slot.slotId], () => setPlaying(undefined));
+  const [checkFailed, setCheckFailed] = useState(false);
+  const [checkRevision, checkAgain] = useState(0);
+  useEffect(() => {
+    if (source.host) return;
+    let active = true, checking = false;
+    async function inspect() {
+      if (document.hidden || checking) return;
+      checking = true;
+      setCheckFailed(false);
+      try {
+        await source.call('verifyDownloads', slot.slotId);
+        if (active) await refresh();
+      } catch { if (active) setCheckFailed(true); }
+      finally { checking = false; }
+    }
+    void inspect();
+    document.addEventListener('visibilitychange', inspect);
+    return () => { active = false; document.removeEventListener('visibilitychange', inspect); };
+  }, [source, slot.slotId, refresh, checkRevision]);
   useLayoutEffect(() => {
     if (playing && !entries?.some(entry => entry.state === 'ready' && matchesDownload(entry.item, playing.item))) setPlaying(undefined);
   }, [playing, entries]);
@@ -102,6 +121,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         <LibraryHeading title={t('library:downloads')} heading={heading} action={{ run: close, ref: closeButton }}>
           {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
         </LibraryHeading>
+        {!loadFailed && checkFailed && <RetryNotice emptyIcon="download" message={t('library:downloadError')}
+          retry={() => checkAgain(value => value + 1)} />}
         {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t(startFailed.reason === 'parts'
           ? 'library:partsUnavailable' : startFailed.reason === 'forbidden' ? 'library:downloadForbidden' : 'library:downloadError')}
           hint={startFailed.item.title} retry={startFailed.retry} />}

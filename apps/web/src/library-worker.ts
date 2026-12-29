@@ -251,6 +251,12 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'downloadsAvailable': return !!(downloads || native);
     case 'listDownloads': return hub.readOffline(command.args[0], () => manager().list(...command.args));
+    case 'verifyDownloads': {
+      const [slotId] = command.args;
+      if (downloads) return hub.readOffline(slotId, current => downloads!.verify(slotId, current));
+      // The native store checks file metadata in its list transaction.
+      return;
+    }
     case 'startDownload': {
       const item = command.args[0];
       return hub.readOffline(item.slotId, current => saveEdition(hub, item, current,

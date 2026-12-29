@@ -2,6 +2,7 @@ export interface OfflineFiles {
   slots(): Promise<string[]>;
   write(slotId: string, fileId: string, index: number, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
   parts(slotId: string, fileId: string, count: number, bytes: number): Promise<File[]>;
+  verify?(slotId: string, fileId: string, count: number, bytes: number, current: () => boolean): Promise<void>;
   remove(slotId: string, fileId?: string): Promise<void>;
 }
 
@@ -40,7 +41,28 @@ export function opfsMediaFiles(root: FileSystemDirectoryHandle): OfflineFiles {
     if (!/^[\w-]+$/.test(fileId)) throw new Error('response');
     return (await slotDirectory(slotId, create)).getDirectoryHandle(fileId, { create });
   }
+  async function inspect(slotId: string, fileId: string, count: number, bytes: number, current: () => boolean, parts?: File[]) {
+    let size = 0;
+    try {
+      const dir = await directory(slotId, fileId, false);
+      for (let first = 0; first < count; first += 8) {
+        if (!current()) return;
+        const batch = await Promise.all(Array.from({ length: Math.min(8, count - first) }, async (_, i) =>
+          (await dir.getFileHandle(String(first + i))).getFile()));
+        for (const file of batch) {
+          if (!file.size) throw new Error('missing');
+          parts?.push(file);
+          size += file.size;
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') throw new Error('missing');
+      throw error;
+    }
+    if (size !== bytes) throw new Error('missing');
+  }
   return {
+    verify: inspect,
     async slots() {
       try {
         const media = await root.getDirectoryHandle('offline-media') as FileSystemDirectoryHandle & {
@@ -71,20 +93,7 @@ export function opfsMediaFiles(root: FileSystemDirectoryHandle): OfflineFiles {
     },
     async parts(slotId, fileId, count, bytes) {
       const parts: File[] = [];
-      let size = 0;
-      try {
-        const dir = await directory(slotId, fileId, false);
-        for (let index = 0; index < count; index++) {
-          const file = await (await dir.getFileHandle(String(index))).getFile();
-          if (!file.size) throw new Error('missing');
-          parts.push(file);
-          size += file.size;
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'NotFoundError') throw new Error('missing');
-        throw error;
-      }
-      if (size !== bytes) throw new Error('missing');
+      await inspect(slotId, fileId, count, bytes, () => true, parts);
       return parts;
     },
     async remove(slotId, fileId) {

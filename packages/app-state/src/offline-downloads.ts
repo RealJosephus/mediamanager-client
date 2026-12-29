@@ -6,6 +6,7 @@ import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from '@media
 interface Manifest extends ByteCheckpoint {
   item: DownloadItem;
   fileId: string;
+  generation: string;
   chunks: number;
   contentType: string;
   phase: 'partial' | 'stored' | 'ready';
@@ -14,7 +15,7 @@ interface Manifest extends ByteCheckpoint {
 }
 type OpenDownload = (request: SourceDownloadRequest) => Promise<Response>;
 function removalRevision(record: Manifest) {
-  return record.fileId + (record.phase === 'ready' ? ':ready' : ':transfer');
+  return record.fileId + ':' + record.generation + (record.phase === 'ready' ? ':ready' : ':transfer');
 }
 type WatchStore = Pick<ClientMediaStore, 'upsertWatchProgress' | 'getWatchProgress'>;
 
@@ -22,6 +23,7 @@ export interface DownloadFiles<Media> {
   slots(): Promise<string[]>;
   write(slotId: string, fileId: string, index: number, offset: number, bytes: Uint8Array<ArrayBuffer>): Promise<void>;
   open(item: DownloadItem, fileId: string, count: number, size: number, contentType: string): Promise<Media>;
+  verify?(slotId: string, fileId: string, count: number, size: number, current: () => boolean): Promise<void>;
   remove(slotId: string, fileId?: string): Promise<void>;
 }
 
@@ -46,6 +48,7 @@ const keyColumns = 'slot_id = ? AND item_id = ? AND version_id = ?';
 const keyValues = (key: DownloadKey) => [key.slotId, key.itemId, key.versionId];
 
 export class DownloadStore<Media> {
+  private readonly checks = new Set<Promise<void>>();
   private readonly db: Pick<SqlExecutor, 'query' | 'run'>;
   private readonly files: DownloadFiles<Media>;
   private readonly watch: WatchStore;
@@ -95,7 +98,41 @@ export class DownloadStore<Media> {
     return this.save(record);
   }
 
-  async list(slotId: string, verifyFiles = false): Promise<DownloadEntry[]> {
+  async verify(slotId: string, allowed: () => boolean) {
+    const check = this.verifyStored(slotId, () => !this.closed && allowed());
+    this.checks.add(check);
+    try { await check; }
+    finally { this.checks.delete(check); }
+  }
+
+  private async verifyStored(slotId: string, current: () => boolean) {
+    if (!current()) return;
+    const records = await this.withSlot(slotId, async () => {
+      await this.requireSlot(slotId);
+      const rows = await this.db.query('SELECT manifest FROM offline_download WHERE slot_id = ?', [slotId]);
+      const owners = await this.coordinator.held();
+      return rows.map(({ manifest }) => JSON.parse(String(manifest)) as Manifest)
+        .filter(row => row.bytes && !(row.owner && owners.has(ownerPrefix + row.owner)));
+    });
+    // A large title can have thousands of disk chunks. Don't keep an account
+    // lock through those reads or let an old inspection invalidate a retry.
+    for (const record of records) {
+      if (!current()) return;
+      try {
+        if (this.files.verify) await this.files.verify(slotId, record.fileId, record.chunks, record.bytes, current);
+        else await this.mediaFile(record);
+      } catch (reason) {
+        if (failure(reason) !== 'missing') throw reason;
+        await this.withSlot(slotId, async () => {
+          const saved = await this.read(record.item);
+          if (!current() || !saved || !saved.bytes || saved.fileId !== record.fileId || saved.generation !== record.generation) return;
+          await this.markMissing(saved);
+        });
+      }
+    }
+  }
+
+  async list(slotId: string): Promise<DownloadEntry[]> {
     return this.withSlot(slotId, async () => {
       await this.requireSlot(slotId);
       const rows = await this.db.query('SELECT manifest FROM offline_download WHERE slot_id = ?', [slotId]);
@@ -104,13 +141,6 @@ export class DownloadStore<Media> {
       for (const { manifest } of rows) {
         const record = JSON.parse(String(manifest)) as Manifest;
         const running = !!record.owner && owners.has(ownerPrefix + record.owner);
-        if (verifyFiles && !running && record.bytes) {
-          try { await this.mediaFile(record); }
-          catch (reason) {
-            if (failure(reason) !== 'missing') throw reason;
-            await this.markMissing(record);
-          }
-        }
         const { item, bytes, total, phase, error } = record;
         let state: DownloadEntry['state'] = error ? 'failed' : 'paused';
         if (phase === 'ready') state = 'ready';
@@ -145,8 +175,9 @@ export class DownloadStore<Media> {
         if (saved && item?.part) return;
         if (saved?.phase === 'ready' || (saved?.owner && (await this.coordinator.held()).has(ownerPrefix + saved.owner))) return;
         if (!saved && !item) throw new Error('missing');
-        const record: Manifest = saved ?? { item: item!, fileId: this.coordinator.createId(), chunks: 0, bytes: 0,
+        const record: Manifest = saved ?? { item: item!, fileId: this.coordinator.createId(), generation: owner, chunks: 0, bytes: 0,
           total: null, validator: null, contentType: '', phase: 'partial', owner: null };
+        record.generation = owner;
         record.owner = owner;
         delete record.error;
         await this.save(record);
@@ -287,14 +318,14 @@ export class DownloadStore<Media> {
     catch (reason) {
       if (failure(reason) === 'missing') await this.withSlot(key.slotId, async () => {
         const current = await this.read(key);
-        if (current?.fileId !== record.fileId || current.phase !== 'ready') return;
+        if (current?.fileId !== record.fileId || current.generation !== record.generation || current.phase !== 'ready') return;
         await this.markMissing(current);
       });
       throw reason;
     }
     return this.withSlot(key.slotId, async () => {
       const current = await this.read(key);
-      if (current?.fileId !== record.fileId || current.phase !== 'ready') {
+      if (current?.fileId !== record.fileId || current.generation !== record.generation || current.phase !== 'ready') {
         throw new Error('missing');
       }
       const item = record.item;
@@ -338,7 +369,7 @@ export class DownloadStore<Media> {
   async close() {
     this.closed = true;
     for (const job of this.jobs.values()) job.controller.abort();
-    await Promise.allSettled(Array.from(this.jobs.values(), job => job.done));
+    await Promise.allSettled([...this.checks, ...Array.from(this.jobs.values(), job => job.done)]);
     this.coordinator.close?.();
   }
 }
