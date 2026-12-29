@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { sourceEndpoint } from '../../packages/host-core/src/source-endpoint.mjs';
 import { isolatedSourceModule } from '../../packages/host-core/src/source-runtime.ts';
-import { adjacentProgram, groupGuidePrograms, guideDates, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
+import { adjacentProgram, groupGuidePrograms, guideDates, guideTicks, guideWindow, offsetChanges, positionPrograms, programTags, recordingDays, recorderDue, validTimerValue } from '../../packages/app-state/src/live-tv.ts';
 import { createMemoryBackend, createScopedStorage, type SourcePlugin, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource as mediaManager, restoreSource as restoreMediaManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { connectSource as jellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
@@ -45,6 +45,18 @@ async function fixture(profile: typeof profiles[number], handler: (input: WireRe
   const session: SourceSession = await profile.connect({ address, username: 'viewer', password: 'pass' }, context);
   return { session, context, requests, prefix };
 }
+
+test('the guide clock revisits the first and final minute of an active reservation', () => {
+  const start = Date.parse(guideStart), end = Date.parse(guideEnd);
+  const row = { id: programId, channelId, title: 'News', startIso: guideStart, endIso: guideEnd, timerId: 'timer' };
+  assert.equal(recorderDue([row], start - 60000, start - 1), false);
+  assert.equal(recorderDue([row], start - 1, start), true);
+  assert.equal(recorderDue([row], start, start + 60000), true);
+  assert.equal(recorderDue([row], end - 1, end + 1), true);
+  assert.equal(recorderDue([row], end, end + 60000), false);
+  assert.equal(recorderDue([{ ...row, recording: true }], end, end + 60000), true);
+  assert.equal(recorderDue([{ ...row, timerId: undefined }], start, end), false);
+});
 
 for (const profile of profiles) {
   test(profile.name + ' scopes guide tags to the authenticated user and composes them with station filters', async () => {
@@ -96,7 +108,7 @@ for (const profile of profiles) {
 
   test(profile.name + ' scopes recorder notifications to the active guide without polling', async () => {
     const { session, requests } = await fixture(profile, () => assert.fail('Unexpected guide request'));
-    for (const name of ['TimerCreated', 'TimerCancelled', 'SeriesTimerCreated', 'SeriesTimerCancelled']) {
+    for (const name of ['TimerCreated', 'TimerCancelled', 'SeriesTimerCreated', 'SeriesTimerCancelled', 'RecordingStarted', 'RecordingEnded']) {
       assert.equal(session.realtime?.invalidationTypes[name], 'recordings-changed');
     }
     assert.equal(requests.length, 0);

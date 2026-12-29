@@ -10,4 +10,5 @@ export const invalidationTypes = /** @type {const} */ ({
   // of the public timer ID. The authenticated guide remains authoritative.
   TimerCreated: 'recordings-changed', TimerCancelled: 'recordings-changed',
   SeriesTimerCreated: 'recordings-changed', SeriesTimerCancelled: 'recordings-changed',
+  RecordingStarted: 'recordings-changed', RecordingEnded: 'recordings-changed',
 });

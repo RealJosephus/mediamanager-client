@@ -795,10 +795,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     assert.equal(watched.find(req => req.path === 'Sessions/Playing').body.CanSeek, false);
     assert.equal(watched.filter(req => req.path === 'Videos/ActiveEncodings').length, 1);
     assert.equal(watched.filter(req => req.path.startsWith('LiveStreams/')).length, 0);
-    reservation = { ...item, Id: capture.TimerId, ProgramId: program, Status: 'InProgress' };
+    reservation = { ...item, Id: capture.TimerId, ProgramId: program, Status: 'New' };
     await button('On now').click();
     await button('7 · Studio TV').click();
     await button('Watch live').waitFor();
+    assert.equal(await button('Play recording').count(), 0);
+    reservation.Status = 'InProgress';
+    announce('RecordingStarted', { TimerId: capture.TimerId });
     await button('Play recording').waitFor();
     await broadcast.click();
     await button('Watch live').waitFor();
@@ -814,7 +817,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     ]);
     assert.ok(!direct.some(req => req.path.startsWith('LiveStreams/') || req.path === 'Items/' + channel + '/PlaybackInfo'));
     reservation = undefined;
-    announce('TimerCancelled', { Id: capture.TimerId });
+    announce('RecordingEnded', { TimerId: capture.TimerId });
     await button('Record this program').waitFor();
     assert.equal(await button('Play recording').count(), 0);
     await button('Back').click();

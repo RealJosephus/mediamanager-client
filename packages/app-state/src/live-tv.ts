@@ -81,10 +81,10 @@ export function guideDates(range: SourceGuideRange, anchor: number, format: Intl
   };
 }
 
-function useAiringCopy(api: LiveTvLibrary, slotId: string, airing: SourceEpgProgram | undefined, revision: number, clock: number) {
+function useAiringCopy(api: LiveTvLibrary, slotId: string, airing: SourceEpgProgram | undefined) {
   const [attempt, retry] = useState(0);
-  const lookup = useMemo(() => airing?.recording && airing.timerId ? { api, slotId, airing, revision, attempt } : undefined,
-    [api, slotId, airing, revision, attempt]);
+  const lookup = useMemo(() => airing?.recording && airing.timerId ? { api, slotId, airing, attempt } : undefined,
+    [api, slotId, airing, attempt]);
   const [result, receive] = useState<{ lookup: NonNullable<typeof lookup>; copy?: SourceRecordingEntry; failed?: boolean }>();
   useEffect(() => {
     if (!lookup) { receive(undefined); return; }
@@ -95,16 +95,18 @@ function useAiringCopy(api: LiveTvLibrary, slotId: string, airing: SourceEpgProg
       if (active) receive({ lookup, failed: !(reason instanceof Error && ['forbidden', 'broadcast-changed'].includes(reason.message)) });
     });
     return () => { active = false; };
-    // The writer may publish its first bytes after the timer update. Check
-    // again on the next guide tick while this detail is still in view.
-  }, [lookup, clock]);
+  }, [lookup]);
   if (!lookup || result?.lookup !== lookup) return;
   return result.failed ? { retry: () => retry(value => value + 1) } : { copy: result.copy };
 }
 
+export function recorderDue(programs: readonly SourceEpgProgram[], previous: number, now: number) {
+  return programs.some(row => !!row.recording || !!row.timerId && Date.parse(row.startIso) <= now && Date.parse(row.endIso) > previous);
+}
+
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
   { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}, target?: SourceMediaCard,
-  recordingRevision = 0, foreground = true) {
+  eventRevision = 0, foreground = true) {
   const linked = target?.kind === 'program' ? target : undefined;
   const linkedId = linked?.id, linkedChannel = linked?.channelId;
   const linkedStart = linked?.broadcast?.startIso, linkedEnd = linked?.broadcast?.endIso;
@@ -194,8 +196,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [revision, setRevision] = useState(0);
   const [pageRefresh, refreshPage] = useState(0);
   const previousRefresh = useRef(pageRefresh);
+  const lastClock = useRef(clock);
+  const [recorderTick, tickRecorder] = useState(0);
+  const recordingRevision = eventRevision + '/' + recorderTick;
   const pageRead = useRef(recordingRevision);
-  const detailRead = useRef<{ id: string; version: number } | undefined>(undefined);
+  const detailRead = useRef<{ id: string; version: string } | undefined>(undefined);
   const retryChannels = useRef<readonly SourceChannelEntry[] | undefined>(undefined);
   const pendingWrite = useRef(false), mounted = useRef(true);
   const { startIso, endIso } = guideWindow(anchor, !!channel);
@@ -333,11 +338,21 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
     favorites, tags, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId, pageRefresh]);
 
+  // A timer can start without another socket message, and the first bytes
+  // may only become visible after the initial timer change. Use the existing
+  // guide clock and keep the last check pending while the player owns focus.
+  useEffect(() => {
+    if (!foreground || loading || saving || setup || timer || capture || lastClock.current === clock) return;
+    const previous = lastClock.current;
+    lastClock.current = clock;
+    if (timersOpen || isRecordings || recorderDue(program ? [program] : programs, previous, clock)) tickRecorder(clock);
+  }, [foreground, loading, saving, setup, timer, capture, clock, timersOpen, isRecordings, program, programs]);
+
   // A single series edit may publish many individual recording events. Read
   // just the visible account and window. Keep the underlying page dirty while
   // showing an airing, and never replace a draft, confirmation or active player.
   useEffect(() => {
-    if (!foreground || loading || saving || setup || timer) return;
+    if (!foreground || loading || saving || setup || timer || capture) return;
     const seen = program && detailRead.current?.id === program.id ? detailRead.current.version : pageRead.current;
     if (seen === recordingRevision) return;
     let active = true;
@@ -370,7 +385,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       });
     }, 350);
     return () => { active = false; clearTimeout(handle); };
-  }, [api, slotId, linkedId, recordingRevision, foreground, loading, saving, setup, timer, program, revision]);
+  }, [api, slotId, linkedId, recordingRevision, foreground, loading, saving, setup, timer, capture, program, revision]);
 
   function resetChannelPage() {
     retryChannels.current = undefined;
@@ -573,7 +588,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const onChannel = channel && byChannel.get(channel.id)?.filter(current);
   const airing = program ?? (onChannel?.length === 1 ? onChannel[0] : undefined);
   const airingCopy = useAiringCopy(api, slotId,
-    foreground && !setup && !timer && !loading && !error && airing && current(airing) ? airing : undefined, recordingRevision, clock);
+    foreground && !setup && !timer && !loading && !error && airing && current(airing) ? airing : undefined);
   return {
     airingCopy,
     sections, section, setSection, recordings, isRecordings, suggestions, isSuggestions, filter, setFilter,
