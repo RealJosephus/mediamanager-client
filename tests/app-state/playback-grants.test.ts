@@ -81,6 +81,26 @@ test('a delayed preference read cannot reuse a replacement grant after disable a
   assert.equal(policy.grant('video-mask'), current);
 });
 
+test('a saved shader never opts in at startup or after resetting an active profile', async () => {
+  const store = preferences(), policy = playbackPluginPolicy(entries, async () => store);
+  const restore = () => policy.resume('video-shader', 'video-shader');
+  await assert.rejects(restore(), /forbidden/);
+  assert.equal((await store.listPluginEnabledStates()).size, 0);
+  const first = await policy.activate('video-shader', 'video-shader');
+  assert.equal(await restore(), first);
+  await policy.set('video-shader', 'on-demand');
+  assert.ok(first.aborted);
+  await assert.rejects(restore(), /forbidden/);
+  assert.equal((await store.listPluginEnabledStates()).size, 0);
+  await policy.set('video-shader', true);
+  const replacement = await restore();
+  assert.notEqual(first, replacement);
+  await policy.set('video-shader', false);
+  await assert.rejects(restore(), /forbidden/);
+  assert.ok(replacement.aborted);
+  assert.equal((await store.listPluginEnabledStates()).get('video-shader'), false);
+});
+
 test('on-demand reset releases retained crop detectors and rejects stale shader requests', async () => {
   const store = preferences(), policy = playbackPluginPolicy(entries, async () => store);
   const shaders = Promise.withResolvers<never[]>(), started = Promise.withResolvers<void>();

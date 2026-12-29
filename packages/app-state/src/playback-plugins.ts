@@ -61,7 +61,7 @@ export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], 
     const states = await (await storage()).listPluginEnabledStates();
     return providers.filter(item => installed.get(item.id)?.slot === slot && states.get(item.id) !== false);
   }
-  async function activate(slot: PlaybackSlot, id: string) {
+  async function authorize(slot: PlaybackSlot, id: string, selected: boolean) {
     if (installed.get(id)?.slot !== slot) throw Error('unsupported');
     // Capture before the first asynchronous read. A concurrent disable followed by a
     // re-enable must not hand the old request the replacement grant.
@@ -71,7 +71,7 @@ export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], 
     const store = await storage();
     const enabled = (await store.listPluginEnabledStates()).get(id);
     if (signal.aborted) throw Error('forbidden');
-    if (enabled === false) { revoke(id); throw Error('forbidden'); }
+    if (enabled === false || !selected && enabled !== true) { revoke(id); throw Error('forbidden'); }
     if (enabled === undefined) {
       await store.setPluginEnabled(id, true, true);
       const saved = (await store.listPluginEnabledStates()).get(id);
@@ -81,5 +81,9 @@ export function playbackPluginPolicy(entries: readonly { manifest: unknown }[], 
     current.active = true;
     return signal;
   }
-  return { list, choices, set, activate, grant, revoke, close() { for (const id of permissions.keys()) revoke(id); } };
+  // Only a new user choice may opt a package in. A saved preset can outlive
+  // the grant, including when another window has reset it to on demand.
+  const activate = (slot: PlaybackSlot, id: string) => authorize(slot, id, true);
+  const resume = (slot: PlaybackSlot, id: string) => authorize(slot, id, false);
+  return { list, choices, set, activate, resume, grant, revoke, close() { for (const id of permissions.keys()) revoke(id); } };
 }

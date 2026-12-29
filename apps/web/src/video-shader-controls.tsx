@@ -114,11 +114,12 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   const [headsetError, setHeadsetError] = useState(false);
   const spatial = !suspended && !tab.crashed && !tab.loading && owner.enterHeadset && video?.mediaKey &&
     video.status !== 'protected' && video.spatial;
-  const [catalog, load] = useState<{ providers: ShaderProvider[]; tier: ShaderTier }>();
+  const [catalog, load] = useState<{ providers: (ShaderProvider & { enabled: boolean })[]; tier: ShaderTier }>();
   const [plans, list] = useState<ShaderPlan[]>([]);
   const [error, fail] = useState(false);
   const job = useRef<AbortController>(undefined);
-  const allowSdr = !!settings?.allowSdr, provider = settings?.provider ?? '';
+  const allowSdr = !!settings?.allowSdr;
+  const provider = catalog?.providers.find(item => item.id === settings?.provider && item.enabled)?.id ?? '';
   const usable = !suspended && !tab.crashed && !tab.loading && video?.status === 'available';
   const needTarget = usable && !!settings?.preset && !embedded;
   const configure = !suspended && (!!embedded || open && usable && !needTarget);
@@ -133,12 +134,17 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
     return () => { current = false; };
   }, [store, revision]);
 
-  async function commit(value: ViewportShaderSettings) {
+  async function commit(value: ViewportShaderSettings, select?: string) {
     job.current?.abort();
-    if (!value.preset) { frame?.release(); update(value); }
+    if (!value.preset) frame?.release();
     save(true);
     fail(false);
     try {
+      if (select) {
+        const providers = await profile?.shaderCatalog().call('workspaceShaderProviders', select);
+        if (!providers?.some(item => item.id === select && item.enabled)) throw Error('forbidden');
+        load(current => current && { ...current, providers });
+      }
       await store.write(value);
       update(value);
       setDraft(value.values);
@@ -152,28 +158,29 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
     job.current?.abort();
     attach(undefined); load(undefined); list([]); fail(false);
     if (!profile || profile.host.lifetime?.aborted) return;
-    // The Settings tab has no WebView. List compatible presets without
-    // selecting, probing or capturing a frame from another tab.
-    if (configure) {
-      void Promise.all([videoAdapter().then(value => value.tier).catch(() => 'fast' as const),
-        profile.shaderCatalog().call('shaderProviders', 'webgpu')]).then(([tier, providers]) => {
+    if (!needTarget && !configure) return;
+    // Neither the Settings tab nor a revoked preset may attach to a video.
+    // Check eligibility before opening a frame session, and again in the
+    // worker when requesting executable passes.
+    void profile.shaderCatalog().call('workspaceShaderProviders').then(async providers => {
+      if (!current) return;
+      if (configure || !providers.some(item => item.id === settings?.provider && item.enabled)) {
+        const tier = await videoAdapter().then(value => value.tier).catch(() => 'fast' as const);
         if (current) load({ tier, providers });
-      }).catch(() => { if (current) fail(true); });
-      return () => { current = false; };
-    }
-    if (!needTarget) return;
-    void owner.attachShader(profileId, tabId).then(async next => {
+        return;
+      }
+      const next = await owner.attachShader(profileId, tabId);
       if (!current) { next?.release(); return; }
       if (!next) throw Error(localText('player:videoChanged'));
       lease = next;
-      const [tier, providers] = await Promise.all([next.target.tier(), profile.shaderCatalog().call('shaderProviders', 'webgpu')]);
+      const tier = await next.target.tier();
       if (current && !next.target.lifetime?.aborted) {
         attach(next);
         load({ tier, providers });
       }
     }).catch(() => { if (current) { lease?.release(); fail(true); } });
     return () => { current = false; lease?.release(); };
-  }, [owner, profile, profileId, tabId, needTarget, configure, video?.mediaKey, revision, plugins]);
+  }, [owner, profile, profileId, tabId, needTarget, configure, settings?.provider, video?.mediaKey, revision, plugins]);
 
   useEffect(() => {
     let current = true;
@@ -184,9 +191,9 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
     }
     void profile.shaderCatalog().call('workspaceShaderPasses', provider, catalog.tier, settings.values, profileId).then(next => {
       if (current) { list(next); fail(!next.length); }
-    }).catch(() => { if (current) fail(true); });
+    }).catch(() => { if (current) { frame?.release(); fail(true); } });
     return () => { current = false; };
-  }, [profile, catalog, provider, schema, profileId, settings?.values]);
+  }, [profile, catalog, provider, schema, profileId, settings?.values, frame]);
 
   const selected = plans.find(plan => plan.id === settings?.preset && plan.pluginId === provider);
   useEffect(() => {
@@ -216,7 +223,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
         <ChoiceMenu label={localText('player:shaderPack')} disabled={saving} value={provider}
           choices={[off, ...catalog.providers.map(item => ({ value: item.id, label: pluginLabel(item) }))]}
           onChange={id => void commit({ ...settings, provider: id, preset: '',
-            values: defaultValuesForSchema(catalog.providers.find(item => item.id === id)?.uiSchema) })} />
+            values: defaultValuesForSchema(catalog.providers.find(item => item.id === id)?.uiSchema) }, id)} />
         {schema && <form onSubmit={event => {
           event.preventDefault();
           void commit({ ...settings, preset: '', values: draft });

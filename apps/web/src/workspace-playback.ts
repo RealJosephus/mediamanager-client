@@ -1,6 +1,7 @@
 import type { WebEngineTransport, WebPlaybackProfile } from '@mediamanager/host-core/web-engine';
 import type { ScopedStorage } from '@mediamanager/plugin-sdk';
 import { hostPluginStorage, type LibraryHost } from './library-host-port.ts';
+import { playbackRevocations } from './playback-plugin-policy.ts';
 
 /** Persistent effects have their own plugin ID. A profile name is local to one workspace. */
 export function workspaceEffectStorage(host: Pick<LibraryHost, 'storage'>, workspaceId: string):
@@ -21,6 +22,10 @@ export function workspacePlaybackHost(host: Pick<LibraryHost, 'storage'>, profil
   const lifetime = AbortSignal.any([owner, profile.signal]);
   const stores = new Map<string, ScopedStorage>();
   const temporary = new Set<string>();
+  if (profile.ephemeral && !lifetime.aborted) {
+    const channel = playbackRevocations(id => temporary.delete(id));
+    lifetime.addEventListener('abort', () => { channel?.close(); temporary.clear(); }, { once: true });
+  }
   return {
     lifetime,
     async fetch() { throw Error('forbidden'); },
@@ -31,7 +36,10 @@ export function workspacePlaybackHost(host: Pick<LibraryHost, 'storage'>, profil
         lifetime.throwIfAborted();
         if (!temporary.size) return reply;
         const states = new Map(reply as [string, boolean][]);
-        for (const id of temporary) if (!states.has(id)) states.set(id, true);
+        for (const id of temporary) {
+          if (states.has(id)) temporary.delete(id);
+          else states.set(id, true);
+        }
         return [...states];
       }
       if (command.operation === 'setPluginEnabled' && command.onlyIfUnset && command.enabled) {

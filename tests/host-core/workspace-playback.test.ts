@@ -126,9 +126,20 @@ test('workspace effects retain settings only for the same plugin, workspace and 
   await privateScope.owner.storage({ operation: 'setPluginEnabled', pluginId: 'independent-shader', enabled: true, onlyIfUnset: true });
   assert.deepEqual(await privateScope.owner.storage({ operation: 'pluginEnabledStates' }), [['independent-shader', true]]);
   assert.equal((await hidden.store.listPluginEnabledStates()).size, 0);
+  const revoked = new BroadcastChannel('mediamanager.playback.revoked');
+  try {
+    revoked.postMessage('independent-shader');
+    const deadline = AbortSignal.timeout(5000);
+    while ((await privateScope.owner.storage({ operation: 'pluginEnabledStates' }) as unknown[]).length) {
+      deadline.throwIfAborted();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  } finally { revoked.close(); }
+  await privateScope.owner.storage({ operation: 'setPluginEnabled', pluginId: 'independent-shader', enabled: true, onlyIfUnset: true });
   await hidden.store.setPluginEnabled('independent-shader', false);
   assert.deepEqual(await privateScope.owner.storage({ operation: 'pluginEnabledStates' }), [['independent-shader', false]]);
   await hidden.store.resetPluginPreference('independent-shader');
+  assert.deepEqual(await privateScope.owner.storage({ operation: 'pluginEnabledStates' }), []);
   hidden.close();
 
   const reopened = await open();

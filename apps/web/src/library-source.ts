@@ -52,6 +52,7 @@ type WorkerCommands = Commands & ReturnType<typeof createDanmakuRuntime> & {
   playbackFilterPlans: FilterCatalog['plans'];
   detectPlaybackCrop: FilterCatalog['detect'];
   shaderProviders(backend: ShaderBackend): ShaderProvider[];
+  workspaceShaderProviders(select?: string): Promise<(ShaderProvider & { enabled: boolean })[]>;
   workspaceShaderPasses(provider: string, tier: ShaderTier, values: SourcePluginFieldValues, scope: string): Promise<ShaderPlan[]>;
   shaderPasses(backend: ShaderBackend, provider: string, tier: ShaderTier, values?: SourcePluginFieldValues, instanceSlotId?: string): Promise<ShaderPlan[]>;
 };

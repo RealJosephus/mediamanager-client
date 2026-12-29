@@ -70,11 +70,25 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
       return filterCatalog().plans(...command.args);
     case 'detectPlaybackCrop': return filterCatalog().detect(...command.args);
     case 'shaderProviders': return playback.choices('video-shader', shaderCatalog(command.args[0]).providers);
+    case 'workspaceShaderProviders': {
+      const providers = shaderCatalog('webgpu').providers;
+      const [select] = command.args;
+      if (select !== undefined) {
+        if (!providers.some(item => item.id === select)) throw Error('unsupported');
+        await playback.activate('video-shader', select);
+      }
+      const entries = (await playback.list()).filter(item => item.slot === 'video-shader');
+      return providers.flatMap(item => {
+        const state = entries.find(entry => entry.id === item.id);
+        return state && (state.onDemand || state.enabled) ? [{ ...item, enabled: state.enabled }] : [];
+      });
+    }
     case 'workspaceShaderPasses':
     case 'shaderPasses': {
       const [backend, provider, tier, values, slotId] = command.method === 'workspaceShaderPasses'
         ? ['webgpu', ...command.args] as const : command.args;
-      const grant = await playback.activate('video-shader', provider);
+      const grant = command.method === 'workspaceShaderPasses'
+        ? await playback.resume('video-shader', provider) : await playback.activate('video-shader', provider);
       const services = await (servicesReady ??= openServices(false));
       grant.throwIfAborted();
       return shaderCatalog(backend, services.store).passes(provider, tier, values, slotId);

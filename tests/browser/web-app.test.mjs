@@ -6501,6 +6501,30 @@ test('native workspace covers a playing tab and restores its downloads after an 
   assert.equal(await page.evaluate(() => JSON.parse(window.saved.get(JSON.stringify([
     'web-browser', 'web-default', '@host/video-shaders',
   ]))).preset), 'fsr1');
+  // Another window resets the package while the profile still has its saved
+  // preset. Neither a media refresh nor opening Settings may grant it again.
+  await page.evaluate(() => {
+    window.providers.delete('shader-pack');
+    for (const [channel, message] of [['revoked', 'shader-pack'], ['plugins', 'video-shader']]) {
+      const signal = new BroadcastChannel('mediamanager.playback.' + channel);
+      signal.postMessage(message);
+      signal.close();
+    }
+  });
+  await page.waitForFunction(() => !window.shader.job);
+  await page.keyboard.press('Control+,');
+  await pictureSettings.click();
+  await button('Shader pack Off').click();
+  await standardShaders.waitFor();
+  assert.equal(await page.evaluate(() => window.providers.has('shader-pack')), false);
+  assert.equal(await page.evaluate(() => window.shader.starts), 2);
+  await standardShaders.click();
+  await button('Video shader Off').click();
+  await page.getByRole('option', { name: 'AMD FSR 1.0' }).click();
+  await button('Video shader AMD FSR 1.0').waitFor();
+  await page.keyboard.press('Control+w');
+  await consent.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => window.shader.starts === 3);
   await page.keyboard.press('Control+,');
   await pictureSettings.click();
   await button('Video shader AMD FSR 1.0').waitFor();
