@@ -224,6 +224,37 @@ test('resolution and required feature choices follow all active video sources', 
   assert.deepEqual(catalogVideoChoices([{ view }, {}], t).features, []);
 });
 
+test('series filters switch the request type without a duplicate episode tab and respect mixed sources', () => {
+  const view: CatalogView['view'] = { id: 'drama', name: 'Drama', kind: 'series',
+    defaultLandingTab: 'episodes', tabs: ['series', 'episodes'], defaultSort: 'title', defaultViewShape: 'poster',
+    collectionGrouping: 'none', excludeFromHome: false, seriesStatuses: ['continuing', 'ended', 'unreleased'],
+    multipleSeriesStatuses: true, episodeFilters: ['specials', 'missing', 'unaired'] };
+  const owner = account('viewer', 'latest');
+  const home = { accounts: [owner], views: [{ ...owner, view }] };
+  const t = (key: string, ..._args: unknown[]) => key;
+  const route = { type: 'category', kind: 'series' } as const;
+  const options = { limit: 48, tab: catalogLanding(route, home.views) };
+  const targets = libraryTargets(route, home, options);
+  assert.deepEqual(targets.map(target => target.tab), ['series']);
+  const menu = catalogVideoChoices(targets, t);
+  assert.equal(menu.multipleStatuses, true);
+  const ended = menu.filterStatuses({ favorite: true }, ['ended']);
+  const filters = menu.filterEpisodes(ended, ['specials', 'missing']);
+  assert.equal(filters.seriesStatuses, undefined);
+  assert.deepEqual(catalogFilters(filters, t).map(chip => chip.key), ['favorite', 'episodeFilters']);
+  const matched = libraryTargets(route, home, { ...options, filters });
+  assert.deepEqual(matched.map(target => target.tab), ['episodes']);
+  const active = catalogVideoChoices(matched, t);
+  assert.deepEqual(active.filterStatuses(filters, ['ended']), ended);
+  assert.equal(libraryTargets(route, home, { ...options, filters: active.filterEpisodes(filters, []) })[0]!.tab, 'series');
+  const both = catalogVideoChoices([...targets, { tab: 'series', view: { ...view, seriesStatuses: ['continuing', 'ended'],
+    multipleSeriesStatuses: false, episodeFilters: undefined } }], t);
+  assert.equal(both.multipleStatuses, false);
+  assert.deepEqual(both.singleStatus.map(row => row.value), ['any', 'continuing', 'ended']);
+  assert.deepEqual(both.episodes, []);
+  assert.deepEqual(catalogVideoChoices([{ view, tab: 'favorites' }], t).statuses, []);
+});
+
 test('lyric filters are restricted to supported song lists and retain an explicit negative selection', () => {
   const view: CatalogView['view'] = { id: 'music', name: 'Records', kind: 'music', defaultLandingTab: 'songs',
     tabs: ['songs', 'albums'], defaultSort: 'title', defaultViewShape: 'square', collectionGrouping: 'none',

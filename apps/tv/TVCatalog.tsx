@@ -218,6 +218,13 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
             <Action label={t('catalog:favorites')} toggle checked={!!draft.favorite} press={() => edit({ ...draft, favorite: !draft.favorite || undefined })} />
             {pages.canFilterDuplicates && <Action label={t('catalog:duplicates')} toggle checked={!!draft.duplicates}
               press={() => edit({ ...draft, duplicates: !draft.duplicates || undefined, groupCollections: undefined })} />}
+            {!!video.statuses.length && (video.multipleStatuses
+              ? <TVChoices label={t('catalog:seriesStatus')} multiple disabled={false} choices={video.statuses}
+                selected={draft.seriesStatuses ?? []} choose={next => edit(video.filterStatuses(draft, next))} />
+              : <TVChoices label={t('catalog:seriesStatus')} disabled={false} choices={video.singleStatus}
+                selected={draft.seriesStatuses ?? ['any']} choose={next => edit(video.filterStatuses(draft, [next]))} />)}
+            {!!video.episodes.length && <TVChoices label={t('catalog:showEpisodes')} multiple disabled={false}
+              choices={video.episodes} selected={draft.episodeFilters ?? []} choose={next => edit(video.filterEpisodes(draft, next))} />}
             {facets.loading && !facets.failed.length && <Text className="text-secondary text-xl">{t('library:loading')}</Text>}
             {!!facets.failed.length && <RetryNotice error={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
               loading={facets.loading} retry={facets.retry} />}

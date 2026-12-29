@@ -148,6 +148,27 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
     params.set('IsMissing', 'false');
   }
   if (hideMissing && types === 'Episode') params.set('IsMissing', 'false');
+  if (filters.seriesStatuses !== undefined) {
+    const values = filters.seriesStatuses;
+    if (tab !== 'series' || !Array.isArray(values) || !values.length || values.length !== new Set(values).size
+      || values.length > 1 && !view.multipleSeriesStatuses || values.some(value => !view.seriesStatuses?.includes(value)))
+      throw Error('request');
+    params.set('SeriesStatus', values.map(value => value.charAt(0).toUpperCase() + value.slice(1)).join(','));
+    if (values.includes('unreleased')) params.delete('MaxPremiereDate');
+  }
+  if (filters.episodeFilters !== undefined) {
+    const values = filters.episodeFilters;
+    if (tab !== 'episodes' || !Array.isArray(values) || !values.length || values.length !== new Set(values).size
+      || values.some(value => !view.episodeFilters?.includes(value))) throw Error('request');
+    const missing = values.includes('missing'), unaired = values.includes('unaired');
+    if (values.includes('specials')) params.set('ParentIndexNumber', '0');
+    // Both checks together mean every virtual episode, regardless of date.
+    // A future-only query also includes real episodes available before air.
+    if (unaired) params.delete('MaxPremiereDate');
+    if (unaired && !missing && !hideMissing) params.delete('IsMissing');
+    else params.set('IsMissing', String(missing));
+    if (missing !== unaired) params.set('IsUnaired', String(unaired));
+  }
   for (const [field, name] of Object.entries({ genreId: 'GenreIds', studioId: 'StudioIds', tagId: 'TagIds', personId: 'PersonIds', artistId: 'ArtistIds' })) {
     const id = filters[/** @type {keyof typeof filters} */ (field)];
     if (id !== undefined) params.set(name, checkedId(id));

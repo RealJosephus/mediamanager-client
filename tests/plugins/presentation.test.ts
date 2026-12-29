@@ -701,6 +701,62 @@ test('movie grids keep their shelf sort, tie breaker and rating on subsequent pa
   }
 });
 
+test('series status and episode filters use the advertised source and viewer capabilities', async () => {
+  const views = [{ Id: a, Name: 'Shows', CollectionType: 'tvshows' }];
+  const series = { viewId: a, tab: 'series', sort: 'release', descending: true, offset: 0, limit: 48 } as const;
+  const episodes = { ...series, tab: 'episodes' } as const;
+  for (const connect of [jellyfin, mediaManager, emby]) {
+    const { session, calls } = await fixture(connect, {
+      views, version: connect === emby ? '4.8.11.0' : undefined, config: { DisplayMissingEpisodes: true },
+      pager(_path, query) {
+        const Items = query.get('IsMissing') === 'true'
+          ? [{ ...showCard, ParentIndexNumber: 1, IndexNumber: 2, LocationType: 'Virtual' }] : [];
+        return Response.json({ Items, TotalRecordCount: Items.length });
+      },
+    });
+    const { revision, library } = await session.presentation!({ television: false });
+    const view = library.views.find(view => view.id === a)!;
+    assert.equal(view.multipleSeriesStatuses, connect !== emby);
+    await session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['ended'] } });
+    assert.equal(calls.at(-1)!.query.get('SeriesStatus'), 'Ended');
+    await assert.rejects(session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['ended', 'ended'] } }), /request/);
+    await assert.rejects(session.libraryPage!(revision, { ...episodes, filters: { seriesStatuses: ['ended'] } }), /request/);
+    await assert.rejects(session.libraryPage!(revision, { ...series, filters: { episodeFilters: ['specials'] } }), /request/);
+    if (connect === emby) {
+      assert.equal(view.episodeFilters, undefined);
+      await assert.rejects(session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['ended', 'continuing'] } }), /request/);
+      await assert.rejects(session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['unreleased'] } }), /request/);
+      await assert.rejects(session.libraryPage!(revision, { ...episodes, filters: { episodeFilters: ['missing'] } }), /request/);
+      continue;
+    }
+    await session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['continuing', 'unreleased'] } });
+    assert.equal(calls.at(-1)!.query.get('SeriesStatus'), 'Continuing,Unreleased');
+    assert.equal(calls.at(-1)!.query.has('MaxPremiereDate'), false);
+    assert.deepEqual(view.episodeFilters, ['specials', 'missing', 'unaired']);
+    for (const [episodeFilters, missing, unaired, season, capped] of [
+      [['specials'], 'false', null, '0', true], [['missing'], 'true', 'false', null, true],
+      [['unaired'], null, 'true', null, false], [['missing', 'unaired', 'specials'], 'true', null, '0', false],
+    ] as const) {
+      const page = await session.libraryPage!(revision, { ...episodes, filters: { episodeFilters: [...episodeFilters] } });
+      const { query } = calls.at(-1)!;
+      assert.deepEqual(['IncludeItemTypes', 'IsMissing', 'IsUnaired', 'ParentIndexNumber'].map(key => query.get(key)),
+        ['Episode', missing, unaired, season]);
+      assert.equal(query.has('MaxPremiereDate'), capped);
+      if (missing === 'true') {
+        assert.equal(page.entries[0]!.missing, true);
+        assert.equal(page.entries[0]!.playable, false);
+      }
+    }
+  }
+  const { session, calls } = await fixture(jellyfin, { views, config: { DisplayMissingEpisodes: false },
+    pager: () => Response.json({ Items: [{ ...showCard, LocationType: 'Virtual' }], TotalRecordCount: 1 }) });
+  const { revision } = await session.presentation!({ television: false });
+  await assert.rejects(session.libraryPage!(revision, { ...episodes, filters: { episodeFilters: ['missing'] } }), /request/);
+  const page = await session.libraryPage!(revision, { ...episodes, filters: { episodeFilters: ['unaired'] } });
+  assert.equal(calls.at(-1)!.query.get('IsMissing'), 'false');
+  assert.deepEqual(page.entries, []);
+});
+
 test('a series shelf queries whole shows and shares each library ordering with the grid', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, {

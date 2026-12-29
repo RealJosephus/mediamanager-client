@@ -3233,6 +3233,72 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
+test('TV library filters switch between series and matching episodes, then restore the series grid', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = 'a'.repeat(32), library = 'b'.repeat(32), show = 'c'.repeat(32), calls = [];
+  const api = await listen(t, createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const { pathname, searchParams } = new URL(req.url, 'http://localhost');
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (pathname === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
+    if (pathname === '/Users/AuthenticateByName') return json({
+      User: { Id: user, Name: 'Viewer' }, ServerId: 'film-server', AccessToken: 'series-viewer' });
+    if (!req.headers.authorization?.includes('Token="series-viewer"')) return res.writeHead(401).end();
+    if (pathname === '/Users/' + user || pathname === '/Users/Me')
+      return json({ Id: user, Name: 'Viewer', Configuration: { DisplayMissingEpisodes: true } });
+    if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'smalllibrarytiles'])) });
+    if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Broadcasts', CollectionType: 'tvshows' }] });
+    if (pathname === '/Items/Filters2') return json({ Genres: [], Years: [], Tags: [], OfficialRatings: [] });
+    if (pathname.startsWith('/emby/') || pathname.endsWith('/Resume')) return json({ Items: [], TotalRecordCount: 0 });
+    if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library) {
+      calls.push(searchParams);
+      const item = searchParams.get('IncludeItemTypes') === 'Episode'
+        ? { Id: 'd'.repeat(32), Type: 'Episode', Name: 'Polar night', SeriesId: show, ParentIndexNumber: 0, IndexNumber: 1 }
+        : { Id: show, Type: 'Series', Name: searchParams.has('SeriesStatus') ? 'Finished show' : 'Northern lights' };
+      return json({ Items: [item], TotalRecordCount: 1 });
+    }
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser);
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Viewer');
+  await button('Sign in').click();
+  await button('Broadcasts').click();
+  const grid = page.locator('.catalog-grid');
+  await grid.getByText('Northern lights', { exact: true }).waitFor();
+  const choose = async (label, values) => {
+    await button('Filters').click();
+    const filters = page.getByRole('dialog', { name: 'Filters' });
+    await filters.getByRole('button', { name: label + ' Any', exact: true }).click();
+    const dialog = page.locator('.choice-panel[open]');
+    for (const name of values) await dialog.getByRole('option', { name, exact: true }).click();
+    await dialog.getByRole('button', { name: 'Apply' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    await filters.getByRole('button', { name: 'Apply' }).click();
+    await filters.waitFor({ state: 'hidden' });
+  };
+  await choose('Series status', ['Ended']);
+  await grid.getByText('Finished show', { exact: true }).waitFor();
+  assert.equal(calls.at(-1).get('SeriesStatus'), 'Ended');
+  await choose('Show matching episodes', ['Special episodes', 'Unaired episodes']);
+  await grid.getByText(/Polar night/).first().waitFor();
+  const query = calls.at(-1);
+  assert.deepEqual(['IncludeItemTypes', 'ParentIndexNumber', 'IsUnaired', 'SeriesStatus', 'MaxPremiereDate'].map(key => query.get(key)),
+    ['Episode', '0', 'true', null, null]);
+  await page.locator('[data-condition="episodeFilters"]').click();
+  await grid.getByText('Northern lights', { exact: true }).waitFor();
+  assert.equal(calls.at(-1).get('IncludeItemTypes'), 'Series');
+});
+
 for (const fromPlaylist of [false, true]) test(fromPlaylist
   ? 'video playlists play repeated episodes in saved order and stop before the series can take over'
   : 'browses TV shows, seasons, episodes and next up and plays through to the next episode', { timeout: 90000 }, async t => {

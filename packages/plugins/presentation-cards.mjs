@@ -134,6 +134,13 @@ export function libraryView(row, config, prefs, variant, root, admin = false) {
     thumbUrl: image(root, id, 'Thumb', row.ImageTags?.Thumb, 720) ?? image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 720),
     excludeFromHome: included(row, config.LatestItemsExcludes),
     canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant, canListFilters: true,
+    ...kind === 'series' && available.includes('series') && {
+      seriesStatuses: variant ? ['continuing', 'ended'] : ['continuing', 'ended', 'unreleased'],
+      multipleSeriesStatuses: !variant,
+    },
+    ...!variant && kind === 'series' && available.includes('episodes') && {
+      episodeFilters: config.DisplayMissingEpisodes === true ? ['specials', 'missing', 'unaired'] : ['specials', 'unaired'],
+    },
     resolutions: variant ? ['sd', 'hd', '720p', '1080p', '4k'] : ['sd', 'hd', '4k'],
     videoFeatures: ['subtitles', 'trailers', 'extras', 'themeAudio', 'themeVideo', 'stereoscopic'],
     canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),

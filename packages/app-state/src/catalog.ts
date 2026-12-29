@@ -134,8 +134,21 @@ const featureLabels = {
   themeAudio: 'catalog:featureSongs', themeVideo: 'catalog:featureVideos', stereoscopic: 'catalog:stereoscopic',
 } as const satisfies Record<SourceLibraryFeature, string>;
 
+const seriesStatusLabels = { continuing: 'catalog:continuing', ended: 'catalog:ended', unreleased: 'catalog:unreleased' } as const;
+const episodeFilterLabels = { specials: 'catalog:specialEpisodes', missing: 'library:missingEpisodes',
+  unaired: 'catalog:unairedEpisodes' } as const;
+
 /** Offer only conditions that every source in the active view can enforce. */
-export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView }[], t: typeof message) {
+export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView; tab?: SourceLibraryTab }[], t: typeof message) {
+  const series = targets.length > 0 && targets.every(target => target.view?.kind === 'series'
+    && (target.tab === 'episodes' || target.tab === 'series'));
+  const statuses = (Object.keys(seriesStatusLabels) as (keyof typeof seriesStatusLabels)[])
+    .filter(value => series && targets.every(({ view }) => view?.tabs.includes('series') && view.seriesStatuses?.includes(value)))
+    .map(value => ({ value, label: t(seriesStatusLabels[value]) }));
+  const multipleStatuses = statuses.length > 0 && targets.every(({ view }) => view?.multipleSeriesStatuses);
+  const episodes = (Object.keys(episodeFilterLabels) as (keyof typeof episodeFilterLabels)[])
+    .filter(value => series && targets.every(({ view }) => view?.tabs.includes('episodes') && view.episodeFilters?.includes(value)))
+    .map(value => ({ value, label: t(episodeFilterLabels[value]) }));
   const resolutions = (Object.keys(resolutionLabels) as SourceLibraryResolution[])
     .filter(value => targets.length && targets.every(target => target.view?.resolutions?.includes(value)))
     .map(value => ({ value, label: t(resolutionLabels[value]) }));
@@ -145,6 +158,18 @@ export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView
   return {
     resolutions: resolutions.length ? [{ value: 'any' as const, label: t('catalog:any') }, ...resolutions] : [],
     features,
+    statuses, multipleStatuses, episodes,
+    singleStatus: [{ value: 'any', label: t('catalog:any') }, ...statuses],
+    filterStatuses(previous: Filters, next: readonly string[]): Filters {
+      const selected = statuses.filter(row => next.includes(row.value)).map(row => row.value);
+      return { ...previous, seriesStatuses: selected.length ? selected : undefined,
+        episodeFilters: selected.length ? undefined : previous.episodeFilters };
+    },
+    filterEpisodes(previous: Filters, next: readonly string[]): Filters {
+      const selected = episodes.filter(row => next.includes(row.value)).map(row => row.value);
+      return { ...previous, episodeFilters: selected.length ? selected : undefined,
+        seriesStatuses: selected.length ? undefined : previous.seriesStatuses };
+    },
     resolution: (selection: string | undefined) => resolutions.find(row => row.value === selection)?.value,
     selected(selection: readonly string[]) {
       const values = features.filter(row => selection.includes(row.value)).map(row => row.value);
@@ -171,6 +196,10 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
   else if (filters.played !== undefined) active.push({ key: 'played', label: t(filters.played ? 'catalog:played' : 'catalog:unplayed') });
   if (filters.favorite) active.push({ key: 'favorite', label: t('catalog:favorites') });
   if (filters.duplicates) active.push({ key: 'duplicates', label: t('catalog:duplicates') });
+  if (filters.seriesStatuses?.length) active.push({ key: 'seriesStatuses',
+    label: t('catalog:seriesStatus') + ' · ' + filters.seriesStatuses.map(value => t(seriesStatusLabels[value])).join(', ') });
+  if (filters.episodeFilters?.length) active.push({ key: 'episodeFilters',
+    label: t('catalog:episodes') + ' · ' + filters.episodeFilters.map(value => t(episodeFilterLabels[value])).join(', ') });
   for (const key of facetNames) {
     const values = filters[key];
     if (!values?.length) continue;
@@ -399,7 +428,8 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
     return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.catalogScope]) }];
   });
   return routeViews(route, home).flatMap(entry => {
-    const tab = options.tab ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === options.tab) : entry.view.defaultLandingTab;
+    const requested = options.tab === 'series' && options.filters?.episodeFilters?.length ? 'episodes' : options.tab;
+    const tab = requested ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === requested) : entry.view.defaultLandingTab;
     if (!tab) return [];
     return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id, entry.model.catalogScope]) }];
   });

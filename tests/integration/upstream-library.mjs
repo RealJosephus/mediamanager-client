@@ -441,7 +441,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     }
   });
   await t.test('watched state advances the viewer to the next scanned episode', child =>
-    verifySeries(child, { catalog: reader, setPlayed: reader.setPlayed, eventually,
+    verifySeries(child, { catalog: reader, source: reader, setPlayed: reader.setPlayed, eventually,
       legacyProjection: version.startsWith('4.9.'),
       inspect: async path => (await admin(path.slice(1))).json(),
       projection: kind === 'emby' ? async params => (await admin('Users/' + login.User.Id + '/Items?' +

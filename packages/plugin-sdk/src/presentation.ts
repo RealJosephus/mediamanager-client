@@ -64,6 +64,8 @@ export interface SourceCardPage {
 
 export type SourceLibraryResolution = 'sd' | 'hd' | '720p' | '1080p' | '4k';
 export type SourceLibraryFeature = 'subtitles' | 'trailers' | 'extras' | 'themeAudio' | 'themeVideo' | 'stereoscopic';
+export type SourceSeriesStatus = 'continuing' | 'ended' | 'unreleased';
+export type SourceEpisodeFilter = 'specials' | 'missing' | 'unaired';
 export interface SourceLibraryView {
   id: string;
   name: string;
@@ -83,6 +85,9 @@ export interface SourceLibraryView {
   canFilterLyrics?: boolean;
   /** Tabs that can identify distinct copies within their own visible library. */
   duplicateTabs?: readonly SourceLibraryTab[];
+  seriesStatuses?: readonly SourceSeriesStatus[];
+  multipleSeriesStatuses?: boolean;
+  episodeFilters?: readonly SourceEpisodeFilter[];
   resolutions?: readonly SourceLibraryResolution[];
   videoFeatures?: readonly SourceLibraryFeature[];
   canHide?: boolean;
@@ -279,6 +284,10 @@ export interface SourceLibraryRequest extends SourceLibraryScope {
     resolution?: SourceLibraryResolution;
     lyrics?: boolean;
     duplicates?: boolean;
+    /** A series must match any of the selected states. */
+    seriesStatuses?: readonly SourceSeriesStatus[];
+    /** Request the episodes tab. Specials constrain the selected air and availability states. */
+    episodeFilters?: readonly SourceEpisodeFilter[];
     /** Each selected feature must be present. */
     videoFeatures?: readonly SourceLibraryFeature[];
     hdr?: boolean;

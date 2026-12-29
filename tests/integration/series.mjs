@@ -8,7 +8,7 @@ const episodeNames = [['Harbour', 'Open water', 'Landfall'], ['The lighthouse']]
 export async function makeSeriesFixture(directory, movie) {
   const root = join(directory, title);
   await mkdir(root, { recursive: true });
-  await writeFile(join(root, 'tvshow.nfo'), '<tvshow><title>' + title + '</title><year>2025</year><lockdata>true</lockdata></tvshow>');
+  await writeFile(join(root, 'tvshow.nfo'), '<tvshow><title>' + title + '</title><year>2025</year><status>Ended</status><lockdata>true</lockdata></tvshow>');
   for (const [index, names] of episodeNames.entries()) {
     const season = index + 1;
     const folder = join(root, 'Season 0' + season);
@@ -43,7 +43,7 @@ export function observeNextUp(t) {
   };
 }
 
-export async function verifySeries(t, { catalog, setPlayed, eventually, projection, inspect, legacyProjection }) {
+export async function verifySeries(t, { catalog, source, setPlayed, eventually, projection, inspect, legacyProjection }) {
   const find = async () => (await catalog.browseSeries('', 0)).entries.find(item => item.title === title);
   const show = eventually ? await eventually('indexed TV series', find) : await find();
   assert.ok(show);
@@ -74,6 +74,29 @@ export async function verifySeries(t, { catalog, setPlayed, eventually, projecti
   assert.ok(episodes.every(row => row.seriesId === show.id && row.seasonId === season.id && row.seasonNumber === 1 && row.playable));
   assert.ok(more.every(row => row.seriesId === show.id && row.seasonId === sibling.id && row.seasonNumber === 2 && row.playable));
   assert.equal(new Set(entire.map(row => row.id)).size, episodeNames.flat().length);
+  await t.test('scanned series status and episode availability filter the same library', async () => {
+    const model = await source.presentation({ television: false });
+    const view = model.library.views.find(v => v.kind === 'series');
+    assert.ok(view?.seriesStatuses.includes('ended'));
+    const grid = async (tab, filters) => (await source.libraryPage(model.revision,
+      { viewId: view.id, tab, offset: 0, limit: 48, sort: 'release', descending: true, filters })).entries;
+    for (const [status, found] of [['ended', true], ['continuing', false]]) {
+      const entries = await grid('series', { seriesStatuses: [status] });
+      assert.equal(entries.some(item => item.id === show.id), found, status);
+    }
+    if (view.multipleSeriesStatuses) {
+      const entries = await grid('series', { seriesStatuses: ['continuing', 'ended'] });
+      assert.ok(entries.some(item => item.id === show.id));
+    }
+    if (view.episodeFilters) {
+      const entries = await grid('episodes', {});
+      assert.ok(entire.every(item => entries.some(row => row.id === item.id)));
+      for (const flag of ['specials', 'unaired']) {
+        const filtered = await grid('episodes', { episodeFilters: [flag] });
+        assert.ok(!filtered.some(row => row.seriesId === show.id), flag);
+      }
+    }
+  });
   const [first, second] = episodes;
   if (projection) {
     for (const [scenario, parameters] of Object.entries({

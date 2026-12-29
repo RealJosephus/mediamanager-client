@@ -670,6 +670,13 @@ function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video,
         <SettingSwitch label={t('catalog:favorites')} checked={!!values.favorite} onChange={value => change({ ...values, favorite: value || undefined })} />
         {duplicates && <SettingSwitch label={t('catalog:duplicates')} checked={!!values.duplicates}
           onChange={value => change({ ...values, duplicates: value || undefined, groupCollections: undefined })} />}
+        {!!video.statuses.length && (video.multipleStatuses
+          ? <MultiChoiceMenu<string> label={t('catalog:seriesStatus')} placeholder={t('catalog:any')}
+            choices={video.statuses} value={values.seriesStatuses ?? []} onChange={next => change(video.filterStatuses(values, next))} />
+          : <ChoiceMenu<string> label={t('catalog:seriesStatus')} choices={video.singleStatus} value={values.seriesStatuses?.[0] ?? 'any'}
+            onChange={next => change(video.filterStatuses(values, [next]))} />)}
+        {!!video.episodes.length && <MultiChoiceMenu<string> label={t('catalog:showEpisodes')} placeholder={t('catalog:any')}
+          choices={video.episodes} value={values.episodeFilters ?? []} onChange={next => change(video.filterEpisodes(values, next))} />}
         {facets.loading && !facets.failed.length && <span role="status">{t('library:loading')}</span>}
         {!!facets.failed.length && <RetryNotice message={t('library:sourceUnavailable', { names: facets.failed.join(', ') })}
           pending={facets.loading} retry={facets.retry} />}

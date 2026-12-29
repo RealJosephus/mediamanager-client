@@ -339,7 +339,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         } finally { await controller.signOut(); }
       }));
     await t.test('watched state advances the viewer to the next scanned episode', child =>
-      verifySeries(child, { catalog, setPlayed: catalog.presentation.setPlayed,
+      verifySeries(child, { catalog, source: catalog.presentation, setPlayed: catalog.presentation.setPlayed,
         inspect: async path => (await fetch(address + path, { headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } })).json() }));
     await t.test('the photo album serves decoded stills across pages without its video', child =>
       verifyPhotos(child, { catalog, origin: new URL(address).origin, kind: 'mediamanager',
