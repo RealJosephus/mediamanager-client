@@ -69,12 +69,11 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
       await playback.activate('playback-filter', command.args[0]);
       return filterCatalog().plans(...command.args);
     case 'detectPlaybackCrop': return filterCatalog().detect(...command.args);
-    case 'workspaceShaderPasses':
-      await playback.activate('video-shader', command.args[0]);
-      return shaderCatalog('webgpu').passes(...command.args);
     case 'shaderProviders': return playback.choices('video-shader', shaderCatalog(command.args[0]).providers);
+    case 'workspaceShaderPasses':
     case 'shaderPasses': {
-      const [backend, provider, tier, values, slotId] = command.args;
+      const [backend, provider, tier, values, slotId] = command.method === 'workspaceShaderPasses'
+        ? ['webgpu', ...command.args] as const : command.args;
       const grant = await playback.activate('video-shader', provider);
       const services = await (servicesReady ??= openServices(false));
       grant.throwIfAborted();

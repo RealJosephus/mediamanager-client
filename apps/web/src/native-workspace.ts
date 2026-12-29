@@ -17,6 +17,7 @@ import { browserPerformance } from './browser-performance';
 import { discoverWorkspaces } from './plugin-loader';
 import { providerChannel } from './provider-channel';
 import { workspaceGrant, type PluginGrantState } from './workspace-grant';
+import { workspaceEffectStorage, workspacePlaybackHost } from './workspace-playback';
 import type { WorkspaceStart } from './workspace-worker';
 
 declare const __MM_SITE_PLAYER__: string;
@@ -158,11 +159,9 @@ export async function nativeWorkspaces(host: LibraryHost) {
       }
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
       let playback: ((tabId?: string, resume?: boolean) => Promise<void>) | undefined;
-      let shaders: ReturnType<typeof openPluginWorker> | undefined;
       let closing: Promise<void> | undefined;
       function shutdown() {
         return closing ??= (async () => {
-          shaders?.close();
           signal.removeEventListener('abort', abort);
           clearTimeout(timer);
           grant.close();
@@ -218,6 +217,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
             return createScriptProfile({ ...profile, label }, store, { signal: AbortSignal.any([signal, lifetime]), confirm, http: scriptHttp, exchange: stage.exchange });
           } : undefined,
           storage: slot => scopedStorage(host, pluginId, slot),
+          playbackPlugins: workspaceEffectStorage(host, pluginId),
           async clear(slotId) { await host.storage({ operation: 'clearScope', pluginId, slotId }); },
         });
         signal.throwIfAborted();
@@ -228,6 +228,32 @@ export async function nativeWorkspaces(host: LibraryHost) {
         await activation.setPluginEnabled(pluginId, true);
         session = await activation.openWorkspace(pluginId, initialMedia ? { initialMedia } : {});
         signal.throwIfAborted();
+        const playbackProfiles = new Map<string, {
+          host: LibraryHost;
+          shaderCatalog(): ReturnType<typeof openPluginWorker>;
+        }>();
+        function playbackProfile(profileId: string) {
+          if (!engine || signal.aborted) return;
+          const current = playbackProfiles.get(profileId);
+          if (current) return current;
+          let profile;
+          try { profile = engine.playbackProfile(profileId); } catch { return; }
+          const bound = workspacePlaybackHost(host, profile, signal);
+          let worker: ReturnType<typeof openPluginWorker> | undefined;
+          const scope = {
+            host: bound,
+            shaderCatalog() {
+              bound.lifetime.throwIfAborted();
+              return worker ??= openPluginWorker(bound, () => { worker = undefined; });
+            },
+          };
+          bound.lifetime.addEventListener('abort', () => {
+            playbackProfiles.delete(profileId);
+            worker?.close();
+          }, { once: true });
+          playbackProfiles.set(profileId, scope);
+          return scope;
+        }
         let visible: string | undefined;
         let clipped: string | undefined;
         return {
@@ -290,7 +316,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           certificate: engine?.certificate,
           decideCertificate: engine?.decideCertificate,
           scriptCommands: engine?.scriptCommands,
-          host,
+          playbackProfile,
           shaderTarget: video ? video.target : undefined,
           shaderPreferences: engine?.shaderPreferences,
           webDepth: !!capabilities?.webDepth,
@@ -307,10 +333,6 @@ export async function nativeWorkspaces(host: LibraryHost) {
             signal.throwIfAborted();
             await stage.enterHeadset({ ...frame, profileId, tabId, layout });
           } : undefined,
-          shaderCatalog() {
-            signal.throwIfAborted();
-            return shaders ??= openPluginWorker(host);
-          },
           async attachShader(profileId: string, tabId: string) {
             signal.throwIfAborted();
             if (!video || !engine?.ownsTab(tabId, profileId) || !engine.controller.setFrameCaptureTarget) return;

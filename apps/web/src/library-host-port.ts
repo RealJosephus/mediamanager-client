@@ -68,6 +68,8 @@ type HostCommand = StorageCommand | { operation: 'transfer'; request: NativeTran
 type HostRequest = { id: number; command: HostCommand };
 type HostReply = { id: number } & ({ value: unknown } | { error: string });
 export interface LibraryHost {
+  /** A profile-bound host cannot outlive its viewport or browser partition. */
+  lifetime?: AbortSignal;
   transfer?(request: NativeTransferCommand): Promise<unknown>;
   qualityNetwork?(): Promise<Network | undefined>;
   storage(command: StorageCommand): Promise<unknown>;

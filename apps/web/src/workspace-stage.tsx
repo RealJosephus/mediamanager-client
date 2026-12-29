@@ -458,6 +458,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
     {!panel.rows.length && panel.empty && <p>{panel.empty}</p>}
   </>);
   const preferences = !!tabId && chrome?.preferences?.settingsId === tabId;
+  const shaderProfile = !chrome && shaderTarget && tab ? owner.current?.playbackProfile(tab.profileId) : undefined;
   const videoSettings = owner.current?.shaderTarget && chrome && tab && <WorkspaceVideoShaderControls owner={owner.current}
     key={tab.profileId} tab={tab} suspended={suspended || leaving} open={preferences || shaderDrawer === tabId}
     embedded={preferences} close={() => openShaders(undefined)} />;
@@ -544,7 +545,7 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       </ul>}
     </Confirmation>}
     {!preferences && videoSettings}
-    {!chrome && shaderTarget && <VideoShaderControls expanded key={tabId} host={owner.current?.host}
-      target={shaderTarget} scope={pluginId + '-' + tab?.profileId} />}
+    {shaderProfile && shaderTarget && tab && <VideoShaderControls expanded key={tabId} host={shaderProfile.host}
+      target={shaderTarget} scope={tab.profileId} />}
   </main>;
 }

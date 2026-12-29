@@ -1,8 +1,10 @@
 import type { ScopedStorage, WebEngineController, WebEngineProfile } from '@mediamanager/plugin-sdk';
-import type { WebEngineTransport } from './web-engine.ts';
+import type { WebEngineTransport, WebPlaybackProfile } from './web-engine.ts';
 
 type Cleanup = 'native' | 'storage';
 type Saved = WebEngineProfile & { cleanup?: Cleanup };
+const effectMarker = '@host/playback-plugins/';
+const effectId = /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/;
 
 function privateStorage(): ScopedStorage {
   const values = new Map<string, string>();
@@ -50,6 +52,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
   const profiles = new Map<string, WebEngineProfile>();
   const stores = new Map<string, ScopedStorage>();
   const lives = new Map<string, ReturnType<typeof lifetime>>();
+  const playback = new WeakMap<AbortSignal, Map<string, ScopedStorage>>();
   const removing = new Set<string>();
   let catalog = Promise.resolve();
   function edit<T>(operation: () => Promise<T>) {
@@ -86,6 +89,42 @@ export async function createWebProfiles(transport: WebEngineTransport) {
     const life = lives.get(id);
     if (!life || life.signal.aborted) throw Error('Unknown profile or profile closed');
     return life;
+  }
+  function playbackProfile(profileId: string): WebPlaybackProfile {
+    const life = current(profileId);
+    const ephemeral = profiles.get(profileId)!.ephemeral || transport.privateWindow;
+    const index = stores.get(profileId)!;
+    const effects = playback.get(life.signal) ?? new Map<string, ScopedStorage>();
+    playback.set(life.signal, effects);
+    return {
+      profileId, signal: life.signal,
+      storage(pluginId) {
+        life.signal.throwIfAborted();
+        if (!effectId.test(pluginId)) throw Error('Invalid playback plugin');
+        const existing = effects.get(pluginId);
+        if (existing) return existing;
+        const raw = ephemeral ? privateStorage() : transport.playbackPlugins?.storage(pluginId, profileId);
+        if (!raw) throw Error('Plugin settings unavailable');
+        let marked = !!ephemeral;
+        const scoped = life.bind({
+          get: key => raw.get(key),
+          listKeys: () => raw.listKeys(),
+          delete: key => raw.delete(key),
+          async set(key, value) {
+            // Mark before writing. Profile removal can recover the full set of
+            // owners after a restart, even if an effect is no longer installed.
+            if (!marked) {
+              await index.set(effectMarker + pluginId, '1');
+              marked = true;
+            }
+            life.signal.throwIfAborted();
+            await raw.set(key, value);
+          },
+        });
+        effects.set(pluginId, scoped);
+        return scoped;
+      },
+    };
   }
   const ensure: WebEngineController['ensureProfile'] = async (id, opts = {}) => {
     if (removing.has(id)) throw Error('Profile closed');
@@ -135,6 +174,15 @@ export async function createWebProfiles(transport: WebEngineTransport) {
         });
       }
       if (!profile.ephemeral) {
+        if (transport.playbackPlugins) {
+          const index = transport.storage('web-' + id);
+          for (const key of await index.listKeys()) {
+            if (!key.startsWith(effectMarker)) continue;
+            const plugin = key.slice(effectMarker.length);
+            if (!effectId.test(plugin)) throw Error('Invalid playback plugin');
+            await transport.playbackPlugins.clear(plugin, id);
+          }
+        }
         await transport.clear('web-' + id);
         await transport.clear('scripts-' + id);
       }
@@ -150,7 +198,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
     if (cleanup) await remove(profileId).catch(() => {});
   }
   return {
-    profiles, stores, current, ensure, remove, removing,
+    profiles, stores, current, ensure, remove, removing, playbackProfile,
     async list() {
       return [...records.values()].map(({ profileId, label, ephemeral }) => profiles.get(profileId)
         ?? Object.freeze({ profileId, label, ephemeral, removalPending: true as const }));

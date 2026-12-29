@@ -17,6 +17,12 @@ export interface CertificateChallenge {
 
 type FrameSelection = NonNullable<WebEngineController['setFrameCaptureTarget']>;
 
+export interface WebPlaybackProfile {
+  readonly profileId: string;
+  readonly signal: AbortSignal;
+  storage(pluginId: string): ScopedStorage;
+}
+
 export interface WebEngineTransport {
   performance?: {
     initialization: string;
@@ -26,6 +32,10 @@ export interface WebEngineTransport {
   request<T>(command: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
   storage(slotId: string): ScopedStorage;
   clear(slotId: string): Promise<void>;
+  playbackPlugins?: {
+    storage(pluginId: string, profileId: string): ScopedStorage;
+    clear(pluginId: string, profileId: string): Promise<void>;
+  };
   namedProfiles: boolean;
   privateProfiles?: boolean;
   privateWindow?: boolean;
@@ -792,6 +802,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       }));
     } : undefined,
     shaderPreferences,
+    playbackProfile: catalog.playbackProfile,
     readerStorage,
     inspectDownload,
     useDownload,

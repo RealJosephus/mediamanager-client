@@ -46,12 +46,14 @@ function ShaderSettings({ target, scope, host }: { target: ShaderTarget; scope: 
   const [values, setValues] = useState<PluginFieldValues>({}), [applied, apply] = useState<PluginFieldValues>({});
   const schema = catalog?.providers.find(item => item.id === provider)?.uiSchema;
   useEffect(() => {
+    if (host?.lifetime?.aborted) return;
     let active = true;
     const worker = openPluginWorker(host);
+    host?.lifetime?.addEventListener('abort', worker.close, { once: true });
     void Promise.all([worker.call('shaderProviders', target.backend), target.tier()]).then(([providers, tier]) => {
       if (active) setCatalog({ worker, providers, tier });
     }).catch(() => { if (active) setError(true); });
-    return () => { active = false; worker.close(); };
+    return () => { active = false; host?.lifetime?.removeEventListener('abort', worker.close); worker.close(); };
   }, [host, target]);
   useEffect(() => {
     let active = true;
@@ -101,6 +103,7 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
   owner: ActiveWorkspace; tab: WebEngineTabViewport; open: boolean; close(): void; suspended: boolean;
 }) {
   const { profileId, tabId, video } = tab;
+  const profile = useMemo(() => owner.playbackProfile(profileId), [owner, profileId]);
   const plugins = usePlaybackPluginRevision('video-shader');
   const store = useMemo(() => owner.shaderPreferences!(profileId), [owner, profileId]);
   const [settings, update] = useState<ViewportShaderSettings>();
@@ -148,11 +151,12 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
     let current = true, lease: FrameSession | undefined;
     job.current?.abort();
     attach(undefined); load(undefined); list([]); fail(false);
+    if (!profile || profile.host.lifetime?.aborted) return;
     // The Settings tab has no WebView. List compatible presets without
     // selecting, probing or capturing a frame from another tab.
     if (configure) {
       void Promise.all([videoAdapter().then(value => value.tier).catch(() => 'fast' as const),
-        owner.shaderCatalog().call('shaderProviders', 'webgpu')]).then(([tier, providers]) => {
+        profile.shaderCatalog().call('shaderProviders', 'webgpu')]).then(([tier, providers]) => {
         if (current) load({ tier, providers });
       }).catch(() => { if (current) fail(true); });
       return () => { current = false; };
@@ -162,27 +166,27 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       if (!current) { next?.release(); return; }
       if (!next) throw Error(localText('player:videoChanged'));
       lease = next;
-      const [tier, providers] = await Promise.all([next.target.tier(), owner.shaderCatalog().call('shaderProviders', 'webgpu')]);
+      const [tier, providers] = await Promise.all([next.target.tier(), profile.shaderCatalog().call('shaderProviders', 'webgpu')]);
       if (current && !next.target.lifetime?.aborted) {
         attach(next);
         load({ tier, providers });
       }
     }).catch(() => { if (current) { lease?.release(); fail(true); } });
     return () => { current = false; lease?.release(); };
-  }, [owner, profileId, tabId, needTarget, configure, video?.mediaKey, revision, plugins]);
+  }, [owner, profile, profileId, tabId, needTarget, configure, video?.mediaKey, revision, plugins]);
 
   useEffect(() => {
     let current = true;
     list([]);
-    if (!catalog || !provider || !settings?.values) return;
+    if (!profile || profile.host.lifetime?.aborted || !catalog || !provider || !settings?.values) return;
     if (!catalog.providers.some(item => item.id === provider) || schemaInputError(schema, settings.values)) {
       fail(true); return;
     }
-    void owner.shaderCatalog().call('workspaceShaderPasses', provider, catalog.tier, settings.values, profileId).then(next => {
+    void profile.shaderCatalog().call('workspaceShaderPasses', provider, catalog.tier, settings.values, profileId).then(next => {
       if (current) { list(next); fail(!next.length); }
     }).catch(() => { if (current) fail(true); });
     return () => { current = false; };
-  }, [owner, catalog, provider, schema, profileId, settings?.values]);
+  }, [profile, catalog, provider, schema, profileId, settings?.values]);
 
   const selected = plans.find(plan => plan.id === settings?.preset && plan.pluginId === provider);
   useEffect(() => {
@@ -229,9 +233,9 @@ export function WorkspaceVideoShaderControls({ owner, tab, open, close, suspende
       </>}
       {failed && <p role="status">{localText(embedded ? 'player:shaderFailure' : 'player:enhancementOff')}</p>}
       {(storageError || failed) && <button disabled={saving} onClick={() => retry(count => count + 1)}>{localText('common:retry')}</button>}
-      {spatial && allowSdr && !storageError && (settings?.preset && usable ?
+      {profile && spatial && allowSdr && !storageError && (settings?.preset && usable ?
         <p>{localText('player:shaderHeadsetHint')}</p> :
-        <HeadsetOptions key={video.mediaKey} viewport host={owner.host} scope={profileId} title={localText('player:webVideo')} loading={saving}
+        <HeadsetOptions key={video.mediaKey} viewport host={profile.host} scope={profileId} title={localText('player:webVideo')} loading={saving}
           displayAspect={spatial.width / spatial.height} hasSubtitles spatialDepthAvailable={owner.webDepth}
           enter={async layout => {
             setHeadsetError(false);

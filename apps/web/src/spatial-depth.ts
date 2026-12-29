@@ -11,9 +11,10 @@ export interface DepthChoice { id: string; name: string; uiSchema?: UiSchemaDocu
 
 export function queryDepth(request: DepthRequest & { pluginId: string }, signal: AbortSignal, scope?: DepthScope): Promise<SpatialDepthDescriptor>;
 export function queryDepth(request: DepthRequest & { pluginId?: undefined }, signal: AbortSignal, scope?: DepthScope): Promise<DepthChoice[]>;
-export async function queryDepth(request: DepthRequest, signal: AbortSignal, { host, slotId = 'local' }: DepthScope = {}) {
-  signal.throwIfAborted();
+export async function queryDepth(request: DepthRequest, owner: AbortSignal, { host, slotId = 'local' }: DepthScope = {}) {
   if (!host) throw Error('Missing host storage');
+  const signal = host.lifetime ? AbortSignal.any([owner, host.lifetime]) : owner;
+  signal.throwIfAborted();
   const saved = !request.pluginId ? await hostPluginStorage(command => host.storage(command)).listPluginEnabledStates() : undefined;
   return new Promise<SpatialDepthDescriptor | DepthChoice[]>((resolve, reject) => {
     signal.throwIfAborted();
