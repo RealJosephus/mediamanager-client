@@ -8,24 +8,25 @@ import type { libraryServicesFromPort } from './library-host-port';
 import { mediaFingerprint } from './danmaku-fingerprint';
 import { createVideoMaskRuntime } from './video-mask-plugins';
 
-export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: ReturnType<typeof libraryServicesFromPort>['fetchSource']) {
+export function createDanmakuRuntime(store?: LibraryPersistence, fetchSource?: ReturnType<typeof libraryServicesFromPort>['fetchSource'],
+  playbackGrant?: (id: string) => AbortSignal) {
   const memory = createMemoryBackend();
   const scopedStorage = (id: string, slot: string) => store ? playbackPluginStorage(store, id, slot) : createScopedStorage(memory, id, slot);
   const registry = createPluginRuntimeRegistry(discoverPluginEntries(), {
-    availableHostCapabilities: detectWebHostCapabilities(!!fetchSource), scopedStorage, fetchSource,
+    availableHostCapabilities: detectWebHostCapabilities(!!fetchSource), scopedStorage, fetchSource, playbackGrant,
   });
-  let active: { plugin: string; scope: string } | undefined;
+  let active: { plugin: string; scope: string; signal?: AbortSignal } | undefined;
   function requireCurrent(session = active) {
-    if (!session || active !== session) throw new Error('closed');
+    if (!session || active !== session || session.signal?.aborted) throw new Error('closed');
     return session;
   }
   let loaded: readonly DanmakuComment[] = [];
   return {
-    ...createVideoMaskRuntime(scopedStorage),
+    ...createVideoMaskRuntime(scopedStorage, playbackGrant),
     listDanmakuPlugins: () => registry.listPlugins('danmaku').filter(entry => entry.eligible),
     async activateDanmaku(id: string, instance: string): Promise<SourcePluginFieldValues> {
       if (!registry.listPlugins('danmaku').some(entry => entry.id === id && entry.eligible)) throw new Error('unsupported');
-      const previous = active, next = { plugin: id, scope: instance };
+      const previous = active, next = { plugin: id, scope: instance, signal: playbackGrant?.(id) };
       active = next;
       loaded = [];
       if (previous) await registry.setPluginEnabled(previous.plugin, false);

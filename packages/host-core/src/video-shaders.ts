@@ -28,12 +28,13 @@ export function supportsShaderTier(available: ShaderTier, required: ShaderTier) 
   return rank[available] >= rank[required];
 }
 export function createVideoShaderCatalog(entries: readonly RawDiscoveredPlugin[], backend: ShaderBackend, hostCaps: ReadonlySet<HostCapability>,
-  options: Pick<PluginRuntimeRegistryOptions, 'scopedStorage' | 'appVersion' | 'locale'> = {}) {
+  options: Pick<PluginRuntimeRegistryOptions, 'scopedStorage' | 'appVersion' | 'locale' | 'playbackGrant'> = {}) {
   const capabilities = new Set(hostCaps);
   capabilities.add('videoShader');
   const registry = createPluginRuntimeRegistry(entries.filter(e => !!e.loadModule), { ...options, availableHostCapabilities: capabilities });
   const providers = registry.listPlugins('video-shader').filter(p => p.eligible);
   return {
+    close: registry.disposeAll,
     providers: providers.map(({ id, name, manifest }): ShaderProvider => ({ id, name,
       ...(manifest.localizedNames && { localizedNames: manifest.localizedNames }),
       ...(manifest.uiSchema && { uiSchema: manifest.uiSchema }) })),

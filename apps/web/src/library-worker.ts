@@ -1,7 +1,7 @@
 import { version } from '../package.json';
 import { systemLocale } from '@mediamanager/i18n';
 import { detectWebHostCapabilities, discoverPluginEntries, discoverSourcePlugins, hasExtractorPackages, installedPlaybackPackages } from './plugin-loader';
-import { playbackPluginPolicy } from '@mediamanager/app-state/playback-plugins';
+import { workerPlaybackPolicy } from './playback-plugin-policy';
 import { createPlaybackFilterCatalog } from '@mediamanager/host-core/playback-filters';
 import { createVideoShaderCatalog, type ShaderBackend } from '@mediamanager/host-core/video-shaders';
 import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferences';
@@ -23,7 +23,7 @@ let servicesReady: ReturnType<typeof openServices> | undefined;
 let danmakuReady: Promise<ReturnType<typeof createDanmakuRuntime>> | undefined;
 let downloads: OfflineDownloads | undefined;
 let native: Awaited<ReturnType<typeof nativeDownloads>>;
-const playback = playbackPluginPolicy(installedPlaybackPackages(), async () =>
+const playback = workerPlaybackPolicy(installedPlaybackPackages(), async () =>
   (await (servicesReady ??= openServices(false))).store);
 
 
@@ -41,7 +41,7 @@ async function openServices(withDownloads = true) {
 async function initializeDanmaku() {
   const { createDanmakuRuntime } = await import('./danmaku-runtime');
   const services = await (servicesReady ??= openServices(false)).catch(() => undefined);
-  return createDanmakuRuntime(services?.store, services?.fetchSource);
+  return createDanmakuRuntime(services?.store, services?.fetchSource, playback.grant);
 }
 
 async function initialize() {
@@ -56,7 +56,7 @@ async function initialize() {
 }
 
 let filters: ReturnType<typeof createPlaybackFilterCatalog> | undefined;
-const filterCatalog = () => filters ??= createPlaybackFilterCatalog(discoverPluginEntries());
+const filterCatalog = () => filters ??= createPlaybackFilterCatalog(discoverPluginEntries(), undefined, playback.grant);
 
 const idle = Promise.resolve();
 async function execute(command: LibraryRequest, previousPlayback = idle) {
@@ -73,18 +73,25 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'shaderProviders': return playback.choices('video-shader', shaderCatalog(command.args[0]).providers);
     case 'shaderPasses': {
       const [backend, provider, tier, values, slotId] = command.args;
-      await playback.activate('video-shader', provider);
+      const grant = await playback.activate('video-shader', provider);
       const services = await (servicesReady ??= openServices(false));
+      grant.throwIfAborted();
       return shaderCatalog(backend, services.store).passes(provider, tier, values, slotId);
     }
     case 'listVideoMasks': return playback.choices('video-mask', (await danmaku()).listVideoMasks(...command.args));
-    case 'configureVideoMask':
-      if (command.args[0]) await playback.activate('video-mask', command.args[0]);
-      return (await danmaku()).configureVideoMask(...command.args);
+    case 'configureVideoMask': {
+      const grant = command.args[0] ? await playback.activate('video-mask', command.args[0]) : undefined;
+      const session = await danmaku();
+      grant?.throwIfAborted();
+      return session.configureVideoMask(...command.args);
+    }
     case 'listDanmakuPlugins': return playback.choices('danmaku', (await danmaku()).listDanmakuPlugins());
-    case 'activateDanmaku':
-      await playback.activate('danmaku', command.args[0]);
-      return (await danmaku()).activateDanmaku(...command.args);
+    case 'activateDanmaku': {
+      const grant = await playback.activate('danmaku', command.args[0]);
+      const session = await danmaku();
+      grant.throwIfAborted();
+      return session.activateDanmaku(...command.args);
+    }
     case 'commentSettings': return (await danmaku()).commentSettings();
     case 'saveCommentSettings': return (await danmaku()).saveCommentSettings(...command.args);
     case 'findDanmaku': return (await danmaku()).findDanmaku(...command.args);
@@ -123,7 +130,7 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
     case 'refreshAccess': return hub.refreshAccess(...command.args);
-    case 'release': native?.close(); await Promise.all([hub.release(), downloads?.close()]); return;
+    case 'release': playback.close(); native?.close(); await Promise.all([hub.release(), downloads?.close()]); return;
     case 'setLocale': return hub.setLocale(...command.args);
     case 'resolveDeliveryRoute': return hub.resolveDeliveryRoute(...command.args);
     case 'listPlugins': return hub.listPlugins();
@@ -321,6 +328,7 @@ function shaderCatalog(backend: ShaderBackend, store?: Awaited<ReturnType<typeof
   if (current) return current;
   const catalog = createVideoShaderCatalog(discoverPluginEntries(), backend, backend === 'webgpu' ? detectWebHostCapabilities() : new Set(), {
     scopedStorage: store && ((plugin, slot) => playbackPluginStorage(store, plugin, slot)), appVersion: version, locale: systemLocale(),
+    playbackGrant: playback.grant,
   });
   shaderCatalogs.set(key, catalog);
   return catalog;

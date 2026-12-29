@@ -4,7 +4,8 @@ import { detectWebHostCapabilities, discoverPluginEntries } from './plugin-loade
 import { maskPlan } from './video-mask-plan';
 
 /** Runs plugin code in the library worker, which never receives images or GPU handles. */
-export function createVideoMaskRuntime(scopedStorage: PluginRuntimeRegistryOptions['scopedStorage']) {
+export function createVideoMaskRuntime(scopedStorage: PluginRuntimeRegistryOptions['scopedStorage'],
+  playbackGrant?: PluginRuntimeRegistryOptions['playbackGrant']) {
   let registry: ReturnType<typeof createPluginRuntimeRegistry> | undefined;
   let selected: string | undefined, revision = 0;
   return {
@@ -12,15 +13,18 @@ export function createVideoMaskRuntime(scopedStorage: PluginRuntimeRegistryOptio
       const caps = new Set(detectWebHostCapabilities());
       if (gpuAvailable) caps.add('tfliteGpu');
       revision++;
-      registry = createPluginRuntimeRegistry(discoverPluginEntries(), { availableHostCapabilities: caps, scopedStorage });
+      void registry?.disposeAll();
+      registry = gpuAvailable ? createPluginRuntimeRegistry(discoverPluginEntries(), { availableHostCapabilities: caps, scopedStorage, playbackGrant }) : undefined;
       selected = undefined;
-      return gpuAvailable ? registry.listPlugins('video-mask').filter(item => item.eligible) : [];
+      return registry?.listPlugins('video-mask').filter(item => item.eligible) ?? [];
     },
     async configureVideoMask(id: string | null, values: SourcePluginFieldValues, instance: string) {
       const current = registry, generation = ++revision, previous = selected;
+      const grant = id ? playbackGrant?.(id) : undefined;
       selected = undefined;
       if (previous && current) await current.setPluginEnabled(previous, false);
       if (!id || generation !== revision) return null;
+      grant?.throwIfAborted();
       const entry = current?.listPlugins('video-mask').find(item => item.id === id && item.eligible);
       if (!entry || !current) throw new Error('unsupported');
       selected = id;

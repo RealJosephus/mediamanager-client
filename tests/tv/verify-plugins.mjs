@@ -15,6 +15,7 @@ import { tvFilterCatalog } from '../../apps/tv/filter-runtime.ts';
 import { tvPlaybackPrograms } from '../../apps/tv/plugin-capabilities.ts';
 import { commentPort } from '../../apps/tv/danmaku-port.ts';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
+import { playbackPluginPolicy } from '../../packages/app-state/src/playback-plugins.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { bilibiliEndpoints, bvid, key } from '../plugins/bilibili-endpoints.ts';
 import { directoryFixture } from './directory-fixture.mjs';
@@ -686,6 +687,30 @@ try {
   const interrupted = assert.rejects(filterName(opening), /closed/);
   await entered.promise;
   const retired = opening.close(); gate.resolve(); await retired; await interrupted;
+  // Disable while the native constructor is still running. Re-enabling the same ID
+  // must not dispatch the previous call into the late heap or strand the VM.
+  const policy = playbackPluginPolicy(programs['playback-filter'], async () => store);
+  const held = Promise.withResolvers(), started = Promise.withResolvers(), disposed = Promise.withResolvers();
+  await policy.activate('playback-filter', 'stateful-filter');
+  let first = true, exchanged = 0;
+  const revoked = tvFilterCatalog(programs['playback-filter'], { async open(image) {
+    if (!first) return open(image);
+    first = false; started.resolve(); await held.promise;
+    const vm = await open(image);
+    return { exchange(message) { exchanged++; return vm.exchange(message); },
+      async release() { await vm.release(); disposed.resolve(); } };
+  } }, policy.grant);
+  const rejectedPlan = assert.rejects(filterName(revoked), /forbidden/);
+  await started.promise;
+  await policy.set('stateful-filter', false);
+  await rejectedPlan;
+  await assert.rejects(filterName(revoked), /forbidden/);
+  await policy.set('stateful-filter', true);
+  await policy.activate('playback-filter', 'stateful-filter');
+  assert.equal(await filterName(revoked), 'Heap 1');
+  held.resolve(); await disposed.promise;
+  assert.equal(exchanged, 0);
+  await revoked.close();
   const [mask] = programs['video-mask'];
   const maskPort = commentPort(await open(mask.bytecode()), async () => null, () => {});
   try { await maskPort.call('initialize', { appVersion: '1', locale: 'en-US' }); assert.ok(await maskPort.call('describe', {})); }

@@ -598,6 +598,8 @@ export interface RegisteredPluginStatus {
 
 export interface PluginRuntimeRegistryOptions {
   availableHostCapabilities?: ReadonlySet<HostCapability>;
+  /** Player-owned authorization. Merely discovering a package never grants it access. */
+  playbackGrant?: (pluginId: string) => AbortSignal;
   storageBackend?: KeyValueBackend;
   scopedStorage?: (pluginId: string, instanceSlotId: string) => SourcePluginConnectContext['storage'];
   fetchSource?: (address: string, pluginId: string) => NonNullable<SourcePluginConnectContext['fetch']>;
@@ -665,7 +667,7 @@ export function createPluginRuntimeRegistry(
       readTextAsset: raw.readTextAsset,
     });
     order.push(manifest.id);
-    if (defaultEnabled && gate.eligible) {
+    if (defaultEnabled && gate.eligible && (!options.playbackGrant || manifest.slot === 'source' || manifest.slot === 'workspace')) {
       activations.set(manifest.id, new AbortController());
     }
   }
@@ -771,7 +773,21 @@ export function createPluginRuntimeRegistry(
       if (!rec) throw new Error('response');
       if (enabled) {
         if (!rec.eligible) throw new Error('unsupported');
-        if (!activations.has(pluginId)) activations.set(pluginId, new AbortController());
+        if (!activations.has(pluginId)) {
+          const { slot } = rec.manifest;
+          const grant = slot === 'source' || slot === 'workspace' ? undefined : options.playbackGrant?.(pluginId);
+          if (grant?.aborted) throw Error('forbidden');
+          const lifetime = new AbortController();
+          activations.set(pluginId, lifetime);
+          if (grant) {
+            const stop = () => {
+              if (activations.get(pluginId) === lifetime) activations.delete(pluginId);
+              lifetime.abort();
+            };
+            grant.addEventListener('abort', stop, { once: true });
+            lifetime.signal.addEventListener('abort', () => grant.removeEventListener('abort', stop), { once: true });
+          }
+        }
       } else {
         const lifetime = activations.get(pluginId);
         activations.delete(pluginId);

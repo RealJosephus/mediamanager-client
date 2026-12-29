@@ -24,7 +24,7 @@ export function VideoShaders({ revision, tier, apply, interact, onOpen, scope = 
   const [catalog, setCatalog] = useState<ReturnType<typeof tvShaderCatalog>>();
   const locale = i18n.resolvedLanguage ?? 'en-US';
   useEffect(() => {
-    const owner = tvShaderCatalog(playbackPrograms['video-shader'], scope, tvPluginHost, effectStorage, version, locale);
+    const owner = tvShaderCatalog(playbackPrograms['video-shader'], scope, tvPluginHost, effectStorage, version, locale, playbackPlugins.grant);
     setCatalog({ ...owner, providers: owner.providers.filter(item => allowed.has(item.id)) });
     return () => { void owner.close(); };
   }, [scope, locale]);
