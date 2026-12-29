@@ -27,7 +27,7 @@ import { metadataEditor } from './media-browser-metadata.mjs';
 import { accountCopy } from './account-copy.mjs';
 import { deletePrefix, lyricPrefix, managePrefix, subtitlePrefix } from './metadata-page.mjs';
 import { liveSourceAdmin } from './media-browser-live.mjs';
-import { guideDays, recordingDefaults, recordingInput } from './media-browser-live-settings.mjs';
+import { guideDays, recordingChoices, recordingDefaults, recordingInput, selectRecordingFolder } from './media-browser-live-settings.mjs';
 import { packageAdmin } from './media-browser-packages.mjs';
 import { backupAdmin } from './media-browser-backups.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceAdminFormats} AdminFormats */
@@ -398,6 +398,7 @@ function taskStatus(id, record, values, tr) {
  *   accessibleCaptions?: () => Promise<boolean>,
  *   validateDirectory?: ReturnType<typeof directoryValidator>, paths?: ReturnType<typeof serverPaths>,
  *   allowPublishedEquals?: boolean, inlineNetwork?: InlineNetwork, minimumPadding?: number,
+ *   recordingFolders?: () => Promise<unknown>,
  *   networkEditor?: { page: string, label: string, load(tr: Translate): Promise<AdminState>,
  *     save(form: AdminState['baselineSnapshot'], changes: AdminState['values'], tr: Translate,
  *       consume: () => () => void): Promise<AdminState> },
@@ -705,6 +706,7 @@ export function adminOperations(request, root, options = {}) {
     let policyBindings;
     let accessBindings;
     let languageBindings;
+    let destinations;
     let pages;
     let history;
     if (configuration) {
@@ -750,6 +752,8 @@ export function adminOperations(request, root, options = {}) {
         delete record.TunerHosts;
         delete record.ListingProviders;
         recordingDefaults(record, directorySettings.get(page) ?? []);
+        const offered = await options.recordingFolders?.();
+        if (offered !== undefined) destinations = recordingChoices(record, settingsRecord(offered), tr);
       }
       const { label: title, labelKey: titleKey } = configuration;
       if (page === 'xbmcmetadata') {
@@ -786,10 +790,17 @@ export function adminOperations(request, root, options = {}) {
             if (!Object.hasOwn(record, key)) record[key] = undefined;
           }
         }
+        const hidden = destinations && new Set([...destinations].flatMap(([path, row]) => [path, row.id]));
         const visible = page === 'server' && options.inlineNetwork
-          ? Object.fromEntries(Object.entries(record).filter(([key]) => !options.inlineNetwork?.keys.has(key))) : record;
+          ? Object.fromEntries(Object.entries(record).filter(([key]) => !options.inlineNetwork?.keys.has(key)))
+          : hidden ? Object.fromEntries(Object.entries(record).filter(([key]) => !hidden.has(key))) : record;
         const controls = page === 'server' ? await serverLanguages(request, visible) : undefined;
-        sections.push({ ...settingsSection(title, visible, '', values, page, tr, controls, undefined, options.minimumPadding), titleKey });
+        const section = settingsSection(title, visible, '', values, page, tr, controls, undefined, options.minimumPadding);
+        for (const [path, row] of destinations ?? []) {
+          section.fields.push(row.field);
+          values[path] = row.value;
+        }
+        sections.push({ ...section, titleKey });
       }
     } else if (page.startsWith('user:') && adminGuid.test(page.slice(5))) {
       const editor = await options.accountEditor?.read(page.slice(5), tr, review?.document);
@@ -857,7 +868,8 @@ export function adminOperations(request, root, options = {}) {
         baselineSnapshot: { page, record, displayed, brandingTag: review?.revisionTag } };
     }
     return { schema: { version: 1, sections }, values, editableFields, ...(pages && { pages }),
-      baselineSnapshot: { page, record, ...(history && { history }), ...(policyBindings && { policyBindings, accessBindings, languageBindings }) } };
+      baselineSnapshot: { page, record, ...(destinations && { destinations }), ...(history && { history }),
+        ...(policyBindings && { policyBindings, accessBindings, languageBindings }) } };
   }
 
   /** @param {string} [page] @param {'form'} [presentation] @param {string} [uiLocale]
@@ -953,6 +965,10 @@ export function adminOperations(request, root, options = {}) {
       const state = await loadPage(page, presentation);
       if (state.baselineSnapshot.selection !== baseline.selection) throw Error('configuration-unverified');
       const saved = settingsRecord(state.baselineSnapshot.record);
+      if (page === 'LiveTv' && baseline.destinations instanceof Map) {
+        for (const key of keys) if (baseline.destinations.has(key) && state.values[key] !== changes[key])
+          throw Error('configuration-unverified');
+      }
       for (const key of restores) {
         const overrides = state.baselineSnapshot.overrides;
         if (!Array.isArray(overrides) || overrides.includes(key) || !Object.hasOwn(saved, key)) throw Error('configuration-unverified');
@@ -1018,6 +1034,8 @@ export function adminOperations(request, root, options = {}) {
       if (selected?.settings && (Array.isArray(baseline.overrides) && baseline.overrides.includes(id))
         !== (selected.settings.overrides?.includes(id) ?? false)) throw Error('configuration-changed');
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
+      if (page === 'LiveTv' && selectRecordingFolder(key, changes[id], baseline.destinations,
+        latest.baselineSnapshot.destinations, before, target)) continue;
       const paired = policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target);
       if (paired) {
         direct.push(...paired);
@@ -1134,6 +1152,7 @@ export function adminOperations(request, root, options = {}) {
       else if (libraries.owns(baseline.page)) {
         if (fieldId !== 'libraryPath' || baseline.page.endsWith(':refresh') || baseline.page.includes(':type:')) throw new Error('forbidden');
       } else if ((!file && !directorySettings.get(baseline.page)?.includes(fieldId))
+        || baseline.destinations instanceof Map && baseline.destinations.has(fieldId)
         || baseline.page === 'encoding' && options.encodingFields && !options.encodingFields.some(field => field.id === fieldId && field.kind === 'directory-picker')
         || !Object.prototype.hasOwnProperty.call(settingsRecord(baseline.record), fieldId)) throw new Error('forbidden');
       const entries = await paths(baseline).list({ id: fieldId, kind: file ? 'file-picker' : 'directory-picker' }, parent);

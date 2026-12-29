@@ -593,20 +593,33 @@ async function verifyRecorder(recorder, first, secondGuide, capture) {
   if (capture) await capture.verify(live.entries[0], recorder, secondGuide);
 }
 
-async function verifyRecordingSettings(owner, read, initial) {
+async function verifyRecordingSettings(owner, read, initial, kind) {
   const parent = await owner.loadAdminState('LiveTv');
   assert.ok(parent.pages.some(page => page.value === 'live-sources'));
   assert.ok(validateUiSchema(parent.schema).valid);
   const fields = parent.schema.sections.flatMap(section => section.fields);
+  const locations = {}, restore = {};
   for (const id of ['RecordingPath', 'MovieRecordingPath', 'SeriesRecordingPath']) {
-    assert.equal(fields.find(field => field.id === id)?.kind, 'directory-picker');
+    const field = fields.find(entry => entry.id === id);
+    assert.equal(field?.kind, kind === 'emby' ? 'select' : 'directory-picker');
+    if (kind === 'emby' && id !== 'RecordingPath') {
+      const option = field.options.find(choice => choice.label.includes(id === 'MovieRecordingPath' ? 'Movies' : 'Series'));
+      assert.ok(option?.value.startsWith('folder:'));
+      assert.equal(parent.values[id], 'auto');
+      locations[id] = option.value;
+      restore[id] = 'auto';
+    }
   }
   assert.equal(fields.find(field => field.id === 'GuideDays')?.kind, 'select');
   assert.equal(parent.values.GuideDays, String(initial.GuideDays ?? 'auto'));
   const days = initial.GuideDays === 9 ? '10' : '9';
   const padding = { PrePaddingSeconds: 37, PostPaddingSeconds: 95 };
-  const updated = await owner.saveAdminState({ GuideDays: days, ...padding }, parent.baselineSnapshot);
+  const updated = await owner.saveAdminState({ GuideDays: days, ...padding, ...locations }, parent.baselineSnapshot);
   const stored = await read();
+  for (const [id, value] of Object.entries(locations)) {
+    assert.equal(stored[id.replace(/Path$/, 'FolderId')], value.slice(7));
+    assert.equal(updated.values[id], value);
+  }
   assert.equal(stored.GuideDays, Number(days));
   assert.equal(updated.values.GuideDays, days);
   for (const [key, value] of Object.entries(padding)) {
@@ -616,9 +629,14 @@ async function verifyRecordingSettings(owner, read, initial) {
   assert.equal(stored.RecordingPostProcessorArguments, initial.RecordingPostProcessorArguments);
   assert.deepEqual(stored.MediaLocationsCreated, initial.MediaLocationsCreated);
   const reset = await owner.saveAdminState({ GuideDays: 'auto', PrePaddingSeconds: initial.PrePaddingSeconds,
-    PostPaddingSeconds: initial.PostPaddingSeconds }, updated.baselineSnapshot);
+    PostPaddingSeconds: initial.PostPaddingSeconds, ...restore }, updated.baselineSnapshot);
   assert.equal(reset.values.GuideDays, 'auto');
-  assert.equal((await read()).GuideDays ?? null, null);
+  const cleared = await read();
+  assert.equal(cleared.GuideDays ?? null, null);
+  for (const id of Object.keys(restore)) {
+    assert.equal(reset.values[id], 'auto');
+    assert.equal(cleared[id.replace(/Path$/, 'FolderId')] ?? null, null);
+  }
   if (initial.GuideDays != null) await owner.saveAdminState({ GuideDays: String(initial.GuideDays) }, reset.baselineSnapshot);
 }
 
@@ -635,7 +653,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   const listings = recordingListings(kind === 'mediamanager');
   await writeFile(join(directory, guide), '<tv><channel id="c1"><display-name>Local channel</display-name></channel>' +
     '<channel id="c2"><display-name>Alternative guide</display-name></channel>' + listings.xml + '</tv>');
-  await verifyRecordingSettings(owner, read, initial);
+  await verifyRecordingSettings(owner, read, initial, kind);
   async function act(key, action, changes = {}) {
     const state = await owner.loadAdminState('live-sources');
     assert.ok(validateUiSchema(state.schema).valid);

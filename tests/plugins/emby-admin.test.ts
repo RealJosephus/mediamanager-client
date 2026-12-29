@@ -109,6 +109,68 @@ test('copies to existing users require server support and the authenticated serv
   await assert.rejects(admin.loadAdminState(copy), /forbidden/);
 });
 
+test('recording settings only bind current choices and preserve unseen live sources on an unrelated edit', async () => {
+  const owner = '1'.repeat(32);
+  let version = '4.8.0.58', writes = 0, ignore = false;
+  const options = { RecordingFolders: [], MovieRecordingFolders: [{ Id: '72', Name: 'Movies - Disc' }],
+    SeriesRecordingFolders: [{ Id: '88', Name: 'Series - Video' }] };
+  let config: Record<string, unknown> = { GuideDays: 2, RecordingPath: '/archive', SeriesRecordingFolderId: '88',
+    TunerHosts: [{ Id: 'a', Password: 'not-for-a-form' }], ListingProviders: [] };
+  const request = async (path: string, init?: RequestInit) => {
+    if (path === 'System/Info/Public') return Response.json({ Id: 'server', Version: version });
+    if (path === 'Users/' + owner) return Response.json({ Id: owner, ServerId: 'server', Policy: { IsAdministrator: true } });
+    if (path === 'LiveTV/AvailableRecordingOptions') {
+      assert.equal(version, '4.8.0.58');
+      return Response.json(options);
+    }
+    assert.equal(path, 'System/Configuration/livetv');
+    if (init?.method !== 'POST') return Response.json(config);
+    const body = JSON.parse(String(init.body));
+    assert.deepEqual(body.TunerHosts, config.TunerHosts);
+    assert.deepEqual(body.ListingProviders, config.ListingProviders);
+    writes++;
+    if (!ignore) config = Object.fromEntries(Object.entries(body).filter(([, value]) => value != null));
+    return new Response(null, { status: 204 });
+  };
+  const admin = embyAdmin(request, owner, 'server', 'en-US', 'https://fixture.invalid/emby/');
+  const load = () => admin.loadAdminState('LiveTv');
+  const first = await load();
+  assert.ok(validateUiSchema(first.schema).valid);
+  assert.doesNotMatch(JSON.stringify(first), /not-for-a-form|SeriesRecordingFolderId|\/archive/);
+  assert.equal(first.values.RecordingPath, 'saved');
+  assert.equal(first.values.SeriesRecordingPath, 'folder:88');
+  assert.equal(first.values.MovieRecordingPath, 'auto');
+  const fields = first.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.find(field => field.id === 'MovieRecordingPath')?.kind, 'select');
+  assert.ok(!fields.some(field => field.id.endsWith('FolderId')));
+  await assert.rejects(admin.browseAdminDirectory(first.baselineSnapshot, 'MovieRecordingPath'), /forbidden/);
+  const save = async (changes: Record<string, string>) => admin.saveAdminState(changes, (await load()).baselineSnapshot);
+  await assert.rejects(save({ MovieRecordingPath: 'folder:88' }), /invalid-setting/);
+  const stale = await load();
+  options.MovieRecordingFolders[0]!.Name = 'New location';
+  await assert.rejects(admin.saveAdminState({ MovieRecordingPath: 'folder:72' }, stale.baselineSnapshot), /configuration-changed/);
+  assert.equal(writes, 0);
+  const reviewed = await load();
+  config.ListingProviders = [{ Id: 'updated' }];
+  const changed = await admin.saveAdminState({ MovieRecordingPath: 'folder:72', SeriesRecordingPath: 'auto',
+    GuideDays: '3' }, reviewed.baselineSnapshot);
+  assert.equal(changed.values.MovieRecordingPath, 'folder:72');
+  assert.equal(config.MovieRecordingFolderId, '72');
+  assert.equal(config.SeriesRecordingFolderId, undefined);
+  assert.equal(config.GuideDays, 3);
+  assert.equal(config.RecordingPath, '/archive');
+  assert.equal(config.MovieRecordingPath, undefined);
+  await save({ RecordingPath: 'auto' });
+  assert.equal(config.RecordingPath, undefined);
+  ignore = true;
+  await assert.rejects(save({ MovieRecordingPath: 'auto' }), /configuration-unverified/);
+  version = '4.8.0.57';
+  config = { RecordingPath: '/prior' };
+  const prior = await load();
+  assert.equal(prior.values.RecordingPath, '/prior');
+  assert.equal(prior.schema.sections.flatMap(section => section.fields).find(field => field.id === 'RecordingPath')?.kind, 'directory-picker');
+});
+
 test('new Emby users follow the Web template choices independently of existing-account copies', async () => {
   const owner = '1'.repeat(32), target = '2'.repeat(32);
   const administrator = { Id: owner, Name: 'Owner', ServerId: 'server', Configuration: { EnableNextEpisodeAutoPlay: true },

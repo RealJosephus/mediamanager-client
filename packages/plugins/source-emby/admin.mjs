@@ -137,6 +137,9 @@ export function embyAdmin(request, userId, serverId, locale, root, deviceId) {
     validateDirectory, paths, packages: { channels: serverPackages(request, root) },
     shortLibraryLanguages: true, access: { subfolders: true, reportedIds: true },
     async accessibleCaptions() { return atLeast(await version(), '4.8.0.67'); },
+    async recordingFolders() {
+      return atLeast(await version(), '4.8.0.58') ? json(await request('LiveTV/AvailableRecordingOptions', { cache: 'no-store' })) : undefined;
+    },
     policy: { dayGroups: false, resetProviders: false, restrictAdminLogin: true, separateSubtitleGrants: true,
       unrated: ['Book', 'Game', 'ChannelContent', 'LiveTvChannel', 'Movie', 'Music', 'Trailer', 'Series'] },
     linePages: true, queryLogs: true, wakeTrigger: true, backups: 'none', postDeletes: true, initialPassword: false,

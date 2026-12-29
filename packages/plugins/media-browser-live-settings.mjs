@@ -4,6 +4,58 @@
 
 const days = Array.from({ length: 14 }, (_, index) => String(index + 1));
 
+/** @typedef {{id: string, value: string, names: Map<string, string>, field: Field}} RecordingChoice */
+/** @param {Record<string, unknown>} record @param {Record<string, unknown>} offered @param {Translate} tr */
+export function recordingChoices(record, offered, tr) {
+  /** @type {Map<string, RecordingChoice>} */
+  const choices = new Map();
+  const groups = /** @type {const} */ ([['Recording', 'Recording path'], ['MovieRecording', 'Movie recording path'],
+    ['SeriesRecording', 'Series recording path']]);
+  for (const [prefix, label] of groups) {
+    const path = prefix + 'Path', id = prefix + 'FolderId';
+    const rows = offered[prefix + 'Folders'];
+    if (!Array.isArray(rows)) throw Error('response');
+    /** @type {Map<string, string>} */
+    const names = new Map();
+    for (const row of rows) {
+      if (!row || typeof row.Id !== 'string' || !row.Id.trim() || /\p{Cc}/u.test(row.Id)
+        || typeof row.Name !== 'string' || !row.Name.trim() || names.has(row.Id)) throw Error('response');
+      names.set(row.Id, row.Name);
+    }
+    const current = record[id];
+    if (current != null && typeof current !== 'string') throw Error('response');
+    const value = current && names.has(current) ? 'folder:' + current : current || record[path] ? 'saved' : 'auto';
+    const options = [{ value: 'auto', label: 'Automatic', labelKey: 'server:choice_auto' },
+      ...[...names].map(([key, name]) => ({ value: 'folder:' + key, label: name })),
+      ...value === 'saved' ? [{ value, label: tr('Saved recording location outside this list') }] : []];
+    choices.set(path, { id, names, value, field: { id: path, label, labelKey: 'server:setting_' + path,
+      kind: 'select', required: true, options } });
+  }
+  return choices;
+}
+
+/** @param {string} path @param {unknown} value @param {unknown} previous @param {unknown} refreshed
+ * @param {Record<string, unknown>} before @param {Record<string, unknown>} target */
+export function selectRecordingFolder(path, value, previous, refreshed, before, target) {
+  /** @type {RecordingChoice | undefined} */
+  const offered = previous instanceof Map ? previous.get(path) : undefined;
+  /** @type {RecordingChoice | undefined} */
+  const latest = refreshed instanceof Map ? refreshed.get(path) : undefined;
+  if (!offered && !latest) return false;
+  if (!offered || !latest || offered.id !== latest.id || before[offered.id] !== target[offered.id]
+    || before[path] !== target[path] || offered.value !== latest.value) throw Error('configuration-changed');
+  if (value === 'saved' && offered.value === 'saved') return true;
+  if (value !== 'auto') {
+    if (typeof value !== 'string' || !value.startsWith('folder:') || !offered.names.has(value.slice(7))) throw Error('invalid-setting');
+    const id = value.slice(7);
+    if (offered.names.get(id) !== latest.names.get(id)) throw Error('configuration-changed');
+    target[offered.id] = id;
+  } else target[offered.id] = null;
+  // Web submits only the chosen folder. A stale legacy path would override a clear.
+  delete target[path];
+  return true;
+}
+
 // Named configuration may omit nullable properties. Supply controls for
 // them without adding absent keys to the document sent on unrelated edits.
 /** @param {Record<string, unknown>} record @param {string[]} directories */
