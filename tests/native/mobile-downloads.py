@@ -6,7 +6,7 @@ import threading
 from urllib.parse import urlsplit
 
 
-PORT = 17823
+DEVICE_PORT = 17823
 BODY = bytes(i % 251 for i in range(131089))
 
 
@@ -73,14 +73,17 @@ class Transfers(BaseHTTPRequestHandler):
 
 def main(platform, command):
     assert platform in ("ios", "android")
-    with ThreadingHTTPServer(("127.0.0.1", PORT), Transfers) as server:
+    # The iOS simulator shares the host loopback. Android's reverse tunnel
+    # can keep the WebView origin fixed while the runner allocates a free port.
+    host_port = 0 if platform == "android" else DEVICE_PORT
+    with ThreadingHTTPServer(("127.0.0.1", host_port), Transfers) as server:
         server.visits = set()
         server.release = threading.Event()
         thread = threading.Thread(target=server.serve_forever)
         forward = ["adb", "reverse"]
-        port = f"tcp:{PORT}"
+        port = f"tcp:{DEVICE_PORT}"
         if platform == "android":
-            subprocess.run([*forward, port, port], check=True)
+            subprocess.run([*forward, port, f"tcp:{server.server_port}"], check=True)
         thread.start()
         try:
             subprocess.run(command, check=True)
