@@ -16,6 +16,7 @@ use tauri::{
     Manager, Webview,
     async_runtime::{self, JoinHandle},
 };
+use tokio::sync::watch;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,6 +44,9 @@ pub enum Request {
         item: Option<DownloadItem>,
         source: Source,
     },
+    Wait {
+        owner: String,
+    },
     Pause {
         key: DownloadKey,
     },
@@ -64,15 +68,21 @@ pub enum Request {
     },
 }
 
+struct ActiveTransfer {
+    slot: String,
+    handle: JoinHandle<()>,
+    completion: watch::Receiver<()>,
+}
+
 #[derive(Default)]
-pub struct Transfers(Mutex<HashMap<String, (String, JoinHandle<()>)>>);
+pub struct Transfers(Mutex<HashMap<String, ActiveTransfer>>);
 
 impl Transfers {
     pub fn disconnect(&self, slot: &str) {
         if let Ok(mut active) = self.0.lock() {
-            active.retain(|_, (id, handle)| {
-                if id == slot {
-                    handle.abort();
+            active.retain(|_, job| {
+                if job.slot == slot {
+                    job.handle.abort();
                     return false;
                 }
                 true
@@ -82,17 +92,33 @@ impl Transfers {
 
     fn interrupt(&self, owner: &str) {
         if let Ok(mut active) = self.0.lock()
-            && let Some((_, handle)) = active.remove(owner)
+            && let Some(job) = active.remove(owner)
         {
-            handle.abort();
+            job.handle.abort();
         }
     }
 
-    fn launch(&self, webview: Webview, task: Transfer, source: Source) -> Result<(), String> {
+    async fn wait(&self, owner: &str) -> Result<(), String> {
+        let pending = self
+            .0
+            .lock()
+            .map_err(|_| "request")?
+            .get(owner)
+            .map(|job| job.completion.clone());
+        if let Some(mut pending) = pending {
+            // Dropping the task closes the channel on success, failure and cancellation.
+            let _ = pending.changed().await;
+        }
+        Ok(())
+    }
+
+    fn launch(&self, webview: Webview, task: Transfer, source: Source) -> Result<String, String> {
         let owner = task.owner().to_owned();
         let slot = task.key.slot_id.clone();
         let mut active = self.0.lock().map_err(|_| "request")?;
+        let (sender, completion) = watch::channel(());
         let handle = async_runtime::spawn(async move {
+            let _lifetime = sender;
             let task = Arc::new(task);
             if let Err(error) = download(&webview, &task, source).await {
                 let _ = checkpoint(&webview, &task, move |store, task| {
@@ -104,8 +130,15 @@ impl Transfers {
                 active.remove(task.owner());
             }
         });
-        active.insert(owner, (slot, handle));
-        Ok(())
+        active.insert(
+            owner.clone(),
+            ActiveTransfer {
+                slot,
+                handle,
+                completion,
+            },
+        );
+        Ok(owner)
     }
 }
 
@@ -131,11 +164,13 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             })
             .await?
             {
-                webview
+                let owner = webview
                     .state::<Transfers>()
                     .launch(webview.clone(), task, source)?;
+                return Ok(Value::String(owner));
             }
         }
+        Request::Wait { owner } => webview.state::<Transfers>().wait(&owner).await?,
         Request::PauseAccount { slot_id } => {
             webview.state::<Transfers>().disconnect(&slot_id);
             Database::with_store(webview, move |store| store.pause_downloads(&slot_id)).await?;

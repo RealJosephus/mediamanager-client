@@ -9,6 +9,7 @@ export type NativeTransferCommand =
   | { operation: 'list'; slotId: string }
   | { operation: 'pauseAccount'; slotId: string }
   | { operation: 'start'; key: DownloadKey; item?: DownloadItem; source: DownloadSource }
+  | { operation: 'wait'; owner: string }
   | { operation: 'pause' | 'open'; key: DownloadKey }
   | { operation: 'remove'; key: DownloadKey; expected: string }
   | { operation: 'savePosition'; key: DownloadKey; position: number; duration: number; ended: boolean };
@@ -18,17 +19,21 @@ export function downloadKey({ slotId, itemId, versionId }: DownloadKey): Downloa
 export async function nativeDownloads(call: <T>(command: NativeTransferCommand) => Promise<T>) {
   if (await call<boolean>({ operation: 'available' }).catch(() => false) !== true) return;
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(downloadChannel) : undefined;
-  const starting = new Map<Promise<void>, string>();
-  async function change(command: Extract<NativeTransferCommand, { key: DownloadKey }>) {
-    await call<void>(command);
+  const starting = new Map<Promise<string | null>, string>();
+  async function change<T = void>(command: Extract<NativeTransferCommand, { key: DownloadKey }>) {
+    const result = await call<T>(command);
     channel?.postMessage({ type: 'change', slotId: command.key.slotId });
+    return result;
   }
   return {
     list: (slotId: string) => call<DownloadEntry[]>({ operation: 'list', slotId }),
     async start(key: DownloadKey, source: DownloadSource, item?: DownloadItem) {
-      const pending = change({ operation: 'start', key: downloadKey(key), source, item });
+      const pending = change<string | null>({ operation: 'start', key: downloadKey(key), source, item });
       starting.set(pending, key.slotId);
-      try { await pending; } finally { starting.delete(pending); }
+      const owner = await pending.finally(() => starting.delete(pending));
+      // Only a batch needs backpressure. Account withdrawal can interrupt
+      // the task as soon as the claim above is acknowledged.
+      if (item?.part && owner) await call<void>({ operation: 'wait', owner });
     },
     async pauseAccount(slotId: string) {
       // Native start acknowledges ownership, not transfer completion.

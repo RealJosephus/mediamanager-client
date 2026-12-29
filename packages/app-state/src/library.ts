@@ -986,11 +986,11 @@ export function createLibraryHub(
   }
 
   async function withPersonalAccess<T>(slotId: string, purpose: AccountPurpose,
-    read: () => Promise<T>, discard?: (result: T) => void): Promise<T> {
+    read: (current: () => boolean) => Promise<T>, discard?: (result: T) => void): Promise<T> {
     const grant = personalGrant(slotId, purpose);
     await grant.verify();
     if (!grant.current()) throw new Error('forbidden');
-    const value = await read();
+    const value = await read(grant.current);
     try {
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
@@ -998,7 +998,7 @@ export function createLibraryHub(
     return value;
   }
 
-  function readOffline<T>(slotId: string, read: () => Promise<T>, discard?: (result: T) => void) {
+  function readOffline<T>(slotId: string, read: (current: () => boolean) => Promise<T>, discard?: (result: T) => void) {
     return withPersonalAccess(slotId, 'downloads', read, discard);
   }
 

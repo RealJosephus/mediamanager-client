@@ -43,7 +43,7 @@ import {
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
 import { LibraryDownloads } from './library-downloads';
-import { downloadableEdition, missingDownloads, planDownloads, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
+import { downloadableEdition, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
 import { DownloadAction } from './download-action';
 import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
@@ -972,20 +972,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     showDownloads(item);
     setDownloadStart({ item });
     void navigator.storage?.persist?.().catch(() => undefined);
-    const save = async () => {
-      const active = () => worker === source.current;
-      const files = await planDownloads(worker.video, item, active);
-      const missing = files.length > 1 ? missingDownloads(files, await worker.call('listDownloads', item.slotId)) : files;
-      const pending = missing.values();
-      const transfer = async () => {
-        for (const file of pending) {
-          if (!active()) return;
-          await worker.call('startDownload', file);
-        }
-      };
-      await Promise.all([transfer(), transfer()]);
-    };
-    void save().then(
+    void worker.call('startDownload', item).then(
       () => setDownloadStart(current => current?.item === item ? undefined : current),
       reason => setDownloadStart(current => current?.item === item ? { item,
         failed: reason?.message === 'parts' ? 'parts' : reason?.message === 'forbidden' ? 'forbidden' : 'request' } : current));

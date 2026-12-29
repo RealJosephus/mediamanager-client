@@ -13,7 +13,8 @@ import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
 import type { createDanmakuRuntime } from './danmaku-runtime';
 import { nativeDownloads } from './native-downloads';
-import type { OfflineDownloads } from './offline-media';
+import type { DownloadItem, DownloadKey, OfflineDownloads } from './offline-media';
+import { saveEdition } from '@mediamanager/app-state/offline-editions';
 import { pinOfflinePlayer } from './offline-player-assets';
 
 let hubReady: Promise<ReturnType<typeof createLibraryHub>> | undefined;
@@ -104,6 +105,20 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     const eligible = accessibleMediaSlots(await hub.connectionOverview(), 'downloads');
     if (!eligible.some(slot => slot.slotId === slotId)) throw new Error('forbidden');
     return manager();
+  }
+  async function transfer(key: DownloadKey, current: () => boolean, item?: DownloadItem) {
+    if (!current()) throw Error('forbidden');
+    if (native) {
+      const source = await hub.downloadSource(key.slotId, key.itemId, key.versionId);
+      if (!current()) throw Error('forbidden');
+      return native.start(key, source, item);
+    }
+    if (!downloads) throw Error('unsupported');
+    return downloads.start(key, async request => {
+      await pinOfflinePlayer(request.signal);
+      if (!current()) throw Error('forbidden');
+      return hub.openDownload(key.slotId, key.itemId, key.versionId, request);
+    }, item);
   }
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
@@ -236,16 +251,14 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     case 'bookManifest': return hub.bookManifest(...command.args);
     case 'downloadsAvailable': return !!(downloads || native);
     case 'listDownloads': return hub.readOffline(command.args[0], () => manager().list(...command.args));
-    case 'startDownload':
+    case 'startDownload': {
+      const item = command.args[0];
+      return hub.readOffline(item.slotId, current => saveEdition(hub, item, current,
+        () => manager().list(item.slotId), file => transfer(file, current, file)));
+    }
     case 'resumeDownload': {
       const key = command.args[0];
-      const item = command.method === 'startDownload' ? command.args[0] : undefined;
-      await offline(key.slotId);
-      if (native) return native.start(key, await hub.downloadSource(key.slotId, key.itemId, key.versionId), item);
-      return downloads!.start(key, async request => {
-        await pinOfflinePlayer(request.signal);
-        return hub.openDownload(key.slotId, key.itemId, key.versionId, request);
-      }, item);
+      return hub.readOffline(key.slotId, current => transfer(key, current));
     }
     case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
     case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);
@@ -353,6 +366,11 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
       controller.signal.throwIfAborted();
       return execute(data);
     }).finally(() => reads.delete(data.id)));
+    return;
+  }
+  if (data.method === 'startDownload' || data.method === 'resumeDownload') {
+    // Capture the grant before any queued unlock can replace it.
+    respond(data, () => execute(data));
     return;
   }
   // Keep the start and cancel of each independent operation on the same

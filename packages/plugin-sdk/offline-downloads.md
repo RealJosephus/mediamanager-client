@@ -19,6 +19,9 @@ starting, saves each file separately and keeps watch history per stream.
 Offline playback follows the saved order within a single account. Removing
 one file leaves the others intact. Retrying an incomplete set fetches just
 the missing files and leaves paused transfers under the user's control.
+The host runs up to two transfers at a time per batch. A lock, account
+replacement or sign-out invalidates the batch, including files still waiting
+for a transfer. Unlocking the profile does not restart an old batch.
 
 Implement `openDownload(itemId, versionId, request)` for streaming hosts.
 Return the original response with its HTTP status, headers and streaming body.

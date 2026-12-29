@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
-import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads } from '../../packages/app-state/src/offline-editions.ts';
+import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads, saveEdition } from '../../packages/app-state/src/offline-editions.ts';
 import type { VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
 import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
@@ -92,8 +92,7 @@ async function fixture(t: TestContext) {
   return { db, files, chunks, store, worker };
 }
 
-test('one offline edition follows all ordered pages, stores only file keys and repairs only absent members', async t => {
-  const { worker } = await fixture(t);
+function sampleEdition() {
   const movie = (id: string, count = 1) => ({
     id, type: 'movie' as const, title: 'Film', slotId: 'alice', overview: 'Private metadata', duration: 100, position: 0,
     versionId: id + '-stream', versionItemId: id + '-record', chapters: [], posterUrl: 'https://private.example/art?token=secret',
@@ -114,6 +113,12 @@ test('one offline edition follows all ordered pages, stores only file keys and r
     },
   };
   const selection = downloadableEdition(main)!;
+  return { client, selection, main, movie, card };
+}
+
+test('one offline edition follows all ordered pages, stores only file keys and repairs only absent members', async t => {
+  const { worker } = await fixture(t);
+  const { client, selection, main, movie, card } = sampleEdition();
   const files = await planDownloads(client, selection, () => true);
   assert.deepEqual(files.map(item => [item.part?.number, item.part?.count, item.versionId, item.mediaSourceId]), [
     [1, 3, 'first-file', 'first-stream'], [2, 3, 'second-file', 'second-stream'], [3, 3, 'third-file', 'third-stream'],
@@ -591,6 +596,42 @@ test('revoking account access pauses its writers in all tabs without discarding 
   assert.equal(await (await writer.open(item)).file.text(), 'abcdefgh');
 });
 
+test('native editions wait for a free transfer before obtaining the next URL and can be interrupted while waiting', { timeout: 5000 }, async t => {
+  const { client, selection } = sampleEdition();
+  const firstTwo = Promise.withResolvers<void>(), last = Promise.withResolvers<void>();
+  const pending = new Map<string, () => void>();
+  const requested: string[] = [];
+  const manager = await nativeDownloads(async <T>(command: NativeTransferCommand): Promise<T> => {
+    if (command.operation === 'available') return true as T;
+    if (command.operation === 'start') return command.key.itemId as T;
+    if (command.operation === 'wait') {
+      const task = Promise.withResolvers<void>();
+      pending.set(command.owner, task.resolve);
+      if (command.owner === 'third') last.resolve();
+      else if (pending.size === 2) firstTwo.resolve();
+      await task.promise;
+      pending.delete(command.owner);
+    }
+    if (command.operation === 'pauseAccount') for (const stop of pending.values()) stop();
+    return undefined as T;
+  });
+  assert.ok(manager);
+  t.after(() => manager.close());
+  const download = saveEdition(client, selection, () => true, async () => [], async file => {
+    requested.push(file.itemId);
+    await manager.start(file, { url: 'https://media.test/' + file.itemId, headers: {} }, file);
+  });
+  await firstTwo.promise;
+  assert.deepEqual(requested, ['first', 'second']);
+  pending.get('second')!();
+  await last.promise;
+  assert.deepEqual(requested, ['first', 'second', 'third']);
+  assert.deepEqual([...pending.keys()], ['first', 'third']);
+  await manager.pauseAccount('alice');
+  await download;
+  assert.equal(pending.size, 0);
+});
+
 test('native transfer withdrawal waits only for the affected account to claim its tasks', { timeout: 5000 }, async t => {
   const alice = Promise.withResolvers<void>(), bob = Promise.withResolvers<void>();
   const calls: string[] = [];
@@ -675,7 +716,7 @@ test('locking and unlocking a profile revokes pending media, directory, native U
   const cancelled = Promise.withResolvers<void>();
   let pending = 0;
   async function waitForLock() {
-    if (++pending === 4) entered.resolve();
+    if (++pending === 6) entered.resolve();
     await finish.promise;
   }
   const plugin: SourcePlugin = {
@@ -706,7 +747,13 @@ test('locking and unlocking a profile revokes pending media, directory, native U
   await hub.restorePersistedState();
   await assert.rejects(hub.readOffline('alice', async () => assert.fail('locked')), /forbidden/);
   assert.equal(await hub.unlockProfile('alice', '7412'), 'accepted');
+  const { client, selection } = sampleEdition();
+  const started: string[] = [];
   const stale = [
+    hub.readOffline('alice', current => saveEdition(client, selection, current, async () => [], async file => {
+      started.push(file.itemId);
+      await waitForLock();
+    })),
     hub.readOffline('alice', async () => { const opened = await downloads.open(item); await waitForLock(); return opened; }),
     hub.readOffline('alice', async () => { const entries = await downloads.list('alice'); await waitForLock(); return entries; }),
     hub.downloadSource('alice', 'movie', 'cut'),
@@ -720,6 +767,7 @@ test('locking and unlocking a profile revokes pending media, directory, native U
   finish.resolve();
   await rejected;
   await cancelled.promise;
+  assert.deepEqual(started, ['first', 'second']);
   const restored = await hub.readOffline('alice', () => downloads.open(item));
   assert.equal(await restored.file.text(), 'local copy');
 });
