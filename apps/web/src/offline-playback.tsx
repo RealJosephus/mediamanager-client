@@ -14,7 +14,7 @@ import { playFile } from './file-player';
 import { preparePlaybackAudio } from './browser-levels';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
-import type { DownloadKey, OpenedDownload } from './offline-media';
+import type { DownloadEntry, OpenedDownload } from './offline-media';
 import { followsDownload } from '@mediamanager/app-state/offline-editions';
 import { LibraryHeading } from './library-heading';
 import { StatisticsPanel } from './playback-statistics';
@@ -28,9 +28,9 @@ import { PlaybackErrorCard } from './playback-error';
 import { EmptyState, RetryNotice } from './empty-state';
 import './offline-playback.css';
 
-export function openOfflineFile(source: ReturnType<typeof openLibrarySource>, key: DownloadKey) {
+export function openOfflineFile(source: ReturnType<typeof openLibrarySource>, { item, revision }: DownloadEntry) {
   preparePlaybackAudio();
-  return source.call('openDownloadedFile', key);
+  return source.call('openDownloadedFile', item, revision);
 }
 
 type OfflineProps = {

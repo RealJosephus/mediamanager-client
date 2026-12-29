@@ -106,19 +106,19 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
     if (!eligible.some(slot => slot.slotId === slotId)) throw new Error('forbidden');
     return manager();
   }
-  async function transfer(key: DownloadKey, current: () => boolean, item?: DownloadItem) {
+  async function transfer(key: DownloadKey, current: () => boolean, intent: DownloadItem | string) {
     if (!current()) throw Error('forbidden');
     if (native) {
       const source = await hub.downloadSource(key.slotId, key.itemId, key.versionId);
       if (!current()) throw Error('forbidden');
-      return native.start(key, source, item);
+      return native.start(key, source, intent);
     }
     if (!downloads) throw Error('unsupported');
     return downloads.start(key, async request => {
       await pinOfflinePlayer(request.signal);
       if (!current()) throw Error('forbidden');
       return hub.openDownload(key.slotId, key.itemId, key.versionId, request);
-    }, item);
+    }, intent);
   }
   switch (command.method) {
     case 'restorePersistedState': return hub.restorePersistedState();
@@ -263,8 +263,8 @@ async function execute(command: LibraryRequest, previousPlayback = idle) {
         () => manager().list(item.slotId), file => transfer(file, current, file)));
     }
     case 'resumeDownload': {
-      const key = command.args[0];
-      return hub.readOffline(key.slotId, current => transfer(key, current));
+      const [key, expected] = command.args;
+      return hub.readOffline(key.slotId, current => transfer(key, current, expected));
     }
     case 'pauseDownload': return (await offline(command.args[0].slotId)).pause(...command.args);
     case 'removeDownload': return (await offline(command.args[0].slotId)).remove(...command.args);

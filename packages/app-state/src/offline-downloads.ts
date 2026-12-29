@@ -14,7 +14,7 @@ interface Manifest extends ByteCheckpoint {
   error?: Failure;
 }
 type OpenDownload = (request: SourceDownloadRequest) => Promise<Response>;
-function removalRevision(record: Manifest) {
+function downloadRevision(record: Manifest) {
   return record.fileId + ':' + record.generation + (record.phase === 'ready' ? ':ready' : ':transfer');
 }
 type WatchStore = Pick<ClientMediaStore, 'upsertWatchProgress' | 'getWatchProgress'>;
@@ -152,7 +152,7 @@ export class DownloadStore<Media> {
         let state: DownloadEntry['state'] = error ? 'failed' : 'paused';
         if (phase === 'ready') state = 'ready';
         else if (running) state = phase === 'stored' ? 'preparing' : 'downloading';
-        entries.push({ item, bytes, total, state, error, removalRevision: removalRevision(record) });
+        entries.push({ item, bytes, total, state, error, revision: downloadRevision(record) });
       }
       return entries;
     });
@@ -169,7 +169,7 @@ export class DownloadStore<Media> {
     this.coordinator.interruptOthers?.(slotId, owner);
   }
 
-  start(key: DownloadKey, open: OpenDownload, item?: DownloadItem): Promise<void> {
+  start(key: DownloadKey, open: OpenDownload, intent: DownloadItem | string): Promise<void> {
     if (this.closed) return Promise.reject(new Error('request'));
     const owner = this.coordinator.createId();
     const controller = new AbortController();
@@ -178,12 +178,22 @@ export class DownloadStore<Media> {
         controller.signal.throwIfAborted();
         await this.requireSlot(key.slotId);
         const saved = await this.read(key);
-        if (saved && item && !sameDownloadPlan(saved.item, item)) throw Error('parts');
-        if (saved && item?.part) return;
-        if (saved?.phase === 'ready' || (saved?.owner && (await this.coordinator.held()).has(ownerPrefix + saved.owner))) return;
-        if (!saved && !item) throw new Error('missing');
-        const record: Manifest = saved ?? { item: item!, fileId: this.coordinator.createId(), generation: owner, chunks: 0, bytes: 0,
-          total: null, validator: null, contentType: '', phase: 'partial', owner: null };
+        // A save from an old detail view cannot restart a transfer that has
+        // since been paused. Only an explicit retry can claim a saved row.
+        let record: Manifest;
+        if (typeof intent === 'string') {
+          if (!saved || downloadRevision(saved) !== intent) throw Error('download-changed');
+          if (saved.phase === 'ready' || (saved.owner && (await this.coordinator.held()).has(ownerPrefix + saved.owner))) return;
+          record = saved;
+        } else {
+          if (key.slotId !== intent.slotId || key.itemId !== intent.itemId || key.versionId !== intent.versionId) throw Error('response');
+          if (saved) {
+            if (!sameDownloadPlan(saved.item, intent)) throw Error('parts');
+            return;
+          }
+          record = { item: intent, fileId: this.coordinator.createId(), generation: owner, chunks: 0, bytes: 0,
+            total: null, validator: null, contentType: '', phase: 'partial', owner: null };
+        }
         if (record.phase === 'partial' && record.bytes && record.validator && this.files.fileSize) {
           // A crash between the append and the SQL commit can leave an extra tail.
           // Never mutate it during background verification or outside the claim lock.
@@ -296,10 +306,12 @@ export class DownloadStore<Media> {
     });
   }
 
-  async pause(key: DownloadKey) {
+  async pause(key: DownloadKey, expected: string) {
     await this.withSlot(key.slotId, async () => {
+      await this.requireSlot(key.slotId);
       const record = await this.read(key);
-      if (!record?.owner) return;
+      if (!record || downloadRevision(record) !== expected) throw Error('download-changed');
+      if (!record.owner) return;
       this.interrupt(key.slotId, record.owner);
       record.owner = null;
       await this.save(record);
@@ -311,7 +323,7 @@ export class DownloadStore<Media> {
       await this.requireSlot(key.slotId);
       const record = await this.read(key);
       if (!record) return;
-      if (expected !== removalRevision(record)) throw Error('download-changed');
+      if (expected !== downloadRevision(record)) throw Error('download-changed');
       if (record.owner) this.interrupt(key.slotId, record.owner);
       await this.files.remove(key.slotId, record.fileId);
       await this.db.run('DELETE FROM offline_download WHERE ' + keyColumns, keyValues(key));
@@ -319,10 +331,11 @@ export class DownloadStore<Media> {
     });
   }
 
-  async open(key: DownloadKey) {
+  async open(key: DownloadKey, expected?: string) {
     const record = await this.withSlot(key.slotId, async () => {
       await this.requireSlot(key.slotId);
       const record = await this.read(key);
+      if (expected !== undefined && (!record || downloadRevision(record) !== expected)) throw Error('download-changed');
       if (record?.phase !== 'ready') throw new Error('missing');
       return record;
     });
@@ -344,7 +357,7 @@ export class DownloadStore<Media> {
       const item = record.item;
       const progress = await this.watch.getWatchProgress(key.slotId, key.itemId, item.mediaSourceId ?? item.versionId);
       const position = progress ? (progress.played && progress.positionSeconds >= progress.durationSeconds ? 0 : progress.positionSeconds) : item.position;
-      return { item: { ...item, position, playbackRevision: removalRevision(current) }, file };
+      return { item: { ...item, position, playbackRevision: downloadRevision(current) }, file };
     });
   }
 
@@ -352,7 +365,7 @@ export class DownloadStore<Media> {
     return this.withSlot(key.slotId, async () => {
       const record = await this.read(key);
       if (record?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
-      if (key.playbackRevision !== removalRevision(record)) throw Error('download-changed');
+      if (key.playbackRevision !== downloadRevision(record)) throw Error('download-changed');
       const { itemId, type, providerIds } = record.item;
       const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId, updatedAt = this.now();
       await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId, mediaSourceId, updatedAt,

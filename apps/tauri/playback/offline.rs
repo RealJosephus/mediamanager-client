@@ -4,7 +4,7 @@ use mediamanager_plugin_policy::download::{
 };
 use mediamanager_storage::{
     LibraryDatabase as Database, MediaStore,
-    offline::{DownloadItem, DownloadKey, Transfer},
+    offline::{DownloadIntent, DownloadKey, InterruptDownload, Transfer},
 };
 use reqwest::header::{self, HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
@@ -41,7 +41,7 @@ pub enum Request {
     },
     Start {
         key: DownloadKey,
-        item: Option<DownloadItem>,
+        intent: DownloadIntent,
         source: Source,
     },
     Wait {
@@ -49,6 +49,7 @@ pub enum Request {
     },
     Pause {
         key: DownloadKey,
+        expected: String,
     },
     PauseAccount {
         slot_id: String,
@@ -59,6 +60,7 @@ pub enum Request {
     },
     Open {
         key: DownloadKey,
+        expected: Option<String>,
     },
     SavePosition {
         key: DownloadKey,
@@ -159,9 +161,13 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             return Database::with_store(webview, move |store| store.list_downloads(&slot_id))
                 .await;
         }
-        Request::Start { key, item, source } => {
+        Request::Start {
+            key,
+            intent,
+            source,
+        } => {
             if let Some(task) = Database::with_store(webview.clone(), move |store| {
-                store.claim_download(key, item)
+                store.claim_download(key, intent)
             })
             .await?
             {
@@ -176,8 +182,11 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             webview.state::<Transfers>().disconnect(&slot_id);
             Database::with_store(webview, move |store| store.pause_downloads(&slot_id)).await?;
         }
-        Request::Open { key } => {
-            return Database::with_store(webview, move |store| store.review_download(&key)).await;
+        Request::Open { key, expected } => {
+            return Database::with_store(webview, move |store| {
+                store.review_download(&key, expected.as_deref())
+            })
+            .await;
         }
         Request::SavePosition {
             key,
@@ -196,13 +205,13 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             .await;
         }
         operation => {
-            let (key, expected) = match operation {
-                Request::Pause { key } => (key, None),
-                Request::Remove { key, expected } => (key, Some(expected)),
+            let (key, expected, action) = match operation {
+                Request::Pause { key, expected } => (key, expected, InterruptDownload::Pause),
+                Request::Remove { key, expected } => (key, expected, InterruptDownload::Remove),
                 _ => return Err("request".into()),
             };
             let owner = Database::with_store(webview.clone(), move |store| {
-                store.interrupt_download(&key, expected.as_deref())
+                store.interrupt_download(&key, &expected, action)
             })
             .await?;
             if let Some(owner) = owner {

@@ -46,7 +46,8 @@ export function sameDownloadPlan(a: DownloadItem, b: DownloadItem) {
 export type DownloadFailure = 'forbidden' | 'space' | 'missing' | 'decoder' | 'response' | 'request';
 export interface DownloadEntry {
   item: DownloadItem;
-  removalRevision: string;
+  /** Checked inside the storage lock for every action from a displayed row. */
+  revision: string;
   bytes: number;
   total: number | null;
   state: 'downloading' | 'preparing' | 'paused' | 'ready' | 'failed';

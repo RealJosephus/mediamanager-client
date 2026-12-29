@@ -32,10 +32,10 @@ type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDo
   listDownloads(slotId: string): Promise<DownloadEntry[]>;
   verifyDownloads(slotId: string): Promise<void>;
   startDownload(item: DownloadRequest): Promise<void>;
-  resumeDownload(key: DownloadKey): Promise<void>;
-  pauseDownload(key: DownloadKey): Promise<void>;
+  resumeDownload(key: DownloadKey, expected: string): Promise<void>;
+  pauseDownload(key: DownloadKey, expected: string): Promise<void>;
   removeDownload(key: DownloadKey, expected: string): Promise<void>;
-  openDownloadedFile(key: DownloadKey): Promise<{ item: OpenedDownload; file?: File }>;
+  openDownloadedFile(key: DownloadKey, expected?: string): Promise<{ item: OpenedDownload; file?: File }>;
   saveOfflinePosition(key: OpenedDownload, position: number, duration: number, ended: boolean, forward: boolean): Promise<void>;
 };
 

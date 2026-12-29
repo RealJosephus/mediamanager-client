@@ -43,12 +43,12 @@ export class DeviceMediaStore extends ClientMediaStore {
 
 export function deviceDownloads(hub: ReturnType<typeof createLibraryHub>, store: DeviceMediaStore) {
   const { downloads } = store;
-  function transfer(key: DownloadKey, current: () => boolean, item?: DownloadItem) {
+  function transfer(key: DownloadKey, current: () => boolean, intent: DownloadItem | string) {
     if (!current()) throw Error('forbidden');
     return downloads.start(key, request => {
       if (!current()) throw Error('forbidden');
       return hub.openDownload(key.slotId, key.itemId, key.versionId, request);
-    }, item);
+    }, intent);
   }
   let saved = Promise.resolve();
   return {
@@ -60,13 +60,13 @@ export function deviceDownloads(hub: ReturnType<typeof createLibraryHub>, store:
     }),
     start: (item: DownloadRequest) => hub.readOffline(item.slotId, current => saveEdition(hub, item, current,
       () => downloads.list(item.slotId), file => transfer(file, current, file))),
-    resume: (key: DownloadKey) => hub.readOffline(key.slotId, current => transfer(key, current)),
-    pause: (key: DownloadKey) => hub.readOffline(key.slotId, () => downloads.pause(key)),
+    resume: (key: DownloadKey, expected: string) => hub.readOffline(key.slotId, current => transfer(key, current, expected)),
+    pause: (key: DownloadKey, expected: string) => hub.readOffline(key.slotId, () => downloads.pause(key, expected)),
     remove: (key: DownloadKey, expected: string) => hub.readOffline(key.slotId, () => downloads.remove(key, expected)),
-    open: (key: DownloadKey) => hub.readOffline(key.slotId, async current => {
+    open: (key: DownloadKey, expected?: string) => hub.readOffline(key.slotId, async current => {
       await saved;
       if (!current()) throw Error('forbidden');
-      return { ...await downloads.open(key), current };
+      return { ...await downloads.open(key, expected), current };
     }),
     position(key: OpenedDownload, time: number, duration: number, ended: boolean, forward = false) {
       const next = hub.saveOfflinePosition(saved, key.slotId, () => downloads.savePosition(key, time, duration, ended), forward || ended);

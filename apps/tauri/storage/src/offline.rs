@@ -180,6 +180,18 @@ pub struct DownloadItem {
     segments: Vec<Segment>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum DownloadIntent {
+    Save(Box<DownloadItem>),
+    Resume(String),
+}
+
+pub enum InterruptDownload {
+    Pause,
+    Remove,
+}
+
 impl DownloadItem {
     fn valid(&self, key: &DownloadKey) -> bool {
         self.slot_id == key.slot_id
@@ -232,7 +244,7 @@ struct Manifest {
 }
 
 impl Manifest {
-    fn removal_revision(&self) -> String {
+    fn revision(&self) -> String {
         let state = if self.phase == Phase::Ready {
             "ready"
         } else {
@@ -438,7 +450,7 @@ impl MediaStore {
             };
             list.push(
                 json!({ "item":row.item, "state":state, "bytes":row.bytes, "total":row.total,
-                "error":row.error, "removalRevision":row.removal_revision() }),
+                "error":row.error, "revision":row.revision() }),
             );
         }
         transaction.commit().map_err(database)?;
@@ -448,30 +460,27 @@ impl MediaStore {
     pub fn claim_download(
         &self,
         key: DownloadKey,
-        item: Option<DownloadItem>,
+        intent: DownloadIntent,
     ) -> Result<Option<Transfer>> {
         let root = self.download_root()?;
         let transaction = self.download_transaction()?;
         let (plugin_id, base) = self.download_account(&key.slot_id)?;
-        if item.as_ref().is_some_and(|value| !value.valid(&key)) {
+        if matches!(&intent, DownloadIntent::Save(item) if !item.valid(&key)) {
             return Err("response".into());
         }
-        let mut record = match self.manifest(&key)? {
-            Some(row) => {
-                if let Some(selected) = item {
-                    if row.item.part != selected.part
-                        || row.item.media_source_id != selected.media_source_id
-                    {
-                        return Err("parts".into());
-                    }
-                    if selected.part.is_some() {
-                        return Ok(None);
-                    }
+        let mut record = match (self.manifest(&key)?, intent) {
+            (Some(row), DownloadIntent::Save(selected)) => {
+                if row.item.part != selected.part
+                    || row.item.media_source_id != selected.media_source_id
+                {
+                    return Err("parts".into());
                 }
-                row
+                return Ok(None);
             }
-            None => Manifest {
-                item: item.ok_or("missing")?,
+            (Some(row), DownloadIntent::Resume(expected)) if expected == row.revision() => row,
+            (_, DownloadIntent::Resume(_)) => return Err("download-changed".into()),
+            (None, DownloadIntent::Save(item)) => Manifest {
+                item: *item,
                 file: self.file_id()?,
                 generation: String::new(),
                 phase: Phase::Partial,
@@ -668,18 +677,19 @@ impl MediaStore {
     pub fn interrupt_download(
         &self,
         key: &DownloadKey,
-        expected: Option<&str>,
+        expected: &str,
+        action: InterruptDownload,
     ) -> Result<Option<String>> {
         let transaction = self.download_transaction()?;
         self.download_account(&key.slot_id)?;
         let Some(mut row) = self.manifest(key)? else {
             return Ok(None);
         };
+        if expected != row.revision() {
+            return Err("download-changed".into());
+        }
         let owner = row.owner.take();
-        if let Some(expected) = expected {
-            if expected != row.removal_revision() {
-                return Err("download-changed".into());
-            }
+        if matches!(action, InterruptDownload::Remove) {
             self.0.execute("DELETE FROM offline_download WHERE slot_id=?1 AND item_id=?2 AND version_id=?3",
                 params![key.slot_id,key.item_id,key.version_id]).map_err(database)?;
             match fs::remove_file(self.download_root()?.join(&row.file)) {
@@ -701,7 +711,7 @@ impl MediaStore {
         if row.phase != Phase::Ready || !file_matches(&path, row.bytes)? {
             return Err("missing".into());
         }
-        let revision = row.removal_revision();
+        let revision = row.revision();
         let mut item = row.item;
         if let Some(record) = self
             .watch_progress(
@@ -720,8 +730,11 @@ impl MediaStore {
         Ok((path, item, revision))
     }
 
-    pub fn review_download(&self, key: &DownloadKey) -> Result<Value> {
+    pub fn review_download(&self, key: &DownloadKey, expected: Option<&str>) -> Result<Value> {
         let (_, item, revision) = self.open_download(key)?;
+        if expected.is_some_and(|value| value != revision) {
+            return Err("download-changed".into());
+        }
         let mut data = serde_json::to_value(item).map_err(|_| "response")?;
         data["playbackRevision"] = json!(revision);
         Ok(data)
@@ -849,10 +862,18 @@ mod tests {
     }
 
     fn start(db: &MediaStore, key: &DownloadKey) -> Transfer {
-        db.claim_download(key.clone(), Some(item(key)))
+        db.claim_download(key.clone(), DownloadIntent::Save(Box::new(item(key))))
             .unwrap()
             .unwrap()
     }
+
+    fn resume(db: &MediaStore, key: &DownloadKey) -> Transfer {
+        let revision = db.manifest(key).unwrap().unwrap().revision();
+        db.claim_download(key.clone(), DownloadIntent::Resume(revision))
+            .unwrap()
+            .unwrap()
+    }
+
     #[test]
     fn interrupted_files_preserve_only_the_durable_prefix() {
         let (_dir, db, key) = fixture();
@@ -869,19 +890,30 @@ mod tests {
         let paused = db.list_downloads("a").unwrap();
         assert_eq!(paused[0]["state"], "paused");
         assert_eq!(paused[0]["bytes"], 4);
-        let resumed = db.claim_download(key.clone(), None).unwrap().unwrap();
+        let previous = paused[0]["revision"].as_str().unwrap();
+        let save = serde_json::from_value(serde_json::to_value(item(&key)).unwrap()).unwrap();
+        assert!(db.claim_download(key.clone(), save).unwrap().is_none());
+        let retry = serde_json::from_value(json!(previous)).unwrap();
+        let resumed = db.claim_download(key.clone(), retry).unwrap().unwrap();
         assert_eq!(resumed.bytes, 4);
         assert_eq!(fs::read(&file).unwrap(), b"abcd");
-        assert_eq!(
-            db.interrupt_download(&key, paused[0]["removalRevision"].as_str()),
-            Err("download-changed".into())
+        for action in [InterruptDownload::Pause, InterruptDownload::Remove] {
+            assert_eq!(
+                db.interrupt_download(&key, previous, action),
+                Err("download-changed".into())
+            );
+        }
+        assert!(
+            matches!(db.claim_download(key.clone(), DownloadIntent::Resume(previous.into())),
+            Err(message) if message == "download-changed")
         );
+        assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "downloading");
         drop(resumed);
         fs::write(&file, b"ab").unwrap();
         let failed = db.list_downloads("a").unwrap();
         assert_eq!(failed[0]["error"], "missing");
         assert_eq!(failed[0]["bytes"], 0);
-        let retry = db.claim_download(key, None).unwrap().unwrap();
+        let retry = resume(&db, &key);
         assert_eq!(retry.bytes, 0);
         assert!(retry.validator.is_none());
         assert!(media_size(Path::new("invalid\0name")).is_err());
@@ -894,7 +926,7 @@ mod tests {
         let mut original = item(&key);
         original.media_source_id = Some("stream".into());
         let task = db
-            .claim_download(key.clone(), Some(original))
+            .claim_download(key.clone(), DownloadIntent::Save(Box::new(original)))
             .unwrap()
             .unwrap();
         let tag = Some("\"tag\"".to_owned());
@@ -904,15 +936,28 @@ mod tests {
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "downloading");
         assert!(db.open_download(&key).is_err());
         assert!(db.store_download(&task).is_err());
-        assert!(db.claim_download(key.clone(), None).unwrap().is_none());
+        let active = db.manifest(&key).unwrap().unwrap().revision();
+        assert!(
+            db.claim_download(key.clone(), DownloadIntent::Resume(active.clone()))
+                .unwrap()
+                .is_none()
+        );
         let again = MediaStore::open(&dir.path().join("library.sqlite3")).unwrap();
-        assert!(again.claim_download(key.clone(), None).unwrap().is_none());
+        assert!(
+            again
+                .claim_download(key.clone(), DownloadIntent::Resume(active.clone()))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
-            again.interrupt_download(&key, None).unwrap().as_deref(),
+            again
+                .interrupt_download(&key, &active, InterruptDownload::Pause)
+                .unwrap()
+                .as_deref(),
             Some(task.owner())
         );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "paused");
-        let second = db.claim_download(key.clone(), None).unwrap().unwrap();
+        let second = resume(&db, &key);
         assert_eq!(second.bytes, 4);
         assert!(db.append_download(&task, b"late").is_err());
         assert!(
@@ -925,17 +970,19 @@ mod tests {
         db.store_download(&second).unwrap();
         assert_eq!(again.list_downloads("a").unwrap()[0]["state"], "preparing");
         let preparing = again.list_downloads("a").unwrap();
-        db.interrupt_download(&key, None).unwrap();
+        let pending = preparing[0]["revision"].as_str().unwrap();
+        db.interrupt_download(&key, pending, InterruptDownload::Pause)
+            .unwrap();
         assert!(db.prepare_download(&second).is_err());
-        let third = start(&db, &key);
+        let third = resume(&db, &key);
         assert!(third.stored);
         db.prepare_download(&third).unwrap();
         assert!(
-            db.interrupt_download(&key, preparing[0]["removalRevision"].as_str())
+            db.interrupt_download(&key, pending, InterruptDownload::Remove)
                 .is_err()
         );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "ready");
-        let opened = db.review_download(&key).unwrap();
+        let opened = db.review_download(&key, None).unwrap();
         let revision = opened["playbackRevision"].as_str().unwrap();
         let saved = db
             .save_download_position(&key, revision, 17., 50., false, 1000)
@@ -974,7 +1021,7 @@ mod tests {
         let missing = db.list_downloads("a").unwrap();
         assert_eq!(missing[0]["error"], "missing");
         assert_eq!(missing[0]["bytes"], 0);
-        let fourth = start(&db, &key);
+        let fourth = resume(&db, &key);
         assert_eq!(fourth.bytes, 0);
         assert!(!fourth.stored);
         db.begin_response(&fourth, false, Some(4), None).unwrap();
@@ -986,9 +1033,17 @@ mod tests {
             db.save_download_position(&key, revision, 12., 50., false, 1200),
             Err("download-changed".into())
         );
-        assert_eq!(again.review_download(&key).unwrap()["position"], 0.);
+        assert_eq!(
+            again.review_download(&key, Some(revision)),
+            Err("download-changed".into())
+        );
         let latest = db.list_downloads("a").unwrap();
-        db.interrupt_download(&key, Some(latest[0]["removalRevision"].as_str().unwrap()))
+        let current = latest[0]["revision"].as_str().unwrap();
+        assert_eq!(
+            again.review_download(&key, Some(current)).unwrap()["position"],
+            0.
+        );
+        db.interrupt_download(&key, current, InterruptDownload::Remove)
             .unwrap();
         assert!(db.fail_download(&fourth, "space").is_err());
         assert_eq!(db.list_downloads("a").unwrap(), json!([]));
@@ -1016,7 +1071,7 @@ mod tests {
         again.pause_downloads("a").unwrap();
         assert!(db.append_download(&task, b"late").is_err());
         assert!(db.fail_download(&task, "request").is_err());
-        let resumed = db.claim_download(key, None).unwrap().unwrap();
+        let resumed = resume(&db, &key);
         assert_eq!(resumed.bytes, 4);
         assert_eq!(resumed.validator, tag);
         assert!(again.open_download(&complete).is_ok());
@@ -1033,7 +1088,10 @@ mod tests {
         let (dir, mut db, key) = fixture();
         let mut other = key.clone();
         other.slot_id = "b".into();
-        assert!(db.claim_download(other.clone(), Some(item(&key))).is_err());
+        assert!(
+            db.claim_download(other.clone(), DownloadIntent::Save(Box::new(item(&key))))
+                .is_err()
+        );
         let second = start(&db, &other);
         db.begin_response(&second, false, None, None).unwrap();
         db.append_download(&second, b"file").unwrap();
@@ -1056,11 +1114,11 @@ mod tests {
         drop(first);
         let reopened = MediaStore::open(&dir.path().join("library.sqlite3")).unwrap();
         assert_eq!(reopened.list_downloads("a").unwrap()[0]["state"], "paused");
-        let resumed = start(&db, &key);
+        let resumed = resume(&db, &key);
         assert_eq!(fs::read(&path).unwrap(), b"saved");
         db.fail_download(&resumed, "space").unwrap();
         assert_eq!(reopened.list_downloads("a").unwrap()[0]["error"], "space");
-        let last = start(&db, &key);
+        let last = resume(&db, &key);
         db.delete_connection_slot("a").unwrap();
         assert!(reopened.append_download(&last, b"late").is_err());
         assert!(!path.exists());

@@ -257,7 +257,7 @@
   "confirmRemoveDownload": "Remove this offline copy from this device?",
   "confirmCancelDownload": "Cancel this download and discard the saved data?",
   "keepDownload": "Keep download",
-  "downloadChanged": "This download changed. Close this dialogue and select the item again.",
+  "downloadChanged": "This download changed. Select the item again.",
   "backToDownloads": "Back to downloads",
   "offlinePositionError": "The playback position could not be saved on this device.",
   "searchBooks": "Search books",

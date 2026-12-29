@@ -257,7 +257,7 @@
   "confirmRemoveDownload": "להסיר את העותק הלא מקוון מהמכשיר הזה?",
   "confirmCancelDownload": "לבטל את ההורדה ולמחוק את הנתונים שנשמרו?",
   "keepDownload": "שמירת ההורדה",
-  "downloadChanged": "ההורדה השתנתה. יש לסגור את החלון ולבחור שוב בפריט.",
+  "downloadChanged": "ההורדה השתנתה. יש לבחור שוב בפריט.",
   "backToDownloads": "חזרה להורדות",
   "offlinePositionError": "לא ניתן לשמור את מיקום ההפעלה במכשיר הזה.",
   "searchBooks": "חיפוש ספרים",

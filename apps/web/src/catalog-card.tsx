@@ -43,7 +43,7 @@ export interface LibraryCardMenu {
 export interface CatalogActions {
   sourceName: SourceName;
   localItems?: readonly import('./search-sources').LocalSearchItem[];
-  offline?: { slots: readonly string[]; open(item: import('./offline-media').DownloadItem): void };
+  offline?: { slots: readonly string[]; open(entry: import('./offline-media').DownloadEntry): void };
   source: ReturnType<typeof openLibrarySource>;
   openCard: OpenCard;
   libraryMenu?(entry: CatalogCard): LibraryCardMenu | undefined;

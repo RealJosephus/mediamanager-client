@@ -22,6 +22,13 @@ const full = (body: string, etag = '"first"') => new Response(body, {
   headers: { ETag: etag, 'Content-Type': 'video/mp4', 'Content-Length': String(body.length) },
 });
 
+async function revision(store: Pick<OfflineDownloads, 'list'>) {
+  const row = (await store.list(item.slotId)).find(({ item: saved }) =>
+    saved.itemId === item.itemId && saved.versionId === item.versionId);
+  assert.ok(row);
+  return row.revision;
+}
+
 test('probe the worker file operation before selecting OPFS, without swallowing storage errors', async () => {
   const opened = new Set<string>();
   const files = new Set<string>();
@@ -115,7 +122,7 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   const interrupted = next.downloads.start(item, async ({ signal }) => {
     pending.resolve();
     return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-  });
+  }, await revision(next.downloads));
   await pending.promise;
   const inspect = files.fileSize!;
   files.fileSize = async () => { throw Error('temporarily locked'); };
@@ -136,7 +143,7 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
     assert.deepEqual(resume, { offset: 3, validator: '"first"' });
     assert.equal(await readFile(partial, 'utf8'), 'abc');
     return ranged('def', 3, 5, 6);
-  });
+  }, await revision(next.downloads));
   assert.deepEqual(writes, [0, 0, 3]);
   const { file } = await next.downloads.open(item);
   assert.equal(await readFile(file, 'utf8'), 'abcdef');
@@ -147,7 +154,7 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
     await next.downloads.start(item, async ({ resume }) => {
       assert.equal(resume, undefined);
       return full('healed');
-    });
+    }, await revision(next.downloads));
     assert.equal(await readFile((await next.downloads.open(item)).file, 'utf8'), 'healed');
   }
   unsubscribe();
@@ -173,11 +180,11 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   assert.ok(evicted && evicted.state === 'failed');
   assert.equal(evicted.error, 'missing');
   assert.equal(evicted.bytes, 0);
-  await assert.rejects(tv.remove(item, before.removalRevision), /download-changed/);
+  await assert.rejects(tv.remove(item, before.revision), /download-changed/);
   await next.downloads.start(item, async ({ resume }) => {
     assert.equal(resume, undefined);
     return full('healed');
-  });
+  }, await revision(next.downloads));
   assert.equal((await tv.list('alice'))[0]?.state, 'ready');
   await assert.rejects(tv.position(opened, 89, 100, false), /download-changed/);
   assert.equal((await tv.open(item)).item.position, 42);
@@ -187,7 +194,7 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   const saved = await tv.open(bob);
   assert.equal(await readFile(saved.file, 'utf8'), 'other');
   assert.equal(saved.item.position, 0);
-  await tv.remove(bob, (await tv.list('bob'))[0]!.removalRevision);
+  await tv.remove(bob, (await tv.list('bob'))[0]!.revision);
   assert.deepEqual(await readdir(join(root, 'bob')), []);
 });
 
@@ -441,8 +448,8 @@ test('download rows, bytes and local playback positions stay with their account 
   const list = await anotherTab.list(item.slotId);
   const originalCopy = list.find(entry => entry.item.versionId === item.versionId)!;
   const otherCopy = list.find(entry => entry.item.versionId === alternate.versionId)!;
-  await assert.rejects(anotherTab.remove(alternate, originalCopy.removalRevision), /download-changed/);
-  await anotherTab.remove(alternate, otherCopy.removalRevision);
+  await assert.rejects(anotherTab.remove(alternate, originalCopy.revision), /download-changed/);
+  await anotherTab.remove(alternate, otherCopy.revision);
   await assert.rejects(downloads.open(alternate), /missing/);
   assert.equal(await (await downloads.open(bob)).file.text(), 'different account');
 
@@ -470,20 +477,20 @@ test('denied, truncated, quota-limited and evicted downloads remain recoverable 
   assert.equal(chunks.size, 0);
   const bad = full('abc');
   bad.headers.set('Content-Length', '8');
-  await downloads.start(item, async () => bad);
+  await downloads.start(item, async () => bad, await revision(downloads));
   assert.equal((await downloads.list('alice'))[0]?.error, 'response');
   await assert.rejects(downloads.open(item), /missing/);
 
   const original = files.write;
   files.write = async () => { throw new DOMException('Full', 'QuotaExceededError'); };
-  await downloads.start(item, async () => full('replacement', '"new"'));
+  await downloads.start(item, async () => full('replacement', '"new"'), await revision(downloads));
   assert.equal((await downloads.list('alice'))[0]?.error, 'space');
   files.write = original;
-  await downloads.start(item, async () => full('replacement', '"new"'));
+  await downloads.start(item, async () => full('replacement', '"new"'), await revision(downloads));
   chunks.clear();
   await assert.rejects(downloads.open(item), /missing/);
   assert.equal((await downloads.list('alice'))[0]?.state, 'failed');
-  await downloads.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('restored'); });
+  await downloads.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('restored'); }, await revision(downloads));
   assert.equal(await (await downloads.open(item)).file.text(), 'restored');
 });
 
@@ -645,11 +652,11 @@ test('capped resume ranges assemble one version, coalesce disk chunks and restar
       if (change === 'changed-size') return ranged('gh', 6, 7, 10);
       if (change === 'misaligned') return ranged('fg', 5, 6, 8);
       return ranged('gh', 6, 7, 8);
-    });
+    }, await revision(downloads));
     assert.deepEqual(offsets, change === 'none' || change === 'full' ? [3, 4, 6] : [3, 4, 6, undefined]);
     assert.equal(await (await downloads.open(item)).file.text(), change === 'none' ? 'abcdefgh' : 'new');
     assert.equal(chunks.size, change === 'none' ? 3 : 1);
-    await downloads.remove(item, (await downloads.list('alice'))[0]!.removalRevision);
+    await downloads.remove(item, (await downloads.list('alice'))[0]!.revision);
   }
 });
 
@@ -664,11 +671,11 @@ test('truncated or overlong ranges cannot publish an offline edition or request 
     await downloads.start(item, async ({ resume }) => {
       offsets.push(resume?.offset);
       return ranged(part, 3, 4, 8);
-    });
+    }, await revision(downloads));
     assert.deepEqual(offsets, [3]);
     assert.equal((await downloads.list('alice'))[0]?.error, 'response');
     await assert.rejects(downloads.open(item), /missing/);
-    await downloads.remove(item, (await downloads.list('alice'))[0]!.removalRevision);
+    await downloads.remove(item, (await downloads.list('alice'))[0]!.revision);
   }
 });
 
@@ -690,7 +697,7 @@ test('a late error after the last byte of a capped response keeps the previous d
           else { controller.enqueue(Uint8Array.of(0xff)); controller.close(); }
         },
       }, { highWaterMark: 0 }), { status: 206, headers: ranged('de', 3, 4, 8).headers });
-    });
+    }, await revision(downloads));
     assert.equal(reads, 3);
     const [failed] = await downloads.list('alice');
     assert.equal(failed?.bytes, 3);
@@ -700,10 +707,10 @@ test('a late error after the last byte of a capped response keeps the previous d
     await downloads.start(item, async ({ resume }) => {
       offsets.push(resume!.offset);
       return resume!.offset === 3 ? ranged('de', 3, 4, 8) : ranged('fgh', 5, 7, 8);
-    });
+    }, await revision(downloads));
     assert.deepEqual(offsets, [3, 5]);
     assert.equal(await (await downloads.open(item)).file.text(), 'abcdefgh');
-    await downloads.remove(item, (await downloads.list('alice'))[0]!.removalRevision);
+    await downloads.remove(item, (await downloads.list('alice'))[0]!.revision);
   }
 });
 
@@ -737,6 +744,7 @@ test('a different tab can stop a pending range, then resume only the durable pre
   await downloads.start(item, async () => saved, item);
   const waiting = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   let cancelled = false;
+  const previous = await revision(another);
   const active = downloads.start(item, async ({ resume }) => {
     if (resume?.offset === 3) return ranged('d', 3, 3, 8);
     if (resume?.offset === 4) return ranged('ef', 4, 5, 8);
@@ -744,19 +752,27 @@ test('a different tab can stop a pending range, then resume only the durable pre
     await finish.promise;
     return new Response(new ReadableStream({ cancel() { cancelled = true; } }), { status: 206,
       headers: { ETag: '"first"', 'Content-Range': 'bytes 6-7/8', 'Content-Type': 'video/mp4' } });
-  });
+  }, previous);
   await waiting.promise;
-  await another.pause(item);
+  await assert.rejects(another.pause(item, previous), /download-changed/);
+  assert.equal((await another.list('alice'))[0]?.state, 'downloading');
+  await another.pause(item, await revision(another));
   finish.resolve();
   await active;
   assert.equal(cancelled, true);
   const [entry] = await downloads.list('alice');
   assert.equal(entry?.state, 'paused');
   assert.equal(entry?.bytes, 4);
+  let requests = 0;
+  const unexpected = async () => { requests++; return full('unexpected'); };
+  await assert.rejects(another.start(item, unexpected, previous), /download-changed/);
+  await another.start(item, unexpected, item);
+  assert.equal(requests, 0);
+  assert.equal(await revision(downloads), entry!.revision);
   await another.start(item, async ({ resume }) => {
     assert.deepEqual(resume, { offset: 4, validator: '"first"' });
     return ranged('efgh', 4, 7, 8);
-  });
+  }, await revision(another));
   assert.equal(await (await downloads.open(item)).file.text(), 'abcdefgh');
 });
 
@@ -775,13 +791,13 @@ test('a full response replaces every old byte after an unvalidated or changed pa
     await downloads.start(item, async request => {
       requests.push(request);
       return new Response('replacement', { headers: { ETag: '"new"', 'Content-Type': 'video/mp4' } });
-    });
+    }, await revision(downloads));
     assert.deepEqual(requests.map(request => request.resume), [validator === '"old"' ? { offset: 3, validator } : undefined]);
     const [entry] = await downloads.list('alice');
     assert.equal(entry?.total, 11);
     assert.equal(await (await downloads.open(item)).file.text(), 'replacement');
-    await assert.rejects(downloads.remove(item, partialEntry.removalRevision), /download-changed/);
-    await downloads.remove(item, entry!.removalRevision);
+    await assert.rejects(downloads.remove(item, partialEntry.revision), /download-changed/);
+    await downloads.remove(item, entry!.revision);
   }
 });
 
@@ -845,7 +861,7 @@ test('revoking account access pauses its writers in all tabs without discarding 
   await controls.start(item, async ({ resume }) => {
     assert.deepEqual(resume, { offset: 2, validator: '"first"' });
     return ranged('cdefgh', 2, 7, 8);
-  });
+  }, await revision(controls));
   assert.equal(await (await writer.open(item)).file.text(), 'abcdefgh');
 });
 
@@ -900,7 +916,7 @@ test('native transfer withdrawal waits only for the affected account to claim it
   assert.ok(manager);
   t.after(() => manager.close());
   const source = { url: 'https://media.test/download', headers: {} };
-  const a = manager.start(item, source), b = manager.start({ ...item, slotId: 'bob' }, source);
+  const a = manager.start(item, source, item), b = manager.start({ ...item, slotId: 'bob' }, source, 'current');
   const paused = manager.pauseAccount('alice');
   await Promise.resolve();
   assert.deepEqual([...calls], []);
@@ -922,12 +938,12 @@ test('cancelling an active transfer in another tab removes its checkpoint and a 
   await controls.start(item, async () => { duplicateRequests++; return full('duplicate'); }, item);
   assert.equal(duplicateRequests, 0);
   const pending = (await controls.list('alice'))[0]!;
-  await controls.remove(item, pending.removalRevision);
+  await controls.remove(item, pending.revision);
   await task;
   assert.deepEqual(await writer.list('alice'), []);
   assert.equal(chunks.size, 0);
   await controls.start(item, async ({ resume }) => { assert.equal(resume, undefined); return full('after cancel'); }, item);
-  await assert.rejects(controls.remove(item, pending.removalRevision), /download-changed/);
+  await assert.rejects(controls.remove(item, pending.revision), /download-changed/);
   assert.equal(await (await writer.open(item)).file.text(), 'after cancel');
 });
 
@@ -949,12 +965,13 @@ test('a late inspection in another tab cannot invalidate a repaired original or 
   await entered.promise;
   try {
     await assert.rejects(writer.open(item), /missing/);
-    await writer.start(item, async () => full('replaced'));
+    await writer.start(item, async () => full('replaced'), await revision(writer));
     assert.equal((await writer.list('alice'))[0]?.state, 'ready');
   } finally { finish.resolve(); }
   await inspection;
-  await assert.rejects(inspector.remove(item, before.removalRevision), /download-changed/);
-  assert.equal(await (await inspector.open(item)).file.text(), 'replaced');
+  await assert.rejects(inspector.remove(item, before.revision), /download-changed/);
+  await assert.rejects(inspector.open(item, before.revision), /download-changed/);
+  assert.equal(await (await inspector.open(item, await revision(inspector))).file.text(), 'replaced');
   let allowed = true;
   const checking = inspector.verify('alice', () => allowed);
   allowed = false;
@@ -971,7 +988,7 @@ test('a saved original survives a decoder installation failure and retries local
   assert.equal(entry?.bytes, 8);
   const retry = worker(async file => { assert.equal(await file.text(), 'original'); });
   let requests = 0;
-  await retry.start(item, async () => { requests++; return full('replacement'); });
+  await retry.start(item, async () => { requests++; return full('replacement'); }, await revision(retry));
   assert.equal(requests, 0);
   assert.equal(await (await first.open(item)).file.text(), 'original');
 });

@@ -1736,7 +1736,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             photos: photoSlots.length > 0,
           }}
           files={files} localItems={localItems} offline={downloads ? { slots: downloadSlots.map(slot => slot.slotId),
-            open: item => void run(active => openOfflineFile(active, item), setLocalResult) } : undefined}
+            open: entry => void run(active => openOfflineFile(active, entry), setLocalResult) } : undefined}
           live={openLive}
           reconnect={slot => profile.isLocked(slot.slotId) ? profile.open(slot) : reauthenticate(slot)} retry={() => void run(async active => {
             await active.call('restorePersistedState'); return active.call('connectionOverview');

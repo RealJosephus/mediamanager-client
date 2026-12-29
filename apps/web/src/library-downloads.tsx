@@ -55,10 +55,10 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     return () => { active = false; document.removeEventListener('visibilitychange', inspect); };
   }, [source, slot.slotId, refresh, checkRevision]);
   useLayoutEffect(() => {
-    if (playing && !entries?.some(entry => entry.state === 'ready' && entry.removalRevision === playing.item.playbackRevision
+    if (playing && !entries?.some(entry => entry.state === 'ready' && entry.revision === playing.item.playbackRevision
       && matchesDownload(entry.item, playing.item))) setPlaying(undefined);
   }, [playing, entries]);
-  const [actionFailed, setActionFailed] = useState<string>();
+  const [actionFailed, setActionFailed] = useState<{ key: string; changed: boolean }>();
   const [opening, setOpening] = useState<string>();
   const [confirm, setConfirm] = useState<DownloadEntry>();
   const [removing, setRemoving] = useState(false);
@@ -84,15 +84,17 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
 
   function manage(key: string, work: Promise<unknown>) {
     setActionFailed(undefined);
-    void work.catch(() => { if (active.current) setActionFailed(key); }).finally(() => { if (active.current) void refresh(); });
+    void work.catch(reason => {
+      if (active.current) setActionFailed({ key, changed: reason?.message === 'download-changed' });
+    }).finally(() => { if (active.current) void refresh(); });
   }
-  const selected = entries?.findIndex(entry => entry.removalRevision === confirm?.removalRevision) ?? -1;
+  const selected = entries?.findIndex(entry => entry.revision === confirm?.revision) ?? -1;
   const toRemove = entries?.[selected] ?? confirm;
   const storedBytes = toRemove?.error === 'missing' ? 0 : toRemove?.bytes ?? 0;
   const removed = useRef<{ index: number; revision: string } | null>(null);
   useLayoutEffect(() => {
     const target = removed.current;
-    if (!target || confirm || entries?.some(entry => entry.removalRevision === target.revision)) return;
+    if (!target || confirm || entries?.some(entry => entry.revision === target.revision)) return;
     removed.current = null;
     if (document.querySelector('dialog[open]')) return;
     const rows = list.current?.children;
@@ -104,11 +106,11 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     setRemoving(true);
     setRemoveFailed(false);
     try {
-      await source.call('removeDownload', confirm.item, confirm.removalRevision);
+      await source.call('removeDownload', confirm.item, confirm.revision);
       if (!active.current) return;
       await refresh();
       if (!active.current) return;
-      removed.current = { index: selected, revision: confirm.removalRevision };
+      removed.current = { index: selected, revision: confirm.revision };
       setConfirm(undefined);
     } catch {
       if (active.current) { setRemoveFailed(true); void refresh(); }
@@ -139,7 +141,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
             const ready = state === 'ready';
             const running = transferring(entry);
             const id = listId + '-' + index;
-            const problem = error ? t(downloadFailure[error]) : actionFailed === key ? t('library:downloadError') : undefined;
+            const problem = actionFailed?.key === key ? t(actionFailed.changed ? 'library:downloadChanged' : 'library:downloadError')
+              : error ? t(downloadFailure[error]) : undefined;
             const description = problem ? id + ' ' + id + '-error' : id;
             const partial = !ready && error !== 'missing' && !!total && bytes < total;
             const showBar = running || partial && bytes > 0;
@@ -153,11 +156,12 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
                   if (opening) return;
                   if (ready) {
                     setOpening(key);
-                    manage(key, openOfflineFile(source, item).then(result => {
+                    manage(key, openOfflineFile(source, entry).then(result => {
                       if (active.current) setPlaying(result);
                     }).finally(() => { if (active.current) setOpening(undefined); }));
                   } else {
-                    manage(key, running ? source.call('pauseDownload', item) : source.call('resumeDownload', item));
+                    manage(key, running ? source.call('pauseDownload', item, entry.revision)
+                      : source.call('resumeDownload', item, entry.revision));
                   }
                 } }}
               accessory={<IconButton icon="trash" className="download-remove" aria-disabled={!!opening} label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')}

@@ -302,7 +302,7 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
     ...(stored.entries ?? []).filter(entry => entry.state === 'ready').map(download => {
       const { item } = download;
       return { key: JSON.stringify([item.slotId, item.itemId, item.versionId]), group: 'videos' as const,
-        title: item.title, download, open: () => actions.offline?.open(item) };
+        title: item.title, download, open: () => actions.offline?.open(download) };
     }),
   ] : [];
   const localItems = localFiles.filter(item => included.includes(item.group) &&

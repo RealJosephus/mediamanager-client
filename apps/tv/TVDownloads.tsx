@@ -153,7 +153,7 @@ export function TVDownloads({ store, slots, page, close, insets }: {
       if (turn.current === request) showError(t(actionError(reason)));
     });
   }
-  async function open(item: DownloadItem, continuation = false) {
+  async function open(item: DownloadItem, continuation = false, expected?: string) {
     if (playing.current || item.slotId !== slot || !allowed) return;
     playing.current = true;
     const request = ++turn.current;
@@ -162,14 +162,14 @@ export function TVDownloads({ store, slots, page, close, insets }: {
     missing(undefined);
     try {
       const next = item.part?.next;
-      const result = await store.open(continuation && next ? { ...next, slotId: slot } : item);
+      const result = await store.open(continuation && next ? { ...next, slotId: slot } : item, expected);
       if (request !== turn.current || !result.current()) return;
       if (result.item.slotId !== slot || (continuation ? !followsDownload(item, result.item) : !sameFile(item, result.item))) throw Error('missing');
       play(result);
-    } catch {
+    } catch (reason) {
       if (request !== turn.current) return;
       if (continuation) missing(item);
-      showError(t(continuation ? 'library:offlinePartMissing' : 'library:downloadError'));
+      showError(t(continuation ? 'library:offlinePartMissing' : actionError(reason)));
     } finally { playing.current = false; if (request === turn.current) wait(false); }
   }
   if (!allowed) return null;
@@ -216,7 +216,8 @@ export function TVDownloads({ store, slots, page, close, insets }: {
           <View className="flex-row flex-wrap gap-3">
             <Action preferred={entry === target} disabled={opening}
               label={t(ready ? 'library:playOffline' : active ? 'common:pause' : entry.error ? 'common:retry' : 'library:resumeDownload')}
-              press={() => ready ? void open(item) : manage(active ? store.pause(item) : store.resume(item))} />
+              press={() => ready ? void open(item, false, entry.revision)
+                : manage(active ? store.pause(item, entry.revision) : store.resume(item, entry.revision))} />
             <Action label={t(ready ? 'library:removeDownload' : 'library:cancelDownload')} disabled={opening} press={() => confirm(entry)} />
           </View>
         </View>;
@@ -224,7 +225,7 @@ export function TVDownloads({ store, slots, page, close, insets }: {
     </ScrollView>
     {pending && <ConfirmationDialog title={t(pending.state === 'ready' ? 'library:confirmRemoveDownload' : 'library:confirmCancelDownload')}
       label={t(pending.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload')} cancelLabel={t('library:keepDownload')}
-      cancel={() => confirm(undefined)} confirm={() => { confirm(undefined); manage(store.remove(pending.item, pending.removalRevision)); }}>
+      cancel={() => confirm(undefined)} confirm={() => { confirm(undefined); manage(store.remove(pending.item, pending.revision)); }}>
       <Text className="text-ink text-xl">{label(pending.item)}</Text>
     </ConfirmationDialog>}
   </View>;

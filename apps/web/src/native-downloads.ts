@@ -9,9 +9,10 @@ export type NativeTransferCommand =
   | { operation: 'available' }
   | { operation: 'list'; slotId: string }
   | { operation: 'pauseAccount'; slotId: string }
-  | { operation: 'start'; key: DownloadKey; item?: DownloadItem; source: DownloadSource }
+  | { operation: 'start'; key: DownloadKey; intent: DownloadItem | string; source: DownloadSource }
   | { operation: 'wait'; owner: string }
-  | { operation: 'pause' | 'open'; key: DownloadKey }
+  | { operation: 'open'; key: DownloadKey; expected?: string }
+  | { operation: 'pause'; key: DownloadKey; expected: string }
   | { operation: 'remove'; key: DownloadKey; expected: string }
   | { operation: 'savePosition'; key: DownloadKey; expected: string; position: number; duration: number; ended: boolean };
 
@@ -28,13 +29,13 @@ export async function nativeDownloads(call: <T>(command: NativeTransferCommand) 
   }
   return {
     list: (slotId: string) => call<DownloadEntry[]>({ operation: 'list', slotId }),
-    async start(key: DownloadKey, source: DownloadSource, item?: DownloadItem) {
-      const pending = change<string | null>({ operation: 'start', key: downloadKey(key), source, item });
+    async start(key: DownloadKey, source: DownloadSource, intent: DownloadItem | string) {
+      const pending = change<string | null>({ operation: 'start', key: downloadKey(key), source, intent });
       starting.set(pending, key.slotId);
       const owner = await pending.finally(() => starting.delete(pending));
       // Only a batch needs backpressure. Account withdrawal can interrupt
       // the task as soon as the claim above is acknowledged.
-      if (item?.part && owner) await call<void>({ operation: 'wait', owner });
+      if (typeof intent !== 'string' && intent.part && owner) await call<void>({ operation: 'wait', owner });
     },
     async pauseAccount(slotId: string) {
       // Native start acknowledges ownership, not transfer completion.
@@ -42,10 +43,10 @@ export async function nativeDownloads(call: <T>(command: NativeTransferCommand) 
       await call<void>({ operation: 'pauseAccount', slotId });
       channel?.postMessage({ type: 'change', slotId });
     },
-    pause: (key: DownloadKey) => change({ operation: 'pause', key: downloadKey(key) }),
+    pause: (key: DownloadKey, expected: string) => change({ operation: 'pause', key: downloadKey(key), expected }),
     remove: (key: DownloadKey, expected: string) => change({ operation: 'remove', key: downloadKey(key), expected }),
-    async open(key: DownloadKey) {
-      return { item: await call<OpenedDownload>({ operation: 'open', key: downloadKey(key) }) };
+    async open(key: DownloadKey, expected?: string) {
+      return { item: await call<OpenedDownload>({ operation: 'open', key: downloadKey(key), expected }) };
     },
     savePosition: (key: OpenedDownload, position: number, duration: number, ended: boolean) =>
       call<OfflineProgress>({ operation: 'savePosition', key: downloadKey(key), expected: key.playbackRevision, position, duration, ended }),
