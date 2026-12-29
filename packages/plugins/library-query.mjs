@@ -3,7 +3,7 @@ import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 import { applyFilters, fetchFilters, matchesDisc } from './library-filters.mjs';
 import { movieRecommendationShelves } from './movie-recommendations.mjs';
 import { libraryShelves, suggestionPage } from './library-suggestions.mjs';
-import { applyMetadataFilters, nullableProviderPage } from './metadata-filters.mjs';
+import { applyMetadataFilters, legacyLibraryPage } from './metadata-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
@@ -96,11 +96,11 @@ async function libraryPrefixes(path, params, get) {
 
 /**
  * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
- *   query: Query; locale?: string; nullableProviderIds?: boolean; settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
+ *   query: Query; locale?: string; nullableProviderIds?: boolean; separateIsoTypes?: boolean; settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
  *   get(path: string): Promise<any>; map(row: Row, kind?: Card['kind'], canHide?: boolean, episodeImages?: boolean): Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchLibrary({ variant, modern, native, extendedVideo, nullableProviderIds, userId, views, hideMissing, hidePlayed, query, get, map, locale, settings }) {
+export async function fetchLibrary({ variant, modern, native, extendedVideo, nullableProviderIds, separateIsoTypes, userId, views, hideMissing, hidePlayed, query, get, map, locale, settings }) {
   const view = views.find(row => row.id === query.viewId);
   if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
@@ -250,8 +250,10 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, nul
     } else if (letter === '#') params.set('NameLessThan', 'A');
     else params.set('NameStartsWith', letter);
   }
-  const read = () => nullableProviderIds && metadata && filters.missingMetadata?.length
-    ? nullableProviderPage(params, start, limit, query => get(path + '?' + query))
+  const missingIds = !!(nullableProviderIds && metadata && filters.missingMetadata?.length);
+  const images = separateIsoTypes && !filters.discFormats?.includes('Iso') ? filters.discFormats : undefined;
+  const read = () => missingIds || images
+    ? legacyLibraryPage(params, start, limit, query => get(path + '?' + query), missingIds, images)
     : get(path + '?' + params);
   const page = spokenTitles && limit
     ? await spokenPage(read, params, start, limit, sort === 'random', map)

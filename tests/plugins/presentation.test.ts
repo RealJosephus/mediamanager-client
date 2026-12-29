@@ -655,6 +655,57 @@ test('movie features are conjunctive and resolution uses each source’s own bou
   }
 });
 
+test('Jellyfin disc pages include typed images before counting, even when missing IDs and images overlap', async () => {
+  const rows = Array.from({ length: 331 }, (_, index) => ({
+    Id: (index + 900).toString(16).padStart(32, '0'), Name: 'Film ' + index, Type: 'Movie',
+    VideoType: ['Dvd', 'BluRay', 'Iso', 'Iso', 'Iso'][index % 5]!,
+    IsoType: index % 5 === 2 ? 'Dvd' : index % 5 === 3 ? 'BluRay' : undefined,
+    ProviderIds: index % 4 === 0 ? { Imdb: 'tt' + index } : undefined,
+  }));
+  for (const version of ['10.9.11', '10.10.7', '10.11.11', '12.4']) {
+    const nativeImages = version === '12.4', nullable = ['10.9.11', '10.10.7'].includes(version);
+    const { session, calls } = await fixture(jellyfin, { version, policy: { IsAdministrator: true }, pager(path, query) {
+      assert.equal(path, 'Users/' + user + '/Items');
+      assert.equal(query.get('ParentId'), b);
+      assert.equal(query.get('CollapseBoxSetItems'), 'false');
+      assert.equal(query.get('NameStartsWith'), 'F');
+      const formats = query.get('VideoTypes')!.split(',');
+      const field = query.get('HasImdbId');
+      if (nullable) assert.notEqual(field, 'false');
+      const selected = rows.filter(row => (formats.includes(row.VideoType) ||
+        nativeImages && row.IsoType && formats.includes(row.IsoType)) && (field == null || String(!!row.ProviderIds) === field));
+      const start = Number(query.get('StartIndex')), limit = Number(query.get('Limit'));
+      if (query.get('EnableUserData') === 'false') {
+        assert.deepEqual(formats, ['Iso']);
+        assert.equal(query.get('EnableImages'), 'false');
+        assert.equal(query.get('Fields'), nullable ? 'ProviderIds' : null);
+      }
+      return Response.json({ Items: selected.slice(start, start + limit), TotalRecordCount: selected.length });
+    } });
+    const { revision } = await session.presentation!({ television: false });
+    const read = (offset: number, discFormats: string[]) => session.libraryPage!(revision, {
+      viewId: b, tab: 'movies', sort: 'title', letter: 'F', offset, limit: 7,
+      filters: { discFormats, missingMetadata: ['imdb'] },
+    });
+    for (const formats of [['Dvd'], ['BluRay'], ['BluRay', 'Dvd'], ['Dvd', 'Iso']]) {
+      const wanted = rows.filter(row => !row.ProviderIds && (formats.includes(row.VideoType)
+        || row.IsoType && formats.includes(row.IsoType))).map(row => row.Id);
+      const before = calls.length;
+      const first = await read(0, formats);
+      assert.equal(first.next, 7);
+      assert.equal(first.total, wanted.length);
+      assert.deepEqual(first.entries.map(row => row.id), wanted.slice(0, 7));
+      if (nativeImages || !nullable && formats.includes('Iso')) assert.equal(calls.length, before + 1);
+      if (!nativeImages && !formats.includes('Iso')) assert.ok(calls.slice(before).some(call =>
+        call.query.get('VideoTypes') === 'Iso' && call.query.get('EnableImages') === 'false'));
+      const last = await read(wanted.length - 4, formats);
+      assert.equal(last.next, null);
+      assert.equal(last.total, wanted.length);
+      assert.deepEqual(last.entries.map(row => row.id), wanted.slice(-4));
+    }
+  }
+});
+
 test('Emby disc options require scoped matches and reject replies ignoring a previously supported filter', async () => {
   for (const mode of ['supported', 'ignored', 'rejected', 'offline']) {
     let ignore = mode === 'ignored';

@@ -178,6 +178,13 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
     assert.deepEqual(await discs(['Blu-ray']), []);
     assert.deepEqual(await discs(['DVD']), [isoTitle, dvdTitle]);
     assert.deepEqual(await discs(['ISO']), [isoTitle]);
+    for (const [offset, expected] of [isoTitle, dvdTitle].entries()) {
+      const page = await source.libraryPage(model.revision, { ...scope, filters: { discFormats: select('discFormats', 'DVD') },
+        sort: 'title', offset, limit: 1 });
+      assert.deepEqual(page.entries.map(row => row.title), [expected]);
+      assert.equal(page.total, 2);
+      assert.equal(page.next, offset ? null : 1);
+    }
   } else {
     assert.ok(!formats.some(row => row.label === 'Blu-ray'));
     for (const row of formats) {
