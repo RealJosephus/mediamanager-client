@@ -34,11 +34,11 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
   const [playing, setPlaying] = useState<{ file?: File; item: OpenedDownload }>();
-  const { entries, failed: loadFailed, refresh, retry, retrying } = useDownloadEntries(source, [slot.slotId], () => setPlaying(undefined));
+  const { entries, failed: loadFailed, refresh, retry, retrying } = useDownloadEntries(source, [slot.slotId], { active: !playing });
   const [checkFailed, setCheckFailed] = useState(false);
   const [checkRevision, checkAgain] = useState(0);
   useEffect(() => {
-    if (source.host) return;
+    if (source.host || playing) return;
     let active = true, checking = false;
     async function inspect() {
       if (document.hidden || checking) return;
@@ -53,11 +53,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     void inspect();
     document.addEventListener('visibilitychange', inspect);
     return () => { active = false; document.removeEventListener('visibilitychange', inspect); };
-  }, [source, slot.slotId, refresh, checkRevision]);
-  useLayoutEffect(() => {
-    if (playing && !entries?.some(entry => entry.state === 'ready' && entry.revision === playing.item.playbackRevision
-      && matchesDownload(entry.item, playing.item))) setPlaying(undefined);
-  }, [playing, entries]);
+  }, [source, slot.slotId, refresh, checkRevision, playing]);
   const [actionFailed, setActionFailed] = useState<{ key: string; changed: boolean }>();
   const [opening, setOpening] = useState<string>();
   const [confirm, setConfirm] = useState<DownloadEntry>();

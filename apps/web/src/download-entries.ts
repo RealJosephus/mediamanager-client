@@ -15,7 +15,8 @@ export function matchesDownload(item: DownloadKey & { mediaSourceId?: string }, 
 }
 
 /** Downloads, detail actions and local search must see the same transitions, including other tabs. */
-export function useDownloadEntries(source: Source, slots: readonly string[], interrupt?: () => void) {
+export function useDownloadEntries(source: Source, slots: readonly string[],
+  { active = true, interrupt }: { active?: boolean; interrupt?: () => void } = {}) {
   const scope = JSON.stringify(slots);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [retrying, setRetrying] = useState(false);
@@ -33,6 +34,9 @@ export function useDownloadEntries(source: Source, slots: readonly string[], int
     setRetrying(false);
   }, [source, scope]);
   useEffect(() => {
+    // Keep the hidden list and its focus target while playback owns the
+    // subscription. Refresh it immediately when the user returns.
+    if (!active) return;
     const ids = JSON.parse(scope) as string[];
     if (!ids.length) { setSnapshot(undefined); return; }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -51,14 +55,14 @@ export function useDownloadEntries(source: Source, slots: readonly string[], int
       channel?.close();
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [refresh, scope]);
+  }, [refresh, scope, active]);
   // Native transfers and a killed browser worker may stop without broadcasting a change.
   useEffect(() => {
     const busy = entries?.some(transferring);
-    if (!entries || !busy && !source.host) return;
+    if (!active || !entries || !busy && !source.host) return;
     const timer = setTimeout(() => { if (!document.hidden) void refresh(); }, source.host && busy ? 700 : 2500);
     return () => clearTimeout(timer);
-  }, [source, entries, refresh]);
+  }, [source, entries, refresh, active]);
   return { entries, failed: current?.failed, refresh, retrying,
     retry() { setRetrying(true); void refresh(); } };
 }

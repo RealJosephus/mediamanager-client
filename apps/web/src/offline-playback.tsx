@@ -15,6 +15,7 @@ import { preparePlaybackAudio } from './browser-levels';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
 import type { DownloadEntry, OpenedDownload } from './offline-media';
+import { matchesDownload, useDownloadEntries } from './download-entries';
 import { followsDownload } from '@mediamanager/app-state/offline-editions';
 import { LibraryHeading } from './library-heading';
 import { StatisticsPanel } from './playback-statistics';
@@ -77,6 +78,13 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
   onNext?(released: Promise<void>): void;
 }) {
   const t = useMessages();
+  // Follow the file actually on screen. The first file may already have
+  // been removed by another tab while a subsequent part is playing.
+  const { entries } = useDownloadEntries(source, [item.slotId], { interrupt: back });
+  useLayoutEffect(() => {
+    if (entries && !entries.some(entry => entry.state === 'ready' && entry.revision === item.playbackRevision
+      && matchesDownload(entry.item, item))) back();
+  }, [entries, item, back]);
   const surface = useRef<HTMLDivElement>(null);
   const playButton = useRef<HTMLButtonElement>(null);
   const active = useRef<{ controller: AbortController; player?: LibraryPlayer } | null>(null);

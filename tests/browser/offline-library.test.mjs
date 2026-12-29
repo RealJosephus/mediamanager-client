@@ -196,6 +196,8 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
     await page.close();
     await context.setOffline(true);
     const offline = await library();
+    const controls = await library();
+    await button(part(controls, 1), 'Play offline').waitFor();
     await button(part(offline, 1), 'Play offline').click();
     const decoded = width => offline.waitForFunction(width => {
       const video = document.querySelector('video');
@@ -206,6 +208,24 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
     await decoded(160);
     assert.equal(await offline.locator('video').count(), 1);
     assert.equal(await offline.getByRole('alert').count(), 0);
+    await button(offline, 'Pause').click();
+    const removePart = async number => {
+      await button(part(controls, number), 'Remove download').click();
+      const dialog = controls.getByRole('alertdialog');
+      await dialog.getByText('Part ' + number + ' of 2', { exact: false }).waitFor();
+      await button(dialog, 'Remove download').click();
+      await part(controls, number).waitFor({ state: 'detached' });
+    };
+    await removePart(1);
+    const at = await offline.locator('video').evaluate(video => video.currentTime);
+    await button(offline, 'Play').click();
+    await offline.waitForFunction(at => {
+      const video = document.querySelector('video');
+      return video?.videoWidth === 160 && video.currentTime > at + 1 && !video.error;
+    }, at);
+    await removePart(2);
+    await offline.locator('video').waitFor({ state: 'detached' });
+    await offline.getByText('No downloads for this account.', { exact: true }).waitFor();
     assert.deepEqual(downloads.slice().sort(), [edition, edition, tailId, tailId, tailId]);
     assert.deepEqual(unexpected, []);
     return;
