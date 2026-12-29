@@ -1261,6 +1261,48 @@ test('a late crash report from the previous page cannot close a new video on the
   await api.closeTab(tabId);
 });
 
+test('revoking a workspace retires its live tabs, pending profile and first effect write', { timeout: 5000 }, async () => {
+  const { transport, storage, commands } = environment();
+  const owner = new AbortController();
+  const registering = Promise.withResolvers<void>(), marking = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const closed: string[] = [];
+  transport.signal = owner.signal;
+  transport.frames = { initialization: '', async inspect() { return { status: 'available' }; },
+    async select() { return { active: true, protectedContentBypassed: false }; }, close(id) { closed.push(id); } };
+  transport.storage = slot => {
+    const scoped = storage(slot);
+    return { ...scoped, async set(key, value) {
+      if (slot === 'web-index' || key.startsWith('@host/playback-plugins/')) {
+        (slot === 'web-index' ? registering : marking).resolve();
+        await finish.promise;
+      }
+      await scoped.set(key, value);
+    } };
+  };
+  transport.playbackPlugins = { storage: id => storage(id), async clear() {} };
+  const host = await createWebEngine(transport), api = host.controller;
+  const { tabId } = await api.openTab({ url: 'https://movie.example/' });
+  await api.readTab(tabId);
+  const id = 'a'.repeat(32), plugin = 'independent-shader';
+  const added = api.ensureProfile(id, { label: 'Movies' });
+  const saved = host.playbackProfile('default').storage(plugin).set('level', 'stale');
+  await Promise.all([registering.promise, marking.promise]);
+  owner.abort();
+  assert.equal(host.ownsTab(tabId, 'default'), false);
+  assert.equal(host.ownsProfile('default'), false);
+  assert.deepEqual(closed, [tabId]);
+  finish.resolve();
+  await Promise.all([assert.rejects(added, { name: 'AbortError' }), assert.rejects(saved, /closed/)]);
+  assert.equal(host.ownsProfile(id), false);
+  assert.equal(await storage(plugin).get('level'), null);
+  await assert.rejects(api.readTab(tabId), /closed/);
+  await assert.rejects(api.deleteProfile(id), { name: 'AbortError' });
+  await assert.rejects(api.listProfiles(), { name: 'AbortError' });
+  await assert.rejects(host.present(), { name: 'AbortError' });
+  await assert.rejects(createWebEngine(transport), { name: 'AbortError' });
+  assert.deepEqual(commands.map(item => item.operation), ['open', 'read']);
+});
+
 test('profile deletion drains dispatched writes and closes a late native tab before the name can be reused', { timeout: 5000 }, async () => {
   const { transport, storage, commands, pages } = environment();
   const id = 'a'.repeat(32), other = 'b'.repeat(32);

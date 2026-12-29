@@ -47,6 +47,8 @@ function lifetime() {
  * the next destructive step in the same catalog as the profile. A failed
  * removal stays unavailable until that step and all following ones commit. */
 export async function createWebProfiles(transport: WebEngineTransport) {
+  const { signal } = transport;
+  signal?.throwIfAborted();
   // A separate private process has no access to the normal partition catalog,
   // including pending removals. A regular window can still own both types.
   const registry = transport.privateWindow ? privateStorage() : transport.storage('web-index');
@@ -58,7 +60,10 @@ export async function createWebProfiles(transport: WebEngineTransport) {
   const removing = new Set<string>();
   let catalog = Promise.resolve();
   function edit<T>(operation: () => Promise<T>) {
-    const next = catalog.then(operation);
+    const next = catalog.then(() => {
+      signal?.throwIfAborted();
+      return operation();
+    });
     catalog = next.then(() => {}, () => {});
     return next;
   }
@@ -68,6 +73,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
     await registry.set('profiles', JSON.stringify(list));
   }
   function register(profile: Saved) {
+    signal?.throwIfAborted();
     const id = profile.profileId;
     records.set(id, Object.freeze(profile));
     if (!profile.cleanup) {
@@ -89,7 +95,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
   }
   function current(id: string) {
     const life = lives.get(id);
-    if (!life || life.signal.aborted) throw Error('Unknown profile or profile closed');
+    if (!life || life.signal.aborted || signal?.aborted) throw Error('Unknown profile or profile closed');
     return life;
   }
   function playbackProfile(profileId: string): WebPlaybackProfile {
@@ -149,6 +155,7 @@ export async function createWebProfiles(transport: WebEngineTransport) {
     });
   };
   async function remove(id: string, retire?: () => void) {
+    signal?.throwIfAborted();
     const profile = records.get(id);
     if (!profile || profile.builtInDefault || removing.has(id)) throw Error('Cannot remove this profile');
     removing.add(id);
@@ -169,7 +176,8 @@ export async function createWebProfiles(transport: WebEngineTransport) {
       // before disposal, including a tab which has not returned its handle.
       await life?.drain();
       if (profile.cleanup !== 'storage') {
-        await transport.request({ operation: 'deleteProfile', profileId: id });
+        signal?.throwIfAborted();
+        await transport.request({ operation: 'deleteProfile', profileId: id }, signal);
         if (!profile.ephemeral) await edit(async () => {
           const marked: Saved = { ...profile, cleanup: 'storage' };
           await persist(id, marked);
@@ -177,16 +185,20 @@ export async function createWebProfiles(transport: WebEngineTransport) {
         });
       }
       if (!profile.ephemeral) {
+        signal?.throwIfAborted();
         if (transport.playbackPlugins) {
           const index = transport.storage('web-' + id);
           for (const key of await index.listKeys()) {
             if (!key.startsWith(effectMarker)) continue;
             const plugin = key.slice(effectMarker.length);
             if (!effectId.test(plugin)) throw Error('Invalid playback plugin');
+            signal?.throwIfAborted();
             await transport.playbackPlugins.clear(plugin, id);
           }
         }
+        signal?.throwIfAborted();
         await transport.clear('web-' + id);
+        signal?.throwIfAborted();
         await transport.clear('scripts-' + id);
       }
       await edit(async () => {
@@ -200,9 +212,19 @@ export async function createWebProfiles(transport: WebEngineTransport) {
     // One damaged partition must not take away the default workspace.
     if (cleanup) await remove(profileId).catch(() => {});
   }
+  // Closing an activation revokes retained host handles just like deleting a
+  // profile, but preserves the catalog and durable scopes for the next owner.
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort', () => {
+    profiles.clear();
+    stores.clear();
+    for (const life of lives.values()) life.close();
+    lives.clear();
+  }, { once: true });
   return {
     profiles, stores, current, ensure, remove, removing, playbackProfile,
     async list() {
+      signal?.throwIfAborted();
       return [...records.values()].map(({ profileId, label, ephemeral }) => profiles.get(profileId)
         ?? Object.freeze({ profileId, label, ephemeral, removalPending: true as const }));
     },

@@ -167,7 +167,10 @@ export async function nativeWorkspaces(host: LibraryHost) {
           grant.close();
           const disposed = activation?.disposeAll();
           try { await playback?.(); }
-          finally { await disposed; await stage?.close(); }
+          finally {
+            try { await disposed; }
+            finally { await stage?.close(); }
+          }
         })();
       }
       function abort() {
@@ -194,6 +197,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
         const engine = stage && capabilities && await createWebEngine({
+          signal,
           frames: video && media ? { ...video.frames, initialization: [media.initialization, video.frames.initialization,
             browserPolicy?.initialization].filter(Boolean).join('\n') } : undefined,
           viewportPolicy,
@@ -214,7 +218,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
             lifetime.throwIfAborted();
             const label = profile.builtInDefault ? message('home:default') :
               profile.ephemeral ? message('workspace:scriptPrivateProfile') : profile.label;
-            return createScriptProfile({ ...profile, label }, store, { signal: AbortSignal.any([signal, lifetime]), confirm, http: scriptHttp, exchange: stage.exchange });
+            return createScriptProfile({ ...profile, label }, store, { signal: lifetime, confirm, http: scriptHttp, exchange: stage.exchange });
           } : undefined,
           storage: slot => scopedStorage(host, pluginId, slot),
           playbackPlugins: workspaceEffectStorage(host, pluginId),
@@ -226,6 +230,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
           scopedWebEngine: (owner, slot) => owner === pluginId && slot === 'default' ? engine?.controller : undefined,
         });
         await activation.setPluginEnabled(pluginId, true);
+        signal.throwIfAborted();
         session = await activation.openWorkspace(pluginId, initialMedia ? { initialMedia } : {});
         signal.throwIfAborted();
         const playbackProfiles = new Map<string, {
@@ -385,8 +390,7 @@ export async function nativeWorkspaces(host: LibraryHost) {
             });
           },
           async close() {
-            await playback?.();
-            try { await session?.dispose(); }
+            try { await playback?.(); await session?.dispose(); }
             finally { await shutdown(); }
           },
         };

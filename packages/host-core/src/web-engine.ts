@@ -25,6 +25,8 @@ export interface WebPlaybackProfile {
 }
 
 export interface WebEngineTransport {
+  /** The owning workspace activation, including any borrowed page adapters. */
+  signal?: AbortSignal;
   performance?: {
     initialization: string;
     status: NonNullable<WebEngineController['browserPerformance']>;
@@ -206,6 +208,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
     } catch { return false; }
   }
   const catalog = await createWebProfiles(transport);
+  const { signal } = transport;
+  signal?.throwIfAborted();
   const { profiles, stores, removing: removalPending } = catalog;
   const tabs = new Map<string, WebEngineTabViewport>();
   const frameRequests = new Map<string, AbortController>();
@@ -384,6 +388,15 @@ export async function createWebEngine(transport: WebEngineTransport) {
     tabs.delete(id);
     if (visible === id) { visible = undefined; previous = undefined; }
   }
+  signal?.addEventListener('abort', () => {
+    for (const id of tabs.keys()) {
+      closeFrames(id);
+      forgetTab(id);
+    }
+    for (const owner of scriptProfiles.values()) owner.shutdown();
+    scriptProfiles.clear();
+    openingScripts.clear();
+  }, { once: true });
   function changePage<T>(id: string, operation: (profileId: string) => Promise<T>) {
     discardDocument(id);
     // Order only the native navigation commands. Neither page loads nor
@@ -529,8 +542,10 @@ export async function createWebEngine(transport: WebEngineTransport) {
       await profileRequest(profileId, { operation: 'forgetDownload', profileId, id });
     },
     async setFilterRules(text) {
+      signal?.throwIfAborted();
       if (typeof text !== 'string' || text.length > 24 * 1024 * 1024 || text.includes('\0')) throw Error('Invalid filter list');
-      const { ruleCount } = await transport.request<{ ruleCount: number }>({ operation: 'setFilterRules', text });
+      const { ruleCount } = await transport.request<{ ruleCount: number }>({ operation: 'setFilterRules', text }, signal);
+      signal?.throwIfAborted();
       if (!Number.isSafeInteger(ruleCount) || ruleCount < 0 || (ruleCount === 0) !== (text === '')) throw Error('Filter update failed');
       return { ruleCount };
     },
@@ -601,7 +616,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
           acceptLanguage: languages && languageHeader(languages),
           initialization: [languages && transport.documentScripts && languageScript(languages), !policy && transport.performance?.initialization,
             transport.frames?.initialization,
-            program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined });
+            program?.initialization, originalPage ? undefined : policy?.program?.(mode) ?? policy?.initialization].filter(Boolean).join('\n') || undefined }, signal);
         try { check(); program?.start(); }
         catch (reason) { await transport.request({ operation: 'close', tabId }); throw reason; }
         view.adblockPaused = paused(profileId, view.url);
@@ -757,6 +772,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
       return performance.idle(id, url);
     };
     controller.browserPerformance = async ({ activeTab, energy, preload }) => {
+      signal?.throwIfAborted();
       const view = activeTab ? tab(activeTab) : undefined;
       const disabled = !view || view.loading || view.crashed || profiles.get(view.profileId)?.ephemeral || !view.url.startsWith('https:');
       return performance.status({ activeTab, energy, preload: disabled ? 'off' : preload });
@@ -864,6 +880,7 @@ export async function createWebEngine(transport: WebEngineTransport) {
     ownsTab: (tabId: string, profileId: string) => tabs.get(tabId)?.profileId === profileId,
     ownsProfile: (id: string) => profiles.has(id),
     async present(tabId?: string, bounds?: ViewportBounds, occluded = !tabId) {
+      signal?.throwIfAborted();
       if (tabId) {
         tab(tabId);
         if (!bounds && !occluded) throw Error('Missing viewport bounds');
@@ -871,7 +888,8 @@ export async function createWebEngine(transport: WebEngineTransport) {
       if (visible && visible !== tabId) closeFrames(visible);
       const next = JSON.stringify([bounds, occluded]);
       if (visible === tabId && next === previous) return;
-      await transport.request({ operation: 'present', tabId, bounds, occluded, pauseMedia: !tabId });
+      await transport.request({ operation: 'present', tabId, bounds, occluded, pauseMedia: !tabId }, signal);
+      signal?.throwIfAborted();
       visible = tabId;
       previous = next;
     },

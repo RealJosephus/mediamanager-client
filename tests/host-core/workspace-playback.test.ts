@@ -24,8 +24,10 @@ test('workspace effects retain settings only for the same plugin, workspace and 
     };
     const controller = new AbortController();
     const stop: (() => void)[] = [];
+    let closed = false;
     function close() {
-      if (controller.signal.aborted) return;
+      if (closed) return;
+      closed = true;
       controller.abort();
       for (const disconnect of stop) disconnect();
       raw.close();
@@ -55,6 +57,7 @@ test('workspace effects retain settings only for the same plugin, workspace and 
       },
     };
     const engine = await createWebEngine({
+      signal: controller.signal,
       namedProfiles: true, privateProfiles: true, privateWindow,
       async request<T>() { return undefined as T; },
       storage: slot => store.scopedPluginStorage(workspaceId, slot),
@@ -72,7 +75,7 @@ test('workspace effects retain settings only for the same plugin, workspace and 
         effect: (plugin: string) => playbackPluginStorage(services.store, plugin, id),
       };
     }
-    return { close, bind, api: engine.controller, db, store };
+    return { close, revoke: () => controller.abort(), bind, engine, api: engine.controller, db, store };
   }
   const first = await open();
   await first.api.ensureProfile(profileId, { label: 'Movies' });
@@ -89,8 +92,25 @@ test('workspace effects retain settings only for the same plugin, workspace and 
   await first.bind(secret).effect('independent-shader').set('level', 'private');
   assert.equal(await first.bind(secret).effect('independent-shader').get('level'), 'private');
   assert.equal(first.db.query("SELECT * FROM plugin_storage WHERE value = 'private'").length, 0);
-  first.close();
+  // Keep the database and ports live: closing either would hide stale access
+  // through handles retained by the reader, effect worker or settings panel.
+  const book = first.engine.readerStorage(profileId, 'c'.repeat(32));
+  const preferences = first.engine.shaderPreferences(profileId);
+  const effect = first.engine.playbackProfile(profileId);
+  const privateEffect = first.engine.playbackProfile(secret);
+  const settings = effect.storage('independent-shader');
+  await book.set('position', '1');
+  first.revoke();
   assert.ok(regular.owner.lifetime.aborted);
+  assert.ok(effect.signal.aborted);
+  assert.ok(privateEffect.signal.aborted);
+  assert.throws(() => first.engine.playbackProfile(profileId), /closed/);
+  await assert.rejects(shader.get('level'));
+  await assert.rejects(settings.set('level', 'stale'), /closed/);
+  await assert.rejects(book.set('position', 'stale'), /closed/);
+  await assert.rejects(preferences.write({ allowSdr: true, provider: 'color', preset: 'scale', values: {} }), /closed/);
+  await assert.rejects(first.api.ensureProfile(secret, { label: 'New', ephemeral: true }), { name: 'AbortError' });
+  first.close();
 
   const other = await open('browser-two');
   await other.api.ensureProfile(profileId, { label: 'Movies' });
@@ -113,6 +133,8 @@ test('workspace effects retain settings only for the same plugin, workspace and 
 
   const reopened = await open();
   assert.equal(await reopened.bind('default').effect('independent-shader').get('level'), '2');
+  assert.equal(await reopened.engine.readerStorage(profileId, 'c'.repeat(32)).get('position'), '1');
+  assert.equal((await reopened.engine.shaderPreferences(profileId).read()).allowSdr, false);
   assert.throws(() => reopened.bind(secret), /closed/);
   const saved = reopened.bind(profileId);
   assert.equal(await saved.effect('independent-shader').get('level'), '3');
