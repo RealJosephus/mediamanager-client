@@ -150,6 +150,7 @@ test('shared administrator translations preserve placeholders, user data and ser
 test('switching languages updates source-specific forms and feedback without translating identifiers or names', async () => {
   const id = 'a'.repeat(32), folder = 'b'.repeat(32), name = 'Read only', path = '/Films/{name}';
   const profile = { id: 'EDGE', url: 'https://proxy.example/', separateKey: true };
+  let checkResult = 'verified';
   const request = async (route: string) => {
     if (route === 'System/Configuration') return Response.json({ ServerName: name });
     if (route === 'Backup') return Response.json([{ Path: 'Daily.zip', DateCreated: '2025-03-26T14:35:22Z',
@@ -158,7 +159,7 @@ test('switching languages updates source-specific forms and feedback without tra
       revision: 'one', streamProxy: { selected: 'EDGE', profiles: [profile] }, matroskaProxy: { mode: 'external', profile: 'EDGE' },
       mounts: [{ path, instanceId: name, writes: ['create'], available: true, caseSensitive: true, streamDelivery: [] }],
     } });
-    if (route === 'Storage/Status?checkProxy=EDGE&revision=one') return Response.json({ revision: 'one', id: 'EDGE', result: 'verified' });
+    if (route === 'Storage/Status?checkProxy=EDGE&revision=one') return Response.json({ revision: 'one', id: 'EDGE', result: checkResult });
     if (route === 'Plugins') return Response.json([{ Id: id, Name: name }]);
     if (route === 'Plugins?includeNodeDetails=true') return Response.json([]);
     if (route === 'Users/' + id + '?includeSubtitlePermissions=true') return Response.json({ Id: id, Name: name, Configuration: {},
@@ -189,6 +190,11 @@ test('switching languages updates source-specific forms and feedback without tra
     assert.equal(view.values['proxyProfile.EDGE'], tr('Separate encryption key set'));
     const checked = await session.performAdminAction('checkProxy.EDGE', {}, view.baselineSnapshot);
     assert.equal(checked.message, profile.url + ' · ' + tr('Signing and encryption keys verified.'));
+    checkResult = 'incompatible';
+    const old = await session.performAdminAction('checkProxy.EDGE', {}, view.baselineSnapshot);
+    assert.equal(old.outcome, 'blocked');
+    assert.equal(old.message, profile.url + ' · ' + tr('The keys are valid. Update the external proxy to support MKV window tickets.'));
+    checkResult = 'verified';
     for (const content of ['Database', 'Metadata', 'Subtitles', 'Timeline previews']) {
       assert.ok(Object.hasOwn(adminLabels, content));
       assert.ok(String(view.values['manifest.0']).includes(tr(content)));

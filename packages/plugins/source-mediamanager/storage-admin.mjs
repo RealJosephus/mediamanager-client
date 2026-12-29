@@ -17,6 +17,7 @@ const checks = new Map([
 ]);
 const proxyChecks = new Map([
   ['verified', 'Signing and encryption keys verified.'], ['rejected', 'The proxy rejected the signed check.'],
+  ['incompatible', 'The keys are valid. Update the external proxy to support MKV window tickets.'],
   ['invalid-response', 'The proxy did not return the expected verification code.'],
   ['timeout', 'Proxy check timed out.'], ['unavailable', 'Proxy unavailable.'],
 ]);
