@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { chromium, webkit } from 'playwright';
 import { compileViewportPolicy } from '../../packages/host-core/src/web-viewport.ts';
+import { viewportPlayback } from '../../apps/web/src/viewport-playback.ts';
 import { portablePlugin } from '../../tools/portable-plugin.mjs';
 import { sitePlayerSource } from '../../tools/viewport-player.mjs';
 
@@ -17,7 +18,7 @@ const video = '<div id="bilibili-player"><div class="bpx-player-container"><vide
 const watch = 'https://www.bilibili.com/video/av123/';
 const button = '[data-mm-theater-toggle]';
 
-test('a native video handoff reserves the matching stream before the first frame and keeps page controls usable', async t => {
+async function inlinePage(t) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 900, height: 640 } });
@@ -44,6 +45,76 @@ test('a native video handoff reserves the matching stream before the first frame
     return offer.id;
   }, binding);
   assert.ok(id);
+  return { page, native, binding, id };
+}
+
+test('revocation joins an in-flight tab switch and releases the real page despite missing renderer replies', { timeout: 20000 }, async t => {
+  const { page, native, binding } = await inlinePage(t);
+  const owner = new AbortController();
+  const stale = Promise.withResolvers(), detached = Promise.withResolvers();
+  const updating = Promise.withResolvers(), finish = Promise.withResolvers();
+  const opened = [], unexpected = [], layout = [], visibility = [], actions = [];
+  let decoder;
+  await page.waitForFunction(binding => {
+    window[binding](null);
+    return Object.hasOwn(document.querySelector('video'), 'play');
+  }, binding);
+  const delayedOffer = await page.evaluate(binding => window[binding](null), binding);
+  assert.ok(delayedOffer);
+  await page.locator('video').evaluate(node => node.play());
+  const present = viewportPlayback({
+    async exchange(tab, script) {
+      if (tab === 'stalled') return stale.promise;
+      if (tab !== 'movie') { unexpected.push(tab); return; }
+      const reply = await page.evaluate(script);
+      // The WebView runs the script and loses the callback during teardown.
+      if (script.includes('"release":true')) return detached.promise;
+      return reply;
+    },
+    async request({ tabId, bounds }) { layout.push([tabId, bounds?.height ?? null]); },
+  }, native.playback, {
+    signal: owner.signal,
+    visible(active) { visibility.push(active); },
+    async open(movie, signal, _failed, _track, site) {
+      decoder = signal;
+      opened.push([site.tabId, site.url, movie.url, movie.startPaused]);
+      return {
+        state: () => ({ duration: 40, time: 0, paused: true }),
+        levels: { async update() { updating.resolve(); await finish.promise; } },
+        async play() { actions.push('play'); },
+        async seek() { actions.push('seek'); },
+        async destroy() { actions.push('destroy'); },
+      };
+    },
+  });
+  t.after(async () => { owner.abort(); finish.resolve(); stale.resolve(); detached.resolve(); await present(); });
+  await present('stalled');
+  await present('movie');
+  await updating.promise;
+  stale.resolve(delayedOffer);
+  assert.equal(await page.locator('html[data-mm-inline]').count(), 1);
+  const switching = present('next');
+  owner.abort();
+  let returned = false;
+  const closing = present().then(() => { returned = true; });
+  await Promise.resolve();
+  assert.equal(returned, false);
+  assert.ok(decoder.aborted);
+  finish.resolve();
+  await Promise.all([switching, closing]);
+  // Neither a late menu reveal nor a completed switch can resurrect the owner.
+  await present('movie');
+  assert.deepEqual(opened, [['movie', watch, 'https://media.bilivideo.com/42/audio', true]]);
+  assert.deepEqual(actions, ['destroy']);
+  assert.deepEqual(layout, [['movie', 360], ['movie', null]]);
+  assert.deepEqual(visibility.slice(-2), [true, false]);
+  assert.deepEqual(unexpected, []);
+  await page.locator('html[data-mm-inline]').waitFor({ state: 'detached' });
+  assert.ok(await page.locator('video').evaluate(node => !Object.hasOwn(node, 'play') && !node.hasAttribute('data-mm-inline-video')));
+});
+
+test('a native video handoff reserves the matching stream before the first frame and keeps page controls usable', async t => {
+  const { page, binding, id } = await inlinePage(t);
   await page.waitForFunction(({ binding, id }) => {
     const response = window[binding]({ id, take: true });
     return response && JSON.parse(response).bounds?.height === 360;

@@ -192,7 +192,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
             grant.rules, grant.read, undefined, locale, __MM_SITE_PLAYER__, capabilities.inlineVideo).catch(() => undefined) : undefined;
         signal.throwIfAborted();
         const nativePlayback = (viewportPolicy ?? browserPolicy)?.playback;
-        if (stage && nativePlayback) playback = (await import('./viewport-playback')).viewportPlayback(stage, nativePlayback);
+        if (stage && nativePlayback) {
+          const [{ viewportPlayback }, { openNative }] = await Promise.all([import('./viewport-playback'), import('./native-library-playback')]);
+          signal.throwIfAborted();
+          playback = viewportPlayback(stage, nativePlayback, {
+            signal, open: openNative, visible: active => document.documentElement.toggleAttribute('data-mm-site-video', active),
+          });
+        }
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);
         signal.throwIfAborted();
         const media = stage && video ? viewportMedia(stage.exchange) : undefined;
@@ -375,6 +381,8 @@ export async function nativeWorkspaces(host: LibraryHost) {
               }
               const format = operation === 'read' ? bookFormat(file.fileName) : undefined;
               if (operation === 'read' && (!format || file.receivedBytes <= 0)) throw Error('Book no longer available');
+              await playback?.();
+              lifetime.throwIfAborted();
               if (media) await media.present({ pauseMedia: true, occluded: true }, () => engine.present());
               else await engine.present();
               lifetime.throwIfAborted();
