@@ -158,7 +158,6 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
   const selection = applyFilters(params, filters, { variant, modern, native, extendedVideo });
   if (selection === 'empty') return { entries: [], next: null };
   if (native && selection === 'media') path = 'emby/' + path;
-  if (filters.ultraHd) params.set('Is4K', 'true');
   if (view.collectionGrouping === 'optional' && typeof filters.groupCollections === 'boolean') {
     params.set('GroupItemsIntoCollections', String(filters.groupCollections));
   }

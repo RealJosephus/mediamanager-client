@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { TVPhotoLightbox } from './TVPhotoLightbox';
-import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes,
+import { catalogCount, catalogEmpty, catalogIdentifiers, catalogShapes, catalogSizes, catalogVideoChoices,
   routeViews, searchLayout, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type CatalogCard, type HomeClient, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, type SearchGroupStore, type SearchScopeSelection } from '@mediamanager/app-state/search-scope';
@@ -63,6 +63,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
     text: identifiers ? undefined : term, identifiers, limit: catalogPageSize, letter,
     sourceIds: search ? scope.selected : undefined }, true, visitFolder, !!draft);
   const { facets } = pages;
+  const video = catalogVideoChoices(pages.targets, t);
   const applied = appliedFilters(facets.menus);
   const indexVisible = !actions.merged && !!pages.alphabet;
   const results = search && searchLayout(pages.entries, currentGroup);
@@ -221,7 +222,10 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               disabled={false} selected={draft[name] ?? []} choices={choices}
               choose={next => edit({ ...draft, [name]: next.length ? next : undefined })} />)}
             {film && <>
-              <Action label={t('catalog:ultra')} toggle checked={!!draft.ultraHd} press={() => edit({ ...draft, ultraHd: !draft.ultraHd || undefined })} />
+              {!!video.resolutions.length && <TVChoices label={t('catalog:resolution')} disabled={false} choices={video.resolutions}
+                selected={[draft.resolution ?? 'any']} choose={next => edit({ ...draft, resolution: video.resolution(next[0]) })} />}
+              {!!video.features.length && <TVChoices label={t('catalog:featureList')} multiple disabled={false} choices={video.features}
+                selected={draft.videoFeatures ?? []} choose={next => edit({ ...draft, videoFeatures: video.selected(next) })} />
               {pages.targets.every(v => v.view?.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
             </>}

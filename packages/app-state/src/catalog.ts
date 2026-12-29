@@ -8,6 +8,7 @@ import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { facetNames, facetTitles, useLibraryFilters } from './catalog-filters.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
 import { accountChoices } from './accounts.ts';
+import type { SourceLibraryFeature, SourceLibraryResolution, SourceLibraryView } from '@mediamanager/plugin-sdk';
 
 type Folder = { id: string; title: string };
 export type LibraryRoute = {
@@ -125,6 +126,33 @@ export function useCatalogLayout(tab?: SourceLibraryTab, fallback?: SourceCardSh
   return { shape: current?.shape ?? catalogShape(tab, fallback), size: current?.size ?? 0, change };
 }
 
+const resolutionLabels = {
+  sd: 'catalog:sd', hd: 'catalog:hd', '720p': 'catalog:hd720', '1080p': 'catalog:hd1080', '4k': 'catalog:ultra',
+} as const satisfies Record<SourceLibraryResolution, string>;
+const featureLabels = {
+  subtitles: 'catalog:subtitleMode', trailers: 'catalog:trailers', extras: 'catalog:featureExtras',
+  themeAudio: 'catalog:featureSongs', themeVideo: 'catalog:featureVideos', stereoscopic: 'catalog:stereoscopic',
+} as const satisfies Record<SourceLibraryFeature, string>;
+
+/** Offer only conditions that every source in the active view can enforce. */
+export function catalogVideoChoices(targets: readonly { view?: SourceLibraryView }[], t: typeof message) {
+  const resolutions = (Object.keys(resolutionLabels) as SourceLibraryResolution[])
+    .filter(value => targets.length && targets.every(target => target.view?.resolutions?.includes(value)))
+    .map(value => ({ value, label: t(resolutionLabels[value]) }));
+  const features = (Object.keys(featureLabels) as SourceLibraryFeature[])
+    .filter(value => targets.length && targets.every(target => target.view?.videoFeatures?.includes(value)))
+    .map(value => ({ value, label: t(featureLabels[value]) }));
+  return {
+    resolutions: resolutions.length ? [{ value: 'any' as const, label: t('catalog:any') }, ...resolutions] : [],
+    features,
+    resolution: (selection: string | undefined) => resolutions.find(row => row.value === selection)?.value,
+    selected(selection: readonly string[]) {
+      const values = features.filter(row => selection.includes(row.value)).map(row => row.value);
+      return values.length ? values : undefined;
+    },
+  };
+}
+
 /** Describe only the editable filters. Genre, person and folder constraints belong to the route. */
 export function catalogFilters(filters: Filters, t: typeof message, prefix?: string,
   menus: ReturnType<typeof useLibraryFilters>['menus'] = []) {
@@ -140,7 +168,9 @@ export function catalogFilters(filters: Filters, t: typeof message, prefix?: str
     const labels = values.map(value => choices?.find(item => item.value === value)?.label ?? value);
     active.push({ key, label: t(facetTitles[key]) + ' ' + labels.join(', ') });
   }
-  if (filters.ultraHd) active.push({ key: 'ultraHd', label: t('catalog:ultra') });
+  if (filters.resolution) active.push({ key: 'resolution', label: t(resolutionLabels[filters.resolution]) });
+  if (filters.videoFeatures?.length) active.push({ key: 'videoFeatures',
+    label: t('catalog:featureList') + ' ' + filters.videoFeatures.map(value => t(featureLabels[value])).join(', ') });
   if (filters.hdr) active.push({ key: 'hdr', label: t('catalog:hdr') });
   if (filters.groupCollections !== undefined) active.push({ key: 'groupCollections',
     label: t('catalog:group') + ' · ' + t(filters.groupCollections ? 'common:on' : 'common:off') });

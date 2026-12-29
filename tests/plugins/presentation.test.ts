@@ -205,6 +205,30 @@ test('legacy and current library controllers bind their own facet identifiers an
   }
 });
 
+test('movie features are conjunctive and resolution uses each source’s own boundaries', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });
+    const { revision, library } = await session.presentation!({ television: false });
+    const view = library.views.find(view => view.id === b)!;
+    const scope = { viewId: b, tab: connect === emby ? 'videos' as const : 'movies' as const, offset: 0, limit: 48 };
+    const dimensions = { sd: [null, '1199'], hd: ['1200', '2200'], '720p': ['1200', '1799'],
+      '1080p': ['1800', '2200'], '4k': ['3800', null] };
+    assert.deepEqual(view.resolutions, connect === emby ? Object.keys(dimensions) : ['sd', 'hd', '4k']);
+    for (const resolution of view.resolutions!) {
+      await session.libraryPage!(revision, { ...scope, filters: { resolution, videoFeatures: view.videoFeatures } });
+      const { query } = calls.at(-1)!;
+      for (const key of ['HasSubtitles', 'HasTrailer', 'HasSpecialFeature', 'HasThemeSong', 'HasThemeVideo', 'Is3D'])
+        assert.equal(query.get(key), 'true', key);
+      assert.equal(query.get('Is4K'), connect !== emby && resolution === '4k' ? 'true' : null);
+      assert.equal(query.get('IsHD'), connect === emby || resolution === '4k' ? null : String(resolution === 'hd'));
+      assert.deepEqual([query.get('MinWidth'), query.get('MaxWidth')], connect === emby ? dimensions[resolution] : [null, null]);
+    }
+    if (connect !== emby) await assert.rejects(session.libraryPage!(revision, { ...scope, filters: { resolution: '720p' } }), /request/);
+    await session.libraryPage!(revision, scope);
+    assert.ok(![...calls.at(-1)!.query.keys()].some(key => /^(Has|Is3D|IsHD|Is4K|MinWidth|MaxWidth)/.test(key)));
+  }
+});
+
 test('Emby retrieves every page of scoped choices and intersects HDR with selected dynamic ranges', async () => {
   const offsets: number[] = [];
   const { session, calls } = await fixture(emby, { pager(path, query) {

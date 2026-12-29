@@ -8329,7 +8329,7 @@ test('restores a filtered home, browses the selected library and renews an expir
     const fields = [...node.querySelectorAll('.choice-trigger, input')];
     const first = fields[0].getBoundingClientRect();
     const buttons = [...node.querySelectorAll('footer button')].map(button => button.getBoundingClientRect());
-    return fields.length === 13 && fields.every(field => {
+    return fields.length === 15 && fields.every(field => {
       const rect = field.getBoundingClientRect();
       return rect.left === first.left && rect.right === first.right && rect.height === first.height &&
         getComputedStyle(field).borderTopWidth === getComputedStyle(fields[0]).borderTopWidth;
@@ -8407,13 +8407,18 @@ test('restores a filtered home, browses the selected library and renews an expir
   await chooseFilter('Video codec', ['HEVC']);
   await chooseFilter('Dynamic range', ['HDR10']);
   await chooseFilter('Subtitle codec', ['SRT']);
+  await filters.getByRole('button', { name: 'Resolution Any', exact: true }).click();
+  await page.getByRole('listbox', { name: 'Resolution' }).getByRole('option', { name: '4K', exact: true }).click();
+  await chooseFilter('Must include', ['Subtitles', 'Special features']);
   await filters.getByRole('button', { name: 'Apply' }).click();
   const chips = page.locator('.catalog-applied');
   await page.locator('.mm-empty-state').waitFor();
   assert.deepEqual(await chips.locator('bdi').allTextContents(), ['Favorites', 'Genres Drama, History', 'Tags Alpine',
     'Year 1901', 'Parental rating PG, PG-13', 'Audio language English (eng)', 'Subtitle language Japanese (jpn)',
-    'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT']);
+    'Container Matroska', 'Audio codec AAC', 'Audio channel layout Stereo', 'Video codec HEVC', 'Dynamic range HDR10', 'Subtitle codec SRT',
+    '4K', 'Must include Subtitles, Special features']);
   const combined = reads.find(url => url.pathname === '/emby/Items' && url.searchParams.get('Years') === '1901').searchParams;
+  assert.deepEqual(['Is4K', 'HasSubtitles', 'HasSpecialFeature', 'HasTrailer'].map(key => combined.get(key)), ['true', 'true', 'true', null]);
   assert.deepEqual(['Containers', 'AudioCodecs', 'AudioLayouts', 'VideoCodecs', 'ExtendedVideoTypes', 'SubtitleCodecs']
     .map(key => combined.get(key)), ['mkv', 'aac', 'stereo', 'hevc', 'Hdr10', 'subrip']);
   assert.deepEqual(['GenreIds', 'Tags', 'OfficialRatings', 'AudioLanguages', 'SubtitleLanguages', 'IsFavorite'].map(key => combined.get(key)),

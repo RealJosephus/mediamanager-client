@@ -8,7 +8,7 @@ import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-sta
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
-import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
+import { catalogControls, catalogEmpty, catalogFilters, catalogIdentifiers, catalogLanding, catalogShape, catalogTarget, catalogVideoChoices, folderAncestors, folderPath, libraryTabs, libraryTargets, searchFeed, searchLayout, searchTypeSelection, singleFolderDestination,
   type CatalogRoute, type LibraryRoute } from '../../packages/app-state/src/catalog.ts';
 import { readFile } from 'node:fs/promises';
 import { validatePluginManifest } from '../../packages/plugin-sdk/src/index.ts';
@@ -206,6 +206,22 @@ test('a recommended title cannot replace or acquire a different account’s rece
   const after = searchFeed(cards.slice(0, 1), history, 'recent');
   assert.deepEqual(after, { selected: 'suggestions', both: false, cards: [cards[0]] });
   assert.equal(searchFeed(cards.slice(1), history, 'suggestions').selected, 'recent');
+});
+
+test('resolution and required feature choices follow all active video sources', () => {
+  const view: CatalogView['view'] = { id: 'cinema', name: 'Movies', kind: 'movies',
+    defaultLandingTab: 'movies', tabs: ['movies'], defaultSort: 'title', defaultViewShape: 'poster',
+    collectionGrouping: 'none', excludeFromHome: false, resolutions: ['sd', 'hd', '4k'], videoFeatures: ['trailers', 'extras'] };
+  const t = (key: string, ..._args: unknown[]) => key;
+  const menu = catalogVideoChoices([{ view }, { view: { ...view, resolutions: ['hd', '1080p', '4k'], videoFeatures: ['extras'] } }], t);
+  assert.deepEqual(menu.resolutions.map(row => row.value), ['any', 'hd', '4k']);
+  assert.equal(menu.resolution('any'), undefined);
+  assert.equal(menu.resolution('1080p'), undefined);
+  assert.deepEqual(menu.selected(['trailers', 'extras']), ['extras']);
+  assert.equal(menu.selected([]), undefined);
+  assert.deepEqual(catalogFilters({ resolution: menu.resolution('4k'), videoFeatures: menu.selected(['extras']) }, t),
+    [{ key: 'resolution', label: 'catalog:ultra' }, { key: 'videoFeatures', label: 'catalog:featureList catalog:featureExtras' }]);
+  assert.deepEqual(catalogVideoChoices([{ view }, {}], t).features, []);
 });
 
 test('a change of catalog visibility replaces search and library cursors even when the plugin reuses a revision', () => {

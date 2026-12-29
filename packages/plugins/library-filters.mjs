@@ -111,9 +111,36 @@ export async function fetchFilters({ variant, modern, native, extendedVideo, use
   return { genres, tags, years, ratings, ...media };
 }
 
+/** @param {URLSearchParams} params @param {NonNullable<Query['filters']>} filters @param {boolean} variant */
+function videoFilters(params, filters, variant) {
+  const { resolution, videoFeatures } = filters;
+  if (resolution !== undefined) {
+    if (variant) {
+      // The Web client uses inclusive width intervals, including for 4K.
+      const bounds = { sd: [0, 1199], hd: [1200, 2200], '720p': [1200, 1799], '1080p': [1800, 2200], '4k': [3800, 0] };
+      if (!Object.hasOwn(bounds, resolution)) throw new Error('request');
+      const [min, max] = bounds[resolution];
+      if (min) params.set('MinWidth', String(min));
+      if (max) params.set('MaxWidth', String(max));
+    } else if (resolution === '4k') params.set('Is4K', 'true');
+    else if (resolution === 'hd' || resolution === 'sd') params.set('IsHD', String(resolution === 'hd'));
+    else throw new Error('request');
+  }
+  if (videoFeatures !== undefined) {
+    const names = { subtitles: 'HasSubtitles', trailers: 'HasTrailer', extras: 'HasSpecialFeature',
+      themeAudio: 'HasThemeSong', themeVideo: 'HasThemeVideo', stereoscopic: 'Is3D' };
+    if (!Array.isArray(videoFeatures)) throw new Error('request');
+    for (const feature of videoFeatures) {
+      if (typeof feature !== 'string' || !Object.hasOwn(names, feature)) throw new Error('request');
+      params.set(names[/** @type {keyof typeof names} */ (feature)], 'true');
+    }
+  }
+}
+
 /** @param {URLSearchParams} params @param {NonNullable<Query['filters']>} filters
  * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean}} capabilities */
 export function applyFilters(params, filters, { variant, modern, native, extendedVideo }) {
+  videoFilters(params, filters, variant);
   /** @type {[Facet, string, string][]} */
   const fields = [
     ['years', 'Years', ','], ['ratings', 'OfficialRatings', '|'],

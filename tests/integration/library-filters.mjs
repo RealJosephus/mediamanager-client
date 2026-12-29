@@ -82,6 +82,11 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
     assert.deepEqual(await browse({ audioLanguages: ['deu'], subtitleLanguages: ['und'] }), []);
   }
   assert.deepEqual(await browse(filters), [title]);
+  assert.deepEqual(await browse({ ...filters, resolution: 'sd', videoFeatures: ['subtitles'] }), [title]);
+  for (const resolution of movies.resolutions.filter(value => value !== 'sd'))
+    assert.deepEqual(await browse({ ...filters, resolution }), [], resolution + ' excludes the low-resolution sample');
+  for (const feature of movies.videoFeatures.filter(value => value !== 'subtitles'))
+    assert.deepEqual(await browse({ ...filters, videoFeatures: ['subtitles', feature] }), [], feature + ' is also required');
   if (sidecarTitle || emby) {
     const formats = {};
     for (const field of ['containers', 'videoCodecs', 'audioCodecs', 'audioLayouts', 'subtitleCodecs', 'videoRanges']) {

@@ -1,6 +1,6 @@
 import { catalogPhotos } from '@mediamanager/app-state/photos';
 import { PhotoLightbox, restoreThumbnail } from './photo-lightbox';
-import { catalogCount, catalogShapes, catalogSizes,
+import { catalogCount, catalogShapes, catalogSizes, catalogVideoChoices,
   defaultSearchExclusions, routeViews, searchLayout, searchTypeSelection, useCatalogControls, useCatalogLayout, useCatalogPages, type CatalogRoute, type CategoryRoute, type LibraryRoute } from '@mediamanager/app-state/catalog';
 import { cardKey, catalogPageSize, type LibraryHome } from '@mediamanager/app-state/home';
 import { localSearchId, useSearchScope, workspaceSearchId } from '@mediamanager/app-state/search-scope';
@@ -638,13 +638,15 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
         onChange={value => { rememberAnchor(); change({ size: value as -1 | 0 | 1 }); }} />
     </AnchoredPopover>}
     {popup === 'filters' && canFilter && <FilterPanel initial={filters} facets={pages.facets} film={film} playbackFilter={playbackFilter}
+      video={catalogVideoChoices(pages.targets, t)}
       hdr={pages.targets.every(item => item.view?.canFilterHdr)}
       group={tab === 'movies' && views.every(item => item.view.collectionGrouping === 'optional')}
       close={() => open(undefined)} apply={next => { filter(next); open(undefined); }} />}
   </section>;
 }
 
-function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, close, apply }: { initial: Filters; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
+function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, video, close, apply }: { initial: Filters; film: boolean; playbackFilter: boolean; group: boolean; hdr: boolean;
+  video: ReturnType<typeof catalogVideoChoices>;
   facets: ReturnType<typeof useCatalogPages>['facets'];
   close(): void; apply(filters: Filters): void }) {
   const t = useMessages(), [values, change] = useState(initial);
@@ -669,7 +671,11 @@ function FilterPanel({ initial, facets, film, playbackFilter, group, hdr, close,
           searchKeywords={choices.length >= 10 ? row => row.value : undefined}
           onChange={next => change({ ...values, [name]: next.length ? next : undefined })} />)}
         {film && <>
-          <SettingSwitch label={t('catalog:ultra')} checked={!!values.ultraHd} onChange={value => change({ ...values, ultraHd: value || undefined })} />
+          {!!video.resolutions.length && <ChoiceMenu<string> label={t('catalog:resolution')} choices={video.resolutions}
+            value={values.resolution ?? 'any'} onChange={next => change({ ...values, resolution: video.resolution(next) })} />}
+          {!!video.features.length && <MultiChoiceMenu<string> label={t('catalog:featureList')} placeholder={t('catalog:any')}
+            choices={video.features} value={values.videoFeatures ?? []}
+            onChange={next => change({ ...values, videoFeatures: video.selected(next) })} />}
           {hdr && <SettingSwitch label={t('catalog:hdr')} checked={!!values.hdr} onChange={value => change({ ...values, hdr: value || undefined })} />}
         </>}
         {group && <ChoiceMenu<string> label={t('catalog:group')} value={values.groupCollections === undefined ? 'auto' : values.groupCollections ? 'on' : 'off'}

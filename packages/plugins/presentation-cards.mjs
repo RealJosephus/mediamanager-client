@@ -134,6 +134,8 @@ export function libraryView(row, config, prefs, variant, root, admin = false) {
     thumbUrl: image(root, id, 'Thumb', row.ImageTags?.Thumb, 720) ?? image(root, id, 'Backdrop', row.BackdropImageTags?.[0], 720),
     excludeFromHome: included(row, config.LatestItemsExcludes),
     canSetLanding: variant || kind !== 'music-videos', canFilterHdr: variant, canListFilters: true,
+    resolutions: variant ? ['sd', 'hd', '720p', '1080p', '4k'] : ['sd', 'hd', '4k'],
+    videoFeatures: ['subtitles', 'trailers', 'extras', 'themeAudio', 'themeVideo', 'stereoscopic'],
     canHide: variant || row.Type === 'Channel' || ['collections', 'playlists'].includes(kind),
     canRefresh: admin && kind !== 'live-tv' && (!variant || kind !== 'collections'),
     canScan: admin && kind !== 'live-tv' && (!variant || !['collections', 'playlists'].includes(kind)),

@@ -62,6 +62,8 @@ export interface SourceCardPage {
   prefixes?: readonly string[];
 }
 
+export type SourceLibraryResolution = 'sd' | 'hd' | '720p' | '1080p' | '4k';
+export type SourceLibraryFeature = 'subtitles' | 'trailers' | 'extras' | 'themeAudio' | 'themeVideo' | 'stereoscopic';
 export interface SourceLibraryView {
   id: string;
   name: string;
@@ -78,6 +80,8 @@ export interface SourceLibraryView {
   canSetLanding?: boolean;
   canListFilters?: boolean;
   canFilterHdr?: boolean;
+  resolutions?: readonly SourceLibraryResolution[];
+  videoFeatures?: readonly SourceLibraryFeature[];
   canHide?: boolean;
   canRefresh?: boolean;
   canScan?: boolean;
@@ -269,7 +273,10 @@ export interface SourceLibraryRequest extends SourceLibraryScope {
   filters?: {
     played?: boolean; favorite?: boolean; resumable?: boolean; groupCollections?: boolean;
     genreId?: string; studioId?: string; tagId?: string; personId?: string; artistId?: string;
-    ultraHd?: boolean; hdr?: boolean;
+    resolution?: SourceLibraryResolution;
+    /** Each selected feature must be present. */
+    videoFeatures?: readonly SourceLibraryFeature[];
+    hdr?: boolean;
   } & Partial<Record<SourceLibraryFacet, readonly string[]>>;
   search?: string;
   letter?: string;
