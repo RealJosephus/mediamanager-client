@@ -88,6 +88,9 @@ on:
       - 'packages/plugins/source-mediamanager/**'
       - 'packages/plugins/media-browser-*.mjs'
       - 'packages/plugin-sdk/src/admin-paths.ts'
+      - 'packages/plugin-sdk/src/remote-input.ts'
+      - 'packages/plugins/device-playback.mjs'
+      - 'packages/plugins/device-queue.mjs'
       - 'packages/libmedia-custom/src/cluster-window.ts'
       - 'packages/libmedia-custom/src/matroska-cues.ts'
   workflow_dispatch:

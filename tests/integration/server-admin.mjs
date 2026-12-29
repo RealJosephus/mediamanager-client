@@ -930,10 +930,10 @@ async function verifyPersonalViewing(manager, accountPage, viewer, shared, kind)
     const after = await manager.saveAdminState(fields, form.baselineSnapshot);
     assert.equal(after.values[flag], value);
   }
-  const { receiver, device, socket } = await connectReceiver({ ...shared.receiver, kind });
   const { movieId } = shared;
   const profile = await viewer.loadAccountState();
   assert.deepEqual(profile.pages.map(link => link.value), ['watch-together']);
+  const { receiver, device, socket } = await connectReceiver({ ...shared.receiver, kind });
   const locate = async () => {
     const page = await viewer.loadAccountState(profile.pages[0].value);
     assert.ok(validateUiSchema(page.schema).valid);

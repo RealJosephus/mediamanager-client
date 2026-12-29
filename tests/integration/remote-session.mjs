@@ -5,7 +5,7 @@ import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-
 
 export async function connectReceiver({ root, kind, plugin, username, password }) {
   const deviceId = randomUUID(), device = 'Receiver-' + deviceId.slice(0, 8);
-  let authenticated;
+  let authenticated, capabilities;
   const receiver = await plugin.connectSource({ address: root.origin, username, password }, {
     deviceId, appVersion: '1.0', locale: 'en-US', storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'receiver'),
     fetch(input, init) {
@@ -16,7 +16,10 @@ export async function connectReceiver({ root, kind, plugin, username, password }
       // authentication scheme, endpoint selection or server compatibility logic.
       const key = kind === 'emby' ? 'X-Emby-Authorization' : 'Authorization';
       if (headers.has(key)) headers.set(key, headers.get(key).replace(/Device="[^"]*"/, 'Device="' + device + '"'));
-      if (url.pathname.endsWith('/Sessions/Capabilities/Full')) authenticated = headers;
+      if (url.pathname.endsWith('/Sessions/Capabilities/Full')) {
+        authenticated = headers;
+        capabilities = { url, body: JSON.parse(init.body) };
+      }
       return fetch(input, { ...init, headers });
     },
   });
@@ -32,7 +35,17 @@ export async function connectReceiver({ root, kind, plugin, username, password }
       socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
       socket.addEventListener('error', () => { clearTimeout(timer); reject(Error('Receiver connection failed')); }, { once: true });
     });
-    return { receiver, deviceId, device, socket, commands, headers: () => authenticated };
+    // This isolated screen can offer navigation in addition to the controls
+    // advertised by a production player. Keep production input disabled.
+    async function enableScreen() {
+      const { url, body } = capabilities;
+      const supported = ['MoveUp', 'Select', 'SendString', 'ToggleFullscreen'];
+      assert.ok(supported.every(command => !body.SupportedCommands.includes(command)));
+      const response = await fetch(url, { method: 'POST', headers: authenticated, signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ ...body, SupportedCommands: [...body.SupportedCommands, ...supported] }) });
+      assert.ok(response.ok, 'Screen registration returned HTTP ' + response.status);
+    }
+    return { receiver, deviceId, device, socket, commands, headers: () => authenticated, enableScreen };
   } catch (error) {
     socket.close();
     await receiver.signOut();
@@ -42,8 +55,9 @@ export async function connectReceiver({ root, kind, plugin, username, password }
 
 // An independently authenticated receiver. The controller must discover it via the
 // source's real grants and deliver each command over the server's own WebSocket.
-export async function verifyRemoteSession(t, { root, kind, version, plugin, username, password, itemId, sourceId, load, perform, controller, titles }) {
-  const { receiver, deviceId, device, socket, commands, headers } = await connectReceiver({ root, kind, plugin, username, password });
+export async function verifyRemoteSession(t, { root, kind, version, plugin, username, password, itemId, sourceId, load, perform,
+  controller, titles, remoteController = controller }) {
+  const { receiver, deviceId, device, socket, commands, headers, enableScreen } = await connectReceiver({ root, kind, plugin, username, password });
   const queue = { entries: [0, 1, 2].map(() => ({ itemId, queueId: randomUUID() })), index: 1, repeat: 'none', shuffled: false };
   const playback = { ItemId: itemId, MediaSourceId: sourceId, PlaySessionId: randomUUID().replaceAll('-', ''),
     NowPlayingQueue: queue.entries.map(entry => ({ Id: entry.itemId, PlaylistItemId: entry.queueId })),
@@ -62,8 +76,38 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     assert.ok(response.ok, path + ' returned HTTP ' + response.status);
   }
   try {
-    await receiver.setPlaybackReceiver(true, { volume: true, mute: true, audioTracks: true, subtitleTracks: true, messages: true,
-      queueModes: true, queueEdits: true });
+    const controls = { volume: true, mute: true, audioTracks: true, subtitleTracks: true, messages: true,
+      queueModes: true, queueEdits: true };
+    await receiver.setPlaybackReceiver(true, controls);
+    await enableScreen();
+    const screen = async (active, enabled = true) => {
+      const deadline = AbortSignal.timeout(8000);
+      for (;;) {
+        const row = (await remoteController.listPlaybackDevices()).find(entry => entry.name === device);
+        if (row && !!row.playing === active && !!row.remote === enabled) return row;
+        await delay(50, undefined, { signal: deadline });
+      }
+    };
+    const input = { type: 'remote-text', text: ' 日本語 + 🎥 & <1> ' };
+    const key = value => ({ type: 'remote-key', key: value });
+    async function deliver(screen, command, name) {
+      const offset = commands.length;
+      await remoteController.sendDeviceCommand(screen.id, command, screen.remote.revision);
+      const deadline = AbortSignal.timeout(8000);
+      while (commands.length === offset) await delay(15, undefined, { signal: deadline });
+      assert.equal(commands.length, offset + 1);
+      const message = commands[offset];
+      assert.equal(message.MessageType, 'GeneralCommand');
+      assert.equal(message.Data.Name, name);
+      if (command.type === 'remote-text') assert.equal(message.Data.Arguments.String, command.text);
+      assert.equal(await receiver.decodeDeviceCommand(message), undefined);
+    }
+    const idle = await screen(false);
+    assert.deepEqual(idle.remote.keys, ['up', 'select']);
+    assert.equal(idle.remote.text, true);
+    await deliver(idle, key('up'), 'MoveUp');
+    await deliver(idle, key('select'), 'Select');
+    await deliver(idle, input, 'SendString');
     if (kind !== 'mediamanager') {
       stream = await receiver.prepare(itemId, 0, plugin.playbackTypes, true, { mediaSourceId: sourceId });
       assert.deepEqual(stream.audioIndices, [1, 2]);
@@ -72,6 +116,16 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     await report('start');
     playing = true;
     await report('progress');
+    const video = await screen(true);
+    assert.equal(video.id, idle.id);
+    assert.deepEqual(video.remote.keys, ['up', 'select', 'fullscreen']);
+    const offset = commands.length;
+    await assert.rejects(remoteController.sendDeviceCommand(idle.id, input, idle.remote.revision), /configuration-changed/);
+    await deliver(video, key('fullscreen'), 'ToggleFullscreen');
+    await receiver.setPlaybackReceiver(true, controls);
+    await screen(true, false);
+    await assert.rejects(remoteController.sendDeviceCommand(video.id, input, video.remote.revision), /configuration-changed/);
+    assert.equal(commands.length, offset + 1);
     async function send(action, ...inputs) {
       let state, index;
       const deadline = Date.now() + 5000;

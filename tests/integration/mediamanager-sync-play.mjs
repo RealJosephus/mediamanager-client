@@ -349,6 +349,10 @@ test('two group players wait, follow scheduled commands and explicitly rejoin ov
       const itemId = '2'.repeat(32);
       await verifyRemoteSession(t, { root: new URL(address), kind: 'mediamanager', plugin: { connectSource: mediaManager },
         username, password, itemId, sourceId: itemId,
+        remoteController: {
+          listPlaybackDevices: () => hub.playbackDevices(slotId),
+          sendDeviceCommand: (id, command, revision) => hub.controlDevice({ slotId, id, revision }, command),
+        },
         load: () => hub.loadAdminView(slotId, 'sessions'),
         perform: (view, key, values) => hub.performAdminAction(slotId, view.revision, key, values) });
     });
