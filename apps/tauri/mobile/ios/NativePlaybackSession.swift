@@ -84,6 +84,7 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
     private var networkDeadline: UInt64?
     private var expiry: DispatchWorkItem?
     private var expiredClock: [String: Any]?
+    private var clock = PlaybackClock()
     private var endedPicture: [String: Any]?
     private weak var picker: UIDocumentPickerViewController?
     private var selection: ((Result<Void, Error>) -> Void)?
@@ -162,15 +163,8 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
 
     private func transportClock() -> [String: Any]? {
         if let endedPicture { return endedPicture }
-        guard let player, let last = try? readJSON(mm_ios_player_snapshot(player, false)) else { return nil }
-        return transportClock(from: last)
-    }
-
-    private func transportClock(from last: [String: Any]) -> [String: Any]? {
-        guard let revision = last["trackRevision"] as? NSNumber, revision.uint64Value > 0 else { return nil }
-        var clock: [String: Any] = ["trackRevision": revision]
-        for key in ["time", "duration", "paused", "ended"] { clock[key] = last[key] }
-        return clock
+        if let player, let last = try? readJSON(mm_ios_player_snapshot(player, false)) { clock.observe(last) }
+        return clock.confirmed
     }
 
     private func openSource(_ input: String, title: String, seconds: Double, paused: Bool, protectedContent: Bool = false,
@@ -376,7 +370,11 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
             return idle
         }
         var result = try readJSON(mm_ios_player_snapshot(player, statistics))
-        if let message = result["error"] as? String { stop(); throw NativePlaybackError(message) }
+        if let message = result["error"] as? String {
+            let failure = NativePlaybackError(message)
+            stop(expiredClock: nil, failure: failure)
+            throw failure
+        }
         if !statistics {
             if let pip {
                 updatePicture(pip, state: result)
@@ -386,6 +384,11 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
                 if (endedPicture["trackRevision"] as? NSNumber) == (result["trackRevision"] as? NSNumber) {
                     result.merge(endedPicture) { _, last in last }
                 } else { self.endedPicture = nil }
+            }
+            clock.observe(result)
+            if result["timeAvailable"] as? Bool == false, let last = clock.confirmed,
+               (last["trackRevision"] as? NSNumber) == (result["trackRevision"] as? NSNumber) {
+                result["time"] = last["time"]
             }
             if protectedSource || usingMovieSamples { result["playbackFilters"] = [String]() }
             if protectedSource || usingMovieSamples { result["videoShaderAvailable"] = false }
@@ -419,6 +422,9 @@ final class NativePlaybackSession: NSObject, UIDocumentPickerDelegate, UIAdaptiv
         expiry = nil
         networkDeadline = nil
         self.expiredClock = expiredClock
+        // A decoder failure can destroy the handle before JS sends Stop.
+        // Keep the paired revision and clock for that one final read.
+        if failure == nil { clock = PlaybackClock() }
         endedPicture = nil
         outputFailure = failure
         pendingMetal = nil
@@ -571,7 +577,12 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
         if !current || finished {
             // Switching back to Metal can reset the reported EOF. Keep this
             // movie's terminal clock until Stop, a seek or a new open.
-            if current && finished { endedPicture = transportClock(from: state) }
+            if current && finished {
+                var terminal = state
+                if let player, mm_ios_player_set_paused(player, true) { terminal["paused"] = true }
+                clock.observe(terminal)
+                endedPicture = clock.confirmed
+            }
             let result: Result<Void, Error> = pipPhase == .stopping ? .success(()) : .failure(NativePlaybackError("Playback closed"))
             endPiP(controller, result, pauseInBackground: false)
             return
@@ -594,6 +605,7 @@ extension NativePlaybackSession: AVPictureInPictureControllerDelegate, AVPicture
         do {
             let state = try readJSON(mm_ios_player_snapshot(player, false))
             if let message = state["error"] as? String { throw NativePlaybackError(message) }
+            clock.observe(state)
             updatePicture(controller, state: state)
             return queryState(controller)
         } catch {

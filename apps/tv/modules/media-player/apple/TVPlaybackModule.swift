@@ -396,8 +396,13 @@ final class TVPlaybackView: ExpoView {
                 if let duration = endedPicture.duration { state["duration"] = duration }
                 state["paused"] = true
                 state["ended"] = true
-            } else if state["buffering"] as? Bool != true, let time = state["time"] as? Double, time.isFinite, time >= 0 {
+            } else if state["timeAvailable"] as? Bool != false, state["buffering"] as? Bool != true,
+                      let time = state["time"] as? Double, time.isFinite, time >= 0 {
                 resumePosition = time
+            } else {
+                // A background cutoff or a signed URL replacement can read
+                // this sample before the first post-seek timestamp arrives.
+                state["time"] = resumePosition
             }
         }
         return state

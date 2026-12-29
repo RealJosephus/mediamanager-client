@@ -567,6 +567,7 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
         json!(player.0.statistics())
     } else {
         let state = player.0.status();
+        let time = state.position.filter(|v| v.is_finite() && *v >= 0.0);
         json!({
             "trackRevision": state.track_revision,
             "subtitleCollision": state.subtitle_collision,
@@ -578,7 +579,8 @@ pub unsafe extern "C" fn mm_ios_player_snapshot(
             "playbackFilters": state.playback_filters,
             "videoShaderAvailable": state.video_shader_available,
             "buffering": state.buffering,
-            "time": state.position.unwrap_or_default(), "duration": state.duration.unwrap_or_default(),
+            "time": time.unwrap_or_default(), "timeAvailable": time.is_some(),
+            "duration": state.duration.unwrap_or_default(),
             "seekable": state.seekable,
             "paused": state.paused, "ended": state.ended,
         })

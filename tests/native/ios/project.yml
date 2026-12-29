@@ -32,6 +32,7 @@ targets:
       - DecodedFrame.c
       - ../../../apps/tauri/mobile/ios/PlaybackVideoSurface.swift
       - ../../../apps/tauri/mobile/ios/NativePlaybackSession.swift
+      - ../../../apps/tauri/mobile/ios/PlaybackClock.swift
       - ../../../apps/tauri/mobile/ios/VideoToolboxSample.c
       - path: ../../../.test-input/ios-native/frame.mp4
         buildPhase: resources
@@ -64,7 +65,7 @@ targets:
   SurfaceTests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [SurfaceTests.swift, TauriPlayerTests.swift]
+    sources: [SurfaceTests.swift, TauriPlayerTests.swift, ../../../apps/tauri/mobile/ios/PlaybackClock.swift]
     dependencies:
       - target: SurfaceHost
     settings:

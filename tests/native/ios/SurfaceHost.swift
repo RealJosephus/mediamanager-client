@@ -376,9 +376,12 @@ private final class SurfaceFixture: UIViewController, WKScriptMessageHandler, AV
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self, weak player] in
             guard let self, let player, self.player === player else { return }
             guard player.pip == nil, !player.usingMovieSamples, self.video?.sampleLayer.controlTimebase == nil,
-                  let last = try? player.snapshot(), last["ended"] as? Bool == true,
+                  let last = try? player.snapshot(), last["ended"] as? Bool == true, last["paused"] as? Bool == true,
                   (last["trackRevision"] as? NSNumber)?.uint64Value == revision,
-                  player.stopWithClock()?["ended"] as? Bool == true else {
+                  let terminal = player.stopWithClock(), terminal["ended"] as? Bool == true,
+                  terminal["paused"] as? Bool == true, (terminal["trackRevision"] as? NSNumber)?.uint64Value == revision,
+                  let time = terminal["time"] as? Double, abs(time - duration) < 0.3,
+                  player.stopWithClock() == nil else {
                 self.status("Movie end retained the picture"); return
             }
             self.status("Picture ended")

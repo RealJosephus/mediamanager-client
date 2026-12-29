@@ -93,6 +93,43 @@ final class SurfaceTests: XCTestCase {
     }
 
 #if MM_LIBMPV
+    func testStopClockSurvivesASeekOrMissingSampleOnlyForTheCurrentDecoder() throws {
+        var clock = PlaybackClock()
+        var sample: [String: Any] = ["trackRevision": NSNumber(value: 4), "time": 23.625, "duration": 60.0,
+                                     "paused": false, "ended": false, "levels": ["rate": 1.25]]
+        clock.observe(sample)
+        sample["time"] = 0.0
+        sample["duration"] = 0.0
+        sample["paused"] = true
+        sample["buffering"] = true
+        clock.observe(sample)
+        sample["buffering"] = false
+        sample["timeAvailable"] = false
+        clock.observe(sample)
+        clock.observe(["error": "media-video-output"])
+        let last = try XCTUnwrap(clock.confirmed)
+        XCTAssertEqual(last["time"] as? Double, 23.625)
+        XCTAssertEqual(last["duration"] as? Double, 60.0)
+        XCTAssertEqual(last["paused"] as? Bool, true)
+        XCTAssertNil(last["levels"])
+        sample["ended"] = true
+        clock.observe(sample)
+        XCTAssertEqual(clock.confirmed?["time"] as? Double, 60)
+        sample["ended"] = false
+        sample["timeAvailable"] = true
+        clock.observe(sample)
+        XCTAssertEqual(clock.confirmed?["time"] as? Double, 0)
+        sample["trackRevision"] = NSNumber(value: 5)
+        sample["buffering"] = true
+        clock.observe(sample)
+        XCTAssertNil(clock.confirmed)
+        sample["time"] = 5.25
+        sample["buffering"] = false
+        clock.observe(sample)
+        XCTAssertEqual(clock.confirmed?["time"] as? Double, 5.25)
+        XCTAssertEqual(clock.confirmed?["duration"] as? Double, 0)
+    }
+
     @MainActor
     func testNativeDeadlineReleasesPausedSamplesWithoutWebViewPolling() throws {
         continueAfterFailure = false
