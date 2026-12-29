@@ -17,10 +17,19 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
     ['edition', 'Sunlit quay', 2020, 'tt8910005', '8910005'],
     ['solo', 'Old harbour', 2019, 'tt8910006', '8910006'],
   ];
+  // The preceding books scenario can finish indexing individual items before
+  // its full refresh completes. Emby coalesces overlapping library scans.
+  await eventually('the previous full library scan to finish', async () => {
+    const tasks = await (await admin('ScheduledTasks')).json();
+    return !tasks.some(task => task.Key === 'RefreshLibrary' && ['Running', 'Cancelling'].includes(task.State));
+  });
   for (const [label, title, year, imdb, tmdb] of cases) {
-    const stem = 'Identity ' + label + ' (' + year + ')', folder = join(media, stem);
-    await mkdir(folder);
-    const tags = imdb ? '<imdbid>' + imdb + '</imdbid><tmdbid>' + tmdb + '</tmdbid>' : '';
+    // Keep the label out of the media name. Each copy belongs to a different
+    // category and the two versions share one canonical movie folder.
+    const stem = title + ' (' + year + ')', folder = join(media, 'Identity ' + label, stem);
+    await mkdir(folder, { recursive: true });
+    const tags = imdb ? '<uniqueid type="imdb">' + imdb + '</uniqueid><uniqueid type="tmdb">' + tmdb +
+      '</uniqueid><imdbid>' + imdb + '</imdbid><tmdbid>' + tmdb + '</tmdbid>' : '';
     await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>' + year + '</year>' +
       tags + '<lockdata>true</lockdata></movie>');
     for (const suffix of label === 'edition' ? [' - Original', ' - Alternative'] : ['']) {
@@ -32,12 +41,39 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   const read = async (extra, route = 'Users/' + userId + '/Items') =>
     (await admin(route + '?' + new URLSearchParams({ ...query, ...extra }))).json();
   await admin('Library/Refresh', 'POST');
-  const label = row => /Identity ([a-z-]+) \(/u.exec(row.Path ?? '')?.[1];
+  const expected = new Map();
+  for (const [, title] of cases) expected.set(title, (expected.get(title) ?? 0) + 1);
+  let observed;
   const movies = await eventually('the independently scanned duplicate controls', async () => {
     const page = await read({});
-    const rows = page.Items.filter(label);
-    return cases.every(([key, title]) => rows.some(row => label(row) === key && row.Name === title)) && rows;
+    const rows = page.Items.filter(row => expected.has(row.Name));
+    const counts = [...expected].map(([title, count]) => [title, rows.filter(row => row.Name === title).length, count]);
+    const progress = JSON.stringify({ total: page.TotalRecordCount, counts });
+    if (progress !== observed) t.diagnostic(progress);
+    observed = progress;
+    return counts.every(([, found, needed]) => found >= needed) && rows;
   });
+  const identities = new Map();
+  for (const movie of movies) {
+    // A user-scoped list can omit the physical path. Use the complete admin
+    // item for identification, then compare only server ids on later pages.
+    const detail = await (await admin('Users/' + userId + '/Items/' + movie.Id)).json();
+    const paths = [detail.Path, ...(detail.MediaSources ?? []).map(source => source.Path)];
+    const key = paths.map(path => /(?:^|[\\/])Identity ([a-z-]+)[\\/]/u.exec(path ?? '')?.[1]).find(Boolean);
+    const sample = cases.find(([label]) => label === key);
+    assert.ok(sample, 'Unexpected movie location for ' + movie.Name);
+    assert.equal(movie.Name, sample[1]);
+    if (sample[3]) {
+      const providers = new Map(Object.entries(detail.ProviderIds ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+      assert.equal(providers.get('imdb'), sample[3], key);
+      assert.equal(providers.get('tmdb'), sample[4], key);
+    }
+    if (key === 'edition') assert.equal(detail.MediaSources.length, 2);
+    identities.set(movie.Id, key);
+  }
+  assert.equal(identities.size, cases.length);
+  assert.deepEqual(new Set(identities.values()), new Set(cases.map(([key]) => key)));
+  const label = row => identities.get(row.Id);
   const project = rows => rows.filter(label).map(row => [label(row), row.Id, row.ProviderIds, row.MediaSources?.length]);
   t.diagnostic(JSON.stringify({ controls: project(movies) }));
   const scope = { IsDuplicate: 'true' };
@@ -46,6 +82,7 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   t.diagnostic(JSON.stringify({ matches: project(filtered.Items) }));
   assert.ok(matched.has('matched-a') && matched.has('matched-b'));
   assert.ok(!matched.has('solo'));
+  assert.ok(!matched.has('edition'));
   assert.equal(filtered.TotalRecordCount, filtered.Items.length);
   for (const [route, options] of [['Items', { UserId: userId }], ['Items', {}],
     ['Users/' + userId + '/Items', { SearchTerm: 'North winds' }]]) {

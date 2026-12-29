@@ -31,6 +31,7 @@ on:
       - 'tests/integration/home-layout.mjs'
       - 'tests/integration/collections.mjs'
       - 'tests/integration/library-filters.mjs'
+      - 'tests/integration/emby-duplicate-filter.mjs'
       - 'tests/integration/library-fonts.mjs'
       - 'packages/libmedia-custom/src/subtitle-fonts.ts'
       - 'tests/integration/metadata.mjs'
