@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { observePanelSize, observeScrollEdges } from './element-observers';
 import { OsdIcon } from './osd-icon';
@@ -30,6 +30,7 @@ interface Props {
   rows(value: PlaybackStatistics): Rows;
   metric(value: number): string;
   preference?: { visible: boolean };
+  toggleRef?: Ref<() => void>;
   onVisibilityChange?(visible: boolean): void;
 }
 
@@ -38,6 +39,7 @@ interface Props {
 export function PlaybackInfo(props: Props) {
   const { stage, preference } = props;
   const [open, setOpen] = useState(preference?.visible ?? false);
+  useImperativeHandle(props.toggleRef, () => () => setOpen(value => !value), []);
   useLayoutEffect(() => {
     const node = stage?.current;
     if (!node) return;

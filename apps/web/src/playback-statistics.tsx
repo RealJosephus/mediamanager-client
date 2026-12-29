@@ -1,6 +1,6 @@
 import { diagnosticValue, formatMeasurement, message as localText } from '@mediamanager/i18n';
 import { diagnosticId, streamMetrics, liveMediaMetrics, useLiveMedia } from '@mediamanager/app-state/video';
-import { useState } from 'react';
+import { useState, type Ref } from 'react';
 import { PlaybackInfo, playbackRows } from './playback-info';
 import { useClosePlayerPanel, usePanelStage } from './player-panels';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
@@ -43,19 +43,20 @@ interface StreamSummary {
 
 interface StatisticsProps {
   read(): PlaybackStatistics | Promise<PlaybackStatistics>;
+  toggleRef?: Ref<() => void>;
   source?: string;
   stream?: StreamSummary;
   live?: { id: string; read(id: string): Promise<import('@mediamanager/plugin-sdk').SourceLiveMedia | undefined> };
 }
 
-export function StatisticsPanel({ read, source, stream, live }: StatisticsProps) {
+export function StatisticsPanel({ read, source, stream, live, toggleRef }: StatisticsProps) {
   const t = useMessages();
   const stage = usePanelStage(), closePanel = useClosePlayerPanel();
   const { formatLocale } = useDeviceFormats();
   const [visible, setVisible] = useState(false);
   const input = useLiveMedia(visible ? live?.id : undefined, live?.read);
   const metric = (value: number, precision?: number) => formatMeasurement(value, formatLocale, precision);
-  return <PlaybackInfo stage={stage} read={read} metric={metric} label={t('player:statistics')}
+  return <PlaybackInfo stage={stage} read={read} metric={metric} label={t('player:statistics')} toggleRef={toggleRef}
     closeLabel={t('player:closePanel')} closeSettings={closePanel} onVisibilityChange={live ? setVisible : undefined}
     unavailable={t('player:stateUnavailable')} rows={stats => [
       ...playbackRows({ ...stats, fallback: diagnosticValue('fallback', stats.fallback),

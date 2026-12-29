@@ -1001,6 +1001,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   const live = channel || stream?.isLive === true;
   const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const controlsPinned = !!player?.nativeDisplay?.keepControlsVisible;
+  const statisticsToggle = useRef<(() => void) | null>(null);
   const pipAvailable = usePictureInPictureAvailable(player);
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
@@ -1132,9 +1133,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
     const tracks = {
       audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])],
       ...!inHeadset && {
-        toggleStatistics() {
-          if (current()) stage.current?.dispatchEvent(new CustomEvent('player-action', { detail: 'i', cancelable: true }));
-        },
+        toggleStatistics() { if (current()) statisticsToggle.current?.(); },
         ...!controlsPinned && { toggleControls() { if (current()) toggle(); } },
       },
     };
@@ -1142,7 +1141,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
     const unsubscribe = player.levels?.subscribe(publish);
     publish();
     return () => { unsubscribe?.(); detach(); };
-  }, [receiverVideo, active, player, stream, phase, group, live, inHeadset, controlsPinned, stage, toggle]);
+  }, [receiverVideo, active, player, stream, phase, group, live, inHeadset, controlsPinned, toggle]);
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
   const audioLabels = new Map<number, TrackLabel>();
@@ -1196,6 +1195,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   const rendition = player?.renditions;
   const negotiated = rendition?.videoQualityIds ? rendition.current() : stream?.qualities.find(entry => entry.id === stream.selectedQualityId);
   const statistics = phase === 'playing' && player && <StatisticsPanel read={player.statistics} source={t('library:library')}
+    toggleRef={receiverVideo ? statisticsToggle : undefined}
     live={channel && stream?.isLive ? { id: stream.id, read: id => source.call('liveMedia', id) } : undefined}
     stream={{ slotId: stream?.slotId ?? movie.slotId, mediaSourceId: stream?.mediaSourceId,
       audioTrack: audio && audioLabels.get(audio.selected())?.label,

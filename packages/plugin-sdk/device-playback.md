@@ -27,9 +27,22 @@ Keep text out of URLs, logs, persisted state and retry queues. A successful
 send acknowledges delivery to the server. The screen determines how to
 apply the command.
 
-These are outbound requests. `decodeDeviceCommand` must never translate
-them into local keystrokes or actions. Accepting playback controls or
-notifications does not grant remote keyboard access.
+Navigation and text are outbound requests. Never inject local keystrokes,
+focus changes, navigation or text from a received command.
+
+## Receiver video overlays
+
+Only advertise the statistics overlay when the receiver requests
+`SourceReceiverControls.statistics`. Advertise the playback controls overlay
+when it requests `onScreenDisplay`. Withdraw each capability as soon as the
+corresponding surface is unavailable. Recheck the controlling user and
+server for every event. Decode the two display commands into
+`{ type: 'toggle-stats' }` and `{ type: 'toggle-osd' }`, respectively.
+
+The host calls only the matching handler of the video that received the
+event. Drop events while idle, during audio playback and after the decoder
+has been replaced. Never queue an overlay request for the next clip. The
+receiver owns sampling, visibility and focus management.
 
 ## Receiver notices
 

@@ -634,6 +634,12 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       await until(() => offered().includes('ToggleStats') && offered().includes('ToggleOsd'));
       const stats = surface.getByRole('region', { name: 'Playback statistics' });
       assert.equal(await stats.count(), 0);
+      await surface.evaluate(() => {
+        window.unrelatedInput = [];
+        for (const type of ['keydown', 'keyup', 'player-action']) {
+          document.addEventListener(type, () => window.unrelatedInput.push(type), { capture: true, once: true });
+        }
+      });
       mode('ToggleStats', {});
       await stats.locator('dl').waitFor();
       mode('ToggleStats', {});
@@ -645,6 +651,7 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       mode('ToggleOsd', {});
       await surface.locator('.receiver-page .stage:not(.inactive)').waitFor();
       assert.equal(await stage.locator('video').evaluate(video => video.paused), true);
+      assert.deepEqual(await surface.evaluate(() => window.unrelatedInput), []);
       assert.equal(started().length, 1);
       assert.equal(ended().length, 0);
       const first = started()[0];
