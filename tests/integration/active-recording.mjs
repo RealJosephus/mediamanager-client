@@ -16,9 +16,45 @@ async function until(read, message, signal) {
   assert.fail(message);
 }
 
+async function decodeRecordingSegment(t, stream, address) {
+  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(45000)]);
+  const read = async url => {
+    assert.equal(url.origin, address);
+    const response = await fetch(url, { signal, redirect: 'error' });
+    assert.equal(response.status, 200, url.pathname);
+    return response;
+  };
+  const first = (body, base) => {
+    assert.ok(body.startsWith('#EXTM3U'));
+    const path = body.split(/\r?\n/).find(line => line && !line.startsWith('#'));
+    assert.ok(path);
+    return new URL(path, base);
+  };
+  assert.ok(stream.isHls);
+  const master = new URL(stream.url);
+  const variant = first(await (await read(master)).text(), master);
+  assert.equal(variant.searchParams.get('MediaSourceId'), stream.mediaSourceId);
+  const event = await (await read(variant)).text();
+  assert.ok(/^#EXT-X-PLAYLIST-TYPE:EVENT/m.test(event) && !event.includes('#EXT-X-ENDLIST'));
+  const segment = first(event, variant);
+  const init = event.match(/^#EXT-X-MAP:URI="([^"]+)"/m)?.[1];
+  const parts = [];
+  if (init) parts.push(Buffer.from(await (await read(new URL(init, variant))).arrayBuffer()));
+  parts.push(Buffer.from(await (await read(segment)).arrayBuffer()));
+  const input = Buffer.concat(parts);
+  const probe = execFileSync('ffprobe', ['-v', 'error', '-count_frames',
+    '-show_entries', 'stream=codec_name,nb_read_frames', '-of', 'json', 'pipe:0'], { input, timeout: 15000 });
+  const { streams } = JSON.parse(probe.toString());
+  for (const codec of ['h264', 'aac']) assert.ok(streams.some(row => row.codec_name === codec && Number(row.nb_read_frames) > 0), codec);
+  t.diagnostic('Growing recording decoded via ' + (init ? 'fragmented MP4' : 'MPEG-TS') + ' HLS (' + input.length + ' bytes)');
+}
+
 export async function activeRecording(t, { address, username, password, media, file, read, save }) {
+  // Give the live encoder regular keyframes while keeping the tuner socket
+  // open. No EOF or final duration is available to produce this playlist.
   const bytes = execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-i', file, '-t', '18',
-    '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-f', 'mpegts', 'pipe:1']);
+    '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'libx264', '-threads', '1', '-g', '4', '-sc_threshold', '0',
+    '-c:a', 'copy', '-f', 'mpegts', 'pipe:1']);
   assert.ok(bytes.length > 20000 && bytes.length % 188 === 0 && bytes[0] === 0x47);
   const writers = new Set();
   let channels, opened = 0;
@@ -91,6 +127,14 @@ export async function activeRecording(t, { address, username, password, media, f
           await recorder.update(stream.id, 'start', 0, false);
           await recorder.update(stream.id, 'progress', 2, false);
         } finally { await recorder.update(stream.id, 'stop', 2, true); }
+        assert.equal(writers.size, 1);
+        const browser = await recorder.prepare(id, 0, ['application/vnd.apple.mpegurl'], false, { growingRecording: true });
+        try {
+          assert.ok(browser.isLive && browser.mediaSourceId === stream.mediaSourceId);
+          await decodeRecordingSegment(t, browser, address);
+          await recorder.update(browser.id, 'start', 0, false);
+          await recorder.update(browser.id, 'progress', 2, false);
+        } finally { await recorder.update(browser.id, 'stop', 2, true); }
         assert.equal(writers.size, 1);
         await assert.rejects(recorder.cancelRecordingTimer(timerId, false, { ...reviewed, recordingId: programId }), /timer-changed/);
         assert.deepEqual(deletes, []);
