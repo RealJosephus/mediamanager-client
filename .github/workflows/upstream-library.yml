@@ -137,7 +137,7 @@ jobs:
           node-version: 24.16.0
           package-manager-cache: false
       - run: |
-          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg libarchive-tools p7zip-full fonts-dejavu-core
+          bash tools/ci/install-ubuntu.sh --no-install-recommends ffmpeg dvdauthor genisoimage libarchive-tools p7zip-full fonts-dejavu-core
       - name: Pin the most recently published Emby release for this run
         if: matrix.version == 'latest'
         id: pin

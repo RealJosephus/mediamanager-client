@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileRuntime } from '../../packages/plugins/source-emby/file-runtime.mjs';
-import { otherClassification, filmClassification, verifyLibraryFilters, verifyMovieRecommendations, verifyMovieResume, verifyStreamFilters } from './library-filters.mjs';
+import { otherClassification, filmClassification, makeDiscLibrary, verifyLibraryFilters, verifyMovieRecommendations, verifyMovieResume, verifyStreamFilters } from './library-filters.mjs';
 import { verifyDuplicateFilter } from './emby-duplicate-filter.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
@@ -62,6 +62,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   assert.equal(root.hostname, '127.0.0.1', 'Provision only a disposable loopback server');
   if (kind === 'emby') root.pathname = '/emby/';
   const plugin = plugins[kind];
+  await makeDiscLibrary(media, kind === 'emby' || version.startsWith('10.'));
   const panoramas = await makeHeadsetMovies(media);
   const headset = observeHeadset();
   await makeLibraryAudioFixture(media);

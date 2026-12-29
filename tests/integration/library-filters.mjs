@@ -1,8 +1,41 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const commonDirector = '<director>Sam Riviera</director>';
 export const otherClassification = commonDirector + '<studio>Harbor Films</studio>';
 export const filmClassification = commonDirector + '<studio>Mountain Pictures</studio><mpaa>PG</mpaa><genre>Travel</genre><tag>Alpine</tag><tag>Railway</tag>';
+
+const dvdTitle = 'Harbor Lanterns', isoTitle = 'Fog Signal';
+
+// Generate a playable DVD and its UDF image from a test pattern. The source
+// program stream must stay outside the scanned library.
+export async function makeDiscLibrary(media, legacyHint = false) {
+  const stage = await mkdtemp(join(tmpdir(), 'disc-library-'));
+  try {
+    const stream = join(stage, 'intro.mpg');
+    const folder = join(media, dvdTitle + ' (2026)'), image = join(media, isoTitle + ' (2026)');
+    // Older readers rely on a filename hint. The native server and current
+    // Jellyfin must inspect the UDF root without a hint in the path.
+    const output = join(image, isoTitle + ' (2026)' + (legacyHint ? '.dvd' : '') + '.iso');
+    if (!legacyHint) assert.doesNotMatch(output, /dvd|bluray/i);
+    const options = { env: { ...process.env, VIDEO_FORMAT: 'NTSC' }, stdio: 'pipe', windowsHide: true };
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=720x480:r=30000/1001',
+      '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '4', '-target', 'ntsc-dvd', '-aspect', '4:3', stream], options);
+    execFileSync('dvdauthor', ['-o', folder, '-t', stream], options);
+    execFileSync('dvdauthor', ['-o', folder, '-T'], options);
+    for (const file of ['VIDEO_TS.IFO', 'VTS_01_0.IFO', 'VTS_01_1.VOB']) assert.ok((await stat(join(folder, 'VIDEO_TS', file))).size);
+    await mkdir(image);
+    execFileSync('genisoimage', ['-quiet', '-dvd-video', '-udf', '-o', output, folder], options);
+    assert.ok((await stat(output)).size > (await stat(join(folder, 'VIDEO_TS', 'VTS_01_1.VOB'))).size);
+    for (const [path, name] of [[folder, dvdTitle], [image, isoTitle]]) {
+      await writeFile(join(path, 'movie.nfo'), '<movie><title>' + name + '</title><year>2026</year>' +
+        '<premiered>2026-03-14</premiered><lockdata>true</lockdata></movie>');
+    }
+  } finally { await rm(stage, { recursive: true, force: true }); }
+}
 
 export async function verifyMovieResume(source, id, position) {
   const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
@@ -139,11 +172,29 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
   }
   const both = select('studios', 'Mountain Pictures', 'Harbor Films');
   assert.notEqual(both[0], both[1]);
-  if (emby) assert.equal(choices.discFormats?.length ?? 0, 0, 'No disc structures in this library');
-  else {
-    const allDiscs = select('discFormats', 'DVD', 'Blu-ray', 'ISO');
-    for (const value of allDiscs) assert.deepEqual(await browse({ discFormats: [value] }), []);
-    assert.deepEqual(await browse({ ...filters, discFormats: allDiscs }), []);
+  const formats = choices.discFormats ?? [];
+  const discs = async labels => browse({ discFormats: select('discFormats', ...labels) }, 'title');
+  if (!emby) {
+    assert.deepEqual(await discs(['Blu-ray']), []);
+    assert.deepEqual(await discs(['DVD']), [isoTitle, dvdTitle]);
+    assert.deepEqual(await discs(['ISO']), [isoTitle]);
+  } else {
+    assert.ok(!formats.some(row => row.label === 'Blu-ray'));
+    for (const row of formats) {
+      const found = await discs([row.label]);
+      assert.ok(found.includes(row.label === 'ISO' ? isoTitle : dvdTitle));
+      assert.ok(found.every(name => name === isoTitle || row.label === 'DVD' && name === dvdTitle));
+    }
+  }
+  if (formats.length) {
+    const discFormats = formats.map(row => row.value);
+    assert.deepEqual(await browse({ ...filters, discFormats }), []);
+    if (['DVD', 'ISO'].every(label => formats.some(row => row.label === label))) {
+      const page = offset => source.libraryPage(model.revision, { ...scope, filters: { discFormats }, sort: 'title', offset, limit: 1 });
+      const first = await page(0), last = await page(1);
+      assert.deepEqual([first.total, first.next, last.total, last.next], [2, 1, 2, null]);
+      assert.deepEqual([...first.entries, ...last.entries].map(row => row.title), [isoTitle, dvdTitle]);
+    }
   }
   assert.deepEqual((await browse({ studios: both, years: filters.years }, 'release')).sort(), [title, layoutTitle].sort());
   assert.deepEqual(await browse({ studios: [both[1]] }), [layoutTitle]);

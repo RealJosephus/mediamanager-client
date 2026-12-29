@@ -28,7 +28,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { makeLibraryVobSub, verifyLibraryVobSub } from './library-vobsub.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { otherClassification, filmClassification, verifyLibraryFilters, verifyMovieRecommendations, verifyMovieResume } from './library-filters.mjs';
+import { otherClassification, filmClassification, makeDiscLibrary, verifyLibraryFilters, verifyMovieRecommendations, verifyMovieResume } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
@@ -93,6 +93,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   });
   const media = join(root, 'media'), title = 'Library playback', dir = join(media, title + ' (2026)');
   await mkdir(dir, { recursive: true });
+  await makeDiscLibrary(media);
   const sidecars = await makeLibraryAudioFixture(media);
   const parts = await makeMovieParts(media);
   const dvdPackets = await makeLibraryVobSub(root, sidecars.movie);
