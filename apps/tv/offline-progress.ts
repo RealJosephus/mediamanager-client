@@ -2,7 +2,7 @@ import type { DeviceDownloads } from '@mediamanager/app-state/device-downloads';
 import type { StreamClock } from './stream-playback.ts';
 
 type Opened = Awaited<ReturnType<DeviceDownloads['open']>>;
-type Sample = Pick<StreamClock, 'time' | 'duration' | 'paused' | 'ended' | 'buffering'> & { timeAvailable?: boolean };
+type Sample = Pick<StreamClock, 'time' | 'timeAvailable' | 'duration' | 'paused' | 'ended' | 'buffering'>;
 
 // Keep only confirmed decoder positions. During a seek mpv may temporarily
 // report zero, the requested target or the previous frame. None of those

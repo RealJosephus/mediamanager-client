@@ -3,7 +3,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { editionFor, playbackFailure, type Preselection } from '@mediamanager/app-state/video';
 import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
-import { canReplaceStream, protectedStream, reportClock, type StreamClock, type StreamPlayback } from './stream-playback.ts';
+import { canReplaceStream, playbackChanged, protectedStream, reportClock, streamSample, type StreamClock, type StreamPlayback } from './stream-playback.ts';
 import { openDecoderChoice } from './subtitle-choice.ts';
 import { videoContext, type VideoResources } from './video-context.ts';
 
@@ -91,11 +91,11 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
       switchStream: canReplaceStream(stream, !movie.growingRecording, movie.protectedContent) ? changeStream : undefined,
       observe(state, tracks) {
         if (!current() || switching) return;
-        const now = Date.now(), changed = state.paused !== previous?.paused || Math.abs(state.time - (previous?.time ?? 0)) > 1
-          || state.levels?.volume !== previous?.levels?.volume || state.levels?.muted !== previous?.levels?.muted;
+        state = streamSample(state, previous, position);
+        const now = Date.now(), changed = playbackChanged(state, previous) || Math.abs(state.time - (previous?.time ?? 0)) > 1;
         previous = state;
         read = tracks;
-        if (started && !changed && now - lastReport < 10000) return;
+        if (started && (state.ended || !changed && now - lastReport < 10000)) return;
         void report(started ? 'progress' : 'start').catch(reason => { if (current()) fail(reason); });
         started = true; lastReport = now;
       },

@@ -4,7 +4,7 @@ import type { TrackPreferences } from '@mediamanager/i18n';
 import type { QualityOption, SourceChannelEntry, SourceDisplaySettings, SourceRecordingEntry } from '@mediamanager/plugin-sdk';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
 import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
-import { canReplaceStream, protectedStream, reportClock, type StreamPlayback, type StreamClock as PlaybackState } from './stream-playback.ts';
+import { canReplaceStream, playbackChanged, protectedStream, reportClock, streamSample, type StreamPlayback, type StreamClock as PlaybackState } from './stream-playback.ts';
 import { openDecoderChoice } from './subtitle-choice.ts';
 import { refreshRecording, videoContext, type VideoResources } from './video-context.ts';
 
@@ -173,7 +173,8 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         failed: (reason, delays, levels) => { void replace(reason, delays, levels); },
         observe(state, read) {
           if (!valid()) return;
-          const now = performance.now(), changed = state.paused !== session.state?.paused;
+          state = streamSample(state, session.state, restore.position);
+          const now = performance.now(), changed = playbackChanged(state, session.state);
           session.state = state;
           session.read = read;
           if (state.pictureClosed) return; // Closing the guide will release this session.

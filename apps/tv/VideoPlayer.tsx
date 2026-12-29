@@ -76,7 +76,6 @@ interface PlaybackHandle extends TrackControls, NetworkSurface {
   setVideoOutputMode(mode: OutputMode): Promise<void>;
 }
 export interface PlaybackState extends TransportState, StreamClock {
-  timeAvailable?: boolean;
   subtitleCollision?: boolean;
   subtitleRows?: number;
   receiverTracks?: ReceiverTracks;
@@ -829,7 +828,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 },
                 reportEnd(time, paused, tracks) {
                   if (handle !== surface.current || trackRevision.current !== observed.trackRevision) return;
-                  const ended = { ...output, time, paused, ended: true, receiverTracks: undefined };
+                  const ended = { ...output, time, timeAvailable: true, buffering: false, paused, ended: true, receiverTracks: undefined };
                   groupPlayer?.observe(handle, ended);
                   network.observe(ended, async () => tracks);
                 },
@@ -838,7 +837,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   if (!final || handle !== surface.current || network.stream.accessSignal?.aborted
                     || final.trackRevision !== trackRevision.current) return;
                   const cached = reports.selected;
-                  network.observe(final, async () => {
+                  network.observe({ ...final, timeAvailable: true, buffering: false }, async () => {
                     if (!cached) throw Error('Playback changed');
                     return cached;
                   });
@@ -1004,7 +1003,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     const report = pictureReport.current;
     if (network && report?.state.trackRevision === event.revision) {
       const { state, tracks } = report;
-      const output = { ...state, time: event.time, receiverTracks: undefined,
+      const output = { ...state, time: event.time, timeAvailable: true, buffering: false, receiverTracks: undefined,
         paused: event.paused, ended: event.closed && event.ended && !network.stream.isLive,
         pictureClosed: event.closed, pictureInPictureActive: event.active };
       if (snapshot?.current) snapshot.current.state = output;

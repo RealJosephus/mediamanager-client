@@ -296,6 +296,35 @@ test('television recording switches audio and quality in order and reports a com
   assert.deepEqual(run.reports.at(-1), ['stream-3', 'stop', 60, true, { audio: 1, subtitle: -1 }, true, 60, undefined]);
 });
 
+test('TV recordings report a paused seek immediately and keep the last settled timestamp through renegotiation', async () => {
+  const run = setup();
+  await setImmediate();
+  const first = run.network();
+  first.observe(state, tracks);
+  first.observe({ ...state, time: 47, duration: 0, buffering: true }, tracks);
+  first.observe({ ...state, time: 0, duration: 0, timeAvailable: false }, tracks);
+  first.observe({ ...state, time: 47 }, tracks);
+  first.observe({ ...state, time: 47 }, tracks);
+  first.observe({ ...state, time: 0, timeAvailable: true }, tracks);
+  first.observe({ ...state, time: 41, duration: 0, buffering: true }, tracks);
+  await first.switchStream!({ qualityId: 'low' }, delays);
+  assert.deepEqual(run.reports.map(([, event, time, paused, , , duration]) => [event, time, paused, duration]), [
+    ['start', 23, true, 60], ['progress', 47, true, 60], ['progress', 0, true, 60], ['stop', 0, true, 60],
+  ]);
+  assert.equal(run.calls[1]![1], 0);
+  const replacement = run.network();
+  replacement.observe({ ...state, time: NaN, duration: 0, timeAvailable: false }, tracks);
+  replacement.observe({ ...state, time: 10, levels }, tracks);
+  replacement.observe({ ...state, time: 10, levels: { ...levels, muted: false } }, tracks);
+  replacement.observe({ ...state, time: 0, duration: 0, timeAvailable: false, ended: true }, tracks);
+  await setImmediate();
+  assert.deepEqual(run.reports.slice(4).map(([, event, time, , , completed, , output]) => [event, time, completed, output?.muted]), [
+    ['start', 0, false, undefined], ['progress', 10, false, true], ['progress', 10, false, false], ['stop', 60, true, undefined],
+  ]);
+  assert.equal(run.ended(), 1);
+  run.close();
+});
+
 test('a replaced stand-alone recording drops stale track IDs and renditions before the next retry', async () => {
   const run = setup();
   await setImmediate();

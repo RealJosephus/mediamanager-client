@@ -40,7 +40,7 @@ import { FileLibrary } from './FileLibrary';
 import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { canReplaceStream, protectedStream, reportClock, type TrackDelays } from './stream-playback';
+import { canReplaceStream, playbackChanged, protectedStream, reportClock, streamSample, type TrackDelays } from './stream-playback';
 import { openDecoderChoice } from './subtitle-choice';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Linking, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
@@ -886,13 +886,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         observe(state, tracks) {
           if (session.stopped) return;
           const previous = session.seen;
+          state = streamSample(state, previous, position);
           session.seen = state; session.readTracks = tracks;
           if (state.pictureClosed) return;
           const now = Date.now();
           recovery.observe(state.time, state.paused || !!state.buffering, performance.now(), state.levels?.rate);
           if (receiver && playerRef.current === session) remote.current?.output(state.levels, state.receiverTracks);
-          const outputChanged = state.levels?.volume !== previous?.levels?.volume || state.levels?.muted !== previous?.levels?.muted;
-          if (!session.started || outputChanged || state.paused !== previous?.paused || now - session.reportedAt >= (receiver ? 3000 : 10000)) {
+          if (!session.started || !state.ended && (playbackChanged(state, previous) || now - session.reportedAt >= (receiver ? 3000 : 10000))) {
             void report(hub, session, session.started ? 'progress' : 'start', state);
             session.started = true; session.reportedAt = now;
           }

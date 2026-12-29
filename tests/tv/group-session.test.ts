@@ -137,6 +137,24 @@ test('a TV room buffers before changing quality, waits for Stopped and restores 
   assert.deepEqual(run.failures, []);
 });
 
+test('a paused room reports a short settled seek once and never buffers a replacement at a synthetic timestamp', async () => {
+  const run = setup();
+  await flush();
+  const first = run.current();
+  const paused = { ...state, paused: true };
+  first.observe(paused, tracks);
+  first.observe({ ...paused, time: 37.25 }, tracks);
+  first.observe({ ...paused, time: 37.25 }, tracks);
+  first.observe({ ...paused, time: 88, buffering: true, duration: 0 }, tracks);
+  first.observe({ ...paused, time: 0, timeAvailable: false, duration: 0 }, tracks);
+  await first.switchStream!({ qualityId: 'mid' }, delays);
+  assert.deepEqual(run.events.map(([, event, time, , , , duration]) => [event, time, duration]),
+    [['start', 37, 450], ['progress', 37.25, 450], ['stop', 37.25, 450]]);
+  assert.deepEqual(run.sent, [{ type: 'buffering', playing: false, position: 37.25, queueId: 'occurrence', serverTimeMs: 550 }]);
+  assert.equal(run.calls[1]![1], 37.25);
+  run.close();
+});
+
 test('a room reopening on a different cut restores its own subtitle pair and releases the previous rendition', async () => {
   const offer = { edition: movie.versionId };
   const run = setup(offer);

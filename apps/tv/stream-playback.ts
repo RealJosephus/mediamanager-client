@@ -15,6 +15,7 @@ export type TrackDelays = Delays & {
 
 export interface StreamClock {
   time: number;
+  timeAvailable?: boolean;
   duration: number;
   paused: boolean;
   ended: boolean;
@@ -24,6 +25,22 @@ export interface StreamClock {
   /** AVKit dismissed the presentation. Report its last clock without
    * automatically starting the next episode behind the TV home screen. */
   pictureClosed?: boolean;
+}
+
+// A seek can be accepted before its timestamp is known. Carry the last
+// playable position through buffering and output replacement, including an
+// intervening Stop or quality change. A settled zero is a real rewind.
+export function streamSample<T extends StreamClock>(state: T, previous: T | undefined, initial: number): T {
+  const ready = state.timeAvailable !== false && !state.buffering && Number.isFinite(state.time) && state.time >= 0;
+  const duration = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : previous?.duration ?? 0;
+  return ready && duration === state.duration ? state : { ...state, time: ready ? state.time : previous?.time ?? initial, duration };
+}
+
+// A paused seek may be the last command before suspension, with no following
+// play/pause event to force a report ahead of the normal heartbeat.
+export function playbackChanged(state: StreamClock, previous?: StreamClock) {
+  return !previous || state.paused !== previous.paused || state.levels?.volume !== previous.levels?.volume
+    || state.levels?.muted !== previous.levels?.muted || (state.paused && !state.ended && state.time !== previous.time);
 }
 
 // A decoder can reach the current end of a recording before the source has
