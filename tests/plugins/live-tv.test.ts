@@ -711,6 +711,56 @@ for (const profile of profiles) {
     assert.deepEqual(second.entries.map(row => [row.id, row.canPlay]), [[hidden.Id, false]]);
   });
 
+  test(profile.name + ' preserves signed channel URLs and closes only the acquired lease after a failed negotiation', async t => {
+    let query = '?sig=one%20two&a=%2f&a=~&policy=%2B', claimed = true, opened = false;
+    let code: string | undefined;
+    const closed: string[] = [];
+    const { session, prefix } = await fixture(profile, ({ path, url, method }) => {
+      const source = { Id: sourceId, LiveStreamId: liveId, RequiresClosing: claimed,
+        TranscodingUrl: '/Videos/channel/master.m3u8' + query, TranscodingSubProtocol: 'hls' };
+      if (path === 'Items/' + channelId + '/PlaybackInfo') return Response.json(opened
+        ? { PlaySessionId: playId, MediaSources: [{ RequiresOpening: true, OpenToken: 'grant' }] }
+        : { PlaySessionId: playId, MediaSources: [source], ErrorCode: code });
+      if (path === 'LiveStreams/Open') return Response.json({ MediaSource: source, ErrorCode: code });
+      if (path === 'LiveStreams/Close') {
+        assert.equal(method, 'POST');
+        closed.push(url.searchParams.get('LiveStreamId')!);
+        return empty();
+      }
+      if (path === 'Sessions/Logout') return empty();
+      throw Error('Unexpected request ' + path);
+    });
+    t.after(() => session.signOut());
+    const tune = () => session.prepareLiveChannel!(channelId, ['application/vnd.apple.mpegurl'], false);
+    const signed = await tune();
+    assert.equal(signed.url, 'https://guide.invalid' + prefix + 'Videos/channel/master.m3u8' + query);
+    await session.update!(signed.id, 'stop', 0, true);
+    query = '?a=one%20two&a=%2f&MediaSourceId=' + sourceId;
+    const plain = await tune();
+    assert.ok(new URL(plain.url).search.startsWith(query + '&'));
+    assert.equal(new URL(plain.url).searchParams.get('LiveStreamId'), liveId);
+    await session.update!(plain.id, 'stop', 0, true);
+    assert.deepEqual(closed, [liveId, liveId]);
+    for (opened of [false, true]) {
+      let count = closed.length;
+      for (code of ['RateLimitExceeded', 'PlanLimitExceeded', 'NotAllowed', 'NoCompatibleStream']) {
+        await assert.rejects(tune, code === 'NotAllowed' ? /forbidden/ : code === 'NoCompatibleStream' ? /unsupported/ : /playback-limit/);
+        assert.equal(closed.length, ++count);
+      }
+      code = undefined;
+      for (query of ['?MediaSourceId=other', '?PlaySessionId=other', '?LiveStreamId=other',
+        '?LiveStreamId=' + liveId + '&livestreamid=other', '?sig=signature&PLAYSESSIONID=other']) {
+        await assert.rejects(tune, /response/);
+        assert.equal(closed.length, ++count);
+      }
+      claimed = false;
+      await assert.rejects(tune, /response/);
+      assert.equal(closed.length, count);
+      claimed = true;
+    }
+    assert.ok(closed.every(id => id === liveId));
+  });
+
   test(profile.name + ' binds a channel to its opened source and releases exactly one tuner lease', async () => {
     let badUrl = false, conflict = false;
     const { session, requests, prefix } = await fixture(profile, ({ path, method, body, url }) => {

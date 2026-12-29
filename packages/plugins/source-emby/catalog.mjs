@@ -1,4 +1,5 @@
 // @ts-check
+import { liveTuner } from '../media-browser-tuner.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
 import { fileRuntime } from './file-runtime.mjs';
@@ -1256,8 +1257,6 @@ async function openSource(values, context, loginSnapshot, restored = false) {
   };
 }
 
-const hls = 'application/vnd.apple.mpegurl';
-
 /** @param {unknown} value */
 function identifier(value) {
   if (typeof value !== 'string' || !value.trim() || value === '.' || value === '..' || /[/\\?#\s\x00-\x1f]/.test(value)) {
@@ -1296,70 +1295,7 @@ function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
     conditional: false, remove: (path, _headers, signal) => request(path + '/Delete', { method: 'POST', signal }),
   });
 
-  /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
-  async function tune(channelId, supported, useDecoder) {
-    identifier(channelId);
-    if (!useDecoder && !supported.includes(hls)) throw new Error('unsupported');
-    const DeviceProfile = {
-      MaxStreamingBitrate: 2147483647, DirectPlayProfiles: [],
-      TranscodingProfiles: [
-        { Type: 'Video', Context: 'Streaming', Protocol: 'hls', Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac', SegmentLength: 3 },
-        { Type: 'Audio', Context: 'Streaming', Protocol: 'hls', Container: 'ts', AudioCodec: 'aac', SegmentLength: 3 },
-      ],
-    };
-    const options = { UserId: userId, EnableDirectPlay: false, EnableDirectStream: true, MaxStreamingBitrate: DeviceProfile.MaxStreamingBitrate };
-    const info = await (await request('Items/' + encodeURIComponent(channelId) + '/PlaybackInfo' + '?' +
-      new URLSearchParams({ UserId: userId, IsPlayback: 'true', AutoOpenLiveStream: 'false', EnableDirectPlay: 'false',
-        EnableDirectStream: 'true', MaxStreamingBitrate: String(options.MaxStreamingBitrate) }), {
-      method: 'POST', body: JSON.stringify({ DeviceProfile }),
-    })).json();
-    if (info.ErrorCode === 'PlanLimitExceeded' || info.ErrorCode === 'RateLimitExceeded') throw new Error('playback-limit');
-    let source = info.MediaSources?.[0];
-    try {
-      const id = identifier(info.PlaySessionId);
-      if (source?.RequiresOpening && !source.LiveStreamId) {
-        if (typeof source.OpenToken !== 'string' || !source.OpenToken) throw new Error('response');
-        const opened = await (await request('LiveStreams/Open' + '?' + new URLSearchParams({
-          UserId: userId, ItemId: channelId, PlaySessionId: id, StartTimeTicks: '0', EnableDirectPlay: 'false' }), { method: 'POST', body: JSON.stringify({
-          DeviceProfile, OpenToken: source.OpenToken,
-        }) })).json();
-        source = opened.MediaSource;
-        if (opened.ErrorCode === 'PlanLimitExceeded' || opened.ErrorCode === 'RateLimitExceeded') throw new Error('playback-limit');
-      }
-      if (!source || (source.RequiresClosing && !source.LiveStreamId)) throw new Error('response');
-      const sourceId = identifier(source.Id);
-      const transcode = source.TranscodingUrl || source.StreamUrl;
-      const direct = source.DirectStreamUrl || (source.Protocol === 'Http' && source.Path);
-      if (!transcode && !direct) throw new Error('unsupported');
-      const url = resolveUrl(transcode || direct);
-      if (url.username || url.password || url.hash) throw new Error('response');
-      const isHls = /\.m3u8$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'hls');
-      const isDash = /\.mpd$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'dash');
-      const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
-      if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
-      if (transcode || source.DirectStreamUrl) {
-        if (![...url.searchParams.keys()].some(key => /^(api_?key|x-emby-token)$/i.test(key))) url.searchParams.set('api_key', token());
-        if (source.LiveStreamId && ![...url.searchParams.keys()].some(key => /^livestreamid$/i.test(key))) {
-          url.searchParams.set('LiveStreamId', source.LiveStreamId);
-        }
-      }
-      /** @type {import('../../plugin-sdk/src/index.ts').SourcePreparedStream} */
-      const stream = { id, mediaSourceId: sourceId, url: url.href, contentType: isHls && supported.includes(hls) ? hls : undefined,
-        extension, isLive: true, isHls: Boolean(isHls), hasAudio: true, audioIndices: [], subtitleIndices: [], audioTracks: [],
-        externalSubtitles: [], playMethod: transcode ? 'Transcode' : 'DirectPlay', qualities: [], selectedQualityId: 'auto' };
-      return { stream, sourceId, liveStreamId: /** @type {string | undefined} */ (
-        source.RequiresClosing === false ? undefined : source.LiveStreamId || undefined), activeEncoding: Boolean(transcode) };
-    } catch (error) {
-      if (source?.LiveStreamId && source.RequiresClosing !== false) await closeTuner(source.LiveStreamId);
-      if (/** @type {{ status?: number }} */ (error)?.status === 409) throw new Error('tuner-busy');
-      throw error;
-    }
-  }
-
-  /** @param {string} liveStreamId */
-  async function closeTuner(liveStreamId) {
-    await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
-  }
+  const { tune, closeTuner } = liveTuner({ request, userId, resolveUrl, token, identifier, variant: true });
   return { tune, closeTuner, guide: {
     seriesTimeBasis: /** @type {const} */ ('server'), ...channels, guideRange, epgGrid, programDetails, listSuggestedPrograms,
     listRecordingTimers, listRecordings: recordingList(read, userId, identifier),
