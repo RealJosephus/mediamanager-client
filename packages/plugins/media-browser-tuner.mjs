@@ -37,6 +37,47 @@ function sameId(a, b) {
   return a === b || guid.test(a) && guid.test(b) && a.replaceAll('-', '').toLowerCase() === b.replaceAll('-', '').toLowerCase();
 }
 
+/** @param {Row} source @param {boolean} variant */
+function liveRoute(source, variant) {
+  const transcode = source.TranscodingUrl || (variant && source.StreamUrl);
+  const direct = source.DirectStreamUrl || (source.Protocol === 'Http' && source.Path);
+  const path = transcode || direct;
+  if (!handle(path)) return;
+  const pathname = path.split(/[?#]/, 1)[0] ?? '';
+  const protocol = transcode && label(source.TranscodingSubProtocol)?.toLowerCase();
+  const isHls = /\.m3u8$/i.test(pathname) || protocol === 'hls';
+  const isDash = /\.mpd$/i.test(pathname) || protocol === 'dash';
+  const extension = isHls ? 'm3u8' : isDash ? 'mpd' : label(transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
+  return { path, transcode: Boolean(transcode), isHls, extension };
+}
+
+/** PlaybackInfo can offer an unopened tuner without advertising an output
+ * format. Choose once, before Open. Retrying Open on another candidate could
+ * allocate a second lease after an ambiguous response from the first one.
+ * @param {unknown} offered @param {string} channel @param {boolean} variant @param {boolean} useDecoder
+ * @returns {Row | undefined} */
+function chooseTuner(offered, channel, variant, useDecoder) {
+  if (!Array.isArray(offered)) return;
+  const sources = offered.filter(row => row && typeof row === 'object' && !Array.isArray(row));
+  // An upstream server may have auto-opened the requested stream despite
+  // AutoOpenLiveStream=false. Use its lease, including the failure close path.
+  const opened = sources.find(row => handle(row.LiveStreamId) && row.RequiresClosing !== false);
+  if (opened) return opened;
+  const usable = sources.filter(row => {
+    if (row.RequiresOpening && !row.LiveStreamId) return handle(row.OpenToken);
+    if (!handle(row.Id) || row.RequiresClosing && !handle(row.LiveStreamId)) return false;
+    const route = liveRoute(row, variant);
+    return route?.isHls || useDecoder && route?.extension;
+  });
+  if (!variant) {
+    const own = usable.find(row => typeof row.Id === 'string' && sameId(row.Id, channel)
+      && (row.SupportsDirectStream || row.SupportsTranscoding));
+    if (own) return own;
+  }
+  return usable.find(row => row.SupportsDirectStream) ?? usable.find(row => row.SupportsTranscoding)
+    ?? usable[0] ?? sources[0];
+}
+
 /** Never switch an opened tuner to a different session advertised in its URL.
  * Read query parameters without reserializing the signed path.
  * @param {URL} url @param {string} play @param {string} source @param {string | undefined} live
@@ -127,16 +168,18 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
     const options = { UserId: userId, EnableDirectPlay: false, EnableDirectStream: true, MaxStreamingBitrate: DeviceProfile.MaxStreamingBitrate };
     const query = variant ? '?' + new URLSearchParams({ UserId: userId, IsPlayback: 'true', AutoOpenLiveStream: 'false',
       EnableDirectPlay: 'false', EnableDirectStream: 'true', MaxStreamingBitrate: String(options.MaxStreamingBitrate) }) : '';
-    const info = await (await request('Items/' + encodeURIComponent(channelId) + '/PlaybackInfo' + query, {
-      method: 'POST', body: JSON.stringify(variant ? { DeviceProfile } : { ...options, AutoOpenLiveStream: false, DeviceProfile }),
-    })).json();
-    let source = info?.MediaSources?.[0];
+    /** @type {Row | undefined} */
+    let source;
     try {
+      const info = await (await request('Items/' + encodeURIComponent(channelId) + '/PlaybackInfo' + query, {
+        method: 'POST', body: JSON.stringify(variant ? { DeviceProfile } : { ...options, AutoOpenLiveStream: false, DeviceProfile }),
+      })).json();
+      source = chooseTuner(info?.MediaSources, channelId, variant, useDecoder);
       checkPlayback(info?.ErrorCode);
       const id = identifier(info?.PlaySessionId);
       if (source?.RequiresOpening && !source.LiveStreamId) {
         const OpenToken = source.OpenToken;
-        if (typeof OpenToken !== 'string' || !OpenToken) throw new Error('response');
+        if (!handle(OpenToken)) throw new Error('response');
         const parameters = variant ? '?' + new URLSearchParams({ UserId: userId, ItemId: channelId,
           PlaySessionId: id, StartTimeTicks: '0', EnableDirectPlay: 'false' }) : '';
         const opened = await (await request('LiveStreams/Open' + parameters, { method: 'POST',
@@ -147,14 +190,11 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
       }
       if (!source || (source.RequiresClosing || source.LiveStreamId) && !handle(source.LiveStreamId)) throw Error('response');
       const sourceId = identifier(source.Id);
-      const transcode = source.TranscodingUrl || (variant && source.StreamUrl);
-      const direct = source.DirectStreamUrl || (source.Protocol === 'Http' && source.Path);
-      if (!transcode && !direct) throw new Error('unsupported');
-      const url = resolveUrl(transcode || direct);
+      const route = liveRoute(source, variant);
+      if (!route) throw new Error('unsupported');
+      const { transcode, isHls, extension } = route;
+      const url = resolveUrl(route.path);
       if (url.username || url.password || url.hash) throw new Error('response');
-      const isHls = /\.m3u8$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'hls');
-      const isDash = /\.mpd$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'dash');
-      const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
       if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
       if (transcode || source.DirectStreamUrl)
         bindStream(url, id, sourceId, source.LiveStreamId, variant ? 'api_key' : 'ApiKey', token, !!transcode);

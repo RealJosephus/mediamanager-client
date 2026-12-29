@@ -780,6 +780,56 @@ for (const profile of profiles) {
     assert.deepEqual(second.entries.map(row => [row.id, row.canPlay]), [[hidden.Id, false]]);
   });
 
+  test(profile.name + ' picks one compatible live offer before opening and never retunes after an ambiguous failure', async () => {
+    const direct = { Id: '7'.repeat(32), RequiresOpening: true, OpenToken: 'direct', SupportsDirectStream: true };
+    const own = { Id: channelId, RequiresOpening: true, OpenToken: 'own', SupportsTranscoding: true };
+    const alternate = { Id: '8'.repeat(32), RequiresOpening: true, OpenToken: 'alternate', SupportsTranscoding: true };
+    const unsupported = { Id: '9'.repeat(32), SupportsDirectStream: true, DirectStreamUrl: '/Videos/raw.ts?label=.m3u8', Container: 'ts' };
+    const acquired = { Id: sourceId, LiveStreamId: liveId, RequiresClosing: true, TranscodingUrl: '/Videos/live/master.m3u8' };
+    let offers: object[] = [], conflict = false, busy = false;
+    const opens: string[] = [], closed: string[] = [];
+    const { session } = await fixture(profile, ({ path, url, body }) => {
+      if (path === 'Items/' + channelId + '/PlaybackInfo') return busy ? new Response(null, { status: 409 })
+        : Response.json({ PlaySessionId: playId, MediaSources: offers });
+      if (path === 'LiveStreams/Open') {
+        opens.push(body.OpenToken);
+        if (conflict) return new Response(null, { status: 409 });
+        return Response.json({ MediaSource: acquired });
+      }
+      if (path === 'LiveStreams/Close') { closed.push(url.searchParams.get('LiveStreamId')!); return empty(); }
+      if (path === 'Sessions/Logout') return empty();
+      assert.fail('Unexpected request ' + path);
+    });
+    const prepare = (decoder = false) => session.prepareLiveChannel!(channelId, ['application/vnd.apple.mpegurl'], decoder);
+    const stop = async (decoder = false) => {
+      const stream = await prepare(decoder);
+      await session.update!(stream.id, 'stop', 0, true);
+      return stream;
+    };
+    offers = [{ ...direct, OpenToken: '' }, unsupported, alternate, direct, own];
+    assert.equal((await stop()).mediaSourceId, sourceId);
+    assert.deepEqual(opens, [profile.name === 'Emby' ? 'direct' : 'own']);
+    offers = [unsupported, alternate, direct];
+    assert.equal((await stop(true)).mediaSourceId, unsupported.Id);
+    assert.equal(opens.length, 1);
+    assert.equal((await stop()).mediaSourceId, sourceId);
+    assert.equal(opens.at(-1), 'direct');
+    offers = [own, acquired, direct];
+    assert.equal((await stop()).mediaSourceId, sourceId);
+    assert.equal(opens.length, 2);
+    assert.deepEqual(closed, [liveId, liveId, liveId]);
+    offers = [alternate, direct];
+    conflict = true;
+    await assert.rejects(prepare(), /tuner-busy/);
+    assert.equal(opens.length, 3);
+    assert.equal(opens.at(-1), 'direct');
+    busy = true;
+    await assert.rejects(prepare(), /tuner-busy/);
+    assert.equal(opens.length, 3);
+    assert.equal(closed.length, 3);
+    await session.signOut();
+  });
+
   test(profile.name + ' preserves signed channel URLs and closes only the acquired lease after a failed negotiation', async t => {
     let query = '?sig=one%20two&a=%2f&a=~&policy=%2B', claimed = true, opened = false;
     let code: string | undefined;
