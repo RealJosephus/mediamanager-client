@@ -372,7 +372,7 @@ def open_saved_library():
     wait_focus("Network television")
 
 
-def cycle_foreground():
+def cycle_foreground(*, resume_after=0):
     # Keep the process and JS queue alive, but let Android destroy the
     # SurfaceView. A launcher window can appear before onStop completes.
     pid = adb("shell", "pidof", "-s", package).strip()
@@ -385,6 +385,9 @@ def cycle_foreground():
         time.sleep(0.25)
     else:
         raise AssertionError("Android did not stop the playback activity")
+    if resume_after:
+        assert time.monotonic() < resume_after, "The signed input expired before the activity was stopped"
+        time.sleep(max(0, resume_after - time.monotonic() + 1))
     launch = adb("shell", "am", "start", "-W", "--activity-reorder-to-front", "-n", package + "/.MainActivity")
     assert b"Status: ok" in launch, launch
     assert adb("shell", "pidof", "-s", package).strip() == pid, "The TV app restarted"
@@ -1542,6 +1545,44 @@ def test_directory_source():
     wait_focus("Café")
     remote("DPAD_CENTER")
     wait_focus(r"Sea #2\.mkv")
+    select_button(r"Timed\.mkv")
+    wait_focus("Play")
+    remote("DPAD_CENTER")
+    wait_focus("Pause")
+    wait_pixel("signed-directory-play", (0, 255, 0))
+    remote("MEDIA_PAUSE")
+    wait_focus("Play")
+    select_button("Forward 5 s", activate=False)
+    for _ in range(6):
+        remote("DPAD_CENTER")
+    wait_pixel("signed-directory-seek", (255, 0, 254))
+
+    def wait_signed_input(phase):
+        log = out / "network" / "requests.jsonl"
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            lines = log.read_text(encoding="utf-8").split("\n")[:-1]
+            media = [json.loads(line) for line in lines if '"signedMovie":true' in line and '"method":"GET"' in line]
+            if media:
+                status = media[-1]
+                assert not status.get("status"), status
+                if status["phase"] == phase:
+                    return time.monotonic() + status["until"] / 1000 - time.time()
+            time.sleep(0.2)
+        raise AssertionError(f"Expected signed input {phase}, got {media[-3:]}")
+
+    # The new ticket must be used by mpv, not just returned to the plugin.
+    cutoff = wait_signed_input(2)
+    wait_button("Play")
+    wait_pixel("signed-directory-renew", (255, 0, 254))
+    cycle_foreground(resume_after=cutoff)
+    wait_signed_input(3)
+    wait_button("Play")
+    wait_pixel("signed-directory-resume", (255, 0, 254))
+    remote("BACK")
+    wait_focus(r"Resume playback · 0:[23]\d")
+    remote("BACK")
+    wait_focus(r"Timed\.mkv")
 
 
 def test_home_sections():

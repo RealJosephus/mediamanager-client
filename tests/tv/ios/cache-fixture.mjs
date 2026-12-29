@@ -18,6 +18,17 @@ const server = createServer({
     return;
   }
   switch (path) {
+    case '/signed-movie-clock': {
+      // Observe only completed request-log entries. Do not fetch a movie
+      // from the test process or expose a signed URL to the UI test.
+      const entries = readFileSync(join(dirname(portFile), 'network', 'requests.jsonl'), 'utf8').split('\n').slice(0, -1);
+      const line = entries.findLast(row => row.includes('"signedMovie":true') && row.includes('"method":"GET"'));
+      const media = line && JSON.parse(line);
+      response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({
+        phase: media?.status ? -1 : media?.phase ?? 0, remaining: media ? Math.max(0, media.until - Date.now()) : 0,
+      }));
+      return;
+    }
     case '/stable.pdf':
     case '/changed.pdf':
     case '/lost.pdf':

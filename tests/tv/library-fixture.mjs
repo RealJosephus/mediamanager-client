@@ -13,7 +13,7 @@ import { homeFixture } from './home-fixture.mjs';
 const [moviePath, output, media] = process.argv.slice(2);
 assert.ok(moviePath && output && media);
 const video = await readFile(moviePath);
-const directory = directoryFixture(video, await readFile(join(media, 'companion.flac')));
+const directory = directoryFixture(video, await readFile(join(media, 'companion.flac')), true);
 const commentsXml = await readFile(new URL('./comments.xml', import.meta.url));
 await mkdir(output, { recursive: true });
 const log = join(output, 'requests.jsonl');

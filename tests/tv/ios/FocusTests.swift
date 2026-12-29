@@ -270,6 +270,58 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
+    func testSignedDirectoryPlaybackAcrossHome() async throws {
+        continueAfterFailure = false
+        let resource = try XCTUnwrap(Bundle(for: FocusTests.self).url(forResource: "tv-cache-port", withExtension: "txt"))
+        let port = try String(contentsOf: resource, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoint = try XCTUnwrap(URL(string: "https://127.0.0.1:\(port)/signed-movie-clock"))
+        struct Clock: Decodable { let phase: Int; let remaining: Int }
+        func waitForInput(_ phase: Int) async throws -> Date {
+            let deadline = Date().addingTimeInterval(45)
+            repeat {
+                let (data, _) = try await URLSession.shared.data(from: endpoint)
+                let state = try JSONDecoder().decode(Clock.self, from: data)
+                XCTAssertGreaterThanOrEqual(state.phase, 0, "A signed media request was rejected")
+                if state.phase == phase { return Date().addingTimeInterval(Double(state.remaining) / 1000) }
+                try await Task.sleep(nanoseconds: 200_000_000)
+            } while Date() < deadline
+            throw NSError(domain: "Signed movie \(phase) was never read", code: 1)
+        }
+
+        let remote = XCUIRemote.shared
+        app.launch()
+        XCTAssertTrue(app.buttons["Server files"].waitForExistence(timeout: 45), app.debugDescription)
+        selectButton("Server files")
+        selectButton("Café", type: .any)
+        selectButton("Timed[.]mkv", type: .any)
+        selectButton("Play")
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 15), app.debugDescription)
+        _ = try pixel([0, 255, 0], name: "Signed directory movie")
+        remote.press(.playPause)
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 5), app.debugDescription)
+        selectButton("Forward 5 s", activate: false)
+        for _ in 0..<6 { remote.press(.select) }
+        _ = try pixel([255, 0, 254], name: "Paused signed movie before renewal")
+        let cutoff = try await waitForInput(2)
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10), app.debugDescription)
+        _ = try pixel([255, 0, 254], name: "Paused signed movie after renewal")
+        remote.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.wait(for: .runningBackgroundSuspended, timeout: 5))
+        let remaining = cutoff.timeIntervalSinceNow
+        XCTAssertGreaterThan(remaining, 0)
+        try await Task.sleep(nanoseconds: UInt64((max(0, remaining) + 1) * 1_000_000_000))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10), app.debugDescription)
+        _ = try await waitForInput(3)
+        XCTAssertTrue(app.buttons["Play"].waitForExistence(timeout: 10), app.debugDescription)
+        _ = try pixel([255, 0, 254], name: "Fresh signed playback after the background cutoff")
+        remote.press(.menu)
+        let resume = app.buttons.matching(NSPredicate(format: "label MATCHES 'Resume playback · 0:[23][0-9]'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10), app.debugDescription)
+        app.terminate()
+    }
+
+    @MainActor
     func testNativeServerLibraryRestoresAndResumes() throws {
         continueAfterFailure = false
         let remote = XCUIRemote.shared

@@ -85,10 +85,26 @@ pnpm exec playwright install --only-shell chromium
 rules=$(mktemp -d "$out/rule-files.XXXXXXXX")
 node tests/tv/ios/rule-browser.mjs "$(dirname "$data")" "$rules" &
 browser_pid=$!
+signed_test=FocusTests/FocusTests/testSignedDirectoryPlaybackAcrossHome
 xcodebuild -project tests/tv/ios/TelevisionTests.xcodeproj -scheme FocusTests -destination "id=$device" \
-  -derivedDataPath "$out/tests" -parallel-testing-enabled NO -resultBundlePath "$out/focus.xcresult" test
+  -derivedDataPath "$out/tests" -parallel-testing-enabled NO -resultBundlePath "$out/focus.xcresult" \
+  -skip-testing:"$signed_test" test
 test -s "$rules/rules.json"
 wait "$browser_pid"
 unset browser_pid
 node tests/tv/verify-library.mjs "$out/network/requests.jsonl" "$library_db"
 node tests/tv/reader/verify.mjs "$out/network/requests.jsonl"
+
+# Install the identical release binary in a clean simulator container for
+# the directory-only account. Keep the primary account's login assertions
+# and original home layout independent of this second test.
+xcrun simctl uninstall "$device" dev.mediamanager.tv
+xcrun simctl install "$device" "$app"
+data=$(xcrun simctl get_app_container "$device" dev.mediamanager.tv data)
+mkdir -p "$data/Library/Caches"
+library_db="$data/Library/Caches/mediamanager-library.sqlite3"
+node tests/tv/seed-library.mjs "$library_db" "http://127.0.0.1:$(cat "$out/network/port")/library/directory" directory
+xcodebuild -project tests/tv/ios/TelevisionTests.xcodeproj -scheme FocusTests -destination "id=$device" \
+  -derivedDataPath "$out/tests" -parallel-testing-enabled NO -resultBundlePath "$out/signed.xcresult" \
+  -only-testing:"$signed_test" test
+node tests/tv/verify-signed-directory.mjs "$out/network/requests.jsonl" "$library_db"

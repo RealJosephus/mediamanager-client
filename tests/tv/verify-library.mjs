@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { verifySignedDirectory } from './verify-signed-directory.mjs';
 
 const [log, sqlite] = process.argv.slice(2);
 const requests = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
@@ -363,7 +364,8 @@ if (sqlite) {
   const directory = requests.filter(r => r.path.startsWith('directory/'));
   assert.equal(directory.filter(r => r.path === 'directory/api/auth/login/hash').length, 1);
   assert.ok(directory.every(r => !r.status && (!r.code || r.code === 200)));
-  const reads = directory.filter(r => r.method === 'GET' && r.from === 0);
+  verifySignedDirectory(directory);
+  const reads = directory.filter(r => !r.signedMovie && r.method === 'GET' && r.from === 0);
   assert.deepEqual([...new Set(reads.map(r => r.index))].sort(), [0, 1, 2]);
   assert.equal(reads[0].index, 0, 'Open the main file before requesting any companions');
   const firstSubtitle = reads.findIndex(entry => entry.index === 2);
