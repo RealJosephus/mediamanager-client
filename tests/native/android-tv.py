@@ -167,8 +167,10 @@ def check_mask_playback():
         finish_activity("foreground-mask.log")
 
 
-def observe(name, predicate, expected, caption=None, tolerance=30, check_marker=False):
-    deadline = time.monotonic() + 35
+def observe(name, predicate, expected, caption=None, tolerance=30, check_marker=False, advancing=None):
+    started = time.monotonic()
+    deadline = started + 35
+    furthest = 0
     last = None
     pixel = None
     marker = None
@@ -178,6 +180,14 @@ def observe(name, predicate, expected, caption=None, tolerance=30, check_marker=
         states = playback_history()
         if states:
             last = states[-1]
+        # The 120 fps stress movie deliberately overloads the emulated GPU.
+        # Allow extra rendering time only while this movie's clock advances
+        # toward the sample. A frozen output or a wrong pixel earns no time.
+        if advancing and last and last.get("title") == advancing[0] and not last.get("paused"):
+            position = last.get("time", 0)
+            if isinstance(position, (int, float)) and furthest < position < advancing[1]:
+                furthest = position
+                deadline = min(started + 70, max(deadline, time.monotonic() + 10))
         if last and predicate(last):
             data, image = capture_frame()
             pixel = image.getpixel((image.width // 2, image.height // 2))
@@ -260,9 +270,10 @@ try:
     adb("logcat", "-c")
     adb("shell", "am", "start", "-W", "-n", package + "/.TvOutputActivity", "--ez", "pressure", "true")
     stress_title = "Television pressure.mp4"
+    sample_at = 12
     observed = observe("high-rate-output", lambda s: s.get("title") == stress_title and s.get("outputMode") == "auto"
-                       and s["time"] >= 12 and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
-                       decoded_palette[2])
+                       and s["time"] >= sample_at and s["statistics"].get("output") in ("mediacodec_embed", "gpu-next"),
+                       decoded_palette[2], advancing=(stress_title, sample_at))
     # A busy television can leave GPU output before the first screencap returns.
     assert abs(observed["statistics"]["sourceFps"] - 120) < 0.01, observed
     gpu_times = [s["time"] for s in playback_history() if s.get("title") == stress_title
