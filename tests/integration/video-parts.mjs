@@ -97,7 +97,8 @@ export async function verifyMovieParts(t, source, paths, types, origin, readItem
       const row = await readItem(item.id);
       t.diagnostic(JSON.stringify({ index, ticks: row.RunTimeTicks, parts: row.PartCount,
         sources: row.MediaSources?.map(media => ({ selected: media.Id === item.versionId,
-          ticks: media.RunTimeTicks, parts: media.PartCount, size: media.Size })) }));
+          ticks: media.RunTimeTicks, parts: media.PartCount, size: media.Size, protocol: media.Protocol,
+          container: media.Container, streams: media.MediaStreams?.length, canPlay: media.SupportsDirectPlay })) }));
     }
     assert.ok(Math.abs(item.duration - expected) < 1, 'Expected part ' + (index + 1) + ' to last ' + expected + 's, got ' + item.duration);
     await open(item, index, step.position);

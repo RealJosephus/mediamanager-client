@@ -336,6 +336,32 @@ export function videoLibrary(options) {
     });
     const unlisted = !sources.length;
     if (unlisted) sources.push({ Id: item.Id, Name: item.Name, Container: item.Container });
+    // Older Emby servers can list an additional file before inspecting it.
+    // The read-only media info endpoint can have a duration absent from the
+    // catalog. Keep the original edition, permissions and URLs authoritative.
+    /** @param {Row} source */
+    const needsRuntime = source => !ticks(source.RunTimeTicks) && ticks(source.Size) === 0 &&
+      !source.IsInfiniteStream && !source.LiveStreamId && !source.RequiresOpening && !source.RequiresClosing;
+    if (variant && !unlisted && !growing && value.playable && !ticks(item.RunTimeTicks) && sources.some(needsRuntime)) {
+      try {
+        const info = record(await get('Items/' + pathId(itemId) + '/PlaybackInfo?' + new URLSearchParams({ UserId: userId })));
+        const probed = !info.ErrorCode && Array.isArray(info.MediaSources) ? list(info.MediaSources) : [];
+        for (const source of sources) {
+          if (!needsRuntime(source)) continue;
+          const matches = probed.filter(candidate => candidate.Id === source.Id);
+          const inspected = matches[0];
+          if (matches.length !== 1 || !inspected || inspected.IsInfiniteStream || inspected.LiveStreamId ||
+            inspected.RequiresOpening || inspected.RequiresClosing || inspected.IsPlaceHolder || inspected.Type === 'Placeholder' ||
+            inspected.ItemId && inspected.ItemId !== (source.ItemId || itemId) ||
+            source.ETag && inspected.ETag && source.ETag !== inspected.ETag) continue;
+          const runtime = ticks(inspected.RunTimeTicks);
+          if (runtime) source.RunTimeTicks = runtime;
+        }
+      } catch (reason) {
+        if (reason instanceof Error && reason.message === 'forbidden') throw reason;
+        optional(reason);
+      }
+    }
     const main = sources.find(source => key(source.Id) === key(item.Id))
       ?? sources.find(source => key(source.ItemId) === key(item.Id))
       ?? (sources.length === 1 && !validId(sources[0]?.ItemId) && (variant || !isId(sources[0]?.Id)) ? sources[0] : undefined);

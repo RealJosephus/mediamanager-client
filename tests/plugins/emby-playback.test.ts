@@ -32,6 +32,42 @@ async function fixture(sources: object[], policy?: { EnablePlaybackRemuxing?: bo
   return { client, calls };
 }
 
+test('empty part metadata is resolved only by matching read-only media information', async () => {
+  const paths: string[] = [];
+  let probe: object[] = [];
+  const entry = { ...file, ItemId: movie, Size: 0, RunTimeTicks: 0 };
+  const client = await connectEmby({
+    address: root, username: 'viewer', password: '', deviceId: 'dev-1', version: '1.0.0',
+    loginSnapshot: { AccessToken: token, User: { Id: 'viewer' } },
+    async transport(input, init) {
+      const url = new URL(String(input));
+      paths.push((init?.method ?? 'GET') + ' ' + url.pathname + url.search);
+      if (url.pathname.endsWith('/Users/viewer/Items/' + movie)) return Response.json({
+        Id: movie, Type: 'Movie', Name: 'A second part', MediaType: 'Video', MediaSources: [entry],
+      });
+      if (url.pathname.endsWith('/PlaybackInfo')) return Response.json({ MediaSources: probe });
+      return new Response(null, { status: 404 });
+    },
+  });
+  const measured = { ...entry, Size: 10000, RunTimeTicks: 6600000000, CanDownload: true };
+  probe = [{ ...measured, Id: 'unrelated', RunTimeTicks: 1800000000 }, measured];
+  const part = await client.details(movie);
+  assert.equal(part.duration, 660);
+  assert.equal(part.versions[0]!.duration, 660);
+  assert.equal(part.versions[0]!.downloadable, false);
+  assert.deepEqual(paths.filter(path => path.includes('PlaybackInfo')), ['GET /prefix/emby/Items/123/PlaybackInfo?UserId=viewer']);
+  for (const mismatch of [[{ ...measured, Id: 'other' }], [{ ...measured, ItemId: 'other' }],
+    [{ ...measured, ETag: 'changed' }], [{ ...measured, RequiresOpening: true }], [measured, measured]]) {
+    probe = mismatch;
+    assert.equal((await client.details(movie)).duration, 0);
+  }
+  const prior = paths.length;
+  entry.RunTimeTicks = 1200000000;
+  assert.equal((await client.details(movie)).duration, 120);
+  assert.ok(paths.every(path => path.startsWith('GET ')));
+  assert.ok(!paths.slice(prior).some(path => path.includes('PlaybackInfo')));
+});
+
 // PlaybackInfo variants compared with the Android 3.5.82 video player.
 // Keep wire PlayMethod separate from the host's track-selection strategy.
 for (const [label, sources, path, sourceId, method] of [

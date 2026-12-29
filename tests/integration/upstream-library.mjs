@@ -188,7 +188,13 @@ test('upstream source plays real media and persists per-account sessions', { tim
         if (path.endsWith('/InstantMix')) musicResponses.set(path, { user: url.searchParams.get('UserId'), ids: dto.Items.map(item => item.Id) });
       }
       if (!response.ok) t.diagnostic(method + ' ' + path + ' returned HTTP ' + response.status);
-      if (path.endsWith('/PlaybackInfo') && response.ok) {
+      if (path.endsWith('/PlaybackInfo') && response.ok && method === 'GET') {
+        const { MediaSources } = await response.clone().json();
+        t.diagnostic(JSON.stringify({ operation: 'readMediaInfo', sources: MediaSources?.map(media => ({
+          ticks: media.RunTimeTicks, size: media.Size, container: media.Container, streams: media.MediaStreams?.length,
+        })) }));
+      }
+      if (path.endsWith('/PlaybackInfo') && response.ok && method === 'POST') {
         const { ErrorCode, MediaSources, PlaySessionId } = await response.clone().json();
         fonts.observe(options, { MediaSources, PlaySessionId });
         headset.observe(options, MediaSources);
