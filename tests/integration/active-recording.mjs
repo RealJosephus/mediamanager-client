@@ -16,8 +16,8 @@ async function until(read, message, signal) {
   assert.fail(message);
 }
 
-function playlistReader(t, address) {
-  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(60000)]);
+function playlistReader(t, address, timeout = 60000) {
+  const signal = AbortSignal.any([t.signal, AbortSignal.timeout(timeout)]);
   const read = async url => {
     assert.equal(url.origin, address);
     const response = await fetch(url, { signal, redirect: 'error' });
@@ -80,19 +80,19 @@ async function decodeRecordingSegment(t, stream, address, append) {
   t.diagnostic('Decoded H.264 and AAC from a growing fMP4 playlist (' + original.seconds + ' to ' + extended.seconds + ' seconds)');
 }
 
-async function verifyTunedChannel(t, address, recorder, channelId, requests, assertInput) {
-  const { read, first, signal } = playlistReader(t, address);
-  const stream = await recorder.prepareLiveChannel(channelId, ['application/vnd.apple.mpegurl'], false);
-  let liveId;
+async function withTunedChannel(t, address, client, channelId, assertInput, inspect) {
+  const { read, first, signal } = playlistReader(t, address, 120000);
+  const guide = client.liveTv ?? client;
+  const stream = await guide.prepareLiveChannel(channelId, ['application/vnd.apple.mpegurl'], false);
   try {
     assert.ok(stream.isLive && stream.isHls && stream.mediaSourceId);
     const master = new URL(stream.url);
-    liveId = master.searchParams.get('LiveStreamId');
+    const liveId = master.searchParams.get('LiveStreamId');
     assert.ok(liveId);
     assert.equal(master.searchParams.get('PlaySessionId'), stream.id);
     assert.equal(master.searchParams.get('MediaSourceId'), stream.mediaSourceId);
-    assert.equal(await recorder.liveMedia(stream.id), undefined);
-    await recorder.beginLiveStreamRead(stream.id);
+    assert.equal(await guide.liveMedia(stream.id), undefined);
+    await guide.beginLiveStreamRead(stream.id);
     const variant = first(await (await read(master)).text(), master);
     assertInput();
     const segments = async (before = []) => {
@@ -100,7 +100,7 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, ass
       assert.ok(body.startsWith('#EXTM3U') && body.includes('#EXT-X-PLAYLIST-TYPE:EVENT') && !body.includes('#EXT-X-ENDLIST'));
       const paths = body.split(/\r?\n/).filter(path => path && !path.startsWith('#'));
       assert.ok(paths.length && before.every((path, i) => path === paths[i]),
-        'Reading input tracks replaced the running HLS event or removed a published segment');
+        'The running HLS event was replaced or a published segment was removed');
       assertInput();
       return paths;
     };
@@ -111,7 +111,23 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, ass
     };
     const initial = await segments();
     await decode(initial[0]);
-    await recorder.update(stream.id, 'start', 0, false);
+    await client.update(stream.id, 'start', 0, false);
+    await inspect({ stream, liveId, async checkGrowth() {
+      const current = await segments(initial);
+      const next = await until(async () => (await segments(current))[current.length],
+        'The original HLS event stopped growing', signal);
+      await decode(next);
+      assertInput();
+    } });
+  } finally { await client.update(stream.id, 'stop', 2, true); }
+  assert.equal(await guide.liveMedia(stream.id), undefined);
+}
+
+async function verifyTunedChannel(t, address, recorder, jellyfin, emby, channelId, requests, assertInput) {
+  const watch = (client, inspect) => withTunedChannel(t, address, client, channelId, assertInput, inspect);
+  let stopped;
+  await watch(recorder, async ({ stream, liveId, checkGrowth }) => {
+    stopped = [channelId, stream.id, stream.mediaSourceId, liveId];
     const [stats, concurrent] = await Promise.all([recorder.liveMedia(stream.id), recorder.liveMedia(stream.id)]);
     assert.deepEqual([stats?.videoCodec, stats?.width, stats?.height], ['h264', 128, 72]);
     assert.ok(stats.tracks.some(track => track.kind === 'audio' && track.codec === 'aac'));
@@ -119,16 +135,29 @@ async function verifyTunedChannel(t, address, recorder, channelId, requests, ass
     await recorder.update(stream.id, 'progress', 2, false);
     assert.deepEqual(await recorder.liveMedia(stream.id), stats);
     assert.deepEqual(requests.probes, [{ LiveStreamId: liveId }]);
-    // Opening reports the first audio/video pair with provisional indices.
-    // Discovering the real indices must not replace the encoder behind this URL.
-    const refreshed = await segments(initial);
-    const next = await until(async () => (await segments(refreshed))[refreshed.length],
-      'The original HLS event stopped growing after track discovery', signal);
-    await decode(next);
-    assertInput();
-  } finally { await recorder.update(stream.id, 'stop', 2, true); }
-  assert.deepEqual(requests.stops, [[channelId, stream.id, stream.mediaSourceId, liveId]]);
-  assert.equal(await recorder.liveMedia(stream.id), undefined);
+    // The operator watches on a second device. A different account then
+    // joins through Emby. All three readers must retain a single tuner.
+    const sessions = new Set([stream.id]);
+    const checkViewer = viewer => {
+      assert.equal(viewer.liveId, liveId);
+      assert.equal(viewer.stream.mediaSourceId, stream.mediaSourceId);
+      assert.ok(!sessions.has(viewer.stream.id));
+      sessions.add(viewer.stream.id);
+      assertInput();
+    };
+    await watch(jellyfin, async second => {
+      checkViewer(second);
+      await watch(emby, async third => {
+        checkViewer(third);
+        await emby.update(third.stream.id, 'progress', 2, false);
+      });
+      await jellyfin.update(second.stream.id, 'progress', 2, false);
+      await second.checkGrowth();
+    });
+    // Track discovery and both stops must preserve the initial encoder.
+    await checkGrowth();
+  });
+  assert.deepEqual(requests.stops, [stopped]);
   assert.equal(requests.probes.length, 1);
 }
 
@@ -209,7 +238,8 @@ export async function activeRecording(t, { address, username, password, media, f
       }
       return fetch(input, init);
     },
-    async verify(program, recorder, emby) {
+    async verify(program, recorder, embyChannels) {
+      const emby = embyChannels.liveTv;
       const previous = await read();
       const { RecordingPath, MediaLocationsCreated, EnableRecordingSubfolders } = previous;
       await save({ ...previous, RecordingPath: media, MediaLocationsCreated: [], EnableRecordingSubfolders: false });
@@ -289,13 +319,13 @@ export async function activeRecording(t, { address, username, password, media, f
         assert.equal(saved.status, 200);
         assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes);
         onAir = true;
-        await verifyTunedChannel(t, address, recorder, channelId, requests, () => {
+        await verifyTunedChannel(t, address, recorder, jellyfin, embyChannels, channelId, requests, () => {
           assert.equal(opened, 2);
           assert.equal(writers.size, 1);
         });
         await until(() => writers.size === 0, 'Stopping live playback did not release its tuner', t.signal);
         assert.equal(opened, 2, 'Track inspection opened a second tuner');
-        t.diagnostic('Decoded live MPEG-TS segments before and after track inspection on the same HLS event');
+        t.diagnostic('Decoded three live HLS sessions sharing one tuner across two accounts and verified growth after each stop');
       } catch (reason) {
         t.diagnostic(JSON.stringify({ opened, activeInputs: writers.size, scheduled }));
         if (scheduled) {

@@ -475,7 +475,8 @@ function recordingListings(kids) {
   return { first, xml: current + listings.join('') };
 }
 
-async function verifyRecorder(recorder, first, secondGuide, capture) {
+async function verifyRecorder(recorder, first, embyChannels, capture) {
+  const secondGuide = embyChannels?.liveTv;
   const start = new Date(first - 3600000).toISOString(), end = new Date(first + 26 * 3600000).toISOString();
   const deadline = Date.now() + 90000;
   let episodes = [];
@@ -590,7 +591,7 @@ async function verifyRecorder(recorder, first, secondGuide, capture) {
   await assert.rejects(recorder.editRecordingTimer(rule.id, true, { ...edit, keepUpTo: 7 }), /timer-changed/);
   await recorder.cancelRecordingTimer(rule.id, true, current);
   assert.deepEqual(await recorder.listRecordingTimers(), []);
-  if (capture) await capture.verify(live.entries[0], recorder, secondGuide);
+  if (capture) await capture.verify(live.entries[0], recorder, embyChannels);
 }
 
 export async function verifyRecordingSettings(owner, read, initial, kind, verifyPaths) {
@@ -696,6 +697,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
     await act('TunerHosts:0', 'save', { Url: url });
     const [remote] = (await read()).TunerHosts;
     assert.deepEqual([remote.Id, remote.Url, remote.TunerCount], [edited.Id, url, 3]);
+    assert.equal(remote.AllowStreamSharing, true);
   }
   await act('ListingProviders:xmltv', 'save', { useServerFile: true, serverFile: file(guide), EnableAllTuners: false, EnabledTuners: [edited.Id] });
   const [listing] = (await read()).ListingProviders;
@@ -709,7 +711,7 @@ export async function verifyLiveSources(owner, read, directory, serverDirectory,
   assert.equal(updated.Path, listing.Path);
   if (kind !== 'emby') {
     if (kind === 'mediamanager') assert.ok(embyChannels?.liveTv);
-    await verifyRecorder(recorder, listings.first, embyChannels?.liveTv, capture);
+    await verifyRecorder(recorder, listings.first, embyChannels, capture);
     const sources = await owner.loadAdminState('live-sources');
     const channels = await owner.loadAdminState(sources.pages.find(page => page.value.startsWith('live-map:')).value);
     assert.ok(validateUiSchema(channels.schema).valid);

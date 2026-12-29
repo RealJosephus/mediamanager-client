@@ -835,7 +835,9 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       });
       const channelLogin = { username: 'Channel manager', password: randomUUID() };
       const channelUser = await (await provision('/Users/New', { Name: channelLogin.username, Password: channelLogin.password })).json();
-      await provision('/Users/' + channelUser.Id + '/Policy', { ...channelUser.Policy, IsAdministrator: true });
+      await provision('/Users/' + channelUser.Id + '/Policy', { ...channelUser.Policy, IsAdministrator: true,
+        EnableLiveTvAccess: true, EnableMediaPlayback: true, EnableVideoPlaybackTranscoding: true,
+        EnableAudioPlaybackTranscoding: true, EnablePlaybackRemuxing: true });
       const embyChannels = await connectEmby({ address, ...channelLogin, deviceId: randomUUID(), version: '1' });
       const assignments = [];
       const editor = await restoreSource({ ...adminContext, async fetch(input, init) {
