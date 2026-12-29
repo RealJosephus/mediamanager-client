@@ -830,6 +830,57 @@ for (const profile of profiles) {
     assert.ok(closed.every(id => id === liveId));
   });
 
+  test(profile.name + ' cleans up only the current encoder if live stop fails after reading the channel', async t => {
+    let status = 503, play = playId, transcode = true, embeddedHandle = false;
+    const { session, requests } = await fixture(profile, ({ path, method, url, body }) => {
+      if (path === 'Items/' + channelId + '/PlaybackInfo') return Response.json({ PlaySessionId: play, MediaSources: [{
+        Id: sourceId, ...(!embeddedHandle && { LiveStreamId: liveId, RequiresClosing: true }),
+        ...(transcode ? { TranscodingUrl: '/Videos/channel/master.m3u8' + (embeddedHandle ? '?LiveStreamId=foreign' : '') }
+          : { DirectStreamUrl: '/Videos/channel/live.m3u8' }),
+      }] });
+      if (path === 'Sessions/Playing') return empty();
+      if (path === 'Sessions/Playing/Stopped') {
+        assert.deepEqual([body.PlaySessionId, body.LiveStreamId], [play, liveId]);
+        return new Response(null, { status });
+      }
+      if (path === 'Videos/ActiveEncodings') {
+        assert.equal(method, 'DELETE');
+        assert.equal(url.searchParams.get(profile.name === 'Emby' ? 'PlaySessionId' : 'playSessionId'), play);
+        assert.equal(url.searchParams.get(profile.name === 'Emby' ? 'DeviceId' : 'deviceId'), 'tv-test');
+        return empty();
+      }
+      if (path === 'Sessions/Logout') return empty();
+      throw Error('Unexpected request ' + path);
+    });
+    t.after(() => session.signOut());
+    const prepare = () => session.prepareLiveChannel!(channelId, ['application/vnd.apple.mpegurl'], false);
+    for (const [index, scenario] of ['started', 'read', 'denied', 'direct'].entries()) {
+      status = scenario === 'denied' ? 403 : 503;
+      play = String(index + 5).repeat(32);
+      transcode = scenario !== 'direct';
+      const stream = await prepare();
+      const query = new URL(stream.url).searchParams;
+      assert.equal(query.get('PlaySessionId'), transcode ? play : null);
+      assert.equal(query.get('MediaSourceId'), transcode ? sourceId : null);
+      if (scenario === 'read') await session.beginLiveStreamRead!(stream.id);
+      else await session.update!(stream.id, 'start', 0, false);
+      const first = requests.length;
+      await assert.rejects(session.update!(stream.id, 'stop', 0, true), status === 403 ? /forbidden/ : /request/);
+      await session.update!(stream.id, 'stop', 0, true);
+      assert.deepEqual(requests.slice(first).map(row => row.path), ['Sessions/Playing/Stopped',
+        ...(scenario === 'started' || scenario === 'read' ? ['Videos/ActiveEncodings'] : [])]);
+      if (scenario === 'started' || scenario === 'read') {
+        const cleanup = requests.at(-1)!;
+        assert.equal(cleanup.method, 'DELETE');
+        assert.deepEqual(Object.fromEntries(cleanup.url.searchParams), profile.name === 'Emby'
+          ? { DeviceId: 'tv-test', PlaySessionId: play } : { deviceId: 'tv-test', playSessionId: play });
+      }
+    }
+    embeddedHandle = transcode = true;
+    await assert.rejects(prepare(), /response/);
+    assert.ok(!requests.some(row => row.path === 'LiveStreams/Close'));
+  });
+
   test(profile.name + ' binds a channel to its opened source and releases exactly one tuner lease', async () => {
     let badUrl = false, conflict = false;
     const { session, requests, prefix } = await fixture(profile, ({ path, method, body, url }) => {

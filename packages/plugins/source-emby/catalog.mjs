@@ -1,5 +1,6 @@
 // @ts-check
 import { liveTuner } from '../media-browser-tuner.mjs';
+import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
 import { fileRuntime } from './file-runtime.mjs';
@@ -454,22 +455,8 @@ export async function connectEmby({ address, username, password, deviceId, versi
     if (queued) queuedMusic = undefined;
     else playback = undefined;
     if (!current) return;
-    // Stopped may itself terminate the encoder. Wait for that operation
-    // before tearing down the same files via ActiveEncodings. An abandoned
-    // prefetch still needs cleanup even though it never emitted a start.
-    let failure;
-    try {
-      if (current.started || current.readRequested) await report(current, 'stop');
-      else if (current.liveStreamId) await liveTv.closeTuner(current.liveStreamId);
-    } catch (reason) { failure = { reason }; }
-    if (current.activeEncoding && !current.isLive) {
-      const query = new URLSearchParams({ DeviceId: deviceId, PlaySessionId: current.id });
-      try { await request('Videos/ActiveEncodings?' + query, { method: 'DELETE', keepalive: true }); }
-      catch (reason) {
-        if (!failure && !(reason instanceof Error && reason.message === 'unauthorized')) throw reason;
-      }
-    }
-    if (failure) throw failure.reason;
+    await releasePlayback(current, { request, deviceId, variant: true,
+      stop: () => report(current, 'stop'), close: liveTv.closeTuner });
   }
 
   /**

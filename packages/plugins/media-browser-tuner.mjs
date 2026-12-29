@@ -24,8 +24,8 @@ function sameId(a, b) {
 /** Never switch an opened tuner to a different session advertised in its URL.
  * Read query parameters without reserializing the signed path.
  * @param {URL} url @param {string} play @param {string} source @param {string | undefined} live
- * @param {'ApiKey' | 'api_key'} key @param {() => string} token */
-function bindStream(url, play, source, live, key, token) {
+ * @param {'ApiKey' | 'api_key'} key @param {() => string} token @param {boolean} transcode */
+function bindStream(url, play, source, live, key, token, transcode) {
   let authenticated = false, signed = false;
   const seen = new Set();
   for (const [field, value] of url.searchParams) {
@@ -34,11 +34,13 @@ function bindStream(url, play, source, live, key, token) {
     else if (/^(?:.*token|auth(?:orization|_key)?|sig(?:n|nature)?|key|policy|expires|key-pair-id|x-amz-.+|x-goog-.+)$/.test(name)) signed = true;
     if (!['playsessionid', 'mediasourceid', 'livestreamid'].includes(name)) continue;
     const expected = name === 'playsessionid' ? play : name === 'mediasourceid' ? source : live;
-    if (seen.has(name) || expected && !sameId(value, expected)) throw Error('response');
+    if (seen.has(name) || !expected || !sameId(value, expected)) throw Error('response');
     seen.add(name);
   }
   if (signed) return;
   if (!authenticated) url.search += (url.search ? '&' : '') + key + '=' + encodeURIComponent(token());
+  if (transcode && !seen.has('playsessionid')) url.search += '&PlaySessionId=' + encodeURIComponent(play);
+  if (transcode && !seen.has('mediasourceid')) url.search += '&MediaSourceId=' + encodeURIComponent(source);
   if (live && !seen.has('livestreamid')) url.search += (url.search ? '&' : '') + 'LiveStreamId=' + encodeURIComponent(live);
 }
 
@@ -95,7 +97,8 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
       const isDash = /\.mpd$/i.test(url.pathname) || (transcode && source.TranscodingSubProtocol?.toLowerCase() === 'dash');
       const extension = isHls ? 'm3u8' : isDash ? 'mpd' : (transcode ? source.TranscodingContainer : source.Container)?.toLowerCase();
       if (!isHls && (!useDecoder || !extension)) throw new Error('unsupported');
-      if (transcode || source.DirectStreamUrl) bindStream(url, id, sourceId, source.LiveStreamId, variant ? 'api_key' : 'ApiKey', token);
+      if (transcode || source.DirectStreamUrl)
+        bindStream(url, id, sourceId, source.LiveStreamId, variant ? 'api_key' : 'ApiKey', token, !!transcode);
       /** @type {import('../plugin-sdk/src/index.ts').SourcePreparedStream} */
       const stream = { id, mediaSourceId: sourceId, url: url.href, contentType: isHls && supported.includes(hls) ? hls : undefined,
         extension, isLive: true, isHls: Boolean(isHls), hasAudio: true, audioIndices: [], subtitleIndices: [], audioTracks: [],
