@@ -43,6 +43,35 @@ export function sourceTracks(list: PlaybackTracks,
 }
 
 type ReceiverStream = Parameters<typeof sourceTracks>[1];
+type Selection = { audio?: number; subtitle?: number };
+
+// Reports, quality changes, lease renewal and PiP closure can all read the
+// same decoder concurrently. A detached view may only supply its last confirmed
+// source indices. Never resolve a late list through the next view's attachments.
+export function trackReports(revision?: number) {
+  let selected: Selection | undefined;
+  let issued = 0, accepted = 0, changes = 0;
+  return {
+    revision,
+    get changes() { return changes; },
+    get selected() { return selected; },
+    confirm(kind: TrackKind, index: number | undefined) {
+      selected = { ...selected, [kind]: index };
+      changes++;
+    },
+    async read(active: () => boolean, load: () => Promise<PlaybackTracks>, map: (list: PlaybackTracks) => Selection) {
+      const request = ++issued, before = changes;
+      const list = active() ? await load().catch(() => undefined) : undefined;
+      if (list && list.revision === revision && active() && before === changes && request > accepted) {
+        selected = map(list);
+        accepted = request;
+      }
+      if (!selected) throw Error('configuration-changed');
+      return selected;
+    },
+  };
+}
+
 type AudioSelection = {
   rows(list: PlaybackTracks): readonly { index: number }[];
   selected(list: PlaybackTracks): number | undefined;

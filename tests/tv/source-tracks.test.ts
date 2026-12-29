@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from '../../apps/tv/source-tracks.ts';
+import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack, trackReports } from '../../apps/tv/source-tracks.ts';
 import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playback/library-audio.ts';
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
@@ -285,6 +285,48 @@ test('TV menus and remote audio commands confirm the selected decoder ID even wh
   assert.equal(reads, 2);
   await assert.rejects(confirmedAudio(3, () => false, read, () => true), /configuration-changed/);
   assert.equal(reads, 2);
+});
+
+test('delayed reports never overwrite the latest confirmed TV track selection after detachment', async () => {
+  const history = trackReports(7);
+  const before = { revision: 7, tracks: [track('audio', 9, true, 1), track('audio', 10, false, 2), track('subtitle', 18, true)] };
+  const map = (list: typeof before) => {
+    const mapped = sourceTracks(list, edition, new Map([[5, 18]]));
+    return { audio: mapped.audio.selected, subtitle: mapped.subtitle.selected };
+  };
+  const unavailable = async () => { throw Error('Detached'); };
+  await assert.rejects(history.read(() => true, unavailable, map), /configuration-changed/);
+  const first = await history.read(() => true, async () => before, map);
+  assert.deepEqual(first, { audio: 1, subtitle: 5 });
+  const pending = Promise.withResolvers<typeof before>();
+  const delayed = history.read(() => true, () => pending.promise, () => assert.fail('Outdated list mapped'));
+  history.confirm('audio', 2);
+  history.confirm('subtitle', -1);
+  pending.resolve(before);
+  const confirmed = { audio: 2, subtitle: -1 };
+  assert.deepEqual(await delayed, confirmed);
+  assert.deepEqual(await history.read(() => true, unavailable, map), confirmed);
+  assert.deepEqual(await history.read(() => false, async () => assert.fail('Retired output read'), map), confirmed);
+  assert.deepEqual(await history.read(() => true, async () => ({ ...before, revision: 8 }), map), confirmed);
+  assert.deepEqual(first, { audio: 1, subtitle: 5 }, 'the already issued start report remains immutable');
+  const next = trackReports(8);
+  await assert.rejects(next.read(() => true, async () => before, map), /configuration-changed/);
+  assert.equal(next.selected, undefined);
+});
+
+test('TV reports ignore reads overtaken by a newer decoder list or a replacement attachment map', async () => {
+  const history = trackReports(2);
+  const first = Promise.withResolvers<{ revision: number; tracks: PlaybackTrack[] }>();
+  const late = history.read(() => true, () => first.promise, () => assert.fail('Stale companion mapping'));
+  const selected = { audio: audioFileIndex(0, 3), subtitle: 5 };
+  const list = { revision: 2, tracks: [] };
+  await history.read(() => true, async () => list, () => selected);
+  first.resolve(list);
+  assert.deepEqual(await late, selected);
+  let attached = true;
+  const retired = history.read(() => attached, async () => { attached = false; return list; },
+    () => assert.fail('Mapped old IDs through a replacement decoder'));
+  assert.deepEqual(await retired, selected);
 });
 
 test('TV restores the edition indices against the current decoder and distinguishes attached subtitles', () => {

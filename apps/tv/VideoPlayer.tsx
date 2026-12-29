@@ -15,7 +15,7 @@ import type { GroupPlayback } from '@mediamanager/app-state/sync-play';
 import { observeGroupPlayer } from './group-player';
 import { collectLeaseState, type LeaseDecoder } from './lease-handover';
 import { receiverCommands, receiverDisplayRevision, receiverVideoTracks, seekReceiver, type ReceiverDisplay } from './receiver-transport';
-import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack } from './source-tracks';
+import { confirmedAudio, deviceTrack, receiverTrackOptions, restoreLibraryAudio, sourceTracks, switchReceiverTrack, trackReports } from './source-tracks';
 import { manifestSubtitle, resolveManifestSubtitle } from '@mediamanager/app-state/subtitle-layout';
 import { confirmedSubtitleChoice } from './subtitle-choice';
 import { loadNativeFonts } from '../tauri/playback/subtitle-fonts';
@@ -271,7 +271,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
   const [picturePending, setPicturePending] = useState(false);
   const pictureAction = useRef(false);
   const pictureReport = useRef<{ state: PlaybackState; tracks: Parameters<NetworkPlayback['observe']>[1] } | undefined>(undefined);
-  const pictureTracks = useRef<{ revision: number; audio?: number; subtitle?: number } | undefined>(undefined);
+  const reportedTracks = useRef<ReturnType<typeof trackReports> | undefined>(undefined);
   useEffect(() => () => network?.pictureActive?.(false), [network]);
   const [adaptiveRenditions, setRenditions] = useState<Renditions>();
   const activeManifest = useRef<Renditions | undefined>(undefined);
@@ -359,7 +359,7 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     if (list.revision !== trackRevision.current) return;
     const choice = network ? sourceTracks(list, network.stream, externalIds.current)[kind] : deviceTrack(list, kind);
     const selected = kind === 'subtitle' && rewindRef.current ? rewindRef.current.persistent(choice.selected) : choice.selected;
-    if (pictureTracks.current?.revision === list.revision) pictureTracks.current[kind] = selected;
+    if (reportedTracks.current?.revision === list.revision) reportedTracks.current.confirm(kind, selected);
     if (selected === undefined) delete manualTracks.current[kind];
     else manualTracks.current[kind] = selected;
     if (kind === 'subtitle') {
@@ -442,7 +442,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         await confirmedAudio(list.revision, current, async () => JSON.parse(await handle.playbackTracks()),
           next => next.tracks.some(track => track.kind === 'audio' && track.id === id && track.selected)
             && nativeAudio.selected(next) === index);
-        if (current()) desiredAudio.current = index;
+        if (current()) {
+          desiredAudio.current = index;
+          if (reportedTracks.current?.revision === list.revision) reportedTracks.current.confirm('audio', index);
+        }
       },
     };
   }, [network, nativeAudio, t, delays]);
@@ -792,16 +795,20 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 publish(observed);
               }
               groupPlayer?.observe(handle, observed);
-              const readTracks = async () => {
-                const list: PlaybackTracks = JSON.parse(await handle.playbackTracks());
-                if (list.revision !== observed.trackRevision) throw new Error(t('player:stateUnavailable'));
-                const mapped = sourceTracks(list, network.stream, externalIds.current);
-                const tracks = { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
-                  ? mapped.audio.selected : network.stream.audioIndex,
-                  subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
-                if (list.revision === trackRevision.current) pictureTracks.current = { ...tracks, revision: list.revision };
-                return tracks;
-              };
+              if (!reportedTracks.current || reportedTracks.current.revision !== observed.trackRevision)
+                reportedTracks.current = trackReports(observed.trackRevision);
+              const reports = reportedTracks.current, attached = externalIds.current;
+              const readTracks = () => reports.read(
+                () => handle === surface.current && reportedTracks.current === reports && attached === externalIds.current
+                  && playbackClock.current?.trackRevision === reports.revision && !playbackClock.current?.error
+                  && !network.stream.accessSignal?.aborted,
+                async () => JSON.parse(await handle.playbackTracks()),
+                list => {
+                  const mapped = sourceTracks(list, network.stream, attached);
+                  return { audio: nativeAudio ? nativeAudio.selected(list) : network.stream.playMethod === 'DirectPlay' && !network.stream.separateVideo
+                    ? mapped.audio.selected : network.stream.audioIndex,
+                    subtitle: rewindRef.current ? rewindRef.current.persistent(mapped.subtitle.selected) : mapped.subtitle.selected };
+                });
               const rendition = selectedRendition(activeManifest.current);
               const output = { ...observed, rendition, receiverTracks: !observed.ended && network.bindTransport && !network.audioOnly
                 ? receiverTracks.current?.() : undefined, levels: levelState.current?.revision === observed.trackRevision
@@ -814,9 +821,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                 levels: levelState.current?.controller, qualityId: split?.controls?.selected(),
                 interrupted: () => !foreground() || turn !== interruptions.current,
                 clock: readClock,
+                get trackChanges() { return reports.changes; },
                 savedTracks() {
-                  const cached = pictureTracks.current;
-                  const previous = cached?.revision === observed.trackRevision ? cached : undefined;
+                  const previous = reports.selected;
                   return { audio: nativeAudio ? desiredAudio.current : manualTracks.current.audio ?? previous?.audio,
                     subtitle: manualTracks.current.subtitle ?? previous?.subtitle };
                 },
@@ -830,10 +837,10 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
                   const final = expiredVideoClock(output, await readClock());
                   if (!final || handle !== surface.current || network.stream.accessSignal?.aborted
                     || final.trackRevision !== trackRevision.current) return;
-                  const cached = pictureTracks.current;
+                  const cached = reports.selected;
                   network.observe(final, async () => {
-                    if (!cached || cached.revision !== final.trackRevision) throw Error('Playback changed');
-                    return { audio: cached.audio, subtitle: cached.subtitle };
+                    if (!cached) throw Error('Playback changed');
+                    return cached;
                   });
                 } };
               pictureReport.current = { state: output, tracks: readTracks };
@@ -1001,9 +1008,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         paused: event.paused, ended: event.closed && event.ended && !network.stream.isLive,
         pictureClosed: event.closed, pictureInPictureActive: event.active };
       if (snapshot?.current) snapshot.current.state = output;
-      const cached = pictureTracks.current;
-      network.observe(output, event.closed && cached?.revision === event.revision
-        ? async () => ({ audio: cached.audio, subtitle: cached.subtitle }) : tracks);
+      const reports = reportedTracks.current;
+      const cached = reports?.revision === event.revision ? reports.selected : undefined;
+      network.observe(output, event.closed && cached ? async () => cached : tracks);
     }
     if (offline && !offlineStart.current && playbackClock.current?.trackRevision === event.revision) {
       // AVKit reports its own confirmed time after foreground polling stops.
@@ -1122,9 +1129,11 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
         });
         if (selected && active()) {
           const kind = request.type === 'subtitle-track' ? 'subtitle' : 'audio';
-          manualTracks.current[kind] = request.index;
-          if (pictureTracks.current?.revision === revision) pictureTracks.current[kind] = request.index;
           if (kind === 'subtitle') rememberTrack(selected, kind);
+          else if (!nativeAudio) {
+            manualTracks.current.audio = request.index;
+            if (reportedTracks.current?.revision === revision) reportedTracks.current.confirm(kind, request.index);
+          }
           setRemoteTracks(selected);
         }
       }

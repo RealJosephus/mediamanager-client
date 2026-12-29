@@ -1,8 +1,9 @@
 type Tracks = { audio?: number; subtitle?: number };
-type Clock = { trackRevision?: number; time: number; paused: boolean; ended: boolean; buffering?: boolean; error?: string };
+type Clock = { trackRevision?: number; time: number; timeAvailable?: boolean; paused: boolean; ended: boolean; buffering?: boolean; error?: string };
 
 export interface LeaseDecoder {
   state: Clock;
+  readonly trackChanges?: number;
   tracks(): Promise<Tracks>;
   savedTracks(): Tracks;
   clock(): Promise<Clock>;
@@ -16,18 +17,19 @@ export async function collectLeaseState<T extends LeaseDecoder>(read: () => T | 
     const first = read();
     if (!first) return;
     const revision = first.state.trackRevision;
+    const changes = first.trackChanges;
     const tracks = await first.tracks().catch(() => undefined);
     if (!active()) return;
     if (read()?.state.trackRevision !== revision) continue;
     const clock = await first.clock().catch(() => undefined);
     if (!active()) return;
     const latest = read();
-    if (!latest || latest.state.trackRevision !== revision) continue;
+    if (!latest || latest.state.trackRevision !== revision || latest.trackChanges !== changes) continue;
     const { state } = latest;
     // A replacement output may still be opening. Never substitute its zero
     // clock for the last real sample or transfer decoder-local track ids.
     const current = revision && clock?.trackRevision === revision && !clock.error ? clock : undefined;
-    const time = current && !current.buffering && Number.isFinite(current.time) && current.time >= 0
+    const time = current && !current.buffering && current.timeAvailable !== false && Number.isFinite(current.time) && current.time >= 0
       ? current.time : state.time;
     return {
       latest, time, tracks: tracks ?? latest.savedTracks(),
