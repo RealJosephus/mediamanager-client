@@ -34,7 +34,7 @@ async function until(description, read) {
   }
 }
 
-export async function verifyMovieParts(t, source, paths, types, origin) {
+export async function verifyMovieParts(t, source, paths, types, origin, readItem) {
   const slotId = 'viewer';
   const client = {
     async details(id, version, slot) {
@@ -92,7 +92,14 @@ export async function verifyMovieParts(t, source, paths, types, origin) {
   };
   for (const [index, step] of plan.entries()) {
     const item = await resolveVideoStep(client, main, step);
-    assert.ok(Math.abs(item.duration - (600 + index * 60)) < 1);
+    const expected = 600 + index * 60;
+    if (!(Math.abs(item.duration - expected) < 1) && readItem) {
+      const row = await readItem(item.id);
+      t.diagnostic(JSON.stringify({ index, ticks: row.RunTimeTicks, parts: row.PartCount,
+        sources: row.MediaSources?.map(media => ({ selected: media.Id === item.versionId,
+          ticks: media.RunTimeTicks, parts: media.PartCount, size: media.Size })) }));
+    }
+    assert.ok(Math.abs(item.duration - expected) < 1, 'Expected part ' + (index + 1) + ' to last ' + expected + 's, got ' + item.duration);
     await open(item, index, step.position);
   }
   const next = await until('independent resume on the second file', async () => {

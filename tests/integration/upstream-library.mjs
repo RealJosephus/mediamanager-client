@@ -234,7 +234,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
   await t.test('direct range bytes, progress and per-account resume', child =>
     verifyDirectPlayback(child, { root, plugin, reader, file, writes, admin, ownerId: login.User.Id, fontSettings }));
   await t.test('two-part movies retain separate playback and resume state', child =>
-    verifyMovieParts(child, reader, parts, plugin.playbackTypes, root.origin));
+    verifyMovieParts(child, reader, parts, plugin.playbackTypes, root.origin,
+      async id => (await admin('Users/' + reader.userId + '/Items/' + id)).json()));
   if (kind === 'emby') await t.test('forced-only playback offers the English rewind sidecar on compatible Emby releases', async child => {
     const path = 'Users/' + reader.userId;
     const initial = (await (await admin(path)).json()).Configuration;

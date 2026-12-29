@@ -1365,8 +1365,8 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
   });
 
   test(label + ' keeps the stack and duration bound to the backing item for each edition', async () => {
-    const film = { Type: 'Movie', Id: a, Name: 'Film', RunTimeTicks: 900_000_000, PartCount: 3,
-      MediaSources: [{ Id: a }, { Id: set, ItemId: b }, { Id: episode }] };
+    const film = { Type: 'Movie', Id: a, Name: 'Film', RunTimeTicks: 2_700_000_000, PartCount: 3,
+      MediaSources: [{ Id: a, RunTimeTicks: 900_000_000 }, { Id: set, ItemId: b }, { Id: episode }] };
     const part = { Type: 'Video', Name: 'Continuation', Id: song };
     let response: Row = { Items: [part], TotalRecordCount: 1, StartIndex: 0 };
     const { session, calls } = await fixture(connect, { pager(path) {
@@ -1395,6 +1395,7 @@ for (const [label, connect] of [['MediaManager', mediaManager], ['Jellyfin', jel
     await assert.rejects(session.downloadSource!(a, '../other'), /forbidden/);
     await assert.rejects(session.downloadSource!(a, JSON.stringify([b, '../other'])), /forbidden/);
     assert.deepEqual(movie.versions.map(row => [row.partCount, row.duration]), [[3, 90], [2, 70], [undefined, 0]]);
+    assert.equal((await session.details!(a, a)).duration, 90);
     assert.equal(calls.some(row => row.path.endsWith('/' + set)), false);
     assert.equal((await session.videoExtras!(b, 'parts')).entries[0]?.id, song);
     for (response of [{ Items: [part], TotalRecordCount: 2 }, { Items: [part], StartIndex: 1 },

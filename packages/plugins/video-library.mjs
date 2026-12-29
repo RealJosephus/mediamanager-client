@@ -353,7 +353,11 @@ export function videoLibrary(options) {
         }
       }
       const position = ticks(source.UserData?.PlaybackPositionTicks ?? row?.UserData?.PlaybackPositionTicks);
-      const duration = (ticks(row?.RunTimeTicks) || ticks(source.RunTimeTicks) || 0) / 10000000;
+      const partCount = count(source.PartCount ?? row?.PartCount);
+      // The title can describe an entire stack. Playback, progress and
+      // downloads advance by one physical source at a time.
+      const fileTicks = ticks(source.RunTimeTicks);
+      const duration = ((partCount && partCount > 1 && fileTicks) || ticks(row?.RunTimeTicks) || fileTicks || 0) / 10000000;
       const streams = Array.isArray(source.MediaStreams) && source.MediaStreams.length ? source : row ?? source;
       // An opaque channel stream may inherit the item's metadata without
       // identifying its original. Never download the parent as a substitute.
@@ -368,7 +372,7 @@ export function videoLibrary(options) {
         ...(downloadId !== undefined && downloadId !== id && { downloadId }),
         chapters: options.chapters(source.Chapters ?? row?.Chapters, duration)
           .map(chapter => value.spoilerHidden ? { start: chapter.start, title: '' } : chapter), container: label(source.Container ?? row?.Container),
-        bitrate: count(source.Bitrate), partCount: count(source.PartCount ?? row?.PartCount), ...summary(streams) };
+        bitrate: count(source.Bitrate), partCount, ...summary(streams) };
       return { source, row, version };
     }));
     const wanted = selectedVersionId ?? item.UserData?.MediaSourceId ?? item.MediaSourceId;
