@@ -184,8 +184,8 @@ export function sessionViewers(tr, request, sessions, options, operator, device,
       return { schema, values, baselineSnapshot: { page, current, playback, tag: review?.revisionTag } };
     },
     /** @param {string} command @param {State['values']} inputs @param {State['baselineSnapshot']} baseline
-     * @param {() => void} consume @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
-    async act(command, inputs, baseline, consume) {
+     * @param {() => void} consume @param {Translate} [translate] @returns {Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>} */
+    async act(command, inputs, baseline, consume, translate = tr) {
       const { page } = baseline;
       if (typeof page !== 'string' || Object.keys(inputs).length) throw Error('forbidden');
       const { joined, owner, viewer, current, playback, path, review } = await read(page);
@@ -216,7 +216,7 @@ export function sessionViewers(tr, request, sessions, options, operator, device,
           if (!sameSetting(after.current, { ...current, viewers: expected })) throw Error('configuration-unverified');
         }
       } catch { throw Error('configuration-unverified'); }
-      return { outcome: 'completed', returnToParent: true, message: tr(joined ? 'Viewer removed.' : 'Viewer added.') };
+      return { outcome: 'completed', returnToParent: true, message: translate(joined ? 'Viewer removed.' : 'Viewer added.') };
     },
   };
 }

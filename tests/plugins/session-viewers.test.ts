@@ -58,7 +58,7 @@ function personalSetup(native: boolean) {
     const submit = (values = {}) => profile.performAccountAction!(field.id, values, form.baselineSnapshot);
     return { field, submit, choice };
   }
-  return { self, state, screen, writes, load, review };
+  return { self, state, screen, writes, load, review, profile };
 }
 
 test('a personal viewer binds only their own history to a controllable screen without an account directory', async () => {
@@ -88,7 +88,7 @@ test('a personal viewer binds only their own history to a controllable screen wi
 });
 
 test('changing language refreshes a personal confirmation and retires the previous review', async () => {
-  const { load, review, writes } = personalSetup(true);
+  const { load, review, writes, profile } = personalSetup(true);
   const { choice, submit } = await review();
   const form = await load(choice.value, 'zh-CN');
   const fields = form.schema.sections[0]!.fields;
@@ -99,6 +99,8 @@ test('changing language refreshes a personal confirmation and retires the previo
   assert.ok(action.confirmMessage?.includes('Pat'));
   await assert.rejects(submit(), /configuration-changed/);
   assert.deepEqual(writes, []);
+  const result = await profile.performAccountAction!(action.id, {}, form.baselineSnapshot);
+  assert.equal(result.message, '已添加观众。');
 });
 
 test('a successful leave without a change in the personal directory is never reported as verified', async () => {

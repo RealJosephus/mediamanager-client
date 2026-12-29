@@ -19,6 +19,7 @@ export function accountProfile(request, id, serverId, options = {}) {
   /** @type {ReturnType<typeof personalViewing> | undefined} */
   let directory;
   /** @type {{ revision: string, accounts: ReturnType<typeof accountAdmin>, sharing?: ReturnType<typeof personalViewing>,
+   * translate: ReturnType<typeof localize>,
    * snapshot: Snapshot, actions: Map<string, Set<string>> } | undefined} */
   let current;
 
@@ -73,7 +74,7 @@ export function accountProfile(request, id, serverId, options = {}) {
         directory = sharing;
         const actions = new Map(state.schema.sections.flatMap(section => section.fields
           .filter(field => field.kind === 'danger-action').map(field => [field.id, new Set()])));
-        current = { revision, accounts, sharing, snapshot: state.baselineSnapshot, actions };
+        current = { revision, accounts, sharing, translate: tr, snapshot: state.baselineSnapshot, actions };
         return { ...state, editableFields: [], baselineSnapshot: { revision } };
       }
       /** @type {Record<string, unknown>} */
@@ -95,7 +96,7 @@ export function accountProfile(request, id, serverId, options = {}) {
           actions.set(field.id, new Set(field.attachment ? [field.id] : fields.filter(f => f.kind === 'secret').map(f => f.id)));
         }
       }
-      current = { revision, accounts, snapshot: { page: 'user:' + id, record, history }, actions };
+      current = { revision, accounts, translate: tr, snapshot: { page: 'user:' + id, record, history }, actions };
       return { schema: { version: 1, sections }, values, editableFields: [], baselineSnapshot: { revision },
         ...(options.viewingDevice && { pages: [{ value: 'watch-together', label: tr('Watch together') }] }) };
     },
@@ -107,15 +108,17 @@ export function accountProfile(request, id, serverId, options = {}) {
       return image;
     },
     async performAccountAction(action, inputs, baseline) {
-      const { accounts, snapshot, actions, sharing } = grant(baseline);
+      const { accounts, snapshot, actions, sharing, translate } = grant(baseline);
       const allowed = actions.get(action);
       if (writing || !allowed || Object.keys(inputs).some(key => !allowed.has(key))) throw new Error('forbidden');
       writing = true;
       try {
-        return await (sharing ?? accounts).act(action, { ...inputs }, snapshot, () => {
+        const consume = () => {
           grant(baseline);
           current = undefined;
-        });
+        };
+        return sharing ? await sharing.act(action, { ...inputs }, snapshot, consume, translate)
+          : await accounts.act(action, { ...inputs }, snapshot, consume);
       } finally { writing = false; }
     },
   };
