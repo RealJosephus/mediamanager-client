@@ -9,6 +9,19 @@ const fixture = await serveMobileFixture(process.env.LIBMEDIA_DIST);
 const target = 'http://127.0.0.1:' + fixture.port + '/scenario?device=android';
 const landing = new URL('/launch?device=android', target).href;
 let browser, port;
+// Android can replace Chrome between pinning and launching a standalone
+// activity. Reconnect to that process without opening or reloading a page.
+async function connectChrome(timeout = 3000) {
+  if (browser?.isConnected()) return browser;
+  const chrome = await chromium.connectOverCDP('http://127.0.0.1:' + port, { timeout });
+  if (browser) console.log('Reconnected to the launcher Chrome process', chrome.version());
+  browser = chrome;
+  browser.once('disconnected', () => {
+    if (!fixture.receipts.has('android-home')) console.log('Chrome disconnected before installed playback finished');
+  });
+  return chrome;
+}
+
 try {
   assert.match(await adb('shell', 'pm', 'path', pkg), /package:/);
   await adb('reverse', 'tcp:' + fixture.port, 'tcp:' + fixture.port);
@@ -35,10 +48,7 @@ try {
     if (Date.now() > deadline) throw Error('Chrome did not open the fixture: ' + JSON.stringify(hierarchy.map(item => item.label).filter(Boolean)));
     await sleep(500);
   }
-  browser = await chromium.connectOverCDP('http://127.0.0.1:' + port);
-  browser.once('disconnected', () => {
-    if (!fixture.receipts.has('android-home')) console.error('Chrome disconnected before installed playback finished');
-  });
+  await connectChrome(30000);
   const pages = browser.contexts()[0].pages().filter(item => item.url() === landing);
   const page = pages.find(item => !item.isClosed());
   assert.ok(page);
@@ -54,9 +64,11 @@ try {
   const fingerprint = await adb('shell', 'getprop', 'ro.build.fingerprint');
   function verify(receipt, home, installation) {
     console.log(JSON.stringify({ api, fingerprint, browser: browser.version(), sha256: fixture.sha256, requests: fixture.requests(), installation, ...receipt }));
-    assert.ok(receipt); assert.deepEqual(receipt.errors, []);
+    assert.ok(receipt, 'Missing ' + (home ? 'installed' : 'browser') + ' playback receipt');
+    assert.deepEqual(receipt.errors, []);
     assert.match(receipt.userAgent, /Android/); assert.ok(receipt.touchPoints > 0);
     assert.equal(receipt.done, true); assert.equal(receipt.completed, 20); assert.equal(receipt.directHeaps, 0);
+    assert.deepEqual(receipt.presentedCycles, Array.from({ length: 20 }, (_, i) => String(i)));
     assert.ok(receipt.replayed.time > 0 && receipt.replayed.time < receipt.replayed.duration);
     assert.ok(receipt.replayEvents.filter(([name]) => name === 'emptied').length <= 1);
     assert.equal(receipt.mediaState, 'playing'); assert.equal(receipt.workerState, 'activated');
@@ -80,7 +92,9 @@ try {
   });
   console.log('Launcher entry', installation);
   await playFromLauncher(installation, async () => {
-    for (const installed of browser.contexts().flatMap(context => context.pages())) {
+    const active = await connectChrome().catch(() => undefined);
+    if (!active) return false;
+    for (const installed of active.contexts().flatMap(context => context.pages())) {
       if (installed.url() !== target) continue;
       const state = await installed.locator('html').evaluate(() => ({
         standalone: matchMedia('(display-mode: standalone)').matches,
@@ -102,6 +116,8 @@ try {
     return false;
   });
   const until = Date.now() + 100000;
+  // A physical UIAutomator tap can start the page without using CDP.
+  await connectChrome().catch(reason => console.log('Chrome inspection not yet available', String(reason)));
   while (!fixture.receipts.has('android-home') && Date.now() < until) await sleep(300);
   verify(fixture.receipts.get('android-home'), true, installation);
 } catch (error) {
@@ -116,7 +132,8 @@ try {
       .filter(line => /ApplicationExitInfo|\b(?:reason|subreason|process|status|timestamp|pss|rss)=/.test(line)).slice(0, 40));
     const installed = await adb('shell', 'dumpsys', 'package', pkg).catch(() => '');
     console.error('Chrome package', installed.split(/\r?\n/).filter(line => /versionName=|lastUpdateTime=/.test(line)).slice(0, 4));
-    for (const tab of browser?.contexts().flatMap(context => context.pages()) ?? []) {
+    const active = port ? await connectChrome().catch(() => undefined) : undefined;
+    for (const tab of active?.contexts().flatMap(context => context.pages()) ?? []) {
       if (tab.url() !== target) continue;
       const state = await tab.locator('html').evaluate(() => {
         const video = document.querySelector('video');

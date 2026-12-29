@@ -125,6 +125,22 @@ async function webApks() {
   return list.split(/\s+/).filter(name => name.startsWith('package:')).map(name => name.slice(8));
 }
 
+// Chrome's own Add to Home screen menu can precede a WebAPK install. Only
+// the launcher's confirmation of this specific pin completes the shortcut
+// path. Wait for the dialog to disappear before navigating to the launcher.
+export function installationAction(items, pinning) {
+  const confirm = items.find(item => /^Install$/i.test(item.label))
+    ?? items.find(item => /^(Add|Add automatically)$/i.test(item.label))
+    ?? items.find(item => /^Add to Home screen$/i.test(item.label) && item.clickable && item.type.endsWith('Button'));
+  if (confirm && confirm.enabled && confirm.clickable && /^(Add|Add automatically|Add to Home screen)$/i.test(confirm.label)
+      && ['com.google.android.apps.nexuslauncher', 'com.android.launcher3'].includes(confirm.pkg)
+      && items.some(item => item.pkg === confirm.pkg && item.label === 'MM Playback')) pinning = confirm.pkg;
+  const pinned = !!pinning && !confirm && items.some(item =>
+    item.pkg === 'com.android.chrome' && item.label === 'Playback complete'
+    || item.pkg === pinning && item.clickable && /^MM Playback\b/i.test(item.label));
+  return { confirm, pinning, pinned };
+}
+
 export async function installFromChrome(requestInstall) {
   const previous = await webApks();
   let choice;
@@ -134,7 +150,7 @@ export async function installFromChrome(requestInstall) {
     choice = await findAndTap(item => /^(Add to Home screen|Install app)$/i.test(item.label), 'Chrome installation menu', true);
   }
   const confirmations = [];
-  let lastScreen, lastLabels;
+  let lastScreen, lastLabels, pinning;
   const until = Date.now() + 90000;
   do {
     const installed = (await webApks()).find(name => !previous.includes(name));
@@ -150,10 +166,11 @@ export async function installFromChrome(requestInstall) {
       console.log('Android installation screen', displayed);
       lastLabels = displayed;
     }
-    const confirm = lastScreen.find(item => /^Install$/i.test(item.label))
-      ?? lastScreen.find(item => /^(Add|Add automatically)$/i.test(item.label))
-      ?? lastScreen.find(item => /^Add to Home screen$/i.test(item.label) && item.clickable && item.type.endsWith('Button'));
+    const action = installationAction(lastScreen, pinning);
+    if (action.pinned) break;
+    const { confirm } = action;
     if (confirm) { await tap(confirm); confirmations.push(confirm.label); }
+    pinning = action.pinning;
     await sleep(700);
   } while (Date.now() < until);
 

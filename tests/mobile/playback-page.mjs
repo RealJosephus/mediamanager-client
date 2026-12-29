@@ -121,12 +121,26 @@ async function play() {
     return Reflect.construct(target, args);
   } });
   const container = document.querySelector('main');
+  if (device === 'android') result.presentedCycles = [];
   for (let i = 0; i < 20; i++) {
     cycle.textContent = `Opening video ${i + 1} of 20`;
-    const session = await openWebPlayback({ container, native: { url: '/movie.mp4?cycle=' + i,
-      contentType: 'video/mp4; codecs="avc1.42C00A"', hasAudio: false, metadata: { title: 'Mobile playback' } },
-      openEngine: () => { throw Error('A direct source unexpectedly required a decoder'); } });
+    const trace = device === 'android' ? new AbortController() : undefined;
+    if (trace) {
+      const current = result.currentTitle = { index: i, phase: 'opening', events: [] };
+      for (const name of ['loadstart', 'loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing', 'waiting', 'stalled',
+        'suspend', 'error', 'pause', 'ended', 'emptied']) {
+        container.addEventListener(name, ({ target }) => {
+          if (target instanceof HTMLVideoElement && current.events.length < 24)
+            current.events.push([name, target.currentTime, target.readyState, target.networkState, target.paused, document.hidden]);
+        }, { capture: true, signal: trace.signal });
+      }
+    }
+    let session;
     try {
+      session = await openWebPlayback({ container, native: { url: '/movie.mp4?cycle=' + i,
+        contentType: 'video/mp4; codecs="avc1.42C00A"', hasAudio: false, metadata: { title: 'Mobile playback' } },
+        openEngine: () => { throw Error('A direct source unexpectedly required a decoder'); } });
+      if (trace) result.currentTitle.phase = 'immersive';
       const presented = await immersiveFrame(session, i === 0);
       const bounds = container.getBoundingClientRect();
       if (presented.width !== 128 || presented.height !== 72 || !session.video.playsInline) throw Error('Missing inline video frame');
@@ -136,8 +150,13 @@ async function play() {
       result.audioSession = navigator.audioSession?.type;
       result.mediaState = navigator.mediaSession?.playbackState;
       result.viewport = [bounds.width, bounds.height];
-    } finally { session.destroy(); }
+      if (trace) result.presentedCycles.push(new URL(session.video.currentSrc).searchParams.get('cycle'));
+    } finally {
+      trace?.abort();
+      session?.destroy();
+    }
     if (container.children.length || container.style.position) throw Error('Video or immersive viewport remained after disposal');
+    delete result.currentTitle;
     result.completed++;
   }
   result.directHeaps = heaps;

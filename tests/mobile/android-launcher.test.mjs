@@ -1,9 +1,33 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceChromeFirstRun, screen } from './android-launcher.mjs';
+import { advanceChromeFirstRun, installationAction, screen } from './android-launcher.mjs';
 
 const xml = '<hierarchy rotation="0"><node text="Play" bounds="[10,20][30,60]" /></hierarchy>';
 const stopped = code => Object.assign(Error('UIAutomator stopped'), { code });
+
+test('only a confirmed launcher pin can finish the shortcut installation before the WebAPK deadline', async () => {
+  const launcher = 'com.google.android.apps.nexuslauncher';
+  const capture = (pkg, label = 'MM Playback') => screen(async (_mode, command) => command === 'cat' ? `<hierarchy>
+    <node text="${label}" package="${pkg}" bounds="[40,280][420,336]" />
+    <node text="Add to home screen" package="${pkg}" class="android.widget.Button" enabled="true"
+      clickable="true" bounds="[340,740][700,840]" />
+    </hierarchy>` : '');
+  const dialog = await capture(launcher);
+  const { confirm, pinning, pinned } = installationAction(dialog);
+  assert.equal(confirm.label, 'Add to home screen');
+  assert.equal(pinning, launcher);
+  assert.equal(pinned, false);
+  assert.equal(installationAction(dialog, pinning).pinned, false);
+  assert.equal(installationAction([], pinning).pinned, false);
+  const chrome = [{ pkg: 'com.android.chrome', label: 'Playback complete' }];
+  assert.equal(installationAction(chrome, pinning).pinned, true);
+  assert.equal(installationAction([{ pkg: launcher, label: 'MM Playback', clickable: true }], pinning).pinned, true);
+  for (const other of [await capture('com.android.chrome'), await capture(launcher, 'Other app')]) {
+    const pending = installationAction(other);
+    assert.equal(pending.pinning, undefined);
+    assert.equal(installationAction(chrome, pending.pinning).pinned, false);
+  }
+});
 
 test('reads a fresh complete UI dump even if UIAutomator exits after writing it', async () => {
   const commands = [];
