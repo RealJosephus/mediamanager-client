@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createMemoryBackend, createScopedStorage, validateUiSchema, type SourcePluginConnectContext, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
+import { createMemoryBackend, createScopedStorage, isUiFieldEnabled, validateUiSchema, type SourcePluginConnectContext, type SourceSession } from '../../packages/plugin-sdk/src/index.ts';
 import { connectSource, restoreSource } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { embyAdmin } from '../../packages/plugins/source-emby/admin.mjs';
 import { adminOperations } from '../../packages/plugins/media-browser-admin.mjs';
@@ -1045,7 +1045,8 @@ test('declared settings keep private fields in the source, mask custom credentia
     { id: 'Allowed', kind: 'multiselect', label: 'Allowed palettes', options },
     { id: 'Rules', kind: 'json', label: 'Overrides', shape: 'array', nullable: true },
   ];
-  const node = { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: declarations };
+  const node = { id: 'example', version: '1.0.0', enabled: true, digest: 'c'.repeat(64), settings: declarations,
+    overriddenSettings: undefined as string[] | undefined };
   const path = 'Plugins/' + id + '/Configuration', page = 'plugin:' + id;
   const stored: Record<string, unknown> = { Active: true, Pass: 'private-original', ServerToken: 'private-service',
     Limit: 4, Note: null, Primary: 'blue', Allowed: ['blue'], Rules: null, Internal: 'private-internal' };
@@ -1115,6 +1116,38 @@ test('declared settings keep private fields in the source, mask custom credentia
   await assert.rejects(session.saveAdminState({ Limit: 2 }, cleared.baselineSnapshot), /configuration-changed/);
   replace = false;
   assert.equal(writes, 3);
+  await assert.rejects(session.saveAdminState({ 'restoreDefault:Pass': true }, cleared.baselineSnapshot), /forbidden/);
+  for (const invalid of [['Internal'], ['Pass', 'Pass']]) {
+    node.overriddenSettings = invalid;
+    await assert.rejects(session.loadAdminState(page), /response/);
+  }
+  stored.Pass = 'private-override';
+  node.overriddenSettings = ['Pass'];
+  const custom = await session.loadAdminState(page);
+  assert.ok(validateUiSchema(custom.schema).valid);
+  const restore = { 'restoreDefault:Pass': true };
+  assert.doesNotMatch(JSON.stringify(custom), /private-/);
+  for (const field of custom.schema.sections.flatMap(section => section.fields)) {
+    if (['Pass', 'clearSecret:Pass'].includes(field.id)) {
+      assert.equal(isUiFieldEnabled(field, custom.values), true);
+      assert.equal(isUiFieldEnabled(field, { ...custom.values, ...restore }), false);
+    }
+  }
+  const reset = (input = {}) => session.saveAdminState({ ...restore, ...input }, custom.baselineSnapshot);
+  await assert.rejects(reset({ Pass: 'new' }), /invalid-setting/);
+  await assert.rejects(reset({ 'clearSecret:Pass': true }), /invalid-setting/);
+  await assert.rejects(reset({ 'restoreDefault:Pass': false }), /invalid-setting/);
+  node.overriddenSettings = [];
+  await assert.rejects(reset(), /configuration-changed/);
+  node.overriddenSettings = ['Pass'];
+  stored.Pass = 'private-concurrent';
+  await assert.rejects(reset(), /configuration-changed/);
+  assert.equal(writes, 3);
+  stored.Pass = 'private-override';
+  // The fake server accepts the write but merges the document, keeping the override.
+  await assert.rejects(reset(), /configuration-unverified/);
+  assert.equal(writes, 4);
+  node.overriddenSettings = undefined;
   node.settings = declarations.concat(declarations.slice(0, 1));
   await assert.rejects(session.loadAdminState(page), /response/);
   node.settings = [{ id: 'Pass', label: 'Command', kind: 'danger-action' }];

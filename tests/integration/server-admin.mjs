@@ -137,8 +137,10 @@ export async function verifyNfoAccount(owner, read, restore, packages = false) {
       const installed = await read('Plugins?includeNodeDetails=true');
       const nfo = installed.find(item => item.NodePackage?.id === 'nfo');
       assert.equal(nfo.NodePackage.settings.find(item => item.id === 'UserId').editor, 'user');
+      assert.ok(!Object.hasOwn(nfo.NodePackage, 'overriddenSettings'));
       active = await editor('plugin:' + nfo.Id);
       assert.equal(active.values.UserId, id);
+      assert.ok(!Object.hasOwn(active.values, 'restoreDefault:UserId'));
     }
     const cleared = await owner.saveAdminState({ UserId: '' }, active.baselineSnapshot);
     assert.equal(cleared.values.UserId, '');

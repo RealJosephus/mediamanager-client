@@ -1354,7 +1354,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       await assert.rejects(reopenedAdmin.saveAdminState({ configuration: '{}' }, previous.baselineSnapshot), /configuration-changed/);
       await assert.rejects(view(editor.value), /forbidden/);
       const declared = await view(page.value);
-      assert.deepEqual(declared.values, { retained: 'after-update', access: '', 'clearSecret:access': false, count: 3,
+      assert.deepEqual(declared.values, { retained: 'after-update', 'restoreDefault:retained': false, access: '', 'clearSecret:access': false, count: 3,
         quiet: true, layout: 'null', libraries: [] });
       const picker = declared.schema.sections[0].fields.find(field => field.id === 'libraries');
       assert.equal(picker.kind, 'multiselect');
@@ -1375,9 +1375,23 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.ok(!Object.hasOwn(cleared.values, 'clearSecret:access'));
       assert.equal(runtime.plugins.get(slug).configuration.access, '');
       assert.equal(runtime.plugins.get(slug).effectiveConfiguration.quiet, true);
+      assert.equal(cleared.values['restoreDefault:access'], false);
+      const restoredDefaults = await reopenedAdmin.saveAdminState({ 'restoreDefault:access': true, 'restoreDefault:count': true,
+        'restoreDefault:libraries': true, quiet: false }, cleared.baselineSnapshot);
+      assert.equal(restoredDefaults.values.count, 3);
+      assert.deepEqual(restoredDefaults.values.libraries, []);
+      assert.equal(restoredDefaults.values.access, '');
+      assert.equal(restoredDefaults.values['clearSecret:access'], false);
+      assert.doesNotMatch(JSON.stringify(restoredDefaults), /fixture-private-code|private-state|external|restoreDefault:(access|count|libraries)/);
+      assert.deepEqual(runtime.plugins.get(slug).configuration, { retained: 'first\nsecond', layout: { Rows: null }, quiet: false, external: 2 });
+      assert.equal(runtime.plugins.get(slug).effectiveConfiguration.access, 'fixture-private-code');
+      const inherited = await reopenedAdmin.saveAdminState({ 'restoreDefault:quiet': true }, restoredDefaults.baselineSnapshot);
+      assert.equal(inherited.values.quiet, true);
       // The local replacement retained its page and dropped the repository build's resolver.
       await manage('Disable', '1.1.0', { resolvesItems: false });
-      assert.equal(Object.hasOwn((await view(page.value)).values, 'quiet'), false);
+      const disabledForm = await view(page.value);
+      assert.equal(Object.hasOwn(disabledForm.values, 'quiet'), false);
+      assert.doesNotMatch(JSON.stringify(disabledForm), /restoreDefault:/);
       await manage('Enable', '1.1.0', { resolvesItems: false });
       assert.equal((await view(page.value)).values.quiet, true);
       await manage('Uninstall', '1.1.0', { resolvesItems: false });

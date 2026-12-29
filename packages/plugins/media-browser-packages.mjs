@@ -17,6 +17,7 @@ import { validImagePreview } from '../plugin-sdk/src/image-data.ts';
 /** @typedef {{
  * fields: import('./media-browser-admin.mjs').AdminField[],
  * editors: ReadonlyMap<string, PackageEditor>,
+ * overrides?: readonly string[],
  * accounts?: import('./media-browser-user-choice.mjs').AccountChoices,
  * accepts(id: string, value: unknown): boolean,
  * }} PackageSettings */

@@ -104,7 +104,7 @@ async function installedPackages(request) {
     guids.add(key);
     return { id: pkg.id, version: pkg.version, digest: pkg.digest, enabled: pkg.enabled, name: row.Name, guid: row.Id,
       versionNumber: row.Version, status: row.Status, uninstallable: row.CanUninstall === true, settings: pkg.settings,
-      hasImage: row.HasImage === true,
+      overrides: /** @type {unknown} */ (pkg.overriddenSettings), hasImage: row.HasImage === true,
       features: extensions(pkg.extensions), updates: updatePolicy(pkg.updates) };
   });
 }
@@ -274,7 +274,15 @@ export function packageGuard(request) {
           async () => (await request('Library/MediaFolders')).json(), async () => (await request('Users')).json());
       // Only interpret the response using declarations from the same package.
       // This also protects legacy HTML forms during a same-version upgrade.
-      if (!matches(row, await installed(id))) throw new Error('configuration-changed');
+      const after = await installed(id);
+      if (!matches(row, after) || row.status !== after.status || JSON.stringify(row.overrides) !== JSON.stringify(after.overrides))
+        throw new Error('configuration-changed');
+      if (row.overrides !== undefined) {
+        if (!settings || !row.enabled || row.status !== 'Active' || !Array.isArray(row.overrides)
+          || new Set(row.overrides).size !== row.overrides.length
+          || row.overrides.some(key => !settings.fields.some(field => field.id === key))) throw new Error('response');
+        settings.overrides = row.overrides;
+      }
       return { selection: selected, review, settings };
     },
   };

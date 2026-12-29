@@ -157,6 +157,7 @@ function settingsRecord(value) {
 }
 
 const clearPrefix = 'clearSecret:';
+const restorePrefix = 'restoreDefault:';
 const credentialName = /(?:password|passwd|passphrase|secret|token|api[_-]?key|private[_-]?key)$/i;
 /** @param {AdminField[]} fields @param {Record<string, unknown>} values @param {AdminField} field @param {unknown} value @param {Translate} tr */
 function addCredential(fields, values, field, value, tr) {
@@ -178,6 +179,7 @@ function packageForm(settings, record, tr) {
   /** @type {Record<string, unknown>} */
   const values = {};
   for (const field of settings.fields) {
+    const start = fields.length;
     const value = record[field.id];
     const editor = settings.editors.get(field.id);
     if (editor) {
@@ -188,6 +190,14 @@ function packageForm(settings, record, tr) {
     } else {
       fields.push(field);
       values[field.id] = field.kind === 'rule-io' ? JSON.stringify(value, null, 2) : value ?? '';
+    }
+    if (settings.overrides?.includes(field.id)) {
+      const id = restorePrefix + field.id;
+      for (const input of fields.slice(start)) {
+        input.conditions = [...input.conditions ?? [], { effect: 'enabled', fieldId: id, operator: 'equal', value: false }];
+      }
+      fields.push({ id, label: tr('Use plugin default') + ' · ' + field.label, kind: 'switch' });
+      values[id] = false;
     }
   }
   const editableFields = fields.filter(field => field.kind !== 'status-card').map(field => field.id);
@@ -645,7 +655,7 @@ export function adminOperations(request, root, options = {}) {
         const { fields, values, editableFields } = packageForm(current.settings, record, tr);
         const section = { id: 'settings', title: 'Plugin configuration', titleKey: 'server:pluginSettings', fields };
         return { schema: { version: 1, sections: [section] }, values, editableFields,
-          baselineSnapshot: { ...snapshot, accounts: current.settings.accounts } };
+          baselineSnapshot: { ...snapshot, accounts: current.settings.accounts, overrides: current.settings.overrides } };
       }
       const owned = await pageResources(id);
       if (type === 'html') {
@@ -922,6 +932,13 @@ export function adminOperations(request, root, options = {}) {
       if (forms.get(slot(page) ?? '')?.snapshot !== baseline) throw Error('configuration-changed');
       return publish(latest);
     }
+    const restores = selected?.settings ? keys.filter(key => key.startsWith(restorePrefix)).map(key => key.slice(restorePrefix.length)) : [];
+    for (const key of restores) {
+      if (!Array.isArray(baseline.overrides) || !baseline.overrides.includes(key)) throw Error('forbidden');
+      if (!selected?.settings?.overrides?.includes(key)) throw Error('configuration-changed');
+      if (changes[restorePrefix + key] !== true || Object.hasOwn(changes, key) || Object.hasOwn(changes, clearPrefix + key))
+        throw Error('invalid-setting');
+    }
     const section = latest.schema.sections.find(group => keys.every(key => group.fields.some(field => field.id === key)));
     if (!section || !keys.every(key => latest.editableFields?.includes(key))) throw new Error('forbidden');
     /** @param {Record<string, unknown>} values */
@@ -936,6 +953,10 @@ export function adminOperations(request, root, options = {}) {
       const state = await loadPage(page, presentation);
       if (state.baselineSnapshot.selection !== baseline.selection) throw Error('configuration-unverified');
       const saved = settingsRecord(state.baselineSnapshot.record);
+      for (const key of restores) {
+        const overrides = state.baselineSnapshot.overrides;
+        if (!Array.isArray(overrides) || overrides.includes(key) || !Object.hasOwn(saved, key)) throw Error('configuration-unverified');
+      }
       const comparable = fields.filter(key => {
         if (page === 'network' && options.inlineNetwork?.writeOnly(key,
           settingsRecord(latest.baselineSnapshot.document), settingsRecord(state.baselineSnapshot.document))) return false;
@@ -986,8 +1007,16 @@ export function adminOperations(request, root, options = {}) {
     const grants = [];
     for (const field of section.fields) {
       if (!Object.prototype.hasOwnProperty.call(changes, field.id) || custom && Object.hasOwn(custom.values, field.id)) continue;
+      if (selected?.settings && field.id.startsWith(restorePrefix)) {
+        const key = field.id.slice(restorePrefix.length);
+        if (!Object.hasOwn(before, key) || !sameSetting(before[key], target[key])) throw Error('configuration-changed');
+        delete target[key];
+        continue;
+      }
       const clear = field.id.startsWith(clearPrefix);
       const id = clear ? field.id.slice(clearPrefix.length) : field.id;
+      if (selected?.settings && (Array.isArray(baseline.overrides) && baseline.overrides.includes(id))
+        !== (selected.settings.overrides?.includes(id) ?? false)) throw Error('configuration-changed');
       const key = user || libraries.owns(page) ? id.slice(section.id.length) : id;
       const paired = policy && writePolicyChoice(id, changes[id], baseline.policyBindings, latest.baselineSnapshot.policyBindings, before, target);
       if (paired) {
