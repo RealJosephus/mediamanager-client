@@ -72,6 +72,25 @@ test('only a source supporting additional viewers offers the editor and loads ac
   }
 });
 
+test('a session refresh preserves the destination only while it identifies the same viewer and device', async () => {
+  const { admin, row, fixture } = setup();
+  const sessions = async () => (await admin.loadAdminState('sessions')).pages?.[0]?.value;
+  const page = await sessions();
+  assert.ok(page);
+  row.PlayState.PositionTicks++;
+  assert.equal(await sessions(), page);
+  assert.ok((await admin.loadAdminState(page)).pages?.length);
+  row.DeviceName = 'New room';
+  const renamed = await sessions();
+  assert.ok(renamed && renamed !== page);
+  await assert.rejects(admin.loadAdminState(page), /configuration-changed/);
+  fixture.allowed = false;
+  assert.equal(await sessions(), undefined);
+  fixture.allowed = true;
+  assert.notEqual(await sessions(), renamed);
+  await assert.rejects(admin.loadAdminState(renamed), /configuration-changed/);
+});
+
 test('viewer actions bind one account to one device and preserve the other members on local and remote sessions', async () => {
   for (const mode of ['native', 'shared'] as const) for (const local of [false, true]) {
     const { admin, row, people, fixture, writes, open } = setup(mode, local);

@@ -938,6 +938,14 @@ test('a restored viewer changes their own password and clears account history wi
 async function editAdminSchema(t, engine) {
   const player = await listen(t, await createPlayerServer());
   const token = 'schema-admin';
+  const audience = ['Alex', 'River', 'Disabled'].map((Name, i) => ({
+    Id: String(i + 1).repeat(32), Name, ServerId: 'schema-server', Policy: { IsDisabled: i === 2 },
+  }));
+  const screen = { Id: 'lounge', DeviceName: 'Lounge', Client: 'Screen', DeviceId: 'private-screen', ServerId: 'schema-server',
+    UserId: audience[0].Id, UserName: audience[0].Name, IsActive: true, SupportsRemoteControl: true, AdditionalUsers: [],
+    NowPlayingItem: { Id: 'film', Name: 'Across the river' } };
+  const membershipWrites = [];
+  let directoryReads = 0;
   let exposeArchiveTag = false;
   let conflictReads = 0;
   const liveWrites = [];
@@ -974,7 +982,7 @@ async function editAdminSchema(t, engine) {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
     res.setHeader('Access-Control-Expose-Headers', 'ETag');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     if (req.url === '/System/Ping') return res.end('MediaManager');
@@ -989,6 +997,21 @@ async function editAdminSchema(t, engine) {
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined;
     switch (url.pathname) {
       case '/Auth/Keys': return json(200, { Items: [] });
+      case '/Users': directoryReads++; return json(200, audience);
+      case '/Sessions': return json(200, [screen]);
+      case '/Sessions/lounge/User/' + audience[1].Id: {
+        const tag = '"audience-' + membershipWrites.length + '"';
+        if (req.method === 'GET') {
+          res.setHeader('ETag', tag);
+          return json(200, { Session: screen, User: audience[1] });
+        }
+        assert.equal(req.method, membershipWrites.length ? 'DELETE' : 'POST');
+        assert.equal(req.headers['if-match'], tag);
+        assert.equal(body, undefined);
+        membershipWrites.push(req.method);
+        screen.AdditionalUsers = req.method === 'POST' ? [{ UserId: audience[1].Id, UserName: audience[1].Name }] : [];
+        return res.writeHead(204).end();
+      }
       case '/Backup':
         assert.equal(req.method, 'GET');
         assert.equal(url.search, '');
@@ -1210,6 +1233,38 @@ async function editAdminSchema(t, engine) {
   await defaultScan.waitFor();
   await button('Back to Cinema').click();
   await button('Back to Media libraries').click();
+  await button('Back to server administration').click();
+  await navigation.getByRole('button', { name: 'Sessions', exact: true }).click();
+  const room = navigation.getByRole('button', { name: 'Watch together · Lounge · Alex' });
+  await room.waitFor();
+  assert.equal(directoryReads, 0);
+  await room.click();
+  const member = name => navigation.getByRole('button', { name, exact: true });
+  const changeViewer = async label => {
+    await member(label).click();
+    const form = page.locator('.admin-fields');
+    await form.getByText(/Across the river/).waitFor();
+    assert.doesNotMatch(await form.innerText(), /private-screen|audience-|schema-admin/);
+    await form.getByRole('button', { name: label, exact: true }).click();
+    await review.getByText(/Lounge · Alex.*River/).waitFor();
+  };
+  const add = 'Add viewer · River', remove = 'Remove viewer · River';
+  await member(add).waitFor();
+  assert.equal(await navigation.getByRole('button', { name: /Add viewer · (Alex|Disabled)/ }).count(), 0);
+  await changeViewer(add);
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(membershipWrites, []);
+  await page.locator('.admin-fields').getByRole('button', { name: add }).click();
+  await review.getByRole('button', { name: add }).click();
+  await member(remove).waitFor();
+  await page.locator('.admin-fields').getByText('River', { exact: true }).waitFor();
+  assert.deepEqual(membershipWrites, ['POST']);
+  await changeViewer(remove);
+  await review.getByRole('button', { name: remove }).click();
+  await member(add).waitFor();
+  await page.locator('.admin-fields').getByText('None', { exact: true }).waitFor();
+  assert.deepEqual(membershipWrites, ['POST', 'DELETE']);
+  await button('Back to Sessions').click();
   await button('Back to server administration').click();
   await navigation.getByRole('button', { name: 'Storage', exact: true }).click();
   await page.getByText('movies · Read only · Case sensitive', { exact: true }).waitFor();

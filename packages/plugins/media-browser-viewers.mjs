@@ -7,7 +7,7 @@ import { sameSetting } from './media-browser-configuration.mjs';
 /** @typedef {import('./media-browser-clients.mjs').Session} Session */
 /** @typedef {import('./media-browser-admin.mjs').AdminState} State */
 /** @typedef {{id: string, name: string}} Account */
-/** @typedef {{id: string, device: string, owner: string, local: boolean}} Target */
+/** @typedef {{id: string, device: string, owner: string, local: boolean, name: string, screen?: string, client?: string}} Target */
 /** @typedef {{owner: Target, viewer?: Account}} Link */
 /** @typedef {{server: string, review?: import('./media-browser-admin.mjs').ReviewConfiguration}} ViewerOptions */
 
@@ -52,7 +52,8 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
     if (!options?.server || row.ServerId !== options.server || !owner || !row.UserName || !row.DeviceId
       || row.IsActive === false || !Array.isArray(row.AdditionalUsers) || !/^[a-zA-Z0-9_-]{1,256}$/.test(row.Id)) return;
     const local = owner === key(operator) && device === row.DeviceId;
-    if (local || permitted.has(row.Id)) return { id: row.Id, device: row.DeviceId, owner, local };
+    if (local || permitted.has(row.Id)) return { id: row.Id, device: row.DeviceId, owner, local,
+      name: row.UserName, screen: row.DeviceName, client: row.Client };
   }
   /** @param {Session} row @param {Target} owner */
   function label(row, owner) {
@@ -102,6 +103,10 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
   return {
     /** @param {Session[]} rows @param {Set<string>} permitted */
     links(rows, permitted) {
+      // Session feeds reorder on playback updates. Preserve navigation and
+      // focus for an unchanged destination, never a pending viewer action.
+      const prior = new Map([...links].flatMap(([value, link]) =>
+        link.viewer ? [] : [[link.owner.id, { value, link }]]));
       links.clear();
       const seen = new Set(), duplicate = new Set();
       for (const row of rows) {
@@ -110,8 +115,12 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
       }
       return rows.flatMap(row => {
         const owner = target(row, permitted);
-        return owner && !duplicate.has(row.Id)
-          ? [linkTo({ owner }, tr('Watch together') + ' · ' + label(row, owner))] : [];
+        if (!owner || duplicate.has(row.Id)) return [];
+        const title = tr('Watch together') + ' · ' + label(row, owner);
+        const cached = prior.get(owner.id);
+        if (!cached || !sameSetting(cached.link.owner, owner)) return [linkTo({ owner }, title)];
+        links.set(cached.value, cached.link);
+        return [{ value: cached.value, label: title }];
       });
     },
     /** @param {string} page @returns {Promise<State>} */
