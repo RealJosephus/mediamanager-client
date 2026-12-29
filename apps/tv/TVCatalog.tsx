@@ -235,7 +235,7 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
               {!!video.resolutions.length && <TVChoices label={t('catalog:resolution')} disabled={false} choices={video.resolutions}
                 selected={[draft.resolution ?? 'any']} choose={next => edit({ ...draft, resolution: video.resolution(next[0]) })} />}
               {!!video.features.length && <TVChoices label={t('catalog:featureList')} multiple disabled={false} choices={video.features}
-                selected={draft.videoFeatures ?? []} choose={next => edit({ ...draft, videoFeatures: video.selected(next) })} />
+                selected={draft.videoFeatures ?? []} choose={next => edit({ ...draft, videoFeatures: video.selected(next) })} />}
               {pages.targets.every(v => v.view?.canFilterHdr) && <Action label={t('catalog:hdr')} toggle checked={!!draft.hdr}
                 press={() => edit({ ...draft, hdr: !draft.hdr || undefined })} />}
             </>}
