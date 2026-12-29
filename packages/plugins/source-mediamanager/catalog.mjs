@@ -676,7 +676,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     catalogScope: catalogScope(policy),
     reviewAccess: accessReview(request, login.User, login.ServerId),
     personal: accountProfile(request, login.User.Id, typeof login.ServerId === 'string' ? login.ServerId : '',
-      { reviewConfiguration: configurationEditor(request), history: accountHistory }),
+      { reviewConfiguration: configurationEditor(request), history: accountHistory, viewingDevice: deviceId }),
     admin: policy?.IsAdministrator === true
       ? adminOperations(request, root, { ...adminCapabilities(request, login.ServerId ?? ''), currentUser: login.User.Id, deviceId, metadataFormat: 'item' })
       : selfPolicy || policy?.EnableSubtitleManagement === true || deletionGrant(policy)

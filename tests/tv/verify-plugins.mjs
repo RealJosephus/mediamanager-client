@@ -63,6 +63,11 @@ async function open(image) {
 }
 
 const user = '1'.repeat(32), movie = '2'.repeat(32), group = '3'.repeat(32), playback = '4'.repeat(32);
+const audience = [{ Id: user, Name: 'Viewer' }, { Id: '8'.repeat(32), Name: 'Zoe' }].map(account =>
+  ({ ...account, ServerId: 'server', Policy: { IsDisabled: false } }));
+const sharedScreen = { Id: 'panel', ServerId: 'server', UserId: user, UserName: 'Viewer', DeviceId: 'private-panel',
+  DeviceName: 'Lounge', Client: 'Screen', SupportsRemoteControl: true, IsActive: true, AdditionalUsers: [] };
+const watchRequests = [];
 const channel = '5'.repeat(32);
 const installStarted = Promise.withResolvers(), installCancelled = Promise.withResolvers();
 const attempt = '6'.repeat(32);
@@ -107,6 +112,17 @@ const server = createServer(async (req, res) => {
     const size = Number(url.searchParams.get('Size'));
     assert.ok([131072, 524288, 1048576, 2097152].includes(size));
     return res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size }).end(Buffer.alloc(size));
+  }
+  if (route === 'Sessions' && req.headers.authorization?.includes('Token="admin-test-key"')) return json([sharedScreen]);
+  if (route === 'Sessions/panel/User/' + audience[1].Id) {
+    assert.match(req.headers.authorization, /Token="admin-test-key"/);
+    if (req.method === 'GET') {
+      res.setHeader('ETag', '"shared-' + watchRequests.length + '"');
+      return json({ Session: sharedScreen, User: audience[1] });
+    }
+    watchRequests.push([req.method, req.headers['if-match']]);
+    sharedScreen.AdditionalUsers = req.method === 'POST' ? [{ UserId: audience[1].Id, UserName: audience[1].Name }] : [];
+    return res.writeHead(204).end();
   }
   if (route === 'Sessions') {
     assert.equal(url.searchParams.get('controllableByUserId'), user);
@@ -184,7 +200,7 @@ const server = createServer(async (req, res) => {
   }
   if (route === 'Auth/Keys' || route === 'Users') {
     if (!req.headers.authorization?.includes('Token="admin-test-key"')) return json({}, 403);
-    return json(route === 'Users' ? [{ Id: user, Name: 'Viewer' }] : { Items: [] });
+    return json(route === 'Users' ? audience : { Items: [] });
   }
   if (req.headers.authorization?.includes('Token="admin-test-key"')) {
     if (route === 'System/Info') return json({ Id: 'server', ServerName: 'Home', Version: '12.4' });
@@ -465,6 +481,20 @@ try {
     });
     assert.equal(activity.query.section, 'filters');
     assert.equal(activity.values['event:0'], 'Viewer connected');
+    const screens = await connected.loadAdminState('sessions', 'form', 'en-US');
+    const lounge = screens.pages.find(row => row.label === 'Watch together · Lounge · Viewer');
+    assert.ok(lounge);
+    for (const [label, command, method] of [['Add viewer', 'addViewer', 'POST'], ['Remove viewer', 'removeViewer', 'DELETE']]) {
+      const users = await connected.loadAdminState(lounge.value, 'form', 'en-US');
+      const link = users.pages.find(row => row.label === label + ' · Zoe');
+      const screen = await connected.loadAdminState(link.value, 'form', 'en-US');
+      assert.doesNotMatch(JSON.stringify(screen), /private-panel|admin-test-key|shared-\d/);
+      assert.equal(screen.schema.sections[0].fields.at(-1).id, command);
+      const tag = '"shared-' + watchRequests.length + '"';
+      assert.equal((await connected.performAdminAction(command, {}, screen.baselineSnapshot)).outcome, 'completed');
+      assert.deepEqual(watchRequests.at(-1), [method, pluginId === 'source-mediamanager' ? tag : undefined]);
+    }
+    assert.deepEqual(sharedScreen.AdditionalUsers, []);
     assert.equal((await connected.loadAdminState('users')).pages[0].label, 'Viewer');
     const profile = await connected.loadAdminState('user:' + user);
     const policy = profile.schema.sections.find(section => section.id === 'policy.');

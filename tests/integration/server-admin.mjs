@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createMemoryBackend, createScopedStorage, isInputField, isUiFieldVisible, validImageAttachment, validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { artworkSamples, assertArtwork } from './artwork.mjs';
+import { connectReceiver } from './remote-session.mjs';
 import { verifyAccountNotifications } from './account-notifications.mjs';
 import { connectSource as connectEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 
@@ -918,6 +919,62 @@ async function verifySharedViewing(host, viewer, name, movieId) {
   assert.equal(await played(viewer), false);
 }
 
+async function verifyPersonalViewing(manager, accountPage, viewer, shared, kind) {
+  const flag = 'policy.EnableRemoteControlOfOtherUsers', lyric = 'policy.EnableLyricManagement';
+  const original = (await manager.loadAdminState(accountPage)).values[flag];
+  assert.equal(typeof original, 'boolean');
+  async function allow(value) {
+    const form = await manager.loadAdminState(accountPage);
+    if (form.values[flag] === value) return;
+    const fields = { [flag]: value, ...(form.values[lyric] === 'choose' && { [lyric]: 'deny' }) };
+    const after = await manager.saveAdminState(fields, form.baselineSnapshot);
+    assert.equal(after.values[flag], value);
+  }
+  const { receiver, device, socket } = await connectReceiver({ ...shared.receiver, kind });
+  const { movieId } = shared;
+  const profile = await viewer.loadAccountState();
+  assert.deepEqual(profile.pages.map(link => link.value), ['watch-together']);
+  const locate = async () => {
+    const page = await viewer.loadAccountState(profile.pages[0].value);
+    assert.ok(validateUiSchema(page.schema).valid);
+    return page.pages.find(link => link.label.includes(device));
+  };
+  const act = async command => {
+    const deadline = AbortSignal.timeout(10_000);
+    let target;
+    while (!(target = await locate())) await delay(80, undefined, { signal: deadline });
+    const form = await viewer.loadAccountState(target.value);
+    assert.ok(validateUiSchema(form.schema).valid);
+    assert.deepEqual(Object.keys(form.baselineSnapshot), ['revision']);
+    const action = form.schema.sections.flatMap(section => section.fields).find(field => field.id === command);
+    assert.ok(action?.confirmMessage.includes(device));
+    const submit = () => viewer.performAccountAction(command, {}, form.baselineSnapshot);
+    assert.equal((await submit()).outcome, 'completed');
+    await assert.rejects(submit(), /configuration-changed/);
+  };
+  try {
+    await receiver.setPlaybackReceiver(true, { volume: true });
+    await allow(false);
+    assert.equal(await locate(), undefined);
+    await allow(true);
+    await act('addViewer');
+    try {
+      await receiver.setPlayed(movieId, true);
+      assert.equal((await viewer.details(movieId)).played, true);
+      // Leaving must still work when membership is the final control grant.
+      if (kind === 'mediamanager') await allow(false);
+    } finally { await act('removeViewer'); }
+    if (kind === 'mediamanager') assert.equal(await locate(), undefined);
+    await receiver.setPlayed(movieId, false);
+    assert.equal((await viewer.details(movieId)).played, true);
+    await viewer.setPlayed(movieId, false);
+    assert.equal((await viewer.details(movieId)).played, false);
+  } finally {
+    socket.close();
+    try { await receiver.signOut(); } finally { await allow(original); }
+  }
+}
+
 export async function verifyAccountOperations(session, address, connect, kind, version, beginDeviceSignIn, shared) {
   const initialPassword = kind !== 'emby';
   const name = 'Test reader ' + randomUUID().slice(0, 8);
@@ -988,7 +1045,10 @@ export async function verifyAccountOperations(session, address, connect, kind, v
   await checkLogin(name, initialPassword ? password : '');
   if (kind !== 'emby') {
     const viewer = await signIn(name, password);
-    try { await verifySharedViewing(shared.host, viewer, name, shared.movieId); }
+    try {
+      await verifySharedViewing(shared.host, viewer, name, shared.movieId);
+      await verifyPersonalViewing(session, added.value, viewer, shared, kind);
+    }
     finally { await viewer.signOut(); }
   } else assert.ok(!(await view('sessions')).pages?.some(row => row.value.startsWith('viewers:')));
   const pairingForm = await view(added.value);
@@ -1243,7 +1303,7 @@ export async function verifyAccountOperations(session, address, connect, kind, v
       const state = await personal.loadAccountState();
       assert.ok(validateUiSchema(state.schema).valid);
       assert.deepEqual(Object.keys(state.baselineSnapshot), ['revision']);
-      assert.equal(state.pages, undefined);
+      assert.deepEqual(state.pages?.map(link => link.value), kind === 'emby' ? undefined : ['watch-together']);
       assert.equal(state.values.accountName, undefined);
       for (const secret of [replacement, next]) assert.ok(!JSON.stringify(state).includes(secret));
       return state;

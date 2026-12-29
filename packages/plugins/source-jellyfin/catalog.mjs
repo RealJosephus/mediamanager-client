@@ -491,7 +491,7 @@ export async function connectJellyfin({ address, username, password, deviceId, v
     isId: id => guid.test(id), isSourceId: validSourceId, preferItemSource: true, chapters: extractChapters, spatial: videoMetadata,
     segments: readMediaSegments, preview: readTrickplay });
   return {
-    personal: accountProfile(authorized, userId, serverId),
+    personal: accountProfile(authorized, userId, serverId, { viewingDevice: deviceId }),
     admin,
     matroskaProxyBase: proxy?.proxyBase,
     renewMatroskaWindows: proxy?.renew,

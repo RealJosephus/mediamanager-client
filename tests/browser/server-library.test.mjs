@@ -843,17 +843,39 @@ test('a restored viewer changes their own password and clears account history wi
   const user = '3'.repeat(32), id = '7'.repeat(32), token = 'viewer-session', writes = [];
   const owner = { Id: user, ServerId: id, Name: 'Alex', HasConfiguredPassword: true, HasPassword: true,
     Policy: { IsAdministrator: false, EnableUserPreferenceAccess: true }, Configuration: {} };
+  const screen = { UserId: '4'.repeat(32), UserName: 'River', DeviceId: 'screen-id', ServerId: id, DeviceName: 'Television',
+    Client: 'Screen', Id: 'screen', IsActive: true, SupportsRemoteControl: true, AdditionalUsers: [],
+    NowPlayingItem: { Id: 'feature', Name: 'Harbor' } };
+  const joins = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, if-match');
     res.setHeader('Access-Control-Expose-Headers', 'ETag');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     if (req.method === 'OPTIONS') return res.writeHead(204).end();
     const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
     const path = new URL(req.url, 'http://localhost').pathname;
     if (path === '/System/Info/Public') return json(200, { ProductName: 'MediaManager', Id: id, ServerName: 'Personal' });
     if (path === '/Users/AuthenticateByName') return json(200, { User: owner, AccessToken: token, ServerId: id });
     if (!req.headers.authorization?.includes('Token="' + token + '"')) return json(401, {});
+    assert.notEqual(path, '/Users');
+    if (path === '/Sessions') {
+      const { searchParams } = new URL(req.url, 'http://localhost');
+      if (searchParams.get('deviceId') === screen.DeviceId) return json(200, []);
+      assert.equal(searchParams.get('controllableByUserId'), user);
+      return json(200, [screen]);
+    }
+    if (path === '/Sessions/screen/User/' + user) {
+      const tag = '"self-' + joins.length + '"';
+      if (req.method === 'GET') {
+        res.setHeader('ETag', tag);
+        return json(200, { User: { Id: user, Name: owner.Name }, Session: screen });
+      }
+      assert.equal(req.headers['if-match'], tag);
+      joins.push(req.method);
+      screen.AdditionalUsers = req.method === 'POST' ? [{ UserId: user, UserName: owner.Name }] : [];
+      return res.writeHead(204).end();
+    }
     if ((path === '/Users/Me' || path === '/Users/' + user) && req.method === 'GET') {
       res.setHeader('ETag', '"profile"');
       return json(200, owner);
@@ -931,6 +953,17 @@ test('a restored viewer changes their own password and clears account history wi
     await page.getByText(message, { exact: true }).waitFor();
     assert.deepEqual(writes.slice(before), [['/Users/' + user + '/' + path + '/Delete', '"profile"', 0]]);
   }
+  await menu.getByRole('button', { name: 'Watch together' }).click();
+  for (const [label, target] of [['Join this session · Alex', 'Television · River'],
+    ['Leave this session · Alex', 'Television · River · Sharing playback history']]) {
+    await menu.getByRole('button', { name: target, exact: true }).click();
+    await fields.getByText(/Harbor/).waitFor();
+    await fields.getByRole('button', { name: label }).click();
+    assert.match(await dialog.textContent(), /Television · River.*Alex/);
+    await dialog.getByRole('button', { name: label }).click();
+  }
+  await menu.getByRole('button', { name: 'Television · River', exact: true }).waitFor();
+  assert.deepEqual(joins, ['POST', 'DELETE']);
   await button('Back to library').click();
   await button('My account').waitFor();
 });

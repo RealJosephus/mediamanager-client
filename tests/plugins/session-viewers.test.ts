@@ -3,9 +3,117 @@ import test from 'node:test';
 import { validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { adminOperations, type AdminRequest } from '../../packages/plugins/media-browser-admin.mjs';
 import { configurationEditor } from '../../packages/plugins/source-mediamanager/configuration-admin.mjs';
+import { accountProfile } from '../../packages/plugins/media-browser-profile.mjs';
 
 const server = 'library', owner = 'a'.repeat(32), guest = 'b'.repeat(32), other = 'c'.repeat(32);
 const pair = 'Sessions/room/User/' + guest;
+
+function personalSetup(native: boolean) {
+  const self = { Id: guest, Name: 'Pat', ServerId: server, Policy: { EnableUserPreferenceAccess: true, IsDisabled: false } };
+  const screen = { Id: 'room', DeviceId: 'private-device', DeviceName: 'Lounge', Client: 'Panel', UserId: owner,
+    ServerId: server, UserName: 'Host', IsActive: true, SupportsRemoteControl: true,
+    AdditionalUsers: [{ UserId: other, UserName: 'Private guest' }],
+    NowPlayingItem: { Id: 'movie', Name: 'Film' }, PlayState: { MediaSourceId: 'original', PositionTicks: 7 } };
+  const state = { allowed: true, duplicate: false, revision: '"review"', reads: 0, ignoreLeave: false };
+  const writes: [string, string | null][] = [];
+  const request: AdminRequest = async (path, init) => {
+    if (path === 'Users/' + guest) return Response.json(self);
+    if (path === 'Sessions?deviceId=private-device') return Response.json(
+      screen.AdditionalUsers.some(member => member.UserId === guest) ? [screen] : []);
+    if (path === 'Sessions?controllableByUserId=' + guest) {
+      state.reads++;
+      return Response.json([...(state.allowed ? [screen] : []), ...(state.duplicate ? [screen] : []),
+        { ...screen, Id: 'own', UserId: guest }, { ...screen, Id: 'local', DeviceId: 'phone' },
+        { ...screen, Id: 'unknown', ServerId: 'other' }, { ...screen, Id: 'inactive', IsActive: false },
+        { ...screen, Id: 'denied', SupportsRemoteControl: false }]);
+    }
+    assert.equal(path, pair);
+    if (!init?.method || init.method === 'GET') {
+      assert.equal(native, true);
+      return Response.json({ Session: { ...screen, AdditionalUsers: screen.AdditionalUsers.filter(user => user.UserId === guest) },
+        User: self }, { headers: { ETag: state.revision } });
+    }
+    writes.push([init.method, new Headers(init.headers).get('if-match')]);
+    if (init.method === 'POST') screen.AdditionalUsers.push({ UserId: guest, UserName: self.Name });
+    else if (!state.ignoreLeave) screen.AdditionalUsers = screen.AdditionalUsers.filter(user => user.UserId !== guest);
+    return new Response(null, { status: 204 });
+  };
+  const profile = accountProfile(request, guest, server, { viewingDevice: 'phone',
+    ...(native && { reviewConfiguration: configurationEditor(request) }) })!;
+  const load = (page?: string) => profile.loadAccountState!(page, 'en-US');
+  async function review() {
+    const directory = await load('watch-together');
+    assert.equal(directory.pages!.length, 1);
+    const choice = directory.pages![0]!;
+    const form = await load(choice.value);
+    for (const page of [directory, form]) {
+      assert.ok(validateUiSchema(page.schema).valid);
+      assert.deepEqual(Object.keys(page.baselineSnapshot), ['revision']);
+      for (const value of [guest, other, owner, 'private-device', 'Private guest', state.revision]) {
+        assert.ok(!JSON.stringify(page).includes(value));
+      }
+    }
+    const field = form.schema.sections[0]!.fields.find(field => field.kind === 'danger-action')!;
+    assert.match(field.confirmMessage!, /Lounge.*Host.*Pat/);
+    const submit = (values = {}) => profile.performAccountAction!(field.id, values, form.baselineSnapshot);
+    return { field, submit, choice };
+  }
+  return { self, state, screen, writes, load, review };
+}
+
+test('a personal viewer binds only their own history to a controllable screen without an account directory', async () => {
+  for (const native of [true, false]) {
+    const { state, screen, writes, load, review } = personalSetup(native);
+    assert.deepEqual((await load()).pages, [{ value: 'watch-together', label: 'Watch together' }]);
+    assert.equal(state.reads, 0);
+    await assert.rejects(load('viewers:1'), /forbidden/);
+    const join = await review();
+    assert.equal(join.field.id, 'addViewer');
+    await assert.rejects(join.submit({ userId: other }), /forbidden/);
+    screen.PlayState.PositionTicks++;
+    assert.equal((await join.submit()).outcome, 'completed');
+    await assert.rejects(join.submit(), /configuration-changed/);
+    assert.deepEqual(screen.AdditionalUsers.map(user => user.UserId), [other, guest]);
+    const leave = await review();
+    assert.match(leave.choice.label, /Sharing playback history/);
+    assert.equal(leave.field.id, 'removeViewer');
+    assert.equal((await leave.submit()).outcome, 'completed');
+    assert.deepEqual(screen.AdditionalUsers.map(user => user.UserId), [other]);
+    const tag = native ? state.revision : null;
+    assert.deepEqual(writes, [['POST', tag], ['DELETE', tag]]);
+    state.allowed = false;
+    assert.deepEqual((await load('watch-together')).pages, []);
+    await assert.rejects(load(join.choice.value), /configuration-changed/);
+  }
+});
+
+test('a successful leave without a change in the personal directory is never reported as verified', async () => {
+  const { state, review, writes } = personalSetup(true);
+  await (await review()).submit();
+  state.ignoreLeave = true;
+  const leave = await review();
+  await assert.rejects(leave.submit(), /configuration-unverified/);
+  await assert.rejects(leave.submit(), /configuration-changed/);
+  assert.equal(writes.length, 2);
+});
+
+test('personal watch history changes stop after revocation, session replacement or a superseded review', async () => {
+  for (const change of ['user', 'disable', 'grant', 'revision', 'duplicate', 'device', 'edition', 'page']) {
+    const { state, self, screen, writes, review, load } = personalSetup(true);
+    const { submit } = await review();
+    if (change === 'user') self.Name = 'Replacement';
+    if (change === 'disable') self.Policy.IsDisabled = true;
+    if (change === 'grant') state.allowed = false;
+    if (change === 'revision') state.revision = '"another"';
+    if (change === 'duplicate') state.duplicate = true;
+    if (change === 'device') screen.DeviceId = 'new';
+    if (change === 'edition') screen.PlayState.MediaSourceId = 'alternate';
+    if (change === 'page') await load();
+    await assert.rejects(submit(), /configuration-changed|forbidden/, change);
+    assert.deepEqual(writes, []);
+  }
+});
+
 function setup(mode: 'native' | 'shared' | 'unavailable' = 'shared', local = false) {
   const people = ['Host', 'Pat', 'Cooper'].map((Name, i) => ({
     Id: [owner, guest, other][i]!, Name, ServerId: server, Policy: { IsDisabled: false, IsAdministrator: !i },

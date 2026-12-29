@@ -1,7 +1,7 @@
 // @ts-check
 import { action, adminGuid } from './media-browser-controls.mjs';
 import { accountChoices } from './media-browser-user-choice.mjs';
-import { playbackIdentity } from './device-playback.mjs';
+import { controllableSessions, playbackIdentity } from './device-playback.mjs';
 import { sameSetting } from './media-browser-configuration.mjs';
 
 /** @typedef {import('./media-browser-clients.mjs').Session} Session */
@@ -10,6 +10,8 @@ import { sameSetting } from './media-browser-configuration.mjs';
 /** @typedef {{id: string, device: string, owner: string, local: boolean, name: string, screen?: string, client?: string}} Target */
 /** @typedef {{owner: Target, viewer?: Account}} Link */
 /** @typedef {{server: string, review?: import('./media-browser-admin.mjs').ReviewConfiguration}} ViewerOptions */
+/** @typedef {{account: Account, scope: number, read(): Promise<import('./media-browser-accounts.mjs').User>}} Personal */
+/** @typedef {ReturnType<typeof import('./localize.mjs').localize> & Partial<Pick<import('./media-browser-admin.mjs').Translate, 'list'>>} Translate */
 
 /** @param {unknown} id */
 function key(id) {
@@ -30,19 +32,44 @@ function members(row) {
   }).sort((a, b) => a.id.localeCompare(b.id));
 }
 
-/** @param {Session} row */
-function description(row) {
+/** @param {Session} row @param {Personal} [personal] */
+function description(row, personal) {
   return { id: row.Id, device: row.DeviceId, name: row.DeviceName, client: row.Client, owner: key(row.UserId),
-    username: row.UserName, viewers: members(row), item: row.NowPlayingItem?.Id, title: row.NowPlayingItem?.Name };
+    username: row.UserName, viewers: members(row).filter(user => !personal || user.id === personal.account.id),
+    item: row.NowPlayingItem?.Id, title: row.NowPlayingItem?.Name };
+}
+
+/** @param {Translate} tr @param {import('./media-browser-admin.mjs').AdminRequest} request
+ * @param {ViewerOptions} options @param {string} device @param {Personal} personal */
+export function personalViewing(tr, request, options, device, personal) {
+  const { id } = personal.account;
+  async function sessions() {
+    const rows = await controllableSessions(request, id);
+    return { rows, permitted: new Set(rows.map(row => row.Id)) };
+  }
+  const viewers = sessionViewers(tr, request, sessions, options, id, device, personal);
+  return {
+    ...viewers,
+    /** @returns {Promise<State>} */
+    async directory() {
+      const { rows, permitted } = await sessions();
+      const pages = viewers.links(rows, permitted);
+      const title = tr('Watch together');
+      return { pages, schema: { version: 1, sections: [{ id: 'sessions', title, fields: [
+        { id: 'account', kind: 'status-card', label: personal.account.name },
+      ] }] }, values: { account: tr(pages.length ? 'Choose a device to share playback history.' : 'No other devices are available.') },
+        baselineSnapshot: {} };
+    },
+  };
 }
 
 // Only participating sources opt in. Listing sessions never fetches the
 // account directory. A specific viewer page owns the pair being reviewed.
-/** @param {import('./media-browser-admin.mjs').Translate} tr
+/** @param {Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {() => Promise<{rows: Session[], permitted: Set<string>}>} sessions
- * @param {ViewerOptions | undefined} options @param {string} [operator] @param {string} [device] */
-export function sessionViewers(tr, request, sessions, options, operator, device) {
+ * @param {ViewerOptions | undefined} options @param {string} [operator] @param {string} [device] @param {Personal} [personal] */
+export function sessionViewers(tr, request, sessions, options, operator, device, personal) {
   let serial = 0;
   /** @type {Map<string, Link>} */
   const links = new Map();
@@ -51,6 +78,7 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
     const owner = key(row.UserId);
     if (!options?.server || row.ServerId !== options.server || !owner || !row.UserName || !row.DeviceId
       || row.IsActive === false || !Array.isArray(row.AdditionalUsers) || !/^[a-zA-Z0-9_-]{1,256}$/.test(row.Id)) return;
+    if (personal && (!device || owner === personal.account.id || device === row.DeviceId || row.SupportsRemoteControl !== true)) return;
     const local = owner === key(operator) && device === row.DeviceId;
     if (local || permitted.has(row.Id)) return { id: row.Id, device: row.DeviceId, owner, local,
       name: row.UserName, screen: row.DeviceName, client: row.Client };
@@ -61,7 +89,7 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
   }
   /** @param {Link} link @param {string} label */
   function linkTo(link, label) {
-    const value = 'viewers:' + ++serial;
+    const value = (personal ? 'watch-together:' + personal.scope + ':' : 'viewers:') + ++serial;
     links.set(value, link);
     return { value, label };
   }
@@ -72,30 +100,30 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
     const { owner, viewer } = link;
     const path = viewer && 'Sessions/' + owner.id + '/User/' + viewer.id;
     const review = path && options.review ? await options.review(path) : undefined;
-    const users = await (await request('Users', { cache: 'no-store' })).json();
+    const users = personal ? [await personal.read()] : await (await request('Users', { cache: 'no-store' })).json();
     const accounts = accountChoices(users);
     /** @type {Set<string>} */
     const enabled = new Set();
     for (const user of users) {
       const id = key(user.Id);
       if (!id || user.ServerId !== options.server) throw Error('configuration-changed');
-      if (user.Policy?.IsDisabled === false) enabled.add(id);
-      if (operator && key(operator) === id && user.Policy?.IsAdministrator !== true) throw Error('forbidden');
+      if (user.Policy?.IsDisabled === false || personal && id === personal.account.id && user.Policy?.IsDisabled !== true) enabled.add(id);
+      if (!personal && operator && key(operator) === id && user.Policy?.IsAdministrator !== true) throw Error('forbidden');
     }
     if (operator && !enabled.has(key(operator))) throw Error('forbidden');
     const { rows, permitted } = await sessions();
     const matches = rows.filter(row => row.Id === owner.id);
     const [row] = matches;
-    if (matches.length !== 1 || !row || !sameSetting(target(row, permitted), owner) || !enabled.has(owner.owner)
-      || accounts.get(owner.owner)?.name !== row.UserName || links.get(page) !== link) throw Error('configuration-changed');
-    const current = description(row);
+    if (matches.length !== 1 || !row || !sameSetting(target(row, permitted), owner) || links.get(page) !== link ||
+      (!personal && (!enabled.has(owner.owner) || accounts.get(owner.owner)?.name !== row.UserName))) throw Error('configuration-changed');
+    const current = description(row, personal);
     const selected = viewer && accounts.get(viewer.id);
     if (viewer && (!selected || viewer.name !== selected.name || viewer.id === owner.owner)) throw Error('configuration-changed');
     const joined = viewer && current.viewers.some(member => member.id === viewer.id);
     if (viewer && !joined && !enabled.has(viewer.id)) throw Error('configuration-changed');
     if (review) {
       const pair = /** @type {{Session?: Session, User?: {Id: string, Name: string}}} */ (review.document);
-      if (!pair?.Session || !sameSetting(description(pair.Session), current) || !viewer
+      if (!pair?.Session || !sameSetting(description(pair.Session, personal), current) || !viewer
         || key(pair.User?.Id) !== viewer.id || pair.User?.Name !== viewer.name) throw Error('configuration-changed');
     }
     return { owner, viewer, row, accounts, enabled, joined, path, review, current, playback: playbackIdentity(row) };
@@ -116,6 +144,11 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
       return rows.flatMap(row => {
         const owner = target(row, permitted);
         if (!owner || duplicate.has(row.Id)) return [];
+        if (personal) {
+          const joined = members(row).some(member => member.id === personal.account.id);
+          return [linkTo({ owner, viewer: personal.account },
+            [label(row, owner), joined && tr('Sharing playback history')].filter(Boolean).join(' · '))];
+        }
         const title = tr('Watch together') + ' · ' + label(row, owner);
         const cached = prior.get(owner.id);
         if (!cached || !sameSetting(cached.link.owner, owner)) return [linkTo({ owner }, title)];
@@ -128,10 +161,11 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
       const { owner, viewer, row, accounts, enabled, joined, review, current, playback } = await read(page);
       const title = label(row, owner);
       const names = current.viewers.map(member => accounts.get(member.id)?.name ?? member.name);
-      const values = { primary: [title, current.title].filter(Boolean).join('\n'), viewers: names.length ? tr.list(names) : tr('None') };
+      const values = { primary: [title, current.title].filter(Boolean).join('\n'),
+        ...(!personal && { viewers: names.length ? tr.list?.(names) ?? names.join(', ') : tr('None') }) };
       /** @type {import('./media-browser-admin.mjs').AdminField[]} */
-      const fields = [{ id: 'primary', kind: 'status-card', label: tr('Primary viewer') },
-        { id: 'viewers', kind: 'status-card', label: tr('Additional viewers') }];
+      const fields = [{ id: 'primary', kind: 'status-card', label: tr('Primary viewer') }];
+      if (!personal) fields.push({ id: 'viewers', kind: 'status-card', label: tr('Additional viewers') });
       const schema = { version: /** @type {const} */ (1), sections: [{ id: 'audience', title, fields }] };
       if (!viewer) {
         for (const [id, link] of links) if (link.viewer) links.delete(id);
@@ -142,7 +176,8 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
         }).flat();
         return { schema, values, pages, baselineSnapshot: { page } };
       }
-      fields.push(action(joined ? 'removeViewer' : 'addViewer', tr(joined ? 'Remove viewer' : 'Add viewer') + ' · ' + viewer.name,
+      const button = personal ? tr(joined ? 'Leave this session' : 'Join this session') : tr(joined ? 'Remove viewer' : 'Add viewer');
+      fields.push(action(joined ? 'removeViewer' : 'addViewer', button + ' · ' + viewer.name,
         tr(joined ? 'Stop sharing playback and watched status on {device} with {name}? Existing history will be kept.'
           : 'Share playback and watched status on {device} with {name} until removed or the session ends?',
         { device: title, name: viewer.name })));
@@ -153,7 +188,7 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
     async act(command, inputs, baseline, consume) {
       const { page } = baseline;
       if (typeof page !== 'string' || Object.keys(inputs).length) throw Error('forbidden');
-      const { joined, viewer, current, playback, path, review } = await read(page);
+      const { joined, owner, viewer, current, playback, path, review } = await read(page);
       if (!path || !viewer || command !== (joined ? 'removeViewer' : 'addViewer')
         || !sameSetting(current, baseline.current) || !sameSetting(playback, baseline.playback)
         || review?.revisionTag !== baseline.tag) throw Error('configuration-changed');
@@ -167,8 +202,19 @@ export function sessionViewers(tr, request, sessions, options, operator, device)
         throw Error('configuration-unverified');
       }
       try {
-        const after = await read(page);
-        if (!sameSetting(after.current, { ...current, viewers: expected })) throw Error('configuration-unverified');
+        if (personal && joined) {
+          // Membership may have been the last control grant. The caller's
+          // own session directory still includes every session they belong to.
+          await personal.read();
+          const rows = await (await request('Sessions?' + new URLSearchParams({ deviceId: owner.device }), { cache: 'no-store' })).json();
+          if (!Array.isArray(rows) || rows.some(row => !row?.Id || row.DeviceId !== owner.device ||
+            row.ServerId !== options?.server || row.Id === owner.id && members(row).some(member => member.id === viewer.id))) {
+            throw Error('configuration-unverified');
+          }
+        } else {
+          const after = await read(page);
+          if (!sameSetting(after.current, { ...current, viewers: expected })) throw Error('configuration-unverified');
+        }
       } catch { throw Error('configuration-unverified'); }
       return { outcome: 'completed', returnToParent: true, message: tr(joined ? 'Viewer removed.' : 'Viewer added.') };
     },

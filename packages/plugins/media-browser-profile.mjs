@@ -3,19 +3,23 @@ import { localize } from './localize.mjs';
 import labels from './media-browser-labels.mjs';
 import { accountAdmin } from './media-browser-accounts.mjs';
 import { adminGuid } from './media-browser-controls.mjs';
+import { personalViewing } from './media-browser-viewers.mjs';
 
 /** @typedef {import('./media-browser-accounts.mjs').User} User */
 /** @typedef {Readonly<Record<string, unknown>>} Snapshot */
 /** @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {string} id @param {string} serverId
- * @param {{ postDeletes?: boolean, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
+ * @param {{ postDeletes?: boolean, viewingDevice?: string, reviewConfiguration?: import('./media-browser-admin.mjs').ReviewConfiguration,
  *   history?(): Promise<import('./media-browser-accounts.mjs').HistoryOptions> }} [options]
  * @returns {Pick<import('../plugin-sdk/src/index.ts').SourceSession, 'loadAccountState' | 'performAccountAction' | 'readAccountImage'> | undefined} */
 export function accountProfile(request, id, serverId, options = {}) {
   if (!serverId || !adminGuid.test(id) || /^0+$/.test(id.replace(/-/g, ''))) return;
   const sessionId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   let generation = 0, writing = false;
-  /** @type {{ revision: string, accounts: ReturnType<typeof accountAdmin>, snapshot: Snapshot, actions: Map<string, Set<string>> } | undefined} */
+  /** @type {ReturnType<typeof personalViewing> | undefined} */
+  let directory;
+  /** @type {{ revision: string, accounts: ReturnType<typeof accountAdmin>, sharing?: ReturnType<typeof personalViewing>,
+   * snapshot: Snapshot, actions: Map<string, Set<string>> } | undefined} */
   let current;
 
   /** @param {User} user */
@@ -38,9 +42,13 @@ export function accountProfile(request, id, serverId, options = {}) {
 
   return {
     async loadAccountState(page, locale) {
-      if (page != null && page !== '' || writing) throw new Error('forbidden');
+      const listing = page === 'watch-together';
+      if (writing || page && (!options.viewingDevice || !listing && (!directory || !/^watch-together:\d+:\d+$/.test(page)))) {
+        throw new Error('forbidden');
+      }
       const attempt = ++generation;
       current = undefined;
+      if (!page || listing) directory = undefined;
       const record = identity(await (await request('Users/' + id, { cache: 'no-store' })).json());
       const tr = localize(labels, locale ?? 'en-US');
       /** @param {User} user */
@@ -50,6 +58,24 @@ export function accountProfile(request, id, serverId, options = {}) {
           record.HasPassword !== fresh.HasPassword) throw new Error('configuration-changed');
       }
       const accounts = accountAdmin(tr, request, { ...options, currentUser: id, verifyUser });
+      const revision = sessionId + '/' + attempt;
+      if (page && options.viewingDevice) {
+        const sharing = listing ? personalViewing(tr, request, { server: serverId, review: options.reviewConfiguration },
+          options.viewingDevice, { account: { id: id.replace(/-/g, '').toLowerCase(), name: record.Name }, scope: attempt,
+            async read() {
+              const self = await (await request('Users/' + id, { cache: 'no-store' })).json();
+              verifyUser(self);
+              return self;
+            } }) : directory;
+        if (!sharing) throw Error('configuration-changed');
+        const state = listing ? await sharing.directory() : await sharing.load(page);
+        if (attempt !== generation) throw Error('configuration-changed');
+        directory = sharing;
+        const actions = new Map(state.schema.sections.flatMap(section => section.fields
+          .filter(field => field.kind === 'danger-action').map(field => [field.id, new Set()])));
+        current = { revision, accounts, sharing, snapshot: state.baselineSnapshot, actions };
+        return { ...state, editableFields: [], baselineSnapshot: { revision } };
+      }
       /** @type {Record<string, unknown>} */
       const values = {};
       const sections = accounts.controls(id, record.Name, values, record.PrimaryImageTag)
@@ -69,23 +95,24 @@ export function accountProfile(request, id, serverId, options = {}) {
           actions.set(field.id, new Set(field.attachment ? [field.id] : fields.filter(f => f.kind === 'secret').map(f => f.id)));
         }
       }
-      const revision = sessionId + '/' + attempt;
       current = { revision, accounts, snapshot: { page: 'user:' + id, record, history }, actions };
-      return { schema: { version: 1, sections }, values, editableFields: [], baselineSnapshot: { revision } };
+      return { schema: { version: 1, sections }, values, editableFields: [], baselineSnapshot: { revision },
+        ...(options.viewingDevice && { pages: [{ value: 'watch-together', label: tr('Watch together') }] }) };
     },
     async readAccountImage(baseline, field) {
-      const { accounts, snapshot } = grant(baseline);
+      const { accounts, snapshot, sharing } = grant(baseline);
+      if (sharing) throw Error('forbidden');
       const image = await accounts.readImage(snapshot, field);
       grant(baseline);
       return image;
     },
     async performAccountAction(action, inputs, baseline) {
-      const { accounts, snapshot, actions } = grant(baseline);
+      const { accounts, snapshot, actions, sharing } = grant(baseline);
       const allowed = actions.get(action);
       if (writing || !allowed || Object.keys(inputs).some(key => !allowed.has(key))) throw new Error('forbidden');
       writing = true;
       try {
-        return await accounts.act(action, { ...inputs }, snapshot, () => {
+        return await (sharing ?? accounts).act(action, { ...inputs }, snapshot, () => {
           grant(baseline);
           current = undefined;
         });

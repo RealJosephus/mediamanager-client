@@ -12,6 +12,11 @@ import libraryLabels from './media-browser-library-labels.mjs';
 // Columns follow the language order in localize.mjs. Only plugin-owned literals are keys.
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Choose a device to share playback history.": ["Choose a device to share playback history.", "选择要同步观看记录的设备。", "選擇要同步觀看紀錄的裝置。", "選擇要同步觀看記錄的裝置。", "視聴履歴を共有するデバイスを選択してください。", "시청 기록을 공유할 기기를 선택하세요.", "Wähle ein Gerät für den gemeinsamen Wiedergabeverlauf.", "Choisissez un appareil pour partager l’historique de lecture.", "Elige un dispositivo para compartir el historial de reproducción.", "اختر جهازًا لمشاركة سجل المشاهدة.", "יש לבחור מכשיר לשיתוף היסטוריית הצפייה."],
+  "No other devices are available.": ["No other devices are available.", "没有其他可用设备。", "沒有其他可用的裝置。", "沒有其他可用裝置。", "使用できるほかのデバイスがありません。", "사용 가능한 다른 기기가 없습니다.", "Keine weiteren Geräte verfügbar.", "Aucun autre appareil disponible.", "No hay otros dispositivos disponibles.", "لا تتوفر أجهزة أخرى.", "אין מכשירים זמינים נוספים."],
+  "Sharing playback history": ["Sharing playback history", "正在同步观看记录", "正在同步觀看紀錄", "正在同步觀看記錄", "視聴履歴を共有中", "시청 기록 공유 중", "Gemeinsamer Wiedergabeverlauf", "Historique de lecture partagé", "Historial de reproducción compartido", "تتم مشاركة سجل المشاهدة", "היסטוריית הצפייה משותפת"],
+  "Join this session": ["Join this session", "加入此会话", "加入此工作階段", "加入此工作階段", "このセッションに参加", "이 세션에 참여", "Dieser Sitzung beitreten", "Rejoindre cette session", "Unirse a esta sesión", "الانضمام إلى هذه الجلسة", "הצטרפות להפעלה זו"],
+  "Leave this session": ["Leave this session", "退出此会话", "離開此工作階段", "離開此工作階段", "このセッションから退出", "이 세션 나가기", "Diese Sitzung verlassen", "Quitter cette session", "Salir de esta sesión", "مغادرة هذه الجلسة", "עזיבת הפעלה זו"],
   "This device": ["This device", "本设备", "此裝置", "此裝置", "このデバイス", "이 기기", "Dieses Gerät", "Cet appareil", "Este dispositivo", "هذا الجهاز", "המכשיר הזה"],
   "Watch together": ["Watch together", "共同观看", "一起觀看", "一起觀看", "一緒に視聴", "함께 시청", "Gemeinsam ansehen", "Regarder ensemble", "Ver juntos", "المشاهدة معًا", "צפייה משותפת"],
   "Primary viewer": ["Primary viewer", "主观看账号", "主要觀看帳號", "主要觀看帳戶", "メインの視聴者", "기본 시청자", "Hauptprofil", "Profil principal", "Perfil principal", "المشاهد الرئيسي", "צופה ראשי"],

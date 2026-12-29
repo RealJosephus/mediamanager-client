@@ -1553,7 +1553,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       });
       try {
         await verifyAccountOperations(reopenedAdmin, address, connectSource, 'mediamanager', undefined, beginDeviceSignIn,
-          { host, movieId: movie.id });
+          { host, movieId: movie.id, receiver: { root: new URL(address), plugin: { connectSource }, username, password } });
         assert.deepEqual(changes, ['POST', 'DELETE']);
       } finally { await host.signOut(); }
     });
