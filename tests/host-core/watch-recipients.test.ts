@@ -64,6 +64,11 @@ test('host support for watch routing cannot turn a guest or an undeclared accoun
   const next = await route(restored);
   assert.deepEqual(next?.candidates.map(item => item.slotId), [two.slotId]);
   assert.equal(next?.targetSlotId, null, 'losing access must not redirect a saved route to someone else');
-  assert.ok(!(await restored.listSlots()).unavailable.includes(guest.slotId));
+  const overview = await restored.connectionOverview();
+  const reopened = overview.slots.find(item => item.slotId === guest.slotId);
+  assert.ok(reopened && !overview.unavailable.includes(guest.slotId));
+  assert.equal(reopened.userId, undefined);
+  assert.ok(!reopened.capabilities.includes('crossSourceSyncHub'));
+  await assert.rejects(restored.setWatchSyncDestination(viewer.slotId, guest.slotId), /forbidden/);
   await restored.close();
 });
