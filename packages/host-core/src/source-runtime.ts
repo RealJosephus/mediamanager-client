@@ -33,7 +33,7 @@ export function providerAccess(manifest: PluginManifest, values: SourcePluginFie
   const primary = connectionAddress(manifest, values, context);
   const origins = new Set(manifest.networkOrigins);
   const base = primary ? new URL(primary) : undefined;
-  if (base && (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash)) throw new Error('address');
+  if (base && (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || /[?#]/.test(base.href))) throw new Error('address');
   const prefix = base?.pathname.replace(/\/+$/, '');
   const inSlot = (url: URL) => base?.origin === url.origin && (url.pathname === prefix || url.pathname.startsWith(prefix + '/'));
   const allowed = new Set(['accept', 'accept-language', 'authorization', 'content-type', 'if-match', 'if-none-match',

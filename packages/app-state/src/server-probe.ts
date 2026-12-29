@@ -75,7 +75,7 @@ export async function serverDisplayName(address: string, plugin: SourcePlugin, f
   const { id, serverProbe } = plugin.manifest;
   if (!serverProbe?.info) return;
   const base = new URL(address.replace(/\/+$/, '') + '/');
-  if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.search || base.hash) return;
+  if (!/^https?:$/.test(base.protocol) || base.username || base.password || /[?#]/.test(base.href)) return;
   const info = await publicInfo(fetchSource?.(address, id) ?? fetch, new URL(serverProbe.info.path, base), AbortSignal.timeout(2500));
   return displayName(info, serverProbe.info.name);
 }
@@ -85,7 +85,7 @@ export async function detectServer(address: string, plugins: readonly ProbeDescr
   signal?: AbortSignal): Promise<ServerMatch | undefined> {
   if (signal?.aborted) return;
   const base = new URL(address);
-  if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.search || base.hash) throw Error('address');
+  if (!/^https?:$/.test(base.protocol) || base.username || base.password || /[?#]/.test(base.href)) throw Error('address');
   base.pathname = base.pathname.replace(/\/+$/, '') + '/';
   const paths = new Map<string, Candidate[]>();
   function add(path: string, candidate: Candidate) {

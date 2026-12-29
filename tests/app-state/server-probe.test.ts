@@ -153,7 +153,7 @@ test('only an explicit boolean on the matched public product advertises first us
 });
 
 test('server probes reject unsafe endpoints and manifest paths', async () => {
-  for (const address of [base + '?q=1', base + '#x', 'ftp://example.test', 'https://user@example.test']) {
+  for (const address of [base + '?', base + '#', base + '?#', base + '?q=1', base + '#x', 'ftp://example.test', 'https://user@example.test']) {
     await assert.rejects(detectServer(address, plugins, () => { throw Error('unexpected network request'); }), /address/);
   }
   const manifest = plugins[0]!;

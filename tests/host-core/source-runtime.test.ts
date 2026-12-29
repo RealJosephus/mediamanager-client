@@ -25,6 +25,13 @@ test('restored accounts keep their mount and grant no slot credentials to extra 
   assert.equal(access.inSlot(catalog), false);
   assert.ok(access.authorize(catalog));
   assert.throws(() => providerAccess(manifest, { address: 'https://user:pass@a.example' }), /address/);
+  for (const suffix of ['?', '#', '?#']) {
+    assert.throws(() => providerAccess(manifest, { address: 'https://a.example/mount' + suffix }), /address/);
+    assert.throws(() => providerAccess(manifest, {}, { address: 'https://a.example/mount' + suffix }), /address/);
+  }
+  const encoded = providerAccess(manifest, { address: 'https://a.example/one%3Ftwo%23' });
+  assert.ok(encoded.inSlot(new URL('https://a.example/one%3Ftwo%23/items')));
+  assert.equal(encoded.inSlot(new URL('https://a.example/items')), false);
   assert.equal(providerAccess(manifest, {}).authorize(new URL('https://a.example')), false);
 });
 

@@ -12,6 +12,33 @@ const store = () => createScopedStorage(createMemoryBackend(), 'source', 'slot')
 const create = (transport: typeof fetch, storage: ScopedStorage = store()) =>
   profileMatroskaProxy({ source, userId: 'viewer', deviceId: 'device', storage, token: () => 'secret', transport });
 
+test('empty root delimiters cannot move a ticket request or stream outside its approved mount', async () => {
+  let requests = 0;
+  const transport: typeof fetch = async input => {
+    requests++;
+    assert.equal(String(input), source + '%3F%23/mediamanager-proxy/tickets');
+    return Response.json({ endpoint: base + '%23%3F/stream?ticket=opaque.signature', audioStreamIndices: [1, 2],
+      expiresAtMs: Date.now() + 3000 });
+  };
+  for (const suffix of ['?', '#', '?#']) {
+    const storage = store(), proxy = create(transport, storage);
+    await assert.rejects(proxy.proxyBase(base + 'nested' + suffix), /address/);
+    const invalid = profileMatroskaProxy({ source: source + suffix, userId: 'viewer', deviceId: 'device',
+      storage, token: () => 'secret', transport });
+    await assert.rejects(invalid.proxyBase(base), /address/);
+    await storage.set('externalProxy', JSON.stringify({ source, userId: 'viewer', base: base + 'nested' + suffix }));
+    assert.equal(await proxy.proxyBase(), null);
+    assert.equal(await proxy.prepare(selection), undefined);
+  }
+  assert.equal(requests, 0);
+  const mounted = profileMatroskaProxy({ source: source + '%3F%23', userId: 'viewer', deviceId: 'device',
+    storage: store(), token: () => 'secret', transport });
+  await mounted.proxyBase(base + '%23%3F');
+  assert.equal((await mounted.prepare(selection))?.matroskaWindows?.endpoint, base + '%23%3F/stream?ticket=opaque.signature');
+  assert.equal(requests, 1);
+  mounted.stop();
+});
+
 test('a ticket is usable only for the original embedded stream order, including on renewal', async () => {
   const sent: number[][] = [];
   let verified: number[] | undefined;

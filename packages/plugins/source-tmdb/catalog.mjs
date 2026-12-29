@@ -13,7 +13,7 @@ const TMDB_PAGE_SIZE = 20;
 function normalizeApiBase(address) {
   let url;
   try { url = new URL(address); } catch { throw new Error('address'); }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
     throw new Error('address');
   }
   return url.href.replace(/\/*$/, '/');

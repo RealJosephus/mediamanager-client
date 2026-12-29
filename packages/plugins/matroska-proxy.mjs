@@ -6,7 +6,7 @@ function secureBase(value) {
   let url;
   try { url = new URL(value); } catch { throw Error('address'); }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-    || url.username || url.password || url.search || url.hash) throw Error('address');
+    || url.username || url.password || /[?#]/.test(url.href)) throw Error('address');
   return url.href.replace(/\/*$/, '/');
 }
 

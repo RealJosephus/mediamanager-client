@@ -10,7 +10,7 @@ export async function digest(context, text) {
 function address(value) {
   try {
     const url = new URL(value);
-    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) throw Error();
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) throw Error();
     return url.href.replace(/\/+$/, '') + '/';
   } catch { throw Error('address'); }
 }

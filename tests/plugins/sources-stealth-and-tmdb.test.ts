@@ -8,7 +8,8 @@ import { createMemoryBackend, createScopedStorage, validatePluginManifest, type 
 import { beginDeviceSignIn as beginEmbySignIn, connectEmby, connectSource as openEmby, playbackTypes as embyTypes, restoreSource as restoreEmby } from '../../packages/plugins/source-emby/catalog.mjs';
 import { connectJellyfin, connectSource as openJellyfin, playbackTypes as jfTypes, restoreSource as restoreJellyfin } from '../../packages/plugins/source-jellyfin/catalog.mjs';
 import { createTmdbSource } from '../../packages/plugins/source-tmdb/catalog.mjs';
-import { restoreSource as restoreManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectSource as openManager, restoreSource as restoreManager } from '../../packages/plugins/source-mediamanager/catalog.mjs';
+import { connectSource as openFiles } from '../../packages/plugins/source-alist/catalog.mjs';
 import { mediaCard } from '../../packages/plugins/presentation-cards.mjs';
 import { accessReview } from '../../packages/plugins/media-browser-auth.mjs';
 
@@ -154,6 +155,21 @@ for (const [source, restore] of [['Emby', restoreEmby], ['Jellyfin', restoreJell
     assert.equal(requests, 11 + 4 + edits.length, 'The denied sources never issue playback or download requests');
   });
 }
+
+test('source adapters reject empty query and fragment delimiters before contacting a mounted server', async () => {
+  let requests = 0;
+  const context = { deviceId: 'device', appVersion: '1', locale: 'en-US',
+    storage: createScopedStorage(createMemoryBackend(), 'source', 'slot'),
+    async fetch() { requests++; return new Response(null, { status: 404 }); } };
+  for (const suffix of ['?', '#', '?#']) {
+    const address = 'https://media.example/api' + suffix;
+    for (const connect of [openManager, openJellyfin, openEmby, openFiles]) {
+      await assert.rejects(async () => connect({ address, username: 'viewer', password: 'pass' }, context), /address/);
+    }
+    assert.throws(() => createTmdbSource({ apiToken: 'token', baseUrl: address }), /address/);
+  }
+  assert.equal(requests, 0);
+});
 
 test('only the consenting slot mints a direct MKV ticket and renewal ends with that selection', async () => {
   const address = 'https://library.example/media', base = 'https://edge.example/route/';
