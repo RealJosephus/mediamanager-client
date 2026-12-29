@@ -764,6 +764,39 @@ for (const profile of profiles) {
     assert.equal(requests.filter(row => row.method !== 'GET').length, 1);
   });
 
+  test(profile.name + ' follows server-capped pages before matching timers and advances past filtered archives', async () => {
+    const capture = { ...defaultTimer, Id: '8'.repeat(32), Type: 'Recording', TimerId: 'target', Status: 'InProgress' };
+    const other = { ...capture, Id: '7'.repeat(32), TimerId: 'other' };
+    const archive = { Id: '9'.repeat(32), Name: 'Film', Type: 'Movie' };
+    let mode = '';
+    const { session } = await fixture(profile, ({ url, path, method }) => {
+      assert.equal(method, 'GET');
+      if (path === 'LiveTv/Programs/' + programId) return Response.json({ ...capture, Id: programId, Type: 'Program' });
+      assert.equal(path, 'LiveTv/Recordings');
+      const offset = Number(url.searchParams.get('StartIndex'));
+      const active = url.searchParams.get('IsInProgress') === 'true';
+      const rows = active ? [other, capture] : [other, capture, archive];
+      if (active && offset === 1) {
+        if (mode === 'stuck') return Response.json({ Items: [other], TotalRecordCount: 2 });
+        if (mode === 'empty') return Response.json({ Items: [], TotalRecordCount: 2 });
+      }
+      return Response.json({ Items: rows.slice(offset, offset + 1), TotalRecordCount: rows.length,
+        StartIndex: offset > 0 && mode === 'rewind' ? 0 : offset });
+    }, { EnableLiveTvAccess: true, EnableLiveTvManagement: false });
+    const airing = await session.programDetails!(programId);
+    const find = () => session.recordingForProgram!(airing);
+    assert.equal((await find())?.id, capture.Id);
+    const first = await session.listRecordings!(0, 3);
+    assert.deepEqual(first.entries.map(row => row.id), [other.Id, capture.Id]);
+    assert.equal(first.next, 1);
+    const second = await session.listRecordings!(first.next, 3);
+    assert.deepEqual(second.entries.map(row => row.id), [archive.Id]);
+    assert.equal(second.next, null);
+    other.TimerId = capture.TimerId;
+    assert.equal(await find(), undefined);
+    for (mode of ['stuck', 'empty', 'rewind']) await assert.rejects(find(), /response/);
+  });
+
   test(profile.name + ' merges active and archived recordings without shifting the server cursor', async () => {
     const active = { Id: '8'.repeat(32), Name: 'In progress', Type: 'Video',
       RunTimeTicks: 900000000, UserData: { PlaybackPositionTicks: 450000000 } };

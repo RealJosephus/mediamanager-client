@@ -281,12 +281,45 @@ export function programBadges(row, explicitNewFlag) {
 /**
  * IsInProgress=false may still contain active items. Fetch the recorder's own set of
  * incomplete items, keeping the server's offset independent of the deduplicated list.
- * @param {(path: string, query: URLSearchParams) => Promise<{ Items: Record<string, any>[], TotalRecordCount?: number }>} read
+ * @param {(path: string, query: URLSearchParams) => Promise<{ Items: Record<string, any>[], StartIndex?: number, TotalRecordCount?: number }>} read
  * @param {string} userId @param {(value: string) => string} identifier
  * @param {boolean} [filterByTimer]
  */
 export function recordingLibrary(read, userId, identifier, filterByTimer = false) {
   const base = { UserId: userId, Fields: 'Overview,DateCreated', EnableUserData: 'true', EnableImages: 'false' };
+  /** @param {URLSearchParams} query @param {number} offset */
+  async function recordingPage(query, offset) {
+    const page = await read('LiveTv/Recordings', query);
+    if (!Array.isArray(page?.Items) || page.StartIndex != null && page.StartIndex !== offset) throw new Error('response');
+    const total = page.TotalRecordCount;
+    if (total != null && (!Number.isSafeInteger(total) || total < 0 || total > 2147483647)) throw new Error('response');
+    return page;
+  }
+
+  // Jellyfin filters the recording library after the offset and removes the
+  // limit for active recordings. Only continue if the server advertises a
+  // partial result. A timer match must be unique across the full result.
+  /** @param {string} [timerId] */
+  async function captures(timerId) {
+    const query = new URLSearchParams({ ...base, IsInProgress: 'true' });
+    if (filterByTimer && timerId) query.set('TimerId', identifier(timerId));
+    /** @type {Map<string, Record<string, any>>} */
+    const rows = new Map();
+    let total;
+    for (;;) {
+      if (rows.size) query.set('StartIndex', String(rows.size));
+      const page = await recordingPage(query, rows.size);
+      if (total !== undefined && page.TotalRecordCount !== undefined && total !== page.TotalRecordCount) throw new Error('response');
+      total ??= page.TotalRecordCount;
+      for (const row of page.Items) {
+        const id = identifier(row?.Id);
+        if (rows.has(id)) throw new Error('response');
+        rows.set(id, row);
+      }
+      if (total === undefined || rows.size === total) return rows;
+      if (!page.Items.length || rows.size > total) throw new Error('response');
+    }
+  }
   /** @param {Record<string, any>} row @param {boolean} active */
   function entry(row, active) {
     const id = identifier(row.Id);
@@ -311,11 +344,8 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
   /** @type {NonNullable<Session['recordingForProgram']>} */
   const recordingForProgram = async airing => {
     if (!airing.timerId) return;
-    const query = new URLSearchParams({ ...base, IsInProgress: 'true' });
-    if (filterByTimer) query.set('TimerId', identifier(airing.timerId));
-    const page = await read('LiveTv/Recordings', query);
-    if (!Array.isArray(page?.Items)) throw new Error('response');
-    const matches = page.Items.filter(row => row?.TimerId === airing.timerId);
+    const rows = await captures(airing.timerId);
+    const matches = [...rows.values()].filter(row => row.TimerId === airing.timerId);
     if (matches.length !== 1) return;
     const row = matches[0];
     if (!row || !isCapture(row) || row.ProgramId && row.ProgramId !== airing.id || row.ChannelId && row.ChannelId !== airing.channelId
@@ -326,16 +356,30 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
   };
   /** @type {NonNullable<Session['listRecordings']>} */
   const listRecordings = async (offset = 0, limit = 30) => {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1) throw new Error('response');
-    const [active, all] = await Promise.all([
-      read('LiveTv/Recordings', new URLSearchParams({ ...base, IsInProgress: 'true' })),
-      read('LiveTv/Recordings', new URLSearchParams({ ...base, StartIndex: String(offset), Limit: String(limit + 1) })),
-    ]);
-    const activeIds = new Set(active.Items.map(row => identifier(row.Id)));
-    if (activeIds.size !== active.Items.length) throw new Error('response');
-    const archived = all.Items.slice(0, limit).filter(row => !activeIds.has(row.Id)).map(row => entry(row, false));
-    return { entries: offset === 0 ? [...active.Items.map(row => entry(row, true)), ...archived] : archived,
-      next: all.Items.length > limit || all.Items.length === limit && (all.TotalRecordCount ?? 0) > offset + limit ? offset + limit : null };
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || offset + limit >= 2147483647) {
+      throw new Error('response');
+    }
+    /** @param {number} start */
+    const archive = start => recordingPage(new URLSearchParams({ ...base, StartIndex: String(start), Limit: String(limit + 1) }), start);
+    const [active, first] = await Promise.all([captures(), archive(offset)]);
+    const entries = offset === 0 ? Array.from(active.values(), row => entry(row, true)) : [];
+    const seen = new Set();
+    let all = first;
+    for (;;) {
+      const page = all.Items.slice(0, limit);
+      for (const row of page) {
+        const id = identifier(row?.Id);
+        if (seen.has(id)) throw new Error('response');
+        seen.add(id);
+        if (!active.has(id)) entries.push(entry(row, false));
+      }
+      const end = offset + seen.size;
+      const next = all.Items.length > limit || page.length > 0 && (all.TotalRecordCount ?? 0) > end ? end : null;
+      if (entries.length || next === null) return { entries, next };
+      // The active rows are already shown on page one. Skip subsequent
+      // pages containing only those rows without shifting server offsets.
+      all = await archive(next);
+    }
   };
   return { listRecordings, recordingForProgram };
 }
