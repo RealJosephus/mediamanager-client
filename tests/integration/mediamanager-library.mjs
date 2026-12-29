@@ -876,6 +876,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         EnableLiveTvAccess: true, EnableLiveTvManagement: true, EnableContentDownloading: true, EnableAllFolders: true,
         EnableMediaPlayback: true, EnableVideoPlaybackTranscoding: true, EnableAudioPlaybackTranscoding: true, EnablePlaybackRemuxing: true });
       const capture = await activeRecording(child, { address, username, password, file: mkvFile, media, admin: reopenedAdmin,
+        sessions: async () => {
+          const response = await fetch(address + '/Sessions', { signal: child.signal, headers: { Authorization: 'MediaBrowser Token="' + admin + '"' } });
+          assert.equal(response.status, 200);
+          return response.json();
+        },
         read: () => readConfiguration('/LiveTv'), save: config => provision('/System/Configuration/LiveTv', config) });
       const recorder = await connectSource({ address, username, password }, {
         deviceId: randomUUID(), appVersion: '1', locale: 'en-US',
