@@ -15,6 +15,7 @@ import { preparePlaybackAudio } from './browser-levels';
 import type { LibraryPlayer, LibraryPlaybackBackend } from './library-movie-player';
 import type { openLibrarySource } from './library-source';
 import type { DownloadItem, DownloadKey } from './offline-media';
+import { followsDownload } from '@mediamanager/app-state/offline-editions';
 import { LibraryHeading } from './library-heading';
 import { StatisticsPanel } from './playback-statistics';
 import { DanmakuPanel } from './danmaku-panel';
@@ -24,7 +25,7 @@ import { AudioTracks, SubtitleTracks, usePictureInPictureAvailable } from './pla
 import { PlaybackPending, PlaybackOutput, useIdleControls } from './transport';
 import { PlaybackStart } from './playback-buttons';
 import { PlaybackErrorCard } from './playback-error';
-import { EmptyState } from './empty-state';
+import { EmptyState, RetryNotice } from './empty-state';
 import './offline-playback.css';
 
 export function openOfflineFile(source: ReturnType<typeof openLibrarySource>, key: DownloadKey) {
@@ -32,8 +33,48 @@ export function openOfflineFile(source: ReturnType<typeof openLibrarySource>, ke
   return source.call('openDownloadedFile', key);
 }
 
-export function OfflinePlayback({ file, item, source, playback, back, backLabel }: {
+type OfflineProps = {
   file?: File; playback?: LibraryPlaybackBackend; item: DownloadItem; source: ReturnType<typeof openLibrarySource>; back(): void; backLabel?: string;
+};
+
+export function OfflinePlayback(props: OfflineProps) {
+  const { source, back, backLabel } = props;
+  const t = useMessages();
+  const [following, setFollowing] = useState<Awaited<ReturnType<typeof openOfflineFile>>>();
+  const [transition, setTransition] = useState<'opening' | 'missing'>();
+  const generation = useRef(0);
+  useLayoutEffect(() => () => { ++generation.current; }, [source]);
+  useBackAction('stage', back);
+  const current = following ?? props;
+  const item = current.item;
+  async function advance(released?: Promise<void>) {
+    const next = item.part?.next;
+    if (!next) return;
+    const turn = ++generation.current;
+    setTransition('opening');
+    try {
+      await released;
+      if (turn !== generation.current) return;
+      const file = await source.call('openDownloadedFile',
+        { slotId: item.slotId, itemId: next.itemId, versionId: next.versionId });
+      if (turn !== generation.current) return;
+      if (!followsDownload(item, file.item)) throw Error('missing');
+      setFollowing(file);
+      setTransition(undefined);
+    } catch { if (turn === generation.current) setTransition('missing'); }
+  }
+  if (transition) return <section className="server-library offline-playback">
+    <LibraryHeading title={item.title} subtitle={t('library:nextPart')} action={{ run: back, label: backLabel }} />
+    {transition === 'opening' ? <p role="status">{t('library:loading')}</p>
+      : <RetryNotice emptyIcon="download" message={t('library:offlinePartMissing')} retry={() => void advance()} />}
+  </section>;
+  return <OfflineFilePlayback {...props} key={JSON.stringify([item.slotId, item.itemId, item.versionId])}
+    file={current.file} item={{ ...item, playbackSettings: props.item.playbackSettings ?? item.playbackSettings }}
+    onNext={item.part?.next ? advance : undefined} />;
+}
+
+function OfflineFilePlayback({ file, item, source, playback, back, backLabel, onNext }: OfflineProps & {
+  onNext?(released: Promise<void>): void;
 }) {
   const t = useMessages();
   const surface = useRef<HTMLDivElement>(null);
@@ -54,7 +95,6 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
   const prompt = useSegmentSkip(player, player ? item.segments : undefined, state, item.playbackSettings,
     seconds => { if (player && player === active.current?.player) void control(() => player.seek(seconds)); });
   useForegroundPlayback(opening || !!player);
-  useBackAction('stage', back);
   useBackAction('immersive', immersive ? () => { active.current?.player?.setImmersive(false); setImmersive(false); } : undefined);
 
   useEffect(() => {
@@ -94,26 +134,30 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
     active.current = null;
     const last = snapshot ?? attempt?.player?.state();
     attempt?.controller.abort();
-    if (last) {
-      position.current = last.ended ? 0 : last.time;
-      void save(last).catch(() => undefined);
-    }
-    void attempt?.player?.destroy().catch(() => undefined);
+    if (last) position.current = last.ended ? 0 : last.time;
+    const progress = last && save(last).catch(() => undefined);
+    const release = attempt?.player?.destroy().catch(() => undefined);
+    return Promise.all([progress, release]).then(() => undefined);
   }
   useLayoutEffect(() => {
     const leaving = () => { stop(); setOpening(false); setImmersive(false); setState(s => ({ ...s, paused: true })); };
     window.addEventListener('pagehide', leaving);
     return () => { window.removeEventListener('pagehide', leaving); stop(); };
   }, [source, file]);
+  const finished = useEffectEvent((current: ReturnType<LibraryPlayer['state']>) => {
+    const released = stop(current);
+    setImmersive(false);
+    onNext?.(released);
+  });
   useEffect(() => {
     if (!player) return;
     let lastSaved = performance.now(), wasPaused = player.state().paused;
     const timer = window.setInterval(() => {
+      if (player !== active.current?.player) return;
       const current = player.state();
       setState(current);
       if (current.ended) {
-        stop(current);
-        setImmersive(false);
+        finished(current);
         return;
       }
       if ((!current.paused && performance.now() - lastSaved >= 10000) || wasPaused !== current.paused) {
@@ -168,7 +212,8 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
   useWindowAppearance(native || immersive ? 'video' : undefined, immersive, useVideoDirection(player?.nativeDisplay?.displayAspect));
   const { toggle: full, enterOnPlay } = useVideoFullscreen(stage, player, immersive, setImmersive);
   const chapters = item.spoilerHidden ? undefined : item.chapters.length ? item.chapters : player?.chapters;
-  const panels = player && <PlayerPanels stage={stage} wake={wake} title={item.title} chapters={chapters}
+  const title = item.part ? item.title + ' · ' + t('library:downloadPart', { part: item.part.number, total: item.part.count }) : item.title;
+  const panels = player && <PlayerPanels stage={stage} wake={wake} title={title} chapters={chapters}
     exitImmersive={immersive ? full : undefined}
     exitPlayback={back}
     playback={{
@@ -196,7 +241,7 @@ export function OfflinePlayback({ file, item, source, playback, back, backLabel 
     comments={<DanmakuPanel stage={stage} preferences={source} host={source.host} scope={item.slotId} media={file} maskSource={player.maskSource}
       fingerprint={{ title: item.title, fileName: file?.name, durationSeconds: state.duration }} clock={native ? state : () => player.state()} levels={player.levels} />} />;
   return <section className="server-library offline-playback">
-    {!opening && !player && <LibraryHeading title={item.title} subtitle={item.edition !== item.title ? item.edition : undefined}
+    {!opening && !player && <LibraryHeading title={title} subtitle={item.edition !== item.title ? item.edition : undefined}
       action={{ run: back, label: backLabel }} />}
     <section className={(native ? 'native-stage native-library-playback' : 'stage') + (inactive ? ' inactive' : '')}
       hidden={!opening && !player} aria-busy={opening}

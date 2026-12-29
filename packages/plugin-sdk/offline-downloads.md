@@ -10,6 +10,16 @@ catalog item identifies the file, supply its stable key in `downloadId`.
 The host uses that key for the offline record and passes it as `versionId`
 to both transfer methods. Playback and watch history retain the stream ID.
 
+For multi-file editions, declare the total file count in `partCount`.
+When the catalog record for that edition differs from the stream ID, set
+`versionItemId` on its details. Return the ordered continuations from
+`videoExtras` with kind `parts`. Each continuation needs its own accessible
+details and original file grant. The host checks the entire order before
+starting, saves each file separately and keeps watch history per stream.
+Offline playback follows the saved order within a single account. Removing
+one file leaves the others intact. Retrying an incomplete set fetches just
+the missing files and leaves paused transfers under the user's control.
+
 Implement `openDownload(itemId, versionId, request)` for streaming hosts.
 Return the original response with its HTTP status, headers and streaming body.
 Pass the abort signal through to the transport. When `request.resume` is set,

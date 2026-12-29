@@ -1,5 +1,6 @@
 import { useMessages } from '@mediamanager/i18n/react';
 import { downloadStatus, matchesDownload, useDownloadEntries, type DownloadTarget } from './download-entries';
+import { downloadSequence } from '@mediamanager/app-state/offline-editions';
 import { Icon } from './icon';
 import { IconButton } from './library-heading';
 import type { openLibrarySource } from './library-source';
@@ -11,9 +12,12 @@ export function DownloadAction({ source, target, save, manage, disabled, menu, a
 }) {
   const t = useMessages();
   const { entries, failed } = useDownloadEntries(source, active ? [target.slotId] : []);
-  const saved = entries?.find(entry => matchesDownload(entry.item, target));
+  const first = entries?.find(entry => matchesDownload(entry.item, target));
+  const sequence = first && entries && downloadSequence(first, entries);
+  const saved = sequence?.entry;
   const pending = !entries;
-  const label = saved ? t('library:downloads') + ' · ' + t(downloadStatus[saved.state])
+  const label = sequence?.incomplete ? t('library:downloads') + ' · ' + t('library:partsUnavailable')
+    : saved ? t('library:downloads') + ' · ' + t(downloadStatus[saved.state])
     : failed ? t('library:downloads') : t('library:saveOffline');
   const open = () => {
     if (pending) return;
@@ -25,7 +29,7 @@ export function DownloadAction({ source, target, save, manage, disabled, menu, a
     <Icon name="download" size={17} />
     <span className="mm-scope-item-title">{label}</span>
   </button>;
-  const badge = saved?.state === 'ready' ? 'check' : saved?.state === 'paused' ? 'pause'
+  const badge = sequence?.incomplete ? 'warning' : saved?.state === 'ready' ? 'check' : saved?.state === 'paused' ? 'pause'
     : saved?.state === 'failed' || failed ? 'warning' : 'history';
   return <IconButton className="secondary detail-action download-action" icon="download" label={label}
     disabled={disabled} aria-disabled={pending || undefined} aria-busy={pending || undefined}

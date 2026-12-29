@@ -660,7 +660,8 @@ export async function videoPlan(client: VideoClient, movie: LibraryMovie, positi
   if (parts) {
     if (!Number.isSafeInteger(parts.count)) throw Error('parts');
     const entries = await sequenceEntries(client, movie.slotId, parts.id, 'parts', active, parts.count - 1);
-    if (entries.some(row => !row.playable || row.missing || row.id === movie.id || row.id === parts.id))
+    if (new Set(entries.map(row => row.id)).size !== entries.length ||
+        entries.some(row => !row.playable || row.missing || row.id === movie.id || row.id === parts.id))
       throw Error('parts');
     plan.push(...entries.map(row => ({ role: 'part' as const, id: row.id, version: row.versionId, position: 0 })));
   }

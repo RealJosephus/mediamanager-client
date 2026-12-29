@@ -82,6 +82,58 @@ struct PlaybackSettings {
     commercial_skip: Option<SegmentAction>,
 }
 
+// No slot in these references. Offline continuations always belong to the
+// same account as the file being played.
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct DownloadFile {
+    item_id: String,
+    version_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    media_source_id: Option<String>,
+}
+
+impl DownloadFile {
+    fn valid(&self) -> bool {
+        !self.item_id.trim().is_empty()
+            && !self.version_id.trim().is_empty()
+            && self
+                .media_source_id
+                .as_ref()
+                .is_none_or(|id| !id.trim().is_empty())
+    }
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct DownloadPart {
+    root: DownloadFile,
+    number: u32,
+    count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<DownloadFile>,
+}
+
+impl DownloadPart {
+    fn valid(&self, item: &DownloadItem) -> bool {
+        let matches_root = if self.number == 1 {
+            self.root.item_id == item.item_id
+                && self.root.version_id == item.version_id
+                && self.root.media_source_id == item.media_source_id
+        } else {
+            self.root.item_id != item.item_id
+        };
+        self.root.valid()
+            && self.count > 1
+            && (1..=self.count).contains(&self.number)
+            && matches_root
+            && (self.number < self.count) == self.next.is_some()
+            && self.next.as_ref().is_none_or(|next| {
+                next.valid() && next.item_id != item.item_id && next.item_id != self.root.item_id
+            })
+    }
+}
+
 // Only the selected edition and its playback metadata cross the persistence boundary.
 // Source credentials, URLs, image tags, preview templates and file paths are not part of this type.
 #[derive(Deserialize, Serialize)]
@@ -92,6 +144,8 @@ pub struct DownloadItem {
     version_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     media_source_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part: Option<DownloadPart>,
     pub title: String,
     edition: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -114,6 +168,7 @@ impl DownloadItem {
         self.slot_id == key.slot_id
             && self.item_id == key.item_id
             && self.version_id == key.version_id
+            && self.part.as_ref().is_none_or(|part| part.valid(self))
             && !self.item_id.is_empty()
             && !self.version_id.is_empty()
             && self
@@ -367,7 +422,19 @@ impl MediaStore {
             return Err("response".into());
         }
         let mut record = match self.manifest(&key)? {
-            Some(row) => row,
+            Some(row) => {
+                if let Some(selected) = item {
+                    if row.item.part != selected.part
+                        || row.item.media_source_id != selected.media_source_id
+                    {
+                        return Err("parts".into());
+                    }
+                    if selected.part.is_some() {
+                        return Ok(None);
+                    }
+                }
+                row
+            }
             None => Manifest {
                 item: item.ok_or("missing")?,
                 file: self.file_id()?,
@@ -690,6 +757,34 @@ mod tests {
             "segments":[{"kind":"intro","start":1,"end":10}]
         })).unwrap()
     }
+    #[test]
+    fn offline_parts_keep_file_and_stream_keys_in_the_current_account() {
+        let (_dir, _db, key) = fixture();
+        let mut value = serde_json::to_value(item(&key)).unwrap();
+        value["part"] = json!({
+            "root": { "itemId": key.item_id, "versionId": key.version_id },
+            "number": 1, "count": 2,
+            "next": { "itemId": "tail", "versionId": "file", "mediaSourceId": "stream" }
+        });
+        let valid = |data: &serde_json::Value| {
+            serde_json::from_value::<DownloadItem>(data.clone()).is_ok_and(|row| row.valid(&key))
+        };
+        assert!(valid(&value));
+        for (field, invalid) in [
+            ("count", json!(1)),
+            ("number", json!(2)),
+            ("next", serde_json::Value::Null),
+            ("next", value["part"]["root"].clone()),
+            ("root", value["part"]["next"].clone()),
+        ] {
+            let mut changed = value.clone();
+            changed["part"][field] = invalid;
+            assert!(!valid(&changed));
+        }
+        value["part"]["next"]["slotId"] = json!("another-account");
+        assert!(!valid(&value));
+    }
+
     fn start(db: &MediaStore, key: &DownloadKey) -> Transfer {
         db.claim_download(key.clone(), Some(item(key)))
             .unwrap()

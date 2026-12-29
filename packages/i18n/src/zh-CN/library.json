@@ -246,6 +246,8 @@
   "downloadFailed": "下载中断",
   "downloadSpace": "请释放一些存储空间后重试。",
   "downloadMissing": "本地文件不完整。请重试以重新下载。",
+  "downloadPart": "第 {part} 段，共 {total} 段",
+  "offlinePartMissing": "下一段尚不可离线播放。请下载完成后重试。",
   "downloadDecoder": "媒体已保存。请联网后重试以安装离线解码器。",
   "downloadError": "无法打开或更新下载内容。",
   "playOffline": "离线播放",

@@ -246,6 +246,8 @@
   "downloadFailed": "다운로드 중단됨",
   "downloadSpace": "저장 공간을 확보한 후 다시 시도하세요.",
   "downloadMissing": "파일이 불완전합니다. 다시 다운로드하세요.",
+  "downloadPart": "전체 {total}개 중 {part}번째",
+  "offlinePartMissing": "다음 부분을 오프라인에서 재생할 수 없습니다. 다운로드를 완료한 후 다시 시도하세요.",
   "downloadDecoder": "미디어가 저장되었습니다. 네트워크에 연결한 후 오프라인 디코더 설치를 다시 시도하세요.",
   "downloadError": "다운로드를 열거나 업데이트하지 못했습니다.",
   "playOffline": "오프라인 재생",

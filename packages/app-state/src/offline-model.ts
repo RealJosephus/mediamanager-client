@@ -1,0 +1,43 @@
+import type { SourceVideoDetail } from '@mediamanager/plugin-sdk';
+
+export interface DownloadFile { itemId: string; versionId: string; mediaSourceId?: string }
+export interface DownloadKey { slotId: string; itemId: string; versionId: string }
+export interface DownloadItem extends DownloadKey {
+  /** Watch history uses the playback source, which can differ from the offline file key. */
+  mediaSourceId?: string;
+  /** References are always resolved within the current slot. */
+  part?: { root: DownloadFile; number: number; count: number; next?: DownloadFile };
+  title: string;
+  edition: string;
+  extension?: string;
+  type: SourceVideoDetail['type'];
+  duration: number;
+  position: number;
+  spoilerHidden?: boolean;
+  playbackSettings?: SourceVideoDetail['playbackSettings'];
+  chapters: SourceVideoDetail['chapters'];
+  segments?: SourceVideoDetail['segments'];
+}
+
+export function sameFile(a: DownloadFile, b: DownloadFile) {
+  return a.itemId === b.itemId && a.versionId === b.versionId &&
+    (a.mediaSourceId ?? a.versionId) === (b.mediaSourceId ?? b.versionId);
+}
+
+export function sameDownloadPlan(a: DownloadItem, b: DownloadItem) {
+  if (a.slotId !== b.slotId || !sameFile(a, b)) return false;
+  const left = a.part, right = b.part;
+  if (!left || !right) return !left && !right;
+  return left.number === right.number && left.count === right.count && sameFile(left.root, right.root) &&
+    (left.next && right.next ? sameFile(left.next, right.next) : !left.next && !right.next);
+}
+
+export type DownloadFailure = 'forbidden' | 'space' | 'missing' | 'decoder' | 'response' | 'request';
+export interface DownloadEntry {
+  item: DownloadItem;
+  removalRevision: string;
+  bytes: number;
+  total: number | null;
+  state: 'downloading' | 'preparing' | 'paused' | 'ready' | 'failed';
+  error?: DownloadFailure;
+}

@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import test, { type TestContext } from 'node:test';
 import { OfflineDownloads, type DownloadItem } from '../../apps/web/src/offline-media.ts';
+import { downloadableEdition, downloadSequence, followsDownload, missingDownloads, planDownloads } from '../../packages/app-state/src/offline-editions.ts';
+import type { VideoClient } from '../../packages/app-state/src/video.ts';
 import { nativeDownloads, type NativeTransferCommand } from '../../apps/web/src/native-downloads.ts';
 import { supportsSyncFiles, type OfflineFiles } from '../../apps/web/src/offline-files.ts';
 import { openDownloadBody, writeDownloadBody } from '../../packages/libmedia-custom/src/offline-transfer.ts';
@@ -89,6 +91,67 @@ async function fixture(t: TestContext) {
   }
   return { db, files, chunks, store, worker };
 }
+
+test('one offline edition follows all ordered pages, stores only file keys and repairs only absent members', async t => {
+  const { worker } = await fixture(t);
+  const movie = (id: string, count = 1) => ({
+    id, type: 'movie' as const, title: 'Film', slotId: 'alice', overview: 'Private metadata', duration: 100, position: 0,
+    versionId: id + '-stream', versionItemId: id + '-record', chapters: [], posterUrl: 'https://private.example/art?token=secret',
+    versions: [{ id: id + '-stream', downloadId: id + '-file', name: 'Festival', duration: 100, position: 4,
+      partCount: count, downloadable: true, chapters: [] }],
+  });
+  const main = movie('first', 3);
+  const card = (id: string) => ({ id, versionId: id + '-stream', title: id, kind: 'video' as const,
+    playable: true, duration: 100, position: 0, overview: '' });
+  const client: VideoClient = {
+    async videoExtras(slot, id, type, start = 0) {
+      assert.deepEqual([slot, id, type], ['alice', 'first-record', 'parts']);
+      return { entries: [card(start === 0 ? 'second' : 'third')], start, total: 2, next: start === 0 ? 1 : null };
+    },
+    async details(id, stream, slot) {
+      assert.deepEqual([stream, slot], [id + '-stream', 'alice']);
+      return id === 'first' ? main : movie(id);
+    },
+  };
+  const selection = downloadableEdition(main)!;
+  const files = await planDownloads(client, selection, () => true);
+  assert.deepEqual(files.map(item => [item.part?.number, item.part?.count, item.versionId, item.mediaSourceId]), [
+    [1, 3, 'first-file', 'first-stream'], [2, 3, 'second-file', 'second-stream'], [3, 3, 'third-file', 'third-stream'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(files), /private|token|actor|partCount/i);
+  const [first, second, third] = [files[0]!, files[1]!, files[2]!] as const;
+  assert.ok(followsDownload(first, second));
+  assert.equal(followsDownload(first, third), false);
+  assert.equal(followsDownload(first, { ...second, slotId: 'bob' }), false);
+  assert.equal(followsDownload(first, { ...second, mediaSourceId: 'alternate' }), false);
+  assert.equal(followsDownload(first, { ...second, part: { ...second.part!, root: { itemId: 'first', versionId: 'other' } } }), false);
+  const save = async (item: DownloadItem) => worker().start(item, async () => full(item.versionId), item);
+  await save(first);
+  await save(third);
+  const incomplete = await worker().list('alice');
+  assert.deepEqual(missingDownloads(files, incomplete), [second]);
+  assert.ok(downloadSequence(incomplete.find(row => row.item.itemId === first.itemId)!, incomplete).incomplete);
+  await save(second);
+  await worker().savePosition(second, 27, 100, false);
+  const opened = await Promise.all(files.map(file => worker().open(file)));
+  assert.deepEqual(opened.map(row => row.item.position), [4, 27, 4]);
+  assert.deepEqual(await Promise.all(opened.map(row => row.file.text())), files.map(item => item.versionId));
+  assert.ok(followsDownload(opened[1]!.item, opened[2]!.item));
+  const ready = await worker().list('alice');
+  assert.deepEqual(missingDownloads(files, ready), []);
+  const head = ready.find(row => row.item.itemId === first.itemId)!;
+  assert.deepEqual(downloadSequence(head, ready), { entry: head, incomplete: false });
+  const stale = { ...first, part: { ...first.part!, next: { itemId: 'other', versionId: 'other' } } };
+  assert.throws(() => missingDownloads([stale], ready), /parts/);
+  await assert.rejects(save(stale), /parts/);
+  await assert.rejects(planDownloads({ ...client, videoExtras: async () => ({
+    entries: [card('second'), card('second')], next: null,
+  }) }, selection, () => true), /parts/);
+  await assert.rejects(planDownloads({ ...client, details: async id => id === main.id ? main
+    : { ...movie(id), protectedContent: true } }, selection, () => true), /forbidden/);
+  await assert.rejects(planDownloads({ ...client, details: async id => id === main.id ? main
+    : { ...movie(id), slotId: 'bob' } }, selection, () => true), /unsupported/);
+});
 
 test('resuming a saved original uses its stored playback source across workers', async t => {
   const { store, worker } = await fixture(t);

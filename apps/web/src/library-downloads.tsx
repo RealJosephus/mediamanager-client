@@ -3,8 +3,9 @@ import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
-import type { ConnectionSlot, LibraryMovie, openLibrarySource } from './library-source';
+import type { ConnectionSlot, openLibrarySource } from './library-source';
 import type { DownloadEntry, DownloadItem } from './offline-media';
+import { downloadSequence, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
 import { downloadStatus, matchesDownload, transferring, useDownloadEntries, type DownloadTarget } from './download-entries';
 import { focusAndReveal } from './gamepad-navigation';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
@@ -20,27 +21,11 @@ import './library-downloads.css';
 
 type Source = ReturnType<typeof openLibrarySource>;
 
-export function downloadableEdition(movie: LibraryMovie): DownloadItem | undefined {
-  const version = movie.versions.find(version => version.id === movie.versionId);
-  if (!movie.slotId || movie.missing || movie.protectedContent || version?.downloadable !== true) return;
-  const container = version.container?.split(',')[0]?.trim().toLowerCase();
-  // Persist display and playback metadata only. Catalog details can also contain signed image/preview URLs.
-  const settings = movie.playbackSettings;
-  return { slotId: movie.slotId, itemId: movie.id, versionId: version.downloadId ?? version.id, title: movie.title, edition: version.name, spoilerHidden: movie.spoilerHidden,
-    ...(version.downloadId !== undefined && version.id !== version.downloadId && { mediaSourceId: version.id }),
-    playbackSettings: settings && { skipBackSeconds: settings.skipBackSeconds, skipForwardSeconds: settings.skipForwardSeconds,
-      introSkip: settings.introSkip, outroSkip: settings.outroSkip, previewSkip: settings.previewSkip, recapSkip: settings.recapSkip,
-      commercialSkip: settings.commercialSkip, showSubtitlesOnSkipBack: settings.showSubtitlesOnSkipBack },
-    extension: container === 'matroska' ? 'mkv' : container && /^[a-z0-9]+$/.test(container) ? container : undefined,
-    type: movie.type, duration: version.duration, position: version.position,
-    segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label, inferredEnd }) => ({ kind, start, end, label, inferredEnd })),
-    chapters: version.chapters.map(({ start, title }) => ({ start, title })) };
-}
-
-export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings, target }: {
+export function LibraryDownloads({ source, playback, slots, slot, choose, close, starting, startFailed, settings, target, repair }: {
   settings?: DownloadItem['playbackSettings']; target?: DownloadTarget;
   source: Source; playback?: LibraryPlaybackBackend; slots: readonly ConnectionSlot[]; slot: ConnectionSlot; choose(slotId: string): void; close(): void;
-  starting: boolean; startFailed?: { item: DownloadItem; retry(): void };
+  starting: boolean; startFailed?: { item: DownloadItem; reason: 'parts' | 'forbidden' | 'request'; retry(): void };
+  repair(selection: DownloadSelection): void;
 }) {
   const t = useMessages();
   const { formatLocale } = useDeviceFormats();
@@ -117,8 +102,16 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
         <LibraryHeading title={t('library:downloads')} heading={heading} action={{ run: close, ref: closeButton }}>
           {accounts.length > 1 && <ChoiceMenu<string> label={t('library:activeSource')} hideLabel value={slot.slotId} choices={accounts} onChange={choose} />}
         </LibraryHeading>
-        {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t('library:downloadError')}
+        {!loadFailed && startFailed && <RetryNotice emptyIcon="download" message={t(startFailed.reason === 'parts'
+          ? 'library:partsUnavailable' : startFailed.reason === 'forbidden' ? 'library:downloadForbidden' : 'library:downloadError')}
           hint={startFailed.item.title} retry={startFailed.retry} />}
+        {!loadFailed && !starting && !startFailed && entries?.map(entry => {
+          const { item } = entry;
+          if (item.part?.number !== 1 || !downloadSequence(entry, entries).incomplete) return null;
+          const partCount = item.part.count;
+          return <RetryNotice key={entry.removalRevision} emptyIcon="download" message={t('library:offlinePartMissing')}
+            hint={item.title + ' · ' + item.edition} retry={() => repair({ ...item, partCount })} />;
+        })}
         {loadFailed ? <RetryNotice emptyIcon="download" message={t('library:downloadError')} pending={retrying} retry={retry} />
           : !entries || starting && !entries.length ? <p role="status">{t('library:loading')}</p>
           : !entries.length ? !startFailed && <EmptyState icon="download" title={t('library:noDownloads')} />
@@ -134,7 +127,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
             const showBar = running || partial && bytes > 0;
             const label = t(ready ? 'library:playOffline' : running ? 'common:pause' : error ? 'common:retry' : 'library:resumeDownload');
             return <MediaFileRow key={key} itemKey={key} data-state={state} aria-busy={opening === key}
-              title={item.title} subtitle={item.edition} toggleOnly={!ready} labelId={id}
+              title={item.title} subtitle={item.part ? item.edition + ' · ' + t('library:downloadPart',
+                { part: item.part.number, total: item.part.count }) : item.edition} toggleOnly={!ready} labelId={id}
               artwork={ready ? undefined : <Icon name={running ? 'pause' : error ? 'reload' : 'download'} size={20} />}
               action={{ title: label, 'aria-label': label, 'aria-describedby': description, 'aria-disabled': !!opening,
                 onClick: () => {
@@ -163,6 +157,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
           action={{ label: t(confirm.state === 'ready' ? 'library:removeDownload' : 'library:cancelDownload'), danger: true, disabled: selected < 0, run: remove }}>
           <p><bdi>{accounts.find(choice => choice.value === slot.slotId)?.label}</bdi></p>
           <p><bdi>{confirm.item.title}</bdi>{confirm.item.edition !== confirm.item.title && <> · <bdi>{confirm.item.edition}</bdi></>}
+            {confirm.item.part && <> · {t('library:downloadPart', { part: confirm.item.part.number, total: confirm.item.part.count })}</>}
             {storedBytes > 0 && <> · <bdi>{formatBytes(storedBytes, formatLocale)}</bdi></>}</p>
           {!removing && (selected < 0 || removeFailed) && <p role="alert">
             {t(selected < 0 ? 'library:downloadChanged' : 'library:downloadError')}</p>}

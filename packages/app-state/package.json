@@ -51,6 +51,8 @@
     "./sync-play": "./src/sync-play.ts",
     "./sync-play-view": "./src/sync-play-view.ts",
     "./video": "./src/video.ts",
+    "./offline-model": "./src/offline-model.ts",
+    "./offline-editions": "./src/offline-editions.ts",
     "./rewind-subtitles": "./src/rewind-subtitles.ts",
     "./track-delay": "./src/track-delay.ts",
     "./subtitle-layout": "./src/subtitle-layout.ts",

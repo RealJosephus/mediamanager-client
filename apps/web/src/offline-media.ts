@@ -1,32 +1,10 @@
-import type { SourceDownloadRequest, SourceVideoDetail } from '@mediamanager/plugin-sdk';
+import type { SourceDownloadRequest } from '@mediamanager/plugin-sdk';
+import { sameDownloadPlan, type DownloadEntry, type DownloadItem, type DownloadKey, type DownloadFailure as Failure } from '@mediamanager/app-state/offline-model';
+export type { DownloadEntry, DownloadItem, DownloadKey } from '@mediamanager/app-state/offline-model';
 import type { ClientMediaStore, SqlExecutor } from '@mediamanager/sqlite-engine';
 import type { OfflineFiles } from './offline-files.ts';
 import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from '@mediamanager/libmedia-custom/offline-transfer';
 
-export interface DownloadKey { slotId: string; itemId: string; versionId: string }
-export interface DownloadItem extends DownloadKey {
-  /** Watch history uses the playback source, which can differ from the offline file key. */
-  mediaSourceId?: string;
-  title: string;
-  edition: string;
-  extension?: string;
-  type: SourceVideoDetail['type'];
-  duration: number;
-  position: number;
-  spoilerHidden?: boolean;
-  playbackSettings?: SourceVideoDetail['playbackSettings'];
-  chapters: SourceVideoDetail['chapters'];
-  segments?: SourceVideoDetail['segments'];
-}
-type Failure = 'forbidden' | 'space' | 'missing' | 'decoder' | 'response' | 'request';
-export interface DownloadEntry {
-  item: DownloadItem;
-  removalRevision: string;
-  bytes: number;
-  total: number | null;
-  state: 'downloading' | 'preparing' | 'paused' | 'ready' | 'failed';
-  error?: Failure;
-}
 interface Manifest extends ByteCheckpoint {
   item: DownloadItem;
   fileId: string;
@@ -140,6 +118,8 @@ export class OfflineDownloads {
         controller.signal.throwIfAborted();
         await this.requireSlot(key.slotId);
         const saved = await this.read(key);
+        if (saved && item && !sameDownloadPlan(saved.item, item)) throw Error('parts');
+        if (saved && item?.part) return;
         if (saved?.phase === 'ready' || (saved?.owner && (await this.liveOwners()).has(ownerPrefix + saved.owner))) return;
         if (!saved && !item) throw new Error('missing');
         const record: Manifest = saved ?? { item: item!, fileId: crypto.randomUUID(), chunks: 0, bytes: 0,

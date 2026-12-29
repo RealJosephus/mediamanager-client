@@ -4,6 +4,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { videoPlan, resolveVideoStep } from '../../packages/app-state/src/video.ts';
+import { downloadableEdition, followsDownload, planDownloads } from '../../packages/app-state/src/offline-editions.ts';
+import { openDownloadBody, writeDownloadBody } from '../../packages/libmedia-custom/src/offline-transfer.ts';
 
 const title = 'Harbour Crossing';
 
@@ -51,6 +53,24 @@ export async function verifyMovieParts(t, source, paths, types, origin) {
   const plan = await videoPlan(client, main, 0, false);
   assert.deepEqual(plan.map(step => step.role), ['main', 'part']);
   assert.notEqual(plan[0].id, plan[1].id);
+  await t.test('both offline files are authorized originals in the selected order', async child => {
+    const selection = downloadableEdition(main);
+    assert.ok(selection);
+    const files = await planDownloads(client, selection, () => !child.signal.aborted);
+    assert.deepEqual(files.map(item => item.itemId), plan.map(step => step.id));
+    assert.ok(followsDownload(files[0], files[1]));
+    for (const [index, item] of files.entries()) {
+      const { url } = await source.downloadSource(item.itemId, item.versionId);
+      assert.equal(new URL(url).origin, origin);
+      const saved = { bytes: 0, total: null, validator: null };
+      const body = await openDownloadBody(request => source.openDownload(item.itemId, item.versionId, request), saved, child.signal);
+      const chunks = [];
+      await writeDownloadBody(body, { ...saved, total: body.total }, child.signal, async data => {
+        chunks.push(Buffer.from(data));
+      });
+      assert.deepEqual(Buffer.concat(chunks), await readFile(paths[index]));
+    }
+  });
   const open = async (item, index, position) => {
     const stream = await source.prepare(item.id, position, types, false, { mediaSourceId: item.versionId });
     let stop = position;

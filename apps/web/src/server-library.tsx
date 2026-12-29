@@ -42,7 +42,8 @@ import {
   type RegisteredSourcePluginInfo, type WatchSyncDestination,
 } from './library-source';
 import { LibraryWatchHistory } from './library-watch-history';
-import { downloadableEdition, LibraryDownloads } from './library-downloads';
+import { LibraryDownloads } from './library-downloads';
+import { downloadableEdition, missingDownloads, planDownloads, type DownloadSelection } from '@mediamanager/app-state/offline-editions';
 import { DownloadAction } from './download-action';
 import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
@@ -201,7 +202,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>();
   const [localResult, setLocalResult] = useState<{ item: DownloadItem; file?: File }>();
-  const [downloadStart, setDownloadStart] = useState<{ item: DownloadItem; failed?: boolean }>();
+  const [downloadStart, setDownloadStart] = useState<{ item: DownloadSelection; failed?: 'parts' | 'forbidden' | 'request' }>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicTarget, setMusicTarget] = useState<CatalogCard>();
   const [liveTarget, setLiveTarget] = useState<CatalogCard>();
@@ -965,15 +966,29 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     // Cancel even an in-flight start so an inline movie cannot begin behind downloads.
     void run(async () => { await release.current?.(); }, () => { setAutoplay(false); action(); });
   }
-  function saveOffline(item: DownloadItem) {
+  function saveOffline(item: DownloadSelection) {
     const worker = source.current;
     if (!worker) return;
     showDownloads(item);
     setDownloadStart({ item });
     void navigator.storage?.persist?.().catch(() => undefined);
-    void worker.call('startDownload', item).then(
+    const save = async () => {
+      const active = () => worker === source.current;
+      const files = await planDownloads(worker.video, item, active);
+      const missing = files.length > 1 ? missingDownloads(files, await worker.call('listDownloads', item.slotId)) : files;
+      const pending = missing.values();
+      const transfer = async () => {
+        for (const file of pending) {
+          if (!active()) return;
+          await worker.call('startDownload', file);
+        }
+      };
+      await Promise.all([transfer(), transfer()]);
+    };
+    void save().then(
       () => setDownloadStart(current => current?.item === item ? undefined : current),
-      () => setDownloadStart(current => current?.item === item ? { item, failed: true } : current));
+      reason => setDownloadStart(current => current?.item === item ? { item,
+        failed: reason?.message === 'parts' ? 'parts' : reason?.message === 'forbidden' ? 'forbidden' : 'request' } : current));
   }
 
   const playlist = !group && foreground && playlistPlayback?.movie === movie ? playlistPlayback?.order : undefined;
@@ -1427,9 +1442,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     if (downloadSlot && source.current) return (<LibraryDownloads playback={playback} key={downloadSlot.slotId} source={source.current}
       settings={home.accounts.find(row => row.slot.slotId === downloadSlot.slotId)?.model.settings}
       slots={downloadSlots} slot={downloadSlot} choose={setDownloadSlotId} target={downloadTarget}
-      starting={downloadStart?.item.slotId === downloadSlot.slotId && !downloadStart.failed}
+      repair={saveOffline} starting={downloadStart?.item.slotId === downloadSlot.slotId && !downloadStart.failed}
       startFailed={downloadStart?.failed && downloadStart.item.slotId === downloadSlot.slotId
-        ? { item: downloadStart.item, retry: () => saveOffline(downloadStart.item) } : undefined}
+        ? { item: downloadStart.item, reason: downloadStart.failed, retry: () => saveOffline(downloadStart.item) } : undefined}
       close={closeDownloads} />);
 
     if (book && source.current) return (<section className="server-library">

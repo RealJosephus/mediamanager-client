@@ -414,6 +414,7 @@ export function videoLibrary(options) {
         const page = await get('Videos/' + id + '/AdditionalParts?' + params);
         data = list(page.Items);
         if (page.StartIndex != null && page.StartIndex !== 0 ||
+            new Set(data.map(row => key(row.Id))).size !== data.length ||
             page.TotalRecordCount != null && page.TotalRecordCount !== data.length ||
             data.some(row => !validId(row.Id) || !isId(row.Id) || key(row.Id) === key(itemId) ||
               !['Movie', 'Video', 'Episode'].includes(row.Type))) throw new Error('parts-incomplete');

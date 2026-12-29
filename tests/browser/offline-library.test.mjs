@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { preview } from 'vite';
 
-for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : 'pause in a second tab')
+for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) test(stack
+  ? 'repair and play the selected multi-file edition after a cold offline launch'
+  : (decoder ? 'close the writing tab' : 'pause in a second tab')
   + ', resume and play a ' + (decoder ? 'decoder-backed Matroska' : 'native WebM')
   + ' edition from OPFS on a cold offline launch', { timeout: 60000 }, async t => {
   const tmp = await mkdtemp(join(tmpdir(), 'mm-offline-'));
@@ -22,6 +24,14 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=8', '-t', '6',
     '-an', '-c:v', decoder ? 'libx264' : 'libvpx', '-threads', '1', '-pix_fmt', 'yuv420p', file]);
   const bytes = await readFile(file), split = 2048;
+  const tailId = '4'.repeat(32);
+  let tailBytes;
+  if (stack) {
+    const tail = join(tmp, 'second.webm');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=8', '-t', '9',
+      '-an', '-c:v', 'libvpx', '-threads', '1', '-pix_fmt', 'yuv420p', tail]);
+    tailBytes = await readFile(tail);
+  }
   assert.ok(bytes.length > split);
   const secondSplit = Math.floor((bytes.length + split) / 2);
   const installing = Promise.withResolvers(), installStopped = Promise.withResolvers();
@@ -71,7 +81,20 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
     if (path === '/sub/Users/' + user + '/Items') return json({ Items: [{ ...item, CanDownload: true }], TotalRecordCount: 1 });
     if (path === '/sub/Users/' + user + '/Items/' + movie) return json({ ...item, CanDownload: false,
       MediaSources: [{ Id: edition, Name: 'Extended', Container: extension }, { Id: movie, Name: 'Original', Container: extension }] });
-    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true, HasSegments: true });
+    if (path === '/sub/Users/' + user + '/Items/' + edition) return json({ ...item, Id: edition, CanDownload: true,
+      HasSegments: true, PartCount: stack ? 2 : 1 });
+    if (stack) {
+      const tail = { Id: tailId, Name: 'Final reel', Type: 'Video', RunTimeTicks: 90000000 };
+      if (path === '/sub/Videos/' + edition + '/AdditionalParts') return json({ Items: [tail], StartIndex: 0, TotalRecordCount: 1 });
+      if (path === '/sub/Users/' + user + '/Items/' + tailId) return json({ ...tail, CanDownload: true,
+        MediaSources: [{ Id: tailId, Name: 'Reel two', Container: extension }] });
+      if (path === '/sub/Items/' + edition + '/Download' || path === '/sub/Items/' + tailId + '/Download') {
+        const id = path.split('/')[3];
+        downloads.push(id);
+        const payload = id === edition ? bytes : tailBytes;
+        return res.writeHead(200, { 'Content-Type': contentType, ETag: '"' + id + '"', 'Content-Length': payload.length }).end(payload);
+      }
+    }
     if (path === '/sub/MediaSegments/' + edition) return json({ Items: [{ Type: 'Intro', StartTicks: 0, EndTicks: 26000000 }] });
     if (path === '/sub/Items/' + edition + '/Download') {
       downloads.push({ range: req.headers.range, validator: req.headers['if-range'], search: url.search });
@@ -125,6 +148,34 @@ for (const decoder of [false, true]) test((decoder ? 'close the writing tab' : '
   await versions.getByRole('button', { name: 'Version Extended', exact: true }).waitFor();
   await page.locator('.detail-progress').getByText('Progress unknown', { exact: true }).waitFor();
   await button(page, 'Save offline').click();
+  if (stack) {
+    const part = (tab, number) => tab.getByRole('listitem').filter({ hasText: 'Part ' + number + ' of 2' });
+    for (const index of [1, 2]) await button(part(page, index), 'Play offline').waitFor();
+    assert.deepEqual(downloads.slice().sort(), [edition, tailId]);
+    await button(part(page, 2), 'Remove download').click();
+    const confirmation = page.getByRole('alertdialog');
+    await confirmation.getByText(/Part 2 of 2/).waitFor();
+    await button(confirmation, 'Remove download').click();
+    await button(page, 'Retry').click();
+    await button(part(page, 2), 'Play offline').waitFor();
+    assert.deepEqual(downloads.slice().sort(), [edition, tailId, tailId]);
+    await page.close();
+    await context.setOffline(true);
+    const offline = await library();
+    await button(part(offline, 1), 'Play offline').click();
+    const decoded = width => offline.waitForFunction(width => {
+      const video = document.querySelector('video');
+      return video?.videoWidth === width && video.currentTime > .1 && !video.paused && !video.error;
+    }, width);
+    await decoded(128);
+    await offline.locator('input[aria-label="Seek"]').press('End');
+    await decoded(160);
+    assert.equal(await offline.locator('video').count(), 1);
+    assert.equal(await offline.getByRole('alert').count(), 0);
+    assert.deepEqual(downloads.slice().sort(), [edition, tailId, tailId]);
+    assert.deepEqual(unexpected, []);
+    return;
+  }
   await page.waitForFunction(n => document.querySelector('progress')?.value === n, split);
   await button(page, 'Downloads').and(page.locator('[aria-current=page]')).waitFor();
 
