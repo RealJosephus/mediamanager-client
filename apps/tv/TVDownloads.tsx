@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { AppState, Platform, ScrollView, Text, View } from 'react-native';
 import { formatMeasurement, formatNumber } from '@mediamanager/i18n';
 import { useDeviceFormats, useMessages } from '@mediamanager/i18n/react';
 import { accountChoices } from '@mediamanager/app-state/accounts';
@@ -26,11 +26,16 @@ function useEntries(store: Downloads, slot: string) {
   const [revision, retry] = useState(0);
   useEffect(() => {
     let active = true, dirty = false, reading = false, scheduled: ReturnType<typeof setTimeout> | undefined;
+    // The OS may reclaim cached files while the app is suspended. Check
+    // on entry and foreground and skip the full check on progress events.
+    let checkFiles = true;
     const refresh = async () => {
       if (reading) { dirty = true; return; }
       reading = true;
       try {
-        const entries = await store.list(slot);
+        const verify = checkFiles;
+        checkFiles = false;
+        const entries = await store.list(slot, verify);
         if (active) set({ slot, entries });
       } catch { if (active) set({ slot }); }
       finally {
@@ -42,8 +47,11 @@ function useEntries(store: Downloads, slot: string) {
       if (scheduled === undefined) scheduled = setTimeout(() => { scheduled = undefined; void refresh(); }, 180);
     };
     const unsubscribe = store.subscribe(changed => { if (changed === slot) schedule(); });
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') { checkFiles = true; schedule(); }
+    });
     void refresh();
-    return () => { active = false; clearTimeout(scheduled); unsubscribe(); };
+    return () => { active = false; clearTimeout(scheduled); unsubscribe(); subscription.remove(); };
   }, [store, slot, revision]);
   return { entries: snapshot?.slot === slot ? snapshot.entries : undefined,
     failed: snapshot?.slot === slot && !snapshot.entries, retry: () => retry(value => value + 1) };

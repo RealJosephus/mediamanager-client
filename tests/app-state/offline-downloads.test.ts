@@ -117,9 +117,13 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
     return new Promise<Response>((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
   });
   await pending.promise;
-  assert.equal((await next.downloads.list('alice'))[0]?.state, 'downloading');
+  const inspect = files.open;
+  files.open = async () => { throw Error('temporarily locked'); };
+  assert.equal((await next.downloads.list('alice', true))[0]?.state, 'downloading');
   await next.downloads.pauseAccount('alice');
   await interrupted;
+  await assert.rejects(next.downloads.list('alice', true), /temporarily locked/);
+  files.open = inspect;
   assert.equal((await next.downloads.list('alice'))[0]?.state, 'paused');
   await next.downloads.start(item, async ({ resume }) => {
     assert.deepEqual(resume, { offset: 3, validator: '"first"' });
@@ -152,6 +156,20 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   await hub.restorePersistedState();
   const tv = deviceDownloads(hub, next);
   await Promise.all([tv.position(item, 20, 100, false), tv.position(item, 42, 100, false)]);
+  assert.equal((await tv.open(item)).item.position, 42);
+  const [before] = await tv.list('alice');
+  assert.ok(before && before.state === 'ready');
+  await rm((await tv.open(item)).file);
+  const [evicted] = await tv.list('alice');
+  assert.ok(evicted && evicted.state === 'failed');
+  assert.equal(evicted.error, 'missing');
+  assert.equal(evicted.bytes, 0);
+  await assert.rejects(tv.remove(item, before.removalRevision), /download-changed/);
+  await next.downloads.start(item, async ({ resume }) => {
+    assert.equal(resume, undefined);
+    return full('healed');
+  });
+  assert.equal((await tv.list('alice'))[0]?.state, 'ready');
   assert.equal((await tv.open(item)).item.position, 42);
   await next.deleteConnectionSlot('alice');
   await assert.rejects(tv.open(item), /forbidden/);

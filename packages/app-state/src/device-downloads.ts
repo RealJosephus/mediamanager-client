@@ -53,7 +53,7 @@ export function deviceDownloads(hub: ReturnType<typeof createLibraryHub>, store:
   let saved = Promise.resolve();
   return {
     subscribe: (listener: (slot: string) => void) => store.changes.subscribe(listener),
-    list: (slot: string) => hub.readOffline(slot, () => downloads.list(slot)),
+    list: (slot: string, verifyFiles = true) => hub.readOffline(slot, () => downloads.list(slot, verifyFiles)),
     start: (item: DownloadSelection) => hub.readOffline(item.slotId, current => saveEdition(hub, item, current,
       () => downloads.list(item.slotId), file => transfer(file, current, file))),
     resume: (key: DownloadKey) => hub.readOffline(key.slotId, current => transfer(key, current)),

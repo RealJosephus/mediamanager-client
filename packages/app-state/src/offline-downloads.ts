@@ -86,20 +86,38 @@ export class DownloadStore<Media> {
     this.coordinator.changed(record.item.slotId);
   }
 
-  async list(slotId: string): Promise<DownloadEntry[]> {
+  private markMissing(record: Manifest) {
+    record.phase = 'partial';
+    record.owner = null;
+    record.bytes = record.chunks = 0;
+    record.validator = null;
+    record.error = 'missing';
+    return this.save(record);
+  }
+
+  async list(slotId: string, verifyFiles = false): Promise<DownloadEntry[]> {
     return this.withSlot(slotId, async () => {
       await this.requireSlot(slotId);
       const rows = await this.db.query('SELECT manifest FROM offline_download WHERE slot_id = ?', [slotId]);
       const owners = await this.coordinator.held();
-      return rows.map<DownloadEntry>(({ manifest }) => {
+      const entries: DownloadEntry[] = [];
+      for (const { manifest } of rows) {
         const record = JSON.parse(String(manifest)) as Manifest;
-        const { item, bytes, total, owner, phase, error } = record;
-        const running = !!owner && owners.has(ownerPrefix + owner);
+        const running = !!record.owner && owners.has(ownerPrefix + record.owner);
+        if (verifyFiles && !running && record.bytes) {
+          try { await this.mediaFile(record); }
+          catch (reason) {
+            if (failure(reason) !== 'missing') throw reason;
+            await this.markMissing(record);
+          }
+        }
+        const { item, bytes, total, phase, error } = record;
         let state: DownloadEntry['state'] = error ? 'failed' : 'paused';
         if (phase === 'ready') state = 'ready';
         else if (running) state = phase === 'stored' ? 'preparing' : 'downloading';
-        return { item, bytes, total, state, error, removalRevision: removalRevision(record) };
-      });
+        entries.push({ item, bytes, total, state, error, removalRevision: removalRevision(record) });
+      }
+      return entries;
     });
   }
 
@@ -270,9 +288,7 @@ export class DownloadStore<Media> {
       if (failure(reason) === 'missing') await this.withSlot(key.slotId, async () => {
         const current = await this.read(key);
         if (current?.fileId !== record.fileId || current.phase !== 'ready') return;
-        current.phase = 'partial';
-        current.error = 'missing';
-        await this.save(current);
+        await this.markMissing(current);
       });
       throw reason;
     }
