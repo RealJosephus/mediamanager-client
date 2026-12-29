@@ -3233,6 +3233,78 @@ test('loads SRT and ASS on demand and shows PGS before its final window arrives'
   await page.getByRole('button', { name: 'Media library', exact: true }).waitFor();
 });
 
+test('movie suggestions retry the source and navigate overlapping reasons without reloading the library', async t => {
+  const player = await listen(t, await createPlayerServer());
+  const user = 'a'.repeat(32), library = 'b'.repeat(32);
+  const movie = (key, Name) => ({ Id: key.repeat(32), Type: 'Movie', Name });
+  const first = movie('c', 'West pier'), second = movie('d', 'East pier'), third = movie('e', 'Ferry home');
+  const calls = [];
+  const api = await listen(t, createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', player);
+    res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+    const { pathname, searchParams } = new URL(req.url, 'http://localhost');
+    const json = data => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+    if (pathname === '/System/Info/Public') return json({ ProductName: 'MediaManager' });
+    if (pathname === '/Users/AuthenticateByName') return json({
+      User: { Id: user, Name: 'Viewer' }, ServerId: 'film-server', AccessToken: 'movie-viewer' });
+    if (!req.headers.authorization?.includes('Token="movie-viewer"')) return res.writeHead(401).end();
+    if (pathname === '/Users/' + user || pathname === '/Users/Me') return json({ Id: user, Name: 'Viewer', Configuration: {} });
+    if (pathname === '/DisplayPreferences/usersettings') return json({ CustomPrefs: Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => ['homesection' + index, index ? 'none' : 'smalllibrarytiles'])) });
+    if (pathname === '/UserViews') return json({ Items: [{ Id: library, Name: 'Cinema room', CollectionType: 'movies' }] });
+    if (pathname.startsWith('/emby/') || pathname.endsWith('/Resume')) return json({ Items: [], TotalRecordCount: 0 });
+    if (pathname === '/Users/' + user + '/Items' && searchParams.get('ParentId') === library)
+      return json({ Items: [third], TotalRecordCount: 1 });
+    if (pathname === '/Movies/Recommendations') {
+      calls.push(searchParams.get('ParentId'));
+      if (calls.length === 1) return res.writeHead(503).end();
+      const person = { CategoryId: 'same', BaselineItemName: 'Lee Kim' };
+      return json([
+        { ...person, RecommendationType: 'HasDirectorFromRecentlyPlayed', Items: [first, second] },
+        { ...person, RecommendationType: 'HasActorFromRecentlyPlayed', Items: [second, first] },
+        { RecommendationType: 'SimilarToRecentlyPlayed', BaselineItemName: 'Winter by the sea', Items: [third] },
+      ]);
+    }
+    return res.writeHead(404).end();
+  }));
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await openTrackedPage(t, browser, { viewport: { width: 320, height: 480 } });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const reasons = page.locator('.suggestion-groups');
+  const cards = page.locator('.catalog-grid .card-link .card-caption > bdi');
+  await page.goto(player);
+  await button('Media library').click();
+  await page.getByLabel('Server URL').fill(api);
+  await page.getByLabel('Username').fill('Viewer');
+  await button('Sign in').click();
+  await button('Cinema room').click();
+  await cards.filter({ hasText: 'Ferry home' }).waitFor();
+  const tab = name => page.locator('.catalog-navigation').getByRole('button', { name, exact: true });
+  await tab('Suggestions').click();
+  await button('Retry').click();
+  await reasons.getByRole('button', { name: 'All', pressed: true }).waitFor();
+  assert.deepEqual(await cards.allTextContents(), ['West pier', 'East pier', 'Ferry home']);
+  await button('Directed by Lee Kim').click();
+  assert.deepEqual(await cards.allTextContents(), ['West pier', 'East pier']);
+  await page.keyboard.press('ArrowRight');
+  await button('Starring Lee Kim').and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await cards.allTextContents(), ['East pier', 'West pier']);
+  await button('Because you watched Winter by the sea').click();
+  assert.deepEqual(await cards.allTextContents(), ['Ferry home']);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await reasons.getByRole('button', { name: 'All', exact: true }).click();
+  assert.deepEqual(await cards.allTextContents(), ['West pier', 'East pier', 'Ferry home']);
+  assert.deepEqual(calls, [library, library]);
+  await tab('Movies').click();
+  await reasons.waitFor({ state: 'hidden' });
+  await cards.filter({ hasText: 'Ferry home' }).waitFor();
+  assert.equal(await cards.count(), 1);
+});
+
 test('TV library filters switch between series and matching episodes, then restore the series grid', async t => {
   const player = await listen(t, await createPlayerServer());
   const user = 'a'.repeat(32), library = 'b'.repeat(32), show = 'c'.repeat(32), calls = [];

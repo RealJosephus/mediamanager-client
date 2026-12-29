@@ -27,7 +27,7 @@ import { createMemoryBackend, createScopedStorage, validateUiSchema } from '../.
 import { makeLibraryAudioFixture, sidecarTitle } from './library-audio-fixture.mjs';
 import { makeLibraryVobSub, verifyLibraryVobSub } from './library-vobsub.mjs';
 import { verifyCollections, verifyListDeletion, verifyPlaylist, verifyPlaylistSettings } from './collections.mjs';
-import { filmClassification, verifyLibraryFilters } from './library-filters.mjs';
+import { commonDirector, filmClassification, verifyLibraryFilters, verifyMovieRecommendations } from './library-filters.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { verifyFolderClassification, verifyIdentification, verifyMetadata, verifyMetadataRefresh } from './metadata.mjs';
@@ -123,7 +123,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     input: [';FFMETADATA1', '[CHAPTER]', 'TIMEBASE=1/1', 'START=0', 'END=30', 'title=Opening',
       '[CHAPTER]', 'TIMEBASE=1/1', 'START=30', 'END=60', 'title=Finale'].join('\n'),
   });
-  await writeFile(join(dir, 'movie.nfo'), '<movie><title>Library playback</title><year>2026</year><plot>A library integration fixture.</plot></movie>');
+  await writeFile(join(dir, 'movie.nfo'), '<movie><title>Library playback</title><year>2026</year><plot>A library integration fixture.</plot>' + commonDirector + '</movie>');
   const series = join(root, 'series');
   await makeSeriesFixture(series, filename);
   const mkvTitle = 'Container playback', mkvDir = join(media, mkvTitle + ' (2026)');
@@ -599,6 +599,11 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual(continuing.entries.map(item => [item.id, item.position]), [[movie.id, saved.position]]);
     await t.test('the signed-in library filters scanned film metadata and stream languages', scenario =>
       verifyLibraryFilters(scenario, catalog.presentation, mkvTitle, { sidecarTitle }));
+    await t.test('movie recommendations use the viewer history and scanned director credits', async scenario => {
+      const viewer = await createViewer('Recommendation viewer', 'eng');
+      try { await verifyMovieRecommendations(scenario, viewer.presentation, mkvTitle, title); }
+      finally { await viewer.signOut(); }
+    });
     await t.test('home exclusions respect the scanned library without hiding an explicitly opened movie', async () => {
       const home = catalog.presentation;
       const initial = await home.presentation({ television: false });

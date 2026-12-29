@@ -19,6 +19,20 @@ The host verifies all pages before caching positive results within the account's
 catalog scope. Sources without this method use the existing title search and
 the same provider ID checks. Normal shelf browsing is independent of this hook.
 
+## Grouped suggestions
+
+A library with a `suggestions` tab can return a complete ranked page with
+`suggestionGroups`. Set `suggestionScope` to `account` if every library of the
+same kind uses the same suggestions on this connection. The default scope is
+the current library. A grouped page starts at zero and has no continuation.
+
+List each card once in `entries`. Each group needs a distinct opaque `id`, a
+localized `label` and an ordered `items` array of references to those cards.
+Include the exact `versionId` when the card identifies an edition. A title may
+appear in several groups. Within a group each reference must be unique.
+Selecting a group uses the source's order and the account that supplied it.
+The combined view can merge matching titles across authorized accounts.
+
 ## Revisions and pages
 
 Issue a fresh opaque revision for each presentation, scoped to the current account and presentation request. A new presentation invalidates earlier page and editor requests. Recheck the revision after asynchronous work and fail with `configuration-changed` if it is stale. Use stable section identities within a revision. One source block can expand into several visible sections. Return its origin ID where available.

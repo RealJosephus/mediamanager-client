@@ -53,6 +53,12 @@ export interface SourceMediaCard extends SourceCatalogEntry {
 export interface SourceCardPage {
   entries: readonly SourceMediaCard[];
   next: number | null;
+  /** Ordered subsets of a complete suggestions page. A title may belong to several groups. */
+  suggestionGroups?: readonly {
+    id: string;
+    label: string;
+    items: readonly Pick<SourceMediaCard, 'id' | 'versionId'>[];
+  }[];
   /** One-use permission to clear all recent searches on this account, including older entries outside the page. */
   historyRevision?: string;
   total?: number;
@@ -76,6 +82,8 @@ export interface SourceLibraryView {
   defaultSort: SourceLibrarySort;
   defaultViewShape: SourceCardShape;
   collectionGrouping: 'server' | 'optional' | 'none';
+  /** Account-wide suggestions need one read when several libraries share a connection. */
+  suggestionScope?: 'account' | 'library';
   posterUrl?: string;
   thumbUrl?: string;
   excludeFromHome: boolean;

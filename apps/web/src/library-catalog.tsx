@@ -435,8 +435,8 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
   const filtered = !!applied.length || !!letter;
   const showTabs = tabs.length > 1 && !(route.type === 'library' && (route.parentId || route.filters));
   const browseButton = useRef<HTMLButtonElement>(null);
-  const browseTab = empty && !filtered && showTabs && (tab === 'favorites' || tab === 'playlists')
-    ? tabs.find(value => value !== 'favorites' && value !== 'playlists') : undefined;
+  const browseTab = empty && !filtered && showTabs && (tab === 'favorites' || tab === 'playlists' || tab === 'suggestions')
+    ? tabs.find(value => value !== 'favorites' && value !== 'playlists' && value !== 'suggestions') : undefined;
   function resetFilters() {
     (filterButton.current ?? indexTarget())?.focus({ preventScroll: true });
     if (search) exclude(defaultSearchExclusions);
@@ -563,6 +563,12 @@ export function CatalogScreen({ route, home, actions, pinned, back, foreground, 
             title={t('catalog:view')} onClick={() => open('view')}><Icon name="grid" size={17} /></button>
         </div>}
       </div>
+      {!!pages.suggestions.length && <CatalogTabs label={t('catalog:suggestions')} selected={pages.group ?? 'all'}
+        className="suggestion-groups">
+        <button type="button" aria-pressed={!pages.group} onClick={() => pages.selectSuggestion('all')}>{t('catalog:all')}</button>
+        {pages.suggestions.map(choice => <button type="button" key={choice.value} aria-pressed={pages.group === choice.value}
+          title={choice.label} onClick={() => pages.selectSuggestion(choice.value)}><bdi>{choice.label}</bdi></button>)}
+      </CatalogTabs>}
       {!!applied.length && <div className="catalog-applied" role="group" aria-label={t('catalog:filter')}>
         {applied.map(({ key, label }) => <button key={key} type="button" aria-label={t('catalog:clear') + ' · ' + label}
           title={label} onClick={({ currentTarget }) => {

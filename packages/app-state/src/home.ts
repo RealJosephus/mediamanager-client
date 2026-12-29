@@ -282,7 +282,7 @@ export function appendCards(existing: readonly SourceMediaCard[], incoming: Sour
 export async function refreshVisiblePages<T>(
   read: (offset: number, remaining: number) => Promise<{
     entries: readonly T[]; next: number | null; total?: number; start?: number; alphabet?: SourceCardPage['alphabet'];
-    prefixes?: SourceCardPage['prefixes']; historyRevision?: string;
+    prefixes?: SourceCardPage['prefixes']; historyRevision?: string; suggestionGroups?: SourceCardPage['suggestionGroups'];
   }>,
   key: (entry: T) => string, pages: number, cancelled: () => boolean, offset = 0, until?: number,
 ) {
@@ -298,6 +298,7 @@ export async function refreshVisiblePages<T>(
     prefixes ??= page.prefixes;
     if (cancelled() || page.next === null || pageCount >= pages || until !== undefined && page.next >= until) {
       return { entries: [...entries.values()], next: page.next, total: page.total, start, alphabet: page.alphabet,
+        ...(pageCount === 1 && page.suggestionGroups && { suggestionGroups: page.suggestionGroups }),
         ...(page.historyRevision && { historyRevision: page.historyRevision }),
         ...(prefixes ? { prefixes } : {}), pageCount, manualMore: page.next !== null && before === entries.size };
     }

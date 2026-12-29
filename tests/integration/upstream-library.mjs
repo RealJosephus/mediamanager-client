@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { fileRuntime } from '../../packages/plugins/source-emby/file-runtime.mjs';
-import { filmClassification, verifyLibraryFilters, verifyStreamFilters } from './library-filters.mjs';
+import { commonDirector, filmClassification, verifyLibraryFilters, verifyMovieRecommendations, verifyStreamFilters } from './library-filters.mjs';
 import { verifyDuplicateFilter } from './emby-duplicate-filter.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
@@ -80,7 +80,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
   execFileSync('ffmpeg', ['-nostdin', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=96x64:r=1',
     '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '600', '-c:v', 'libx264', '-profile:v', 'baseline',
     '-c:a', 'aac', '-b:a', '16k', '-movflags', '+faststart', file]);
-  await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>2026</year><lockdata>true</lockdata></movie>');
+  await writeFile(join(folder, 'movie.nfo'), '<movie><title>' + title + '</title><year>2026</year>' + commonDirector + '<lockdata>true</lockdata></movie>');
   const discard = 'Coastline Study', leaf = discard + ' (2026)';
   const disposable = join(media, 'Removal', leaf), disposableFile = join(disposable, leaf + '.mp4');
   await mkdir(disposable, { recursive: true });
@@ -531,6 +531,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
       verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby', layoutTitle: title }));
+    await child.test('movie recommendations use the viewer history and scanned director credits', scenario =>
+      verifyMovieRecommendations(scenario, account, mkvTitle, title, kind === 'emby'));
     if (kind === 'emby') await child.test('jump through an indexed movie list from a single-card window', async () => {
       const { revision, library } = await account.presentation({ television: true });
       const view = library.views.find(item => item.name === 'Movies');

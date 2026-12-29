@@ -205,6 +205,74 @@ test('legacy and current library controllers bind their own facet identifiers an
   }
 });
 
+test('movie recommendations preserve the order of each reason and each edition on all three sources', async () => {
+  for (const connect of [jellyfin, mediaManager, emby]) {
+    const first = { Id: show, Type: 'Movie', Name: 'First', MediaSourceId: a };
+    const other = { ...first, MediaSourceId: b };
+    const second = { Id: episode, Type: 'Movie', Name: 'Second' };
+    const director = { RecommendationType: 'HasDirectorFromRecentlyPlayed', CategoryId: song,
+      BaselineItemName: 'Alex', Items: [second, first, first, other, { ...second, Id: a, PlayAccess: 'None' },
+        { ...second, Id: b, UserData: { Played: true } }, { ...second, Id: set, IsMissing: true }, showCard] };
+    let response: unknown = [director,
+      { ...director, RecommendationType: 'HasActorFromRecentlyPlayed', Items: [first, second] },
+      { ...director, Items: [other] },
+      { RecommendationType: 'SimilarToLikedItem', BaselineItemName: 'A & B', Items: [second] },
+      { RecommendationType: 'Future', Items: [{ ...first, Id: song }] }];
+    const { session, calls } = await fixture(connect, { config: { HidePlayedInSuggestions: true },
+      pager: () => Response.json(response) });
+    const { revision, library } = await session.presentation!({ television: false, locale: 'zh-CN' });
+    assert.equal(library.views.find(view => view.id === a)?.suggestionScope, connect === emby ? 'account' : 'library');
+    const input = { viewId: a, tab: 'suggestions' as const, offset: 0, limit: 48 };
+    const page = await session.libraryPage!(revision, input);
+    const { query, path } = calls.at(-1)!;
+    assert.equal(path, 'Movies/Recommendations');
+    assert.equal(query.get('ParentId'), connect === emby ? null : a);
+    assert.equal(query.get('UserId'), user);
+    assert.equal(query.get('GroupProgramsBySeries'), connect === emby ? 'true' : null);
+    assert.equal(query.get('CategoryLimit'), '6');
+    assert.equal(query.get('ItemLimit'), '8');
+    assert.equal(query.has('SortBy'), false);
+    assert.deepEqual(page.entries.map(row => [row.id, row.versionId]), [[episode, undefined], [show, a], [show, b], [song, a]]);
+    assert.equal(page.next, null);
+    assert.equal(page.total, 4);
+    const groups = page.suggestionGroups!;
+    assert.equal(new Set(groups.map(row => row.id)).size, 4);
+    assert.deepEqual(groups.map(row => row.label), ['Alex 导演的作品', 'Alex 主演的作品', 'Alex 导演的作品', '因为你喜欢《A & B》']);
+    assert.deepEqual(groups.map(row => row.items), [[{ id: episode }, { id: show, versionId: a }, { id: show, versionId: b }],
+      [{ id: show, versionId: a }, { id: episode }], [{ id: show, versionId: b }], [{ id: episode }]]);
+    response = [];
+    assert.deepEqual(await session.libraryPage!(revision, { ...input, limit: 2 }),
+      { entries: [], start: 0, total: 0, next: null, suggestionGroups: [] });
+    assert.equal(calls.at(-1)!.query.get('ItemLimit'), '1');
+    assert.equal(calls.at(-1)!.query.get('CategoryLimit'), '2');
+    for (response of [{ Items: [] }, [{ Items: {} }], [director, director]]) {
+      await assert.rejects(session.libraryPage!(revision, { ...input, limit: 1 }), /response/);
+    }
+    const count = calls.length;
+    for (const invalid of [{ offset: 1 }, { parentId: song }, { search: 'title' }, { filters: { played: true } }])
+      await assert.rejects(session.libraryPage!(revision, { ...input, ...invalid }), /request/);
+    assert.equal(calls.length, count);
+  }
+});
+
+test('a late recommendation cannot repopulate the previous viewer settings', async () => {
+  let release!: (response: Response) => void, begin!: () => void;
+  const pending = new Promise<Response>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { begin = resolve; });
+  const { session } = await fixture(jellyfin, { pager: (path) => {
+    if (path !== 'Movies/Recommendations') return Response.json([]);
+    begin();
+    return pending;
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const read = session.libraryPage!(revision, { viewId: a, tab: 'suggestions', offset: 0, limit: 48 });
+  await started;
+  await session.presentation!({ television: true });
+  release(Response.json([{ RecommendationType: 'SimilarToRecentlyPlayed', BaselineItemName: 'First',
+    Items: [{ Type: 'Movie', Name: 'Second', Id: b }] }]));
+  await assert.rejects(read, /configuration-changed/);
+});
+
 test('movie grouping uses the selected protocol and preserves the server default on every page', async () => {
   for (const connect of [jellyfin, mediaManager, emby]) {
     const { session, calls } = await fixture(connect, { pager: () => Response.json({ Items: [], TotalRecordCount: 0 }) });

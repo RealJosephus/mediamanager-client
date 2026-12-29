@@ -6,6 +6,7 @@ export { refreshVisiblePages } from './home.ts';
 import type { WorkSelection } from './video.ts';
 import { mergeCatalogCards, orderCatalogCards } from './catalog-merge.ts';
 import { facetNames, facetTitles, useLibraryFilters } from './catalog-filters.ts';
+import { suggestionChoices } from './catalog-suggestions.ts';
 import { orderKey, selectedOrder } from './library-orders.ts';
 import { accountChoices } from './accounts.ts';
 import type { SourceLibraryFeature, SourceLibraryResolution, SourceLibraryView } from '@mediamanager/plugin-sdk';
@@ -448,6 +449,7 @@ export function acceptPage(cursor: Cursor | undefined, page: SourceCardPage & Pi
   const start = previous || !cursor ? page.start ?? offset : cursor.start ?? 0;
   const stalled = !previous && next !== null && next <= offset && existing.length === entries.length ? (cursor?.stalled ?? 0) + 1 : 0;
   return { entries, start, next: next === null ? null : Math.max(next, offset), total: page.total,
+    ...(page.suggestionGroups && { suggestionGroups: page.suggestionGroups }),
     ...(page.historyRevision && { historyRevision: page.historyRevision }),
     pageCount: (cursor?.pageCount ?? 0) + (page.pageCount ?? 1),
     manualMore: previous ? cursor?.manualMore : page.manualMore || next !== null && existing.length === entries.length,
@@ -465,10 +467,15 @@ export function libraryTargets(route: CatalogRoute, home: Pick<LibraryHome, 'acc
       !options.text && !identifier && search.empty === 'none' || options.identifiers && !identifier || isMediaAddress(options.text ?? '')) return [];
     return [{ ...account, identifier, id: JSON.stringify([account.slot.slotId, account.model.catalogScope]) }];
   });
+  const accounts = new Set<string>();
   return routeViews(route, home).flatMap(entry => {
     const requested = catalogResultTab(options.tab, options.filters);
     const tab = requested ? entry.view.tabs.find(tab => normalizedTab(tab, entry.view.kind) === requested) : entry.view.defaultLandingTab;
     if (!tab) return [];
+    if (tab === 'suggestions' && entry.view.suggestionScope === 'account') {
+      if (accounts.has(entry.slot.slotId)) return [];
+      accounts.add(entry.slot.slotId);
+    }
     return [{ ...entry, tab, id: JSON.stringify([entry.slot.slotId, entry.view.id, entry.model.catalogScope]) }];
   });
 }
@@ -511,6 +518,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const active = useMemo(() => new Map<string, Cursor>(), [key]);
   const [chosenFeed, chooseFeed] = useState<{ key: string; feed: SearchFeed }>();
   const preferred = chosenFeed?.key === key ? chosenFeed.feed : undefined;
+  const [pickedGroup, pickGroup] = useState<{ key: string; value: string }>();
+  const group = pickedGroup?.key === key ? pickedGroup.value : undefined;
   const [state, setState] = useState({ key, pages: active });
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
@@ -611,6 +620,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const known = new Map<string, CatalogCard>(), pending: Target[] = [], failed: Target[] = [], more: Target[] = [], previous: Target[] = [];
     const recent: { target: Target; revision: string }[] = [];
     const historySlots = new Set<string>();
+    const suggestions: ReturnType<typeof suggestionChoices> = [];
     for (const target of targets) {
       const page = pages.get(target.id);
       // Determine ownership before merging duplicate cards. A suggestion on
@@ -627,9 +637,16 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         if (page.next !== null) more.push(target);
         if (page.previous) previous.push(target);
       }
+      const cards: CatalogCard[] = [];
       for (const card of page?.entries ?? []) {
         const entry = { card, slot: target.slot, viewId: target.view?.id, catalogScope: target.model.catalogScope };
         known.set(cardKey(entry), entry);
+        if (page?.suggestionGroups?.length) cards.push(entry);
+      }
+      if (target.tab === 'suggestions' && page?.suggestionGroups?.length) {
+        const scope = targets.length > 1 ? [home.sourceName(target.slot),
+          target.view?.suggestionScope === 'account' ? undefined : target.view?.name].filter(Boolean).join(' · ') : undefined;
+        suggestions.push(...suggestionChoices(target.id, page, cards, scope));
       }
     }
     const all = [...known.values()];
@@ -637,7 +654,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const cards = feed?.cards ?? all;
     const combined = targets.length > 1 ? mergeCatalogCards(cards, home.scope.slots.map(slot => slot.slotId),
       { duplicates: options.filters?.duplicates }) : cards;
-    const entries = targets.length > 1 && route.type !== 'search' ? orderCatalogCards(combined, options.sort, options.descending) : combined;
+    const selectedGroup = suggestions.find(row => row.value === group);
+    const entries = selectedGroup?.entries ?? (targets.length > 1 && route.type !== 'search' && options.tab !== 'suggestions'
+      ? orderCatalogCards(combined, options.sort, options.descending) : combined);
     const loadingMore = pending.some(target => pages.get(target.id)?.direction === 'more');
     const loadingPrevious = pending.some(target => pages.get(target.id)?.direction === 'previous');
     const initial = pending.some(target => {
@@ -645,8 +664,13 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       return !page?.entries.length && !page?.direction && !page?.failed;
     });
     return { entries, pending, failed, previous, more, loadingMore, loadingPrevious, initial,
+      suggestions: suggestions.map(({ value, label }) => ({ value, label })), group: selectedGroup?.value,
       recent: feed?.selected === 'recent' ? recent : [], both: feed?.both, feed: feed?.selected };
-  }, [pages, sources, preferred, options.filters?.duplicates]);
+  }, [pages, sources, preferred, group, options.filters?.duplicates]);
+  useEffect(() => {
+    if (pickedGroup && (pickedGroup.key !== key || !result.group && !result.pending.length))
+      pickGroup(undefined);
+  }, [key, pickedGroup, result.group, result.pending.length]);
   const [review, setReview] = useState<{ slotId: string; targetId: string; revision: string; label: string }>();
   const [clearing, setClearing] = useState(false);
   const clearingNow = useRef(false);
@@ -717,7 +741,11 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   }, [foreground, key, only, mixed, sources, visitFolder]);
   const total = only && (only.next !== null || only.previous) ? only.total : undefined;
   const canFilterDuplicates = filterTargets.length > 0 && filterTargets.every(target => target.tab && target.view?.duplicateTabs?.includes(target.tab));
-  return { ...result, history, key, targets, filterTargets, facets, mixed, single: only, alphabet, prefixes, total, parents, canFilterDuplicates,
+  return { ...result, history, key: result.group ? JSON.stringify([key, result.group]) : key,
+    targets, filterTargets, facets, mixed, single: only, alphabet, prefixes, total, parents, canFilterDuplicates,
+    selectSuggestion(value: string) {
+      pickGroup(result.suggestions.some(row => row.value === value) ? { key, value } : undefined);
+    },
     entries: mixed ? random.entries : result.entries,
     showPrevious: !mixed && (result.previous.length > 0 || result.loadingPrevious),
     showMore: !mixed && (result.more.length > 0 || result.loadingMore),

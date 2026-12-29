@@ -1,6 +1,7 @@
 import { subtitleCatalog, subtitlePairStore, type SubtitlePair } from './subtitle-layout.ts';
 import { bookPreferences, checkBookProgress, type BookState, type ReadingDirection } from './reading.ts';
 import { newLibraryId } from './library-id.ts';
+import { checkSuggestionGroups } from './catalog-suggestions.ts';
 import { checkedActionDraftKeys, copyAdminData } from './admin-draft.ts';
 import { bindPreview, previewActive, previewSelection, type AdminPreview } from './admin-preview.ts';
 import { connectionAddress } from '@mediamanager/host-core/source-runtime';
@@ -794,6 +795,7 @@ export function createLibraryHub(
     await grant.verify();
     signal?.throwIfAborted();
     if (!grant.current()) throw new Error('forbidden');
+    checkSuggestionGroups(page);
     if (mediaStore && page.entries.length) {
       const videos = page.entries.filter(row => !row.missing && row.id?.trim() && row.title?.trim());
       // Series are navigable folders. Only a movie requires direct playability on the card.

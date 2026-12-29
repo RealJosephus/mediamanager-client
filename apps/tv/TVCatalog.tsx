@@ -144,6 +144,9 @@ export function TVCatalog({ route, home, hub, plugins, actions, insets, visitFol
         select={value => { if (tab !== value) { selectTab(value); remember(undefined); } }} />}
       {showTools && <ScrollView horizontal style={{ maxHeight: 76 }} contentContainerStyle={{ gap: 12, padding: 8, alignItems: 'center' }}>
         {count > 0 && <Text className="text-secondary text-lg">{catalogCount(count, t, pages.total)}</Text>}
+        {!!pages.suggestions.length && <TVChoices label={t('catalog:suggestions')} disabled={false}
+          choices={[{ value: 'all', label: t('catalog:all') }, ...pages.suggestions]} selected={[pages.group ?? 'all']}
+          choose={next => { remember(undefined); pages.selectSuggestion(next[0] ?? 'all'); }} />}
         {sorts && <>
           <TVChoices label={t('catalog:sort')} disabled={false} selected={[pages.mixed ? 'random' : sort]}
             choices={sorts

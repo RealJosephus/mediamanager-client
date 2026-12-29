@@ -4,6 +4,7 @@ import { appendCards, appendEntries, artwork, cardIcon, cardKey, homeRows, homeS
 import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { canPlayVideo, currentVideoSources, videoSelection } from '../../packages/app-state/src/video.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
+import { checkSuggestionGroups, suggestionChoices } from '../../packages/app-state/src/catalog-suggestions.ts';
 import { mergeLibraryFilters, scopeLibraryFilters } from '../../packages/app-state/src/catalog-filters.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
@@ -316,6 +317,41 @@ test('search shares library shapes without forcing a mixed page into a list', ()
   assert.deepEqual(searchLayout([entry('folder'), entry('movie')]), { shape: 'poster', mixed: [] });
   assert.deepEqual(searchLayout([entry('folder'), entry('movie'), entry('person')]).mixed, ['poster', 'poster', 'square']);
   assert.deepEqual(searchLayout([entry('studio'), entry('movie'), entry('person')]).mixed, ['square', 'poster', 'square']);
+});
+
+test('recommendation coverage is scoped to the current account and each group resolves only its own editions', async () => {
+  const accounts = [account('one'), account('two'), account('three')];
+  const views: CatalogView[] = accounts.flatMap(item => ['local', 'extra'].map((id): CatalogView => ({
+    ...item, view: { id, name: id, kind: 'movies', tabs: ['movies', 'suggestions'], defaultLandingTab: 'movies',
+      defaultSort: 'title', defaultViewShape: 'poster', collectionGrouping: 'none', excludeFromHome: false,
+      suggestionScope: item === accounts[2] ? 'library' : 'account' },
+  })));
+  const route = { type: 'category', kind: 'movies' } as const;
+  const options = { limit: 48, tab: 'suggestions' as const };
+  const targets = libraryTargets(route, { accounts, views }, options);
+  assert.deepEqual(targets.map(({ slot, view }) => [slot.slotId, view?.id]),
+    [['one', 'local'], ['two', 'local'], ['three', 'local'], ['three', 'extra']]);
+  assert.equal(libraryTargets(route, { accounts, views }, { limit: 48, tab: 'movies' }).length, 6);
+  const entries = [card('film', 'one'), card('film', 'two')];
+  const items = [{ id: 'film', versionId: 'two' }, { id: 'film', versionId: 'one' }];
+  const group = { id: 'same', label: 'Selected by viewer', items };
+  const page = { entries, start: 0, next: null, suggestionGroups: [group] };
+  checkSuggestionGroups(page);
+  const { acceptPage, refreshVisiblePages } = await import('../../packages/app-state/src/catalog.ts');
+  const { cardVersionKey } = await import('../../packages/app-state/src/home.ts');
+  const refreshed = await refreshVisiblePages(async () => page, cardVersionKey, 1, () => false);
+  const cursor = acceptPage(undefined, refreshed, 0, false);
+  assert.deepEqual(cursor.suggestionGroups, page.suggestionGroups);
+  const choices = targets.map(target => suggestionChoices(target.id, cursor,
+    entries.map(card => ({ card, slot: target.slot })), target.slot.serverName)[0]!);
+  assert.equal(new Set(choices.map(choice => choice.value)).size, targets.length);
+  assert.deepEqual(choices[1]!.entries.map(({ slot, card }) => [slot.slotId, card.versionId]), [['two', 'two'], ['two', 'one']]);
+  assert.equal(choices[1]!.label, 'Selected by viewer · two');
+  for (const changes of [{ start: 1 }, { next: 2 }, { entries: entries.concat(entries) }, { suggestionGroups: [group, group] },
+    ...[[], [{ id: 'foreign' }], [{ id: 'film' }], [{ id: 'film', versionId: 'three' }], items.concat(items)]
+      .map(items => ({ suggestionGroups: [{ ...group, items }] }))]) {
+    assert.throws(() => checkSuggestionGroups({ ...page, ...changes }), /response/);
+  }
 });
 
 test('my media uses authorized home tiles and can narrow a category to an account or library', () => {

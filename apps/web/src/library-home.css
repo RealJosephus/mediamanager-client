@@ -1170,6 +1170,8 @@ dialog.search-filter[data-short] .anchored-popover-head { padding-block: 8px; }
   .scope-adjust { min-width: 52px; }
 }
 .catalog-navigation { margin-block-end: var(--mm-space-sm); }
+.suggestion-groups { margin-block-end: var(--mm-space-sm); }
+.suggestion-groups button bdi { display: block; max-width: min(72vw, 36rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .catalog-navigation:not([data-inline]) > .catalog-tabs { margin-block-end: var(--mm-space-sm); }
 .catalog-navigation[data-inline] { display: flex; align-items: center; gap: var(--mm-space-sm); }
 .catalog-navigation[data-inline] > .catalog-tabs { min-width: 0; flex: 1; }

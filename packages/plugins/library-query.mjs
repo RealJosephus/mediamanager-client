@@ -1,6 +1,7 @@
 // @ts-check
 import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 import { applyFilters, fetchFilters } from './library-filters.mjs';
+import { movieRecommendations } from './movie-recommendations.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
@@ -93,10 +94,10 @@ async function libraryPrefixes(path, params, get) {
 
 /**
  * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
- *   query: Query; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
+ *   query: Query; locale?: string; get(path: string): Promise<any>; map(row: Row, kind?: Card['kind']): Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchLibrary({ variant, modern, native, extendedVideo, userId, views, hideMissing, hidePlayed, query, get, map }) {
+export async function fetchLibrary({ variant, modern, native, extendedVideo, userId, views, hideMissing, hidePlayed, query, get, map, locale }) {
   const view = views.find(row => row.id === query.viewId);
   if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
@@ -105,6 +106,11 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
       !Object.hasOwn(sorts, sort) || letter && (sort !== 'title' || !(variant ? initial(letter) : /^[#A-Z]$/.test(letter))) ||
       query.prefixThreshold !== undefined && (!Number.isSafeInteger(query.prefixThreshold) || query.prefixThreshold < 0))
     throw new Error('request');
+  if (tab === 'suggestions' && view.kind === 'movies') {
+    if (offset || search?.trim() || letter || query.parentId || Object.values(filters).some(value => value !== undefined))
+      throw new Error('request');
+    return movieRecommendations({ variant, userId, viewId: view.id, limit, locale, hidePlayed, get, map });
+  }
   const params = new URLSearchParams({
     UserId: userId, ParentId: checkedId(query.parentId ?? view.id), StartIndex: String(offset),
     Fields: 'Overview,ProviderIds,ParentId,CanDownload,ProductionYear,PremiereDate,EndDate,DateCreated', EnableTotalRecordCount: 'true', EnableUserData: 'true',
