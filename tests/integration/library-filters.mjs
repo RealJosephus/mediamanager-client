@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 
 export const filmClassification = '<mpaa>PG</mpaa><genre>Travel</genre><tag>Alpine</tag><tag>Railway</tag>';
 
-// Use the original Web menu's Id, not its localized display name, for
-// both restoring a selection and applying it to the item query.
+// emby-select uses Name for token-only entries (for example audio codecs)
+// and the explicit Id for localized choices such as ExtendedVideoTypes.
+const selectionValue = row => row.Id ?? row.Name;
 export async function verifyStreamFilters(t, request, userId, title) {
   const scope = { UserId: userId, IncludeItemTypes: 'Movie', Recursive: 'true', EnableUserData: 'false',
     EnableImages: 'false', SortBy: 'SortName', SortOrder: 'Ascending' };
@@ -25,20 +26,22 @@ export async function verifyStreamFilters(t, request, userId, title) {
     const options = stream ? { StreamType: stream } : {};
     const choices = await read(endpoint, { ...options, StartIndex: '0', Limit: '200' });
     scenario.diagnostic(JSON.stringify({ field, choices: choices.map(({ Id, Name }) => [Id, Name]) }));
-    assert.equal(new Set(choices.map(row => row.Id)).size, choices.length, field);
+    const values = choices.map(selectionValue);
+    assert.equal(new Set(values).size, choices.length, field);
     const selected = new Set();
-    for (const { Id, Name } of choices) {
-      assert.ok(typeof Id === 'string' && Id && typeof Name === 'string' && Name, field);
-      const restored = await read(endpoint, { ...options, OuterIds: Id });
-      assert.deepEqual(restored.map(row => row.Id), [Id], field + ' restores the saved selection');
-      const matches = await read('Items', { [field]: Id });
+    for (const choice of choices) {
+      const value = selectionValue(choice);
+      assert.ok(typeof value === 'string' && value && !value.includes(',') && typeof choice.Name === 'string' && choice.Name, field);
+      const restored = await read(endpoint, { ...options, OuterIds: value });
+      assert.deepEqual(restored.map(row => [selectionValue(row), row.Name]), [[value, choice.Name]], field + ' restores the saved selection');
+      const matches = await read('Items', { [field]: value });
       assert.ok(matches.length && matches.every(row => known.has(row.Id)), field);
       for (const row of matches) selected.add(row.Id);
     }
     // The sample is SDR. Some servers list only enhanced video formats.
     if (field !== 'ExtendedVideoTypes') assert.ok(selected.has(movie.Id), field + ' for the Matroska movie');
     if (choices.length > 1) {
-      const combined = await read('Items', { [field]: choices.map(row => row.Id).join(',') });
+      const combined = await read('Items', { [field]: values.join(',') });
       assert.deepEqual(new Set(combined.map(row => row.Id)), selected, field + ' combines selections');
     }
   });

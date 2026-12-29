@@ -294,6 +294,13 @@ test('Emby retrieves every page of scoped choices and intersects HDR with select
     if (path === 'Genres') return Response.json({ Items: [{ Id: '72', Name: 'Railways' }], TotalRecordCount: 1 });
     if (path === 'Years') return Response.json({ Items: [{ Name: '2025' }], TotalRecordCount: 1 });
     if (path === 'OfficialRatings') return Response.json({ Items: [{ Name: 'PG' }], TotalRecordCount: 1 });
+    // The original Emby server returns bare tokens except for options
+    // whose display names differ from their wire values (such as SDR).
+    if (path === 'VideoCodecs') return Response.json({ Items: [{ Name: 'hevc' }, { Name: 'h264' }], TotalRecordCount: 2 });
+    if (path === 'StreamLanguages') {
+      assert.ok(['Audio', 'Subtitle'].includes(query.get('StreamType')!));
+      return Response.json({ Items: [{ Name: query.get('StreamType') === 'Audio' ? 'fra' : 'jpn' }], TotalRecordCount: 1 });
+    }
     const page = mediaMenu(path, query);
     if (page) return page;
     assert.equal(path, 'Users/' + user + '/Items');
