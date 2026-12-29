@@ -3376,6 +3376,7 @@ test('TV library filters switch between series and matching episodes, then resto
   await choose('Series status', ['Ended']);
   await grid.getByText('Finished show', { exact: true }).waitFor();
   assert.equal(calls.at(-1).get('SeriesStatus'), 'Ended');
+  assert.equal(calls.at(-1).has('MaxPremiereDate'), false);
   await choose('Show matching episodes', ['Special episodes', 'Unaired episodes']);
   await grid.getByText(/Polar night/).first().waitFor();
   const query = calls.at(-1);

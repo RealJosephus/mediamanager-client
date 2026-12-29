@@ -167,7 +167,9 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, use
       || values.length > 1 && !view.multipleSeriesStatuses || values.some(value => !view.seriesStatuses?.includes(value)))
       throw Error('request');
     params.set('SeriesStatus', values.map(value => value.charAt(0).toUpperCase() + value.slice(1)).join(','));
-    if (values.includes('unreleased')) params.delete('MaxPremiereDate');
+    // Status comes from series metadata, independently of its premiere.
+    // A date bound would also discard ended shows known only by year.
+    params.delete('MaxPremiereDate');
   }
   if (filters.episodeFilters !== undefined) {
     const values = filters.episodeFilters;

@@ -986,6 +986,13 @@ test('series status and episode filters use the advertised source and viewer cap
     assert.equal(view.multipleSeriesStatuses, connect !== emby);
     await session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['ended'] } });
     assert.equal(calls.at(-1)!.query.get('SeriesStatus'), 'Ended');
+    assert.equal(calls.at(-1)!.query.has('MaxPremiereDate'), false);
+    assert.equal(calls.at(-1)!.query.get('SortBy'), 'PremiereDate,SortName');
+    await session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['continuing'] } });
+    assert.equal(calls.at(-1)!.query.get('SeriesStatus'), 'Continuing');
+    assert.equal(calls.at(-1)!.query.has('MaxPremiereDate'), false);
+    await session.libraryPage!(revision, series);
+    assert.ok(calls.at(-1)!.query.has('MaxPremiereDate'));
     await assert.rejects(session.libraryPage!(revision, { ...series, filters: { seriesStatuses: ['ended', 'ended'] } }), /request/);
     await assert.rejects(session.libraryPage!(revision, { ...episodes, filters: { seriesStatuses: ['ended'] } }), /request/);
     await assert.rejects(session.libraryPage!(revision, { ...series, filters: { episodeFilters: ['specials'] } }), /request/);

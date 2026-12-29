@@ -8,6 +8,8 @@ const episodeNames = [['Harbour', 'Open water', 'Landfall'], ['The lighthouse']]
 export async function makeSeriesFixture(directory, movie) {
   const root = join(directory, title);
   await mkdir(root, { recursive: true });
+  // Keep the year without a premiere date. An explicit series status must
+  // still match when the grid orders this show by PremiereDate.
   await writeFile(join(root, 'tvshow.nfo'), '<tvshow><title>' + title + '</title><year>2025</year><status>Ended</status><lockdata>true</lockdata></tvshow>');
   for (const [index, names] of episodeNames.entries()) {
     const season = index + 1;
@@ -80,6 +82,9 @@ export async function verifySeries(t, { catalog, source, setPlayed, eventually, 
     assert.ok(view?.seriesStatuses.includes('ended'));
     const grid = async (tab, filters) => (await source.libraryPage(model.revision,
       { viewId: view.id, tab, offset: 0, limit: 48, sort: 'release', descending: true, filters })).entries;
+    const titles = await source.libraryPage(model.revision,
+      { viewId: view.id, tab: 'series', offset: 0, limit: 48, sort: 'title', filters: { seriesStatuses: ['ended'] } });
+    assert.ok(titles.entries.some(item => item.id === show.id), 'ended by title');
     for (const [status, found] of [['ended', true], ['continuing', false]]) {
       const entries = await grid('series', { seriesStatuses: [status] });
       assert.equal(entries.some(item => item.id === show.id), found, status);
