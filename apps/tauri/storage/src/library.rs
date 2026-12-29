@@ -110,6 +110,9 @@ pub enum LibraryStorageRequest {
         slot_id: String,
     },
     PluginEnabledStates,
+    PluginGrantStates {
+        plugin_ids: Vec<String>,
+    },
     SetPluginEnabled {
         plugin_id: String,
         enabled: bool,
@@ -285,6 +288,15 @@ fn check_preference(name: &str, value: Option<&str>) -> Result<()> {
             return Err(Error::InvalidParameterName("preference value".into()));
         }
     }
+    Ok(())
+}
+
+fn revoke_plugin(connection: &rusqlite::Connection, plugin_id: &str) -> Result<()> {
+    connection.execute(
+        "INSERT INTO plugin_revocation (plugin_id, revision) VALUES (?1, 1)
+         ON CONFLICT(plugin_id) DO UPDATE SET revision = revision + 1",
+        [plugin_id],
+    )?;
     Ok(())
 }
 
@@ -615,23 +627,53 @@ impl MediaStore {
                 })?;
                 Ok(json!(states.collect::<Result<Vec<_>>>()?))
             }
+            PluginGrantStates { plugin_ids } => {
+                for id in &plugin_ids {
+                    validate_scope(id, "default")?;
+                }
+                let mut statement = self.0.prepare(
+                    "SELECT requested.value, pref.enabled, COALESCE(rev.revision, 0)
+                     FROM json_each(?1) requested
+                     LEFT JOIN source_plugin_preference pref ON pref.plugin_id = requested.value
+                     LEFT JOIN plugin_revocation rev ON rev.plugin_id = requested.value
+                     ORDER BY requested.key",
+                )?;
+                let states = statement.query_map([json!(plugin_ids).to_string()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<bool>>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+                Ok(json!(states.collect::<Result<Vec<_>>>()?))
+            }
             SetPluginEnabled {
                 plugin_id,
                 enabled,
                 only_if_unset,
             } => {
-                self.0.execute(
+                let tx = self.0.transaction()?;
+                let changed = tx.execute(
                     "INSERT INTO source_plugin_preference (plugin_id, enabled) VALUES (?1, ?2)
                      ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled WHERE ?3 = 0",
                     params![plugin_id, enabled, only_if_unset],
                 )?;
+                if changed > 0 && !enabled {
+                    revoke_plugin(&tx, &plugin_id)?;
+                }
+                tx.commit()?;
                 Ok(Value::Null)
             }
             ResetPluginPreference { plugin_id } => {
-                self.0.execute(
+                let tx = self.0.transaction()?;
+                if tx.execute(
                     "DELETE FROM source_plugin_preference WHERE plugin_id = ?1",
-                    [plugin_id],
-                )?;
+                    [&plugin_id],
+                )? > 0
+                {
+                    revoke_plugin(&tx, &plugin_id)?;
+                }
+                tx.commit()?;
                 Ok(Value::Null)
             }
             NextWatchRevision => Ok(json!(self.next_watch_revision()?)),
@@ -847,6 +889,66 @@ impl MediaStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_grants_see_other_process_revocations_after_reenable_or_reset() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("windows.sqlite3");
+        let mut settings = MediaStore::open(&path).unwrap();
+        let mut private = MediaStore::open(&path).unwrap();
+        let mut snapshot = || {
+            private
+                .library_storage(LibraryStorageRequest::PluginGrantStates {
+                    plugin_ids: vec!["third-party".into(), "browser".into()],
+                })
+                .unwrap()
+        };
+        let set = |store: &mut MediaStore, enabled, only_if_unset| {
+            store.library_storage(LibraryStorageRequest::SetPluginEnabled {
+                plugin_id: "third-party".into(),
+                enabled,
+                only_if_unset,
+            })
+        };
+        assert_eq!(
+            snapshot(),
+            json!([["third-party", null, 0], ["browser", null, 0]])
+        );
+        set(&mut settings, true, false).unwrap();
+        set(&mut settings, false, true).unwrap();
+        assert_eq!(
+            snapshot(),
+            json!([["third-party", true, 0], ["browser", null, 0]])
+        );
+        set(&mut settings, false, false).unwrap();
+        set(&mut settings, true, false).unwrap();
+        assert_eq!(
+            snapshot(),
+            json!([["third-party", true, 1], ["browser", null, 0]])
+        );
+        settings
+            .library_storage(LibraryStorageRequest::ResetPluginPreference {
+                plugin_id: "third-party".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            snapshot(),
+            json!([["third-party", null, 2], ["browser", null, 0]])
+        );
+        set(&mut settings, true, false).unwrap();
+        settings
+            .0
+            .execute_batch(
+                "CREATE TRIGGER reject_revocation BEFORE UPDATE ON plugin_revocation
+             BEGIN SELECT RAISE(ABORT, 'storage failed'); END;",
+            )
+            .unwrap();
+        assert!(set(&mut settings, false, false).is_err());
+        assert_eq!(
+            snapshot(),
+            json!([["third-party", true, 2], ["browser", null, 0]])
+        );
+    }
 
     #[test]
     fn mirror_and_credentials_roll_back_together_on_storage_failure() {

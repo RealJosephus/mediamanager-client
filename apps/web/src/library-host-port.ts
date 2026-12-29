@@ -18,6 +18,7 @@ export type StorageCommand =
   | { operation: 'writeMusicQueue'; value: string }
   | { operation: 'listSlots'; enabledOnly?: boolean }
   | { operation: 'activeSlot' | 'pluginEnabledStates' | 'listUnsyncedWatchProgress' | 'watchSyncDestinations' }
+  | { operation: 'pluginGrantStates'; pluginIds: readonly string[] }
   | { operation: 'upsertSlot'; slot: ConnectionSlot }
   | { operation: 'setConnectionName'; slotId: string; name: string; original?: string }
   | ({ operation: 'confirmConnection'; capabilities?: ConnectionSlot['capabilities']; renewal?: ConnectionRenewal }

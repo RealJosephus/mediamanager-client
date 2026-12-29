@@ -2,6 +2,83 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
 import type { SourcePluginConnectContext } from '../../packages/plugin-sdk/src/index.ts';
+import { workspaceGrant } from '../../apps/web/src/workspace-grant.ts';
+
+test('a browser uses only enabled site players and a removed package cannot revive its old viewport', async () => {
+  const reads: string[] = [];
+  const delayed = Promise.withResolvers<string>();
+  const entry = (id: string, player = false, enabled = false) => ({
+    manifest: { id, name: id, slot: 'workspace', version: '1.0.0', entry: 'index.mjs',
+      defaultEnabled: enabled, requiredHostCapabilities: ['webEngine'],
+      ...(player ? { assets: ['watch.js', 'page.js', 'watch.css'],
+        webMatches: [{ matches: ['https://' + id + '.example/*'], jsAssets: ['watch.js', 'page.js'],
+          cssAssets: ['watch.css'], playerAdapter: 'watch.js', mediaHosts: ['cdn.example'] }] } : {}) },
+    async loadModule() { throw Error('A shared adapter must not start a site worker'); },
+    async readTextAsset(path: string) {
+      reads.push(id + '/' + path);
+      return path === 'watch.css' ? delayed.promise : id + ':' + path;
+    },
+  });
+  const browser = entry('independent-browser', false, true);
+  const site = entry('independent-site', true);
+  const other = entry('second-site', true);
+  const install = (...entries: typeof browser[]) => createPluginRuntimeRegistry(entries, {
+    availableHostCapabilities: new Set(['webEngine']),
+  });
+  const registry = install(browser, site, other);
+  const owner = new AbortController();
+  const open = () => workspaceGrant(registry, 'independent-browser', owner.signal);
+  const bare = open();
+  assert.deepEqual(bare.rules, []);
+  await assert.rejects(bare.read('independent-site/watch.js'), /forbidden/);
+  assert.throws(() => workspaceGrant(registry, 'independent-site', owner.signal), /unavailable/);
+  assert.deepEqual(reads, []);
+  await registry.setPluginEnabled('independent-site', true);
+  const active = open();
+  assert.deepEqual(active.rules.map(rule => rule.jsAssets), [['independent-site/watch.js']]);
+  assert.deepEqual(active.rules[0]?.cssAssets, ['independent-site/watch.css']);
+  await assert.rejects(active.read('independent-site/page.js'), /forbidden/);
+  await assert.rejects(active.read('second-site/watch.js'), /forbidden/);
+  assert.equal(await active.read('independent-site/watch.js'), 'independent-site:watch.js');
+  await registry.setPluginEnabled('second-site', true);
+  const both = open();
+  assert.equal(await both.read('second-site/watch.js'), 'second-site:watch.js');
+  const separate = workspaceGrant(registry, 'second-site', owner.signal);
+  assert.deepEqual(separate.rules, []);
+  const pending = active.read('independent-site/watch.css');
+  await registry.setPluginEnabled('independent-site', false);
+  await registry.setPluginEnabled('independent-site', true);
+  delayed.resolve('must not become visible');
+  await assert.rejects(pending);
+  assert.ok(active.signal.aborted && both.signal.aborted);
+  assert.ok(!bare.signal.aborted && !separate.signal.aborted);
+  await assert.rejects(active.read('independent-site/watch.js'));
+  const reactivated = open();
+  await registry.disposeAll();
+  const removed = install(browser);
+  assert.deepEqual(workspaceGrant(removed, 'independent-browser', owner.signal).rules, []);
+  await removed.disposeAll();
+  const replacement = install(browser, site);
+  await replacement.setPluginEnabled('independent-site', true);
+  const fresh = workspaceGrant(replacement, 'independent-browser', owner.signal);
+  assert.ok(reactivated.signal.aborted);
+  await assert.rejects(reactivated.read('independent-site/watch.js'));
+  assert.equal(await fresh.read('independent-site/watch.js'), 'independent-site:watch.js');
+  await fresh.verify(async ids => {
+    assert.deepEqual(ids, ['independent-browser', 'independent-site']);
+    return [['independent-browser', null, 0], ['independent-site', true, 3]];
+  });
+  await assert.rejects(fresh.verify(async () => [
+    ['independent-browser', null, 0], ['independent-site', true, 4],
+  ]), /revoked/);
+  assert.ok(fresh.signal.aborted);
+  const stale = workspaceGrant(replacement, 'independent-browser', owner.signal);
+  await assert.rejects(stale.verify(async () => [
+    ['independent-browser', null, 0], ['independent-site', null, 4],
+  ]), /revoked/);
+  assert.ok(stale.signal.aborted);
+  await replacement.disposeAll();
+});
 
 test('all general browsers keep their own tools and private window target regardless of package order', async () => {
   const entry = (id: string, overrides: Record<string, unknown> = {}) => ({

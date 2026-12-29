@@ -8,7 +8,7 @@ import { viewportMedia, type PagePresentation } from './viewport-media';
 import { createWebEngine, type SelectedDownload, type WebPresentation } from '@mediamanager/host-core/web-engine';
 import type { ScriptServices } from '@mediamanager/host-core/web-scripts';
 import { scriptHttp } from './native-script-http';
-import type { ScopedStorage, SourceFetch, WebDataRemoval, WebViewportMatchRule, WorkspaceDownloadItem, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
+import type { ScopedStorage, SourceFetch, WebDataRemoval, WorkspaceDownloadItem, WorkspacePlugin, WorkspaceSession } from '@mediamanager/plugin-sdk';
 import type { ViewportPolicy } from '@mediamanager/host-core/web-viewport';
 import { hostPluginStorage, type LibraryHost } from './library-host-port';
 import { openPluginWorker } from './library-source';
@@ -16,6 +16,7 @@ import { nativeWebStage } from './native-stage';
 import { browserPerformance } from './browser-performance';
 import { discoverWorkspaces } from './plugin-loader';
 import { providerChannel } from './provider-channel';
+import { workspaceGrant, type PluginGrantState } from './workspace-grant';
 import type { WorkspaceStart } from './workspace-worker';
 
 declare const __MM_SITE_PLAYER__: string;
@@ -128,30 +129,6 @@ export async function nativeWorkspaces(host: LibraryHost) {
     if (enabled !== undefined) await registry.setPluginEnabled(item.id, enabled);
   }
   const browser = () => registry.browserWorkspace(capabilities?.privateWindow ? capabilities.privateWorkspace ?? undefined : undefined);
-  // General browsers share only the packaged player adapters. Do not
-  // activate a site workspace, its browsing scripts or its authentication probe.
-  async function browserPlayer(locale: string, inlineVideo: boolean) {
-    const rules: WebViewportMatchRule[] = [];
-    const assets = new Map<string, () => Promise<string>>();
-    for (const source of list()) {
-      const { id } = source;
-      if (!source.manifest.webMatches?.some(rule => rule.playerAdapter && rule.mediaHosts?.length)) continue;
-      const reader = entries.find(record => (record.manifest as { id: string }).id === id)?.readTextAsset;
-      if (!reader) continue;
-      for (const rule of source.manifest.webMatches ?? []) {
-        if (!rule.playerAdapter || !rule.mediaHosts) continue;
-        const path = (name: string) => {
-          const key = id + '/' + name;
-          assets.set(key, () => reader(name));
-          return key;
-        };
-        const playerAdapter = path(rule.playerAdapter);
-        rules.push({ ...rule, playerAdapter, jsAssets: [playerAdapter], cssAssets: rule.cssAssets?.map(path) });
-      }
-    }
-    if (rules.length) return (await import('@mediamanager/host-core/web-viewport')).compileViewportPolicy(
-      rules, name => assets.get(name)!(), undefined, locale, __MM_SITE_PLAYER__, inlineVideo);
-  }
   return {
     list, browser,
     privateWindow: capabilities?.privateWindow === true,
@@ -161,11 +138,10 @@ export async function nativeWorkspaces(host: LibraryHost) {
       await host.storage({ operation: 'setPluginEnabled', pluginId, enabled });
       await registry.setPluginEnabled(pluginId, enabled);
     },
-    async open(pluginId: string, owner: AbortSignal, confirm: ScriptServices['confirm'], initialMedia?: string) {
+    async open(pluginId: string, owner: AbortSignal, confirm: ScriptServices['confirm'], initialMedia?: string, onRevoked?: () => void) {
       const entry = entries.find(e => (e.manifest as { id: string }).id === pluginId);
       const item = list().find(record => record.id === pluginId);
       if (!entry || !item?.enabled) throw Error('Workspace unavailable');
-      const signal = AbortSignal.any([owner, registry.workspaceLifetime(pluginId)]);
       const generalBrowser = registry.browserWorkspace(pluginId) === pluginId;
       if (capabilities?.privateWindow && browser() !== pluginId) throw Error('Workspace unavailable');
       if (initialMedia !== undefined && matchMediaLink(item.manifest.mediaLinks, initialMedia)?.input !== initialMedia) {
@@ -173,6 +149,13 @@ export async function nativeWorkspaces(host: LibraryHost) {
       }
       const stage = capabilities && item.manifest.requiredHostCapabilities?.includes('webEngine')
         ? nativeWebStage(pluginId + '::default') : undefined;
+      const grant = workspaceGrant(registry, pluginId, owner);
+      const { signal } = grant;
+      let timer: number | undefined;
+      async function verify() {
+        await grant.verify(ids => host.storage({ operation: 'pluginGrantStates', pluginIds: ids }) as Promise<PluginGrantState[]>);
+        if (!signal.aborted) timer = window.setTimeout(() => void verify().catch(() => {}), 1000);
+      }
       let activation: typeof registry | undefined, session: WorkspaceSession | undefined;
       let playback: ((tabId?: string, resume?: boolean) => Promise<void>) | undefined;
       let shaders: ReturnType<typeof openPluginWorker> | undefined;
@@ -181,23 +164,31 @@ export async function nativeWorkspaces(host: LibraryHost) {
         return closing ??= (async () => {
           shaders?.close();
           signal.removeEventListener('abort', abort);
+          clearTimeout(timer);
+          grant.close();
           const disposed = activation?.disposeAll();
           try { await playback?.(); }
           finally { await disposed; await stage?.close(); }
         })();
       }
-      function abort() { void shutdown().catch(() => {}); }
+      function abort() {
+        void shutdown().catch(() => {}).then(() => { if (!owner.aborted) onRevoked?.(); });
+      }
       signal.throwIfAborted();
       signal.addEventListener('abort', abort, { once: true });
       try {
+        if (capabilities?.privateWindow || capabilities?.privateWindows) await verify();
+        signal.throwIfAborted();
         await stage?.open();
         signal.throwIfAborted();
         const locale = resolvedUiLocale();
         const viewportPolicy = item.manifest.webMatches && await (await import('@mediamanager/host-core/web-viewport'))
           .compileViewportPolicy(item.manifest.webMatches, name => registry.readPluginTextAsset(pluginId, name),
             item.manifest.authProbe, locale, __MM_SITE_PLAYER__, capabilities?.inlineVideo);
-        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.documentScripts && generalBrowser
-          ? await browserPlayer(locale, capabilities.inlineVideo === true).catch(() => undefined) : undefined;
+        const browserPolicy: ViewportPolicy | undefined = stage && capabilities?.documentScripts && grant.rules.length
+          ? await (await import('@mediamanager/host-core/web-viewport')).compileViewportPolicy(
+            grant.rules, grant.read, undefined, locale, __MM_SITE_PLAYER__, capabilities.inlineVideo).catch(() => undefined) : undefined;
+        signal.throwIfAborted();
         const nativePlayback = (viewportPolicy ?? browserPolicy)?.playback;
         if (stage && nativePlayback) playback = (await import('./viewport-playback')).viewportPlayback(stage, nativePlayback);
         const video = stage && capabilities?.documentScripts && (await import('./viewport-frames')).viewportFrames(stage.exchange, signal, capabilities.webHeadset);

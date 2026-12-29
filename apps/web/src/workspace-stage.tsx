@@ -264,7 +264,9 @@ export function WorkspaceStage({ catalog, pluginId, initialMedia, style, onLeave
       source.addEventListener('abort', cancel, { once: true });
       setPrompts(items => [...items, { prompt, answer }]);
     });
-    void catalog.open(pluginId, signal, authorize, initialMedia).then(active => {
+    void catalog.open(pluginId, signal, authorize, initialMedia, () => {
+      if (!signal.aborted) { controller.abort(); onLeave(); }
+    }).then(active => {
       if (!signal.aborted) { owner.current = active; enqueue(); }
     }, reason => { if (!signal.aborted) setError(workspaceFailure(reason, 'workspace:openFailed')); });
     return () => { controller.abort(); owner.current = undefined; clearTimeout(timer); };

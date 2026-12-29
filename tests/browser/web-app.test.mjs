@@ -6759,16 +6759,23 @@ test('a private window uses the app palette without loading the account library'
   const page = await browser.newPage({ locale: 'en-US' });
   await page.addInitScript(() => {
     window.appTheme = 'light';
+    window.adapterRevision = 0;
     window.__TAURI_INTERNALS__ = { invoke: async (method, { request, action } = {}) => {
       if (method === 'window_caption') return action === 'attach' ? { platform: 'windows', maximized: false } : false;
       if (method === 'playback_status') return { title: null, paused: true, ended: false, time: 0, duration: 0 };
       if (method === 'library_storage') {
         if (request.operation === 'readPreference') return request.name === 'settings_theme' ? window.appTheme : null;
+        if (request.operation === 'pluginEnabledStates') return [['source-bilibili', true]];
+        if (request.operation === 'pluginGrantStates') {
+          window.adapterOwners = request.pluginIds;
+          return request.pluginIds.map(id => id === 'source-bilibili' ? [id, true, window.adapterRevision] : [id, null, 0]);
+        }
         if (request.operation === 'get' || request.operation === 'activeSlot') return null;
         return [];
       }
       if (method !== 'web_engine') throw Error('Unsupported ' + method);
       if (request.operation === 'capabilities') return { privateWindow: true, privateProfiles: true, namedProfiles: true, documentScripts: true };
+      if (request.operation === 'closePrivateWindow') window.privateClosed = true;
       if (request.operation === 'downloads') return [];
     } };
   });
@@ -6809,6 +6816,9 @@ test('a private window uses the app palette without loading the account library'
   await expectTheme('dark');
   await page.evaluate(() => window.dispatchEvent(new StorageEvent('storage', { key: 'mediamanager.theme', newValue: 'light' })));
   await expectTheme('light');
+  assert.deepEqual(await page.evaluate(() => window.adapterOwners), ['web-browser', 'source-bilibili']);
+  await page.evaluate(() => { window.adapterRevision++; });
+  await page.waitForFunction(() => window.privateClosed === true);
 });
 
 test('phone site toolbar hosts a single account-aware page without an address bar', { timeout: 50000 }, async t => {

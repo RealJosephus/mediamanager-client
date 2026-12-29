@@ -77,6 +77,14 @@ impl MediaStore {
             "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
         )?;
         connection.execute_batch(SCHEMA)?;
+        // A private browser runs in a separate process. Keep the revocation revision
+        // after removing the preference, so reset and re-enable cannot revive a page.
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS plugin_revocation (
+                plugin_id TEXT PRIMARY KEY NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0)
+             ) WITHOUT ROWID;",
+        )?;
         let store = Self(connection);
         let _ = store.clean_downloads();
         Ok(store)
