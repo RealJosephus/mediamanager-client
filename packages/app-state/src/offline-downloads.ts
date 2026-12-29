@@ -366,9 +366,9 @@ export class DownloadStore<Media> {
       const record = await this.read(key);
       if (record?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
       if (key.playbackRevision !== downloadRevision(record)) throw Error('download-changed');
-      const { itemId, type, providerIds } = record.item;
+      const { itemId, type, providerIds, seriesId, seasonId } = record.item;
       const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId, updatedAt = this.now();
-      await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId, mediaSourceId, updatedAt,
+      await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId, mediaSourceId, updatedAt, seriesId, seasonId,
         positionSeconds: Math.max(0, ended ? duration : position), durationSeconds: Math.max(0, duration), played: ended, synced: false });
       return { itemId, mediaSourceId, type, providerIds, updatedAt };
     });

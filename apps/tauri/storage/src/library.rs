@@ -134,6 +134,13 @@ pub enum LibraryStorageRequest {
         media_source_id: String,
         synced_up_to: i64,
     },
+    ApplyPlayedChange {
+        slot_id: String,
+        login_revision: i64,
+        item_id: String,
+        played: bool,
+        requested_at: i64,
+    },
     EnqueueWatchEvent {
         target_slot_id: String,
         origin_slot_id: String,
@@ -640,7 +647,7 @@ impl MediaStore {
             )?)),
             ListUnsyncedWatchProgress => {
                 let mut statement = self.0.prepare(
-                    "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced
+                    "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id
                      FROM watch_progress WHERE synced = 0 ORDER BY updated_at ASC",
                 )?;
                 let rows = statement.query_map([], WatchProgress::from_row)?;
@@ -656,6 +663,19 @@ impl MediaStore {
                     "UPDATE watch_progress SET synced = 1
                      WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3 AND updated_at <= ?4",
                     params![slot_id, item_id, media_source_id, synced_up_to],
+                )?;
+                Ok(Value::Null)
+            }
+            ApplyPlayedChange {
+                slot_id,
+                login_revision,
+                item_id,
+                played,
+                requested_at,
+            } => {
+                self.0.execute(
+                    "INSERT INTO played_change (slot_id, login_revision, item_id, played, requested_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![slot_id, login_revision, item_id, played, requested_at],
                 )?;
                 Ok(Value::Null)
             }

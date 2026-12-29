@@ -299,6 +299,73 @@ function sampleEdition() {
   return { client, selection, main, movie, card };
 }
 
+test('manual marks replace only acknowledged resume points in the current login, episode family and time window', async t => {
+  const { store, worker } = await fixture(t);
+  const { movie } = sampleEdition();
+  const downloads = worker();
+  const episode = { ...movie('first'), type: 'episode' as const, seriesId: 'show', seasonId: 's1' };
+  const original = downloadableEdition(episode)!;
+  const alternate = { ...original, versionId: 'other-file', mediaSourceId: 'other-stream' };
+  const otherSeason = { ...original, itemId: 'second', seasonId: 's2' };
+  const otherAccount = { ...original, slotId: 'bob' };
+  for (const file of [original, alternate, otherSeason, otherAccount]) {
+    await downloads.start(file, async () => full('original'), file);
+  }
+  const position = async (file: DownloadItem) => (await downloads.open(file)).item.position;
+  await downloads.savePosition((await downloads.open(original)).item, 29, 100, false);
+  const historical = { slotId: 'alice', itemId: 'removed', mediaSourceId: 'stream', seriesId: 'show', seasonId: 's1',
+    positionSeconds: 14, durationSeconds: 100, played: false, synced: false, updatedAt: 1 };
+  await store.upsertWatchProgress(historical);
+  const removed = () => store.getWatchProgress('alice', 'removed', 'stream');
+  for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('user', id);
+  let accept = false;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'fixture', name: 'Source', version: '1.0.0', slot: 'source', entry: 'source.mjs',
+      sourceCapabilities: ['playback', 'offlineDownload'] },
+    async connect() { throw Error('Unexpected sign-in'); },
+    async restore({ storage }) {
+      const userId = await storage.get('user');
+      assert.ok(userId);
+      return { userId, serverId: 'same-server', serverName: 'Server', accountKind: 'user', playable: true,
+        async openDownload() { throw Error('No transfer during a mark'); },
+        async setPlayed(id, played) {
+          assert.equal(userId, 'alice');
+          if (!accept) throw Error('refused');
+          if (id === 'show') await store.upsertWatchProgress({ ...historical, positionSeconds: 57, updatedAt: Date.now() + 1 });
+          episode.versions[0]!.position = 0;
+          assert.equal(played, id === 's1');
+        },
+        async details() { return episode; }, async signOut() {} };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore: store });
+  t.after(() => hub.close());
+  await hub.restorePersistedState();
+  const online = () => hub.details('first', undefined, 'alice');
+  await assert.rejects(hub.setPlayed('alice', 's1', true), /refused/);
+  await store.applyPlayedChange('alice', 1, 's1', true, Date.now());
+  assert.equal((await online()).position, 29);
+  assert.equal(await position(original), 29);
+  assert.equal(await position(alternate), 4);
+  assert.deepEqual(await removed(), historical);
+  accept = true;
+  await hub.setPlayed('alice', 's1', true);
+  assert.equal((await online()).position, 0);
+  assert.equal(await position(original), 0);
+  assert.equal(await position(alternate), 0);
+  assert.equal(await position(otherSeason), 4);
+  assert.equal((await removed())?.played, true);
+  assert.equal((await removed())?.synced, true);
+  assert.equal(await store.getWatchProgress('alice', 'first', 'other-file'), null);
+  assert.equal((await store.getWatchProgress('alice', 'first', 'other-stream'))?.played, true);
+  await hub.setPlayed('alice', 'show', false);
+  assert.equal((await store.getWatchProgress('alice', 'first', 'other-stream'))?.played, false);
+  assert.equal((await removed())?.positionSeconds, 57);
+  assert.equal((await removed())?.synced, false);
+  assert.equal(await position(otherSeason), 0);
+  assert.equal(await position(otherAccount), 4);
+});
+
 test('a recording in a library queue neither resumes nor replaces a private offline checkpoint', async t => {
   const { store } = await fixture(t);
   const { main, client } = sampleEdition();

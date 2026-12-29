@@ -22,6 +22,8 @@ export function downloadableEdition(movie: LibraryMovie): DownloadSelection | un
       commercialSkip: settings.commercialSkip, showSubtitlesOnSkipBack: settings.showSubtitlesOnSkipBack },
     extension: container === 'matroska' ? 'mkv' : container && /^[a-z0-9]+$/.test(container) ? container : undefined,
     type: movie.type, duration: version.duration, position: version.position,
+    ...movie.type === 'episode' && movie.seriesId && { seriesId: movie.seriesId },
+    ...movie.type === 'episode' && movie.seasonId && { seasonId: movie.seasonId },
     ...(Object.keys(providerIds).length && { providerIds }),
     segments: (version.segments ?? movie.segments)?.map(({ kind, start, end, label, inferredEnd }) => ({ kind, start, end, label, inferredEnd })),
     chapters: version.chapters.map(({ start, title }) => ({ start, title })) };

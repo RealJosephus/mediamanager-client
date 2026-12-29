@@ -96,6 +96,8 @@ export interface WatchProgressRecord {
   slotId: string;
   itemId: string;
   mediaSourceId: string;
+  seriesId?: string;
+  seasonId?: string;
   positionSeconds: number;
   durationSeconds: number;
   played: boolean;
@@ -398,9 +400,11 @@ export class ClientMediaStore {
     const updatedAt = record.updatedAt ?? this.#now();
     if (!Number.isFinite(updatedAt)) throw new Error('Invalid updatedAt: expected a finite timestamp.');
     await this.#db.run(
-      `INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+      `INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
        ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
+         series_id = COALESCE(excluded.series_id, watch_progress.series_id),
+         season_id = COALESCE(excluded.season_id, watch_progress.season_id),
          position_seconds = excluded.position_seconds,
          duration_seconds = excluded.duration_seconds,
          played = excluded.played,
@@ -411,13 +415,14 @@ export class ClientMediaStore {
       [
         record.slotId, record.itemId, record.mediaSourceId,
         record.positionSeconds, record.durationSeconds, record.played ? 1 : 0, updatedAt, record.synced ? 1 : 0,
+        record.seriesId ?? null, record.seasonId ?? null,
       ],
     );
   }
 
   async getWatchProgress(slotId: string, itemId: string, mediaSourceId: string): Promise<WatchProgressRecord | null> {
     const rows = await this.#db.query(
-      `SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced
+      `SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id
        FROM watch_progress WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3`,
       [slotId, itemId, mediaSourceId],
     );
@@ -427,6 +432,8 @@ export class ClientMediaStore {
       slotId: String(row.slot_id),
       itemId: String(row.item_id),
       mediaSourceId: String(row.media_source_id),
+      ...row.series_id != null && { seriesId: String(row.series_id) },
+      ...row.season_id != null && { seasonId: String(row.season_id) },
       positionSeconds: Number(row.position_seconds),
       durationSeconds: Number(row.duration_seconds),
       played: Number(row.played) === 1,
@@ -437,13 +444,15 @@ export class ClientMediaStore {
 
   async listUnsyncedWatchProgress(): Promise<WatchProgressRecord[]> {
     const rows = await this.#db.query(
-      `SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced
+      `SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id
        FROM watch_progress WHERE synced = 0 ORDER BY updated_at ASC`,
     );
     return rows.map(row => ({
       slotId: String(row.slot_id),
       itemId: String(row.item_id),
       mediaSourceId: String(row.media_source_id),
+      ...row.series_id != null && { seriesId: String(row.series_id) },
+      ...row.season_id != null && { seasonId: String(row.season_id) },
       positionSeconds: Number(row.position_seconds),
       durationSeconds: Number(row.duration_seconds),
       played: Number(row.played) === 1,
@@ -457,6 +466,13 @@ export class ClientMediaStore {
       `UPDATE watch_progress SET synced = 1
        WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3 AND updated_at <= ?4`,
       [slotId, itemId, mediaSourceId, syncedUpTo],
+    );
+  }
+
+  async applyPlayedChange(slotId: string, loginRevision: number, itemId: string, played: boolean, requestedAt: number): Promise<void> {
+    await this.#db.run(
+      'INSERT INTO played_change (slot_id, login_revision, item_id, played, requested_at) VALUES (?1, ?2, ?3, ?4, ?5)',
+      [slotId, loginRevision, itemId, played ? 1 : 0, requestedAt],
     );
   }
 
@@ -608,7 +624,7 @@ export type LibraryPersistence = Pick<ClientMediaStore, 'listConnectionSlots' | 
   | 'readMusicQueue' | 'writeMusicQueue' | 'readQualityDefaults' | 'writeQualityDefaults'
   | 'swapConnectionPriorities' | 'activeSlot' | 'setActiveSlot' | 'listPluginEnabledStates' | 'setPluginEnabled' | 'resetPluginPreference'
   | 'linkPlaybackPlugin' | 'scopedPluginStorage' | 'clearPluginStorage' | 'upsertWatchProgress' | 'getWatchProgress' | 'listUnsyncedWatchProgress'
-  | 'markWatchProgressSynced' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
+  | 'markWatchProgressSynced' | 'applyPlayedChange' | 'enqueueWatchEvent' | 'pendingWatchEvents' | 'acknowledgeWatchEvents'
   | 'watchSyncDestinations' | 'setWatchSyncDestination' | 'confirmConnection'>
   & { upsertConnectionSlot(slot: ConnectionSlot): Promise<void> };
 

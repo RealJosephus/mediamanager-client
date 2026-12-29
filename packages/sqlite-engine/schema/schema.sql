@@ -119,6 +119,8 @@ CREATE TABLE IF NOT EXISTS watch_progress (
     slot_id TEXT NOT NULL CHECK (length(slot_id) > 0),
     item_id TEXT NOT NULL CHECK (length(item_id) > 0),
     media_source_id TEXT NOT NULL CHECK (length(media_source_id) > 0),
+    series_id TEXT,
+    season_id TEXT,
     position_seconds REAL NOT NULL CHECK (position_seconds >= 0),
     duration_seconds REAL NOT NULL CHECK (duration_seconds >= 0),
     played INTEGER NOT NULL DEFAULT 0 CHECK (played IN (0, 1)),
@@ -167,6 +169,35 @@ CREATE TABLE IF NOT EXISTS offline_download (
 
 CREATE TRIGGER IF NOT EXISTS cleanup_offline_download AFTER DELETE ON connection_slot BEGIN
     DELETE FROM offline_download WHERE slot_id = OLD.slot_id;
+END;
+
+-- A successful manual mark clears every applicable resume point, including
+-- positions supplied with a download that has never been played locally.
+-- Recheck the login and preserve newer playback in the same statement.
+CREATE VIEW IF NOT EXISTS played_change AS
+    SELECT slot_id, login_revision, NULL AS item_id, NULL AS played, NULL AS requested_at
+    FROM enabled_connection WHERE 0;
+
+CREATE TRIGGER IF NOT EXISTS apply_played_change INSTEAD OF INSERT ON played_change
+WHEN EXISTS (SELECT 1 FROM enabled_connection
+             WHERE slot_id = NEW.slot_id AND login_revision = NEW.login_revision)
+BEGIN
+    UPDATE watch_progress SET position_seconds = 0, played = NEW.played, updated_at = NEW.requested_at, synced = 1
+    WHERE slot_id = NEW.slot_id AND updated_at <= NEW.requested_at
+      AND NEW.item_id IN (item_id, series_id, season_id);
+
+    INSERT INTO watch_progress (slot_id, item_id, media_source_id, series_id, season_id,
+                                position_seconds, duration_seconds, played, updated_at, synced)
+    SELECT slot_id, item_id, COALESCE(json_extract(manifest, '$.item.mediaSourceId'), version_id),
+           json_extract(manifest, '$.item.seriesId'), json_extract(manifest, '$.item.seasonId'),
+           0, json_extract(manifest, '$.item.duration'), NEW.played, NEW.requested_at, 1
+    FROM offline_download
+    WHERE slot_id = NEW.slot_id AND json_valid(manifest)
+      AND NEW.item_id IN (item_id, json_extract(manifest, '$.item.seriesId'),
+                          json_extract(manifest, '$.item.seasonId'), json_extract(manifest, '$.item.part.root.itemId'))
+    ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
+        position_seconds = 0, played = excluded.played, updated_at = excluded.updated_at, synced = 1
+    WHERE watch_progress.updated_at <= excluded.updated_at;
 END;
 
 CREATE TABLE IF NOT EXISTS library_preference (

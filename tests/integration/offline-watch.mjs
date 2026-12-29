@@ -75,6 +75,17 @@ export async function verifyOfflineHistory(t, { freshInstance, provision, addres
     assert.equal(completed.updatedAt, playbackTime);
     assert.ok(completed.eventId > entry.playback.eventId);
     assert.deepEqual([completed.positionSeconds, completed.played], [60, true]);
+    await downloads.position(saved.item, 25, 60, false);
+    const readDetail = () => hub.details(movie, undefined, origin.slotId);
+    assert.equal((await readDetail()).position, 25);
+    for (const played of [true, false]) {
+      await hub.setPlayed(origin.slotId, movie, played);
+      const marked = await readDetail();
+      assert.equal(marked.played, played);
+      assert.equal(marked.position, 0);
+      assert.equal((await downloads.open(item)).item.position, 0);
+    }
+    await hub.flushWatchQueue();
     assert.equal((await store.pendingWatchEvents(selected.slotId)).length, 0);
     assert.equal(requests.filter(row => row.method === 'POST' && row.path.endsWith('/ExternalWatchHistory')).length, 2);
     assert.ok(!originRequests().some(row => /\/PlaybackInfo$|\/Sessions\/Playing|\/ExternalWatchHistory/.test(row.path)));

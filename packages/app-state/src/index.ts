@@ -10,6 +10,8 @@ export interface WatchProgressMutation {
   originSlot: ConnectionSlot;
   itemId: string;
   mediaSourceId: string;
+  seriesId?: string;
+  seasonId?: string;
   domain: MediaDomain;
   providerIds?: ProviderIds;
   editionKey?: string;
@@ -64,6 +66,8 @@ export class WatchSyncEngine {
       slotId: mutation.originSlot.slotId,
       itemId: mutation.itemId,
       mediaSourceId: mutation.mediaSourceId,
+      ...mutation.seriesId && { seriesId: mutation.seriesId },
+      ...mutation.seasonId && { seasonId: mutation.seasonId },
       positionSeconds: mutation.positionSeconds,
       durationSeconds: mutation.durationSeconds,
       played: mutation.played,

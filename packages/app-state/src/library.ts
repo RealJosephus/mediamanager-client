@@ -130,7 +130,7 @@ export type LibraryStream = SourcePreparedStream & { slotId?: string; renewable?
   accessSignal?: AbortSignal;
   preferredTier?: SourcePrepareOptions['preferredTier'] };
 export type LibraryBook = SourceBookManifest & BookState & { slotId: string; readingId: string; signal: AbortSignal };
-type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played'>;
+type WatchItem = Pick<SourceVideoDetail, 'type' | 'providerIds' | 'duration' | 'played' | 'seriesId' | 'seasonId'>;
 type WatchOptions = SourcePrepareOptions & { slotId?: string; watchItem?: WatchItem };
 
 function playbackMilliseconds(value: number) {
@@ -928,6 +928,7 @@ export function createLibraryHub(
   function watchMutation(slot: ConnectionSlot, itemId: string, versionId: string, item: WatchItem,
     positionSeconds: number, played: boolean, updatedAt = Date.now()): WatchProgressMutation {
     return { originSlot: slot, itemId, mediaSourceId: versionId, editionKey: versionId, domain: item.type,
+      ...item.type === 'episode' && { seriesId: item.seriesId, seasonId: item.seasonId },
       providerIds: item.providerIds, positionSeconds,
       durationSeconds: Number.isFinite(item.duration) ? Math.max(0, item.duration) : 0, played, updatedAt };
   }
@@ -2235,9 +2236,11 @@ export function createLibraryHub(
       });
     },
     async setPlayed(slotId: string, itemId: string, played: boolean) {
-      const session = requirePlayable(slotId).session;
+      const { session, slot } = requirePlayable(slotId);
       if (!session.setPlayed) throw new Error('unsupported');
+      const requestedAt = Date.now();
       await withPersonalAccess(slotId, 'online', () => session.setPlayed!(itemId, played));
+      await mediaStore?.applyPlayedChange(slotId, slot.loginRevision ?? 0, itemId, played, requestedAt);
     },
     setCardFavorite(slotId: string, card: Pick<SourceMediaCard, 'id' | 'kind' | 'versionId'>, favorite: boolean) {
       return changeFavorite(slotId, card, favorite);

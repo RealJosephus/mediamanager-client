@@ -168,6 +168,10 @@ pub struct DownloadItem {
     #[serde(rename = "type")]
     media_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    series_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    season_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     provider_ids: Option<ProviderIds>,
     duration: f64,
     pub position: f64,
@@ -768,6 +772,8 @@ impl MediaStore {
             slot_id: key.slot_id.clone(),
             item_id: key.item_id.clone(),
             media_source_id: stream.clone(),
+            series_id: item.series_id,
+            season_id: item.season_id,
             position_seconds: if ended { duration } else { position },
             duration_seconds: duration,
             played: ended,
@@ -1049,6 +1055,53 @@ mod tests {
         assert_eq!(db.list_downloads("a").unwrap(), json!([]));
     }
 
+    #[test]
+    fn manual_marks_cover_downloaded_episodes_and_preserve_newer_native_progress() {
+        let (_dir, mut db, key) = fixture();
+        let mut original = item(&key);
+        original.media_type = "episode".into();
+        original.media_source_id = Some("stream".into());
+        original.season_id = Some("s1".into());
+        original.series_id = Some("show".into());
+        original.position = 12.;
+        let task = db
+            .claim_download(key.clone(), DownloadIntent::Save(Box::new(original)))
+            .unwrap()
+            .unwrap();
+        db.begin_response(&task, false, Some(4), None).unwrap();
+        db.append_download(&task, b"file").unwrap();
+        db.store_download(&task).unwrap();
+        db.prepare_download(&task).unwrap();
+        let (_, initial, revision) = db.open_download(&key).unwrap();
+        assert_eq!(initial.position, 12.);
+        let mark = |db: &mut MediaStore, id: &str, played: bool, time: i64| {
+            db.library_storage(
+                serde_json::from_value(json!({
+                    "operation":"applyPlayedChange", "slotId":"a", "loginRevision":0,
+                    "itemId":id, "played":played, "requestedAt":time
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        mark(&mut db, "s1", true, 10);
+        assert_eq!(db.open_download(&key).unwrap().1.position, 0.);
+        assert!(
+            db.watch_progress("a", "movie", "stream")
+                .unwrap()
+                .unwrap()
+                .played
+        );
+        db.save_download_position(&key, &revision, 23., 50., false, 30)
+            .unwrap();
+        mark(&mut db, "show", false, 20);
+        assert_eq!(db.open_download(&key).unwrap().1.position, 23.);
+        mark(&mut db, "show", false, 40);
+        let progress = db.watch_progress("a", "movie", "stream").unwrap().unwrap();
+        assert_eq!(progress.series_id.as_deref(), Some("show"));
+        assert!(progress.synced && !progress.played);
+        assert_eq!(db.open_download(&key).unwrap().1.position, 0.);
+    }
     #[test]
     fn account_pause_keeps_resumable_bytes_and_rejects_late_native_writes() {
         let (dir, db, key) = fixture();

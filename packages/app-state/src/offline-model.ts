@@ -21,6 +21,8 @@ export interface DownloadItem extends DownloadKey {
   edition: string;
   extension?: string;
   type: SourceVideoDetail['type'];
+  seriesId?: string;
+  seasonId?: string;
   providerIds?: SourceVideoDetail['providerIds'];
   duration: number;
   position: number;

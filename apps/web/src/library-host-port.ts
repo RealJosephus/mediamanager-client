@@ -29,6 +29,7 @@ export type StorageCommand =
   | { operation: 'upsertWatchProgress'; progress: WatchProgressRecord }
   | ({ operation: 'getWatchProgress' } & WatchProgressKey)
   | ({ operation: 'markWatchProgressSynced'; syncedUpTo: number } & WatchProgressKey)
+  | { operation: 'applyPlayedChange'; slotId: string; loginRevision: number; itemId: string; played: boolean; requestedAt: number }
   | { operation: 'enqueueWatchEvent'; targetSlotId: string; originSlotId: string; eventId: string; updatedAt: number; payload: string }
   | { operation: 'pendingWatchEvents'; targetSlotId: string; originSlotIds?: readonly string[] }
   | { operation: 'acknowledgeWatchEvents'; targetSlotId: string; eventIds: readonly string[] }
@@ -209,6 +210,8 @@ export function libraryServicesFromPort(port: MessagePort) {
     listUnsyncedWatchProgress: () => call({ operation: 'listUnsyncedWatchProgress' }),
     markWatchProgressSynced: (slotId, itemId, mediaSourceId, syncedUpTo) =>
       call({ operation: 'markWatchProgressSynced', slotId, itemId, mediaSourceId, syncedUpTo }),
+    applyPlayedChange: (slotId, loginRevision, itemId, played, requestedAt) =>
+      call({ operation: 'applyPlayedChange', slotId, loginRevision, itemId, played, requestedAt }),
     enqueueWatchEvent: (targetSlotId, originSlotId, event) => call({ operation: 'enqueueWatchEvent', targetSlotId, originSlotId,
       eventId: event.eventId, updatedAt: event.updatedAt, payload: JSON.stringify(event) }),
     pendingWatchEvents: (targetSlotId, originSlotIds) => call({ operation: 'pendingWatchEvents', targetSlotId, originSlotIds }),

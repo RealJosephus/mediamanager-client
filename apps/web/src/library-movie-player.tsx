@@ -707,7 +707,8 @@ export function LibraryMoviePlayer({ movie, autoplay, source, release, disabled,
               videoCodecs: profile.videoCodecs.filter(codec => limits.videoCodecs.includes(codec)) })) : playback.directVideoProfiles,
             videoLimits: limits,
             slotId: movie.slotId,
-            watchItem: movie.type === 'recording' ? undefined : { type: movie.type, providerIds: movie.providerIds, duration: movie.duration, played: movie.played },
+            watchItem: movie.type === 'recording' ? undefined : { type: movie.type, providerIds: movie.providerIds,
+              duration: movie.duration, played: movie.played, seriesId: movie.seriesId, seasonId: movie.seasonId },
           }), () => signal.aborted);
         active.stream = prepared;
         // H-37: If exit/abort happened while prepare() was in flight, immediately stop the newly negotiated session once.

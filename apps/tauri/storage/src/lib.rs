@@ -39,6 +39,10 @@ pub struct WatchProgress {
     pub slot_id: String,
     pub item_id: String,
     pub media_source_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub series_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub season_id: Option<String>,
     pub position_seconds: f64,
     pub duration_seconds: f64,
     pub played: bool,
@@ -57,6 +61,8 @@ impl WatchProgress {
             played: row.get(5)?,
             updated_at: row.get(6)?,
             synced: row.get(7)?,
+            series_id: row.get(8)?,
+            season_id: row.get(9)?,
         })
     }
 }
@@ -156,9 +162,11 @@ impl MediaStore {
             ));
         }
         self.0.execute(
-            "INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO watch_progress (slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(slot_id, item_id, media_source_id) DO UPDATE SET
+             series_id = COALESCE(excluded.series_id, watch_progress.series_id),
+             season_id = COALESCE(excluded.season_id, watch_progress.season_id),
              position_seconds = excluded.position_seconds,
              duration_seconds = excluded.duration_seconds,
              played = excluded.played,
@@ -175,6 +183,8 @@ impl MediaStore {
                 progress.played,
                 progress.updated_at,
                 progress.synced,
+                progress.series_id,
+                progress.season_id,
             ],
         )?;
         Ok(())
@@ -188,7 +198,7 @@ impl MediaStore {
     ) -> Result<Option<WatchProgress>> {
         self.0
             .query_row(
-                "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced
+                "SELECT slot_id, item_id, media_source_id, position_seconds, duration_seconds, played, updated_at, synced, series_id, season_id
                  FROM watch_progress WHERE slot_id = ?1 AND item_id = ?2 AND media_source_id = ?3",
                 params![slot_id, item_id, media_source_id],
                 WatchProgress::from_row,
@@ -397,6 +407,8 @@ mod tests {
             slot_id: "mm-1".into(),
             item_id: "movie-1".into(),
             media_source_id: "cut-a".into(),
+            series_id: None,
+            season_id: None,
             position_seconds: 42.5,
             duration_seconds: 120.0,
             played: false,
