@@ -1,6 +1,7 @@
 // @ts-check
 import { readConfiguration, strongETag, writeConfiguration } from '../media-browser-configuration.mjs';
 import { channelAdministration } from '../media-browser-channels.mjs';
+import { MetadataReadConflict } from '../metadata-review.mjs';
 
 // On the native API these locks travel as Int32 values, including in NFOs.
 export const metadataLockIds = Object.freeze({
@@ -30,7 +31,10 @@ function checkedWrite(request, tag) {
     headers.set('If-Match', tag);
     try { return await request(target, { ...options, headers }); }
     catch (error) {
-      if (/** @type {{status?: number}} */ (error)?.status === 412) throw new Error('configuration-changed');
+      if (/** @type {{status?: number}} */ (error)?.status === 412) {
+        if (options?.method === 'GET') throw new MetadataReadConflict();
+        throw new Error('configuration-changed');
+      }
       throw error;
     }
   };

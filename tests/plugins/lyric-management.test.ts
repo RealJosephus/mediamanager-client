@@ -137,11 +137,23 @@ function setup(manager: boolean) {
   const downloads = results.map(row => ({ id: row.Id, lyrics: structuredClone(row.Lyrics) }));
   const previews: string[] = [];
   const writes: unknown[] = [];
+  const checks = { reads: 0, conflicts: 0, rejectWrite: false };
   let present = true;
   const request: Parameters<typeof adminOperations>[0] = async (path, init) => {
     if (path === 'Users/' + user) return Response.json(account);
     if (path === 'Users/' + user + '/Items/' + id) return Response.json(song);
-    if (path === 'Items/' + id + '/MetadataEditor') return Response.json({}, { headers: { ETag: '"song-etag-0142"' } });
+    if (path === 'Items/' + id + '/MetadataEditor') {
+      if (init?.method === 'GET') {
+        assert.equal(new Headers(init.headers).get('if-match'), '"song-etag-0142"');
+        checks.reads++;
+        if (checks.conflicts > 0) {
+          checks.conflicts--;
+          data.Lyrics[0]!.Text = 'Refreshed by scan';
+          throw Object.assign(Error('request'), { status: 412 });
+        }
+      }
+      return Response.json({}, { headers: { ETag: '"song-etag-0142"' } });
+    }
     if (path === remote) return Response.json(results);
     if (path.startsWith('Providers/Lyrics/')) {
       assert.equal(init?.cache, 'no-store');
@@ -159,6 +171,7 @@ function setup(manager: boolean) {
     const headers = new Headers(init.headers);
     assert.equal(headers.get('if-match'), manager ? '"song-etag-0142"' : null);
     writes.push([path, init.method, headers.get('content-type'), init.body instanceof ArrayBuffer ? Buffer.from(init.body) : init.body]);
+    if (checks.rejectWrite) throw Object.assign(Error('request'), { status: 412 });
     present = init.method !== 'DELETE';
     return present ? Response.json(data) : new Response(null, { status: 204 });
   };
@@ -171,8 +184,32 @@ function setup(manager: boolean) {
     const fields = state.schema.sections[0]!.fields;
     return { fields, act: (name: string, values = {}) => editor.performAdminAction(name, values, state.baselineSnapshot) };
   }
-  return { open, results, account, data, writes, song, downloads, previews };
+  return { open, results, account, data, writes, song, downloads, previews, checks };
 }
+
+test('MediaManager discards a torn initial lyrics read once and never replays navigation or writes', async () => {
+  const { open, checks, writes } = setup(true);
+  checks.conflicts = 1;
+  const initial = await open();
+  assert.equal(checks.reads, 2);
+  assert.equal(initial.fields.find(row => row.id === 'line0')!.description, 'Refreshed by scan');
+  await initial.act('nextLyrics');
+  checks.conflicts = 1;
+  await assert.rejects(open(), /configuration-changed/);
+  assert.equal(checks.reads, 3);
+  checks.conflicts = 2;
+  await assert.rejects(open(), /configuration-changed/);
+  assert.equal(checks.reads, 5);
+  const current = await open();
+  checks.conflicts = 1;
+  await assert.rejects(current.act('deleteLyrics'), /configuration-changed/);
+  assert.equal(checks.reads, 7);
+  assert.deepEqual(writes, []);
+  checks.rejectWrite = true;
+  await assert.rejects((await open()).act('deleteLyrics'), /configuration-changed/);
+  assert.equal(checks.reads, 9);
+  assert.deepEqual(writes, [[local, 'DELETE', null, undefined]]);
+});
 
 for (const manager of [false, true]) {
   const label = manager ? 'MediaManager' : 'Jellyfin';

@@ -1,5 +1,6 @@
 // @ts-check
 
+import { openMetadataSnapshot } from './metadata-review.mjs';
 import { publicUrl } from './artwork-remote.mjs';
 import { readInt64Field, writeInt64Field } from './media-browser-configuration.mjs';
 import { action } from './media-browser-controls.mjs';
@@ -73,7 +74,7 @@ export function identificationEditor(tr, request, authorize, linked, reviewConfi
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
     const position = next?.page === page ? next : undefined;
     next = undefined;
-    const { title, type, providers, version } = await inspect(id);
+    const { title, type, providers, version } = await openMetadataSnapshot(position, () => inspect(id));
     if (position && position.version !== version) throw new Error('configuration-changed');
     const year = type !== 'Person' && type !== 'BoxSet';
     /** @type {Row} */

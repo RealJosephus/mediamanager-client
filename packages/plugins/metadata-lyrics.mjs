@@ -1,5 +1,6 @@
 // @ts-check
 
+import { openMetadataSnapshot } from './metadata-review.mjs';
 import { attachmentBytes, fileAttachment } from '../plugin-sdk/src/file-data.ts';
 import { action } from './media-browser-controls.mjs';
 import { sameSetting } from './media-browser-configuration.mjs';
@@ -137,7 +138,7 @@ export function lyricEditor(tr, request, authorize, reviewConfiguration, native 
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
     const position = next?.page === page ? next : undefined;
     next = undefined;
-    const { current, version, title, remote } = await inspect(id);
+    const { current, version, title, remote } = await openMetadataSnapshot(position, () => inspect(id));
     if (position && position.version !== version) throw new Error('configuration-changed');
     /** @type {Cursor} */
     const cursor = position ?? { page, version, start: 0 };

@@ -1,5 +1,6 @@
 // @ts-check
 
+import { openMetadataSnapshot } from './metadata-review.mjs';
 import { fileAttachment } from '../plugin-sdk/src/file-data.ts';
 import { action } from './media-browser-controls.mjs';
 import { subtitlePage, subtitlePrefix as prefix, validMetadataId } from './metadata-page.mjs';
@@ -98,7 +99,7 @@ export function subtitleEditor(tr, request, authorize, linked, reviewConfigurati
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
     const pending = next?.page === page ? next : undefined;
     next = undefined;
-    const { title, type, target, version, choices, sourceId, tracks, download, remove } = await inspect(id);
+    const { title, type, target, version, choices, sourceId, tracks, download, remove } = await openMetadataSnapshot(pending, () => inspect(id));
     if (pending && (pending.version !== version || !download)) throw new Error('configuration-changed');
     const search = pending?.search;
     /** @type {Section[]} */

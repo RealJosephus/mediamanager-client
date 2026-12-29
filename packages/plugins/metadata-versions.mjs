@@ -1,5 +1,6 @@
 // @ts-check
 
+import { openMetadataSnapshot } from './metadata-review.mjs';
 import { action } from './media-browser-controls.mjs';
 import { metadataPage, validMetadataId } from './metadata-page.mjs';
 import { records, text } from './metadata-values.mjs';
@@ -89,8 +90,10 @@ export function versionEditor(tr, request, authorize, linked, reviewConfiguratio
     if (!owns(page) || !validMetadataId(id)) throw new Error('forbidden');
     const position = next?.page === page ? next : undefined;
     next = undefined;
-    const user = await authorize();
-    const item = await inspect(user, id);
+    const { user, item } = await openMetadataSnapshot(position, async () => {
+      const user = await authorize();
+      return { user, item: await inspect(user, id) };
+    });
     if (position && position.version !== item.version) throw new Error('configuration-changed');
     /** @type {Cursor} */
     const cursor = position ?? { page, version: item.version, query: '', selected: new Map() };

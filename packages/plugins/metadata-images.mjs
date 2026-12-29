@@ -1,5 +1,6 @@
 // @ts-check
 
+import { openMetadataSnapshot } from './metadata-review.mjs';
 import { readArtwork, uploadImage } from './artwork-data.mjs';
 import { artworkFields } from './artwork-fields.mjs';
 import { remoteArtwork } from './artwork-remote.mjs';
@@ -65,7 +66,7 @@ export function imageEditor(tr, request, authorize, linked, reviewConfiguration)
     if (!owns(page) || !validMetadataId(id) || other.length || (mode !== undefined && mode !== 'online')) throw new Error('forbidden');
     const cursor = next?.page === page ? next : undefined;
     next = undefined;
-    const { rows, path, title, version, resource, original } = await inspect(id);
+    const { rows, path, title, version, resource, original } = await openMetadataSnapshot(cursor, () => inspect(id));
     const local = mode ? undefined : artworkFields(tr, rows, cursor?.offset ?? 0, title, original);
     const online = mode ? await remoteArtwork(tr, request, resource, title, cursor?.search, original) : undefined;
     return { page, id, path, version, local, online, search: cursor?.search, used: false,
