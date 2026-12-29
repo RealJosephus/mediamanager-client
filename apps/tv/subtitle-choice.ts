@@ -1,3 +1,4 @@
+import { acceptsVideoChoices } from '@mediamanager/app-state/video';
 import { checkedSubtitlePair, defaultSubtitleLayout, type SubtitlePair } from '../../packages/app-state/src/subtitle-layout.ts';
 import type { StreamPlayback, TrackDelays } from './stream-playback.ts';
 
@@ -10,7 +11,7 @@ type Hub = { subtitlePair(id: string, value?: SubtitlePair | null): Promise<Subt
  * edition, even if another edition reuses all of their IDs. Tuners and stand-alone
  * recordings have no library preference store, but obey the same binding rules. */
 export async function openDecoderChoice(hub: Hub | undefined, stream: Binding, request: Request) {
-  const changed = request.mediaSourceId !== undefined && request.mediaSourceId !== stream.mediaSourceId;
+  const changed = !acceptsVideoChoices(request.mediaSourceId, stream.mediaSourceId);
   const restoreAudio = changed ? undefined : request.audioStreamIndex;
   const restoreRendition = changed ? undefined : request.rendition;
   let restoreSubtitle = changed ? undefined : request.subtitleStreamIndex;

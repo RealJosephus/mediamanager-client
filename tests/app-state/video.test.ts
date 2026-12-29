@@ -7,7 +7,7 @@ import { applyLocaleEnvironment, diagnosticValue, i18n, message } from '../../pa
 import { listMemberCaption, nextPlaylistVideo, playlistSequence, playlistVideoDetail } from '../../packages/app-state/src/playlists.ts';
 import type { SourceListMember, SourceMediaList } from '../../packages/plugin-sdk/src/index.ts';
 import type { LibraryEpisode, LibraryMovie } from '../../packages/app-state/src/library.ts';
-import { diagnosticId, initialVideoTracks, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
+import { acceptsVideoChoices, diagnosticId, initialVideoTracks, mediaFailureCode, playbackFailure, playbackFailureText, retryTranscode, serverStreamFallback, streamMetrics, subtitleTrackLabels } from '../../packages/app-state/src/video.ts';
 import { discoveryVideo, discoveryWork, episodeHeading, episodeLabels, episodeSeasons, mediaHeading, playbackEpisodes, refreshEditedVideo, seasonHeading, seasonPlayedAction, videoActions, workTerms } from '../../packages/app-state/src/video.ts';
 
 test('opening a video prefers explicit choices and limits account defaults to the current edition', () => {
@@ -18,6 +18,14 @@ test('opening a video prefers explicit choices and limits account defaults to th
   assert.deepEqual(initialVideoTracks({ ...stream, audioIndices: [1, 2], subtitleIndices: [3] }), { audio: undefined, subtitle: undefined });
   assert.deepEqual(initialVideoTracks({ ...stream, playMethod: 'Transcode' }), { audio: undefined, subtitle: 7 });
   assert.deepEqual(initialVideoTracks({ ...stream, playMethod: 'DirectStream' }, { subtitle: 2 }), { audio: undefined, subtitle: 2 });
+  const explicit = { audio: 1, subtitle: -1 };
+  for (const id of ['cut-B', 'CUT-A', 'cutA', undefined]) {
+    assert.deepEqual(initialVideoTracks(stream, acceptsVideoChoices('cut-A', id) ? explicit : undefined),
+      { audio: 5, subtitle: 7 });
+  }
+  for (const requested of ['cut-A', undefined]) {
+    assert.deepEqual(initialVideoTracks(stream, acceptsVideoChoices(requested, 'cut-A') ? explicit : undefined), explicit);
+  }
 });
 
 test('returning from a split follows only the verified alternate, on the same connection and stream', async () => {

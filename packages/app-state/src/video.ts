@@ -10,6 +10,12 @@ import { sourceLabels } from './accounts.ts';
 export type VideoClient = Pick<ReturnType<typeof createLibraryHub>, 'details' | 'videoExtras'>;
 export type Preselection = { audio?: number; subtitle?: number };
 
+/** Source indices, manifest tracks and rendition IDs only describe one
+ * edition. An unlisted title can learn that identity on its first open. */
+export function acceptsVideoChoices(expected: string | undefined, actual: string | undefined) {
+  return expected === undefined || actual === expected;
+}
+
 export function trailerLinks(entries: SourceCatalogDetail['remoteTrailers'], untitled: string) {
   const seen = new Set<string>();
   const links: { url: string; title: string }[] = [];
