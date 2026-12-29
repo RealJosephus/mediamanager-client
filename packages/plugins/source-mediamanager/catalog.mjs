@@ -710,7 +710,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     async listCrossSourceWatchStates(domain, providerIds, offset) {
       const query = new URLSearchParams({ Domain: domain, StartIndex: String(offset) });
       for (const [provider, value] of Object.entries(providerIds)) if (value) query.set(provider, value);
-      const { Items, NextStartIndex } = await (await request('Users/Me/ExternalWatchHistory?' + query)).json();
+      const { Items, NextStartIndex = null } = await (await request('Users/Me/ExternalWatchHistory?' + query)).json();
       if (!Array.isArray(Items) || (NextStartIndex !== null && (!Number.isSafeInteger(NextStartIndex) || NextStartIndex <= offset))) {
         throw new Error('response');
       }

@@ -61,13 +61,14 @@ export async function verifyOfflineHistory(t, { freshInstance, provision, addres
     await hub.flushWatchQueue();
     assert.equal(originRequests().length, before, 'A saved file cannot negotiate or report a stream to its origin');
     const page = await hub.listWatchStates(detail);
+    assert.equal(page.next, null);
     assert.equal(page.entries.length, 1);
     const [entry] = page.entries;
     assert.deepEqual([entry.originServerId, entry.originProfileId, entry.originItemId, entry.editionKey],
       [origin.serverId, origin.userId, movie, detail.versionId]);
     assert.deepEqual([entry.playback.positionSeconds, entry.playback.durationSeconds, entry.playback.played], [19, 60, false]);
     assert.equal(entry.playback.updatedAt, playbackTime);
-    assert.deepEqual((await hub.listWatchStates({ ...detail, slotId: unselected.slotId })).entries, []);
+    assert.deepEqual(await hub.listWatchStates({ ...detail, slotId: unselected.slotId }), { entries: [], next: null });
     await downloads.position(saved.item, 59, 60, true);
     await hub.flushWatchQueue();
     const completed = (await hub.listWatchStates(detail)).entries[0].playback;

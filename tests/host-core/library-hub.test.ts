@@ -1773,6 +1773,7 @@ test('playback and favorites reach only the originating service and the selected
   const alice = 'a'.repeat(32), bob = 'b'.repeat(32);
   const uploads: { token: string; event: CrossSourceWatchEvent }[] = [];
   const historyReaders: string[] = [];
+  let lastCursor: unknown;
   const originRequests: string[] = [];
   let online = false;
   let changeDestination: (() => Promise<void>) | undefined;
@@ -1794,7 +1795,7 @@ test('playback and favorites reach only the originating service and the selected
         editionKey: cut, providerIds: { tmdb: '221' }, updatedAt: 123 };
       if (url.searchParams.get('StartIndex') === '0') return json(res, 200, { Items: [current], NextStartIndex: 1 });
       return json(res, 200, { Items: [{ ...current, originServerId: 'detached', editionKey: 'secret-id' },
-        { ...current, providerIds: { tmdb: '222' } }], NextStartIndex: null });
+        { ...current, providerIds: { tmdb: '222' } }], NextStartIndex: lastCursor });
     }
     if (url.pathname === '/Users/Me/ExternalWatchHistory' && Array.isArray(body) && [alice, bob].includes(token)) {
       if (!online) return json(res, 503, {});
@@ -1890,6 +1891,7 @@ test('playback and favorites reach only the originating service and the selected
   assert.equal(first.entries[0]?.editionLabel, 'Watch');
   assert.match(first.entries[0]?.sourceLabel ?? '', /Origin/);
   const last = await reopened.listWatchStates(detail, first.next!);
+  assert.equal(last.next, null);
   assert.equal(last.entries.length, 1);
   assert.equal(last.entries[0]?.editionLabel, undefined);
   assert.equal(last.entries[0]?.sourceLabel, undefined);
@@ -1915,8 +1917,16 @@ test('playback and favorites reach only the originating service and the selected
   // The first page belongs to Alice. A stale continuation must not even
   // issue a request to Bob after a preference change in another window.
   await assert.rejects(reopened.listWatchStates(detail, first.next!, receiver.slotId), /configuration-changed/);
-  assert.deepEqual(historyReaders, [alice, alice]);
+  assert.deepEqual(historyReaders.splice(0), [alice, alice]);
   await reopened.setWatchSyncDestination(origin.slotId, receiver.slotId);
+  lastCursor = null;
+  assert.deepEqual(await reopened.listWatchStates(detail, first.next!, receiver.slotId), last);
+  const invalidCursors = [1, 0, -1, 1.5, '2', Number.MAX_SAFE_INTEGER + 1];
+  for (const cursor of invalidCursors) {
+    lastCursor = cursor;
+    await assert.rejects(reopened.listWatchStates(detail, first.next!, receiver.slotId), /response/);
+  }
+  assert.deepEqual(historyReaders.splice(0), Array(invalidCursors.length + 1).fill(alice));
   await reopened.flushWatchQueue();
   assert.equal(uploads.length, 104);
   assert.equal(uploads.at(-1)?.event.eventId, 'offline-100');
@@ -1932,7 +1942,7 @@ test('playback and favorites reach only the originating service and the selected
   await assert.rejects(reopened.listWatchStates(localDetail, 0, receiver.slotId), /configuration-changed/);
   assert.equal(originRequests.length, prior, 'a stale page cannot request edition names from other accounts');
   await assert.rejects(reopened.listWatchStates(localDetail), /unsupported/);
-  assert.deepEqual(historyReaders, [alice, alice, alice, alice, alice]);
+  assert.deepEqual(historyReaders, [alice, alice, alice]);
 });
 
 test('library hub discovers plugins dynamically, enforces defaultEnabled=false, merges with two-level priority and isolates playback reporting', async t => {
