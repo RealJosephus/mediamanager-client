@@ -5,7 +5,7 @@ import type { QualityOption, SourceChannelEntry, SourceDisplaySettings, SourceRe
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
 import type { createLibraryHub, LibraryMovie } from '@mediamanager/app-state/library';
 import { canReplaceStream, protectedStream, reportClock, type StreamPlayback, type StreamClock as PlaybackState } from './stream-playback.ts';
-import { openSubtitleChoice } from './subtitle-choice.ts';
+import { openDecoderChoice } from './subtitle-choice.ts';
 import { refreshRecording, videoContext, type VideoResources } from './video-context.ts';
 
 type Hub = VideoResources & Pick<ReturnType<typeof createLibraryHub>, 'details' | 'prepare' | 'prepareLiveChannel' | 'update' | 'refreshStream'>
@@ -123,9 +123,10 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
       const session = active;
       const { stream } = session;
       const replaceable = canReplaceStream(stream, onDemand, video?.protectedContent);
-      const choice = video && onDemand && !stream.isLive ? await openSubtitleChoice(hub, stream, {
-        mediaSourceId: restore.mediaSourceId, subtitleStreamIndex: restore.restoreSubtitle, delays: restore.delays,
-      }) : undefined;
+      const choice = await openDecoderChoice(video && onDemand && !stream.isLive ? hub : undefined, stream, {
+        mediaSourceId: restore.mediaSourceId, audioStreamIndex: restore.restoreAudio, subtitleStreamIndex: restore.restoreSubtitle,
+        delays: restore.delays, rendition: restore.restoreRendition,
+      });
       if (stale()) return;
       if (stream.accessSignal?.aborted) throw Error('forbidden');
       let retiring = false;
@@ -144,11 +145,11 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         if (tracks) { session.selected = tracks; session.read = async () => tracks; }
         restore = stream.isLive ? { position: 0, levels: levels ?? restore.levels, delays: delays ?? restore.delays } : {
           position: state?.time ?? restore.position, paused: state?.paused ?? restore.paused,
-          delays: delays ?? restore.delays, levels: levels ?? restore.levels,
+          delays: delays ?? choice.delays, levels: levels ?? restore.levels,
           mediaSourceId: stream.mediaSourceId ?? restore.mediaSourceId,
-          restoreAudio: change?.audioIndex ?? tracks?.audio ?? restore.restoreAudio ?? stream.audioIndex,
-          restoreSubtitle: tracks?.subtitle ?? restore.restoreSubtitle,
-          restoreRendition: change?.qualityId === undefined ? state?.rendition ?? restore.restoreRendition : undefined,
+          restoreAudio: change?.audioIndex ?? tracks?.audio ?? choice.restoreAudio ?? stream.audioIndex,
+          restoreSubtitle: tracks?.subtitle ?? choice.restoreSubtitle ?? stream.subtitleIndex,
+          restoreRendition: change?.qualityId === undefined ? state?.rendition ?? choice.restoreRendition : undefined,
           quality: change && (change.qualityId !== undefined || !quality?.original) ? quality : restore.quality,
         };
         if (retry?.kind === 'local') return open(stream, retry.mode);
@@ -164,11 +165,8 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
         stream: protectedStream(stream, video?.protectedContent), growingRecording: !!recording && !onDemand,
         localRecovery, refreshStream: hub.refreshStream, liveMedia: recording ? undefined : hub.liveMedia,
         pictureActive(value) { if (valid()) session.pictureActive = value; },
-        position: restore.position, paused: restore.paused,
-        restoreAudio: !restore.mediaSourceId || restore.mediaSourceId === stream.mediaSourceId ? restore.restoreAudio : undefined,
-        restoreSubtitle: restore.restoreSubtitle, delays: restore.delays, levels: restore.levels,
+        position: restore.position, paused: restore.paused, levels: restore.levels,
         ...(video && !stream.isLive && videoContext(hub, video, stream)), ...choice,
-        restoreRendition: restore.restoreRendition,
         beginSeek: () => recovery.beginSeek(),
         switchStream: replaceable
           ? (change, delays, levels) => replace(undefined, delays, levels, change) : undefined,

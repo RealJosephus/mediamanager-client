@@ -42,7 +42,7 @@ import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } 
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { canReplaceStream, protectedStream, reportClock, type TrackDelays } from './stream-playback';
-import { openSubtitleChoice } from './subtitle-choice';
+import { openDecoderChoice } from './subtitle-choice';
 import { Text } from './LocalizedText';
 import { AppState, BackHandler, findNodeHandle, Image, Linking, Platform, Pressable, ScrollView, TextInput, TVEventControl, View, type PressableInstance } from 'react-native';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles';
@@ -789,9 +789,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (queue.steps[queue.index]?.role === 'main') queue = { ...queue, main: video };
     }
     const release = musicPriority.claim();
+    const mediaSourceId = resume.mediaSourceId ?? (target.versionIdIsPlaceholder ? undefined : target.versionId);
     const stream = await (localRecovery && previous ? Promise.resolve(previous.stream)
       : recovery.prepare(previous?.stream, recoveryId => hub.prepare(target.id, position, ['application/vnd.apple.mpegurl'], true, {
-        mediaSourceId: resume.mediaSourceId ?? (target.versionIdIsPlaceholder ? undefined : target.versionId),
+        mediaSourceId,
         ...(target.growingRecording ? { growingRecording: true } : { watchItem: target }),
         slotId: target.slotId, audioStreamIndex: resume.audioStreamIndex, subtitleStreamIndex: resume.subtitleStreamIndex,
         preferSeparateSubtitles: (resume.delays?.secondaryIndex ?? -1) >= 0 || !!resume.delays?.manifestSecondary || !!resume.delays?.samiSecondary || undefined,
@@ -800,12 +801,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       }), cancelled)).finally(release);
     const onDemand = !target.growingRecording && !stream.isLive;
     const replaceable = canReplaceStream(stream, onDemand, target.protectedContent);
-    const subtitleChoice = onDemand && !cancelled() && !stream.accessSignal?.aborted ? await openSubtitleChoice(hub, stream, resume)
-      : { restoreSubtitle: resume.subtitleStreamIndex, delays: resume.delays };
+    const choice = await openDecoderChoice(onDemand && !cancelled() && !stream.accessSignal?.aborted ? hub : undefined,
+      stream, { ...resume, mediaSourceId });
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
       network: { stream: protectedStream(stream, target.protectedContent), growingRecording: target.growingRecording,
-        position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...subtitleChoice, levels: resume.levels,
+        position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...choice, levels: resume.levels,
         ...videoContext(hub, target, stream),
         bindTransport: receiver ? receive => {
           session.transport = receive;
@@ -818,7 +819,6 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
               remote.current?.output();
           };
         } : undefined,
-        restoreAudio: resume.audioStreamIndex, restoreRendition: resume.rendition,
         beginSeek: () => recovery.beginSeek(),
         failed(reason, delays, levels) {
           if (session.stopped || playerRef.current !== session || !mounted.current) return;
@@ -830,10 +830,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           session.replacement = run(async () => {
             await session.running.catch(() => undefined);
             const tracks = await session.readTracks?.().catch(() => undefined) ?? session.lastTracks;
-            const restore: ResumeOptions = { ...resume, paused: state.paused, levels: levels ?? session.seen?.levels ?? resume.levels, delays: delays ?? resume.delays,
-              rendition: session.seen?.rendition ?? resume.rendition,
-              mediaSourceId: stream.mediaSourceId, audioStreamIndex: tracks?.audio ?? resume.audioStreamIndex ?? stream.audioIndex,
-              subtitleStreamIndex: tracks?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex };
+            const restore: ResumeOptions = { ...resume, paused: state.paused, levels: levels ?? session.seen?.levels ?? resume.levels, delays: delays ?? choice.delays,
+              rendition: session.seen?.rendition ?? choice.restoreRendition,
+              mediaSourceId: stream.mediaSourceId, audioStreamIndex: tracks?.audio ?? choice.restoreAudio ?? stream.audioIndex,
+              subtitleStreamIndex: tracks?.subtitle ?? choice.restoreSubtitle ?? stream.subtitleIndex };
             if (retry?.kind === 'local' && continuing()) {
               try {
                 const next = await openSession(hub, queue, target, state.time, restore, recovery, continuing, session, retry.mode);
@@ -880,8 +880,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           }
           if (valid()) await play(queue, target, state.time, {
             mediaSourceId: stream.mediaSourceId,
-            audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex,
-            subtitleStreamIndex: selected?.subtitle ?? resume.subtitleStreamIndex ?? stream.subtitleIndex,
+            audioStreamIndex: change.audioIndex ?? selected?.audio ?? stream.audioIndex ?? choice.restoreAudio,
+            subtitleStreamIndex: selected?.subtitle ?? choice.restoreSubtitle ?? stream.subtitleIndex,
             paused: state.paused, delays, levels: levels ?? state.levels,
             rendition: change.audioIndex === undefined ? undefined : state.rendition,
             quality: change.qualityId === undefined && quality?.original ? resume.quality : quality,

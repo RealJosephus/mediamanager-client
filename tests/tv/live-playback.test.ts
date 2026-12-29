@@ -27,6 +27,7 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
   const resources: string[] = [];
   const grants: AbortController[] = [];
   let ended = 0;
+  let source = edition;
   let ready: Promise<void> | undefined, released: Promise<void> | undefined;
   const hub: Hub = {
     details,
@@ -44,9 +45,10 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
       grants.push(grant);
       await ready;
       const options = args[4], low = options?.qualityId === 'low';
-      return { id, url: 'https://media.example/' + id, mediaSourceId: edition, accessSignal: grant.signal,
+      return { id, url: 'https://media.example/' + id, mediaSourceId: source, accessSignal: grant.signal,
         hasAudio: true, ...(live && { isLive: true as const }),
-        audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }], audioIndex: options?.audioStreamIndex ?? 1,
+        audioIndices: [1, 2], audioTracks: [{ index: 1 }, { index: 2 }],
+        audioIndex: options?.mediaSourceId === source ? options?.audioStreamIndex ?? 1 : 1,
         serverAudioSelection: true, subtitleIndices: [3, 4], externalSubtitles: [],
         playMethod: low ? 'Transcode' : 'DirectPlay', isHls: low,
         qualities: [{ id: 'original', label: 'Original', original: true }, quality],
@@ -63,6 +65,7 @@ function setup(item: typeof replay & { hasVideoDetails?: boolean } = replay, liv
     return view.network;
   }
   return { calls, reports, views, network, resources, grants, close, ended: () => ended,
+    offerEdition(id: string) { source = id; },
     holdRelease(promise: Promise<void>) { released = promise; },
     holdPrepare(promise: Promise<void>) { ready = promise; } };
 }
@@ -291,6 +294,33 @@ test('television recording switches audio and quality in order and reports a com
     ['stream-' + n, 'start'], ['stream-' + n, 'stop'],
   ]));
   assert.deepEqual(run.reports.at(-1), ['stream-3', 'stop', 60, true, { audio: 1, subtitle: -1 }, true, 60, undefined]);
+});
+
+test('a replaced stand-alone recording drops stale track IDs and renditions before the next retry', async () => {
+  const run = setup();
+  await setImmediate();
+  const first = run.network();
+  const rendition = { id: 'variant:4', deliveryKind: 'rendition' as const, original: false, height: 480, label: '480p' };
+  first.observe({ ...state, rendition }, async () => ({ audio: 1, subtitle: 3 }));
+  run.offerEdition('Cut-C');
+  await first.switchStream!({ audioIndex: 2 }, { ...delays, secondaryIndex: 4, confirmedPrimary: 3 }, levels);
+  const replacement = run.network();
+  assert.equal(replacement.stream.mediaSourceId, 'Cut-C');
+  assert.equal(replacement.restoreAudio, undefined);
+  assert.equal(replacement.restoreSubtitle, undefined);
+  assert.equal(replacement.restoreRendition, undefined);
+  assert.deepEqual(replacement.delays, { audio: 20, subtitle: 0 });
+  assert.equal(replacement.saveSubtitlePair, undefined);
+  assert.equal(replacement.levels, levels);
+  replacement.observe(state, async () => { throw Error('Decoder detached'); });
+  await replacement.switchStream!({ qualityId: 'low' }, replacement.delays!);
+  const request = run.calls[2]![4]!;
+  assert.equal(request.mediaSourceId, 'Cut-C');
+  assert.equal(request.audioStreamIndex, 1);
+  assert.equal(request.subtitleStreamIndex, undefined);
+  assert.equal(request.preferSeparateSubtitles, undefined);
+  assert.deepEqual(run.resources, []);
+  run.close();
 });
 
 test('recording recovery reuses local sessions, retires failed sessions, and discards late replacement streams', async () => {

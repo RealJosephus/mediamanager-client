@@ -5,7 +5,7 @@ import { nativeCompanionAudio, nativeLibraryAudio } from '../../apps/tauri/playb
 import { audioFileIndex, companionSubtitleBase, decoderAudioRows, mapSourceTracks, sameDecoderFiles, validDecoderTracks } from '../../packages/host-core/src/decoder-tracks.ts';
 import type { SourcePreparedStream } from '../../packages/plugin-sdk/src/index.ts';
 import { embeddedSubtitles, samiChoice, samiOwner, subtitleSource, type PlaybackTrack } from '../../apps/tauri/playback/tracks.ts';
-import { confirmedSubtitleChoice, openSubtitleChoice } from '../../apps/tv/subtitle-choice.ts';
+import { confirmedSubtitleChoice, openDecoderChoice } from '../../apps/tv/subtitle-choice.ts';
 import type { TrackDelays } from '../../apps/tv/stream-playback.ts';
 import { manifestSubtitle, resolveManifestSubtitle, type SubtitlePair } from '../../packages/app-state/src/subtitle-layout.ts';
 
@@ -120,12 +120,13 @@ test('only confirmed TV subtitle pairs are remembered and explicit changes overr
       return value ?? undefined;
     },
   };
-  const initial = await openSubtitleChoice(hub, stream, { subtitleStreamIndex: 5 });
+  const initial = await openDecoderChoice(hub, stream, { subtitleStreamIndex: 5 });
+  assert.ok(initial.saveSubtitlePair);
   assert.equal(initial.restoreSubtitle, saved.primary);
   assert.equal(initial.delays?.secondaryIndex, saved.secondary);
   assert.deepEqual(initial.delays?.layout, saved.layout);
   for (const primary of [-1, 5]) {
-    const explicit = await openSubtitleChoice(hub, stream, { subtitleExplicit: true, subtitleStreamIndex: primary });
+    const explicit = await openDecoderChoice(hub, stream, { subtitleExplicit: true, subtitleStreamIndex: primary });
     assert.equal(explicit.restoreSubtitle, primary);
     assert.equal(explicit.delays, undefined);
   }
@@ -142,12 +143,35 @@ test('only confirmed TV subtitle pairs are remembered and explicit changes overr
   await Promise.all([write, initial.saveSubtitlePair(clear)]);
   assert.deepEqual(updates, [{ ...saved, secondaryDelay: -300 }, null]);
   assert.equal(confirmedSubtitleChoice(current, 3, false), undefined);
-  const reopening = await openSubtitleChoice(hub, stream, { delays: current, mediaSourceId: 'edition', subtitleStreamIndex: 3 });
+  const reopening = await openDecoderChoice(hub, stream, { delays: current, mediaSourceId: 'edition', subtitleStreamIndex: 3 });
   assert.equal(reopening.delays?.secondaryIndex, -1);
-  const changed = await openSubtitleChoice({ subtitlePair: async () => undefined }, stream,
+  const changed = await openDecoderChoice({ subtitlePair: async () => undefined }, stream,
     { delays: initial.delays, mediaSourceId: 'previous', subtitleStreamIndex: 3 });
   assert.equal(changed.restoreSubtitle, undefined);
   assert.equal(changed.delays?.secondaryIndex, undefined);
+});
+
+test('TV decoder restoration binds every explicit track and rendition to the same negotiated cut', async () => {
+  const stream = { id: 'active', mediaSourceId: 'Film-B', subtitleIndices: [3, 5, 6] };
+  const rendition = { id: 'variant:4', deliveryKind: 'rendition' as const, original: false, height: 480, label: '480p' };
+  const request = { audioStreamIndex: 2, subtitleStreamIndex: -1, subtitleExplicit: true, rendition,
+    delays: { audio: 70, subtitle: 50, secondaryIndex: -1 } };
+  for (const mediaSourceId of [undefined, 'Film-B']) {
+    const current = await openDecoderChoice(undefined, stream, { ...request, mediaSourceId });
+    assert.equal(current.restoreAudio, 2);
+    assert.equal(current.restoreSubtitle, -1);
+    assert.equal(current.restoreRendition, rendition);
+    assert.equal(current.delays, request.delays);
+    assert.equal(current.saveSubtitlePair, undefined);
+  }
+  const saved: SubtitlePair = { primary: 5, secondary: 6, primaryDelay: 30, secondaryDelay: -50,
+    layout: { mode: 'bar', lock: 'primary', primaryMargin: 8, secondaryMargin: -3 } };
+  const next = await openDecoderChoice({ subtitlePair: async id => { assert.equal(id, stream.id); return saved; } },
+    stream, { ...request, mediaSourceId: 'film-b' });
+  assert.equal(next.restoreAudio, undefined);
+  assert.equal(next.restoreRendition, undefined);
+  assert.equal(next.restoreSubtitle, saved.primary);
+  assert.deepEqual(next.delays, { audio: 70, subtitle: 30, secondaryIndex: 6, secondary: -50, confirmedPrimary: 5, layout: saved.layout });
 });
 
 test('only consistent ordinals can fill missing decoder indices, including sparse and reordered editions', () => {

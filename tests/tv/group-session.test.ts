@@ -107,6 +107,24 @@ test('a TV room buffers before changing quality, waits for Stopped and restores 
   assert.deepEqual(run.failures, []);
 });
 
+test('a room reopening on a different cut restores its own subtitle pair and releases the previous rendition', async () => {
+  const offer = { edition: movie.versionId };
+  const run = setup(offer);
+  await flush();
+  const first = run.current();
+  const rendition = { id: 'variant:4', deliveryKind: 'rendition' as const, original: false, height: 480, label: '480p' };
+  first.observe({ ...state, rendition }, async () => ({ audio: 2, subtitle: -1 }));
+  offer.edition = 'part-b';
+  await first.switchStream!({ audioIndex: 1 }, { audio: 60, subtitle: 100, secondaryIndex: -1 });
+  const next = run.current();
+  assert.equal(next.restoreAudio, undefined);
+  assert.equal(next.restoreRendition, undefined);
+  assert.equal(next.restoreSubtitle, pair.primary);
+  assert.deepEqual(next.delays, { ...delays, audio: 60 });
+  assert.equal(next.timelinePreview, undefined);
+  run.close();
+});
+
 test('leaving a TV room retires both pending subtitle restoration and delayed replacement sessions exactly once', async () => {
   const pair = Promise.withResolvers<void>();
   const initial = setup({ pair: pair.promise });

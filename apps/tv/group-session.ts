@@ -4,7 +4,7 @@ import { editionFor, playbackFailure, type Preselection } from '@mediamanager/ap
 import { preferredTracks, type TrackPreferences } from '@mediamanager/i18n';
 import { nativeDirectVideoProfiles } from '../tauri/playback/library-profiles.ts';
 import { canReplaceStream, protectedStream, reportClock, type StreamClock, type StreamPlayback } from './stream-playback.ts';
-import { openSubtitleChoice } from './subtitle-choice.ts';
+import { openDecoderChoice } from './subtitle-choice.ts';
 import { videoContext, type VideoResources } from './video-context.ts';
 
 type Hub = VideoResources & Pick<ReturnType<typeof createLibraryHub>, 'prepare' | 'update' | 'refreshStream'>;
@@ -50,9 +50,8 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
     if (!active()) return stop();
     const revoked = () => previousGrant?.aborted || stream.accessSignal?.aborted;
     if (revoked()) { await stop(); throw Error('forbidden'); }
-    const choice = !movie.growingRecording && !stream.isLive
-      ? await openSubtitleChoice(hub, stream, { mediaSourceId, subtitleStreamIndex: subtitle, delays })
-      : { restoreSubtitle: subtitle, delays };
+    const choice = await openDecoderChoice(!movie.growingRecording && !stream.isLive ? hub : undefined, stream,
+      { mediaSourceId, audioStreamIndex: audio, subtitleStreamIndex: subtitle, delays, rendition: restoreRendition });
     if (!current()) return stop();
     if (revoked()) { await stop(); throw Error('forbidden'); }
     const changeStream: NonNullable<StreamPlayback['switchStream']> = async (change, delays, levels) => {
@@ -77,7 +76,7 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
         await open({
           position: state.time, mediaSourceId: stream.mediaSourceId ?? mediaSourceId,
           preferredTier: stream.preferredTier, qualityId: change.qualityId ?? (quality?.original ? qualityId : quality?.id),
-          audio: change.audioIndex ?? selected?.audio ?? stream.audioIndex ?? audio,
+          audio: change.audioIndex ?? selected?.audio ?? stream.audioIndex ?? choice.restoreAudio,
           subtitle: selected?.subtitle ?? choice.restoreSubtitle ?? stream.subtitleIndex,
           restoreRendition: change.qualityId === undefined ? state.rendition : undefined,
           delays, levels: levels ?? state.levels,
@@ -87,7 +86,7 @@ export function startGroupSession(hub: Hub, movie: LibraryMovie, group: GroupPla
     render({
       stream: protectedStream(stream, movie.protectedContent), growingRecording: movie.growingRecording,
       group, position, refreshStream: hub.refreshStream, ...videoContext(hub, movie, stream), ...choice,
-      restoreAudio: !mediaSourceId || mediaSourceId === stream.mediaSourceId ? audio : undefined, levels, restoreRendition,
+      levels,
       failed(reason) { if (current() && !switching) fail(reason); },
       switchStream: canReplaceStream(stream, !movie.growingRecording, movie.protectedContent) ? changeStream : undefined,
       observe(state, tracks) {
