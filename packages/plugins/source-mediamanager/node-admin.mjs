@@ -16,6 +16,7 @@ const extensionLabels = new Map([
   ['configurationPage', 'Configuration page'], ['context', 'Metadata context'],
   ['similar', 'Related items'], ['search', 'Library search'], ['metadata', 'Metadata provider'],
   ['recordingNfo', 'Recording metadata'], ['itemResolver', 'Library item recognition'],
+  ['localImage', 'Local image discovery'],
   ['intro', 'Playback introductions'], ['mediaSegment', 'Media segments'], ['playbackObserver', 'Playback activity'],
   ['libraryObserver', 'Library changes'], ['route', 'Server routes'],
   ['storage', 'Storage adapter'], ['subtitle', 'Subtitle provider'], ['lyric', 'Lyrics provider'],

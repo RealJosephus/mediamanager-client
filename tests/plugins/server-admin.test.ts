@@ -810,7 +810,7 @@ test('scheduled updates are scoped to a reviewed catalog, can be revoked while o
 
 test('active package features are localized, counted, reviewed again and verified after a change', async () => {
   const node = { id: 'reader', version: '1.0.0', enabled: true, digest: 'c'.repeat(64),
-    extensions: ['itemResolver', 'recordingNfo', 'itemResolver', 'newKind'] };
+    extensions: ['itemResolver', 'recordingNfo', 'localImage', 'itemResolver', 'newKind'] };
   let writes = 0, ignore = true;
   const request = async (url: string, init?: RequestInit) => {
     if (url === 'Plugins?includeNodeDetails=true') return Response.json([{ Id: id, Name: 'Reader', Version: '1.0.0',
@@ -828,6 +828,7 @@ test('active package features are localized, counted, reviewed again and verifie
   const features = String(form.values['features:0']);
   assert.match(features, /媒体库条目识别 × 2/);
   assert.match(features, /录像元数据/);
+  assert.match(features, /本地图片发现/);
   assert.match(features, /newKind/);
   const fields = form.schema.sections[0]!.fields;
   assert.equal(fields.find(field => field.id === 'features:0')?.label, '已启用的扩展功能');
