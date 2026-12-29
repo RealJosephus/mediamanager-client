@@ -281,6 +281,8 @@ pub struct PlaybackStatistics {
     #[cfg(target_os = "android")]
     pub pixel_aspect: Option<f64>,
     pub source_fps: Option<f64>,
+    #[cfg(target_os = "android")]
+    pub video_pts: Option<f64>,
     pub dropped: Option<u64>,
     pub seekable: Option<bool>,
 }
@@ -1233,6 +1235,8 @@ impl<S> NativePlayer<S> {
                 .property(c"container-fps")
                 .and_then(|v| v.parse::<f64>().ok())
                 .filter(|rate| rate.is_finite() && *rate > 0.0),
+            #[cfg(target_os = "android")]
+            video_pts: self.picture_time(c"video-pts"),
             dropped: self
                 .property(c"frame-drop-count")
                 .and_then(|v| v.parse().ok()),

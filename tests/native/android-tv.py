@@ -241,6 +241,7 @@ try:
     assert not direct["videoMaskProviders"], direct
     adb("shell", "input", "keyevent", "KEYCODE_DPAD_RIGHT")
     observe("direct-seek", lambda s: s["paused"] and abs(s["time"] - 40) < 0.1
+            and abs((s["statistics"].get("videoPts") or 0) - 40) < 0.1
             and s["statistics"].get("output") == "mediacodec_embed", (255, 0, 255), "cyan")
     def toggle_subtitles(position, color, ink):
         for cycle in range(3):

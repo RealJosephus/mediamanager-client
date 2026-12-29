@@ -16,11 +16,19 @@ final class TvVideoOutputPolicy {
     private Phase phase = Phase.GPU;
     private Mode preference = Mode.AUTO;
     private long lastTime, lastDrops, unconfirmedSince;
-    private double lastPosition, switchPosition;
+    private double lastPosition, switchPosition, lastPicture;
+    private double speed = 1;
     private int slowWindows;
 
     void startTitle() {
+        speed = 1;
         setPreference(Mode.AUTO);
+    }
+
+    void playbackRate(double value) {
+        if (value == speed) return;
+        speed = value;
+        interrupt();
     }
 
     void setPreference(Mode value) {
@@ -35,6 +43,7 @@ final class TvVideoOutputPolicy {
         slowWindows = 0;
         unconfirmedSince = -1;
         switchPosition = Double.NaN;
+        lastPicture = Double.NaN;
     }
 
     boolean automaticDirect() { return phase == Phase.CHECKING || phase == Phase.DIRECT; }
@@ -65,11 +74,23 @@ final class TvVideoOutputPolicy {
     }
 
     Change observe(long now, double position, long dropped, String output, String decoder, boolean seekable,
-                   double sourceFps, double displayHz) {
+                   double sourceFps, double displayHz, double picture) {
+        long elapsed = now - lastTime;
+        double advance = position - lastPosition;
+        boolean playing = lastTime >= 0 && elapsed >= 700 && elapsed <= 1600
+                && advance >= speed * elapsed * 0.00045 && advance <= speed * elapsed * 0.00155;
         if (automaticDirect()) {
             if (Double.isNaN(switchPosition)) switchPosition = position;
             boolean advancing = phase == Phase.DIRECT || position > switchPosition + 0.08;
-            if ("mediacodec_embed".equals(output) && "mediacodec".equals(decoder) && advancing) {
+            // A MediaCodec surface can stop presenting while the audio clock
+            // and output names still look healthy. Only count continuous movie
+            // time, and only when there should be at least one frame per poll.
+            boolean frozen = phase == Phase.DIRECT && playing && sourceFps * advance >= 1
+                    && Double.isFinite(picture) && picture == lastPicture;
+            lastPosition = position;
+            lastTime = now;
+            lastPicture = picture;
+            if ("mediacodec_embed".equals(output) && "mediacodec".equals(decoder) && advancing && !frozen) {
                 phase = Phase.DIRECT;
                 unconfirmedSince = -1;
             } else if (unconfirmedSince < 0) {
@@ -85,10 +106,6 @@ final class TvVideoOutputPolicy {
             interrupt();
             return Change.NONE;
         }
-        long elapsed = now - lastTime;
-        double advance = position - lastPosition;
-        boolean playing = lastTime >= 0 && elapsed >= 700 && elapsed <= 1600
-                && advance >= elapsed * 0.00045 && advance <= elapsed * 0.00155;
         // A 60 Hz screen can only present half the pictures of a 120 fps movie even on an idle GPU.
         double unavoidable = playing && sourceFps > 0 && sourceFps < Double.POSITIVE_INFINITY && displayHz > 0
                 ? Math.ceil(Math.max(0, sourceFps * advance - displayHz * elapsed / 1000.0)) : 0;

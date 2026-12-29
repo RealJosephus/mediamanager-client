@@ -8,7 +8,11 @@ public final class TvVideoOutputPolicyTest {
     }
 
     private static TvVideoOutputPolicy.Change gpu(TvVideoOutputPolicy policy, long second, double position, long drops) {
-        return policy.observe(second * 1000, position, drops, "gpu-next", "mediacodec-copy", true, 30, 60);
+        return policy.observe(second * 1000, position, drops, "gpu-next", "mediacodec-copy", true, 30, 60, position);
+    }
+
+    private static TvVideoOutputPolicy.Change direct(TvVideoOutputPolicy policy, long second, double position, double picture) {
+        return policy.observe(second * 1000, position, 0, "mediacodec_embed", "mediacodec", true, 30, 60, picture);
     }
 
     public static void main(String[] args) {
@@ -45,10 +49,10 @@ public final class TvVideoOutputPolicyTest {
         expect(NONE, gpu(policy, 8, 41, 145));
         expect(NONE, gpu(policy, 9, 42, 149));
         expect(DIRECT, gpu(policy, 10, 43, 153));
-        expect(NONE, policy.observe(11000, 44, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
-        expect(NONE, policy.observe(18000, 51, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
-        expect(NONE, policy.observe(19000, 51, -1, "", "", true, 30, 60));
-        expect(RESTORE_GPU, policy.observe(24000, 51, -1, "", "", true, 30, 60));
+        expect(NONE, direct(policy, 11, 44, 44));
+        expect(NONE, direct(policy, 18, 51, 51));
+        expect(NONE, policy.observe(19000, 51, -1, "", "", true, 30, 60, Double.NaN));
+        expect(RESTORE_GPU, policy.observe(24000, 51, -1, "", "", true, 30, 60, Double.NaN));
         for (int i = 25; i < 32; i++) expect(NONE, gpu(policy, i, i, i * 10));
 
         policy.startTitle();
@@ -59,8 +63,8 @@ public final class TvVideoOutputPolicyTest {
         expect(NONE, gpu(policy, 6, 6, 0));
         expect(NONE, gpu(policy, 7, 7, 6));
         expect(DIRECT, gpu(policy, 8, 8, 13));
-        expect(NONE, policy.observe(9000, 8, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
-        expect(RESTORE_GPU, policy.observe(13000, 8, 0, "mediacodec_embed", "mediacodec", true, 30, 60));
+        expect(NONE, direct(policy, 9, 8, 8));
+        expect(RESTORE_GPU, direct(policy, 13, 8, 8));
         for (String value : new String[]{"gpu", "direct"}) {
             policy.setPreference(TvVideoOutputPolicy.Mode.parse(value));
             if (!value.equals(policy.preference().key)) throw new AssertionError("Lost manual selection");
@@ -79,10 +83,35 @@ public final class TvVideoOutputPolicyTest {
         policy.startTitle();
         for (int i = 1; i <= 8; i++) {
             long now = i * 1100L;
-            expect(NONE, policy.observe(now, now / 1000.0, i * 67, "gpu-next", "mediacodec-copy", true, 120, 59.94));
+            expect(NONE, policy.observe(now, now / 1000.0, i * 67, "gpu-next", "mediacodec-copy", true, 120, 59.94, now / 1000.0));
         }
-        expect(NONE, policy.observe(9800, 9.8, 8 * 67 + 70, "gpu-next", "mediacodec-copy", true, 120, 59.94));
-        expect(DIRECT, policy.observe(10800, 10.8, 8 * 67 + 140, "gpu-next", "mediacodec-copy", true, 120, 59.94));
-        System.out.println("TV output verified for display cadence, excess drops, seeks, pause, recovery and a new title");
+        expect(NONE, policy.observe(9800, 9.8, 8 * 67 + 70, "gpu-next", "mediacodec-copy", true, 120, 59.94, 9.8));
+        expect(DIRECT, policy.observe(10800, 10.8, 8 * 67 + 140, "gpu-next", "mediacodec-copy", true, 120, 59.94, 10.8));
+
+        policy.startTitle();
+        expect(NONE, gpu(policy, 1, 1, 0));
+        expect(NONE, gpu(policy, 2, 2, 9));
+        policy.playbackRate(2);
+        expect(NONE, gpu(policy, 3, 4, 18));
+        expect(NONE, gpu(policy, 4, 6, 27));
+        expect(DIRECT, gpu(policy, 5, 8, 36));
+        expect(NONE, direct(policy, 6, 10, 10));
+        for (int i = 7; i <= 13; i++) expect(NONE, direct(policy, i, 10, 10)); // Buffering
+        for (int i = 14; i <= 17; i++) expect(NONE, direct(policy, i, 10 + (i - 13) * 2, 10));
+        expect(NONE, direct(policy, 18, 20, 20));
+        expect(NONE, direct(policy, 19, 22, 20));
+        policy.interrupt();
+        for (int i = 20; i < 26; i++) expect(NONE, direct(policy, i, i * 2, 40));
+        expect(RESTORE_GPU, direct(policy, 26, 52, 40));
+
+        policy.startTitle();
+        policy.playbackRate(3);
+        // Ninety source frames per second on a 60 Hz panel at 3x speed.
+        for (int i = 1; i <= 6; i++) expect(NONE, gpu(policy, i, i * 3, i * 30));
+        expect(NONE, gpu(policy, 7, 21, 214));
+        expect(DIRECT, gpu(policy, 8, 24, 248));
+        expect(NONE, direct(policy, 9, 27, 27));
+        for (int i = 10; i <= 20; i++) expect(NONE, direct(policy, i, i * 3, Double.NaN));
+        System.out.println("TV output verified for cadence, speed changes, frozen pictures, buffering, seeks, pause and recovery");
     }
 }

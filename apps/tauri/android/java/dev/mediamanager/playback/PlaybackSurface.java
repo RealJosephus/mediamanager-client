@@ -205,7 +205,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         subtitleDelayMs = subtitleMs;
         restoreLevels(levels);
         directVideo = false;
-        if (tvOutput != null) tvOutput.startTitle();
+        if (tvOutput != null) {
+            tvOutput.startTitle();
+            tvOutput.playbackRate(playbackRate);
+        }
         document = null;
         documentError = null;
         outputNotice = null;
@@ -264,6 +267,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         audioDelayMs = audioMs;
         subtitleDelayMs = subtitleMs;
         restoreLevels(levels);
+        if (tvOutput != null) tvOutput.playbackRate(playbackRate);
         title = "";
         source = null;
         documentError = null;
@@ -387,6 +391,9 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         if (player == 0 || revision <= 0 || !seekOnTrack(player, revision, seconds)) return false;
         resumeTime = seconds;
         resumeEnded = false;
+        // A pending PixelCopy callback is tied to the old paused frame.
+        // Cancel it only after this revision has accepted the seek.
+        if (colorCheck != null) restoreGpu();
         if (tvOutput != null) tvOutput.interrupt();
         return true;
     }
@@ -493,7 +500,8 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
             Display display = picture.getDisplay();
             TvVideoOutputPolicy.Change change = tvOutput.observe(SystemClock.elapsedRealtime(), time,
                 state.optLong("dropped", -1), state.optString("output"), state.optString("hardwareDecoder"),
-                state.optBoolean("seekable"), state.optDouble("sourceFps"), display == null ? 0 : display.getRefreshRate());
+                state.optBoolean("seekable"), state.optDouble("sourceFps"), display == null ? 0 : display.getRefreshRate(),
+                state.optDouble("videoPts"));
             if (change == TvVideoOutputPolicy.Change.DIRECT) {
                 android.util.Log.i("MMPlayback", "GPU dropped frames in two consecutive windows: " + state);
                 String transfer = state.optString("transfer");
@@ -509,10 +517,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                     tvOutput.restored();
                 }
             } else if (change == TvVideoOutputPolicy.Change.RESTORE_GPU) {
-                restoreGpu();
+                failedDirect();
             }
         } catch (RuntimeException | JSONException error) {
-            if (tvOutput.automaticDirect()) restoreGpu();
+            if (tvOutput.automaticDirect()) failedDirect();
             else documentError = error.toString();
         }
         scheduleTvCheck();
@@ -566,10 +574,15 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 try {
                     pause(player, paused);
                     scheduleTvCheck();
-                } catch (RuntimeException error) { restoreGpu(); }
+                } catch (RuntimeException error) { failedDirect(); }
             }
         });
         colorCheck.start();
+    }
+
+    private void failedDirect() {
+        outputNotice = "direct-failed";
+        restoreGpu();
     }
 
     private void restoreGpu() {
@@ -607,8 +620,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
 
     private void openFailed(Exception error) {
         if (directVideo && tvOutput != null && tvOutput.automaticDirect()) {
-            outputNotice = "direct-failed";
-            restoreGpu();
+            failedDirect();
         } else {
             documentError = error.toString();
             releasePlayer();
@@ -666,7 +678,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
                 // Changing the video surface cannot resolve a refused HTTP request.
                 if (error.getMessage() != null && error.getMessage().startsWith("media-http-")) throw error;
                 if (tvOutput == null || !tvOutput.automaticDirect()) throw error;
-                restoreGpu();
+                failedDirect();
             }
         }
         if (state == null) state = new JSONObject()
@@ -769,7 +781,10 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         requireOpen();
         adjustLevel(player, revision, key, value);
         switch (key) {
-            case "rate": playbackRate = value; break;
+            case "rate":
+                playbackRate = value;
+                if (tvOutput != null) tvOutput.playbackRate(value);
+                break;
             case "volume": volume = value; break;
             case "muted": muted = value == 1; break;
         }
