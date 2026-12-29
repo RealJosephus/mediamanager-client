@@ -694,13 +694,14 @@ impl MediaStore {
         Ok(owner)
     }
 
-    pub fn open_download(&self, key: &DownloadKey) -> Result<(PathBuf, DownloadItem)> {
+    fn open_download(&self, key: &DownloadKey) -> Result<(PathBuf, DownloadItem, String)> {
         self.download_account(&key.slot_id)?;
         let row = self.manifest(key)?.ok_or("missing")?;
         let path = self.download_root()?.join(&row.file);
         if row.phase != Phase::Ready || !file_matches(&path, row.bytes)? {
             return Err("missing".into());
         }
+        let revision = row.removal_revision();
         let mut item = row.item;
         if let Some(record) = self
             .watch_progress(
@@ -716,19 +717,39 @@ impl MediaStore {
                 record.position_seconds
             };
         }
-        Ok((path, item))
+        Ok((path, item, revision))
+    }
+
+    pub fn review_download(&self, key: &DownloadKey) -> Result<Value> {
+        let (_, item, revision) = self.open_download(key)?;
+        let mut data = serde_json::to_value(item).map_err(|_| "response")?;
+        data["playbackRevision"] = json!(revision);
+        Ok(data)
+    }
+
+    pub fn play_download(
+        &self,
+        key: &DownloadKey,
+        expected: &str,
+    ) -> Result<(PathBuf, DownloadItem)> {
+        let (file, item, revision) = self.open_download(key)?;
+        if revision != expected {
+            return Err("download-changed".into());
+        }
+        Ok((file, item))
     }
 
     pub fn save_download_position(
         &self,
         key: &DownloadKey,
+        expected: &str,
         position: f64,
         duration: f64,
         ended: bool,
         now: i64,
     ) -> Result<Value> {
         let transaction = self.download_transaction()?;
-        let (_, item) = self.open_download(key)?;
+        let (_, item) = self.play_download(key, expected)?;
         let stream = item.media_source_id.unwrap_or(item.version_id);
         self.upsert_watch_progress(&WatchProgress {
             slot_id: key.slot_id.clone(),
@@ -914,8 +935,10 @@ mod tests {
                 .is_err()
         );
         assert_eq!(db.list_downloads("a").unwrap()[0]["state"], "ready");
+        let opened = db.review_download(&key).unwrap();
+        let revision = opened["playbackRevision"].as_str().unwrap();
         let saved = db
-            .save_download_position(&key, 17., 50., false, 1000)
+            .save_download_position(&key, revision, 17., 50., false, 1000)
             .unwrap();
         assert_eq!(
             saved,
@@ -924,7 +947,7 @@ mod tests {
                 "providerIds": { "tmdb": "221" }, "updatedAt": 1000
             })
         );
-        let (file, data) = again.open_download(&key).unwrap();
+        let (file, data) = again.play_download(&key, revision).unwrap();
         assert_eq!(data.position, 17.);
         assert_eq!(data.media_source_id.as_deref(), Some("stream"));
         assert!(
@@ -943,7 +966,7 @@ mod tests {
         );
         assert_eq!(data.segments[0].kind, "intro");
         assert_eq!(fs::read(&file).unwrap(), b"abcdefgh");
-        db.save_download_position(&key, 48., 50., true, 1100)
+        db.save_download_position(&key, revision, 48., 50., true, 1100)
             .unwrap();
         assert_eq!(db.open_download(&key).unwrap().1.position, 0.);
         fs::remove_file(file).unwrap();
@@ -954,6 +977,16 @@ mod tests {
         let fourth = start(&db, &key);
         assert_eq!(fourth.bytes, 0);
         assert!(!fourth.stored);
+        db.begin_response(&fourth, false, Some(4), None).unwrap();
+        db.append_download(&fourth, b"copy").unwrap();
+        db.store_download(&fourth).unwrap();
+        db.prepare_download(&fourth).unwrap();
+        assert!(again.play_download(&key, revision).is_err());
+        assert_eq!(
+            db.save_download_position(&key, revision, 12., 50., false, 1200),
+            Err("download-changed".into())
+        );
+        assert_eq!(again.review_download(&key).unwrap()["position"], 0.);
         let latest = db.list_downloads("a").unwrap();
         db.interrupt_download(&key, Some(latest[0]["removalRevision"].as_str().unwrap()))
             .unwrap();

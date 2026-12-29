@@ -62,6 +62,7 @@ pub enum Request {
     },
     SavePosition {
         key: DownloadKey,
+        expected: String,
         position: f64,
         duration: f64,
         ended: bool,
@@ -176,14 +177,11 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
             Database::with_store(webview, move |store| store.pause_downloads(&slot_id)).await?;
         }
         Request::Open { key } => {
-            return Database::with_store(webview, move |store| {
-                let (_, item) = store.open_download(&key)?;
-                serde_json::to_value(item).map_err(|_| "response".into())
-            })
-            .await;
+            return Database::with_store(webview, move |store| store.review_download(&key)).await;
         }
         Request::SavePosition {
             key,
+            expected,
             position,
             duration,
             ended,
@@ -193,7 +191,7 @@ pub async fn library_offline(webview: Webview, request: Request) -> Result<Value
                 .map_err(|_| "request")?
                 .as_millis() as i64;
             return Database::with_store(webview, move |store| {
-                store.save_download_position(&key, position, duration, ended, now)
+                store.save_download_position(&key, &expected, position, duration, ended, now)
             })
             .await;
         }

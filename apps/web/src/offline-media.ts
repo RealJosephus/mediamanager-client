@@ -1,7 +1,7 @@
 import { DownloadStore } from '@mediamanager/app-state/offline-downloads';
 import type { ClientMediaStore, SqlExecutor } from '@mediamanager/sqlite-engine';
 import type { OfflineFiles } from './offline-files.ts';
-export type { DownloadEntry, DownloadItem, DownloadKey } from '@mediamanager/app-state/offline-model';
+export type { DownloadEntry, DownloadItem, DownloadKey, OpenedDownload } from '@mediamanager/app-state/offline-model';
 
 export const downloadChannel = 'mediamanager.offline.control';
 

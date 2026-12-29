@@ -4,7 +4,7 @@ import { accountChoices } from '@mediamanager/app-state/accounts';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import type { ConnectionSlot, openLibrarySource } from './library-source';
-import type { DownloadEntry, DownloadItem } from './offline-media';
+import type { DownloadEntry, DownloadItem, OpenedDownload } from './offline-media';
 import { downloadRepairs, type DownloadRequest } from '@mediamanager/app-state/offline-editions';
 import { downloadFailure, downloadStatus, transferring } from '@mediamanager/app-state/offline-model';
 import { matchesDownload, useDownloadEntries, type DownloadTarget } from './download-entries';
@@ -33,7 +33,7 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
   const accounts = accountChoices(slots, formatLocale);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, []);
-  const [playing, setPlaying] = useState<{ file?: File; item: DownloadItem }>();
+  const [playing, setPlaying] = useState<{ file?: File; item: OpenedDownload }>();
   const { entries, failed: loadFailed, refresh, retry, retrying } = useDownloadEntries(source, [slot.slotId], () => setPlaying(undefined));
   const [checkFailed, setCheckFailed] = useState(false);
   const [checkRevision, checkAgain] = useState(0);
@@ -55,7 +55,8 @@ export function LibraryDownloads({ source, playback, slots, slot, choose, close,
     return () => { active = false; document.removeEventListener('visibilitychange', inspect); };
   }, [source, slot.slotId, refresh, checkRevision]);
   useLayoutEffect(() => {
-    if (playing && !entries?.some(entry => entry.state === 'ready' && matchesDownload(entry.item, playing.item))) setPlaying(undefined);
+    if (playing && !entries?.some(entry => entry.state === 'ready' && entry.removalRevision === playing.item.playbackRevision
+      && matchesDownload(entry.item, playing.item))) setPlaying(undefined);
   }, [playing, entries]);
   const [actionFailed, setActionFailed] = useState<string>();
   const [opening, setOpening] = useState<string>();

@@ -129,11 +129,11 @@ export const nativeLibraryPlayback: LibraryPlaybackBackend = {
   directVideoProfiles: nativeDirectVideoProfiles,
   videoLimits: () => runNative(async () => (await invoke<NativePlaybackStatus>('playback_status')).videoLimits),
   open: (_surface, _stage, movie, signal, onError, onTrackError) => openNative(movie, signal, onError, onTrackError),
-  openOffline: (item, signal, onError) => openNative({ local: downloadKey(item), title: item.title, startTime: item.position,
+  openOffline: (item, signal, onError) => openNative({ local: { key: downloadKey(item), expected: item.playbackRevision }, title: item.title, startTime: item.position,
     playMethod: 'DirectPlay', hasAudio: true, audioIndices: [] }, signal, onError),
 };
 
-type NativeInput = Omit<NetworkMovie, 'url'> & ({ url: string; local?: never } | { local: DownloadKey; url?: never });
+type NativeInput = Omit<NetworkMovie, 'url'> & ({ url: string; local?: never } | { local: { key: DownloadKey; expected: string }; url?: never });
 export async function openNative(movie: NativeInput, signal: AbortSignal, onError: (message: string) => void,
   onTrackError?: (message: string) => void,
   site?: { tabId: string; url: string; stage: typeof nativeMovieStage }): Promise<LibraryPlayer> {
@@ -283,7 +283,7 @@ export async function openNative(movie: NativeInput, signal: AbortSignal, onErro
       signal.throwIfAborted();
       if (movie.expiresAtMs !== undefined && (!Number.isSafeInteger(movie.expiresAtMs) || Date.now() >= movie.expiresAtMs))
         throw new Error('expired');
-      if (movie.local) await invoke('open_downloaded', { key: movie.local });
+      if (movie.local) await invoke('open_downloaded', movie.local);
       else await invoke('open_network', { site: site && { tabId: site.tabId, url: site.url, video, nativeAgent: navigator.userAgent },
         media: { url, title: movie.title, seconds, paused: true,
         protectedContent: movie.protectedContent, headsetMovie: grant, mediaReferrer: movie.mediaReferrer,

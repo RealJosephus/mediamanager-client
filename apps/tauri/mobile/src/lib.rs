@@ -563,10 +563,11 @@ async fn stop(webview: Webview) -> Result<Value, String> {
 async fn open_downloaded(
     webview: Webview,
     key: mediamanager_storage::offline::DownloadKey,
+    expected: String,
 ) -> Result<Value, String> {
     let (path, item) =
         mediamanager_storage::LibraryDatabase::with_store(webview.clone(), move |store| {
-            store.open_download(&key)
+            store.play_download(&key, &expected)
         })
         .await?;
     let path = path.to_str().ok_or("missing")?;

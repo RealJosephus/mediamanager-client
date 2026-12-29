@@ -63,7 +63,7 @@ export interface LibraryPlaybackBackend {
   videoLimits?(): Promise<SourceVideoLimits | undefined>;
   nativeSurface?: boolean;
   presentInline?(bounds: { x: number; y: number; width: number; height: number } | null): void;
-  openOffline?(item: import('./offline-media').DownloadItem, signal: AbortSignal, onError: (message: string) => void): Promise<LibraryPlayer>;
+  openOffline?(item: import('./offline-media').OpenedDownload, signal: AbortSignal, onError: (message: string) => void): Promise<LibraryPlayer>;
 }
 const browserPlayback: LibraryPlaybackBackend = {
   supportsMatroskaWindows: true,

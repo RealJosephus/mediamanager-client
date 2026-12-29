@@ -47,7 +47,7 @@ import { downloadableEdition, type DownloadRequest } from '@mediamanager/app-sta
 import { DownloadAction } from './download-action';
 import type { DownloadTarget } from './download-entries';
 import { OfflinePlayback, openOfflineFile } from './offline-playback';
-import type { DownloadItem } from './offline-media';
+import type { OpenedDownload } from './offline-media';
 import type { LibraryPlaybackBackend } from './library-movie-player';
 import { canPlayVideo, currentVideoSources, detailSeasons, flatSeries, editionFor, episodeSeasons, watchHistoryTarget, playbackSourceChoices, playbackEpisodes, resolveEpisodeSource, seasonLabel, seasonPlayedAction, followingEpisode as nextPlayable, type EpisodeContext, type Preselection } from '@mediamanager/app-state/video';
 import { PlayerEpisodes } from './player-episodes';
@@ -201,7 +201,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   const [canStoreDownloads, setCanStoreDownloads] = useState(false);
   const [downloadSlotId, setDownloadSlotId] = useState<string>();
   const [downloadTarget, setDownloadTarget] = useState<DownloadTarget>();
-  const [localResult, setLocalResult] = useState<{ item: DownloadItem; file?: File }>();
+  const [localResult, setLocalResult] = useState<{ item: OpenedDownload; file?: File }>();
   const [downloadStart, setDownloadStart] = useState<{ item: DownloadRequest; failed?: 'parts' | 'forbidden' | 'request' }>();
   const [liveOpen, setLiveOpen] = useState(false);
   const [musicTarget, setMusicTarget] = useState<CatalogCard>();

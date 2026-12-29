@@ -163,7 +163,8 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
   t.after(() => hub.close());
   await hub.restorePersistedState();
   const tv = deviceDownloads(hub, next);
-  await Promise.all([tv.position(item, 20, 100, false), tv.position(item, 42, 100, false)]);
+  const opened = (await tv.open(item)).item;
+  await Promise.all([tv.position(opened, 20, 100, false), tv.position(opened, 42, 100, false)]);
   assert.equal((await tv.open(item)).item.position, 42);
   const [before] = await tv.list('alice');
   assert.ok(before && before.state === 'ready');
@@ -178,6 +179,7 @@ test('TV reopens private originals, repairs interrupted disk writes and retains 
     return full('healed');
   });
   assert.equal((await tv.list('alice'))[0]?.state, 'ready');
+  await assert.rejects(tv.position(opened, 89, 100, false), /download-changed/);
   assert.equal((await tv.open(item)).item.position, 42);
   await next.deleteConnectionSlot('alice');
   await assert.rejects(tv.open(item), /forbidden/);
@@ -236,7 +238,7 @@ test('a disconnected download queues only its saved edition for the chosen watch
   const hub = createLibraryHub([origin, target], '1', { mediaStore: store });
   t.after(() => hub.close());
   await hub.restorePersistedState();
-  const forged = { ...original, mediaSourceId: 'forged' };
+  const forged = { ...(await downloads.open(original)).item, mediaSourceId: 'forged' };
   const save = (time: number, forward: boolean) => hub.saveOfflinePosition(Promise.resolve(), 'alice',
     () => downloads.savePosition(forged, time, 100, time === 100), forward);
   await save(10, true);
@@ -360,7 +362,7 @@ test('one offline edition follows all ordered pages, stores only file keys and r
   assert.deepEqual(missingDownloads(files, incomplete), [second]);
   assert.ok(downloadSequence(incomplete.find(row => row.item.itemId === first.itemId)!, incomplete).incomplete);
   await save(second);
-  await worker().savePosition(second, 27, 100, false);
+  await worker().savePosition((await worker().open(second)).item, 27, 100, false);
   const opened = await Promise.all(files.map(file => worker().open(file)));
   assert.deepEqual(opened.map(row => row.item.position), [4, 27, 4]);
   assert.deepEqual(await Promise.all(opened.map(row => row.file.text())), files.map(item => item.versionId));
@@ -402,12 +404,23 @@ test('resuming a saved original uses its stored playback source across workers',
   const copy = { ...item, versionId: 'original', mediaSourceId: 'stream' };
   await worker().start(copy, async () => full('original bytes'), copy);
   const key = { slotId: copy.slotId, itemId: copy.itemId, versionId: copy.versionId };
-  await worker().savePosition(key, 17, 100, false);
+  const opened = (await worker().open(key)).item;
+  await worker().savePosition(opened, 17, 100, false);
   assert.equal((await worker().open(key)).item.position, 17);
   assert.equal((await store.getWatchProgress(copy.slotId, copy.itemId, 'stream'))?.positionSeconds, 17);
   assert.equal(await store.getWatchProgress(copy.slotId, copy.itemId, 'original'), null);
-  await worker().savePosition(key, 96, 100, true);
+  await worker().savePosition(opened, 96, 100, true);
   assert.equal((await worker().open(key)).item.position, 0);
+  await worker().remove(key, opened.playbackRevision);
+  const replacement = { ...copy, mediaSourceId: 'other-stream' };
+  await worker().start(key, async () => full('new original'), replacement);
+  await assert.rejects(worker().savePosition(opened, 22, 100, false), /download-changed/);
+  assert.equal(await store.getWatchProgress(copy.slotId, copy.itemId, 'other-stream'), null);
+  assert.equal((await store.getWatchProgress(copy.slotId, copy.itemId, 'stream'))?.played, true);
+  const current = (await worker().open(key)).item;
+  assert.notEqual(current.playbackRevision, opened.playbackRevision);
+  await worker().savePosition(current, 31, 100, false);
+  assert.equal((await store.getWatchProgress(copy.slotId, copy.itemId, 'other-stream'))?.positionSeconds, 31);
 });
 
 test('download rows, bytes and local playback positions stay with their account and edition through deletion and logout', async t => {
@@ -419,7 +432,8 @@ test('download rows, bytes and local playback positions stay with their account 
     downloads.start(alternate, async () => full('different cut'), alternate)]);
   assert.equal((await anotherTab.list(item.slotId)).length, 2);
   assert.equal((await anotherTab.list(bob.slotId)).length, 1);
-  await anotherTab.savePosition(item, 14, 100, false);
+  const opened = (await anotherTab.open(item)).item;
+  await anotherTab.savePosition(opened, 14, 100, false);
   assert.equal((await downloads.open(item)).item.position, 14);
   assert.equal((await downloads.open(bob)).item.position, 0);
   assert.equal((await downloads.open(alternate)).item.position, 0);
@@ -443,7 +457,7 @@ test('download rows, bytes and local playback positions stay with their account 
   assert.equal([...chunks.keys()].some(path => path.startsWith('alice/')), false);
   await assert.rejects(downloads.start(item, async () => { throw new Error('stale worker made a request'); }, item), /forbidden/);
   await assert.rejects(downloads.open(item), /forbidden/);
-  await downloads.savePosition(item, 20, 100, false);
+  await downloads.savePosition(opened, 20, 100, false);
   assert.equal(await store.getWatchProgress('alice', item.itemId, item.versionId), null);
   assert.equal(await (await downloads.open(bob)).file.text(), 'different account');
 });

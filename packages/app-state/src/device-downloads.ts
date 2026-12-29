@@ -1,7 +1,7 @@
 import type { createLibraryHub } from './library.ts';
 import { DownloadStore, type DownloadCoordinator, type DownloadFiles } from './offline-downloads.ts';
 import { saveEdition, type DownloadRequest } from './offline-editions.ts';
-import type { DownloadKey, DownloadItem } from './offline-model.ts';
+import type { DownloadKey, DownloadItem, OpenedDownload } from './offline-model.ts';
 import { ClientMediaStore, type SqlExecutor } from '@mediamanager/sqlite-engine';
 
 /** For devices with one SQLite connection and one process managing downloads. */
@@ -68,7 +68,7 @@ export function deviceDownloads(hub: ReturnType<typeof createLibraryHub>, store:
       if (!current()) throw Error('forbidden');
       return { ...await downloads.open(key), current };
     }),
-    position(key: DownloadKey, time: number, duration: number, ended: boolean, forward = false) {
+    position(key: OpenedDownload, time: number, duration: number, ended: boolean, forward = false) {
       const next = hub.saveOfflinePosition(saved, key.slotId, () => downloads.savePosition(key, time, duration, ended), forward || ended);
       saved = next.catch(() => {});
       return next;

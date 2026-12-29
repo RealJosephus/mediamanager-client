@@ -619,9 +619,10 @@ fn setup(window: &WebviewWindow) -> Result<(), Box<dyn std::error::Error>> {
 fn open_downloaded(
     webview: tauri::Webview,
     key: mediamanager_storage::offline::DownloadKey,
+    expected: String,
 ) -> Result<(), String> {
     let (path, item) = mediamanager_storage::LibraryDatabase::with_store_sync(&webview, |store| {
-        store.open_download(&key)
+        store.play_download(&key, &expected)
     })?;
     let path = mpv_path_string(&path)?;
     with_player(|state| {

@@ -1,5 +1,5 @@
 import type { SourceDownloadRequest } from '@mediamanager/plugin-sdk';
-import { sameDownloadPlan, type DownloadEntry, type DownloadItem, type DownloadKey, type DownloadFailure as Failure, type OfflineProgress } from './offline-model.ts';
+import { sameDownloadPlan, type DownloadEntry, type DownloadItem, type DownloadKey, type DownloadFailure as Failure, type OfflineProgress, type OpenedDownload } from './offline-model.ts';
 import type { ClientMediaStore, SqlExecutor } from '@mediamanager/sqlite-engine';
 import { openDownloadBody, writeDownloadBody, type ByteCheckpoint } from '@mediamanager/host-core/offline-transfer';
 
@@ -344,14 +344,15 @@ export class DownloadStore<Media> {
       const item = record.item;
       const progress = await this.watch.getWatchProgress(key.slotId, key.itemId, item.mediaSourceId ?? item.versionId);
       const position = progress ? (progress.played && progress.positionSeconds >= progress.durationSeconds ? 0 : progress.positionSeconds) : item.position;
-      return { item: { ...item, position }, file };
+      return { item: { ...item, position, playbackRevision: removalRevision(current) }, file };
     });
   }
 
-  async savePosition(key: DownloadKey, position: number, duration: number, ended: boolean): Promise<OfflineProgress | undefined> {
+  async savePosition(key: OpenedDownload, position: number, duration: number, ended: boolean): Promise<OfflineProgress | undefined> {
     return this.withSlot(key.slotId, async () => {
       const record = await this.read(key);
       if (record?.phase !== 'ready' || !Number.isFinite(position) || !Number.isFinite(duration)) return;
+      if (key.playbackRevision !== removalRevision(record)) throw Error('download-changed');
       const { itemId, type, providerIds } = record.item;
       const mediaSourceId = record.item.mediaSourceId ?? record.item.versionId, updatedAt = this.now();
       await this.watch.upsertWatchProgress({ slotId: key.slotId, itemId, mediaSourceId, updatedAt,

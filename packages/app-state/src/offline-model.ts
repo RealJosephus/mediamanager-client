@@ -2,6 +2,8 @@ import type { SourceVideoDetail } from '@mediamanager/plugin-sdk';
 
 export interface DownloadFile { itemId: string; versionId: string; mediaSourceId?: string }
 export interface DownloadKey { slotId: string; itemId: string; versionId: string }
+/** Bound at open time. A replacement at the same catalog key is a different file. */
+export type OpenedDownload = DownloadItem & { playbackRevision: string };
 /** Returned by the store after writing a position against the saved original. */
 export interface OfflineProgress {
   itemId: string;

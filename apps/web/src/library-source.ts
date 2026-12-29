@@ -15,7 +15,7 @@ import type { LibraryRealtimeNotice } from './library-realtime-sockets';
 import type { createDanmakuRuntime } from './danmaku-runtime';
 import type { ShaderBackend, ShaderPlan, ShaderProvider, ShaderTier } from '@mediamanager/host-core/video-shaders';
 import type { SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import type { DownloadEntry, DownloadItem, DownloadKey } from './offline-media';
+import type { DownloadEntry, DownloadKey, OpenedDownload } from './offline-media';
 import { forwardOfflinePlayerRequest, type OfflinePlayerRequest } from './offline-player-assets';
 export { newLibraryId as createDeviceId } from '@mediamanager/app-state/library';
 import type {
@@ -35,8 +35,8 @@ type Commands = Omit<Hub, 'close' | 'readOffline' | 'withPlaybackTurn' | 'openDo
   resumeDownload(key: DownloadKey): Promise<void>;
   pauseDownload(key: DownloadKey): Promise<void>;
   removeDownload(key: DownloadKey, expected: string): Promise<void>;
-  openDownloadedFile(key: DownloadKey): Promise<{ item: DownloadItem; file?: File }>;
-  saveOfflinePosition(key: DownloadKey, position: number, duration: number, ended: boolean, forward: boolean): Promise<void>;
+  openDownloadedFile(key: DownloadKey): Promise<{ item: OpenedDownload; file?: File }>;
+  saveOfflinePosition(key: OpenedDownload, position: number, duration: number, ended: boolean, forward: boolean): Promise<void>;
 };
 
 export type {
