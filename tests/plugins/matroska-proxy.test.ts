@@ -12,7 +12,7 @@ const store = () => createScopedStorage(createMemoryBackend(), 'source', 'slot')
 const create = (transport: typeof fetch, storage: ScopedStorage = store()) =>
   profileMatroskaProxy({ source, userId: 'viewer', deviceId: 'device', storage, token: () => 'secret', transport });
 
-test('empty root delimiters cannot move a ticket request or stream outside its approved mount', async () => {
+test('ambiguous mounts cannot move a ticket request or stream outside its approved path', async () => {
   let requests = 0;
   const transport: typeof fetch = async input => {
     requests++;
@@ -20,7 +20,7 @@ test('empty root delimiters cannot move a ticket request or stream outside its a
     return Response.json({ endpoint: base + '%23%3F/stream?ticket=opaque.signature', audioStreamIndices: [1, 2],
       expiresAtMs: Date.now() + 3000 });
   };
-  for (const suffix of ['?', '#', '?#']) {
+  for (const suffix of ['?', '#', '?#', '\\shard', ' shard', '\tshard', '\r\nshard']) {
     const storage = store(), proxy = create(transport, storage);
     await assert.rejects(proxy.proxyBase(base + 'nested' + suffix), /address/);
     const invalid = profileMatroskaProxy({ source: source + suffix, userId: 'viewer', deviceId: 'device',
@@ -37,6 +37,45 @@ test('empty root delimiters cannot move a ticket request or stream outside its a
   assert.equal((await mounted.prepare(selection))?.matroskaWindows?.endpoint, base + '%23%3F/stream?ticket=opaque.signature');
   assert.equal(requests, 1);
   mounted.stop();
+});
+
+test('profile tickets cannot introduce extra selectors or ambiguous paths on issuance or renewal', async () => {
+  let link = endpoint;
+  const proxy = create(async () => Response.json({ endpoint: link, audioStreamIndices: [1, 2], expiresAtMs: Date.now() + 3000 }));
+  await proxy.proxyBase(base);
+  for (const bad of [endpoint + '&ticket=other.signature', endpoint + '&window=0', endpoint + '#',
+    endpoint.replace('/stream', '\\stream'), endpoint.replace('stream', 'str\neam')]) {
+    link = bad;
+    assert.equal((await proxy.prepare(selection))?.matroskaWindows, undefined);
+    link = endpoint;
+    assert.equal((await proxy.prepare(selection))?.matroskaWindows?.endpoint, endpoint);
+    link = bad;
+    assert.equal(await proxy.renew(selection.playSessionId, endpoint), undefined);
+  }
+  proxy.stop();
+});
+
+test('the final consent read cannot outlive the ticket or its account session', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  for (const change of ['expired', 'account']) {
+    const storage = store();
+    let credential = 'initial', reads = 0;
+    const proxy = profileMatroskaProxy({ source, userId: 'viewer', deviceId: 'device', token: () => credential,
+      transport: async () => ticket(), storage: { ...storage, async get(key) {
+        const value = await storage.get(key);
+        if (++reads === 2) {
+          if (change === 'expired') t.mock.timers.tick(3000);
+          else credential = 'replacement';
+        }
+        return value;
+      } } });
+    await proxy.proxyBase(base);
+    assert.equal((await proxy.prepare(selection))?.matroskaWindows, undefined);
+    assert.equal(reads, 2);
+    assert.equal(await proxy.renew(selection.playSessionId, endpoint), undefined);
+    assert.equal((await proxy.prepare(selection))?.matroskaWindows?.endpoint, endpoint);
+    proxy.stop();
+  }
 });
 
 test('a ticket is usable only for the original embedded stream order, including on renewal', async () => {

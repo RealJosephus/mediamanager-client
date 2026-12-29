@@ -2,11 +2,11 @@
 
 /** @param {unknown} value */
 function secureBase(value) {
-  if (typeof value !== 'string') throw Error('address');
+  if (typeof value !== 'string' || /[?#\\\s]/u.test(value)) throw Error('address');
   let url;
   try { url = new URL(value); } catch { throw Error('address'); }
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-    || url.username || url.password || /[?#]/.test(url.href)) throw Error('address');
+    || url.username || url.password) throw Error('address');
   return url.href.replace(/\/*$/, '/');
 }
 
@@ -102,10 +102,11 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
 
   /** @param {Active} current @param {AbortSignal} signal */
   async function issue(current, signal) {
-    if (signal.aborted || current !== active || !token()) return;
+    const credential = token();
+    if (signal.aborted || current !== active || !credential) return;
     const response = await transport(new URL('mediamanager-proxy/tickets', secureBase(source)), {
       method: 'POST', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Emby-Token': token() },
+      headers: { 'Content-Type': 'application/json', 'X-Emby-Token': credential },
       signal,
       body: JSON.stringify({ ...current.selection, userId, deviceId }),
     });
@@ -115,12 +116,15 @@ export function profileMatroskaProxy({ source, userId, deviceId, storage, token,
     const expected = current.selection.audioStreamIndices;
     if (!Array.isArray(audioStreamIndices) || audioStreamIndices.length !== expected.length
       || expected.some((index, i) => index !== audioStreamIndices[i])) return;
+    if (typeof endpoint !== 'string' || /[#\\\s]/u.test(endpoint)) return;
     const url = new URL(endpoint);
     const ticket = url.searchParams.get('ticket');
+    if (!ticket || !/^[\w-]+\.[\w-]+$/u.test(ticket) || url.search !== '?ticket=' + ticket) return;
     url.search = '';
-    if (url.href !== current.stream || typeof ticket !== 'string' || !/^[\w-]+\.[\w-]+$/u.test(ticket)
+    if (url.href !== current.stream
       || !Number.isSafeInteger(expiresAtMs) || expiresAtMs <= Date.now() || expiresAtMs > Date.now() + 6 * 60_000
-      || await consent() !== current.stream || active !== current || signal.aborted || !token()) return;
+      || await consent() !== current.stream || active !== current || signal.aborted
+      || token() !== credential || expiresAtMs <= Date.now()) return;
     url.searchParams.set('ticket', ticket);
     return current.lease = { endpoint: url.href, expiresAtMs, windowParameter: 'window', tracksParameter: 'keepTracks', layoutParameter: 'layout' };
   }
