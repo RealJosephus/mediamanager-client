@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { fileRuntime } from '../../packages/plugins/source-emby/file-runtime.mjs';
 import { filmClassification, verifyLibraryFilters, verifyStreamFilters } from './library-filters.mjs';
+import { verifyDuplicateFilter } from './emby-duplicate-filter.mjs';
 import { verifyEpisodePreferences, verifyFixedLayout, verifyServerLayout } from './home-layout.mjs';
 import { editionFontArgs, observeEditionFonts, verifyFallbackFonts } from './library-fonts.mjs';
 import { execFileSync } from 'node:child_process';
@@ -1091,6 +1092,8 @@ test('upstream source plays real media and persists per-account sessions', { tim
       serverDirectory: process.env.SOURCE_SERVER_BOOKS,
     }));
   }
+  if (kind === 'emby') await t.test('compare duplicate movie identities and multi-version films in the user library',
+    child => verifyDuplicateFilter(child, { admin, userId: login.User.Id, media, file, eventually }));
 });
 
 async function verifyRange(root, stream, file) {
