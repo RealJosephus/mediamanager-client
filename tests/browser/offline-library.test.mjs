@@ -390,12 +390,49 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
   assert.ok(await transportReachable(offline));
   await offline.setViewportSize({ width: 568, height: 260 });
   assert.ok(await transportReachable(offline));
+  // Observe successful SQLite writes without leaving the paused player.
+  await offline.evaluate(() => {
+    const send = Worker.prototype.postMessage;
+    window.bookmarks = [];
+    Worker.prototype.postMessage = function (...args) {
+      const [command] = args;
+      if (command?.method === 'saveOfflinePosition') {
+        const saved = ({ data }) => {
+          if (data?.id !== command.id) return;
+          this.removeEventListener('message', saved);
+          if (!data.error) window.bookmarks.push(command.args[1]);
+        };
+        this.addEventListener('message', saved);
+      }
+      return send.apply(this, args);
+    };
+  });
   await button(offline, 'Pause').click();
   await button(offline, 'Play').waitFor();
+  await offline.waitForFunction(() => window.bookmarks.length > 0);
   await button(offline, 'Skip intro').click();
-  await offline.waitForFunction(() => document.querySelector('video')?.currentTime >= 2.5
-    || Number(document.querySelector('input[aria-label="Seek"]')?.value) >= 2.5);
+  await offline.waitForFunction(() => window.bookmarks.at(-1) >= 2.5);
+  if (decoder) {
+    // Close with a second, still unacknowledged seek. The visible slider
+    // moves to zero while the last decoded frame is still past the intro.
+    await offline.evaluate(() => {
+      const engine = window.AVPlayer.prototype, { seek } = engine;
+      engine.seek = function (...args) {
+        if (Number(args[0]) !== 0) return seek.apply(this, args);
+        engine.seek = seek;
+        return new Promise((_, reject) => {
+          window.cancelPendingSeek = () => reject(new DOMException('Player closed', 'AbortError'));
+        });
+      };
+    });
+    await offline.locator('input[aria-label="Seek"]').press('Home');
+    await offline.waitForFunction(() => !!window.cancelPendingSeek);
+  }
+  const savedBeforeClosing = await offline.evaluate(() => window.bookmarks.length);
   await button(offline, 'Stop playback').click();
+  if (decoder) await offline.evaluate(() => window.cancelPendingSeek());
+  await offline.waitForFunction(count => window.bookmarks.length > count, savedBeforeClosing);
+  assert.ok(await offline.evaluate(() => window.bookmarks.at(-1) >= 2.5));
   await offline.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Play offline');
   if (decoder) await offline.evaluate(() => {
     // Clearing newly attached MSE buffers with a second seek can stall the first resumed frame.

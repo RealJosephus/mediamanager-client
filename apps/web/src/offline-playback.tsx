@@ -38,6 +38,13 @@ type OfflineProps = {
   file?: File; playback?: LibraryPlaybackBackend; item: OpenedDownload; source: ReturnType<typeof openLibrarySource>; back(): void; backLabel?: string;
 };
 
+type Clock = ReturnType<LibraryPlayer['state']>;
+type Attempt = { controller: AbortController; player?: LibraryPlayer; confirmed?: Clock };
+
+function confirmed(player: LibraryPlayer, state: Clock) {
+  return Number.isFinite(state.time) && state.time >= 0 && !player.seeking?.() && !player.video?.seeking;
+}
+
 export function OfflinePlayback(props: OfflineProps) {
   const { source, back, backLabel } = props;
   const t = useMessages();
@@ -87,7 +94,7 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
   }, [entries, item, back]);
   const surface = useRef<HTMLDivElement>(null);
   const playButton = useRef<HTMLButtonElement>(null);
-  const active = useRef<{ controller: AbortController; player?: LibraryPlayer } | null>(null);
+  const active = useRef<Attempt | null>(null);
   const position = useRef(item.position);
   const [prepared, setPrepared] = useState<{ file: File; probe: Awaited<ReturnType<typeof inspectLocalMedia>> }>();
   const [state, setState] = useState<import('./transport').TransportState>({ time: item.position, duration: item.duration, paused: true, ended: false });
@@ -134,16 +141,17 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
   }, [opening, player, stage]);
 
   const forwardedAt = useRef(performance.now());
-  function save(current: ReturnType<LibraryPlayer['state']>, final = false) {
+  function save(current: Clock, final = false) {
     const duration = Number.isFinite(current.duration) && current.duration > 0 ? current.duration : item.duration;
     const now = performance.now(), forward = final || current.paused || now - forwardedAt.current >= 30_000;
     if (forward) forwardedAt.current = now;
     return source.call('saveOfflinePosition', item, current.time, duration, current.ended, forward);
   }
-  function stop(snapshot?: ReturnType<LibraryPlayer['state']>) {
+  function stop(snapshot?: Clock) {
     const attempt = active.current;
     active.current = null;
-    const last = snapshot ?? attempt?.player?.state();
+    const reading = snapshot ?? attempt?.player?.state();
+    const last = reading && attempt?.player && confirmed(attempt.player, reading) ? reading : attempt?.confirmed;
     attempt?.controller.abort();
     if (last) position.current = last.ended ? 0 : last.time;
     const progress = last && save(last, true).catch(() => undefined);
@@ -155,29 +163,46 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
     window.addEventListener('pagehide', leaving);
     return () => { window.removeEventListener('pagehide', leaving); stop(); };
   }, [source, file]);
-  const finished = useEffectEvent((current: ReturnType<LibraryPlayer['state']>) => {
+  const finished = useEffectEvent((current: Clock) => {
     const released = stop(current);
     setImmersive(false);
     onNext?.(released);
   });
   useEffect(() => {
     if (!player) return;
-    let lastSaved = performance.now(), wasPaused = player.state().paused;
-    const timer = window.setInterval(() => {
-      if (player !== active.current?.player) return;
+    let lastSaved = performance.now();
+    const sample = (background = false) => {
+      const attempt = active.current;
+      if (player !== attempt?.player) return;
       const current = player.state();
       setState(current);
+      if (!confirmed(player, current)) return;
+      const prior = attempt.confirmed;
+      attempt.confirmed = current;
       if (current.ended) {
         finished(current);
         return;
       }
-      if ((!current.paused && performance.now() - lastSaved >= 10000) || wasPaused !== current.paused) {
+      const pausedSeek = current.paused && current.time !== prior?.time;
+      if (background || pausedSeek || current.paused !== prior?.paused || (!current.paused && performance.now() - lastSaved >= 10000)) {
         lastSaved = performance.now();
-        void save(current).catch(() => setError(t('library:offlinePositionError')));
+        void save(current, background).catch(() => {
+          if (attempt === active.current) setError(t('library:offlinePositionError'));
+        });
       }
-      wasPaused = current.paused;
-    }, 250);
-    return () => clearInterval(timer);
+    };
+    const tick = () => sample();
+    const visibility = () => { if (document.hidden) sample(true); };
+    const timer = window.setInterval(tick, 250);
+    player.video?.addEventListener('pause', tick);
+    player.video?.addEventListener('seeked', tick);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      clearInterval(timer);
+      player.video?.removeEventListener('pause', tick);
+      player.video?.removeEventListener('seeked', tick);
+      document.removeEventListener('visibilitychange', visibility);
+    };
   }, [player]);
 
   const { automatic } = useDevicePreferences();
@@ -185,7 +210,7 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
     if (active.current || !surface.current || !stage.current) return;
     preparePlaybackAudio();
     if (restart) position.current = 0;
-    const attempt = { controller: new AbortController(), player: undefined as LibraryPlayer | undefined };
+    const attempt: Attempt = { controller: new AbortController() };
     active.current = attempt;
     const { signal } = attempt.controller;
     setOpening(true); setError(''); setNeedsGesture(false); setFailure(undefined);
@@ -209,7 +234,9 @@ function OfflineFilePlayback({ file, item, source, playback, back, backLabel, on
       } else throw new Error('missing');
       if (signal.aborted) { await player.destroy(); return; }
       attempt.player = player;
-      if (!signal.aborted) setState(player.state());
+      const initial = player.state();
+      if (confirmed(player, initial)) attempt.confirmed = initial;
+      setState(initial);
     } catch (reason) {
       failed(reason);
     } finally { if (!signal.aborted || !active.current) setOpening(false); }

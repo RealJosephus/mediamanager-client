@@ -194,6 +194,8 @@ export interface FilePlayback {
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
+  /** The transport may already display the target while the decoder is still seeking. */
+  seeking?(): boolean;
   setImmersive(value: boolean): void;
   state(): TransportState;
   destroy(): Promise<void>;
@@ -400,7 +402,7 @@ export async function playFile(surface: HTMLDivElement, stage: HTMLElement, file
 function withOrderedSeeks(playback: FilePlayback, signal: AbortSignal, chapters = playback.chapters): FilePlayback {
   let latest = 0, pending = Promise.resolve(), closing = false;
   let seekTarget: number | undefined;
-  return { ...playback, chapters, state() {
+  return { ...playback, chapters, seeking: () => seekTarget !== undefined || !!playback.video?.seeking, state() {
     const snapshot = playback.state();
     return seekTarget === undefined ? snapshot : { ...snapshot, time: seekTarget };
   }, seek(time) {
