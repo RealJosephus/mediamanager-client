@@ -487,6 +487,9 @@ export interface SourceMediaRangeHeaders {
   /** Source validators refer to the unmodified file. */
   sourceTag: string;
   sourceModified: string;
+  /** Optional response field identifying the final storage origin behind a relay.
+   * Its opaque ID is 32 bytes encoded as unpadded base64url. It cannot authorize a resume. */
+  storageOrigin?: string;
   /** Ordered track numbers, optional sparse layout and normalized delivery mode. */
   tracks: string;
   layout: string;
@@ -501,6 +504,7 @@ export function validMediaRangeHeaders(value: unknown): value is SourceMediaRang
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const keys: (keyof SourceMediaRangeHeaders)[] = ['windowRange', 'rawBytes', 'sourceTag', 'sourceModified',
     'tracks', 'layout', 'delivery', 'retainedBytes', 'removedBytes', 'removedTracks'];
+  if ('storageOrigin' in value) keys.push('storageOrigin');
   if (Object.keys(value).length !== keys.length) return false;
   const seen = new Set(['accept-ranges', 'content-range', 'content-length', 'content-type', 'content-encoding',
     'etag', 'last-modified', 'date', 'location', 'set-cookie', 'authorization', 'cookie']);
@@ -513,10 +517,16 @@ export function validMediaRangeHeaders(value: unknown): value is SourceMediaRang
   });
 }
 
+/** A missing field supports older relays. An invalid or repeated ID cannot identify a route. */
+export function mediaStorageOrigin(headers: Headers, fields?: Readonly<SourceMediaRangeHeaders>) {
+  const id = fields?.storageOrigin ? headers.get(fields.storageOrigin) : null;
+  return id === null || /^[\w-]{42}[AEIMQUYcgkosw048]$/u.test(id) ? id : undefined;
+}
+
 /** Only delivery hints and a zero removed-byte count can accompany original file bytes. */
 export function unfilteredMedia(headers: Headers, fields?: Readonly<SourceMediaRangeHeaders>) {
   if (!fields) return true;
-  return /^0+$/u.test(headers.get(fields.removedBytes) ?? '0')
+  return mediaStorageOrigin(headers, fields) !== undefined && /^0+$/u.test(headers.get(fields.removedBytes) ?? '0')
     && ![fields.rawBytes, fields.retainedBytes, fields.removedTracks, fields.tracks, fields.windowRange,
       fields.layout, fields.sourceTag, fields.sourceModified].some(name => headers.has(name));
 }

@@ -1,6 +1,7 @@
 use super::{library_http::LibraryHttp, network::media_url};
 use mediamanager_plugin_policy::download::{
-    decimal, original_field, partial_range, valid_body, valid_version, validator,
+    decimal, original_field, partial_range, valid_body, valid_range_fields, valid_version,
+    validator,
 };
 use mediamanager_storage::{
     LibraryDatabase as Database, MediaStore,
@@ -293,7 +294,7 @@ async fn receive(webview: &Webview, task: &Arc<Transfer>, source: Source) -> Res
     let client = http.download_client().map_err(|_| "request")?.clone();
     let mut fields = Vec::new();
     if let Some(names) = source.range_headers {
-        if names.len() != 10 {
+        if !valid_range_fields(&names) {
             return Err("forbidden".into());
         }
         for (key, name) in names {

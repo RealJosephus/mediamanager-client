@@ -14,15 +14,15 @@ export interface DirectRangeFallback {
 export function directRanges(url: string, size: number, fetcher: typeof fetch, owner: AbortSignal, fallback?: DirectRangeFallback, fields?: RangeHeaders) {
   // Keep the source-issued entry point, never a response's temporary redirect.
   let active = url;
-  const origins = new Map<string, string | undefined>();
+  const origins = new Map<string, { route: string | undefined; redirected: boolean }>();
   let version: MediaVersion | undefined, blocked = false;
   function observe(entry: string, response: Response, knownRange: boolean) {
     const current = mediaVersion(size, response.headers);
-    const origin = storageOrigin(entry, response);
+    const origin = storageOrigin(entry, response, fields);
     function verify() {
       if (!version) return;
       const changed = version.etag !== current.etag || version.modified !== current.modified;
-      const redirected = origins.has(entry) && origins.get(entry) !== origin;
+      const redirected = origins.has(entry) && origins.get(entry)?.route !== origin;
       if (entry !== active || redirected) {
         // Two equally sized, unversioned cuts cannot be joined. This also
         // covers a storage host change behind the same signed entry point.
@@ -38,10 +38,10 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     verify();
     return () => {
       verify();
-      if (!knownRange || origin === undefined || origin && !current.etag?.startsWith('"')
-        || origins.has(entry) && origins.get(entry) !== origin
+      if (!knownRange || origin === undefined || response.redirected && !current.etag?.startsWith('"')
+        || origins.has(entry) && origins.get(entry)?.route !== origin
         || version && (version.etag !== current.etag || version.modified !== current.modified)) blocked = true;
-      origins.set(entry, origin);
+      origins.set(entry, { route: origin, redirected: response.redirected });
       version = current;
     };
   }
@@ -50,7 +50,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     return fetchMediaResponse(fetcher, entry, {
       headers: { Range: 'bytes=' + start + '-' + end }, credentials: 'omit', referrerPolicy: 'no-referrer', signal,
       ...(fallback || preview ? { cache: 'no-store' } : {}),
-      ...(preview && { redirect: origins.get(entry) ? 'follow' : 'error' }),
+      ...(preview && { redirect: origins.get(entry)?.redirected ? 'follow' : 'error' }),
     });
   }
 
@@ -177,7 +177,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     const entry = active;
     const response = await request(entry, start, end, signal, true);
     const current = mediaVersion(size, response.headers);
-    if (blocked || !originalMediaBytes(response.headers, fields) || origins.get(entry) !== storageOrigin(entry, response)
+    if (blocked || !originalMediaBytes(response.headers, fields) || origins.get(entry)?.route !== storageOrigin(entry, response, fields)
       || version.etag !== current.etag || version.modified !== current.modified) {
       blocked = true;
       discardMedia(response);
@@ -200,8 +200,8 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       return withMediaReadDeadline(ownerSignal, async (signal, progress) => {
         const response = await request(entry, start, end, signal);
         checkMediaStatus(response);
-        const origin = storageOrigin(entry, response);
-        if (origin === undefined || origins.has(entry) && origins.get(entry) !== origin
+        const origin = storageOrigin(entry, response, fields);
+        if (origin === undefined || origins.has(entry) && origins.get(entry)?.route !== origin
           || !matches(mediaVersion(size, response.headers))) {
           discardMedia(response);
           throw new InvalidRange('Matroska attachment source changed');

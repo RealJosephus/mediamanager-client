@@ -112,6 +112,14 @@ For a ticket, implement `renewMatroskaWindows` to verify authorization on
 every read. Without this method the host keeps the original authorized URL
 and omits the ticket on both preparation and stream refresh.
 
+If a relay follows storage redirects internally, `rangeHeaders.storageOrigin`
+can name a response header containing an opaque 32-byte origin ID in unpadded
+base64url. Expose it through CORS on original bytes and filtered windows.
+Keep the ID stable when a temporary URL rotates on the same origin. A source
+without this facility can omit the field. The host checks both the visible
+redirect and the reported origin before joining unversioned ranges. Resuming
+an offline transfer still requires a valid HTTP file validator.
+
 ## Playback session identity
 
 Return a nonblank `SourcePreparedStream.id` for each playback occurrence.

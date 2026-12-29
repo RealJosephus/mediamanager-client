@@ -1046,6 +1046,7 @@ test('a source must bind unambiguous response fields before publishing a filtere
     windowParameter: 'extent', tracksParameter: 'select' };
   let replacement = { ...ticket };
   const fields = [undefined, { ...rangeHeaders, delivery: '' }, { ...rangeHeaders, delivery: 'x-\nvalue' },
+    { ...rangeHeaders, storageOrigin: 'Date' }, { ...rangeHeaders, storageOrigin: rangeHeaders.delivery.toLowerCase() },
     { ...rangeHeaders, sourceTag: rangeHeaders.rawBytes.toLowerCase() }, { ...rangeHeaders, windowRange: 'Content-Range' },
     { ...rangeHeaders, sourceModified: 'ETag' }, { ...rangeHeaders, tracks: 'bad header' }];
   const plugin: SourcePlugin = {
@@ -1077,6 +1078,8 @@ test('a source must bind unambiguous response fields before publishing a filtere
   assert.deepEqual(valid.rangeHeaders, rangeHeaders);
   await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
   renewFields = { ...rangeHeaders, sourceTag: 'Changed-Tag' };
+  await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
+  renewFields = { ...rangeHeaders, storageOrigin: 'New-Origin-Field' };
   await assert.rejects(hub.refreshStream(valid.id, expiry), /request/);
   renewFields = { ...rangeHeaders, sourceTag: rangeHeaders.sourceTag.toUpperCase() };
   for (const change of [{ windowParameter: 'changed' }, { endpoint: 'https://media.test/windows?%73elect=collision' },

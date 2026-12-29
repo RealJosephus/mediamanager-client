@@ -511,6 +511,38 @@ test('an unchanged movie URL cannot join unversioned redirects to different stor
   source.close();
 });
 
+test('a relay can rotate signed links but cannot splice unversioned cuts from different storage origins', async t => {
+  const first = 'A'.repeat(43), second = 'E'.repeat(43);
+  const fields = { ...rangeHeaders, storageOrigin: 'Alternate-Storage' };
+  for (const [before, after, tag, accepted] of [
+    [first, first, undefined, true], [first, second, undefined, false], [first, null, undefined, false],
+    [null, first, undefined, false], [first, second, 'W/"weak"', false], [first, second, '"same"', true],
+    [first, 'B'.repeat(43), '"same"', false],
+  ] as const) {
+    const { Input } = network();
+    let active = before;
+    const source = await openDirectMatroska(url, Input, t.signal, async (_, options) => {
+      const start = Number(new Headers(options?.headers).get('Range')!.slice(6).split('-')[0]);
+      const headers = new Headers({ 'Content-Range': 'bytes ' + start + '-' + (start + 7) + '/' + length });
+      if (active) headers.set(fields.storageOrigin, active);
+      if (tag) headers.set('ETag', tag);
+      return new Response(new Uint8Array(8).fill(start), { status: 206, headers });
+    }, undefined, fields);
+    assert.ok(source?.readAttachmentRange && source.previewRange);
+    const decoder = source.createLoader(class {}), sample = new Uint8Array(8);
+    assert.equal(await decoder.read(sample), 8);
+    assert.equal((await source.previewRange(5 * MiB, 5 * MiB + 7, t.signal)).bytes.length, 8);
+    active = after;
+    if (!accepted) {
+      await assert.rejects(source.readAttachmentRange(6 * MiB, 6 * MiB + 7, t.signal), /changed|unexpected/i);
+      await assert.rejects(source.previewRange(7 * MiB, 7 * MiB + 7, t.signal), /changed/i);
+    }
+    assert.equal(await decoder.read(sample) === 8, accepted);
+    assert.deepEqual(sample, new Uint8Array(8).fill(accepted ? 8 : 0));
+    source.close();
+  }
+});
+
 test('a rotated redirect resumes the missing suffix and shares the validated route with audio and previews', async t => {
   const { Input } = network();
   const backup = url + '?server';

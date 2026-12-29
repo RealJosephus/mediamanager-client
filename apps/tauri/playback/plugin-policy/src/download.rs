@@ -1,4 +1,5 @@
 //! Offline downloads must be the same representation across every byte checkpoint.
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 fn tag_syntax(tag: &str) -> bool {
@@ -56,10 +57,35 @@ pub fn partial_range(header: &str, bytes: u64, previous_total: Option<u64>) -> O
     .then_some((last + 1, total))
 }
 
+const RANGE_FIELDS: [&str; 10] = [
+    "windowRange",
+    "rawBytes",
+    "sourceTag",
+    "sourceModified",
+    "tracks",
+    "layout",
+    "delivery",
+    "retainedBytes",
+    "removedBytes",
+    "removedTracks",
+];
+
+/// Older plugins omit the optional relay origin. It cannot replace a required field.
+pub fn valid_range_fields(fields: &BTreeMap<String, String>) -> bool {
+    fields.len() == RANGE_FIELDS.len() + usize::from(fields.contains_key("storageOrigin"))
+        && RANGE_FIELDS.iter().all(|key| fields.contains_key(*key))
+}
+
 /// Called only for fields present in the response, using the source's semantic keys.
 pub fn original_field(key: &str, value: &[u8]) -> bool {
     key == "delivery"
         || (key == "removedBytes" && !value.is_empty() && value.iter().all(|b| *b == b'0'))
+        || (key == "storageOrigin"
+            && value.len() == 43
+            && value
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_'))
+            && b"AEIMQUYcgkosw048".contains(&value[42]))
 }
 
 pub fn valid_body(content_type: Option<&str>, encoding: Option<&str>) -> bool {
@@ -137,6 +163,26 @@ mod tests {
             assert!(partial_range(range, 3, Some(8)).is_none());
         }
     }
+    #[test]
+    fn a_relay_origin_is_optional_and_cannot_authorize_resume() {
+        let mut fields = RANGE_FIELDS
+            .into_iter()
+            .map(|key| (key.to_owned(), format!("Test-{key}")))
+            .collect::<BTreeMap<_, _>>();
+        assert!(valid_range_fields(&fields));
+        fields.insert("storageOrigin".into(), "Test-Origin".into());
+        assert!(valid_range_fields(&fields));
+        fields.remove("sourceTag");
+        assert!(!valid_range_fields(&fields));
+        fields.insert("unknown".into(), "Test-Other".into());
+        assert!(!valid_range_fields(&fields));
+        assert!(original_field("storageOrigin", &[b'A'; 43]));
+        assert!(!original_field("storageOrigin", &[b'B'; 43]));
+        assert!(!original_field("storageOrigin", &[b'A'; 44]));
+        assert!(!original_field("storageOrigin", &[b','; 43]));
+        assert!(validator(None, None, None).is_none());
+    }
+
     #[test]
     fn only_a_single_original_body_can_be_saved() {
         assert!(original_field("delivery", b"server"));

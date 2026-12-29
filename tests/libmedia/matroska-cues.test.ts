@@ -807,6 +807,43 @@ test('unversioned windows retain their original route and reject storage changes
   }
 });
 
+test('filtered bytes cannot hide a storage redirect behind a stable unversioned relay', async t => {
+  const bytes = indexedMovie(), origin = 'A'.repeat(43), other = 'E'.repeat(43);
+  const fields = { ...rangeHeaders, storageOrigin: 'Storage-Id' };
+  for (const id of [origin, other, undefined, 'B'.repeat(43), origin + ', ' + origin]) {
+    let active = origin, windows = 0;
+    const source = await openMatroskaWindows({ rangeHeaders: fields,
+      descriptor: { endpoint: 'https://library.example/auto', windowParameter: 'extent', tracksParameter: 'tracks' },
+      signal: t.signal, audioIndices: [3, 7], selectedAudioIndex: 7,
+      async fetcher(input, init) {
+        const span = new URL(String(input)).searchParams.get('extent');
+        const [start, end] = (span ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        const extent = 'bytes ' + start + '-' + end + '/' + bytes.length;
+        if (!span) return new Response(bytes.slice(start, end + 1), { status: 206, headers: {
+          'Content-Range': extent, [fields.storageOrigin]: active,
+        } });
+        windows++;
+        const headers = new Headers({ [fields.windowRange]: extent, [fields.tracks]: '1,3',
+          [fields.rawBytes]: String(end - start + 1) });
+        if (id) headers.set(fields.storageOrigin, id);
+        return new Response(compactWindow, { headers });
+      } });
+    assert.ok(source);
+    const io = source.createLoader(class {}), sample = new Uint8Array(8);
+    await io.seek(70000n);
+    assert.equal(await io.read(sample), 8);
+    assert.equal(windows, 1);
+    assert.equal(source.stats().strippedBytes > 0, id === origin);
+    if (id !== origin) assert.deepEqual(sample, bytes.slice(70000, 70008));
+    active = other;
+    await assert.rejects(source.previewRange(72345, 72360, t.signal), /storage change/);
+    await assert.rejects(source.readAttachmentRange(71234, 71249, t.signal), /storage change/);
+    active = origin;
+    assert.deepEqual((await source.previewRange(73000, 73015, t.signal)).bytes, bytes.slice(73000, 73016));
+    await io.stop();
+  }
+});
+
 test('a delegated preview cannot cross to an unversioned original, and a failed replacement cannot select its route', async t => {
   const bytes = indexedMovie();
   const descriptor = { endpoint: 'https://proxy.example/stream?ticket=temp', expiresAtMs: Date.now() + 300000,

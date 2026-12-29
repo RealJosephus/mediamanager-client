@@ -145,7 +145,7 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
   const remoteBytes = await readFile(delegatedFile);
   const upstreamReads = [];
   const modified = 'Sun, 06 Nov 1994 08:49:37 GMT', dateConditions = [];
-  let dateOnly = false;
+  let dateOnly = false, unversioned = false, hiddenRedirect;
   let prefixFault;
   const name = delegatedTitle + ' (2026).mkv';
   const fileEntry = { name, is_dir: false, size: remoteBytes.length, raw_url: '/delegated.mkv' };
@@ -161,12 +161,13 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         ? { code: 200, data } : { code: 404, message: 'not found' }));
     }
     if (req.url !== '/delegated.mkv') return res.writeHead(404).end();
+    if (hiddenRedirect) return res.writeHead(307, { Location: hiddenRedirect }).end();
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
     const end = range?.[2] ? Math.min(Number(range[2]), remoteBytes.length - 1) : remoteBytes.length - 1;
     if (start > end) return res.writeHead(416, { 'Content-Range': `bytes */${remoteBytes.length}` }).end();
     const headers = { 'Content-Type': 'video/x-matroska', 'Accept-Ranges': 'bytes', 'Content-Length': end + 1 - start,
-      'Last-Modified': modified, ...(!dateOnly && { ETag: '"delegated-fixture"' }) };
+      ...(!unversioned && { 'Last-Modified': modified, ...(!dateOnly && { ETag: '"delegated-fixture"' }) }) };
     if (dateOnly && range) dateConditions.push(req.headers['if-range']);
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${remoteBytes.length}`;
     if (prefixFault && range && start === 0 && end === 65535) {
@@ -787,6 +788,54 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       assert.equal(dateConditions[0], undefined);
       assert.ok(dateConditions.slice(1).every(value => value === modified));
     } finally { await datedReader.stop(); dateOnly = false; }
+    await t.test('a hidden storage redirect cannot substitute an equally sized unversioned library file', async child => {
+      const replacement = await listen(child, createServer((req, res) => {
+        const span = /^bytes=(\d+)-(\d+)$/u.exec(req.headers.range ?? '');
+        if (!span) return res.writeHead(400).end();
+        const start = Number(span[1]), end = Number(span[2]);
+        res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + end + '/' + remoteBytes.length,
+          'Content-Type': 'video/x-matroska', 'Content-Length': end + 1 - start }).end(Buffer.alloc(end + 1 - start, 0x7f));
+      }));
+      const seen = [];
+      let reader;
+      try {
+        unversioned = true;
+        const movie = await openMatroskaWindows({ rangeHeaders: negotiated.rangeHeaders, descriptor: negotiated.matroskaWindows,
+          audioIndices: negotiated.audioIndices, selectedAudioIndex: negotiated.audioIndex, signal: child.signal,
+          async fetcher(input, init) {
+            const response = await fetch(input, init);
+            seen.push({ origin: new URL(response.url).origin, storage: response.headers.get('X-Stream-Storage-Origin'),
+              window: response.headers.has('X-Stream-Window-Range'), exposed: response.headers.get('Access-Control-Expose-Headers') });
+            return response;
+          } });
+        assert.ok(movie);
+        reader = movie.createLoader(class {});
+        assert.equal(await reader.open(), 0);
+        const sample = Buffer.alloc('Library dialogue'.length);
+        assert.equal(await reader.seek(BigInt(remoteBytes.indexOf('Library dialogue'))), 0);
+        assert.equal(await reader.read(sample), sample.length);
+        assert.equal(sample.toString(), 'Library dialogue');
+        const initial = seen[0].storage;
+        assert.match(initial, /^[\w-]{42}[AEIMQUYcgkosw048]$/u);
+        assert.ok(seen.some(row => row.window));
+        assert.ok(seen.every(row => row.storage === initial && row.origin === proxy && /X-Stream-Storage-Origin/iu.test(row.exposed)));
+        const start = remoteBytes.length - 32, end = remoteBytes.length - 1;
+        hiddenRedirect = replacement + '/mirror.mkv';
+        await assert.rejects(movie.previewRange(start, end, child.signal), /storage change/);
+        assert.equal(seen.at(-1).origin, proxy);
+        assert.notEqual(seen.at(-1).storage, initial);
+        await assert.rejects(movie.readAttachmentRange(start, end, child.signal), /storage change/);
+        hiddenRedirect = undefined;
+        const restored = await movie.previewRange(start, end, child.signal);
+        assert.deepEqual(Buffer.from(restored.bytes), remoteBytes.subarray(start));
+        assert.equal(seen.at(-1).storage, initial);
+        assert.equal(movie.stats().fallbackReason, undefined);
+      } finally {
+        hiddenRedirect = undefined;
+        unversioned = false;
+        await reader?.stop();
+      }
+    });
     await catalog.update(negotiated.id, 'stop', 0, true);
 
     const reopenedAdmin = await restoreSource(adminContext);

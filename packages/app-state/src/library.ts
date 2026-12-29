@@ -1636,7 +1636,9 @@ export function createLibraryHub(
     if (before?.expiresAtMs !== undefined && !validMatroskaWindows(after, before)) return false;
     const fields = previous.rangeHeaders, renewed = next.rangeHeaders;
     if (!fields || !renewed) return fields === renewed;
-    return (Object.keys(fields) as (keyof typeof fields)[]).every(key => fields[key].toLowerCase() === renewed[key].toLowerCase());
+    const names = Object.keys(fields) as (keyof typeof fields)[];
+    return names.length === Object.keys(renewed).length
+      && names.every(key => fields[key]?.toLowerCase() === renewed[key]?.toLowerCase());
   }
 
   function currentStream(stream: SourcePreparedStream) {

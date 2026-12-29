@@ -7,6 +7,7 @@ export const rangeHeaders = Object.freeze({
   rawBytes: 'X-Stream-Raw-Bytes',
   sourceTag: 'X-Stream-Source-ETag',
   sourceModified: 'X-Stream-Source-Last-Modified',
+  storageOrigin: 'X-Stream-Storage-Origin',
   tracks: 'X-Stream-Keep-Tracks',
   layout: 'X-Stream-Window-Layout',
   delivery: 'X-Stream-Strip-Mode',

@@ -121,7 +121,8 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
     return withMediaReadDeadline(owner, async (lifetime, progress) => {
       const response = await fetchMediaResponse(fetcher, url, { ...init, credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
         ...(delegated ? { redirect: 'error' } : {}), signal: lifetime });
-      if (response.ok && unversionedOrigin !== undefined && storageOrigin(url.href, response) !== unversionedOrigin) {
+      const origin = storageOrigin(url.href, response, fields);
+      if (response.ok && (origin === undefined || unversionedOrigin !== undefined && origin !== unversionedOrigin)) {
         discardMedia(response);
         throw Error('Unverified Matroska storage change');
       }
@@ -135,7 +136,7 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
     const validator = rangeValidator(expected);
     if (validator) headers.set('If-Range', validator);
     return fetchMedia(url, { headers, signal: cursor ?? null }, account, async (response, progress, lifetime) => ({
-      ...await readMatroskaRange(response, start, end, expected, progress, lifetime, fields), status: response.status, origin: storageOrigin(url.href, response),
+      ...await readMatroskaRange(response, start, end, expected, progress, lifetime, fields), status: response.status, origin: storageOrigin(url.href, response, fields),
     }));
   }
   async function raw(start: number, end: number, expected?: MediaVersion, cursor?: AbortSignal,

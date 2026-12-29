@@ -676,7 +676,7 @@ test('pause and restart do not wait for a late open or a stalled transport clean
 test('source-defined transformation metadata protects both streamed and native offline transfers', async t => {
   const { store } = await fixture(t);
   for (const id of ['alice', 'bob']) await store.scopedPluginStorage('fixture', id).set('session', id);
-  const fields = { windowRange: 'X-Frame', rawBytes: 'X-Input', sourceTag: 'X-Tag', sourceModified: 'X-Time',
+  const fields = { windowRange: 'X-Frame', rawBytes: 'X-Input', sourceTag: 'X-Tag', sourceModified: 'X-Time', storageOrigin: 'X-Storage',
     tracks: 'X-Tracks', layout: 'X-Map', delivery: 'X-Mode', retainedBytes: 'X-Kept', removedBytes: 'X-Cut', removedTracks: 'X-Dropped' };
   let response = full('data');
   const plugin: SourcePlugin = {
@@ -711,6 +711,18 @@ test('source-defined transformation metadata protects both streamed and native o
   response.headers.set(fields.removedBytes, '000');
   response.headers.set(fields.delivery, 'direct');
   assert.equal(await (await open('alice')).text(), 'data');
+  response = full('copy');
+  response.headers.delete('ETag');
+  response.headers.set(fields.storageOrigin, 'A'.repeat(43));
+  const copy = await openDownloadBody(() => open('alice'), { bytes: 0, total: null, validator: null }, t.signal);
+  assert.equal(copy.validator, null);
+  assert.equal(await new Response(copy.body).text(), 'copy');
+  for (const bad of ['B'.repeat(43), 'https://storage.example/file', 'A'.repeat(43) + ', ' + 'A'.repeat(43)]) {
+    response = full('mixed');
+    response.headers.set(fields.storageOrigin, bad);
+    await assert.rejects(open('alice'), /response/);
+    assert.ok(response.bodyUsed);
+  }
 });
 
 function ranged(text: string, start: number, last: number, total: number, tag = '"first"') {

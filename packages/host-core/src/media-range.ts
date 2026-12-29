@@ -1,4 +1,4 @@
-import { unfilteredMedia, type SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
+import { mediaStorageOrigin, unfilteredMedia, type SourceMediaRangeHeaders } from '@mediamanager/plugin-sdk';
 export { unfilteredMedia };
 export type RangeHeaders = Readonly<SourceMediaRangeHeaders>;
 
@@ -112,12 +112,17 @@ export function matchesMediaVersion(expected: MediaVersion, etag: string | null,
     && (!('modified' in expected) || expected.modified === modificationDate(date));
 }
 
-export function storageOrigin(entry: string, response: Response) {
-  if (!response.redirected) return '';
+export function storageOrigin(entry: string, response: Response, fields?: RangeHeaders) {
+  const storage = mediaStorageOrigin(response.headers, fields);
+  if (storage === undefined) return;
+  // The visible redirect ends at the relay. The relay can itself follow
+  // another redirect to a different storage origin on every byte request.
+  const suffix = storage === null ? '' : '#' + storage;
+  if (!response.redirected) return suffix;
   try {
     const target = new URL(response.url);
     if (target.username || target.password || target.hash) return;
-    if (target.protocol === 'https:' || target.protocol === 'http:' && new URL(entry).protocol === 'http:') return target.origin;
+    if (target.protocol === 'https:' || target.protocol === 'http:' && new URL(entry).protocol === 'http:') return target.origin + suffix;
   } catch { /* An opaque redirect cannot authorize another read. */ }
 }
 
