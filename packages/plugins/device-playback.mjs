@@ -592,6 +592,8 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     if (enabled && controls?.mute) commands.push('Mute', 'Unmute', 'ToggleMute');
     if (enabled && controls?.audioTracks) commands.push('SetAudioStreamIndex');
     if (enabled && controls?.subtitleTracks) commands.push('SetSubtitleStreamIndex');
+    if (enabled && controls?.onScreenDisplay) commands.push('ToggleOsd');
+    if (enabled && controls?.statistics) commands.push('ToggleStats');
     await authorized(signal)((editing ? queuePrefix : '') + 'Sessions/Capabilities/Full', { method: 'POST', body: JSON.stringify({
       PlayableMediaTypes: enabled ? controls?.audioPlayback ? ['Video', 'Audio'] : ['Video'] : [],
       SupportedCommands: commands, SupportsMediaControl: enabled,
@@ -609,6 +611,8 @@ export function devicePlayback(request, serverId, userId, deviceId, { orderField
     // signed-in account on every command, including volume and track changes.
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayMessage') return displayMessage(data);
     if (!matches(data.ControllingUserId, userId)) return;
+    if (MessageType === 'GeneralCommand' && data.Name === 'ToggleStats') return { type: 'toggle-stats' };
+    if (MessageType === 'GeneralCommand' && data.Name === 'ToggleOsd') return { type: 'toggle-osd' };
     if (MessageType === 'GeneralCommand' && data.Name === 'DisplayContent') {
       const itemId = previewId(data.Arguments?.ItemId);
       return itemId ? { type: 'preview', itemId } : undefined;

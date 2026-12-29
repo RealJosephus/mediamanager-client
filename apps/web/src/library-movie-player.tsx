@@ -511,7 +511,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   const channel = movie.type === 'channel';
   const position = channel ? 0 : movie.position;
   const version = channel ? undefined : movie.versionId;
-  const { stage, inactive, wake, hide } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended && !attempt.current?.player?.nativeDisplay?.buffering && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
+  const { stage, inactive, wake, hide, toggle } = useIdleControls(phase === 'playing' && !error && !state.paused && !state.ended && !attempt.current?.player?.nativeDisplay?.buffering && !attempt.current?.player?.nativeDisplay?.keepControlsVisible ? movie.title : null);
 
   function stop(finalPosition?: number, completed = false) {
     const active = attempt.current;
@@ -999,6 +999,8 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   }
   const active = attempt.current, player = active?.player, stream = active?.stream;
   const live = channel || stream?.isLive === true;
+  const inHeadset = !!player?.nativeDisplay?.immersiveActive;
+  const controlsPinned = !!player?.nativeDisplay?.keepControlsVisible;
   const pipAvailable = usePictureInPictureAvailable(player);
   const controls = group && groupTransport(group);
   const stopFromControls = () => group ? control(group.request({ type: 'stop' })) : void finish();
@@ -1127,12 +1129,20 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
         if (current()) { setState(player.state()); report(); }
       },
     });
-    const tracks = { audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])] };
+    const tracks = {
+      audio: [...sounds.keys()], subtitle: [...(captions?.byIndex.keys() ?? [])],
+      ...!inHeadset && {
+        toggleStatistics() {
+          if (current()) stage.current?.dispatchEvent(new CustomEvent('player-action', { detail: 'i', cancelable: true }));
+        },
+        ...!controlsPinned && { toggleControls() { if (current()) toggle(); } },
+      },
+    };
     const publish = () => { if (current()) receiverVideo.receiver.output(player.levels?.saved(), tracks); };
     const unsubscribe = player.levels?.subscribe(publish);
     publish();
     return () => { unsubscribe?.(); detach(); };
-  }, [receiverVideo, active, player, stream, phase, group, live]);
+  }, [receiverVideo, active, player, stream, phase, group, live, inHeadset, controlsPinned, stage, toggle]);
   const sourceLabels = useMemo(() => stream && audioTrackLabels(stream.audioTracks,
     matchingVersion ? editionFor(movie) : undefined), [stream, movie, matchingVersion, t]);
   const audioLabels = new Map<number, TrackLabel>();
@@ -1152,7 +1162,6 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
   }
   const temporary = useRewindTrack(active?.rewind);
   const captionName = temporary !== undefined && player?.captions?.tracks.find(track => track.id === player.captions?.selected())?.label;
-  const inHeadset = !!player?.nativeDisplay?.immersiveActive;
   const nativeActive = playback.nativeSurface && phase !== 'idle';
   const inline = nativeActive && sharedScreen && !immersive && !inHeadset && !group ? playback.presentInline : undefined;
   const windowSurface = nativeActive && !inline;

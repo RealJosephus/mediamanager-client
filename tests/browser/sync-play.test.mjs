@@ -629,6 +629,24 @@ test('the movie player waits for scheduled socket commands, owns one tab and exp
       send('Pause');
       await until(() => last()?.IsPaused === true);
       await temporary.waitFor({ state: 'detached' });
+      const offered = () => requests.slice(offset).filter(row => row.route === '/emby/Sessions/Capabilities/Full')
+        .at(-1)?.body.SupportedCommands ?? [];
+      await until(() => offered().includes('ToggleStats') && offered().includes('ToggleOsd'));
+      const stats = surface.getByRole('region', { name: 'Playback statistics' });
+      assert.equal(await stats.count(), 0);
+      mode('ToggleStats', {});
+      await stats.locator('dl').waitFor();
+      mode('ToggleStats', {});
+      await stats.waitFor({ state: 'detached' });
+      const stage = surface.locator('.receiver-page .stage');
+      await stage.locator('video').waitFor();
+      mode('ToggleOsd', {});
+      await surface.locator('.receiver-page .stage.inactive').waitFor();
+      mode('ToggleOsd', {});
+      await surface.locator('.receiver-page .stage:not(.inactive)').waitFor();
+      assert.equal(await stage.locator('video').evaluate(video => video.paused), true);
+      assert.equal(started().length, 1);
+      assert.equal(ended().length, 0);
       const first = started()[0];
       assert.equal(first.PlaylistItemId, first.NowPlayingQueue[1].PlaylistItemId);
       assert.equal(first.NowPlayingQueue.length, 2);

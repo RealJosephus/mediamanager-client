@@ -4,6 +4,53 @@ import { setImmediate as tick } from 'node:timers/promises';
 import type { SourceMediaCard, SourceReceiverEvent } from '../../packages/plugin-sdk/src/index.ts';
 import { openPlaybackReceiver, receiverVideoQueue, type ReceiverMessage, type ReceiverPreview } from '../../packages/app-state/src/playback-receiver.ts';
 
+test('overlay commands stay with the video that received the frame and never reach audio or replacement clips', async t => {
+  const rendered: string[] = [], published: boolean[][] = [];
+  let send!: (command: SourceReceiverEvent) => void;
+  const pending = Promise.withResolvers<void>(), decoding = Promise.withResolvers<void>();
+  let delay = false;
+  const receiver = openPlaybackReceiver({
+    realtimeSlots: () => [{ slotId: 'desk', url: 'wss://source.invalid/', messageTypeField: 'type',
+      deviceMessageTypes: ['device'], invalidationTypes: {} }],
+    setPlaybackReceiver: async (_slot, enabled, controls) => {
+      if (enabled) published.push([!!controls?.statistics, !!controls?.onScreenDisplay]);
+    },
+    decodeDeviceCommand: async (_id, frame) => {
+      if (delay) { decoding.resolve(); await pending.promise; }
+      return frame as SourceReceiverEvent;
+    },
+  }, 'desk', () => {}, async command => { rendered.push(command.type); }, (notify, receive) => {
+    send = command => receive('desk', command);
+    return { close: async () => {}, replace: slots => {
+      if (slots.length) notify({ type: 'connected', slotId: 'desk' });
+    } };
+  });
+  t.after(() => { pending.resolve(); return receiver.close(); });
+  receiver.enable(true);
+  await tick();
+  send({ type: 'toggle-osd' });
+  const tracks = { audio: [1], subtitle: [] };
+  const video = { ...tracks, toggleStatistics() { rendered.push('stats'); }, toggleControls() { rendered.push('controls'); } };
+  receiver.output(undefined, video);
+  await tick();
+  send({ type: 'toggle-stats' });
+  send({ type: 'toggle-osd' });
+  await tick();
+  delay = true;
+  send({ type: 'toggle-stats' });
+  await decoding.promise;
+  receiver.output(undefined, { ...video });
+  pending.resolve();
+  await tick();
+  receiver.output(undefined, tracks);
+  send({ type: 'toggle-osd' });
+  send({ type: 'toggle-stats' });
+  send({ type: 'pause' });
+  await tick();
+  assert.deepEqual(rendered, ['stats', 'controls', 'pause']);
+  assert.deepEqual(published, [[false, false], [true, true], [false, false]]);
+});
+
 test('only the latest idle preview can finish and neither dismissal nor playback waits for a lookup', async t => {
   const reads: { id: string; signal: AbortSignal; result: ReturnType<typeof Promise.withResolvers<SourceMediaCard>> }[] = [];
   const playing = Promise.withResolvers<void>();

@@ -12,6 +12,30 @@ const target = { Id: 'receiver', DeviceName: 'Living room', Client: 'TV', Device
   NowPlayingItem: { Id: movie, Name: 'Film', RunTimeTicks: 900000000, Path: 'private' },
   PlayState: { IsPaused: true, CanSeek: true, PositionTicks: 10000000 } };
 
+test('a receiver exposes only the active video overlays and decodes commands from the owning account', async () => {
+  const advertised: string[][] = [];
+  const receiver = devicePlayback(async (path, init) => {
+    assert.equal(path, 'Sessions/Capabilities/Full');
+    advertised.push(JSON.parse(String(init?.body)).SupportedCommands);
+    return new Response(null, { status: 204 });
+  }, 'server', user, 'here')!;
+  const controls = { volume: false, mute: false, statistics: true, onScreenDisplay: true };
+  await receiver.setPlaybackReceiver(true, controls);
+  await receiver.setPlaybackReceiver(true, { ...controls, onScreenDisplay: false });
+  await receiver.setPlaybackReceiver(false, controls);
+  assert.deepEqual(advertised, [['ToggleOsd', 'ToggleStats'], ['ToggleStats'], []]);
+  const decode = (Name: string, ControllingUserId = user, ServerId = 'server') =>
+    receiver.decodeDeviceCommand({ MessageType: 'GeneralCommand', ServerId, Data: { Name, ControllingUserId } });
+  assert.deepEqual(decode('ToggleOsd'), { type: 'toggle-osd' });
+  assert.deepEqual(decode('ToggleStats'), { type: 'toggle-stats' });
+  for (const name of ['ToggleOsd', 'ToggleStats']) {
+    assert.equal(decode(name, 'another'), undefined);
+    assert.equal(decode(name, ''), undefined);
+    assert.equal(decode(name, user, 'other'), undefined);
+  }
+  for (const name of ['ToggleOsdMenu', 'TakeScreenshot', 'SendKey', 'GoHome']) assert.equal(decode(name), undefined);
+});
+
 test('screen input follows fresh account, receiver, item and capability checks without a keyboard grant', async () => {
   const advertised = ['SendString', 'MoveUp', 'Select', 'MoveUp', 'ToggleFullscreen', 'SendKey', 'TakeScreenshot'];
   const idle = { ...target, NowPlayingItem: undefined, PlayState: undefined, SupportedCommands: advertised };

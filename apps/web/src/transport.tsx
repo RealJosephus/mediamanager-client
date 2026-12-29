@@ -38,6 +38,17 @@ export function useIdleControls(playingTitle: string | null | undefined) {
     clearControlFocus();
     setHidden(true);
   }, [clearControlFocus]);
+  // Two receiver commands can arrive in the same React batch. Reflect the
+  // requested state immediately while preserving the normal idle deadline.
+  const concealed = useRef(false);
+  useLayoutEffect(() => { concealed.current = hidden || inactive; }, [hidden, inactive]);
+  const toggle = useCallback(() => {
+    const node = stage.current;
+    if (!node || node.hidden || node.querySelector('[data-player-drawer="open"], dialog[open], [data-dragging=true], :scope > [role=alert]')) return;
+    if (concealed.current) show();
+    else hide();
+    concealed.current = !concealed.current;
+  }, [show, hide]);
   useLayoutEffect(() => { if (inactive) clearControlFocus(); }, [inactive, clearControlFocus]);
   useLayoutEffect(() => { setHidden(false); }, [playingTitle]);
   useEffect(() => {
@@ -102,7 +113,7 @@ export function useIdleControls(playingTitle: string | null | undefined) {
       setHolding(false);
     };
   }, [playingTitle, hidden, show]);
-  return { stage, inactive: hidden || inactive, wake: show, hide };
+  return { stage, inactive: hidden || inactive, wake: show, hide, toggle };
 }
 
 export function PlaybackOutput({ player, onError }: {

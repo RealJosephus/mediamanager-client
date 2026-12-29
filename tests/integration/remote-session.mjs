@@ -90,7 +90,7 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     };
     const input = { type: 'remote-text', text: ' 日本語 + 🎥 & <1> ' };
     const key = value => ({ type: 'remote-key', key: value });
-    async function deliver(screen, command, name) {
+    async function deliver(screen, command, name, expected) {
       const offset = commands.length;
       await remoteController.sendDeviceCommand(screen.id, command, screen.remote.revision);
       const deadline = AbortSignal.timeout(8000);
@@ -100,7 +100,7 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
       assert.equal(message.MessageType, 'GeneralCommand');
       assert.equal(message.Data.Name, name);
       if (command.type === 'remote-text') assert.equal(message.Data.Arguments.String, command.text);
-      assert.equal(await receiver.decodeDeviceCommand(message), undefined);
+      assert.deepEqual(await receiver.decodeDeviceCommand(message), expected);
     }
     const idle = await screen(false);
     assert.deepEqual(idle.remote.keys, ['up', 'select']);
@@ -126,6 +126,15 @@ export async function verifyRemoteSession(t, { root, kind, version, plugin, user
     await screen(true, false);
     await assert.rejects(remoteController.sendDeviceCommand(video.id, input, video.remote.revision), /configuration-changed/);
     assert.equal(commands.length, offset + 1);
+    await receiver.setPlaybackReceiver(true, { ...controls, statistics: true, onScreenDisplay: true });
+    const overlays = await screen(true);
+    assert.deepEqual(overlays.remote.keys, ['osd', 'stats']);
+    await deliver(overlays, key('stats'), 'ToggleStats', { type: 'toggle-stats' });
+    await deliver(overlays, key('osd'), 'ToggleOsd', { type: 'toggle-osd' });
+    await receiver.setPlaybackReceiver(true, controls);
+    await screen(true, false);
+    await assert.rejects(remoteController.sendDeviceCommand(overlays.id, key('stats'), overlays.remote.revision), /configuration-changed/);
+    assert.equal(commands.length, offset + 3);
     async function send(action, ...inputs) {
       let state, index;
       const deadline = Date.now() + 5000;

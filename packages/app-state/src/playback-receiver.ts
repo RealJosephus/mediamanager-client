@@ -9,7 +9,12 @@ type ReceiverSource = Pick<ReceiverHub, 'realtimeSlots' | 'setPlaybackReceiver' 
   & Partial<Pick<ReceiverHub, 'receiverPreview'>>;
 export type ReceiverState = 'connecting' | 'listening' | 'disconnected' | 'registration-failed' | 'command-failed';
 /** One immutable set per attached decoder. Only source indices can cross the socket. */
-export interface ReceiverTracks { audio: readonly number[]; subtitle: readonly number[] }
+export interface ReceiverTracks {
+  audio: readonly number[];
+  subtitle: readonly number[];
+  toggleStatistics?(): void;
+  toggleControls?(): void;
+}
 export interface ReceiverMessage {
   readonly title?: string;
   readonly text: string;
@@ -410,6 +415,15 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       const current = () => connected() && (command.type === 'stop' || sequence === playback);
       if (!current()) return;
       try {
+        // The socket may outlive many decoders. Do not defer overlay input
+        // to the next item or let an old frame act after a track replacement.
+        if (command.type === 'toggle-stats' || command.type === 'toggle-osd') {
+          if (decoder && decoder === tracks && !opening) {
+            if (command.type === 'toggle-stats') decoder.toggleStatistics?.();
+            else decoder.toggleControls?.();
+          }
+          return;
+        }
         if (['volume', 'volume-up', 'volume-down'].includes(command.type) && !controls.volume) return;
         if (['mute', 'unmute', 'toggle-mute'].includes(command.type) && !controls.mute) return;
         if (command.type === 'audio-track' && (tracks !== decoder || !controls.audioTracks || !tracks?.audio.includes(command.index))) return;
@@ -473,9 +487,11 @@ export function openPlaybackReceiver(source: ReceiverSource, slot: string, state
       };
       tracks = available;
       const audioTracks = (tracks?.audio.length ?? 0) > 1, subtitleTracks = !!tracks?.subtitle.length;
+      const statistics = !!tracks?.toggleStatistics, onScreenDisplay = !!tracks?.toggleControls;
       if (volume === controls.volume && mute === controls.mute &&
+          statistics === !!controls.statistics && onScreenDisplay === !!controls.onScreenDisplay &&
           audioTracks === !!controls.audioTracks && subtitleTracks === !!controls.subtitleTracks) return;
-      controls = { ...controls, volume, mute, audioTracks, subtitleTracks };
+      controls = { ...controls, volume, mute, audioTracks, subtitleTracks, statistics, onScreenDisplay };
       if (active && announced) publish();
     },
     async close() {

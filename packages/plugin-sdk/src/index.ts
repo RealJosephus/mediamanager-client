@@ -1129,6 +1129,9 @@ export interface SourceReceiverControls {
   messages?: boolean;
   /** While idle the receiver can display a catalog item from this account. */
   itemPreviews?: boolean;
+  /** Available only while the current video owns the corresponding overlay. */
+  statistics?: boolean;
+  onScreenDisplay?: boolean;
 }
 
 /** Only for the receiving surface. Never a media control or an outgoing command. */
@@ -1148,7 +1151,9 @@ export type SourceReceiverCommand = SourceDeviceCommand | SourceQueueEditCommand
 /** A controller may identify an item. Only the receiving source supplies its content. */
 export interface SourceReceiverPreview { type: 'preview'; itemId: string }
 export type SourceDeviceRequest = SourceDeviceCommand | SourceRemoteInput | (SourceReceiverPreview & { media?: SourceDeviceMedia });
-export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage | SourceReceiverPreview;
+/** These events target a live video surface. They cannot navigate the application or synthesize input. */
+export type SourceReceiverOverlay = { type: 'toggle-stats' } | { type: 'toggle-osd' };
+export type SourceReceiverEvent = SourceReceiverCommand | SourceReceiverMessage | SourceReceiverPreview | SourceReceiverOverlay;
 /** Resolve a remote item under the receiving account. No playback grant is
  * issued until the host chooses the appropriate preparation method. */
 export type SourceReceiverMedia =
