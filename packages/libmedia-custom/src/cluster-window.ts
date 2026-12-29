@@ -305,7 +305,16 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
         const separator = base.search ? '&' : base.href.endsWith('?') ? '' : '?';
         const url = new URL(base.href + separator + query);
         const headers = validator ? { 'If-Range': validator } : undefined;
-        const { response, encoded } = await fetchMedia(url, { headers, signal: request }, account, async (response, progress, lifetime) => {
+        const { response, encoded } = await fetchMedia(url, { headers, signal: request,
+          ...(descriptor.windowRedirect === null && { redirect: 'error' }) }, account, async (response, progress, lifetime) => {
+          if (descriptor.windowRedirect !== undefined && response.redirected) {
+            // Only a window redirected to the approved service uses a separate
+            // grant. The account endpoint still enforces its own denials.
+            if (!descriptor.windowRedirect || response.url.split('?')[0] !== descriptor.windowRedirect || !response.ok) {
+              discardMedia(response);
+              throw Error('Window proxy unavailable');
+            }
+          }
           checkMediaStatus(response);
           const original = parseContentRange(response.headers.get(fields.windowRange));
           const declared = response.headers.get('Content-Length');
@@ -363,6 +372,12 @@ export async function openMatroskaWindows({ descriptor, rangeHeaders: fields, au
       } catch (error) {
         request.throwIfAborted();
         if (!delegated && error instanceof MediaHttpError && error.refused) throw error;
+        if (descriptor.windowRedirect !== undefined && error instanceof MediaHttpError && error.status === 409) {
+          // A disabled or withdrawn policy leaves the ordinary file route intact.
+          retired = true;
+          fallbackReason = 'Window service unavailable';
+          return rawRoute();
+        }
         if (original && validator) retired = true;
         if (alternate && candidate !== alternate) recover = true;
       }

@@ -15,17 +15,55 @@ test('a malformed window, fallback or renewed query cannot overwrite a source fi
     async fetcher() { requests++; return new Response(null, { status: 403 }); } };
   for (const invalid of [{ windowParameter: '' }, { tracksParameter: 'Extent' }, { layoutParameter: 'retain' },
     { endpoint: source.endpoint + '?%65xtent=signed' }, { fallbackEndpoint: source.endpoint + '?LAYOUT=other' },
-    { endpoint: 'https://user@library.example/media' }, { endpoint: source.endpoint + '#private' }]) {
+    { endpoint: 'https://user@library.example/media' }, { endpoint: source.endpoint + '#private' },
+    { windowRedirect: 'https://external.example/stream?secret=value' }, { windowRedirect: 'http://external.example/stream' },
+    { windowRedirect: 'https://proxy@external.example/stream' }, { windowRedirect: 'https://external.example/#view' }]) {
     assert.equal(await openMatroskaWindows({ ...options, descriptor: { ...source, ...invalid } }), undefined);
   }
   const descriptor = { ...source, expiresAtMs: Date.now() + 120_000 };
   for (const invalid of [{ endpoint: source.endpoint + '?Retain=secret' }, { layoutParameter: undefined },
     { tracksParameter: 'changed' }, { expiresAtMs: Number.NaN }, { endpoint: source.endpoint + '/new' },
-    { endpoint: 'https://another.example/media' }]) {
+    { endpoint: 'https://another.example/media' }, { windowRedirect: 'https://external.example/stream' }]) {
     await assert.rejects(openMatroskaWindows({ ...options, descriptor,
       renew: async () => ({ ...descriptor, ...invalid }) }), /Window ticket unavailable/);
   }
   assert.equal(requests, 0);
+});
+
+test('only scoped window redirects may supply filtered bytes and a withdrawn policy restores ordinary ranges', async t => {
+  const file = indexedMovie();
+  const edge = 'https://edge.example/mount/stream';
+  for (const mode of ['approved', 'other-host', 'other-path', 'ticket-rejected', 'disabled', 'in-place']) {
+    const windows = await openMatroskaWindows({ rangeHeaders, descriptor: { ...source,
+      windowRedirect: mode === 'in-place' || mode === 'disabled' ? null : edge },
+      audioIndices: [3, 7], selectedAudioIndex: 7, signal: t.signal,
+      async fetcher(input, init) {
+        const url = new URL(String(input)), extent = url.searchParams.get('extent');
+        const [lo, hi] = (extent ?? new Headers(init?.headers).get('Range')!.slice(6)).split('-').map(Number) as [number, number];
+        const range = 'bytes ' + lo + '-' + Math.min(file.length - 1, hi) + '/' + file.length;
+        if (!extent) return new Response(file.slice(lo, hi + 1), { status: 206, headers: { 'Content-Range': range, ETag: '"movie"' } });
+        if (mode === 'disabled') return new Response(null, { status: 409 });
+        const result = mode === 'ticket-rejected' ? new Response(null, { status: 403 }) : new Response(compactWindow.slice(), {
+          headers: { 'Test-File-Window-Range': range, 'Test-File-Keep-Tracks': '1,3', 'Test-File-Tag': '"movie"',
+            'Test-File-Raw-Bytes': String(hi - lo + 1) },
+        });
+        if (mode === 'in-place') {
+          assert.equal(init?.redirect, 'error');
+          return result;
+        }
+        const location = mode === 'other-host' ? 'https://other.example/mount/stream' : mode === 'other-path' ? edge + '/extra' : edge;
+        return Object.defineProperties(result, { redirected: { value: true }, url: { value: location + '?ticket=grant' } });
+      } });
+    assert.ok(windows);
+    const io = windows.createLoader(class {}), output = new Uint8Array(64);
+    await io.seek(70000n);
+    assert.equal(await io.read(output), output.length, mode);
+    const accepts = mode === 'approved' || mode === 'in-place';
+    assert.deepEqual(output, accepts ? new Uint8Array(64) : file.slice(70000, 70064), mode);
+    assert.equal(windows.stats().strippedTracks, Number(accepts), mode);
+    if (mode === 'disabled') assert.ok(windows.stats().fallbackReason);
+    await io.stop();
+  }
 });
 
 test('a trailing SeekHead target never downloads an evicted video Cluster again', async t => {
