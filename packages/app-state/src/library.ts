@@ -3820,7 +3820,7 @@ export function createLibraryHub(
     },
 
     async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
-      if (!entry.allSources.some(source => !source.playable && !source.restricted)) return entry;
+      const discovery = entry.allSources.some(source => !source.playable && !source.restricted);
       // Cards can outlive a policy refresh. Keep a read-only edition for its
       // artwork, but never reuse its playback grant or a different catalog.
       const accounts = new Map<string, SlotRuntime>();
@@ -3834,17 +3834,20 @@ export function createLibraryHub(
         return { ...source, serverName: account.slot.serverName, username: account.slot.username,
           playable: account.slot.playable && !denied, ...denied && { restricted: true } };
       });
-      const ordered = priorityOrder.flatMap(id => allSources.filter(row => row.slotId === id));
-      const playableSources = ordered.filter(row => row.playable);
-      const target = playableSources[0] ?? ordered.find(row => !row.restricted);
-      if (!target) throw new Error('unavailable');
-      const runtime = accounts.get(target.slotId)!;
       const access = catalogAccess([...accounts.values()]);
       await access.verify();
       access.check();
-      entry = { ...entry, allSources, playableSources, playable: target.playable, metadataOnlyFallback: !target.playable,
+      const ordered = priorityOrder.flatMap(id => allSources.filter(row => row.slotId === id));
+      const playableSources = ordered.filter(row => row.playable);
+      const target = playableSources[0] ?? ordered.find(row => !row.restricted) ?? ordered[0];
+      if (!target) throw new Error('unavailable');
+      entry = { ...entry, allSources, playableSources, playable: target.playable, metadataOnlyFallback: !target.playable && !target.restricted,
         targetSlotId: target.slotId, targetItemId: target.itemId,
         ...(target.slotId !== entry.targetSlotId || target.itemId !== entry.targetItemId) && { mediaCard: undefined } };
+      // Scoped library and search results can change priority, but cannot
+      // acquire another account through the discovery lookup.
+      if (!discovery) return entry;
+      const runtime = accounts.get(target.slotId)!;
       const read = runtime.slot.playable || entry.unavailableSources?.length && entry.discoveryDetail
         ? undefined : runtime.session.catalogDetails;
       if (read) {

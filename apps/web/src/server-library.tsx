@@ -853,40 +853,31 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     });
   }
 
-  function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, signal?: AbortSignal) {
+  function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, signal?: AbortSignal, play = false) {
     if (!metadataOnlyItem && trigger) rememberCard(trigger);
-    if (entry.allSources.some(source => !source.playable && !source.restricted)) {
-      void run(async active => {
-        const updatedEntry = await active.call('resolveMergedEntry', entry);
-        signal?.throwIfAborted();
-        const primary = updatedEntry.playableSources[0];
-        if (!primary) return { entry: updatedEntry, resolved: undefined };
-        if (entry.domain === 'series') {
-          const detail = await readSeries(active, primary.itemId, primary.slotId, undefined, updatedEntry);
-          return { entry: updatedEntry, resolved: { kind: 'series' as const, ...detail } };
-        }
-        const detail = await active.call('details', primary.itemId, undefined, primary.slotId, false, videoSelection(updatedEntry));
-        return { entry: updatedEntry, resolved: { kind: 'movie' as const, detail } };
-      }, ({ entry: nextEntry, resolved }) => {
-        if (metadataOnlyItem && trigger) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);
-        setActiveMergedEntry(nextEntry);
-        if (!resolved) { setMetadataOnlyItem(nextEntry); return; }
-        setMetadataOnlyItem(undefined);
-        if (resolved.kind === 'series') {
-          setSeries(resolved.show); setSeasonId(resolved.season); setEpisodes(resolved.list);
-        } else {
-          setMovie(resolved.detail);
-        }
-      }, signal, trigger ? undefined : 'detail');
-      return;
-    }
-    if (entry.domain === 'series') {
-      openSeries(entry.targetItemId, entry.targetSlotId, undefined, entry);
-      return;
-    }
-    void run(active => active.call('details', entry.targetItemId, undefined, entry.targetSlotId, false, videoSelection(entry)), detail => {
-      setActiveMergedEntry(entry); setMovie(detail);
-    });
+    void run(async active => {
+      const updated = await active.call('resolveMergedEntry', entry);
+      signal?.throwIfAborted();
+      if (updated.metadataOnlyFallback) return { entry: updated, resolved: undefined };
+      const { targetItemId: id, targetSlotId: slot } = updated;
+      if (updated.domain === 'series') {
+        const detail = await readSeries(active, id, slot, undefined, updated);
+        return { entry: updated, resolved: { kind: 'series' as const, ...detail } };
+      }
+      const detail = await active.call('details', id, updated.mediaCard?.versionId, slot, false, videoSelection(updated));
+      return { entry: updated, resolved: { kind: 'movie' as const, detail } };
+    }, ({ entry: nextEntry, resolved }) => {
+      if (metadataOnlyItem && trigger) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);
+      setActiveMergedEntry(nextEntry);
+      if (!resolved) { setMetadataOnlyItem(nextEntry); return; }
+      setMetadataOnlyItem(undefined);
+      if (resolved.kind === 'series') {
+        setSeries(resolved.show); setSeasonId(resolved.season); setEpisodes(resolved.list);
+      } else {
+        setAutoplay(play && !group && nextEntry.playable);
+        setMovie(resolved.detail);
+      }
+    }, signal, trigger ? undefined : 'detail');
   }
 
   function selectSeason(nextSeasonId: string) {
@@ -1000,6 +991,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
   function openCard(entry: CatalogCard, action: 'open' | 'play' | 'series' | 'download', trigger: HTMLButtonElement | null) {
     const { card, slot: { slotId } } = entry;
+    if (entry.merged && !entry.videoSequence && action !== 'download') {
+      openDiscovery(entry.merged, trigger ?? undefined, undefined, action === 'play');
+      return;
+    }
     rememberCard(trigger);
     if (entry.videoSequence) { playPlaylistVideo(entry.videoSequence); return; }
     const visit = catalogWork(card);

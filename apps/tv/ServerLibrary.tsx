@@ -40,7 +40,7 @@ import { useMediaDirectory } from '@mediamanager/app-state/files';
 import { FileLibrary } from './FileLibrary';
 import { accountChoices, sourceAlias, sourceRemovalReview, type SourceRemoval } from '@mediamanager/app-state/accounts';
 import { restoreSchemaValues, isUiFieldVisible, pluginInputValues, type QualityOption, type SourceCatalogEntry, type SourceMediaCard, type SourcePluginFieldValues } from '@mediamanager/plugin-sdk';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import type { TrackDelays } from './stream-playback';
 import { openSubtitleChoice } from './subtitle-choice';
 import { Text } from './LocalizedText';
@@ -557,19 +557,20 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     }, saved => { applySlots(saved); setSources(false); });
   }
 
-  function open(entry: Card, options: { explicitSource?: boolean; related?: SourceMediaCard; visit?: TVWork } = {}) {
+  function open(entry: Card, options: { explicitSource?: boolean; related?: SourceMediaCard; visit?: TVWork; autoplay?: boolean } = {}) {
     if (!hub) return;
     if (!options.related && !options.explicitSource && !entry.merged?.unavailableSources?.length) focus.current = entry.key;
     void run(async () => {
       let target = entry;
-      if (!options.explicitSource && entry.merged?.allSources.some(source => !source.playable && !source.restricted)) {
+      if (!options.explicitSource && entry.merged) {
         const merged = await hub.resolveMergedEntry(entry.merged);
         if (merged.metadataOnlyFallback) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
       if (target.kind === 'series') return { series: await readTVSeries(hub, target.id, target.slotId, target.merged) };
       const selection = videoSelection(target.merged, target.slotId, target.id);
-      return { movie: await hub.details(target.id, entry.merged ? undefined : options.related?.versionId, target.slotId, false, selection), alternatives: target.merged };
+      const version = target.merged ? options.explicitSource ? undefined : target.merged.mediaCard?.versionId : options.related?.versionId;
+      return { movie: await hub.details(target.id, version, target.slotId, false, selection), alternatives: target.merged };
     }, result => {
       if (options.related) setTrail(rows => [...rows, { movie, series, alternatives, discovery, selected: lastEpisode, work: options.visit }]);
       selectWork(undefined);
@@ -578,6 +579,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       const target = result.movie;
       if (target && (options.related?.kind === 'trailer' || options.related?.kind === 'video')) queueMicrotask(() => {
         if (mounted.current) begin(target, 0, {}, 'skip');
+      });
+      else if (target && options.autoplay && !group && result.alternatives?.playable) queueMicrotask(() => {
+        if (mounted.current) begin(target, resumeAt(target, displayFor(target)));
       });
     });
   }
@@ -1138,6 +1142,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!hub) return;
     focus.current = cardKey(entry);
     if (entry.videoSequence) { playPlaylistVideo(entry.videoSequence); return; }
+    if (entry.merged) {
+      open({ ...card(item, entry.merged.domain, slot.slotId), key: cardKey(entry), merged: entry.merged }, { autoplay: action === 'play' });
+      return;
+    }
     const visit = catalogWork(item);
     if (visit) {
       setError('');

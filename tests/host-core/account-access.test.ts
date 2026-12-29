@@ -122,6 +122,55 @@ test('renaming the signed-in user retains playback, while new grants replace the
   assert.equal(events.some(step => step.startsWith('logout:')), false);
 });
 
+test('opening a scoped result rechecks current video priority without widening the original search', async t => {
+  const reads: string[] = [];
+  function server(id: string): SourcePlugin {
+    return {
+      manifest: { id, name: id, version: '1.0.0', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+      async connect() {
+        return { serverId: id, serverName: id, playable: true,
+          async browseMovies() {
+            reads.push(id);
+            return { entries: [{ id, title: 'The lagoon', overview: '', position: 0, duration: 123,
+              providerIds: { tmdb: '42' } }], next: null };
+          },
+          async signOut() {} };
+      },
+    };
+  }
+  const f = await fixture(t, [server('second'), server('outside')]);
+  const connect = (pluginId: string) => f.hub.connectSlot({ pluginId, deviceId: 'test', values: {} });
+  const second = await connect('second');
+  const original = (await f.hub.browseMerged('movie')).entries[0]!;
+  assert.deepEqual(original.playableSources.map(row => row.itemId), ['film', 'second']);
+  const card = { ...original, mediaCard: { id: 'film', kind: 'movie' as const, title: 'Private feature',
+    playable: true, overview: '', position: 30, duration: 123, versionId: 'first-cut' } };
+  const outside = await connect('outside');
+  await f.hub.moveSlot(second.slotId, -1);
+  await f.hub.moveSlot(outside.slotId, -1);
+  await f.hub.moveSlot(outside.slotId, -1);
+  const promoted = await f.hub.resolveMergedEntry(card);
+  assert.deepEqual(promoted.playableSources.map(row => row.slotId), [second.slotId, f.slotId]);
+  assert.equal(promoted.targetItemId, 'second');
+  assert.equal(promoted.mediaCard, undefined);
+  await f.hub.moveSlot(f.slotId, -1);
+  assert.equal((await f.hub.resolveMergedEntry(card)).mediaCard?.versionId, 'first-cut');
+  f.playback(false);
+  assert.equal(await f.check(), true);
+  const changed = await f.hub.resolveMergedEntry(card);
+  assert.equal(changed.targetItemId, 'second');
+  assert.deepEqual(changed.playableSources.map(row => row.itemId), ['second']);
+  const only = { ...card, allSources: card.allSources.filter(row => row.slotId === f.slotId) };
+  const readOnly = await f.hub.resolveMergedEntry(only);
+  assert.equal(readOnly.targetItemId, 'film');
+  assert.ok(!readOnly.playable && !readOnly.metadataOnlyFallback && readOnly.allSources[0]?.restricted);
+  assert.deepEqual(readOnly.playableSources, []);
+  f.visibility('limited');
+  assert.equal(await f.check(), true);
+  await assert.rejects(f.hub.resolveMergedEntry(card), /unavailable/);
+  assert.deepEqual(reads, ['second']);
+});
+
 test('a discovery detail reselects an authorized edition and rejects a superseded catalog', async t => {
   for (const alternate of [false, true]) {
     let detailReads = 0;
