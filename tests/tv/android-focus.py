@@ -995,6 +995,17 @@ def test_live_guide():
     wait_transport("Play", "Play")
     controls = [control_label(node) for node in window()]
     assert "Play" in controls and not any(re.fullmatch(r"(Back|Forward) \d+ s", label) for label in controls), controls
+    for _ in range(2):
+        select_button("Statistics")
+        wait_text(r"(?s).*Channel input H264 · 256 × 144.*Channel input · Audio track 1 AAC.*")
+        select_button("Statistics")
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            labels = [control_label(node) for node in window()]
+            if "Play" in labels and not any("Channel input" in label for label in labels):
+                break
+        else:
+            raise AssertionError(f"Channel statistics failed to close: {labels}")
     remote("BACK")
     select_button("Program recording options", scroll=True)
     select_button("Record this program", scroll=True)

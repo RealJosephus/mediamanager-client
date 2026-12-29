@@ -94,7 +94,7 @@ final class FocusTests: XCTestCase {
     }
 
     @MainActor
-    func exercisePictureInPicture(background: Bool, codec: String = "h264") {
+    func exercisePictureInPicture(background: Bool, codec: String = "h264", live: Bool = false) {
         let remote = XCUIRemote.shared
         let label = "Picture in picture"
         let button = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
@@ -102,6 +102,9 @@ final class FocusTests: XCTestCase {
         let samples = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'avsamplebuffer' AND label CONTAINS %@", codec)).firstMatch
         selectButton("Statistics")
         XCTAssertTrue(metal.waitForExistence(timeout: 10), app.debugDescription)
+        let input = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@",
+            "Channel input H264 · 256 × 144", "Channel input · Audio track 1 AAC")).firstMatch
+        if live { XCTAssertTrue(input.waitForExistence(timeout: 10), app.debugDescription) }
         if codec == "ffv1" { XCTAssertFalse(metal.label.contains("videotoolbox"), metal.label) }
         if AVPictureInPictureController.isPictureInPictureSupported() {
             selectButton(label, type: .any)
@@ -145,6 +148,12 @@ final class FocusTests: XCTestCase {
             print("Picture in Picture is unavailable on this device or decoder: \(metal.label)")
         }
         selectButton("Statistics")
+        if live {
+            XCTAssertTrue(input.waitForNonExistence(timeout: 5), app.debugDescription)
+            selectButton("Statistics")
+            XCTAssertTrue(input.waitForExistence(timeout: 5), app.debugDescription)
+            selectButton("Statistics")
+        }
     }
 
     @MainActor
@@ -688,7 +697,7 @@ final class FocusTests: XCTestCase {
         remote.press(.playPause)
         XCTAssertTrue(focused("Play").waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label MATCHES %@", #"(Back|Forward) [0-9]+ s"#)).firstMatch.exists)
-        exercisePictureInPicture(background: true)
+        exercisePictureInPicture(background: true, live: true)
         _ = try pixel([0, 255, 255], name: "Original live tuner after picture restoration")
         XCTAssertFalse(app.descendants(matching: .any)["Seek"].exists, app.debugDescription)
         remote.press(.menu)

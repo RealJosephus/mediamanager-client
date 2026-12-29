@@ -66,6 +66,12 @@ const program = { Id: '9'.repeat(32), Name: 'Studio broadcast', ChannelId: chann
 const [playlistHeader, ...segments] = (await readFile(join(media, 'live.m3u8'), 'utf8')).replaceAll('\r\n', '\n').split('#EXTINF:');
 assert.ok(segments.length >= 3 && !segments.at(-1).includes('#EXT-X-ENDLIST'));
 const liveSession = 'studio-live', lease = 'studio-tuner';
+const liveProbe = JSON.parse(await readFile(join(media, 'studio-live.json'), 'utf8'));
+const liveTracks = liveProbe.streams.map(track => ({
+  Type: track.codec_type === 'video' ? 'Video' : 'Audio', Index: track.index, Codec: track.codec_name,
+  Width: track.width, Height: track.height, Channels: track.channels,
+}));
+assert.deepEqual(liveTracks.map(track => [track.Type, track.Index, track.Codec]), [['Video', 0, 'h264'], ['Audio', 1, 'aac']]);
 const remoteId = 'b4'.repeat(16);
 const remoteMovie = { Id: remoteId, Name: 'Receiver movie', Type: 'Movie', RunTimeTicks: 600_000_000,
   MediaSources: [{ Id: remoteId, Container: 'mkv', SupportsDirectPlay: true, RunTimeTicks: 600_000_000,
@@ -627,6 +633,11 @@ const server = createServer(async (req, res) => {
     record();
     return json(200, { MediaSource: { Id: 'studio-source', LiveStreamId: lease, RequiresClosing: true,
       TranscodingSubProtocol: 'hls', TranscodingUrl: '/live/live.m3u8' } });
+  }
+  if (path === 'LiveStreams/MediaInfo' && req.method === 'POST') {
+    if (tunedAt === undefined || body?.LiveStreamId !== lease) return json(400, {});
+    record({ live: body.LiveStreamId });
+    return json(200, { Id: 'studio-source', LiveStreamId: lease, MediaStreams: liveTracks });
   }
   if (/^Sessions\/Playing(?:\/Progress|\/Stopped)?$/.test(path) && req.method === 'POST') {
     const session = sessions.get(body?.ItemId);

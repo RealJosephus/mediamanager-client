@@ -234,6 +234,11 @@ const open = requests.findIndex(r => r.path === 'LiveStreams/Open' && r.method =
 const playlist = requests.findIndex(r => r.path === 'live/live.m3u8' && r.method === 'GET' && !r.status);
 const segment = requests.findIndex(r => /^live\/part\d+\.ts$/.test(r.path) && r.method === 'GET' && !r.status);
 assert.ok(open >= 0 && playlist > open && segment > playlist && requests.indexOf(live.at(-1)) > segment, 'Open, read and release the tuner');
+const probes = requests.filter(r => r.path === 'LiveStreams/MediaInfo');
+assert.equal(requests.filter(r => r.path === 'LiveStreams/Open').length, 1, 'Keep the original live tuner');
+assert.deepEqual(probes.map(r => [r.method, r.live]), [['POST', 'studio-tuner']], 'Reopening statistics reuses the input probe');
+assert.ok(requests.indexOf(probes[0]) > segment && requests.indexOf(probes[0]) < requests.indexOf(live.at(-1)),
+  'Inspect the same tuner while the channel is playing');
 assert.ok(!requests.some(r => r.path === 'LiveStreams/Close'), 'The stopped report releases the live lease');
 
 const timerWrites = requests.filter(r => r.path.startsWith('LiveTv/Timers') && r.method !== 'GET');

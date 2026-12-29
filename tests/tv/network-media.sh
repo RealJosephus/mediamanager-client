@@ -30,3 +30,4 @@ ffmpeg -v error -y -f lavfi -i 'sine=frequency=880:sample_rate=16000:duration=12
 (cd "$out" && ffmpeg -v error -y -f lavfi -i 'color=cyan:s=256x144:r=12' -f lavfi -i 'sine=frequency=330' \
   -t 60 -c:v libx264 -threads 1 -pix_fmt yuv420p -g 24 -sc_threshold 0 -c:a aac \
   -f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type event -hls_flags omit_endlist -hls_segment_filename 'part%02d.ts' live.m3u8)
+ffprobe -v error -show_entries stream=index,codec_type,codec_name,width,height,channels -of json "$out/part00.ts" > "$out/studio-live.json"
