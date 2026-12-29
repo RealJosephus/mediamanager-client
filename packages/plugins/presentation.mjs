@@ -52,7 +52,7 @@ function list(input) {
  *   sectionEditor?: SectionEditor;
  *   playlistRules?: import('./playlists.mjs').PlaylistRules;
  *   chapters?(entries: unknown, duration: number): import('../plugin-sdk/src/index.ts').SourceChapter[];
- *   onModel?(model: Presentation, config: Row, policy: Row, locale: string | undefined, missingEpisodes: boolean): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
+ *   onModel?(model: Presentation, config: Row, policy: Row, locale: string | undefined, version: unknown): void; userId: string; variant: boolean; native: boolean; providerIds(raw: Row | undefined): Card['providerIds']}} input
  * @returns {Omit<Contract, 'hideFromResume'> & Partial<Pick<Contract, 'hideFromResume'>>}
  */
 export function presentationMethods({ request, userId, root, variant, native, providerIds, chapters, onModel, deviceStorage,
@@ -191,7 +191,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
       return card;
     }
     return { model, policy, searchableItems: new Set(), dictionary, config, prefs, sources, views, settings, server, options,
-      missingEpisodes: native || (variant ? atLeast(version, '4.8.0.59') : config.DisplayMissingEpisodes === true),
+      version,
       modernFilters, extendedVideo, supportsNextUpOptions, accessibleCaptions, playlistEntryIds, playlistMove, playlistSettingsMode, playlistAdditionReview, plan, map };
   }
   /** @param {string} revision @param {AbortSignal} [signal] */
@@ -208,7 +208,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const result = await load(options, epoch);
     if (epoch !== generation) throw new Error('configuration-changed');
     active = result;
-    onModel?.(result.model, result.config, result.policy, result.options.locale, result.missingEpisodes);
+    onModel?.(result.model, result.config, result.policy, result.options.locale, result.version);
     return result.model;
   }
 

@@ -1659,7 +1659,7 @@ test('missing episode reports retain raw offsets and never grant playback identi
         ], TotalRecordCount: 7 });
       } });
     await session.presentation!({ locale: 'en-US', television: true });
-    assert.ok((await session.seriesSeasons!(show)).canListMissingEpisodes);
+    assert.equal((await session.seriesSeasons!(show)).missingEpisodeScope, 'series-and-season');
     const options = { seasonId: a, includeSpecials: false, includeUnaired: false, offset: 3 };
     const page = await session.missingEpisodes!(show, options);
     assert.equal(page.next, report ? 4 : 6);
@@ -1673,6 +1673,18 @@ test('missing episode reports retain raw offsets and never grant playback identi
     await assert.rejects(session.missingEpisodes!(show, { ...options, offset: -1 }), /request/);
     await assert.rejects(session.missingEpisodes!(show, { ...options, seasonId: '../other' }), /response/);
   }
+  const initial = await fixture(emby, { version: '4.8.0.59', pager(path, query) {
+    if (path.endsWith('/' + show)) return Response.json({ Id: show, Type: 'Series', Name: 'Orbit' });
+    if (path.endsWith('/Seasons')) return Response.json({ Items: [{ Id: a, Type: 'Season', IndexNumber: 1, Name: 'One' }] });
+    assert.equal(path, 'Shows/Missing');
+    assert.equal(query.get('ParentId'), show);
+    return Response.json({ Items: [], TotalRecordCount: 0 });
+  } });
+  await initial.session.presentation!({ locale: 'en-US', television: false });
+  assert.equal((await initial.session.seriesSeasons!(show)).missingEpisodeScope, 'series');
+  const all = { includeSpecials: true, includeUnaired: true, offset: 0 };
+  await assert.rejects(initial.session.missingEpisodes!(show, { ...all, seasonId: a }), /unsupported/);
+  assert.deepEqual(await initial.session.missingEpisodes!(show, all), { entries: [], next: null });
   const legacy = await fixture(emby, { version: '4.8.0.58' });
   await legacy.session.presentation!({ locale: 'en-US', television: false });
   await assert.rejects(legacy.session.missingEpisodes!(show, { includeSpecials: true, includeUnaired: true, offset: 0 }), /unsupported/);

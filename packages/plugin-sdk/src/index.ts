@@ -307,7 +307,7 @@ export interface SourceSeasonEntry extends SourceVideoArtwork {
 
 export interface SourceSeriesDetail extends SourceVideoMetadata {
   /** The source can list unavailable episodes independently of the playback queue. */
-  canListMissingEpisodes?: boolean;
+  missingEpisodeScope?: 'series' | 'series-and-season';
   episodeOrder?: SourceEpisodeOrder;
   display?: import('./presentation.ts').SourceLibraryViewConfig['seriesDisplay'];
   episodeCount?: number;

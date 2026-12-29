@@ -632,12 +632,13 @@ export function missingEpisodeLabel(row: import('@mediamanager/plugin-sdk').Sour
 /** Separate pages keep a collection of unavailable episodes out of the playable season and autoplay. */
 export function useMissingEpisodes(client: MissingEpisodeClient, series: LibrarySeries, season?: SourceSeasonEntry) {
   const [expanded, expand] = useState(false);
-  const [seasonOnly, selectSeason] = useState(!!season);
+  const canSelectSeason = !!season && series.missingEpisodeScope === 'series-and-season';
+  const [seasonOnly, selectSeason] = useState(true);
   const [specials, includeSpecials] = useState(false);
   const [upcoming, includeUpcoming] = useState(false);
   const [attempt, retry] = useState(0);
   const slot = series.slotId, id = series.id;
-  const scope = seasonOnly ? season?.id : undefined;
+  const scope = canSelectSeason && seasonOnly ? season?.id : undefined;
   const specialsOnly = !!scope && season?.number === 0;
   const key = JSON.stringify([slot, id, scope, specialsOnly || specials, upcoming]);
   const [navigation, move] = useState<{ key: string; offsets: number[] }>({ key, offsets: [0] });
@@ -646,7 +647,7 @@ export function useMissingEpisodes(client: MissingEpisodeClient, series: Library
   const revision = JSON.stringify([key, offset, attempt]);
   type Page = Awaited<ReturnType<MissingEpisodeClient['missingEpisodes']>>;
   const [result, receive] = useState<{ revision: string; page?: Page }>();
-  const visible = expanded && !!series.canListMissingEpisodes && !!slot;
+  const visible = expanded && !!series.missingEpisodeScope && !!slot;
   useEffect(() => {
     if (!visible || !slot) return;
     let active = true;
@@ -673,7 +674,7 @@ export function useMissingEpisodes(client: MissingEpisodeClient, series: Library
   const reset = () => { receive(undefined); move({ key, offsets: [0] }); };
   return {
     visible, toggle() { reset(); expand(!expanded); },
-    seasonOnly, toggleSeason() { reset(); selectSeason(!seasonOnly); },
+    canSelectSeason, seasonOnly, toggleSeason() { reset(); selectSeason(!seasonOnly); },
     specialsOnly, specials, toggleSpecials() { reset(); includeSpecials(!specials); },
     upcoming, toggleUpcoming() { reset(); includeUpcoming(!upcoming); },
     entries: page?.entries ?? [], busy: visible && !current, failed: !!current && !page,

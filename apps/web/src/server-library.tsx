@@ -1850,7 +1850,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             <div className="detail-options">{playbackSource(series)}</div>
           </div>
         </Summary>}
-        {series.canListMissingEpisodes && <MissingEpisodes source={source.current} series={series} season={season}
+        {series.missingEpisodeScope && <MissingEpisodes source={source.current} series={series} season={season}
           locale={locales.formatLocale} key={season?.id ?? ''} />}
         {season ? visibleEpisodes && (visibleEpisodes.length ? <ul className="episode-list">{visibleEpisodes.map(entry => <Episode
             key={entry.id} entry={entry} season={season.number} busy={busy}

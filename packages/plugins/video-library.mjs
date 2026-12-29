@@ -3,7 +3,7 @@ import { cardPage, checkedId, episodeOrder, image, isGrowingRecording, key, medi
 import { photoLibrary } from './photos.mjs';
 import { musicTrack } from './library-music.mjs';
 import { playbackSettings, readActions } from './segment-preferences.mjs';
-import { presentationMethods } from './presentation.mjs';
+import { atLeast, presentationMethods } from './presentation.mjs';
 import { itemEditor } from './metadata-page.mjs';
 import { label, trackSummaries, videoTerms } from './video-metadata.mjs';
 
@@ -125,9 +125,11 @@ export function videoLibrary(options) {
   let editorLocale;
   /** @type {Map<string, Row[]>} */
   const seasons = new Map();
-  let canListMissingEpisodes = native;
-  const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale, missing) {
-    canListMissingEpisodes = missing;
+  /** @type {import('../plugin-sdk/src/index.ts').SourceSeriesDetail['missingEpisodeScope']} */
+  let missingEpisodeScope = native ? 'series-and-season' : undefined;
+  const presentation = presentationMethods({ ...options, onModel(next, settings, access, locale, version) {
+    missingEpisodeScope = native || (variant ? atLeast(version, '4.8.0.60') : settings.DisplayMissingEpisodes === true)
+      ? 'series-and-season' : variant && atLeast(version, '4.8.0.59') ? 'series' : undefined;
     model = next; config = settings; policy = access; editorLocale = locale; seasons.clear();
   } });
   /** @param {string} path @param {AbortSignal} [signal] */
@@ -258,7 +260,7 @@ export function videoLibrary(options) {
     const all = list(result.Items);
     seasons.set(seriesId, all);
     return { ...value, ...metadata(show, value, root), display: model?.library.seriesDisplay, episodeOrder: episodeOrder(show),
-      canListMissingEpisodes, episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
+      missingEpisodeScope, episodeCount: count(show.RecursiveItemCount), seasons: all.flatMap(row => {
         const item = card({ ...row, Type: 'Season' });
         return item ? [{ ...item, name: item.title, number: count(row.IndexNumber),
           canSetPlayed: item.canSetPlayed === true && row.Type === 'Season' && isId(item.id) && key(item.id) !== key(seriesId)
@@ -268,7 +270,7 @@ export function videoLibrary(options) {
   }
   /** @type {NonNullable<Session['missingEpisodes']>} */
   async function missingEpisodes(seriesId, { seasonId, includeSpecials, includeUnaired, offset }) {
-    if (!canListMissingEpisodes) throw Error('unsupported');
+    if (!missingEpisodeScope || seasonId !== undefined && missingEpisodeScope !== 'series-and-season') throw Error('unsupported');
     const id = pathId(seriesId);
     if (seasonId !== undefined) pathId(seasonId);
     if (count(offset) === undefined || typeof includeSpecials !== 'boolean' || typeof includeUnaired !== 'boolean') throw Error('request');

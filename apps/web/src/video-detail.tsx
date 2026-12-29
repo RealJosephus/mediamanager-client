@@ -406,7 +406,7 @@ export function MissingEpisodes({ source, series, season, locale }: {
         {t('library:missingEpisodes')}<Icon name={page.visible ? 'up' : 'down'} size={16} />
       </button>
       {page.visible && <>
-        {season && <button type="button" className="detail-term" aria-pressed={page.seasonOnly}
+        {page.canSelectSeason && <button type="button" className="detail-term" aria-pressed={page.seasonOnly}
           onClick={page.toggleSeason}>{t('library:thisSeasonOnly')}</button>}
         {!page.specialsOnly && <button type="button" className="detail-term" aria-pressed={page.specials}
           onClick={page.toggleSpecials}>{t('library:includeSpecials')}</button>}

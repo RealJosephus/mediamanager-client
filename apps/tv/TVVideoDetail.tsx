@@ -201,7 +201,7 @@ function MissingEpisodes({ hub, show, busy, locale }: { hub: Hub; show: EpisodeC
     <Action label={title} disabled={busy} press={page.toggle} />
     {page.visible && <Panel nested title={show.detail.title + ' · ' + title} close={page.toggle}>
       <View className="flex-row flex-wrap gap-3">
-        {season && <Action multiple checked={page.seasonOnly} label={t('library:thisSeasonOnly')} press={page.toggleSeason} />}
+        {page.canSelectSeason && <Action multiple checked={page.seasonOnly} label={t('library:thisSeasonOnly')} press={page.toggleSeason} />}
         {!page.specialsOnly && <Action multiple checked={page.specials} label={t('library:includeSpecials')} press={page.toggleSpecials} />}
         <Action multiple ref={first} checked={page.upcoming} label={t('library:includeUpcoming')} press={page.toggleUpcoming} />
       </View>
@@ -538,7 +538,7 @@ export function TVVideoDetail(props: Common & (MovieProps | ShowProps | Discover
           label={t('library:season')} selected={[show.show.seasonId ?? '']} disabled={busy}
           choices={show.show.detail.seasons.map(row => ({ label: seasonHeading(row, show.show.detail.title).text, value: row.id }))} choose={show.season} />}
         {show.seasonAction && <Action label={show.seasonAction.label} disabled={busy} press={show.seasonAction.press} />}
-        {show.show.detail.canListMissingEpisodes && <MissingEpisodes hub={hub} show={show.show} busy={busy} locale={props.formatLocale}
+        {show.show.detail.missingEpisodeScope && <MissingEpisodes hub={hub} show={show.show} busy={busy} locale={props.formatLocale}
           key={JSON.stringify([show.show.detail.slotId, show.show.detail.id, show.show.seasonId])} />}
       </View>
       {!show.show.episodes.length && <Text className="text-secondary text-lg">{t('library:noEpisodes')}</Text>}
