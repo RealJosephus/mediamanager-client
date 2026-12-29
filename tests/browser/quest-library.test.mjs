@@ -260,7 +260,7 @@ for (const [scenario, title] of Object.entries(scenarios)) test(title, async t =
         if ((flatExpiry || renewal && !sami) && fixture.grants.length) {
           // A system seek and pause only reached the decoder. On the second
           // release simulate an old reply tagged with the retired revision.
-          clock = { trackRevision: 1, duration: 60, paused: true, ended: false,
+          clock = { trackRevision: 1, duration: flatExpiry ? null : 60, paused: true, ended: false,
             time: revision === 1 ? (flatExpiry ? 38.875 : 18.625) : 9.875 };
           if (fixture.holdStop) await new Promise(resolve => { fixture.releaseStop = () => { fixture.holdStop = false; resolve(); }; });
         }

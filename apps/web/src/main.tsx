@@ -6,6 +6,7 @@ import { DevicePreferences, useDevicePreferences } from './device-preferences';
 import { useBackAction } from '@mediamanager/app-state/back-stack';
 import { directPlaybackFailure, mediaFailureCode, playbackFailureText } from '@mediamanager/app-state/video';
 import { connectBackNavigation } from './back-navigation';
+import { connectDesktopClose } from './native-window-close';
 import { connectGamepadNavigation } from './gamepad-navigation';
 import { renderDesignTokenStylesheet } from '@mediamanager/design-tokens';
 import { applyLocaleEnvironment, i18n, textDirection } from '@mediamanager/i18n';
@@ -533,8 +534,10 @@ const disconnectAppearance = connectWindowAppearance(mobile ? async args => {
 } : undefined);
 if (import.meta.hot) import.meta.hot.dispose(() => { disconnectBack(); disconnectGamepad(); disconnectAppearance(); });
 if (native) {
-  void Promise.all([import('./native-player'), import('./window-caption')]).then(([{ NativePlayerApp }, { WindowCaption }]) =>
-    root.render(<DevicePreferences><NativePlayerApp /><WindowCaption /></DevicePreferences>));
+  void Promise.all([import('./native-player'), import('./window-caption')]).then(([{ NativePlayerApp }, { WindowCaption }]) => {
+    root.render(<DevicePreferences><NativePlayerApp /><WindowCaption /></DevicePreferences>);
+    if (!mobile) void connectDesktopClose(() => root.unmount()).catch(() => {});
+  });
 } else {
   root.render(<DevicePreferences><PlayerApp /></DevicePreferences>);
 }

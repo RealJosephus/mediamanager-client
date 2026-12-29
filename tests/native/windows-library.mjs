@@ -20,6 +20,17 @@ const [exe, mediaPath, dataDirectory, extractor] = process.argv.slice(2);
 assert.ok(exe && mediaPath && dataDirectory, 'Pass the test app, its media fixture and its isolated data directory');
 const movie = await readFile(mediaPath);
 const userId = 'a'.repeat(32), movieId = 'b'.repeat(32), token = 'c'.repeat(32), playSessionId = 'd'.repeat(32);
+const closeSession = 'f'.repeat(32);
+let closingMovie = false, encoder;
+const releases = [];
+async function endEncoder() {
+  const child = encoder;
+  if (child && child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, 'exit');
+    child.kill();
+    await exited;
+  }
+}
 const title = 'Network Matroska';
 const info = { Id: movieId, Type: 'Movie', Name: title, ProductionYear: 2020, RunTimeTicks: 600_000_000 };
 const playing = [], requests = [];
@@ -48,6 +59,32 @@ const api = createServer(async (req, res) => {
   requests.push({ path, method: req.method, range: req.headers.range, origin: req.headers.origin });
   const json = (status, data) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
   if (!url.pathname.startsWith('/library/')) return json(404, {});
+  if (closingMovie && path === `Videos/${movieId}/controlled.ts`
+      && url.searchParams.get('ApiKey') === token && url.searchParams.get('PlaySessionId') === closeSession) {
+    res.writeHead(200, { 'Content-Type': 'video/MP2T', 'Accept-Ranges': 'none' });
+    if (req.method === 'HEAD') return res.end();
+    // Keep encoding after the input client disconnects. Only a scoped
+    // ActiveEncodings request can reclaim this server-side process.
+    encoder ??= spawn('ffmpeg.exe', ['-hide_banner', '-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', resolve(mediaPath),
+      '-map', '0:v:0', '-an', '-c:v', 'mpeg2video', '-r', '25', '-g', '12', '-threads', '1', '-muxdelay', '0', '-f', 'mpegts', 'pipe:1'],
+    { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+    const output = encoder.stdout;
+    const forward = chunk => { if (!res.destroyed && !res.writableEnded) res.write(chunk); };
+    output.on('data', forward);
+    res.once('close', () => output.off('data', forward));
+    return;
+  }
+  if (path === 'Videos/ActiveEncodings' && url.searchParams.get('playSessionId') === closeSession) {
+    if (!req.headers.authorization?.includes(`Token="${token}"`)) return json(401, {});
+    if (req.method !== 'DELETE' || !url.searchParams.get('deviceId')) return json(400, {});
+    await sleep(250);
+    releases.push({
+      stopped: playing.at(-1)?.path === 'Sessions/Playing/Stopped' && playing.at(-1).body.PlaySessionId === closeSession,
+      running: app?.exitCode === null && app.signalCode === null && encoder?.exitCode === null && encoder.signalCode === null,
+    });
+    await endEncoder();
+    return res.writeHead(204).end();
+  }
   if (music.respond(path, url.searchParams, req, res, body)) return;
   if (path === 'System/Info/Public') return json(200, { ProductName: 'MediaManager' });
   if (path === 'Users/AuthenticateByName' && body?.Username === 'Native tester' && body.Pw === 'test-passphrase') {
@@ -132,6 +169,12 @@ const api = createServer(async (req, res) => {
   if (path === `Users/${userId}/Items/${movieId}`) return json(200, { ...info, CanDownload: true, Container: 'mkv', HasSegments: true, UserData: { PlaybackPositionTicks: savedPosition } });
   if (path === `Items/${movieId}/PlaybackInfo`) {
     assert.ok(body.DeviceProfile.DirectPlayProfiles.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1')));
+    if (closingMovie) return json(200, { PlaySessionId: closeSession, MediaSources: [{
+      Id: movieId, Container: 'mkv', Bitrate: 5000000, SupportsDirectPlay: false, SupportsDirectStream: false,
+      SupportsTranscoding: true, TranscodingContainer: 'mpegts', TranscodingSubProtocol: 'http',
+      TranscodingUrl: `Videos/${movieId}/controlled.ts?PlaySessionId=${closeSession}&TranscodeReasons=ContainerBitrateExceedsLimit&ApiKey=${token}`,
+      MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'ffv1' }],
+    }] });
     return json(200, { PlaySessionId: playSessionId, MediaSources: [{
       Id: movieId, Container: 'mkv', SupportsDirectPlay: true, MediaStreams: [
         { Type: 'Video', Index: 0, Codec: 'ffv1' },
@@ -143,6 +186,7 @@ const api = createServer(async (req, res) => {
   if (path.startsWith('Sessions/Playing')) {
     playing.push({ path, body });
     if (path.endsWith('/Stopped')) savedPosition = body.PositionTicks;
+    if (body.PlaySessionId === closeSession && path.endsWith('/Stopped')) await sleep(250);
     return res.writeHead(204).end();
   }
   return json(404, {});
@@ -313,6 +357,41 @@ async function checkNetworkDeadline(page) {
   assert.equal(final.trackRevision, second.trackRevision);
   assert.equal(final.time, second.time);
   console.log('Native expiry preserved the paused clock, released the decoder and left the next movie alone.');
+}
+
+async function checkWindowRelease() {
+  closingMovie = true;
+  savedPosition = 0;
+  try {
+    const page = await launch();
+    await assert.rejects(page.evaluate(() => window.__TAURI_INTERNALS__.invoke('finish_window_close')), /No pending close/);
+    await page.locator('.card-link').filter({ hasText: title }).first().click();
+    await page.locator('.detail-start button.start').click();
+    await untilClock(page, state => state.trackRevision > 0 && !state.paused && !state.buffering && state.time >= 1);
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('set_paused', { paused: true }));
+    const paused = await untilClock(page, state => state.paused && state.trackRevision > 0 && !state.buffering);
+    assert.ok(encoder && encoder.exitCode === null && encoder.signalCode === null);
+    const exited = once(app, 'exit');
+    await page.evaluate(() => {
+      for (let i = 0; i < 2; i++) void window.__TAURI_INTERNALS__.invoke('window_caption', { action: 'close' });
+    });
+    const [code] = await Promise.race([exited,
+      sleep(20000, undefined, { ref: false }).then(() => { throw Error('Timed out waiting for desktop shutdown'); })]);
+    assert.equal(code, 0);
+    const reports = playing.filter(entry => entry.body.PlaySessionId === closeSession && !entry.path.endsWith('/Progress'));
+    assert.deepEqual(reports.map(entry => entry.path), ['Sessions/Playing', 'Sessions/Playing/Stopped']);
+    const stopped = reports.at(-1).body;
+    assert.equal(stopped.PlayMethod, 'Transcode');
+    assert.equal(stopped.IsPaused, true);
+    assert.ok(Math.abs(stopped.PositionTicks / 1e7 - paused.time) < 0.2, JSON.stringify({ stopped, paused }));
+    assert.deepEqual(releases, [{ stopped: true, running: true }]);
+    assert.ok(encoder.exitCode !== null || encoder.signalCode !== null);
+    console.log('Closing the native window drained the paused clock and reclaimed the running FFmpeg encoder once.');
+  } finally {
+    await endEncoder();
+    closingMovie = false;
+    await stop();
+  }
 }
 
 async function launch(localFile, sources = 1) {
@@ -530,9 +609,10 @@ try {
   await checkBrowsingHeaders(reopened);
   console.log('The Tauri library restored its SQLite account, played a ranged Matroska stream and reported its selected server subtitle.');
   await stop();
-  const reports = playing.length;
   await checkNetworkDeadline(await launch());
   await stop();
+  await checkWindowRelease();
+  const reports = playing.length;
   await playNativePages(await launch(), local, async () => { await stop(); return launch(undefined, 2); });
   assert.equal(playing.length, reports, 'Playing a video page must not report to the connected library');
   assert.equal(requests.some(entry => entry.path === 'unexpected-address-search'), false);

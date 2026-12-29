@@ -10,6 +10,7 @@ import { detectServer } from '@mediamanager/app-state/server-probe';
 import type { ProviderRequest } from './provider-channel';
 import { providerWorkers } from './provider-window';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
+import { trackLibraryClose } from './native-window-close';
 import { openLibraryRealtime, receiverTransport } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
 import type { createDanmakuRuntime } from './danmaku-runtime';
@@ -337,10 +338,14 @@ export function openLibrarySource(host?: LibraryHost) {
     close() {
       if (closing || closed) return;
       closing = true;
-      void Promise.allSettled([...retiring, ...Array.from(rooms, room => room.close()), ...Array.from(receivers, stop => stop())]).then(() => {
+      // Take the snapshot after all synchronous unmount handlers had a
+      // chance to register their last decoder and receiver reports.
+      trackLibraryClose(Promise.resolve().then(async () => {
+        await Promise.allSettled([...Array.from(rooms, room => room.close()), ...Array.from(receivers, stop => stop())]);
+        while (retiring.size) await Promise.allSettled([...retiring]);
         realtime.close();
-        return call('release');
-      }).catch(() => {}).finally(worker.close);
+        await call('release');
+      }).catch(() => {}).finally(worker.close));
     },
   };
 }

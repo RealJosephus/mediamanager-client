@@ -22,6 +22,7 @@ mod script_http;
 #[path = "../../playback/settings_frame.rs"]
 mod settings_frame;
 mod web_engine;
+mod window_shutdown;
 
 // WebView2 has a fixed environment for the lifetime of a profile. Its
 // authenticated local proxy reads the current policy on each new connection.
@@ -863,7 +864,8 @@ fn main() {
         .manage(mediamanager_storage::LibraryDatabase::default())
         .manage(library_http::LibraryHttp::default())
         .plugin(library_http::proxy_settings::startup())
-        .on_window_event(library_http::window_event)
+        .manage(window_shutdown::Shutdown::default())
+        .on_window_event(window_shutdown::window_event)
         .manage(offline::Transfers::default())
         .manage(script_http::Transfers::default())
         .manage(mediamanager_plugin_policy::extractor::Extractors::from_environment())
@@ -913,6 +915,8 @@ fn main() {
             seek,
             stop,
             fullscreen,
+            window_shutdown::watch_window_close,
+            window_shutdown::finish_window_close,
             window_caption
         ])
         .setup(|app| {
@@ -921,6 +925,7 @@ fn main() {
                     .ok_or("Missing player window")?,
             )
         })
-        .run(tauri::generate_context!())
-        .expect("Cannot run the MediaManager desktop player");
+        .build(tauri::generate_context!())
+        .expect("Cannot build the MediaManager desktop player")
+        .run(window_shutdown::run_event);
 }
