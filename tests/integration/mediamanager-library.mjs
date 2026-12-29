@@ -38,7 +38,8 @@ import { verifyShelfEditing } from './books.mjs';
 import { verifySamiDocument, verifySubtitles, verifySubtitleGrant, verifySubtitleProvider } from './subtitles.mjs';
 import { verifyLyricGrant, verifyLyrics } from './lyrics.mjs';
 import { artworkSamples, assertArtwork, verifyArtwork } from './artwork.mjs';
-import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyEncoding, verifyLibraryOptions, verifyLiveSources, verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
+import { verifyAccountOperations, verifyBranding, verifyEmbyEncoding, verifyEncoding, verifyLibraryOptions, verifyLiveSources,
+  verifyNetworkSettings, verifyNfoAccount, verifyProviderDefaults, verifyRecordingSettings, verifyServerLists, verifyTimelinePreviews } from './server-admin.mjs';
 import { guideAccount } from './guide-account.mjs';
 import { tunerDiscovery } from './tuner-discovery.mjs';
 import { makeMusicFixture, verifyMusicQuality, makeSpokenFixture, verifySpoken } from './music-quality.mjs';
@@ -246,8 +247,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       { name: 'MISMATCH', url: edge, signingSecret: edgeSigning, sealingSecret: sealing },
     ]);
   });
-  async function readConfiguration(suffix = '') {
-    const response = await fetch(address + '/System/Configuration' + suffix, {
+  async function readConfiguration(suffix = '', prefix = '') {
+    const response = await fetch(address + prefix + '/System/Configuration' + suffix, {
       headers: { Authorization: 'MediaBrowser Token="' + admin + '"' },
     });
     assert.equal(response.status, 200);
@@ -847,6 +848,17 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
         return fetch(input, init);
       } });
       try {
+        const embySettings = () => readConfiguration('/LiveTv', '/emby');
+        await verifyRecordingSettings(embyChannels.admin, embySettings, await embySettings(), 'emby', async selected => {
+          const native = await readConfiguration('/LiveTv');
+          for (const [field, path] of [['MovieRecordingPath', media], ['SeriesRecordingPath', series]]) {
+            assert.equal(native[field] ?? null, selected ? path : initial[field] ?? null);
+            assert.equal(Object.hasOwn(native, field.replace(/Path$/, 'FolderId')), false);
+          }
+          assert.deepEqual(native.MediaLocationsCreated, initial.MediaLocationsCreated);
+          assert.deepEqual(native.TunerHosts, initial.TunerHosts);
+          assert.deepEqual(native.ListingProviders, initial.ListingProviders);
+        });
         await verifyLiveSources(editor, () => readConfiguration('/LiveTv'), directory, directory, 'mediamanager', true, recorder, embyChannels, capture);
         assert.deepEqual(assignments, ['c2', '', 'c1']);
         assert.deepEqual(writes, ['TunerHosts', 'TunerHosts', 'TunerHosts', 'ListingProviders', 'ListingProviders',

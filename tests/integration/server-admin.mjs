@@ -593,7 +593,7 @@ async function verifyRecorder(recorder, first, secondGuide, capture) {
   if (capture) await capture.verify(live.entries[0], recorder, secondGuide);
 }
 
-async function verifyRecordingSettings(owner, read, initial, kind) {
+export async function verifyRecordingSettings(owner, read, initial, kind, verifyPaths) {
   const parent = await owner.loadAdminState('LiveTv');
   assert.ok(parent.pages.some(page => page.value === 'live-sources'));
   assert.ok(validateUiSchema(parent.schema).valid);
@@ -628,6 +628,7 @@ async function verifyRecordingSettings(owner, read, initial, kind) {
   }
   assert.equal(stored.RecordingPostProcessorArguments, initial.RecordingPostProcessorArguments);
   assert.deepEqual(stored.MediaLocationsCreated, initial.MediaLocationsCreated);
+  if (verifyPaths) await verifyPaths(true);
   const reset = await owner.saveAdminState({ GuideDays: 'auto', PrePaddingSeconds: initial.PrePaddingSeconds,
     PostPaddingSeconds: initial.PostPaddingSeconds, ...restore }, updated.baselineSnapshot);
   assert.equal(reset.values.GuideDays, 'auto');
@@ -637,6 +638,7 @@ async function verifyRecordingSettings(owner, read, initial, kind) {
     assert.equal(reset.values[id], 'auto');
     assert.equal(cleared[id.replace(/Path$/, 'FolderId')] ?? null, null);
   }
+  if (verifyPaths) await verifyPaths(false);
   if (initial.GuideDays != null) await owner.saveAdminState({ GuideDays: String(initial.GuideDays) }, reset.baselineSnapshot);
 }
 
