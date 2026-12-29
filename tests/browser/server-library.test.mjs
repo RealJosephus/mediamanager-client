@@ -997,8 +997,9 @@ async function editAdminSchema(t, engine) {
   }));
   let encoding = { HardwareDecodingCodecs: ['h264'], TranscodingTempPath: '', Aliases: { name: 'first' },
     Filters: [{ enabled: true }], Concurrent: 1 };
-  const storage = { revision: 'first', streamProxy: { selected: 'disabled', profiles: [
+  const storage = { revision: 'first', matroskaProxy: { mode: 'disabled' }, streamProxy: { selected: 'disabled', profiles: [
     { id: 'EDGE', url: 'https://proxy.example/', separateKey: true },
+    { id: 'LAN', url: 'https://local-proxy.example/', separateKey: false },
   ] }, mounts: [{ path: '/media', instanceId: 'movies', available: true,
     writes: [], caseSensitive: true, streamDelivery: [] }] };
   const connections = {
@@ -1097,7 +1098,7 @@ async function editAdminSchema(t, engine) {
             connections.revision = 'removed';
           }
         }
-        return json(200, connections);
+        return json(200, { ...connections, matroskaProxy: storage.matroskaProxy });
       case '/Storage/Status':
         if (url.searchParams.has('checkProxy')) {
           assert.equal(url.searchParams.get('checkProxy'), 'EDGE');
@@ -1111,12 +1112,19 @@ async function editAdminSchema(t, engine) {
         }
         return json(200, { instances: [{ available: true }], delivery: storage });
       case '/Storage/Configuration':
+        if (req.method === 'GET') return json(200, storage);
         assert.equal(req.method, 'PATCH');
-        assert.deepEqual(body, { revision: 'first', streamProxy: 'EDGE', mounts: [{ path: '/media',
-          streamDelivery: [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }] }] });
-        storage.streamProxy.selected = body.streamProxy;
-        storage.mounts[0].streamDelivery = body.mounts[0].streamDelivery;
-        storage.revision = 'second';
+        if (storage.revision === 'first') {
+          assert.deepEqual(body, { revision: 'first', streamProxy: 'EDGE', matroskaProxy: { mode: 'built-in' },
+            mounts: [{ path: '/media', streamDelivery: [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }] }] });
+          storage.streamProxy.selected = body.streamProxy;
+          storage.mounts[0].streamDelivery = body.mounts[0].streamDelivery;
+          storage.revision = 'second';
+        } else {
+          assert.deepEqual(body, { revision: 'second', matroskaProxy: { mode: 'external', profile: 'LAN' } });
+          storage.revision = 'third';
+        }
+        storage.matroskaProxy = body.matroskaProxy;
         return json(200, storage);
       case '/LiveTv/TunerHosts/Types': return json(200, [{ Id: 'm3u' }]);
       case '/LiveTv/ListingProviders/Available': return json(200, []);
@@ -1307,6 +1315,8 @@ async function editAdminSchema(t, engine) {
   await button('Check proxy EDGE').click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Check proxy EDGE' }).click();
   await page.getByText('https://proxy.example/ · Signing and encryption keys verified.', { exact: true }).waitFor();
+  await button('MKV track filtering proxy Disabled').click();
+  await option('Built-in server proxy').click();
   await button('Streaming proxy Disabled').click();
   await option('EDGE · https://proxy.example/').click();
   await button('Add rule').click();
@@ -1318,8 +1328,23 @@ async function editAdminSchema(t, engine) {
   assert.deepEqual(storage.mounts[0].streamDelivery, [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }]);
   assert.equal(storage.streamProxy.selected, 'EDGE');
   await button('Streaming proxy EDGE · https://proxy.example/').waitFor();
+  assert.deepEqual(storage.matroskaProxy, { mode: 'built-in' });
+  await button('MKV track filtering proxy Built-in server proxy').click();
+  await option('External proxy · LAN · https://local-proxy.example/').click();
+  await button('Apply changes').click();
+  await page.getByText('Changes saved.', { exact: true }).waitFor();
+  await button('MKV track filtering proxy External proxy · LAN · https://local-proxy.example/').waitFor();
+  assert.deepEqual(storage.matroskaProxy, { mode: 'external', profile: 'LAN' });
+  assert.equal(storage.streamProxy.selected, 'EDGE');
+  assert.deepEqual(storage.mounts[0].streamDelivery, [{ pathPrefix: '/cinema', mode: 'redirect-proxy' }]);
 
   await button('Storage connections').click();
+  await button('Streaming proxy · LAN · https://local-proxy.example/').click();
+  await button('Save proxy').waitFor();
+  await navigation.getByRole('button', { name: 'Remove proxy' }).click();
+  await page.getByText('Disable this proxy or select another one before removing it.', { exact: true }).waitFor();
+  assert.equal(await page.locator('.admin-fields').getByRole('button', { name: 'Remove proxy' }).count(), 0);
+  await button('Back to Storage connections').click();
   await button('Add WebDAV').click();
   await page.getByLabel('Connection ID', { exact: true }).fill('Family');
   await page.getByLabel('Server URL', { exact: true }).fill('https://files.example/');

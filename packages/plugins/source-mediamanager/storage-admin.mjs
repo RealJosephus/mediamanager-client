@@ -1,12 +1,13 @@
 // @ts-check
 import { action } from '../media-browser-controls.mjs';
-import { allowedSelection, permissions, proxySettings } from './storage-model.mjs';
+import { allowedSelection, matroskaSettings, permissions, proxySettings } from './storage-model.mjs';
 import { storageManagement } from './storage-management.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} AdminField */
 /** @typedef {{ pathPrefix: string, mode: string }} DeliveryRule */
 /** @typedef {{ path: string, instanceId: string, available: boolean, caseSensitive: boolean, writes: string[], streamDelivery: DeliveryRule[] }} StorageMount */
 /** @typedef {import('./storage-model.mjs').StreamProxy} StreamProxy */
-/** @typedef {{ revision: string, mounts: StorageMount[], streamProxy: StreamProxy }} Delivery */
+/** @typedef {import('./storage-model.mjs').MatroskaProxy} MatroskaProxy */
+/** @typedef {{ revision: string, mounts: StorageMount[], streamProxy: StreamProxy, matroskaProxy?: MatroskaProxy }} Delivery */
 const checks = new Map([
   ['directory', 'Directory reached.'], ['file', 'File reached.'], ['not-found', 'Mount root not found.'],
   ['permission-denied', 'Access denied.'], ['authentication-required', 'Authentication required.'],
@@ -29,10 +30,11 @@ const deliveryOptions = [
 
 /** @param {unknown} data @returns {Delivery} */
 function delivery(data) {
-  const { revision, mounts, streamProxy } = /** @type {Delivery} */ (data ?? {});
+  const { revision, mounts, streamProxy, matroskaProxy } = /** @type {Delivery} */ (data ?? {});
   if (typeof revision !== 'string' || !revision || !Array.isArray(mounts)) throw Error('response');
   const paths = new Set();
-  return { revision, streamProxy: proxySettings(streamProxy), mounts: mounts.map(mount => {
+  const proxy = proxySettings(streamProxy);
+  return { revision, streamProxy: proxy, matroskaProxy: matroskaSettings(matroskaProxy, proxy), mounts: mounts.map(mount => {
     const { path, instanceId, available, caseSensitive, writes, streamDelivery } = mount ?? {};
     if (typeof path !== 'string' || !path.startsWith('/') || paths.has(path) || typeof instanceId !== 'string' || !instanceId
       || typeof available !== 'boolean' || typeof caseSensitive !== 'boolean'
@@ -43,6 +45,21 @@ function delivery(data) {
     return { path, instanceId, available, caseSensitive, writes: [...writes],
       streamDelivery: streamDelivery.map(({ pathPrefix, mode }) => ({ pathPrefix, mode })) };
   }) };
+}
+
+// A profile can itself be named "built-in". Keep its ID distinct from the server mode.
+/** @param {MatroskaProxy | undefined} choice */
+function matroskaValue(choice) {
+  return choice?.mode === 'external' ? 'external:' + choice.profile : choice?.mode;
+}
+
+/** @param {Delivery} storage @param {unknown} value @returns {MatroskaProxy} */
+function matroskaChoice(storage, value) {
+  if (!storage.matroskaProxy) throw Error('forbidden');
+  if (value === 'disabled' || value === 'built-in') return { mode: value };
+  const profile = storage.streamProxy.profiles.find(row => 'external:' + row.id === value);
+  if (!profile) throw Error('forbidden');
+  return { mode: 'external', profile: profile.id };
 }
 
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request
@@ -58,7 +75,7 @@ export function storageAdmin(request) {
   }
   return {
     pages: storageManagement(read),
-    accepts: key => key === 'streamProxy' || key.startsWith('streamDelivery.'),
+    accepts: key => key === 'streamProxy' || key === 'matroskaProxy' || key.startsWith('streamDelivery.'),
     async load(tr) {
       const status = /** @type {{ delivery: Delivery, instances: { available: boolean }[], portableMountContract?: {
         mounts: { mountId: string, accessRoot: string, returnPolicy: string }[]
@@ -76,6 +93,14 @@ export function storageAdmin(request) {
       values.storageStatus = pending ? `${pending} storage instances unavailable. All configured instances must be reachable to apply a storage change.`
         : 'All configured storage instances must be reachable to apply a storage change.';
       const { profiles, selected } = storage.streamProxy;
+      if (storage.matroskaProxy) {
+        mountFields.push({ id: 'matroskaProxy', kind: 'select', label: tr('MKV track filtering proxy'), required: true,
+          description: tr('Save to offer compatible clients a proxy that removes unselected tracks from MKV clusters. Storage delivery and the server’s outbound proxy are configured separately.'),
+          options: [{ value: 'disabled', label: tr('Disabled') }, { value: 'built-in', label: tr('Built-in server proxy') },
+            ...profiles.map(({ id, url }) => ({ value: 'external:' + id, label: tr('External proxy') + ' · ' + id + ' · ' + url }))] });
+        values.matroskaProxy = matroskaValue(storage.matroskaProxy);
+        editableFields.push('matroskaProxy');
+      }
       if (profiles.length) {
         const options = [{ value: 'disabled', label: tr('Disabled') },
           ...profiles.map(({ id, url }) => ({ value: id, label: id + ' · ' + url }))];
@@ -147,7 +172,11 @@ export function storageAdmin(request) {
       const { streamProxy } = changes;
       if (Object.prototype.hasOwnProperty.call(changes, 'streamProxy') && (typeof streamProxy !== 'string'
         || !original.streamProxy.profiles.length || !allowedSelection(original.streamProxy, streamProxy))) throw Error('forbidden');
-      const mounts = Object.keys(changes).filter(key => key !== 'streamProxy').map(key => {
+      const matroskaProxy = Object.hasOwn(changes, 'matroskaProxy') ? matroskaChoice(original, changes.matroskaProxy) : undefined;
+      const expected = matroskaProxy ?? original.matroskaProxy;
+      const external = original.streamProxy.profiles.find(row => row.id === expected?.profile);
+      const mounts = Object.keys(changes).filter(key => key !== 'streamProxy' && key !== 'matroskaProxy').map(key => {
+        if (!key.startsWith('streamDelivery.')) throw Error('forbidden');
         const path = key.slice('streamDelivery.'.length);
         const mount = original.mounts.find(mount => mount.path === path);
         if (!mount) throw Error('forbidden');
@@ -168,10 +197,20 @@ export function storageAdmin(request) {
         return { path, streamDelivery };
       });
       const saved = delivery(await read('Storage/Configuration', { method: 'PATCH',
-        body: JSON.stringify({ revision: original.revision, mounts, streamProxy }), timeoutMs: 120000 }));
-      if (saved.revision === original.revision || saved.streamProxy.selected !== (streamProxy ?? original.streamProxy.selected)
-        || mounts.some(edit => JSON.stringify(edit.streamDelivery)
-        !== JSON.stringify(saved.mounts.find(mount => mount.path === edit.path)?.streamDelivery))) throw Error('configuration-changed');
+        body: JSON.stringify({ revision: original.revision, mounts: mounts.length || !matroskaProxy ? mounts : undefined,
+          streamProxy, matroskaProxy }), timeoutMs: 120000 }));
+      /** @param {Delivery} current */
+      function verify(current) {
+        if (current.revision === original.revision || current.revision !== saved.revision
+          || current.streamProxy.selected !== (streamProxy ?? original.streamProxy.selected)
+          || matroskaValue(current.matroskaProxy) !== matroskaValue(expected)
+          || external && !current.streamProxy.profiles.some(row => row.id === external.id &&
+            row.url === external.url && row.separateKey === external.separateKey)
+          || mounts.some(edit => JSON.stringify(edit.streamDelivery)
+          !== JSON.stringify(current.mounts.find(mount => mount.path === edit.path)?.streamDelivery))) throw Error('configuration-changed');
+      }
+      verify(saved);
+      if (matroskaProxy) verify(delivery(await read('Storage/Configuration')));
     },
   };
 }

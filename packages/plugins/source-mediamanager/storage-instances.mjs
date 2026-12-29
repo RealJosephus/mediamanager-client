@@ -166,11 +166,13 @@ export function proxyEditor(data, target, tr) {
       verify: current => current.streamProxy.profiles.some(row => row.id === id && row.url === url && row.separateKey === separateKey) };
   });
   if (profile) {
-    const active = profile.id === data.streamProxy.selected;
-    form.sections.push({ id: 'remove', title: tr('Remove proxy'), fields: active
-      ? [{ id: 'active', kind: 'status-card', label: tr('Streaming proxy') }]
+    const uses = [];
+    if (profile.id === data.streamProxy.selected) uses.push(tr('Streaming proxy'));
+    if (profile.id === data.matroskaProxy?.profile) uses.push(tr('MKV track filtering proxy'));
+    form.sections.push({ id: 'remove', title: tr('Remove proxy'), fields: uses.length
+      ? [{ id: 'active', kind: 'status-card', label: tr.list(uses) }]
       : [action('removeProxy', tr('Remove proxy'), tr('Remove {name} and its saved keys?', { name: profile.id }))] });
-    if (active) form.values.active = tr('Disable this proxy or select another one before removing it.');
+    if (uses.length) form.values.active = tr('Disable this proxy or select another one before removing it.');
     else form.commands.set('removeProxy', () => ({
       body: { action: 'remove-proxy', id: profile.id },
       verify: current => !current.streamProxy.profiles.some(row => row.id === profile.id),

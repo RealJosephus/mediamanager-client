@@ -9,7 +9,8 @@
 /** @typedef {{ path: string, instanceId: string, root: string, identityRoot: string, style: string, purpose: string, returnAccess: string, caseSensitive: boolean, writes: string[], editable: boolean, removable: boolean, pinned: boolean }} Mount */
 /** @typedef {{ id: string, url: string, separateKey: boolean }} ProxyProfile */
 /** @typedef {{ selected: string, profiles: ProxyProfile[] }} StreamProxy */
-/** @typedef {{ revision: string, types: Provider[], instances: Instance[], mounts: Mount[], streamProxy: StreamProxy, libraryRoots: string[] | null }} Management */
+/** @typedef {{ mode: 'disabled' | 'built-in', profile?: never } | { mode: 'external', profile: string }} MatroskaProxy */
+/** @typedef {{ revision: string, types: Provider[], instances: Instance[], mounts: Mount[], streamProxy: StreamProxy, matroskaProxy?: MatroskaProxy, libraryRoots: string[] | null }} Management */
 /** @typedef {{kind: 'instance' | 'proxy' | 'mount', id?: string, type?: string}} Target */
 /** @typedef {{ body: Values, verify(current: Management): boolean, next?: Target }} Change */
 /** @typedef {{ sections: import('../media-browser-admin.mjs').AdminSection[], values: Record<string, unknown>,
@@ -62,9 +63,21 @@ export function proxySettings(proxy) {
   return { selected: proxy.selected, profiles };
 }
 
+/** Older servers omit this capability entirely.
+ * @param {unknown} value @param {StreamProxy} proxy @returns {MatroskaProxy | undefined} */
+export function matroskaSettings(value, proxy) {
+  if (value === undefined) return;
+  if (!record(value)) throw Error('response');
+  const { mode, profile } = value;
+  if ((mode === 'disabled' || mode === 'built-in') && profile === undefined) return { mode };
+  if (mode === 'external' && typeof profile === 'string' && proxy.profiles.some(row => row.id === profile))
+    return { mode, profile };
+  throw Error('response');
+}
+
 /** @param {unknown} value @returns {Management} */
 export function management(value) {
-  const { revision, types, instances, mounts, streamProxy, libraryRoots } = /** @type {Management} */ (value ?? {});
+  const { revision, types, instances, mounts, streamProxy, matroskaProxy, libraryRoots } = /** @type {Management} */ (value ?? {});
   if (!text(revision) || !Array.isArray(types) || !Array.isArray(instances) || !Array.isArray(mounts)
     || libraryRoots !== null && !names(libraryRoots)
     || !names(types.map(row => row?.type)) || !names(instances.map(row => row?.id)) || !names(mounts.map(row => row?.path))) {
@@ -87,7 +100,8 @@ export function management(value) {
       || typeof row.identityRoot !== 'string' || typeof row.returnAccess !== 'string' || typeof row.purpose !== 'string'
       || typeof row.style !== 'string') throw Error('response');
   }
-  return { revision, types, instances, mounts, libraryRoots, streamProxy: proxySettings(streamProxy) };
+  const proxy = proxySettings(streamProxy);
+  return { revision, types, instances, mounts, libraryRoots, streamProxy: proxy, matroskaProxy: matroskaSettings(matroskaProxy, proxy) };
 }
 
 /** @param {unknown} submitted @param {string[]} allowed @returns {string[]} */

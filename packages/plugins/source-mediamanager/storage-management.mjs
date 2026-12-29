@@ -93,6 +93,8 @@ export function storageManagement(read) {
         throw error;
       }));
       if (active !== review || current.revision !== review.version) throw Error('configuration-changed');
+      if (change.body.action === 'remove-proxy' && (change.body.id === current.streamProxy.selected ||
+        change.body.id === current.matroskaProxy?.profile)) throw Error('configuration-changed');
       const saved = management(await read(path, {
         method: 'POST', body: JSON.stringify({ ...change.body, revision: current.revision }), timeoutMs: 120000,
       }).catch(error => {

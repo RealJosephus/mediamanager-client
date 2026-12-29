@@ -155,7 +155,7 @@ test('switching languages updates source-specific forms and feedback without tra
     if (route === 'Backup') return Response.json([{ Path: 'Daily.zip', DateCreated: '2025-03-26T14:35:22Z',
       ServerVersion: '13.0.0', BackupEngineVersion: '1.0.0', Options: { Database: true, Metadata: true, Subtitles: true, Trickplay: true } }]);
     if (route === 'Storage/Status') return Response.json({ instances: [], delivery: {
-      revision: 'one', streamProxy: { selected: 'EDGE', profiles: [profile] },
+      revision: 'one', streamProxy: { selected: 'EDGE', profiles: [profile] }, matroskaProxy: { mode: 'external', profile: 'EDGE' },
       mounts: [{ path, instanceId: name, writes: ['create'], available: true, caseSensitive: true, streamDelivery: [] }],
     } });
     if (route === 'Storage/Status?checkProxy=EDGE&revision=one') return Response.json({ revision: 'one', id: 'EDGE', result: 'verified' });
@@ -177,6 +177,13 @@ test('switching languages updates source-specific forms and feedback without tra
     assert.equal(view.values.ServerName, name);
     assert.equal(view.values.streamProxy, 'EDGE');
     assert.equal(fields.find(field => field.id === 'streamProxy')?.label, tr('Streaming proxy'));
+    const filter = fields.find(field => field.id === 'matroskaProxy');
+    assert.equal(view.values.matroskaProxy, 'external:EDGE');
+    assert.equal(filter?.label, tr('MKV track filtering proxy'));
+    assert.equal(filter?.description, tr('Save to offer compatible clients a proxy that removes unselected tracks from MKV clusters. Storage delivery and the server’s outbound proxy are configured separately.'));
+    assert.deepEqual(filter?.options, [{ value: 'disabled', label: tr('Disabled') },
+      { value: 'built-in', label: tr('Built-in server proxy') },
+      { value: 'external:EDGE', label: tr('External proxy') + ' · EDGE · ' + profile.url }]);
     assert.equal(fields.find(field => field.id === 'checkMount.0')?.label, tr('Check access to {path}', { path }));
     assert.equal(view.values['mountStatus.0'], [name, tr('Create files'), tr('Case sensitive')].join(' · '));
     assert.equal(view.values['proxyProfile.EDGE'], tr('Separate encryption key set'));

@@ -20,7 +20,7 @@ function fixture() {
     assigned: ['password'], permissions: ['create'], writes: ['create'], config: { password: 'private-original' } };
   const profile = { id: 'LAN', url: 'https://edge.example/', separateKey: true };
   const data = { revision: 'one', libraryRoots: null as string[] | null, types: [declared], instances: [instance], mounts: [] as Record<string, unknown>[],
-    streamProxy: { selected: 'disabled', profiles: [profile] } };
+    streamProxy: { selected: 'disabled', profiles: [profile] }, matroskaProxy: undefined as unknown };
   const writes: Record<string, unknown>[] = [];
   const request: AdminRequest = async (path, init) => {
     assert.equal(path, 'Storage/Management');
@@ -175,4 +175,90 @@ test('a different proxy destination requires fresh keys and an active proxy cann
   const removing = await open('LAN');
   assert.equal((await act(removing, 'removeProxy')).returnToParent, true);
   assert.equal(data.streamProxy.profiles.length, 0);
+});
+
+test('a proxy used only for MKV filtering stays editable but cannot be removed, even from an older form', async () => {
+  const { open, act, data, writes } = fixture();
+  const previous = await open('LAN');
+  data.matroskaProxy = { mode: 'external', profile: 'LAN' };
+  await assert.rejects(act(previous, 'removeProxy'), /configuration-changed/);
+  const current = await open('LAN');
+  const fields = current.schema.sections.flatMap(section => section.fields);
+  assert.equal(fields.find(field => field.id === 'active')?.label, 'MKV track filtering proxy');
+  assert.ok(fields.some(field => field.id === 'saveProxy'));
+  assert.ok(!fields.some(field => field.id === 'removeProxy'));
+  await assert.rejects(act(current, 'removeProxy'), /forbidden/);
+  assert.equal(writes.length, 0);
+  data.matroskaProxy = { mode: 'built-in' };
+  assert.equal((await act(await open('LAN'), 'removeProxy')).returnToParent, true);
+  assert.equal(data.streamProxy.profiles.length, 0);
+});
+
+test('an MKV proxy can be offered without any VFS proxy and needs an exact external profile and a matching readback', async () => {
+  const storage = { revision: 'one', mounts: [], matroskaProxy: undefined as unknown,
+    streamProxy: { selected: 'disabled', profiles: [] as { id: string; url: string; separateKey: boolean }[] } };
+  const writes: Record<string, unknown>[] = [];
+  let reads = 0, conflict = '';
+  const request: AdminRequest = async (path, init) => {
+    if (path === 'System/Configuration') return Response.json({ ServerName: 'Home' });
+    if (path === 'Storage/Status') return Response.json({ instances: [], delivery: storage });
+    assert.equal(path, 'Storage/Configuration');
+    if (!init?.method) {
+      reads++;
+      if (conflict === 'address') return Response.json({ ...storage, streamProxy: { ...storage.streamProxy,
+        profiles: storage.streamProxy.profiles.map(row => ({ ...row, url: 'https://other.example/' })) } });
+      return Response.json(conflict === 'readback' ? { ...storage, matroskaProxy: { mode: 'disabled' } }
+        : conflict === 'revision' ? { ...storage, revision: 'another-writer' } : storage);
+    }
+    assert.equal(init.method, 'PATCH');
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.revision, storage.revision);
+    writes.push(body);
+    if (conflict === 'stale') throw Object.assign(Error('conflict'), { status: 409 });
+    storage.matroskaProxy = body.matroskaProxy;
+    storage.revision += '/next';
+    if (body.streamProxy) storage.streamProxy.selected = body.streamProxy;
+    return Response.json(conflict === 'patch' ? { ...storage, matroskaProxy: { mode: 'disabled' } } : storage);
+  };
+  const session = adminOperations(request, 'https://library.example/', { labels, extension: storageAdmin(request), backups: 'none' });
+  let view = await session.loadAdminState();
+  const field = () => view.schema.sections.flatMap(section => section.fields).find(row => row.id === 'matroskaProxy');
+  const save = (value: unknown) => session.saveAdminState({ matroskaProxy: value }, view.baselineSnapshot);
+  assert.equal(field(), undefined);
+  assert.ok(!view.editableFields?.includes('matroskaProxy'));
+  await assert.rejects(save('built-in'), /forbidden/);
+  for (const invalid of [null, 'disabled', { mode: 'auto' }, { mode: 'built-in', profile: 'LAN' },
+    { mode: 'disabled', profile: null }, { mode: 'external' }, { mode: 'external', profile: 'LAN' }]) {
+    storage.matroskaProxy = invalid;
+    await assert.rejects(session.loadAdminState(), /response/);
+  }
+  storage.matroskaProxy = { mode: 'disabled' };
+  view = await session.loadAdminState();
+  assert.equal(view.values.matroskaProxy, 'disabled');
+  assert.deepEqual(field()?.options?.map(row => row.value), ['disabled', 'built-in']);
+  await assert.rejects(save('external:LAN'), /forbidden/);
+  assert.equal(writes.length, 0);
+  view = await save('built-in');
+  assert.deepEqual(writes[0], { revision: 'one', matroskaProxy: { mode: 'built-in' } });
+  assert.equal(view.values.matroskaProxy, 'built-in');
+  assert.equal(reads, 1);
+  storage.streamProxy.profiles.push({ id: 'LAN', url: 'https://lan.example/', separateKey: false },
+    { id: 'built-in', url: 'https://edge.example/', separateKey: true });
+  view = await session.loadAdminState();
+  assert.equal(validateUiSchema(view.schema).valid, true);
+  assert.deepEqual(field()?.options?.map(row => row.value), ['disabled', 'built-in', 'external:LAN', 'external:built-in']);
+  for (const invalid of [null, 'external', 'LAN', 'external:lan', 'external:disabled', 'https://edge.example/', { mode: 'built-in' }])
+    await assert.rejects(save(invalid), /forbidden/);
+  view = await save('external:built-in');
+  assert.deepEqual(writes[1], { revision: 'one/next', matroskaProxy: { mode: 'external', profile: 'built-in' } });
+  assert.equal(view.values.matroskaProxy, 'external:built-in');
+  assert.equal(view.values.streamProxy, 'disabled');
+  view = await session.saveAdminState({ streamProxy: 'LAN', matroskaProxy: 'disabled' }, view.baselineSnapshot);
+  assert.deepEqual(writes[2], { revision: 'one/next/next', streamProxy: 'LAN', matroskaProxy: { mode: 'disabled' } });
+  assert.equal(view.values.streamProxy, 'LAN');
+  assert.equal(view.values.matroskaProxy, 'disabled');
+  for (conflict of ['stale', 'patch', 'readback', 'revision', 'address']) {
+    view = await session.loadAdminState();
+    await assert.rejects(save('external:built-in'), /configuration-changed/);
+  }
 });
