@@ -14,7 +14,7 @@ function audioAttachments(bind: (request: LibraryAudioBinding) => Promise<string
   let embedded = new Set<number>();
   const attached = new Map<number, number[]>();
   const pending = new Map<number, Promise<number[]>>();
-  function refresh(list: PlaybackTracks) {
+  function refresh(list: PlaybackTracks, resolving = false) {
     if (revision !== list.revision) {
       revision = list.revision;
       attached.clear();
@@ -23,9 +23,12 @@ function audioAttachments(bind: (request: LibraryAudioBinding) => Promise<string
     const audio = list.tracks.filter(track => track.kind === 'audio');
     const main = audio.filter(track => track.sourceIndex !== undefined);
     embedded = new Set(main.map(track => track.id));
-    const external = new Set(audio.filter(track => track.sourceIndex === undefined).map(track => track.id));
+    // A render can still hold the list read before audio-add. Only a
+    // fresh list used to resolve a command can prove an attachment is
+    // missing. A collision with an embedded track is always conclusive.
+    const external = resolving && new Set(audio.map(track => track.id));
     for (const [file, ids] of attached) {
-      if (ids.some(id => embedded.has(id) || !external.has(id))) attached.delete(file);
+      if (ids.some(id => embedded.has(id) || external && !external.has(id))) attached.delete(file);
     }
     return main;
   }
@@ -60,8 +63,8 @@ export function nativeLibraryAudio(files: readonly SourceExternalAudioFile[], em
   const audio = audioAttachments(bind);
   const external = new Map<number, { number: number; ordinal: number }>();
   files.forEach((file, number) => file.tracks.forEach(({ index }, ordinal) => external.set(index, { number, ordinal })));
-  function mapping(list: PlaybackTracks) {
-    const ids = mapSourceTracks(audio.refresh(list), embedded, track => track.sourceIndex);
+  function mapping(list: PlaybackTracks, resolving = false) {
+    const ids = mapSourceTracks(audio.refresh(list, resolving), embedded, track => track.sourceIndex);
     for (const [number, bound] of audio.attached) {
       files[number]!.tracks.forEach(({ index }, ordinal) => ids.set(index, bound[ordinal]!));
     }
@@ -78,7 +81,7 @@ export function nativeLibraryAudio(files: readonly SourceExternalAudioFile[], em
       for (const [index, mapped] of ids) if (mapped === id) return index;
     },
     async resolve(index: number, list: PlaybackTracks) {
-      const id = mapping(list).get(index);
+      const id = mapping(list, true).get(index);
       if (list.revision && id !== undefined) return id;
       const target = external.get(index);
       if (!target) throw new Error('Library audio track unavailable');
@@ -108,7 +111,7 @@ export function nativeCompanionAudio(files: readonly SourceCompanionAudio[], bin
       }
     },
     async resolve(index: number, list: PlaybackTracks) {
-      const main = embedded(list);
+      const main = embedded(list, true);
       if (!list.revision) throw Error('No media loaded');
       const target = audioFileAt(files, index);
       if (!target) {

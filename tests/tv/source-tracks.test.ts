@@ -435,6 +435,8 @@ test('indexed native audio rebinds by stream, shares pending files and drops obs
   await assert.rejects(audio.resolve(7, reduced), /unavailable/);
   assert.deepEqual(await Promise.all([audio.resolve(11, list), audio.resolve(10, list)]), [9, 8]);
   assert.deepEqual(calls, [files[0]!.url]);
+  // The menu still has the pre-attachment list while select is pending.
+  assert.equal(audio.selected(list), 7);
   const attached = { ...list, tracks: [...list.tracks.map(row => ({ ...row, selected: false })),
     track('audio', 8, false), track('audio', 9, true)] };
   assert.equal(audio.selected(attached), 11);
@@ -519,6 +521,8 @@ test('a decoder expands the selected companion without losing the original track
   assert.deepEqual(attached, []);
   assert.deepEqual(await Promise.all([audio.resolve(second, list), audio.resolve(audioFileIndex(0, 0), list)]), [8, 7]);
   assert.deepEqual(attached, [audioFiles[0].url]);
+  assert.equal(audio.selected(list), 4);
+  audio.rows(list);
   const active = { ...list, tracks: [track('audio', 4, false, 1), track('audio', 5, false, 4),
     track('audio', 7, false), { ...track('audio', 8, true), language: 'es', title: 'Stereo' }] };
   assert.equal(audio.selected(active), second);
@@ -527,6 +531,11 @@ test('a decoder expands the selected companion without losing the original track
   assert.equal(rows[3]?.title, 'Spanish · Stereo');
   assert.equal(rows[3]?.language, 'es');
   await assert.rejects(audio.resolve(audioFileIndex(0, 2), active), /changed/);
+  assert.equal(await audio.resolve(second, active), 8);
+  assert.deepEqual(attached, [audioFiles[0].url]);
+  // A fresh decoder list for an explicit command really did drop the file.
+  assert.equal(await audio.resolve(second, list), 8);
+  assert.deepEqual(attached, [audioFiles[0].url, audioFiles[0].url]);
   assert.deepEqual(audio.rows({ ...list, revision: 3 }).map(row => row.index), [1, 4, audioFileIndex(0, 0), last]);
   assert.throws(() => decoderAudioRows(audioFiles, [{ index: 1 }, { index: 1 }], () => []), /Duplicate/);
   assert.throws(() => audioFileIndex(0, 65536), RangeError);
