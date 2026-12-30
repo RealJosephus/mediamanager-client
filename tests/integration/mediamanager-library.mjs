@@ -473,6 +473,38 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     // Exercise the real plugin contracts against a single scan. A server may offer
     // both a progressive copy and an HLS fallback in the same PlaybackInfo.
     for (const [name, connect] of [['MediaManager', connectCatalog], ['Jellyfin', connectJellyfin], ['Emby', connectEmby]]) {
+      await t.test(name + ' plays the requested HLS track when the viewer has not chosen an edition', async child => {
+        const offers = [];
+        const viewer = await createViewer(name + ' audio override', 'eng', async (input, init) => {
+          const response = await fetch(input, init);
+          const url = new URL(input);
+          if (url.pathname.endsWith('/PlaybackInfo') && init?.method === 'POST' && response.ok) {
+            const body = JSON.parse(init.body);
+            const { PlaySessionId, MediaSources } = await response.clone().json();
+            const [selected] = MediaSources;
+            offers.push({
+              id: PlaySessionId,
+              edition: body.MediaSourceId ?? url.searchParams.get('MediaSourceId'),
+              requested: Number(body.AudioStreamIndex ?? url.searchParams.get('AudioStreamIndex')),
+              selected: selected.DefaultAudioStreamIndex,
+            });
+          }
+          return response;
+        }, connect);
+        try {
+          // The account prefers English (480 Hz), while playback requests French
+          // (960 Hz). No edition, previous session or saved track is supplied.
+          const stream = await viewer.prepare(mkv.id, 0, playbackTypes, false, { audioStreamIndex: 2 });
+          assert.equal(stream.mediaSourceId, mkv.id);
+          assert.deepEqual(offers.map(({ edition, requested, selected }) => [edition, requested, selected]),
+            name === 'MediaManager' ? [[null, 2, 1], [mkv.id, 2, 2]]
+              : name === 'Jellyfin' ? [[mkv.id, 2, 2]] : [[null, 2, 2]]);
+          assert.equal(new Set(offers.map(row => row.id)).size, offers.length);
+          assert.equal(stream.id, offers.at(-1).id);
+          assert.equal(new URL(stream.url).searchParams.get('AudioStreamIndex'), '2');
+          await verifyOnDemandPlayback(child, { address, catalog: viewer, stream, admin, itemId: mkv.id });
+        } finally { await viewer.signOut(); }
+      });
       await t.test(name + ' plays and resumes the correct file of a scanned two-part movie', async child => {
         const viewer = await createViewer(name + ' parts', 'eng', fetch, connect);
         try { await verifyMovieParts(child, viewer, parts, playbackTypes, new URL(address).origin); }
