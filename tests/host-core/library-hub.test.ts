@@ -3044,7 +3044,7 @@ test('title-only discovery completes every source page before caching verified m
     },
   };
   const hub = createLibraryHub([plugin], '1', { mediaStore });
-  t.after(() => hub.signOut());
+  t.after(() => hub.close());
   await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'desk', values: {} });
   const find = (domain: 'movie' | 'series') =>
     hub.resolvePlayableSources({ domain, title: 'Harbour', providerIds: { tmdb: '51', imdb: 'tt51' } });
@@ -3071,6 +3071,9 @@ test('title-only discovery completes every source page before caching verified m
   const updated = { ...identity, providerIds: { tmdb: '99' } };
   await mediaStore.rememberCatalog(first.slotId, 'movie', [updated], Date.now(), 60_000);
   assert.deepEqual((await mediaStore.listCachedMedia('movie')).find(row => row.itemId === first.itemId)?.payload, {});
+  await hub.signOut();
+  assert.deepEqual(await mediaStore.listCachedMedia('movie'), []);
+  assert.deepEqual(await mediaStore.listCachedMedia('series'), []);
 });
 
 test('a localized discovery title resolves by provider ID, caching only a complete verified set of alternatives', async t => {
