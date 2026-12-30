@@ -1423,6 +1423,13 @@ test('production setup from the client survives a stopped database export and a 
         await stopped.click();
       } else assert.equal(await stopped.count(), 0);
       await button('Review').click();
+      if (inbound) {
+        await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
+        if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) {
+          await setupScreen(page, 'jellyfin-reinstall-folders');
+          await button('Review').click();
+        }
+      }
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       if (inbound) {
         assert.match(await steps.innerText(), /SQLite · [^\n]+ · Read in place/);
@@ -1448,6 +1455,10 @@ test('production setup from the client survives a stopped database export and a 
       if (!receiver) {
         if (!inbound) await setupScreen(page, 'jellyfin-return-review');
         await steps.getByRole('switch', { name: /allow only one server/ }).click();
+        const empty = steps.getByRole('switch', { name: /I checked the mounts/ });
+        assert.equal(await empty.getAttribute('aria-checked'), 'false');
+        await empty.click();
+        await setupScreen(page, inbound ? 'jellyfin-reinstall-empty' : 'jellyfin-return-empty');
       }
       await steps.getByRole('switch', { name: !receiver && !inbound ? /Stop MediaManager and hand over/ : /I approve a brief outage/ }).click();
       if (!receiver) stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),

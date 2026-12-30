@@ -189,6 +189,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (problem === 'original-catalog') return tr('Select the original Emby data folder. Keep its databases unchanged.');
     if (problem === 'handoff-artwork') return tr('Mount the writable Emby artwork folder named metadata and try again.');
     if (problem === 'handoff') return tr('Use the same migration mode as before. Check the original database and metadata mounts.');
+    if (problem === 'mounts') return tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.');
     if (problem === 'previous-schema') return tr('Reconnect the previous MediaManager database on this server.') +
       '\nMEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA';
     if (problem === 'changed') return tr('The source or plan changed. Review it again.');
@@ -434,7 +435,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     });
     const reused = plan.metadataMode === 'reuse';
     const remote = plan.receiver;
-    const empty = route.inbound && storage?.ready && storage.folders.some(folder => folder.status === 'empty');
+    const empty = (route.inbound || reused && returning) && storage?.ready && storage.folders.some(folder => folder.status === 'empty');
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
@@ -499,6 +500,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         ...storage?.folders.filter(folder => folder.status !== 'readable').map(mediaPath) ?? []].filter(Boolean).join('\n'),
       signIn(plan.restoredServerId),
     ] : details;
+    if (reused && returning && storage && !storage.ready)
+      return show(3, 'Review on the server', [reason('mounts'), ...folders]);
     const decision = show(3, 'Review migration', summary, fields, fresh ? 'Create server' : 'Start migration', async (values, signal) => {
       if (remote && !values.transfer) return review(route, id, plan, tr('Confirm the SSH destination before sending any data.'));
       if (!values.confirm || reused && !values.exclusive || empty && !values.allowEmpty)
