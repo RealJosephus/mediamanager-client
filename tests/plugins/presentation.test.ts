@@ -750,9 +750,72 @@ test('Emby disc options require scoped matches and reject replies ignoring a pre
   }
 });
 
+test('Emby 4.9 intersects paged genre and studio scopes before counting, jumping and loading posters', async () => {
+  const rows = Array.from({ length: 225 }, (_, index) => ({
+    Id: String(index + 1), Type: 'Movie',
+    Name: (index < 106 ? 'A' : index < 115 ? 'B' : index < 203 ? 'D' : '雪') + String(index).padStart(3, '0'),
+  }));
+  const hasStudio = (row: typeof rows[number]) => Number(row.Id) % 4 !== 0;
+  const hasGenre = (row: typeof rows[number]) => !row.Name.startsWith('B') && Number(row.Id) % 5 !== 0;
+  const matching = rows.filter(row => hasStudio(row) && hasGenre(row));
+  const loaded: string[] = [];
+  let changed = false;
+  const { session } = await fixture(emby, { version: '4.9.1.0', pager(path, query) {
+    assert.equal(query.get('ParentId'), a);
+    assert.equal(query.get('UserId'), user);
+    assert.equal(query.get('Years'), '2026');
+    assert.equal(query.get('TagIds'), '4,5');
+    assert.notEqual(query.has('StudioIds'), query.has('GenreIds'));
+    const studios = query.has('StudioIds');
+    assert.equal(query.get(studios ? 'StudioIds' : 'GenreIds'), studios ? '2,3' : '1');
+    const selected = query.get('Ids')?.split(',');
+    const lower = query.get('NameStartsWithOrGreater') ?? '';
+    const filtered = rows.filter(studios ? hasStudio : hasGenre)
+      .filter(row => row.Name >= lower && (!selected || selected.includes(row.Id)));
+    if (path === 'Items/Prefixes') return Response.json([...new Set(filtered.map(row => row.Name[0]))].map(Name => ({ Name })));
+    assert.equal(path, 'Users/' + user + '/Items');
+    const offset = Number(query.get('StartIndex')), limit = Number(query.get('Limit'));
+    if (selected) {
+      assert.equal(query.get('EnableImages'), 'true');
+      assert.ok(selected.length <= 96);
+      loaded.push(...selected);
+      filtered.reverse(); // Explicit ids need not come back in the requested order.
+      if (changed) filtered.pop();
+    } else if (limit) {
+      assert.equal(query.get('EnableImages'), 'false');
+      assert.equal(query.get('EnableUserData'), 'false');
+      if (query.get('SortOrder') === 'Descending') filtered.reverse();
+    }
+    return Response.json({ Items: filtered.slice(offset, offset + Math.min(limit, 31)), TotalRecordCount: filtered.length });
+  } });
+  const { revision } = await session.presentation!({ television: false });
+  const request = { viewId: a, tab: 'videos' as const, sort: 'title' as const, offset: 0, limit: 3, prefixThreshold: 0,
+    filters: { years: ['2026'], genres: ['1'], studios: ['2', '3'], tags: ['4', '5'] } };
+  for (const descending of [false, true]) {
+    const ordered = descending ? matching.slice().reverse() : matching;
+    const start = ordered.findIndex(row => row.Name.startsWith('D'));
+    const page = await session.libraryPage!(revision, { ...request, descending, letter: 'D' });
+    const expected = ordered.slice(start, start + request.limit).map(row => row.Id);
+    assert.equal(page.start, start);
+    assert.equal(page.next, start + request.limit);
+    assert.equal(page.total, matching.length);
+    assert.deepEqual(page.prefixes, ['A', 'D', '雪']);
+    assert.deepEqual(page.entries.map(row => row.id), expected);
+    assert.deepEqual(loaded.splice(0), expected);
+  }
+  const acrossCaps = await session.libraryPage!(revision, { ...request, offset: 2, limit: 108 });
+  assert.deepEqual(acrossCaps.entries.map(row => row.id), matching.slice(2, 110).map(row => row.Id));
+  assert.equal(acrossCaps.next, 110);
+  const tail = await session.libraryPage!(revision, { ...request, offset: matching.length - 1 });
+  assert.deepEqual(tail.entries.map(row => row.id), [matching.at(-1)!.Id]);
+  assert.equal(tail.next, null);
+  changed = true;
+  await assert.rejects(session.libraryPage!(revision, request), /configuration-changed/);
+});
+
 test('Emby retrieves every page of scoped choices and intersects HDR with selected dynamic ranges', async () => {
   const offsets: number[] = [];
-  const { session, calls } = await fixture(emby, { pager(path, query) {
+  const { session, calls } = await fixture(emby, { version: '4.11.0.28', sections: [], pager(path, query) {
     assert.equal(query.get('IncludeItemTypes'), 'Movie');
     assert.equal(query.get('ParentId'), b);
     if (query.has('VideoTypes')) return Response.json({ Items: [] });

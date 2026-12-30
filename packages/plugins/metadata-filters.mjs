@@ -153,10 +153,17 @@ export async function intersectLibraryFacets(params, read) {
       const Items = [];
       for (let i = offset; i < end; i += size) {
         const keys = ids.slice(i, Math.min(end, i + size));
-        const result = record(await read(batch(keys)));
-        if (!Array.isArray(result.Items)) throw Error('response');
-        const rows = new Map(result.Items.map(row => [checkedId(record(row).Id), row]));
-        if (result.Items.length !== keys.length || keys.some(key => !rows.has(key))) throw Error('configuration-changed');
+        const query = batch(keys);
+        if (random) { query.set('SortBy', 'SortName'); query.set('SortOrder', 'Ascending'); }
+        const next = candidates(query, read);
+        const rows = new Map();
+        for (;;) {
+          const page = await next();
+          if (page.total !== keys.length) throw Error('configuration-changed');
+          for (const row of page.rows) rows.set(row.Id, row);
+          if (page.start === page.total) break;
+        }
+        if (keys.some(key => !rows.has(key))) throw Error('configuration-changed');
         Items.push(...keys.map(key => rows.get(key)));
       }
       return { Items, TotalRecordCount: ids.length };
