@@ -33,6 +33,14 @@ it to the transport and check it before publishing results or writing cache
 entries. When several callers share a request, keep it alive for the remaining
 callers and release it as soon as the last caller cancels.
 
+The same contract applies to `browseBooks`, `browsePhotos`, `browseArtists`,
+`browseMusicGenres`, `browseGenreTracks`, `browseAlbums`, `browseTracks`,
+`browseAudiobooks` and `albumTracks`. Pass the signal to each request when a
+single operation reads multiple libraries or pages. Check it before starting
+the next page and after consuming a response body. Keep each page's network
+timeout active. Leaving a shelf ends its reads without revoking the open
+book, changing the playback queue or stopping progress reports.
+
 ## Grouped suggestions
 
 A library with a `suggestions` tab can return a complete ranked page with
@@ -101,7 +109,7 @@ matching films when a collection would hide the metadata being reviewed.
 
 ## Photo albums and individual photos
 
-Declare `photos` and implement `browsePhotos(search, offset, albumId?)` to
+Declare `photos` and implement `browsePhotos(search, offset, albumId?, signal?)` to
 offer a gallery on a playable media account. Return complete photo entries
 with an authorized `imageUrl`. The viewer can open these entries directly
 and retry the supplied URL if the session omits `photo(id)`. Video playback
