@@ -218,6 +218,7 @@ async function roundTrip(t, populated) {
       assert.match(await steps.innerText(), /SQLite · /);
       assert.match(await steps.innerText(), /Metadata · /);
       assert.match(await steps.innerText(), /Convert references and preserve original files/);
+      assert.match(await steps.innerText(), /Includes the Emby databases and metadata kept for return/);
       assert.equal(await steps.locator('input[type=password]').count(), 0);
       await setupScreen(page, prefix + '-review');
       await steps.locator('details summary').click();

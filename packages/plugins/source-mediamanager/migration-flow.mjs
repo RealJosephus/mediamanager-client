@@ -13,7 +13,8 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
- * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
+ * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
+ * embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
 /** @param {unknown} value */
@@ -422,6 +423,16 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
     fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(mediaPath);
+    const copies = plan.estimatedCopyBytes;
+    if (copies !== undefined && (!route.inbound || typeof copies !== 'string' || !/^\d{1,24}$/u.test(copies) ||
+      typeof plan.copySpaceWarning !== 'boolean')) throw Error('response');
+    const copyEstimate = copies === undefined ? '' : [
+      tr('Estimated database and metadata copies') + ' · ' + capacity(copies),
+      direction === 'from-emby' && tr('Includes the Emby databases and metadata kept for return, plus a working copy of the metadata.'),
+      tr('Allow extra space for PostgreSQL, temporary files and other server data.'),
+    ].filter(Boolean).join('\n');
+    const copyWarning = plan.copySpaceWarning === true
+      ? tr('The copies may fill this drive. Check copy-on-write support or choose a larger drive.') : '';
     const database = plan.databaseBytes ? ['SQLite', capacity(plan.databaseBytes),
       plan.databaseMode === 'reserved-source' ? tr('Read in place') : plan.databaseMode === 'independent-copy' ? tr('Independent copy') : '']
       .filter(Boolean).join(' · ') : '';
@@ -440,13 +451,14 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       plan.metadataFiles !== undefined && tr('Metadata files') + ' · ' + plan.metadataFiles,
       byFormat.length && tr('File extensions') + '\n' + byFormat.join(' · ')].filter(Boolean).join('\n');
     const details = [
-      problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
+      problem, copyWarning, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
       pendingLogins(plan.pendingLogins),
       remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
       (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
       [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artworkDetails].filter(Boolean).join('\n'),
-      route.inbound ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
+      firstRun ? '' : copyEstimate,
+      route.inbound && (firstRun || !copyEstimate) ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
@@ -457,8 +469,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ];
     const summary = firstRun ? [
-      [problem, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
-      [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artwork,
+      [problem, copyWarning, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
+      [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artwork, copyEstimate,
         folders.length && tr('Media folders') + ' · ' + folders.length,
         storage && !storage.ready && tr('Resolve all issues and mount original paths before scanning.'),
         ...storage?.folders.filter(folder => folder.status !== 'readable').map(mediaPath) ?? []].filter(Boolean).join('\n'),

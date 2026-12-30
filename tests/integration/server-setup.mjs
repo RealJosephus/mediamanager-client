@@ -206,6 +206,29 @@ test('both import wizards retain a separate metadata volume on retry and omit it
   }
 });
 
+test('the first review explains the cost of returning to Emby and shows a disk warning before consent', async () => {
+  const signal = new AbortController().signal;
+  for (const warning of [true, false]) {
+    const direction = 'from-emby';
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return { state: 'idle', workspace: '/local' };
+      assert.equal(body.action, 'review');
+      return { id: randomUUID(), plan: { direction, output: '/new', source: '/old', serverId: randomUUID(),
+        embyAccounts: [], managerAccounts: [], originalLogins: true, databaseMode: 'exchange', metadataMode: 'convert',
+        metadata: '/old/metadata', metadataOutput: '/new/data/metadata', databaseBytes: String(40 * 2 ** 30),
+        metadataBytes: String(100 * 2 ** 30), estimatedCopyBytes: String(240 * 2 ** 30), copySpaceWarning: warning,
+        availableBytes: String((warning ? 160 : 400) * 2 ** 30) } };
+    }, true);
+    await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'disk' }, signal);
+    const page = await flow.submit({ stopped: true, name: 'new' }, signal);
+    assert.match(page.description, /Estimated database and metadata copies · 240\.00 GiB/);
+    assert.match(page.description, /kept for return, plus a working copy/);
+    assert.match(page.description, /extra space for PostgreSQL, temporary files/);
+    assert.equal(page.description.startsWith('The copies may fill this drive.'), warning);
+    assert.equal(defaultValuesForSchema(page.schema).confirm, false);
+  }
+});
+
 test('only a first Emby export needs an installation and the workspace selection never replaces the source', async () => {
   const signal = new AbortController().signal;
   for (const [settings, choice, expected] of [
