@@ -9,6 +9,27 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+private const val token = """[!#$%&'*+.^_\x60|~A-Za-z0-9-]++"""
+private const val parameter = """(?:"(?:[^"\\]++|\\.)*+"|$token)"""
+private val mediaType = Regex("""($token/$token)[ \t]*+(?:;[ \t]*+(?:$token[ \t]*+=[ \t]*+$parameter[ \t]*+)?+)*+""")
+
+// OkHttp's single-value accessor returns only the last occurrence. Reject
+// ambiguous representations before opening a file or publishing progress.
+private fun completeMedia(response: Response): Boolean {
+    val headers = response.headers
+    if (response.code != 200 || headers["Content-Range"] != null) return false
+    if (listOf("Content-Type", "Content-Encoding", "Content-Length").any { headers.values(it).size > 1 }) return false
+    if (headers["Content-Encoding"]?.equals("identity", true) == false) return false
+    headers["Content-Length"]?.let { field ->
+        val length = field.toLongOrNull() ?: return false
+        if (length <= 0 || field.any { it !in '0'..'9' } || length != response.body?.contentLength()) return false
+    }
+    val field = headers["Content-Type"] ?: return true
+    val mime = mediaType.matchEntire(field)?.groupValues?.get(1)?.lowercase() ?: return false
+    return !mime.startsWith("text/") && !mime.startsWith("multipart/") && !mime.endsWith("json") &&
+        !mime.endsWith("xml") && !mime.contains("mpegurl") && mime != "audio/x-scpls"
+}
+
 // Keep large responses off the Hermes heap. A pasted address has no account,
 // cookie jar or shared network cache, even when it redirects to another CDN.
 internal fun mediaClient(builder: OkHttpClient.Builder = OkHttpClient.Builder()): OkHttpClient =
@@ -39,8 +60,7 @@ internal class MediaDownload(
         var created = false
         val size = try {
             response.use {
-                check(it.code == 200 && it.header("Content-Range") == null)
-                check(it.header("Content-Encoding")?.equals("identity", true) != false)
+                check(completeMedia(it))
                 val body = checkNotNull(it.body)
                 val expected = body.contentLength()
                 check(expected != 0L && pending.createNewFile())

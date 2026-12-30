@@ -69,7 +69,8 @@ class MediaDownloadTest {
         listen(http1Only = true)
         val payload = "0123456789".repeat(60_000)
         server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/actual.mkv").setHeader("Set-Cookie", "session=private"))
-        val (size, progress) = get(MockResponse().setChunkedBody(payload, 4096))
+        val (size, progress) = get(MockResponse().setHeader("Content-Type", "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"")
+            .setChunkedBody(payload, 4096))
         assertEquals(Protocol.HTTP_1_1, protocol.get())
         assertEquals(-1L, advertisedLength.get())
         assertEquals(payload.length.toLong(), size)
@@ -92,6 +93,24 @@ class MediaDownloadTest {
         assertEquals(payload.length.toLong(), size)
         assertTrue(progress > 0)
         assertEquals(payload, pending.readText())
+    }
+
+    @Test fun rejectsAmbiguousAndNonMediaResponsesBeforePublishingProgress() {
+        listen()
+        val payload = "media".repeat(4096)
+        val invalid = listOf("video/mp4, application/octet-stream", "video/mp4; codecs=\"invalid",
+            "multipart/byteranges; boundary=example", "text/html; charset=UTF-8", "application/problem+json",
+            "application/xml", "application/vnd.apple.mpegurl", "application/dash+xml", "audio/x-scpls")
+        val responses = invalid.map { MockResponse().setBody(payload).setHeader("Content-Type", it) } + listOf(
+            MockResponse().setBody(payload).addHeader("Content-Type", "text/html").addHeader("Content-Type", "video/mp4"),
+            MockResponse().setBody(payload).addHeader("Content-Encoding", "gzip").addHeader("Content-Encoding", "identity"),
+        )
+        for (response in responses) {
+            val (size, updates) = get(response)
+            assertNull(size)
+            assertEquals(0, updates)
+            assertFalse(pending.exists())
+        }
     }
 
     @Test fun rejectsRangesErrorsDowngradesAndInterruptedTransfers() {

@@ -1,5 +1,25 @@
 import Foundation
 
+public enum TVMediaType {
+    // URLSession can join repeated fields with a comma. A comma inside
+    // quoted codec parameters still belongs to a single representation.
+    public static func accepts(_ field: String?, book: Bool = false) -> Bool {
+        guard let field else { return true }
+        let token = #"[!#$%&'*+.^_\x60|~A-Za-z0-9-]+"#
+        let value = #"(?:"(?:[^"\\]|\\.)*"|\#(token))"#
+        let pattern = #"\A\#(token)/\#(token)[ \t]*(?:;[ \t]*(?:\#(token)[ \t]*=[ \t]*\#(value)[ \t]*)?)*\z"#
+        guard field.range(of: pattern, options: .regularExpression) != nil else { return false }
+        let mime = field.components(separatedBy: ";")[0].trimmingCharacters(in: .whitespaces).lowercased()
+        if mime.hasPrefix("multipart/") || mime.hasSuffix("json") || mime.contains("mpegurl") || mime == "audio/x-scpls" {
+            return false
+        }
+        if book {
+            return !["text/html", "text/xml", "application/xml", "application/xhtml+xml", "application/problem+xml"].contains(mime)
+        }
+        return !mime.hasPrefix("text/") && !mime.hasSuffix("xml")
+    }
+}
+
 // URLSession writes the response directly to a temporary file. Only a
 // complete, anonymous HTTPS representation can enter the app's staging area.
 final class MediaDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
@@ -50,7 +70,12 @@ final class MediaDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
 
     private func accepted(_ task: URLSessionTask) -> Bool {
         guard let response = task.response as? HTTPURLResponse, allowed(response.url), response.statusCode == 200,
-              response.value(forHTTPHeaderField: "Content-Range") == nil else { return false }
+              response.value(forHTTPHeaderField: "Content-Range") == nil,
+              TVMediaType.accepts(response.value(forHTTPHeaderField: "Content-Type")) else { return false }
+        if let field = response.value(forHTTPHeaderField: "Content-Length") {
+            guard field.utf8.allSatisfy({ (48...57).contains($0) }), let length = Int64(field), length > 0,
+                  response.expectedContentLength < 0 || response.expectedContentLength == length else { return false }
+        }
         return (response.value(forHTTPHeaderField: "Content-Encoding")?.lowercased() ?? "identity") == "identity"
     }
 
@@ -64,7 +89,8 @@ final class MediaDownload: NSObject, URLSessionDownloadDelegate, @unchecked Send
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard accepted(downloadTask), let expected = downloadTask.response?.expectedContentLength else { return }
+        guard accepted(downloadTask), let response = downloadTask.response as? HTTPURLResponse else { return }
+        let expected = response.value(forHTTPHeaderField: "Content-Length").flatMap { Int64($0) } ?? response.expectedContentLength
         do {
             let files = FileManager.default
             let attributes = try files.attributesOfItem(atPath: location.path)

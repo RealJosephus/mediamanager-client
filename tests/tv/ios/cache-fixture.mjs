@@ -103,10 +103,25 @@ const server = createServer({
       response.writeHead(302, { Location: 'http://127.0.0.1:1/insecure' }).end();
       return;
     case '/chunked':
-      response.writeHead(200, { 'Transfer-Encoding': 'chunked' });
+      response.writeHead(200, { 'Transfer-Encoding': 'chunked', 'Content-Type': 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"' });
       response.write(body.subarray(0, 2048));
       response.end(body.subarray(2048));
       return;
+    case '/joined':
+    case '/unterminated':
+    case '/multipart':
+    case '/problem':
+    case '/hls':
+    case '/dash':
+    case '/playlist': {
+      const field = {
+        '/joined': 'video/mp4, application/octet-stream', '/unterminated': 'video/mp4; codecs="invalid',
+        '/multipart': 'multipart/byteranges; boundary=example', '/problem': 'application/problem+json',
+        '/hls': 'application/vnd.apple.mpegurl', '/dash': 'application/dash+xml', '/playlist': 'audio/x-scpls',
+      }[path];
+      response.writeHead(200, { 'Content-Type': field, 'Content-Length': body.length }).end(body);
+      return;
+    }
     case '/complete':
       response.writeHead(200, { 'Content-Length': body.length }).end(body);
       return;

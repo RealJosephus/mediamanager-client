@@ -149,7 +149,8 @@ final class MediaDownloadTests: XCTestCase {
         try files.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? files.removeItem(at: root) }
         let expected = Data(repeating: 97, count: 512 * 1024)
-        for path in ["complete", "redirect", "denied", "empty", "range", "partial", "short", "downgrade", "slow", "complete?existing"] {
+        let invalid = ["Login.png", "joined", "unterminated", "multipart", "problem", "hls", "dash", "playlist"]
+        for path in ["complete", "redirect", "denied", "empty", "range", "partial", "short", "downgrade", "slow", "complete?existing"] + invalid {
             let url = try XCTUnwrap(URL(string: "https://127.0.0.1:\(port)/\(path)"))
             let pending = root.appendingPathComponent(UUID().uuidString)
             let exists = path.contains("existing")
@@ -172,6 +173,7 @@ final class MediaDownloadTests: XCTestCase {
                     else { XCTAssertFalse(files.fileExists(atPath: pending.path), path) }
                 }
                 if path == "slow" { XCTAssertTrue(received) }
+                if invalid.contains(path) { XCTAssertFalse(received, path) }
                 task = nil
                 done.fulfill()
             })

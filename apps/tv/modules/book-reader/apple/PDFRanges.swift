@@ -47,20 +47,6 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         return true
     }
 
-    private func validContentType(_ field: String?) -> Bool {
-        guard let field else { return true }
-        // Quoted values can contain commas. A comma between two types
-        // means the origin did not identify one representation.
-        let token = #"[!#$%&'*+.^_\x60|~A-Za-z0-9-]+"#
-        let value = #"(?:"(?:[^"\\]|\\.)*"|\#(token))"#
-        let pattern = #"\A\#(token)/\#(token)[ \t]*(?:;[ \t]*(?:\#(token)[ \t]*=[ \t]*\#(value)[ \t]*)?)*\z"#
-        guard field.range(of: pattern, options: .regularExpression) != nil else { return false }
-        let mime = field.components(separatedBy: ";")[0].trimmingCharacters(in: .whitespaces).lowercased()
-        return !mime.hasPrefix("multipart/") && !mime.hasSuffix("+json") &&
-            !["text/html", "text/xml", "text/json", "application/json", "application/xml",
-              "application/xhtml+xml", "application/problem+xml"].contains(mime)
-    }
-
     init(_ url: URL, route: TVHTTPRoute = .current) throws {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
               url.user == nil, url.password == nil else { throw BookError.invalid }
@@ -116,7 +102,7 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         // without range support. An expired link must not start a full retry.
         let tag = http.value(forHTTPHeaderField: "ETag")
         let date = http.value(forHTTPHeaderField: "Last-Modified")
-        guard validContentType(http.value(forHTTPHeaderField: "Content-Type")), validVersion(tag, date)
+        guard TVMediaType.accepts(http.value(forHTTPHeaderField: "Content-Type"), book: true), validVersion(tag, date)
         else { completionHandler(.cancel); return }
         let extent = http.value(forHTTPHeaderField: "Content-Range")
         if size == 0 && http.statusCode == 200 && extent == nil { unsupported = true }
