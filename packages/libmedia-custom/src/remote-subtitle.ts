@@ -1,6 +1,7 @@
 import { checkMediaStatus, discardMedia, fetchMediaResponse, mediaVersion, parseContentRange, rangeValidator,
   readMediaRange, unfilteredMedia, type RangeHeaders } from '@mediamanager/host-core/media-range';
 import { maxVobSubBytes } from './vobsub-index.ts';
+import { singleMediaContentType } from '@mediamanager/plugin-sdk';
 
 export type RemoteSubtitleFormat = 'vtt' | 'srt' | 'ass' | 'ssa' | 'sup' | 'mks' | 'idx' | 'ttml' | 'sami';
 const textLimit = 16 * 1024 * 1024;
@@ -16,7 +17,6 @@ async function whole(response: Response, limit: number, signal: AbortSignal, app
   const coding = response.headers.get('Content-Encoding');
   const encoded = coding === null ? response.type === 'cors' : coding.toLowerCase() !== 'identity';
   if (response.status !== 200 || !response.body || response.headers.has('Content-Range')
-    || /(?:^|,)\s*multipart\//iu.test(response.headers.get('Content-Type') ?? '')
     || header !== null && (!/^\d+$/u.test(header) || Number(header) > limit)) {
     discardMedia(response);
     throw Error('Invalid subtitle response');
@@ -100,6 +100,10 @@ export async function readRemoteSubtitle(url: string, format: RemoteSubtitleForm
       headers: start !== undefined ? { Range: 'bytes=' + start + '-' + end } : undefined });
     progress();
     checkMediaStatus(response);
+    if (!singleMediaContentType(response.headers.get('Content-Type'), { allowXml: format === 'ttml' })) {
+      discardMedia(response);
+      throw Error('Invalid subtitle response');
+    }
     if (!unfilteredMedia(response.headers, fields)) {
       discardMedia(response);
       throw Error('Unexpected filtered subtitle byte range');

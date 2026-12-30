@@ -67,6 +67,8 @@ test('provider previews preserve declared text and never present binary, login o
   assert.equal(rows.map(row => row.line).join(''), long);
   assert.ok(rows.every((row, i) => row.index === i && row.line.isWellFormed()));
   for (const body of [new Response('<!doctype html><title>Login</title>'), new Response('foo\0bar'),
+    new Response('error', { headers: { 'Content-Type': 'application/problem+json' } }),
+    new Response('login', { headers: { 'Content-Type': 'text/plain, text/html' } }),
     new Response('truncated', { headers: { 'Content-Length': '40' } }),
     new Response('https://subtitle.invalid/?api_key=private'), new Response('caption', { status: 206 }),
     new Response('too large', { headers: { 'Content-Length': String(16 * 1024 * 1024 + 1) } })]) {

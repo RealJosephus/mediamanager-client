@@ -124,6 +124,27 @@ test('whole subtitle bodies are bounded while streaming and respect HTTP content
     part(0, step * 256 + 1, { ETag: '"large"' })), /Invalid subtitle window/);
 });
 
+test('a successful storage error response cannot enter the subtitle decoder or trigger a full retry', async () => {
+  for (const [format, type] of [['sup', 'video/mp4, text/html'], ['srt', 'application/xml'],
+    ['ass', 'application/problem+json'], ['ttml', 'application/problem+xml']] as const) {
+    let cancelled = false, calls = 0, bytes = 0;
+    await assert.rejects(readRemoteSubtitle(address, format, live(), rangeHeaders, block => { bytes += block.length; }, async () => {
+      calls++;
+      const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+      return new Response(body, { status: format === 'sup' ? 206 : 200, headers: { 'Content-Type': type } });
+    }), /Invalid subtitle response/);
+    assert.equal(calls, 1);
+    assert.equal(bytes, 0);
+    assert.equal(cancelled, true);
+  }
+  for (const type of ['application/xml', 'text/xml; charset=utf-8', 'application/ttml+xml']) {
+    const text = '<tt xmlns="http://www.w3.org/ns/ttml"><body/></tt>';
+    const file = await readRemoteSubtitle(address, 'ttml', live(), rangeHeaders, undefined, async () =>
+      new Response(text, { headers: { 'Content-Type': type } }));
+    assert.equal(await file.text(), text);
+  }
+});
+
 test('a refused download is never retried and exposes no credential in its error', async () => {
   for (const status of [401, 403, 429]) {
     let calls = 0;

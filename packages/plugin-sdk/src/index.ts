@@ -526,13 +526,19 @@ export function mediaStorageOrigin(headers: Headers, fields?: Readonly<SourceMed
   return id === null || /^[\w-]{42}[AEIMQUYcgkosw048]$/u.test(id) ? id : undefined;
 }
 
-/** A successful response may still be a storage login or error page.
- * Unlabelled binary objects and DASH manifests are valid media responses. */
+/** Whole documents may be transparently decompressed. Classify their media
+ * type separately from the identity representation required for byte ranges.
+ * Generic XML can carry timed text. DASH and TTML have their own MIME types. */
+export function singleMediaContentType(value: string | null, { allowXml = false } = {}) {
+  const type = value ?? '';
+  return !/(?:^|,)\s*multipart\//iu.test(type)
+    && !/(?:^|,)\s*(?:text\/html|application\/(?:json|xhtml\+xml|problem\+(?:json|xml)))(?=\s*[,;]|$)/iu.test(type)
+    && (allowXml || !/(?:^|,)\s*(?:text|application)\/xml(?=\s*[,;]|$)/iu.test(type));
+}
+
 export function singleMediaBody(headers: Headers) {
-  const type = headers.get('Content-Type') ?? '';
   return (headers.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity'
-    && !/(?:^|,)\s*multipart\//iu.test(type)
-    && !/(?:^|,)\s*(?:text\/(?:html|xml)|application\/(?:json|xml|xhtml\+xml|problem\+(?:json|xml)))(?=\s*[,;]|$)/iu.test(type);
+    && singleMediaContentType(headers.get('Content-Type'));
 }
 
 /** Only delivery hints and a zero removed-byte count can accompany original file bytes. */

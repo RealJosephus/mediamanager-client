@@ -1,5 +1,6 @@
 // @ts-check
 import { credentialUrl } from './media-browser-values.mjs';
+import { singleMediaContentType } from '../plugin-sdk/src/index.ts';
 
 const limit = 16 * 1024 * 1024;
 const pageLength = 24;
@@ -9,7 +10,7 @@ const rowPattern = /[^\n]{1,2048}\n?|\n/gu;
 async function readBytes(response) {
   const declared = response.headers.get('Content-Length');
   if (response.status !== 200 || !response.body || response.headers.has('Content-Range')
-    || /^(?:text\/html|application\/(?:json|xhtml\+xml)|multipart\/)/i.test(response.headers.get('Content-Type') ?? '')
+    || !singleMediaContentType(response.headers.get('Content-Type'), { allowXml: true })
     || declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) {
     await response.body?.cancel().catch(() => {});
     throw new Error('response');
