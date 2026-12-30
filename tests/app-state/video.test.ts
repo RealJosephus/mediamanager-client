@@ -669,6 +669,23 @@ test('switching episode order follows a unique external ID and the target editio
   assert.deepEqual(result.episodes, [grouped]);
   assert.equal(result.movie?.position, 58);
   assert.equal(result.movie?.versionId, 'target-cut');
+  // A cancelled server switch cannot start its next request or publish a
+  // bookmark, even if the previous source method ignores cancellation.
+  for (let stop = 0; stop <= 4; stop++) {
+    const owner = new AbortController();
+    let reads = 0;
+    function observe(signal?: AbortSignal) {
+      assert.equal(signal, owner.signal);
+      if (++reads === stop) owner.abort(Error('left edition'));
+    }
+    if (!stop) owner.abort(Error('left edition'));
+    await assert.rejects(resolveEpisodeSource({
+      async seriesSeasons(_id, _slot, _selection, signal) { observe(signal); return show; },
+      async seasonEpisodes(_id, season, _slot, signal) { observe(signal); return season ? [grouped] : rows; },
+      async details(_id, _version, _slot, _reveal, _selection, signal) { observe(signal); return result.movie!; },
+    }, movie, target, undefined, [], undefined, owner.signal), /left edition/);
+    assert.equal(reads, stop);
+  }
   rows = [conflicting, { ...grouped, missing: true }];
   assert.equal((await resolveEpisodeSource(client, movie, target)).movie, undefined);
   rows = [grouped, { ...grouped, id: 'duplicate' }];

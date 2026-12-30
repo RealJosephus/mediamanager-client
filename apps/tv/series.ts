@@ -8,9 +8,13 @@ export type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[
 // copy before using either its refreshed metadata or its episode list.
 export async function readTVSeries(hub: Hub, id: string, slotId?: string, alternatives?: MergedCatalogEntry,
   requestedSeason?: string, signal?: AbortSignal): Promise<Series> {
+  signal?.throwIfAborted();
   const detail = await hub.seriesSeasons(id, slotId, videoSelection(alternatives, slotId, id), signal);
+  signal?.throwIfAborted();
+  if (detail.id !== id || slotId && detail.slotId && detail.slotId !== slotId) throw Error('response');
   const seasonId = detail.display !== 'episodes' && detail.seasons.some(row => row.id === requestedSeason)
     ? requestedSeason : firstSeasonId(detail);
   const episodes = await hub.seasonEpisodes(detail.id, seasonId, detail.slotId ?? slotId, signal);
+  signal?.throwIfAborted();
   return { detail, seasonId, episodes, alternatives };
 }

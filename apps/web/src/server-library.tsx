@@ -253,6 +253,29 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     catalog.opening(button);
   }
   const listing = useRef<AbortController>(undefined);
+  const detailRead = useRef<{ controller: AbortController; stopping: boolean; trigger: Element | null }>(undefined);
+  const interruptedTrigger = useRef<HTMLElement>(undefined);
+  function cancelDetailRead() {
+    const request = detailRead.current;
+    detailRead.current = undefined;
+    request?.controller.abort();
+  }
+  function interruptDetailRead() {
+    const request = detailRead.current;
+    if (!request || request.stopping) return;
+    if (request.trigger instanceof HTMLElement) interruptedTrigger.current = request.trigger;
+    cancelDetailRead();
+  }
+  useLayoutEffect(() => {
+    if (busy) return;
+    const trigger = interruptedTrigger.current;
+    interruptedTrigger.current = undefined;
+    if (foreground && trigger?.isConnected) trigger.focus({ preventScroll: true });
+  }, [busy, foreground]);
+  useLayoutEffect(() => () => {
+    listing.current?.abort();
+    cancelDetailRead();
+  }, [foreground]);
   const listHeading = useRef<HTMLHeadingElement>(null);
 
   const enabledPlugins = plugins.filter(plugin => plugin.enabled && !plugin.directDiscovery);
@@ -363,6 +386,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setMergedMode(saved.merged);
   }
   function clearDetail() {
+    cancelDetailRead();
     setPlaylistPlayback(undefined);
     setAutoplay(false); setMovie(undefined); setSeries(undefined); setEpisodes(undefined); setSeasonId(undefined);
     setTrail([]); setActiveMergedEntry(undefined); setMetadataOnlyItem(undefined);
@@ -417,6 +441,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     if (liveTarget?.slot.slotId === id) { setLiveTarget(undefined); setLiveOpen(false); }
     if (activeSlotId === id || mergedMode || discovery || scopedSlotId === id) {
       listing.current?.abort();
+      cancelDetailRead();
       setPage(undefined); setMergedPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
       setPaging(undefined); setDetailRetry(undefined);
       setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
@@ -665,9 +690,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     libraryOpener.current = null;
   }
 
-  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal, action?: PageAction | 'detail') {
-    if (busy || signal?.aborted) return;
-    const append = action === 'detail' ? undefined : action;
+  async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal,
+    action?: PageAction | 'dismiss', retry?: () => void) {
+    if (signal?.aborted || busy && !(action === 'dismiss' && detailRead.current && !detailRead.current.stopping)) return;
+    if (action === 'dismiss') cancelDetailRead();
+    const append = action === 'dismiss' ? undefined : action;
     setError(undefined); setDetailRetry(undefined); setBusy(true);
     setPaging(current => {
       if (!append) return undefined;
@@ -701,7 +728,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       } else if (append) {
         setPaging({ action: append, issue: code === 'forbidden' ? 'library:forbidden' : 'library:moreFailed' });
       } else {
-        if (action === 'detail' && code !== 'forbidden') setDetailRetry(() => () => readDetail(work, apply));
+        if (retry && code !== 'forbidden') setDetailRetry(() => retry);
         setError(code === 'stop-failed' ? 'library:disableSourceFailed' : code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
           : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError'
           : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
@@ -714,8 +741,31 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   // Only explicitly repeatable navigation reads can offer one-click recovery.
-  function readDetail<T>(read: (active: Source) => Promise<T>, apply: (result: T) => void) {
-    void run(read, apply, undefined, 'detail');
+  function readDetail<T>(read: (active: Source, signal: AbortSignal) => Promise<T>, apply: (result: T) => void,
+    options: { owner?: AbortSignal; retry?: boolean; stopFirst?: boolean } = {}) {
+    if (busy || options.owner?.aborted) return;
+    const request = { controller: new AbortController(), stopping: !!options.stopFirst, trigger: document.activeElement };
+    detailRead.current = request;
+    const signal = options.owner ? AbortSignal.any([options.owner, request.controller.signal]) : request.controller.signal;
+    const retry = options.retry === false ? undefined : () => readDetail(read, apply, options);
+    void run(async active => {
+      if (request.stopping) {
+        await release.current?.();
+        signal.throwIfAborted();
+        request.stopping = false;
+      }
+      return read(active, signal);
+    }, apply, signal, undefined, retry).finally(() => {
+      if (detailRead.current === request) detailRead.current = undefined;
+    });
+  }
+
+  // Once a navigation starts stopping the current decoder its final report
+  // must settle before another navigation can take ownership.
+  async function finishDetailRead(signal: AbortSignal, continueEpisode?: boolean) {
+    signal.throwIfAborted();
+    detailRead.current = undefined;
+    await release.current?.(continueEpisode);
   }
 
   function togglePlugin(pluginId: string, enabled: boolean, confirmed = false) {
@@ -850,17 +900,17 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   function openSeries(id: string, slotId = activeSlotId, requested?: { id?: string; number?: number }, entry?: MergedCatalogEntry) {
-    void run(active => readSeries(active, id, slotId, requested, entry), ({ show, season, list }) => {
+    readDetail((active, signal) => readSeries(active, id, slotId, requested, entry, signal), ({ show, season, list }) => {
       setActiveMergedEntry(entry);
       setSeries(show); setSeasonId(season); setEpisodes(list);
-    });
+    }, { retry: !!series });
   }
 
-  function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, signal?: AbortSignal, play = false) {
+  function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, owner?: AbortSignal, play = false) {
     if (!metadataOnlyItem && trigger) rememberCard(trigger);
-    void run(async active => {
+    readDetail(async (active, signal) => {
       const updated = await active.call('resolveMergedEntry', entry, signal);
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       if (updated.metadataOnlyFallback) return { entry: updated, resolved: undefined };
       const { targetItemId: id, targetSlotId: slot } = updated;
       if (updated.domain === 'series') {
@@ -880,13 +930,13 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         setAutoplay(play && !group && nextEntry.playable);
         setMovie(resolved.detail);
       }
-    }, signal, trigger ? undefined : 'detail');
+    }, { owner, retry: !trigger });
   }
 
   function selectSeason(nextSeasonId: string) {
     if (!series || nextSeasonId === seasonId) return;
     if (flatSeries(series)) { setSeasonId(nextSeasonId); return; }
-    readDetail(active => active.call('seasonEpisodes', series.id, nextSeasonId, series.slotId), list => {
+    readDetail((active, signal) => active.call('seasonEpisodes', series.id, nextSeasonId, series.slotId, signal), list => {
       setSeasonId(nextSeasonId); setEpisodes(list);
     });
   }
@@ -981,9 +1031,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
   function playPlaylistVideo(order: VideoPlaylist) {
     if (group || !foreground) return;
-    readDetail(async active => {
-      const detail = await playlistVideoDetail(order, (id, version, slot) => active.call('details', id, version, slot));
-      await release.current?.(true);
+    readDetail(async (active, signal) => {
+      const detail = await playlistVideoDetail(order, (id, version, slot) => active.call('details', id, version, slot, false, undefined, signal));
+      await finishDetailRead(signal, true);
       return detail;
     }, detail => {
       setActiveMergedEntry(undefined);
@@ -1023,7 +1073,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     } else if (opensGuide(card)) {
       setLiveTarget(entry); setLiveOpen(true);
     } else {
-      void run(active => active.call('details', card.id, card.versionId, slotId, false, videoSelection(entry.merged, slotId, card.id)), detail => {
+      readDetail((active, signal) => active.call('details', card.id, card.versionId, slotId, false,
+        videoSelection(entry.merged, slotId, card.id), signal), detail => {
         if (action === 'download') {
           const item = downloadableEdition(detail);
           if (!item) { setError('library:forbidden'); return; }
@@ -1031,7 +1082,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           return;
         }
         setActiveMergedEntry(entry.merged); setAutoplay(!group && action === 'play'); setMovie(detail);
-      });
+      }, { retry: false });
     }
   }
 
@@ -1129,9 +1180,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           if (!target) return;
           if (!movie) { openSeries(target.itemId, target.slotId, undefined, activeMergedEntry); return; }
           if (movie.type === 'episode' && activeMergedEntry.domain === 'series') {
-            void run(async active => {
-              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder, sources, activeMergedEntry);
-              await release.current?.();
+            readDetail(async (active, signal) => {
+              const next = await resolveEpisodeSource(active.episodes, movie, target, series?.episodeOrder, sources, activeMergedEntry, signal);
+              await finishDetailRead(signal);
               return next;
             }, result => {
               setSeries(result.detail);
@@ -1141,10 +1192,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             });
             return;
           }
-          void run(async active => {
+          readDetail(async (active, signal) => {
             const next = await active.call('details', target.itemId, undefined, target.slotId, false,
-              videoSelection(activeMergedEntry, target.slotId, target.itemId));
-            await release.current?.();
+              videoSelection(activeMergedEntry, target.slotId, target.itemId), signal);
+            await finishDetailRead(signal);
             return next;
           }, value => { setAutoplay(false); setMovie(value); });
         }} />
@@ -1165,14 +1216,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       }))}
       onChange={nextVersionId => {
         if (nextVersionId === movie.versionId) return;
-        void run(async active => {
-          await release.current?.();
-          return active.call('details', movie.id, nextVersionId, movie.slotId, false,
-            movie.type === 'movie' ? videoSelection(activeMergedEntry, movie.slotId, movie.id) : undefined);
-        }, value => {
+        readDetail((active, signal) => active.call('details', movie.id, nextVersionId, movie.slotId, false,
+          movie.type === 'movie' ? videoSelection(activeMergedEntry, movie.slotId, movie.id) : undefined, signal), value => {
           if (playlist) setPlaylistPlayback({ movie: value, order: playlist });
           setAutoplay(retry && value.versionId === nextVersionId); setMovie(value);
-        });
+        }, { stopFirst: true, retry: false });
       }} />;
   }
   const manual = preselection?.key === editionKey ? preselection.selected : undefined;
@@ -1188,7 +1236,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       clearDetail();
       if (refreshed?.resume) setPage(refreshed.resume);
       if (refreshed?.next) setNextUpPage(refreshed.next);
-    });
+    }, undefined, 'dismiss');
   }
   function showSeries() {
     setError(undefined);
@@ -1202,8 +1250,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function openEpisodeParent(current: LibraryMovie, level: 'season' | 'series', targetId?: string) {
     const seriesId = current.seriesId ?? series?.id;
     if (!seriesId) return;
-    const readParent = async (active: Source) => {
-      const context = episodePage.value ?? (episodePage.pending ? await loadEpisodes?.() : undefined);
+    const readParent = async (active: Source, signal: AbortSignal) => {
+      const context = episodePage.value ?? (episodePage.pending ? await loadEpisodes?.(signal) : undefined);
+      signal.throwIfAborted();
       if (context) {
         const { detail: show, episodes: queue } = context;
         if (level === 'series') return { show, season: undefined, list: queue };
@@ -1212,16 +1261,16 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         // Keep a flat queue intact for autoplay, even when browsing one season.
         const cached = flatSeries(show) || context.seasonId === season
           ? queue : seasons.find(row => row.id === season)?.rows;
-        const list = cached ?? (season ? await active.call('seasonEpisodes', show.id, season, current.slotId) : undefined);
+        const list = cached ?? (season ? await active.call('seasonEpisodes', show.id, season, current.slotId, signal) : undefined);
         return { show, season, list };
       }
       if (series && level === 'series') return { show: series, season: undefined, list: episodes };
       return readSeries(active, seriesId, current.slotId, level === 'series' ? undefined :
-        { id: current.seasonId, number: current.seasonNumber }, activeMergedEntry?.domain === 'series' ? activeMergedEntry : undefined);
+        { id: current.seasonId, number: current.seasonNumber }, activeMergedEntry?.domain === 'series' ? activeMergedEntry : undefined, signal);
     };
-    readDetail(async active => {
-      const parent = await readParent(active);
-      await release.current?.();
+    readDetail(async (active, signal) => {
+      const parent = await readParent(active, signal);
+      await finishDetailRead(signal);
       return parent;
     }, showEpisodeParent);
   }
@@ -1245,9 +1294,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       return;
     }
     const slot = origin.slotId;
-    void run(async active => {
-      await release.current?.();
-      signal?.throwIfAborted();
+    readDetail(async (active, signal) => {
       if (card.kind === 'series') return readSeries(active, card.id, slot, undefined, undefined, signal);
       return { next: await active.call('details', card.id, card.versionId, slot, false, undefined, signal) };
     }, result => {
@@ -1256,15 +1303,15 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       setSeries(target?.show); setSeasonId(target?.season); setEpisodes(target?.list);
       setMovie('next' in result ? result.next : undefined);
       setActiveMergedEntry(undefined); setAutoplay(!group && (card.kind === 'trailer' || card.kind === 'video'));
-    }, signal);
+    }, { owner: signal, stopFirst: true, retry: false });
   }
   function advance(selectedEpisode?: EpisodeContext & { next: LibraryEpisode }, play = true) {
     if (!movie) return;
-    readDetail(async active => {
-      const next = selectedEpisode ?? knownNext ?? await nextPlayable(active.episodes, movie, episodePage.value ?? await loadEpisodes?.());
-      const detail = next ? await active.call('details', next.next.id, undefined, movie.slotId)
-        : await active.call('details', movie.id, movie.versionId, movie.slotId);
-      await release.current?.(play && !!next && !detail.missing);
+    readDetail(async (active, signal) => {
+      const next = selectedEpisode ?? knownNext ?? await nextPlayable(active.episodes, movie, episodePage.value ?? await loadEpisodes?.(signal), signal);
+      signal.throwIfAborted();
+      const detail = await active.call('details', next?.next.id ?? movie.id, next ? undefined : movie.versionId, movie.slotId, false, undefined, signal);
+      await finishDetailRead(signal, play && !!next && !detail.missing);
       return { next, detail };
     }, ({ next, detail }) => {
       if (next) {
@@ -1353,13 +1400,14 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     </section>;
   }
   const detail = !!movie || !!series || !!metadataOnlyItem;
+  useBackAction('detail', foreground && busy && !detail && detailRead.current ? interruptDetailRead : undefined);
   const missingSources = activeMergedEntry?.unavailableSources;
   function retrySources() {
     if (!activeMergedEntry) return;
     if (metadataOnlyItem) openDiscovery(metadataOnlyItem);
     // Keep an open player, edition and episode in place. A recovered
     // higher-ranked copy becomes a choice, not a forced source switch.
-    else readDetail(active => active.call('resolveMergedEntry', activeMergedEntry), setActiveMergedEntry);
+    else readDetail((active, signal) => active.call('resolveMergedEntry', activeMergedEntry, signal), setActiveMergedEntry);
   }
   const detailVisible = detail && !downloadSlot;
   const expanded = foreground && musicOpen && !adminSlot && musicSlots.length > 0 && !musicPriority.occupied;
@@ -1809,6 +1857,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           select: () => setCredits(undefined), remember: visit => setCredits({ ...credits, visit }),
         }} />}
       {!covered && detail && <DetailSheet suspended={!detailVisible} dismiss={dismissDetail} depth={detailDepth} name={movie?.title ?? series?.title ?? metadataOnlyItem?.title ?? ''} busy={busy}
+        cancelRead={interruptDetailRead}
         sourceFailure={missingSources?.length ? { names: missingSources.map(source => source.label).join(', '), retry: retrySources } : undefined}
         error={error && !sourcesOpen ? t(error) : undefined} retry={detailRetry} clearError={() => { setError(undefined); setDetailRetry(undefined); }}
         item={movie ?? (metadataOnlyItem?.domain !== 'series' ? discoveryArt : undefined)}
@@ -1859,9 +1908,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         {season ? visibleEpisodes && (visibleEpisodes.length ? <ul className="episode-list">{visibleEpisodes.map(entry => <Episode
             key={entry.id} entry={entry} season={season.number} busy={busy}
             spoilerBlur={videoPrefs.spoilerBlur.value === 'true'}
-            reveal={() => source.current!.call('details', entry.id, undefined, series.slotId, true)}
+            reveal={signal => source.current!.call('details', entry.id, undefined, series.slotId, true, undefined, signal)}
             open={() => {
-              readDetail(active => active.call('details', entry.id, undefined, series.slotId), value => { setMovie(value); setAutoplay(false); });
+              readDetail((active, signal) => active.call('details', entry.id, undefined, series.slotId, false, undefined, signal),
+                value => { setMovie(value); setAutoplay(false); });
             }} />)}</ul> : <p role="status">{t(seasonRows?.length ? 'library:allPlayed' : 'library:noEpisodes')}</p>)
           : <>
             <Seasons title={series.title} poster={series.posterUrl} seasons={seasons} busy={busy} select={selectSeason} />
@@ -1913,9 +1963,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
             if (complete && nextVideo) { playPlaylistVideo(nextVideo); return; }
             if (!playlist && complete && display?.autoplayNext && movie.type === 'episode' && (series || movie.seriesId)) { advance(); return; }
             setPlaylistPlayback(undefined);
-            void run(active => active.call('details', movie.id, movie.versionId, movie.slotId), value => {
+            readDetail((active, signal) => active.call('details', movie.id, movie.versionId, movie.slotId, false, undefined, signal), value => {
               setMovie(value); home.refresh();
-            });
+            }, { retry: false });
           }}>
           {(action, activeSource) => (
             <Summary item={movie} locale={locales.formatLocale} hourCycle={locales.hourCycle} heading={title} settings={display}
@@ -1945,8 +1995,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
                   {mayPlayDetail && !playing && <TrackPicker movie={movie} value={tracks} change={patch => chooseTrack({ key: editionKey, selected: { ...manual, ...patch } })} disabled={busy} />}
                 </div>,
               }}>
-              {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => void run(active =>
-                active.call('details', movie.id, movie.versionId, movie.slotId, true), setMovie)}>{t('library:showSpoiler')}</button>}
+              {movie.spoilerHidden && <button className="secondary" disabled={busy} onClick={() => readDetail((active, signal) =>
+                active.call('details', movie.id, movie.versionId, movie.slotId, true, undefined, signal), setMovie)}>{t('library:showSpoiler')}</button>}
             </Summary>
           )}
         </EditionPlayer>

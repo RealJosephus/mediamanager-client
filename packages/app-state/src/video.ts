@@ -906,8 +906,11 @@ function correspondingEpisode(movie: LibraryMovie, entries: readonly LibraryEpis
 
 export async function resolveEpisodeSource(client: Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes' | 'details'>,
   movie: LibraryMovie, target: MergedSourceRef, originOrder?: LibrarySeries['episodeOrder'],
-  sources: readonly MergedSourceRef[] = [], entry?: MergedCatalogEntry): Promise<EpisodeContext & { movie?: LibraryMovie }> {
-  const detail = await client.seriesSeasons(target.itemId, target.slotId, videoSelection(entry, target.slotId, target.itemId));
+  sources: readonly MergedSourceRef[] = [], entry?: MergedCatalogEntry,
+  signal?: AbortSignal): Promise<EpisodeContext & { movie?: LibraryMovie }> {
+  signal?.throwIfAborted();
+  const detail = await client.seriesSeasons(target.itemId, target.slotId, videoSelection(entry, target.slotId, target.itemId), signal);
+  signal?.throwIfAborted();
   if (detail.id !== target.itemId || detail.slotId && detail.slotId !== target.slotId) throw new Error('response');
   // The detail endpoint can omit a layout supplied on the original catalog card.
   const origin = catalogOrder(originOrder) ?? catalogOrder(sources.find(source =>
@@ -920,18 +923,21 @@ export async function resolveEpisodeSource(client: Pick<ReturnType<typeof create
   // Episode groups and absolute order may put the same episode in another season.
   const requested = flat || Object.keys(normalizeProviderIds(movie.providerIds)).length ? undefined :
     sameOrder ? seasonFor(movie.seasonNumber) : firstSeasonId(detail);
-  const rows = await client.seasonEpisodes(detail.id, requested, target.slotId);
+  const rows = await client.seasonEpisodes(detail.id, requested, target.slotId, signal);
+  signal?.throwIfAborted();
   const match = correspondingEpisode(movie, rows, sameOrder);
   const seasonId = flat ? undefined : detail.seasons.find(row => row.id === match?.seasonId)?.id ??
     seasonFor(match?.seasonNumber) ?? requested ?? firstSeasonId(detail);
-  const episodes = seasonId === requested ? rows : await client.seasonEpisodes(detail.id, seasonId, target.slotId);
+  const episodes = seasonId === requested ? rows : await client.seasonEpisodes(detail.id, seasonId, target.slotId, signal);
+  signal?.throwIfAborted();
   const context = { detail, episodes, seasonId };
   // Ambiguous or missing files still allow the viewer to choose from the target server's real list.
   if (!match) return context;
   const current = episodes === rows ? match : correspondingEpisode(movie, episodes, sameOrder);
   if (!current || current.id !== match.id || current.seriesId && current.seriesId !== detail.id ||
     match.seriesId && match.seriesId !== detail.id) return context;
-  const next = await client.details(match.id, undefined, target.slotId);
+  const next = await client.details(match.id, undefined, target.slotId, false, undefined, signal);
+  signal?.throwIfAborted();
   if (next.type !== 'episode' || next.id !== match.id || next.slotId && next.slotId !== target.slotId) throw new Error('response');
   if (next.seriesId && next.seriesId !== detail.id) return context;
   // A refresh between the series, season and detail requests can reassign an item.

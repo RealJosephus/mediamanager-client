@@ -4776,7 +4776,24 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await page.setViewportSize(desktop);
   await page.locator('.detail-back').click();
   await seasonGrid.getByRole('button', { name: /Season 1/ }).and(page.locator(':focus')).waitFor();
-  await page.mouse.click(4, 4);
+  // An explicit season navigation can be cancelled without closing the
+  // series. Dismissing the whole sheet also retires a replacement request.
+  for (const leave of ['escape', 'backdrop']) {
+    const navigation = { started: Promise.withResolvers(), closed: Promise.withResolvers() };
+    pendingSeason = navigation;
+    const trigger = seasonGrid.getByRole('button', { name: /Season 1/ });
+    await trigger.press('Enter');
+    await waitForEpisodeRead(navigation.started.promise);
+    await page.locator('.detail-sheet[aria-busy=true]').waitFor();
+    if (leave === 'escape') await page.keyboard.press('Escape');
+    else await page.mouse.click(4, 4);
+    assert.equal(await waitForEpisodeRead(navigation.closed.promise), false);
+    if (leave === 'escape') {
+      await page.locator('.detail-sheet[aria-busy=false] .season-grid').waitFor();
+      await trigger.and(page.locator(':focus')).waitFor();
+      assert.equal(await page.locator('.detail-sheet .catalog-notice').count(), 0);
+    }
+  }
   await page.locator('.detail-sheet').waitFor({ state: 'detached' });
   await nextCard.waitFor();
   assert.ok(await nextCard.evaluate(button => button === document.activeElement));

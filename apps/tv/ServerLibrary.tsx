@@ -648,7 +648,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }
   function playPlaylistVideo(playlist: VideoPlaylist) {
     if (!hub || group || receiver) return;
-    void run(() => playlistVideoDetail(playlist, (id, version, slot) => hub.details(id, version, slot)), detail => {
+    void runCatalog(signal => playlistVideoDetail(playlist, (id, version, slot) =>
+      hub.details(id, version, slot, false, undefined, signal)), detail => {
       setMovie(detail);
       setAlternatives(undefined);
       queueMicrotask(() => {
@@ -1066,12 +1067,12 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if (!hub || operation.current) return;
     if (movie && movie.type === 'episode' && series?.alternatives) {
       const sources = currentVideoSources(series.alternatives, originSlots);
-      void run(() => resolveEpisodeSource(hub, movie, target, series.detail.episodeOrder, sources, series.alternatives), result => {
+      void runCatalog(signal => resolveEpisodeSource(hub, movie, target, series.detail.episodeOrder, sources, series.alternatives, signal), result => {
         setSeries({ ...series, detail: result.detail, seasonId: result.seasonId, episodes: result.episodes });
         setMovie(result.movie); selectEpisode(result.movie?.id);
       });
-    } else if (movie) void run(() => hub.details(target.itemId, undefined, target.slotId, false,
-      videoSelection(alternatives, target.slotId, target.itemId)), setMovie);
+    } else if (movie) void runCatalog(signal => hub.details(target.itemId, undefined, target.slotId, false,
+      videoSelection(alternatives, target.slotId, target.itemId), signal), setMovie);
     else if (series) open({ key: series.alternatives?.key ?? target.itemId, id: target.itemId,
       slotId: target.slotId, kind: 'series', title: series.detail.title, merged: series.alternatives }, { explicitSource: true });
   }
@@ -1238,7 +1239,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     } else if (opensGuide(item)) {
       if (groupPlaying) { sync.resume(); return; }
       setTargetCard(entry); setLiveOpen(true);
-    } else void run(() => hub.details(item.id, item.versionId, slot.slotId, false, videoSelection(entry.merged, slot.slotId, item.id)), detail => {
+    } else void runCatalog(signal => hub.details(item.id, item.versionId, slot.slotId, false,
+      videoSelection(entry.merged, slot.slotId, item.id), signal), detail => {
       setMovie(detail); setAlternatives(entry.merged);
       if (action === 'play' && !group) queueMicrotask(() => { if (mounted.current) begin(detail, resumeAt(detail, displayFor(detail))); });
     });
@@ -1425,9 +1427,9 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         groupMember={!!group} groupBusy={syncState?.pending || !!syncState?.awaiting}
         watchTogether={!movie.missing && groupSlots.some(row => row.slotId === movie.slotId)
           ? () => group ? sync.enqueue(movie) : sync.open(movie.slotId!) : undefined}
-        changeVersion={id => void run(() => hub.details(movie.id, id, movie.slotId, false,
-          movie.type === 'movie' ? videoSelection(alternatives, movie.slotId, movie.id) : undefined), setMovie)}
-        showSpoiler={() => void run(() => hub.details(movie.id, movie.versionId, movie.slotId, true), setMovie)} />
+        changeVersion={id => void runCatalog(signal => hub.details(movie.id, id, movie.slotId, false,
+          movie.type === 'movie' ? videoSelection(alternatives, movie.slotId, movie.id) : undefined, signal), setMovie)}
+        showSpoiler={() => void runCatalog(signal => hub.details(movie.id, movie.versionId, movie.slotId, true, undefined, signal), setMovie)} />
         : series && <TVVideoDetail {...shared} key={JSON.stringify([series.detail.slotId, series.detail.id, series.seasonId])}
           seasonAction={seasonAction && { label: seasonAction.title, press: () => markSeriesPart(seasonAction.id, !seasonAction.played) }}
           actions={slot && isPersonalMediaSlot(slot) ? {
@@ -1442,7 +1444,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             if (id !== series.seasonId) void runCatalog(signal => hub.seasonEpisodes(series.detail.id, id, series.detail.slotId, signal), episodes => {
               setSeries({ ...series, episodes, seasonId: id }); selectEpisode(undefined);
             });
-          }} episode={id => void run(() => hub.details(id, undefined, series.detail.slotId), detail => {
+          }} episode={id => void runCatalog(signal => hub.details(id, undefined, series.detail.slotId, false, undefined, signal), detail => {
             selectEpisode(id); setMovie(detail);
           })} />}
       {issue && <VideoFailure issue={issue} close={() => setIssue(undefined)} />}

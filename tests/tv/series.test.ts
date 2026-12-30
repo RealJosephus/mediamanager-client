@@ -13,9 +13,11 @@ const detail = { id: 'shared', slotId: selected.slotId, title: 'Town', overview:
 ] };
 
 test('TV series refresh keeps the chosen account and season after an edit or watched-state change', async () => {
+  const { signal } = new AbortController();
   const requests: Parameters<Hub['seasonEpisodes']>[] = [];
   const hub: Hub = {
-    async seriesSeasons(id, slot, selection) {
+    async seriesSeasons(id, slot, selection, owner) {
+      assert.equal(owner, signal);
       assert.equal(id, selected.itemId);
       assert.equal(slot, selected.slotId);
       assert.deepEqual(selection, { itemId: id, slotId: slot, pluginId: 'source', catalogScope: 'second',
@@ -24,15 +26,42 @@ test('TV series refresh keeps the chosen account and season after an edit or wat
     },
     async seasonEpisodes(...args) { requests.push(args); return []; },
   };
-  const page = await readTVSeries(hub, detail.id, selected.slotId, merged, 'last');
+  const page = await readTVSeries(hub, detail.id, selected.slotId, merged, 'last', signal);
   assert.equal(page.alternatives, merged);
   assert.equal(page.seasonId, 'last');
-  const refreshed = await readTVSeries(hub, page.detail.id, page.detail.slotId, page.alternatives, 'removed');
+  const refreshed = await readTVSeries(hub, page.detail.id, page.detail.slotId, page.alternatives, 'removed', signal);
   assert.equal(refreshed.seasonId, 'first');
   const flat = await readTVSeries({ ...hub, async seriesSeasons() { return { ...detail, display: 'episodes' as const }; } },
     detail.id, selected.slotId, merged, 'last');
   assert.equal(flat.seasonId, undefined);
-  assert.deepEqual(requests, [['shared', 'last', 'alternate'], ['shared', 'first', 'alternate'], ['shared', undefined, 'alternate']]);
+  assert.deepEqual(requests, [['shared', 'last', 'alternate', signal], ['shared', 'first', 'alternate', signal],
+    ['shared', undefined, 'alternate', undefined]]);
+});
+
+test('TV rejects late season and episode responses after Back and never follows an unexpected server', async () => {
+  for (const stage of ['before', 'series', 'episodes', 'account', 'title']) {
+    const owner = new AbortController();
+    const cancel = () => owner.abort(new Error('left page'));
+    const calls: string[] = [];
+    if (stage === 'before') cancel();
+    const result = readTVSeries({
+      async seriesSeasons() {
+        calls.push('series');
+        if (stage === 'series') cancel();
+        if (stage === 'account') return { ...detail, slotId: primary.slotId };
+        if (stage === 'title') return { ...detail, id: 'another' };
+        return detail;
+      },
+      async seasonEpisodes(_id, _season, _slot, signal) {
+        assert.equal(signal, owner.signal);
+        calls.push('episodes');
+        cancel();
+        return [];
+      },
+    }, detail.id, selected.slotId, merged, 'last', owner.signal);
+    await assert.rejects(result, stage === 'account' || stage === 'title' ? /response/ : /left page/);
+    assert.deepEqual(calls, stage === 'before' ? [] : stage === 'episodes' ? ['series', 'episodes'] : ['series']);
+  }
 });
 
 test('TV never loads episodes for an unavailable binding or a series rejected by the source identity check', async () => {

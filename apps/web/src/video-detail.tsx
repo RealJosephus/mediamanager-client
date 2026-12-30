@@ -67,11 +67,11 @@ function restorePosition(scroll: HTMLElement, saved: DetailPosition | undefined,
   return target;
 }
 
-export function DetailSheet({ children, name, tools, busy, suspended, error, retry, clearError, depth, dismiss, item, series, season, sourceFailure }: {
+export function DetailSheet({ children, name, tools, busy, suspended, error, retry, clearError, depth, dismiss, cancelRead, item, series, season, sourceFailure }: {
   error?: string; retry?(): void; clearError(): void; suspended?: boolean;
   sourceFailure?: { names: string; retry(): void };
   item?: LibraryMovie | SourceCatalogDetail; series?: LibrarySeries | SourceCatalogDetail; season?: SourceSeasonEntry;
-  depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>;
+  depth: number; children: ReactNode; name: string; tools: ReactNode; busy: boolean; dismiss(): void | Promise<void>; cancelRead(): void;
 }) {
   const t = useMessages(), panel = useRef<HTMLDialogElement>(null);
   const art = useRef<HTMLDivElement>(null);
@@ -84,7 +84,7 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   }
   // The season button navigates within this sheet. Native Back dismisses it
   // just like tapping the backdrop, even when the episode fills the screen.
-  const screen = useEpisodeScreen(() => { if (!busy) return dismiss(); });
+  const screen = useEpisodeScreen(dismiss);
   const blocked = busy || screen.stopping;
   useModal(panel, undefined, !suspended, 'detail', depth, screen.dismiss);
   const [positions] = useState(() => new Map<number, DetailPosition & { work?: WorkVisit; rows?: DetailRows }>());
@@ -142,7 +142,8 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   }, [depth, episode, season, positions]);
   function back() {
     const node = panel.current;
-    if (!node || blocked) return;
+    if (!node || screen.stopping) return;
+    if (busy) { cancelRead(); return; }
     node.querySelector<HTMLButtonElement>('.detail-back')?.click();
   }
   const backdrop = <DetailBackdrop item={item ?? season ?? series} series={series} season={season} />;
@@ -153,7 +154,7 @@ export function DetailSheet({ children, name, tools, busy, suspended, error, ret
   }} onPointerDown={event => {
     outside.current = event.button === 0 && event.target === event.currentTarget;
   }} onClick={event => {
-    if (outside.current && event.target === event.currentTarget && !blocked) dismiss();
+    if (outside.current && event.target === event.currentTarget) void screen.dismiss();
     outside.current = false;
   }}>
     {!screen.active && <div className="sheet-handle" data-handle="" aria-hidden="true" />}
@@ -450,9 +451,12 @@ export function SeasonHeading({ series, season, count, heading, children }: {
 }
 
 export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal }: {
-  entry: LibraryEpisode; season?: number; busy: boolean; spoilerBlur?: boolean; open?(trigger: HTMLButtonElement): void; reveal?(): Promise<LibraryMovie>;
+  entry: LibraryEpisode; season?: number; busy: boolean; spoilerBlur?: boolean; open?(trigger: HTMLButtonElement): void;
+  reveal?(signal: AbortSignal): Promise<LibraryMovie>;
 }) {
   const t = useMessages(), [visible, show] = useState<LibraryMovie>();
+  const revealRequest = useRef<AbortController>(undefined);
+  useLayoutEffect(() => () => revealRequest.current?.abort(), [entry.id]);
   const [unblurred, setUnblurred] = useState(false);
   const [expanded, expand] = useState(false);
   const [error, fail] = useState(false), [pending, load] = useState(false);
@@ -505,7 +509,13 @@ export function Episode({ entry, season, busy, spoilerBlur = false, open, reveal
     {entry.spoilerHidden && reveal && <button className="secondary" disabled={busy || pending} onClick={() => {
       if (visible) { show(undefined); return; }
       load(true); fail(false);
-      void reveal().then(show, () => fail(true)).finally(() => load(false));
+      const request = new AbortController();
+      revealRequest.current = request;
+      void reveal(request.signal).then(result => { if (!request.signal.aborted) show(result); },
+        () => { if (!request.signal.aborted) fail(true); }).finally(() => {
+        if (revealRequest.current === request) revealRequest.current = undefined;
+        if (!request.signal.aborted) load(false);
+      });
     }}>{t(visible ? 'library:hideSpoiler' : 'library:showSpoiler')}</button>}
     {error && <p role="alert">{t('library:requestError')}</p>}
   </li>;
