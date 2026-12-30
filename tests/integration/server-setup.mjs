@@ -14,7 +14,7 @@ import { migrationServer } from './migration-server.mjs';
 import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
-import { handoffCategory, watchHandoff } from './handoff-space.mjs';
+import { handoffCategory, receiverCategory, watchHandoff } from './handoff-space.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -36,6 +36,13 @@ test('storage evidence separates generated SDK modules from extra artwork and re
   assert.equal(handoffCategory('/new/.staging/data/data/jellyfin.db'), 'buildingCatalog');
   assert.equal(handoffCategory('/new/.mediamanager-exchange/origin/data/library.db'), 'retainedCatalog');
   assert.equal(handoffCategory('/new/.mediamanager-exchange/origin/data/users.db-wal'), 'retainedCatalog');
+  assert.equal(receiverCategory('/returned.db'), 'deliveredCatalog');
+  assert.equal(receiverCategory('/returned-server/.receiving/data/data/jellyfin.db'), 'buildingCatalog');
+  assert.equal(receiverCategory('/returned-server/.incoming'), 'incomingFile');
+  assert.equal(receiverCategory('/returned-server/.mediamanager-' + randomUUID() + '.db'), 'buildingCatalog');
+  assert.equal(receiverCategory('/returned-server/instance/data/data/jellyfin.db'), 'deliveredCatalog');
+  assert.equal(receiverCategory('/returned-server/instance/data/metadata/cover.png'), 'destinationArtwork');
+  assert.equal(receiverCategory('/returned-server/backup/data/metadata/cover.png'), 'extraArtwork');
 });
 
 test('all four directions distinguish the two deployments, operator access and storage', () => {
@@ -1740,8 +1747,8 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, inbound ? 'jellyfin-reinstall-empty' : 'jellyfin-return-empty');
       }
       await steps.getByRole('switch', { name: !receiver && !inbound ? /Stop MediaManager and hand over/ : /I approve a brief outage/ }).click();
-      if (!receiver) stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),
-        inbound ? 'jellyfin-in' : 'jellyfin-out');
+      stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),
+        receiver ? 'jellyfin-' + name : inbound ? 'jellyfin-in' : 'jellyfin-out', receiver);
       await button('Start migration').click();
       try {
         if (inbound) {
@@ -1851,6 +1858,7 @@ test('production setup from the client survives a stopped database export and a 
             }
           }
         } finally { db.close(); }
+        completed = true;
         return receiver.output;
       }
       if (topic === 'from-jellyfin') {
