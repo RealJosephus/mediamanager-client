@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -7,9 +8,40 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+// Mount the same tested build in each disposable container. Only the data
+// directory and the separate artwork tree can be written by the service.
+function containerServer(env, args, managed, { image, movies, artwork, catalogs }) {
+  const name = 'manager-setup-' + randomUUID();
+  const bind = (source, target = source, readOnly = true) => ['--mount',
+    'type=bind,source=' + source + ',target=' + target + (readOnly ? ',readonly' : '')];
+  const variables = ['MEDIAMANAGER_POSTGRES', 'MEDIAMANAGER_HTTP_PORT', 'MEDIAMANAGER_DATA_DIR',
+    'MEDIAMANAGER_MIGRATION_WORKSPACE', 'MEDIAMANAGER_MIGRATION_EMBY'];
+  const invoke = (...argv) => execFileSync('docker', argv, { encoding: 'utf8', timeout: 75000 }).trim();
+  const child = spawn('docker', ['run', '--name', name, '--init', '--rm', '--network=host', '--read-only',
+    '--user', process.getuid() + ':' + process.getgid(), '--cap-drop=ALL', '--security-opt=no-new-privileges',
+    '--tmpfs', '/tmp:rw,nosuid,nodev', '--workdir', '/server', '--env', 'HOME=/tmp',
+    ...bind(env.MEDIAMANAGER_SERVER_ROOT, '/server'), ...bind(env.MEDIAMANAGER_WEB_DIR, '/web'),
+    '--env', 'MEDIAMANAGER_WEB_DIR=/web', ...variables.filter(key => env[key]).flatMap(key => ['--env', key]),
+    ...bind(managed, managed, false), ...bind(artwork, artwork, false), ...bind(movies),
+    ...catalogs.flatMap(folder => bind(folder)), image, 'node', ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+  return {
+    child,
+    verify() {
+      const mounts = JSON.parse(invoke('inspect', '--format', '{{json .Mounts}}', name));
+      for (const root of [managed, artwork, movies, ...catalogs]) {
+        const mount = mounts.find(entry => entry.Destination === root);
+        assert.equal(mount?.Source, root);
+        assert.equal(mount.RW, root === managed || root === artwork);
+      }
+    },
+    stop() { invoke('stop', '--time', '60', name); },
+    removed() { assert.equal(invoke('ps', '-aq', '--filter', 'name=^/' + name + '$'), ''); },
+  };
+}
+
 // Use a stable port through the production lifecycle's cold restart. Only
 // ephemeral fixture instances and private Docker mounts are passed here.
-export async function migrationServer(t, environment, managed, requestedPort = 0, reopen = false) {
+export async function migrationServer(t, environment, managed, requestedPort = 0, reopen = false, container) {
   const net = createServer().listen(requestedPort, '127.0.0.1');
   await once(net, 'listening');
   const { port } = net.address();
@@ -44,7 +76,9 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
     for (const key of ['MEDIAMANAGER_INSTANCE', 'MEDIAMANAGER_POSTGRES_SCHEMA', 'MEDIAMANAGER_STORAGE']) delete env[key];
   }
   const base = 'http://127.0.0.1:' + port;
-  const child = spawn(process.execPath, ['src/main.js', ...reinstall ? ['--setup-after-handoff'] : []], { cwd: process.env.MEDIAMANAGER_SERVER_ROOT,
+  const args = ['src/main.js', ...reinstall ? ['--setup-after-handoff'] : []];
+  const runtime = container && containerServer(env, args, managed, container);
+  const child = runtime?.child ?? spawn(process.execPath, args, { cwd: process.env.MEDIAMANAGER_SERVER_ROOT,
     env, stdio: ['ignore', 'ignore', 'pipe'] });
   const done = once(child, 'close');
   child.stderr.setEncoding('utf8');
@@ -53,14 +87,21 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
     if (names) t.diagnostic('Server ' + names.join(', '));
   });
   async function close() {
-    if (child.exitCode === null && !child.signalCode) child.kill('SIGTERM');
+    if (child.exitCode === null && !child.signalCode) {
+      if (runtime) runtime.stop();
+      else child.kill('SIGTERM');
+    }
     await done;
+    runtime?.removed();
   }
   try {
     for (let tries = 0; tries < 120; tries++) {
       if (child.exitCode !== null) assert.fail('Server exit ' + child.exitCode);
       const response = await fetch(base + '/System/Info/Public', { signal: t.signal }).catch(() => undefined);
-      if (response?.ok) return { base, close, info: await response.json() };
+      if (response?.ok) {
+        runtime?.verify();
+        return { base, close, info: await response.json() };
+      }
       await sleep(250, undefined, { signal: t.signal });
     }
     assert.fail('Server did not start');

@@ -20,10 +20,10 @@ const image = 'emby/embyserver:latest';
 function docker(...args) {
   return execFileSync('docker', args, { timeout: 120000, encoding: 'utf8' }).trim();
 }
-async function withEmby(folder, run, movies, artwork, mount = '/config/metadata') {
+async function withEmby(folder, run, movies, artwork, mount = '/config/metadata', mediaPath = movies) {
   const name = 'exchange-' + randomUUID();
   docker('run', '-d', '--rm', '--name', name, '-p', '127.0.0.1::8096', '--mount', 'type=bind,source=' + folder + ',target=/config',
-    ...movies ? ['--mount', 'type=bind,source=' + movies + ',target=' + movies + ',readonly'] : [],
+    ...movies ? ['--mount', 'type=bind,source=' + movies + ',target=' + mediaPath + ',readonly'] : [],
     ...artwork ? ['--mount', 'type=bind,source=' + artwork + ',target=' + mount] : [],
     '--env', 'UID=' + process.getuid(), '--env', 'GID=' + process.getgid(), image);
   try {
@@ -52,13 +52,34 @@ async function withEmby(folder, run, movies, artwork, mount = '/config/metadata'
       await sleep(500);
     }
     assert.fail('Emby did not open the isolated volume.');
-  } finally { docker('stop', '--time', '60', name); }
+  } finally {
+    docker('stop', '--time', '60', name);
+    assert.equal(docker('ps', '-aq', '--filter', 'name=^/' + name + '$'), '');
+  }
 }
 
 test('the selected server imports stopped Emby data and returns it to a new official container',
   { timeout: 300000 }, t => roundTrip(t, false));
 test('an Emby movie keeps its NFO, poster and playback position through the wizard, playback and return to Emby',
   { timeout: 300000 }, t => roundTrip(t, true));
+test('recreated Emby and MediaManager containers share artwork and remap read-only movies across both handoffs',
+  { timeout: 420000 }, async t => {
+    const output = process.env.MM_SETUP_SCREENSHOTS;
+    if (output) {
+      process.env.MM_SETUP_SCREENSHOTS = join(output, 'docker');
+      t.after(() => { process.env.MM_SETUP_SCREENSHOTS = output; });
+    }
+    const runtime = execFileSync('docker', ['build', '--quiet', '-'], {
+      encoding: 'utf8', timeout: 180000, input: [
+        'FROM node:24.16.0-bookworm-slim',
+        'RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core',
+        '',
+      ].join('\n'),
+    }).trim();
+    assert.match(runtime, /^sha256:[a-f0-9]{64}$/);
+    t.diagnostic('MediaManager container runtime ' + runtime);
+    await roundTrip(t, true, runtime);
+  });
 
 const filmTitle = 'Crête & Soleil';
 const plot = 'A winter walk above the lake.';
@@ -125,7 +146,7 @@ async function seedLibrary(request, user, movies) {
   return { id: item.Id, poster: await posterPixels(request, item) };
 }
 
-async function roundTrip(t, populated) {
+async function roundTrip(t, populated, runtime) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const read = file => import(pathToFileURL(resolve(cwd, file)).href);
@@ -142,6 +163,9 @@ async function roundTrip(t, populated) {
   const artwork = populated ? join(workspace, 'artwork/metadata') : undefined;
   if (artwork) await mkdir(artwork, { recursive: true });
   const resources = populated ? await createFilm(movies) : [];
+  const mediaPath = runtime ? '/srv/emby-films' : movies;
+  const moviePath = populated && mediaPath + resources[0].slice(movies.length);
+  const container = runtime && { image: runtime, movies, artwork, catalogs: [original] };
   let sourceMovie, played, managerId, updatedPoster, reopenedMovie;
   await mkdir(original);
   const name = 'Owner', oldPassword = randomUUID(), readerPassword = randomUUID();
@@ -171,7 +195,7 @@ async function roundTrip(t, populated) {
     const config = await (await request('System/Configuration')).json();
     await request('System/Configuration', { ...config, ...serverSettings });
     checkServerSettings(await (await request('System/Configuration')).json());
-    if (populated) sourceMovie = await seedLibrary(request, account, movies);
+    if (populated) sourceMovie = await seedLibrary(request, account, mediaPath);
     const reader = await (await request('Users/New', { Name: 'Reader' })).json();
     readerId = reader.Id;
     await request('Users/' + reader.Id + '/Password', { NewPw: readerPassword });
@@ -180,11 +204,17 @@ async function roundTrip(t, populated) {
     assert.equal(signedIn.Policy.IsAdministrator, false);
     await request('Users/' + readerId + '/Configuration', { ...signedIn.Configuration, ...choices });
     checkPlayback(await (await request('Users/' + readerId)).json());
-  }, movies, artwork);
+  }, movies, artwork, undefined, mediaPath);
   const sourceHashes = () => Promise.all([join(original, 'data/library.db'), join(original, 'data/users.db'), ...resources].map(file => fileHash(file)));
   const initial = await sourceHashes();
   const environment = { ...process.env, MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES,
     MEDIAMANAGER_INSTANCE: media };
+  async function currentPort() {
+    const xml = await readFile(join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml'), 'utf8');
+    const port = Number(xml.match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]);
+    assert.ok(port > 0);
+    return port;
+  }
   async function importInBrowser(base, again = false) {
     const prefix = again ? 'emby-return' : populated ? 'emby-movie' : 'emby';
     const destination = again ? 'Second import' : 'Browser import';
@@ -203,6 +233,10 @@ async function roundTrip(t, populated) {
       await button('Import from Emby').click();
       await steps.getByRole('button', { name: /Source.*Emby.*Native installation/ }).click();
       await page.getByRole('option', { name: 'Docker container' }).click();
+      if (container) {
+        await steps.getByRole('button', { name: /Destination.*MediaManager.*Native installation/ }).click();
+        await page.getByRole('option', { name: 'Docker container' }).click();
+      }
       await button('Continue').click();
       const reuse = steps.getByRole('switch', { name: 'Reuse the original metadata folder' });
       if (again) await steps.getByRole('button', { name: /Source.*returned/ }).waitFor();
@@ -218,7 +252,13 @@ async function roundTrip(t, populated) {
       await setupScreen(page, prefix + '-source');
       await button('Review').click();
       await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
-      if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
+      if (container) {
+        const path = steps.getByRole('textbox', { name: mediaPath });
+        assert.equal(await path.inputValue(), mediaPath);
+        await path.fill(movies);
+        await setupScreen(page, prefix + '-mount');
+        await button('Review').click();
+      } else if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), again ? /previous MediaManager password/ : /original Emby account/);
       assert.match(await steps.innerText(), /SQLite · /);
@@ -241,6 +281,7 @@ async function roundTrip(t, populated) {
       await setupScreen(page, prefix + '-review');
       await steps.locator('details summary').click();
       const details = await steps.innerText();
+      if (container) assert.ok(details.includes(mediaPath + ' → ' + movies));
       assert.ok(details.includes(artwork ?? join(original, 'metadata')));
       assert.equal(details.includes(join(workspace, destination, 'data/metadata')), !populated);
       if (populated) {
@@ -296,7 +337,12 @@ async function roundTrip(t, populated) {
           return response;
         };
         const item = await movieItem(request, result.User);
-        assert.equal(item.Path, resources[0]);
+        assert.equal(item.Path, moviePath);
+        if (container) {
+          const definition = JSON.parse(await readFile(target.storageConfigurationPath, 'utf8'));
+          assert.equal(definition.prefixes[0].identityRoot, mediaPath);
+          assert.deepEqual(definition.instances[0].config, { root: movies, writable: false });
+        }
         assert.ok((await posterPixels(request, item)).equals(again ? updatedPoster : sourceMovie.poster), 'The imported poster changed');
         if (again) {
           assert.equal(result.ServerId, managerId);
@@ -354,6 +400,10 @@ async function roundTrip(t, populated) {
       await button('Create or migrate a server').click();
       await tab.locator('[data-topic="to-emby"]').click();
       await button('Review on this server').click();
+      if (container) {
+        await steps.getByRole('button', { name: /Source.*MediaManager.*Native installation/ }).click();
+        await tab.getByRole('option', { name: 'Docker container' }).click();
+      }
       await steps.getByRole('button', { name: /Destination.*Emby.*Native installation/ }).click();
       await tab.getByRole('option', { name: 'Docker container' }).click();
       await button('Continue').click();
@@ -376,7 +426,7 @@ async function roundTrip(t, populated) {
       await approval.click();
       await setupScreen(tab, 'emby-handoff-confirm');
       await button('Start migration').click();
-      await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
+      await steps.getByRole('heading', { name: container ? 'Review on the server' : 'Verification complete' }).waitFor({ timeout: 60000 });
       assert.equal(requests.filter(action => action === 'execute').length, 1);
       const result = await steps.innerText();
       assert.match(result, /MediaManager has stopped writing/);
@@ -384,6 +434,10 @@ async function roundTrip(t, populated) {
       assert.match(result, /keep their Emby passwords and access rules/);
       assert.doesNotMatch(result, /MEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA/);
       assert.ok(result.includes(returned) && result.includes(artwork));
+      if (container) {
+        assert.ok(result.includes(mediaPath) && result.includes(movies));
+        assert.match(result, /Restore the original path before scanning/);
+      }
       assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
       const { exists } = await read('src/migration/emby/files.js');
       assert.equal(await exists(join(returned, 'metadata')), false);
@@ -414,8 +468,9 @@ async function roundTrip(t, populated) {
       t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: selected.MEDIAMANAGER_POSTGRES,
         schema: selected.MEDIAMANAGER_POSTGRES_SCHEMA })));
     }
-    const server = await migrationServer(t, selected, inbound || populated ? workspace : undefined, 0,
-      again ? 'after-handoff' : populated && !inbound);
+    const server = await migrationServer(t, selected, inbound || populated ? workspace : undefined,
+      populated && !inbound ? await currentPort() : 0,
+      again ? 'after-handoff' : populated && !inbound, container);
     const deviceId = randomUUID();
     async function performRequest(path, body) {
       const result = await fetch(server.base + '/' + path, { method: body ? 'POST' : 'GET', signal: t.signal,
@@ -566,9 +621,10 @@ async function roundTrip(t, populated) {
     await writeFile(network, xml);
     return startProductionInstance({ environment: selected });
   }
-  const server = await startIsolated(environment);
+  const server = populated ? await migrationServer(t, environment, workspace, await currentPort(), true, container)
+    : await startIsolated(environment);
   try {
-    const url = 'http://127.0.0.1:' + server.networkHost.listeners.find(listener => listener.scheme === 'http').port;
+    const url = server.base ?? 'http://127.0.0.1:' + server.networkHost.listeners.find(listener => listener.scheme === 'http').port;
     const login = await fetch(url + '/Users/AuthenticateByName', { method: 'POST', signal: t.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Review", Device="CI", DeviceId="handoff", Version="1"' },
       body: JSON.stringify({ Username: name, Pw: oldPassword }) });
@@ -605,7 +661,7 @@ async function roundTrip(t, populated) {
     if (populated) {
       const item = await movieItem(request, user);
       assert.equal(item.Id, sourceMovie.id);
-      assert.equal(item.Path, resources[0]);
+      assert.equal(item.Path, moviePath);
       assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The returned poster changed');
       assert.equal(item.UserData.IsFavorite, true);
       assert.ok(played > startingTicks && Math.abs(played - item.UserData.PlaybackPositionTicks) < 10_000_000);
@@ -616,16 +672,14 @@ async function roundTrip(t, populated) {
     assert.equal(reader.Id, readerId);
     assert.equal(reader.Policy.IsAdministrator, false);
     checkPlayback(reader);
-  }, movies, artwork, artwork);
+  }, movies, artwork, artwork, mediaPath);
   if (populated) {
+    if (container) container.catalogs.push(returned);
     await perform('from-emby', 'again');
     assert.ok(played > returningTicks);
     // Reopen the actual selector in another process. A fresh browser with
     // the original account must see the latest stop without any local state.
-    const xml = await readFile(join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml'), 'utf8');
-    const port = Number(xml.match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]);
-    assert.ok(port > 0);
-    const reopened = await migrationServer(t, environment, workspace, port, true);
+    const reopened = await migrationServer(t, environment, workspace, await currentPort(), true, container);
     try {
       assert.equal(reopened.info.Id, managerId);
       assert.equal(reopened.info.StartupWizardCompleted, true);
@@ -641,7 +695,7 @@ async function roundTrip(t, populated) {
             await page.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
             const item = await movieItem(request, account);
             assert.equal(item.Id, reopenedMovie.Id);
-            assert.equal(item.Path, resources[0]);
+            assert.equal(item.Path, moviePath);
             assert.equal(item.UserData.IsFavorite, true);
             assert.equal(item.UserData.PlaybackPositionTicks, played);
             assert.ok((await posterPixels(request, item)).equals(updatedPoster), 'The updated poster did not survive restart');
