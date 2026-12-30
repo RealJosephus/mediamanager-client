@@ -138,11 +138,19 @@ const controls = {
     const { light } = useContext(FormContext), t = useMessages();
     const [draft, setDraft] = useState<readonly string[]>();
     const trigger = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
+    const selectedButton = useRef<PressableInstance & { requestTVFocus?(): void }>(null);
     const enabled = choices.filter(item => !item.disabled);
     const initial = enabled.find(item => selected.includes(item.value)) ?? enabled[0];
     const summary = choices.filter(item => selected.includes(item.value)).map(item => item.label).join(', ');
     const restoring = useRef(false);
     const [dismissed, setDismissed] = useState(true);
+    useEffect(() => {
+      // The directory can arrive after tvOS already focused Cancel. Move
+      // once when the preferred action becomes available in the dialog.
+      if (!appleTV || !ready || !props.preferred || disabled || !initial || draft || !dismissed) return;
+      const frame = requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
+      return () => cancelAnimationFrame(frame);
+    }, [ready, props.preferred, disabled, initial?.value, draft, dismissed]);
     function close() {
       restoring.current = true;
       setDraft(undefined);
@@ -168,7 +176,10 @@ const controls = {
           if (appleTV) setDismissed(false);
           setDraft(selected);
         }} />
-      <Modal transparent visible={!!draft && !disabled} onRequestClose={close} onDismiss={() => setDismissed(true)}>
+      <Modal transparent visible={!!draft && !disabled} onRequestClose={close} onDismiss={() => setDismissed(true)}
+        onShow={() => {
+          if (appleTV) selectedButton.current?.requestTVFocus?.();
+        }}>
         {draft && <View className="flex-1 justify-center items-center bg-black/70">
           <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
             style={{ maxHeight: '80%', width: '50%', backgroundColor: light ? '#fff' : '#141416', padding: 24, borderRadius: 16, gap: 12 }}>
@@ -179,7 +190,10 @@ const controls = {
               {(results, first, searching) => {
                 const target = results.find(option => !option.disabled);
                 return <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={actionListContent}>
-                  {results.map(option => <Action key={option.value} ref={option === target ? first : undefined}
+                  {results.map(option => <Action key={option.value} ref={option === target || option === initial ? node => {
+                    if (option === target) first.current = node;
+                    if (option === initial) selectedButton.current = node;
+                  } : undefined}
                     option label={option.label} light={light} multiple={props.multiple}
                     preferred={!searching && option.value === initial?.value} checked={draft.includes(option.value)} disabled={option.disabled}
                     press={() => toggle(option.value)} />)}
@@ -238,7 +252,7 @@ const controls = {
     const opener = useRef(lastButton?.current);
     // Android requests preferred focus only on a false-to-true transition.
     // A cached listing may arrive before the new modal owns the window.
-    const [ready, setReady] = useState(Platform.OS !== 'android');
+    const [ready, setReady] = useState(false);
     useEffect(() => () => {
       requestAnimationFrame(() => opener.current?.current?.requestTVFocus?.());
     }, []);

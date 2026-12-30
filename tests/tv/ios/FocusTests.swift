@@ -247,7 +247,10 @@ final class FocusTests: XCTestCase {
         app.terminate()
         openLibrary()
         selectButton("Sources")
-        selectButton(label + "On demand", activate: false)
+        selectButton(label + "On demand")
+        XCTAssertTrue(focused("On demand").waitForExistence(timeout: 5), app.debugDescription)
+        XCUIRemote.shared.press(.menu)
+        XCTAssertTrue(focused(label + "On demand").waitForExistence(timeout: 5), app.debugDescription)
         app.terminate()
     }
 
