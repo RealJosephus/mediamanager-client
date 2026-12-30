@@ -410,8 +410,32 @@ for (const [decoder, stack] of [[false, false], [true, false], [false, true]]) t
   await button(offline, 'Pause').click();
   await button(offline, 'Play').waitFor();
   await offline.waitForFunction(() => window.bookmarks.length > 0);
+  if (decoder) await offline.evaluate(() => {
+    const engine = window.AVPlayer.Instances[0], { seek } = engine;
+    window.seekAttempts = [];
+    engine.seek = async function (...args) {
+      const attempt = { targetMs: Number(args[0]), startMs: Number(this.currentTime) };
+      window.seekAttempts.push(attempt);
+      const result = await seek.apply(this, args);
+      attempt.result = Number(result);
+      attempt.endMs = Number(this.currentTime);
+      return result;
+    };
+  });
   await button(offline, 'Skip intro').click();
-  await offline.waitForFunction(() => window.bookmarks.at(-1) >= 2.5);
+  try {
+    await offline.waitForFunction(() => window.bookmarks.at(-1) >= 2.5);
+  } catch (error) {
+    t.diagnostic(JSON.stringify(await offline.evaluate(() => {
+      const video = document.querySelector('.stage video'), engine = window.AVPlayer?.Instances[0];
+      return { bookmarks: window.bookmarks, attempts: window.seekAttempts, engineMs: Number(engine?.currentTime),
+        mse: engine?.isMSE(), seek: document.querySelector('input[aria-label="Seek"]')?.value,
+        video: video && { current: video.currentTime, seeking: video.seeking, paused: video.paused, ready: video.readyState,
+          error: video.error?.code, buffered: Array.from({ length: video.buffered.length },
+            (_, i) => [video.buffered.start(i), video.buffered.end(i)]) } };
+    })));
+    throw error;
+  }
   const cancelSeek = decoder && await holdSeekToStart(offline);
   const savedBeforeClosing = await offline.evaluate(() => window.bookmarks.length);
   await button(offline, 'Stop playback').click();
