@@ -104,6 +104,14 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
     ['Users/' + userId + '/Items', { IsDuplicate: 'false' }]]) {
     const page = await read({ ...scope, ...options }, route);
     t.diagnostic(JSON.stringify({ route, options, matches: project(page.Items) }));
+    if (options.IsDuplicate === 'false') {
+      assert.deepEqual(page.Items.map(row => row.Id), ordinary.map(row => row.Id));
+      assert.equal(page.TotalRecordCount, ordinary.length);
+    } else if (options.SearchTerm) {
+      assert.deepEqual(groups(page.Items), []);
+    } else {
+      assert.deepEqual(groups(page.Items), duplicates);
+    }
   }
   for (const [index, item] of filtered.Items.entries()) {
     const page = await read({ ...scope, StartIndex: String(index), Limit: '1' });
@@ -113,12 +121,25 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
   const { revision, library } = await source.presentation({ television: false });
   const view = library.views.find(row => row.name === 'Movies');
   assert.ok(view?.duplicateTabs?.includes('videos'));
+  const viewerRoute = 'Users/' + source.userId + '/Items';
+  const parent = { ParentId: view.id, GroupItemsIntoCollections: 'false' };
+  const libraryGrid = await read(parent, viewerRoute);
+  assert.deepEqual(groups(libraryGrid.Items), groups(ordinary));
+  // Emby can exclude secondary files from a library-scoped search while
+  // counting them for the same viewer across all libraries. Keep the two
+  // provider matches mandatory and verify every identity against that scope.
+  const viewerGrid = await read(scope, viewerRoute);
+  const inLibrary = await read({ ...scope, ...parent }, viewerRoute);
+  t.diagnostic(JSON.stringify({ viewer: project(viewerGrid.Items), scoped: project(inLibrary.Items) }));
+  const families = groups(inLibrary.Items);
+  assert.deepEqual(families.filter(name => name !== 'edition'), ['matched', 'translated']);
+  assert.deepEqual(inLibrary.Items.filter(label).map(row => row.Id),
+    libraryGrid.Items.filter(row => families.includes(family(row))).map(row => row.Id));
   for (const sort of ['title', 'release']) {
     const order = sort === 'title' ? { SortBy: 'SortName', SortOrder: 'Ascending' } :
       { SortBy: 'PremiereDate,SortName', SortOrder: 'Ascending,Ascending', IsMissing: 'false' };
-    const scoped = await read({ ...scope, ...order, ParentId: view.id, GroupItemsIntoCollections: 'false' },
-      'Users/' + source.userId + '/Items');
-    assert.deepEqual(groups(scoped.Items), duplicates);
+    const scoped = await read({ ...scope, ...order, ...parent }, viewerRoute);
+    assert.deepEqual(groups(scoped.Items), families, sort);
     assert.equal(scoped.TotalRecordCount, scoped.Items.length);
     const ids = new Set();
     let offset = 0;
