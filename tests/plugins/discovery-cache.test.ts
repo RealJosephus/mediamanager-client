@@ -79,6 +79,53 @@ test('discovery revalidates SQLite entries per connection, generation, request a
   await changed.signOut();
 });
 
+test('discovery validates the requested page and media type before publishing or reusing a SQLite entry', async t => {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  const storage = store.scopedPluginStorage('source-tmdb', 'page-validation');
+  const film = { id: 8, media_type: 'movie', title: '  ', original_title: 'Harbour' };
+  const show = { id: 8, media_type: 'tv', name: 'Ferries' };
+  const first = { page: 1, total_pages: 2, total_results: 21, results: [film] };
+  let payload: object | undefined = first;
+  const session = await connectSource({}, {
+    deviceId: 'desk', appVersion: '1', locale: 'en-US', storage,
+    async fetch() { return payload ? Response.json(payload) : new Response(null, { status: 503 }); },
+  });
+  t.after(() => session.signOut());
+  const page = await session.browseMovies('');
+  assert.deepEqual(page.entries.map(row => row.title), ['Harbour']);
+  assert.equal(page.next, 20);
+  const slot = (await storage.listKeys()).find(key => key.startsWith('catalog.'))!;
+  const saved = JSON.parse((await storage.get(slot))!);
+  payload = undefined;
+  for (const change of [{ domain: 'series' }, { title: '  ' }, { providerIds: { tmdb: '9' } }, { playable: true }]) {
+    const invalid = structuredClone(saved);
+    Object.assign(invalid.data.data.entries[0], change);
+    await storage.set(slot, JSON.stringify(invalid));
+    await assert.rejects(session.browseMovies(''), /request/);
+  }
+  await storage.set(slot, JSON.stringify(saved));
+  assert.equal((await session.browseMovies('')).entries[0]?.title, 'Harbour');
+  payload = first;
+  await assert.rejects(session.browseMovies('', 20), /response/);
+  await assert.rejects(session.browseMovies('harbour', 20), /response/);
+  for (const invalid of [{ results: [film, show] }, { results: [null] }, { results: [{ id: 8, title: {} }] },
+    { results: [{ id: 8, title: '  ' }] }, { total_pages: 0 }, { total_results: 0 }]) {
+    payload = first;
+    await session.browseMovies('');
+    payload = { ...first, ...invalid };
+    await assert.rejects(session.browseMovies(''), /response/);
+    payload = undefined;
+    await assert.rejects(session.browseMovies(''), /request/);
+  }
+  payload = { page: 1, total_pages: 1, results: [film, { media_type: 'person' }, show] };
+  assert.deepEqual((await session.browseTrending('day', 0)).entries.map(row => [row.domain, row.id]),
+    [['movie', '8'], ['series', '8']]);
+  payload = { page: 1, total_pages: 0, total_results: 0, results: [] };
+  assert.deepEqual(await session.browseSeries(''), { entries: [], next: null, total: 0 });
+  payload = undefined;
+  assert.deepEqual(await session.browseSeries(''), { entries: [], next: null, total: 0 });
+});
+
 test('expired, corrupt, invalidated and oversized discovery entries never mask errors or escape their bounded storage', async t => {
   const store = new ClientMediaStore(await libraryDatabase(t));
   const storage = store.scopedPluginStorage('source-tmdb', 'cache');

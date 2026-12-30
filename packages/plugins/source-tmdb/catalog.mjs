@@ -99,12 +99,19 @@ function supplementary(raw, imageBase, locale, series) {
     ...videoTerms(raw.genres, raw.production_companies, id => Number.isSafeInteger(id) && id > 0) };
 }
 
+/** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain */
+function entryTitle(raw, domain) {
+  const original = label(domain === 'movie' ? raw.original_title : raw.original_name);
+  return { original, title: label(domain === 'movie' ? raw.title : raw.name) ?? original };
+}
+
 /** @param {Record<string, unknown>} raw @param {'movie' | 'series'} domain @param {string} imageBase @param {string} locale @returns {TmdbEntry} */
 function normalizeEntry(raw, domain, imageBase, locale) {
-  const id = String(raw.id ?? '');
-  if (!/^\d+$/.test(id)) throw new Error('response');
-  const original = domain === 'movie' ? raw.original_title : raw.original_name;
-  const title = String((domain === 'movie' ? raw.title : raw.name) || original || '');
+  if (!raw || typeof raw !== 'object' || raw.media_type != null && raw.media_type !== (domain === 'movie' ? 'movie' : 'tv')
+    || typeof raw.id !== 'string' && !Number.isSafeInteger(raw.id)) throw new Error('response');
+  const id = String(raw.id);
+  const { original, title } = entryTitle(raw, domain);
+  if (!/^[1-9]\d*$/.test(id) || !title) throw new Error('response');
   const titleLanguage = title === original && typeof raw.original_language === 'string' && /^[a-z]{2,3}$/i.test(raw.original_language)
     ? raw.original_language : locale;
   const premiereDate = domain === 'movie'
@@ -188,15 +195,25 @@ export function createTmdbSource(config) {
     }
   }
 
+  // A stale upstream page must not be stored under the requested cursor.
+  // Some compatible endpoints omit counts, and empty results can report 0 pages.
+  /** @param {any} payload @param {number} page */
+  function pageCount(payload, page) {
+    if (!Array.isArray(payload?.results) || payload.page !== undefined && payload.page !== page
+      || payload.total_pages !== undefined && (!Number.isSafeInteger(payload.total_pages) || payload.total_pages < 0
+        || payload.results.length > 0 && payload.total_pages < page)
+      || payload.total_results !== undefined && (!Number.isSafeInteger(payload.total_results)
+        || payload.total_results < payload.results.length)) throw new Error('response');
+    return Math.max(1, Math.min(payload.total_pages ?? 1, 500));
+  }
+
   /** @param {'movie' | 'series'} domain @param {string} endpoint @param {Record<string, string>} params */
   async function listing(domain, endpoint, params) {
     const payload = await fetchJson(endpoint, params);
-    if (!Array.isArray(payload?.results)) throw new Error('response');
-    return { data: {
-      entries: payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale)),
-      totalPages: Number.isInteger(payload.total_pages) && payload.total_pages > 0 ? Math.min(payload.total_pages, 500) : 1,
-      total: Number.isSafeInteger(payload.total_results) && payload.total_results >= 0 ? Number(payload.total_results) : undefined,
-    } };
+    const totalPages = pageCount(payload, Number(params.page));
+    /** @type {TmdbEntry[]} */
+    const entries = payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale));
+    return { data: { entries, totalPages, total: payload.total_results === undefined ? undefined : Number(payload.total_results) } };
   }
 
   return {
@@ -205,11 +222,14 @@ export function createTmdbSource(config) {
     async trending(window, page) {
       const endpoint = 'trending/all/' + (window === 'week' ? 'week' : 'day');
       const payload = await fetchJson(endpoint, { page: String(page) });
-      if (!Array.isArray(payload?.results)) throw new Error('response');
-      const entries = rows(payload.results).flatMap(item =>
-        item.media_type === 'movie' || item.media_type === 'tv'
-          ? [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)] : []);
-      return { data: { entries, totalPages: Number.isSafeInteger(payload.total_pages) ? payload.total_pages : 1 } };
+      const totalPages = pageCount(payload, page);
+      /** @type {TmdbEntry[]} */
+      const entries = payload.results.flatMap(/** @param {Record<string, unknown>} item */ item => {
+        if (item?.media_type === 'person') return [];
+        if (item?.media_type !== 'movie' && item?.media_type !== 'tv') throw new Error('response');
+        return [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)];
+      });
+      return { data: { entries, totalPages } };
     },
     /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] @param {TermFilter} [term] */
     async discover(domain, page = 1, order, term) {
@@ -261,9 +281,8 @@ export function createTmdbSource(config) {
         .filter(row => row.media_type === (domain === 'movie' ? 'movie' : 'tv') && Number.isSafeInteger(row.id))
         .sort((a, b) => (Number(b.popularity) || 0) - (Number(a.popularity) || 0));
       const entries = credits.flatMap(row => {
-        if (seen.has(row.id)) return [];
+        if (seen.has(row.id) || !entryTitle(row, domain).title) return [];
         const entry = normalizeEntry(row, domain, imageBase, locale);
-        if (!entry.title.trim()) return [];
         seen.add(row.id);
         return [{ ...entry, kind: domain }];
       });
@@ -349,13 +368,16 @@ async function openSource(values, context, restoring) {
 
   /** @param {any} entry */
   function validEntry(entry) {
-    return typeof entry?.id === 'string' && /^\d+$/.test(entry.id) && entry.providerIds?.tmdb === entry.id
-      && typeof entry.title === 'string' && entry.playable === false && ['movie', 'series'].includes(entry.domain);
+    return typeof entry?.id === 'string' && /^[1-9]\d*$/.test(entry.id) && entry.providerIds?.tmdb === entry.id
+      && !!label(entry.title) && entry.playable === false && ['movie', 'series'].includes(entry.domain);
   }
-  /** @param {any} result */
-  function validPage(result) {
-    return Array.isArray(result?.data?.entries) && result.data.entries.every(validEntry)
-      && Number.isSafeInteger(result.data.totalPages) && result.data.totalPages > 0;
+  /** @param {any} result @param {'movie' | 'series'} [domain] */
+  function validPage(result, domain) {
+    const data = result?.data;
+    return Array.isArray(data?.entries) && data.entries.every(/** @param {TmdbEntry} entry */ entry =>
+      validEntry(entry) && (!domain || entry.domain === domain))
+      && Number.isSafeInteger(data.totalPages) && data.totalPages > 0 && data.totalPages <= 500
+      && (data.total === undefined || Number.isSafeInteger(data.total) && data.total >= data.entries.length);
   }
   /** @param {'movie' | 'series'} domain @param {string} id @param {string} [language] */
   function detail(domain, id, language) {
@@ -384,7 +406,7 @@ async function openSource(values, context, restoring) {
     const result = search.trim()
       ? await source.search(domain, search.trim(), page)
       : await cache.load([current, 'discover', domain, page, order ?? '', term?.kind ?? '', term?.id ?? ''],
-        () => source.discover(domain, page, order, term), validPage);
+        () => source.discover(domain, page, order, term), result => validPage(result, domain));
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
       entries: result.data.entries.map(catalogEntry),
@@ -442,7 +464,8 @@ async function openSource(values, context, restoring) {
       if (kind === 'filmography' && !offset && (filter === 'movie' || filter === 'series')) {
         const source = client;
         return cache.load([current, 'filmography', filter, id], () => source.filmography(id, filter),
-          result => Array.isArray(result?.entries) && result.entries.every(validEntry));
+          result => Array.isArray(result?.entries) && result.entries.every((/** @type {any} */ entry) =>
+            validEntry(entry) && entry.domain === filter && entry.kind === filter));
       }
       if ((kind !== 'genre' && kind !== 'studio') || !filter || typeof filter !== 'object' || !('domain' in filter) ||
         (filter.domain !== 'movie' && filter.domain !== 'series') || !filter.id || !/^[1-9]\d*$/.test(filter.id)) throw new Error('unsupported');
