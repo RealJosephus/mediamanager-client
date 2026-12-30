@@ -358,11 +358,76 @@ def check_thumbnail(index, centered=False):
     raise AssertionError(f"{label} did not display its cached thumbnail")
 
 
+def clear_application_cache():
+    # Android TV can leave the shell cache-only observer waiting indefinitely.
+    # Use the per-app Settings action and check its measured size on both sides.
+    launch = adb("shell", "am", "start", "-W", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS",
+                 "-d", "package:" + package).decode()
+    assert "Status: ok" in launch, launch
+
+    def labels(node):
+        return [" ".join(value.split()) for child in node.iter("node")
+                for value in (child.get("text"), child.get("content-desc")) if value]
+
+    def settings():
+        snapshot = hierarchy(settled_gallery=True)
+        assert snapshot.get("package") in {"com.android.tv.settings", "com.google.android.tv.settings",
+                                            "com.android.settings"}, snapshot.get("package")
+        return snapshot
+
+    def selection(snapshot):
+        return [label for row in snapshot.iter("node") if row.get("focused") == "true" for label in labels(row)]
+
+    def size(snapshot):
+        # A disabled zero-size preference can lose focus. Match its own
+        # summary, never the storage, data or app size from another row.
+        for node in reversed(list(snapshot.iter("node"))):
+            fields = labels(node)
+            if "Clear cache" not in fields or "Clear data" in fields:
+                continue
+            amounts = {field for field in fields if re.fullmatch(r"[\d,.]+\s*[kMGT]?B", field, re.I)}
+            if len(amounts) == 1:
+                return amounts.pop()
+        return None
+
+    snapshot = settings()
+    assert any(label in {"MediaManager", package} for label in labels(snapshot)), labels(snapshot)
+    for _ in range(16):
+        if "Clear cache" in selection(snapshot):
+            break
+        remote("DPAD_DOWN")
+        snapshot = settings()
+    else:
+        raise AssertionError(f"Could not focus Clear cache in {labels(snapshot)}")
+    before = size(snapshot)
+    assert before and re.search(r"[1-9]", before), labels(snapshot)
+    (out / "cache-before.xml").write_bytes(ET.tostring(snapshot))
+    (out / "cache-before.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    remote("DPAD_CENTER")
+    confirmation = settings()
+    assert {"Clear cache", "OK", "Cancel"} <= set(labels(confirmation)), labels(confirmation)
+    if "Cancel" in selection(confirmation):
+        remote("DPAD_UP")
+        confirmation = settings()
+    assert "OK" in selection(confirmation) and "Clear cache" in labels(confirmation), labels(confirmation)
+    remote("DPAD_CENTER")
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        snapshot = settings()
+        after = size(snapshot)
+        if after and re.fullmatch(r"0(?:[.,]0+)?\s*B", after) and "Cancel" not in labels(snapshot):
+            (out / "cache-after.xml").write_bytes(ET.tostring(snapshot))
+            (out / "cache-after.png").write_bytes(adb("exec-out", "screencap", "-p"))
+            print("Cleared TV application cache", before, "to", after, flush=True)
+            remote("HOME")
+            return
+    raise AssertionError(f"Cache size did not reach zero in {labels(snapshot)}")
+
+
 def reopen_library(*, clear_cache=False):
     adb("shell", "am", "force-stop", package)
     if clear_cache:
-        result = adb("shell", "pm", "clear", "--cache-only", package)
-        assert result.strip() == b"Success", result
+        clear_application_cache()
     # The stock TV launcher can put its first-run shop dialog above the
     # next activity during a cold launch. Close it only while our app is
     # stopped. Never relaunch after a crash or dismiss an in-app dialog.
