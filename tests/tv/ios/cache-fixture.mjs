@@ -52,7 +52,12 @@ const server = createServer({
       }));
       return;
     }
+    case '/login.pdf':
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end('Please sign in');
+      return;
     case '/stable.pdf':
+    case '/error.pdf':
+    case '/mixed.pdf':
     case '/changed.pdf':
     case '/lost.pdf':
     case '/multipart.pdf': {
@@ -65,7 +70,9 @@ const server = createServer({
       response.writeHead(206, {
         'Content-Range': 'bytes ' + start + '-' + end + '/' + pdf.length,
         'Content-Length': end + 1 - start,
-        'Content-Type': path === '/multipart.pdf' ? 'multipart/byteranges; boundary=test' : 'application/pdf',
+        'Content-Type': path === '/multipart.pdf' ? 'multipart/byteranges; boundary=test'
+          : path === '/error.pdf' && !probe ? 'Application/Problem+JSON; charset=UTF-8'
+          : path === '/mixed.pdf' ? 'application/pdf, text/html' : 'application/pdf',
         'Last-Modified': modified,
         ...(probe || path !== '/lost.pdf' ? { ETag: !probe && path === '/changed.pdf' ? 'W/"rev2"' : 'W/"rev1"' } : {}),
       }).end(pdf.subarray(start, end + 1));

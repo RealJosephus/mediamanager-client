@@ -1,6 +1,6 @@
 import type { BookState, ReadingPhase } from '@mediamanager/app-state/reading';
 import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOptions, type FileEntry, type HttpOptions } from '@zip.js/zip.js/external';
-import type { SourceBookManifest } from '@mediamanager/plugin-sdk';
+import { singleMediaBody, singleMediaContentType, type SourceBookManifest } from '@mediamanager/plugin-sdk';
 import { readLibraryAsset, routesLibraryAsset } from './library-asset.ts';
 
 export const maxPageBytes = 64 * 1024 * 1024;
@@ -145,10 +145,6 @@ class BookHttpReader extends HttpReader {
   }
 }
 
-function multipart(response: Response) {
-  return /^multipart\/byteranges(?:\s*;|$)/i.test(response.headers.get('Content-Type')?.trim() ?? '');
-}
-
 function encoded(response: Response) {
   const encoding = response.headers.get('Content-Encoding');
   return encoding !== null && encoding.trim().toLowerCase() !== 'identity';
@@ -163,7 +159,7 @@ function bookLength(response: Response) {
 }
 
 function bookRangeSize(response: Response, range: string, sizeOnly: boolean) {
-  if (multipart(response) || encoded(response)) throw new Error('Invalid book range');
+  if (!singleMediaBody(response.headers)) throw new Error('Invalid book range');
   const length = bookLength(response);
   if (sizeOnly) {
     if (length === undefined) throw new Error('Missing book length');
@@ -215,7 +211,8 @@ function checkedBody(response: Response, signal: AbortSignal, expected: number |
 export function completeBookBody(response: Response, signal: AbortSignal, report?: ReportPhase, limit = maxArchiveBytes) {
   try {
     signal.throwIfAborted();
-    if (response.status !== 200 || response.headers.has('Content-Range') || multipart(response)) throw Error('Incomplete book');
+    if (response.status !== 200 || response.headers.has('Content-Range') ||
+      !singleMediaContentType(response.headers.get('Content-Type'))) throw Error('Incomplete book');
     const length = encoded(response) ? undefined : bookLength(response);
     if (length !== undefined && length > limit) throw Error('archive-limit');
     return checkedBody(response, signal, length, limit, report);
@@ -248,7 +245,13 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
       const response = await (probe ? probeLength(request, lifetime) : request(lifetime));
       // Some original-file endpoints ignore Range. PDF.js can consume that
       // same complete response without reissuing the signed request.
-      if (probing && book.format === 'pdf' && response.status === 200) throw new BookRangeUnavailable(response);
+      if (probing && book.format === 'pdf' && response.status === 200) {
+        if (response.headers.has('Content-Range') || !singleMediaContentType(response.headers.get('Content-Type'))) {
+          void response.body?.cancel().catch(() => undefined);
+          throw new Error('Invalid book range');
+        }
+        throw new BookRangeUnavailable(response);
+      }
       probing = false;
       // With separate size and end-record requests, zip.js uses only the
       // headers of the initial one-byte probe. Release its body on native too.

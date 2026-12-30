@@ -75,8 +75,15 @@ final class PDFRanges: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse,
-              http.mimeType?.lowercased() != "multipart/byteranges" else { completionHandler(.cancel); return }
+        guard let http = response as? HTTPURLResponse else { completionHandler(.cancel); return }
+        // Check the original header before classifying a 200 as a server
+        // without range support. An expired link must not start a full retry.
+        let contentType = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+        let mime = contentType.components(separatedBy: ";")[0].trimmingCharacters(in: .whitespaces).lowercased()
+        guard !contentType.contains(","), !mime.hasPrefix("multipart/"),
+              !["text/html", "text/xml", "application/json", "application/xml", "application/xhtml+xml",
+                "application/problem+json", "application/problem+xml"].contains(mime)
+        else { completionHandler(.cancel); return }
         let extent = http.value(forHTTPHeaderField: "Content-Range")
         if size == 0 && http.statusCode == 200 && extent == nil { unsupported = true }
         guard http.statusCode == 206,

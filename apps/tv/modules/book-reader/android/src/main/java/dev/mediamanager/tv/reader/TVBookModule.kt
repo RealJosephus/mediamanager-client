@@ -108,7 +108,8 @@ class TVBookView(context: Context, appContext: AppContext) : ExpoView(context, a
         if ((!partial && !whole) || stream == null || response.headers.values("Content-Encoding").any { !it.equals("identity", true) }
             || (partial && response.headers.values("Content-Range").size != 1)
             || (!partial && response.header("Content-Range") != null)
-            || response.headers.values("Content-Length").size > 1) {
+            || listOf("Content-Length", "Content-Type", "Content-Encoding", "ETag", "Last-Modified")
+                .any { response.headers.values(it).size > 1 }) {
             response.close()
             return denied()
         }

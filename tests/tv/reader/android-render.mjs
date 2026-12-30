@@ -28,6 +28,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
           if (rangeFault === 'missing') res.removeHeader('X-Reader-Content-Range');
           if (rangeFault === 'length') this.setHeader('Content-Length', '7');
           if (rangeFault === 'multipart') this.setHeader('Content-Type', 'multipart/byteranges; boundary=broken');
+          if (rangeFault === 'login') this.setHeader('Content-Type', 'text/html; charset=utf-8');
           if (rangeFault === 'unexpected') this.setHeader('Content-Range', 'bytes 0-225/400');
           if (rangeFault === 'partial') this.setHeader('Status', '206');
           if (rangeFault === 'version' && range !== 'bytes=0-0') this.setHeader('ETag', '"new-edition"');
@@ -142,7 +143,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     assert.ok(reads.length && reads.every(r => r.range && r.end - r.start + 1 < r.size));
   }
   id = '10'.repeat(16);
-  for (rangeFault of ['missing', 'length', 'version', 'multipart']) {
+  for (rangeFault of ['missing', 'length', 'version', 'multipart', 'login']) {
     const before = records.length;
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     await page.evaluate(() => window.tvBook.start('epub', 0, JSON.stringify({ paper: 'light', paired: false })));
@@ -152,7 +153,7 @@ test('TV reader assets render real EPUB, ZIP, RAR, 7z, TAR and password-protecte
     assert.equal(records.length - before, rangeFault === 'version' ? 2 : 1);
   }
   id = '12'.repeat(16);
-  for (rangeFault of ['length', 'unexpected', 'multipart', 'partial']) {
+  for (rangeFault of ['length', 'unexpected', 'multipart', 'partial', 'login']) {
     const before = records.length;
     await page.goto('http://127.0.0.1:' + server.address().port + '/index.html');
     await page.evaluate(() => window.tvBook.start('cbr', 0, JSON.stringify({ paper: 'light', paired: false })));

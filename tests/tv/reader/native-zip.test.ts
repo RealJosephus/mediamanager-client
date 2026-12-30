@@ -84,7 +84,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   const { openBookZip } = await import('../../../apps/web/src/book-reader-io.ts');
   const book = { id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'epub', durationKnown: true } as const;
   const requests: string[] = [];
-  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length', 'multipart', 'encoded'] as const;
+  const invalidRanges = ['ignored', 'missing-header', 'wrong-end', 'wrong-size', 'wrong-length', 'multipart', 'login', 'encoded'] as const;
   let mode: 'range' | typeof invalidRanges[number] = 'range';
   let version: string | undefined, modified: string | undefined, total = bytes.length;
   let lastBody: ReadableStream | null;
@@ -104,6 +104,7 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
     if (mode === 'wrong-length') headers.set('Content-Length', String(end - start + 2));
     if (mode === 'encoded') headers.set('Content-Encoding', 'gzip');
     if (mode === 'multipart') headers.set('Content-Type', 'multipart/byteranges; boundary=test');
+    if (mode === 'login') headers.set('Content-Type', 'application/epub+zip, text/html');
     const response = new Response(bytes.slice(start, end + 1), { status: mode === 'ignored' ? 200 : 206, headers });
     lastBody = response.body;
     return response;
@@ -206,6 +207,8 @@ test('complete book transfers require a full response and exact EOF, including a
     new Response('body', { status: 206 }),
     new Response('body', { headers: { 'Content-Range': 'bytes 0-3/4' } }),
     new Response('body', { headers: { 'Content-Type': 'multipart/byteranges; boundary=test' } }),
+    new Response('body', { headers: { 'Content-Type': 'application/problem+json' } }),
+    new Response('body', { headers: { 'Content-Type': 'application/xml' } }),
     new Response(''),
     new Response('abc', { headers: { 'Content-Length': '4' } }),
     new Response('abcd', { headers: { 'Content-Length': '3' } }),
@@ -214,10 +217,29 @@ test('complete book transfers require a full response and exact EOF, including a
   await assert.rejects(read(new Response('whole')), /archive-limit/);
   assert.equal(await read(new Response('body', { headers: { 'Content-Length': '4' } })), 'body');
   assert.equal(await read(new Response('body')), 'body');
+  assert.equal(await read(new Response('body', { headers: { 'Content-Type': 'application/pdf',
+    'Content-Encoding': 'gzip', 'Content-Length': '24' } })), 'body');
   const owner = new AbortController();
   const reader = bookHttpReader({ id: 'copy', title: 'Local', format: 'pdf', durationKnown: true,
     bytes: { size: 4, async read() { owner.abort(); return new Uint8Array(4); } } }, owner.signal);
   await assert.rejects(reader.readUint8Array(0, 4), { name: 'AbortError' });
+});
+
+test('a PDF range probe offers a full download only for an original representation', async () => {
+  const { bookHttpReader, BookRangeUnavailable } = await import('../../../apps/web/src/book-reader-io.ts');
+  for (const type of ['application/pdf', 'text/html', 'application/problem+xml']) {
+    let cancelled = false, calls = 0;
+    const body = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+    const original = new Response(body, { headers: { 'Content-Type': type } });
+    const reader = bookHttpReader({ id: 'pdf', title: 'Book', url: 'https://reader.invalid/book', format: 'pdf',
+      durationKnown: true, async fetchFile() { calls++; return original; } }, new AbortController().signal);
+    await assert.rejects(async () => reader.init?.(), (error: unknown) => type === 'application/pdf'
+      ? error instanceof BookRangeUnavailable && error.response === original
+      : error instanceof Error && error.message === 'Invalid book range');
+    assert.equal(calls, 1);
+    assert.equal(cancelled, type !== 'application/pdf');
+    await original.body?.cancel();
+  }
 });
 
 test('a stalled cross-origin book length probe times out without cancelling the reader', async t => {
