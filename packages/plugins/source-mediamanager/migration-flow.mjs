@@ -333,7 +333,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         return reconnect(next);
       });
     if (!firstRun || !decision.schema) return decision;
-    const text = [...details, ...lines].filter(line => line && !summary.includes(line)).join('\n\n');
+    const text = [data.resumable ? tr('To continue on another device within 30 minutes, open this setup again and enter the code from setup-resume.json on the original server.') : '',
+      ...details, ...lines].filter(line => line && !summary.includes(line)).join('\n\n');
     if (text.length > 8192) return show(4, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     return { ...decision, choiceButtons: true, details: { label: tr('Server details'), text } };
   }
@@ -599,15 +600,19 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const info = await status(signal);
     return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
   };
-  /** @param {string} [problem] @returns {Page} */
-  function backup(problem) {
-    const instructions = tr('Reinstalling or changing machines? Place a trusted MediaManager ZIP with the database in the server data directory as restore.zip. Keep your media separately.');
+  /** @param {string} [problem] @param {{archive?:unknown,archiveConfigured?:boolean}} [location] @returns {Page} */
+  function backup(problem, location) {
+    const instructions = location?.archiveConfigured
+      ? tr('The server uses a custom backup location. Check the file set by the administrator.') + '\nMEDIAMANAGER_RECOVERY_ARCHIVE'
+      : typeof location?.archive === 'string' && location.archive
+        ? tr('Put the backup ZIP at this path on the server, then check again.') + '\n' + clean(location.archive)
+        : tr('Reinstalling or changing machines? Place a trusted MediaManager ZIP with the database in the server data directory as restore.zip. Keep your media separately.');
     return { ...show(1, 'Restore from a backup', [problem || '', instructions, clean(context.address)], [], 'Check backup',
       async (_, signal) => {
         const info = await status(signal);
         if (info.state !== 'idle') return outcome(info);
         const result = await send({ action: 'review' }, signal);
-        if (result.problem) return backup(reason(result.problem));
+        if (result.problem) return backup(reason(result.problem), result.problem === 'backup-missing' ? info : undefined);
         return backupReview(result);
       }), details: { label: tr('Server details'), text: [
         tr('Set these paths on the server only if needed.'),

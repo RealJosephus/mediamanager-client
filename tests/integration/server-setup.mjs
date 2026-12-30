@@ -756,7 +756,8 @@ async function blankSetup(t, later) {
   const { Path } = await archive.json();
   const managed = join(work, 'replacement');
   await mkdir(managed);
-  await copyFile(Path, join(managed, 'restore.zip'));
+  const kept = join(work, 'backup.zip');
+  await copyFile(Path, kept);
   await running.close();
   const newMedia = join(work, 'new-disk');
   await rename(media, newMedia);
@@ -778,7 +779,17 @@ async function blankSetup(t, later) {
   for (const cancel of [true, false]) {
     await page.goto(url);
     await button('Restore from a backup').click();
-    if (cancel) await setupScreen(page, 'reinstall');
+    if (cancel) {
+      await setupScreen(page, 'reinstall');
+      await button('Check backup').click();
+      await steps.getByText(/Backup not found/).waitFor();
+      const expected = join(managed, 'restore.zip');
+      assert.ok((await steps.innerText()).includes(expected));
+      assert.deepEqual(attempts, ['status', 'review']);
+      assert.equal((await selected()).postgresSchema, initial);
+      await setupScreen(page, 'backup-missing');
+      await copyFile(kept, expected);
+    }
     await button('Check backup').click();
     await steps.getByRole('heading', { name: 'Media folders' }).waitFor();
     assert.equal(await field('Server folder').inputValue(), media);
@@ -794,7 +805,7 @@ async function blankSetup(t, later) {
       await setupScreen(page, 'recovery-review');
       await button('Keep the current server').click();
       await steps.getByText('The current server is unchanged.').waitFor();
-      assert.deepEqual(attempts, ['status', 'review', 'folders', 'cancel']);
+      assert.deepEqual(attempts, ['status', 'review', 'status', 'review', 'folders', 'cancel']);
     }
   }
   await button('Restore to a new instance').click();
