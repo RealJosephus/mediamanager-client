@@ -540,12 +540,24 @@ test('upstream source plays real media and persists per-account sessions', { tim
       const user = (await (await admin('Users')).json()).find(row => row.Name === name);
       assert.ok(user?.Id && user.Id !== account.userId);
       try {
+        const responses = [];
         const viewer = await plugin.connectSource({ address, username: name, password: '' }, {
           ...transport, deviceId: randomUUID(), storage: createScopedStorage(createMemoryBackend(), 'source-' + kind, 'recommendations'),
+          async fetch(input, options) {
+            const response = await transport.fetch(input, options);
+            const url = new URL(input);
+            if (url.pathname.endsWith('/Movies/Recommendations')) {
+              assert.equal(url.searchParams.get('UserId'), user.Id);
+              responses.push(await response.clone().json());
+            }
+            return response;
+          },
         });
         try {
           assert.equal(viewer.userId, user.Id);
-          await verifyMovieRecommendations(scenario, viewer, mkvTitle, title, kind === 'emby');
+          await verifyMovieRecommendations(scenario, viewer, mkvTitle, title, {
+            kind, version, responses, hidePlayed: user.Configuration?.HidePlayedInSuggestions === true,
+          });
         } finally { await viewer.signOut(); }
       } finally { await admin('Users/' + encodeURIComponent(user.Id), 'DELETE'); }
     });

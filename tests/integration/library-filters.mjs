@@ -49,7 +49,8 @@ export async function verifyMovieResume(source, id, position) {
   assert.equal(card?.position, position);
 }
 
-export async function verifyMovieRecommendations(t, source, watchedTitle, otherTitle, emby = false) {
+export async function verifyMovieRecommendations(t, source, watchedTitle, otherTitle, upstream) {
+  const emby = upstream?.kind === 'emby';
   const { revision, library } = await source.presentation({ television: false, locale: 'en-US' });
   const view = library.views.find(view => view.name === 'Movies');
   assert.equal(view.suggestionScope, emby ? 'mixed' : 'library');
@@ -61,6 +62,7 @@ export async function verifyMovieRecommendations(t, source, watchedTitle, otherT
   assert.ok(watched && other && !watched.played && !other.played);
   try {
     await source.setPlayed(watched.id, true);
+    assert.equal((await list()).entries.find(item => item.id === watched.id)?.played, true);
     const result = await source.libraryPage(revision, { ...scope, tab: 'suggestions' });
     t.diagnostic(JSON.stringify(result.suggestionGroups.map(group => [group.label, group.items.length])));
     assert.equal(result.next, null);
@@ -69,8 +71,33 @@ export async function verifyMovieRecommendations(t, source, watchedTitle, otherT
     assert.ok(result.suggestionGroups.some(group => group.id === 'latest' && group.items.length));
     const matching = result.suggestionGroups.filter(group => !['latest', 'resume'].includes(group.id)
       && group.items.some(item => item.id === other.id));
-    assert.ok(matching.some(group => group.label === 'Directed by Sam Riviera'));
-    assert.ok(!matching.some(group => group.items.some(item => item.id === watched.id)));
+    if (upstream) {
+      // Check the response from this request. A second query can pick a
+      // different set of movies, even with the same playback history.
+      assert.equal(upstream.responses.length, 1);
+      const expected = upstream.responses[0].map(group => {
+        const baseline = group.BaselineItemName;
+        const label = {
+          SimilarToRecentlyPlayed: 'Because you watched ' + baseline,
+          HasDirectorFromRecentlyPlayed: 'Directed by ' + baseline,
+        }[group.RecommendationType];
+        assert.ok(label, group.RecommendationType);
+        const ids = group.Items.filter(item => !(upstream.hidePlayed && item.UserData?.Played))
+          .map(item => item.Id);
+        return [label, [...new Set(ids)]];
+      }).filter(([, ids]) => ids.length);
+      const actual = result.suggestionGroups.filter(group => !['latest', 'resume'].includes(group.id));
+      assert.deepEqual(actual.map(group => [group.label, group.items.map(item => item.id)]), expected);
+    }
+    // Jellyfin 10.11 can supply only a similarity group. Earlier releases
+    // and Emby also include the watched title in the director's filmography.
+    if (upstream?.kind === 'jellyfin' && upstream.version.startsWith('10.11.')) {
+      assert.ok(matching.some(group => group.label === 'Because you watched ' + watchedTitle));
+    } else {
+      assert.ok(matching.some(group => group.label === 'Directed by Sam Riviera'));
+    }
+    if (!upstream || !emby && !upstream.version.startsWith('10.') || upstream.hidePlayed)
+      assert.ok(!matching.some(group => group.items.some(item => item.id === watched.id)));
   } finally {
     await source.setPlayed(watched.id, false);
   }
