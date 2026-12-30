@@ -566,6 +566,38 @@ test('season labels are localized once and a flat queue keeps its order beyond t
   assert.deepEqual(reads, [undefined, 'one']);
 });
 
+test('autoplay discards another account’s queue and stops scanning empty seasons when dismissed', async () => {
+  const current: LibraryMovie = { ...feature, id: 'one', type: 'episode', seriesId: 'show', seasonId: 's1', seasonNumber: 1 };
+  const entry = { ...current, seriesName: 'Horizon' };
+  const detail = { id: 'show', slotId: 'owner', title: 'Horizon', overview: '',
+    seasons: [1, 2, 3].map(number => ({ id: 's' + number, name: String(number), number })) };
+  const other = { detail: { ...detail, slotId: 'other' }, seasonId: 's1',
+    episodes: [entry, { ...entry, id: 'other-only' }] };
+  const owner = new AbortController();
+  const reads: string[] = [];
+  const client = {
+    async seriesSeasons(id: string, slot?: string, _selection?: unknown, signal?: AbortSignal) {
+      assert.equal(slot, 'owner');
+      assert.equal(signal, owner.signal);
+      reads.push(id);
+      return detail;
+    },
+    async seasonEpisodes(_id: string, season?: string, slot?: string, signal?: AbortSignal) {
+      assert.equal(slot, 'owner');
+      assert.equal(signal, owner.signal);
+      reads.push(season!);
+      if (season === 's1') return [entry];
+      if (season === 's2') owner.abort(Error('dismissed'));
+      return [];
+    },
+  };
+  await assert.rejects(followingEpisode(client, current, other, owner.signal), /dismissed/);
+  assert.deepEqual(reads, ['show', 's1', 's2']);
+  await assert.rejects(followingEpisode(client, current, other, owner.signal), /dismissed/);
+  assert.deepEqual(reads, ['show', 's1', 's2']);
+  await assert.rejects(playbackEpisodes({ ...client, seriesSeasons: async () => other.detail }, current), /response/);
+});
+
 test('episode transitions skip unavailable files and resolve the target season before changing provider', async () => {
   const movie: LibraryMovie = { ...feature, id: 'one', type: 'episode', seriesId: 'home', seasonNumber: 1, episodeNumber: 1 };
   const entry = { ...movie, seriesName: 'Show' };

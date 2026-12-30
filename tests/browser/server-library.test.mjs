@@ -3759,7 +3759,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const saved = new Map([[ep1Id, 0], [ep2Id, 40000000], [ep3Id, 0]]);
   const requests = [];
   let sessions = 0, holdPlayback;
-  let episodeRetry, seasonPlayed = true;
+  let episodeRetry, pendingSeason, seasonPlayed = true;
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
     res.setHeader('Access-Control-Allow-Headers', 'authorization, content-type, range');
@@ -3889,6 +3889,15 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       ] });
     } else if (url.pathname === '/media/Shows/' + seriesId + '/Episodes') {
       const season = url.searchParams.get('SeasonId');
+      if (pendingSeason && season === s1Id) {
+        const request = pendingSeason;
+        pendingSeason = undefined;
+        res.once('close', () => request.closed.resolve(res.writableFinished));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"Items":[');
+        request.started.resolve();
+        return;
+      }
       if (episodeRetry && season === s1Id) {
         if (++episodeRetry.reads === 1) return json(503, {});
         await episodeRetry.promise;
@@ -4053,13 +4062,13 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const missing = page.locator('.missing-episodes');
   const report = name => missing.getByRole('button', { name, exact: true });
   assert.equal(reportAttempts, 0);
-  const waitReport = promise => Promise.race([promise, new Promise((_, reject) => AbortSignal.timeout(10000)
-    .addEventListener('abort', () => reject(Error('Missing episode cancellation timeout'))))]);
+  const waitForEpisodeRead = promise => Promise.race([promise, new Promise((_, reject) => AbortSignal.timeout(10000)
+    .addEventListener('abort', () => reject(Error('Episode cancellation timeout'))))]);
   await report('Missing episodes').press('Enter');
-  await waitReport(reportStarted.promise);
+  await waitForEpisodeRead(reportStarted.promise);
   await missing.locator('[aria-busy=true]').waitFor();
   await report('Missing episodes').press('Enter');
-  assert.equal(await waitReport(reportClosed.promise), false);
+  assert.equal(await waitForEpisodeRead(reportClosed.promise), false);
   assert.equal(await missing.getByRole('alert').count(), 0);
   await report('Missing episodes').press('Enter');
   await report('Retry').click();
@@ -4696,6 +4705,13 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   await page.keyboard.press('Escape');
   assert.ok(await nextCard.evaluate(button => button === document.activeElement));
   // Next Up opens the episode directly, without a prior visit to the season.
+  const abandoned = { started: Promise.withResolvers(), closed: Promise.withResolvers() };
+  pendingSeason = abandoned;
+  await nextCard.click();
+  await waitForEpisodeRead(abandoned.started.promise);
+  await page.mouse.click(4, 4);
+  await page.locator('.detail-sheet').waitFor({ state: 'detached' });
+  assert.equal(await waitForEpisodeRead(abandoned.closed.promise), false);
   episodeRetry = { ...Promise.withResolvers(), reads: 0 };
   await nextCard.click();
   await episodePicker.click();

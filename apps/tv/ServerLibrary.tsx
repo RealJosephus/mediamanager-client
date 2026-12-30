@@ -688,10 +688,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
 
   function advance(main: LibraryMovie, autoplay: boolean) {
     if (!hub) return;
-    void run(async () => {
-      const result = await followingEpisode(hub, main, series);
-      const detail = result ? await hub.details(result.next.id, undefined, main.slotId)
-        : await hub.details(main.id, main.versionId, main.slotId);
+    void runCatalog(async signal => {
+      const result = await followingEpisode(hub, main, series, signal);
+      const detail = result ? await hub.details(result.next.id, undefined, main.slotId, false, undefined, signal)
+        : await hub.details(main.id, main.versionId, main.slotId, false, undefined, signal);
       return { result, detail };
     }, ({ result, detail }) => {
       setMovie(detail);

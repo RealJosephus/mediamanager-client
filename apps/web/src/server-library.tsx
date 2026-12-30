@@ -1035,34 +1035,40 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }
   }
 
-  const currentEpisodeIndex = movie && episodes ? episodes.findIndex(entry => entry.id === movie.id) : -1;
+  const sameAccount = !movie || !series?.slotId || movie.slotId === series.slotId;
+  const currentEpisodeIndex = sameAccount && movie && episodes ? episodes.findIndex(entry => entry.id === movie.id) : -1;
   const followingEpisode = currentEpisodeIndex >= 0 && episodes
     ? episodes.slice(currentEpisodeIndex + 1).find(entry => !entry.missing) : undefined;
   // Continue Watching can open an episode without visiting its series page.
   // Share the season lookup with the Next episode button, even at the end of a series.
-  const localEpisodes = useMemo(() => series && episodes
+  const localEpisodes = useMemo(() => sameAccount && series && episodes
     ? { detail: series, seasonId: flatSeries(series) ? undefined : seasonId, episodes }
-    : undefined, [series, seasonId, episodes]);
+    : undefined, [sameAccount, series, seasonId, episodes]);
   // A fresh position or watch flag does not change the season we are browsing.
   const { type, slotId, seriesId: parentId, seasonId: parentSeason, seasonNumber } = movie ?? {};
   const loadEpisodes = useMemo(() => {
     if (group || playlist || type !== 'episode' || !slotId || !parentId && !localEpisodes) return;
     const target = { type, slotId, seriesId: parentId, seasonId: parentSeason, seasonNumber } as const;
-    let pending: ReturnType<typeof playbackEpisodes> | undefined;
-    return () => pending ??= playbackEpisodes(source.current!.episodes, target, localEpisodes)
-      .catch(error => { pending = undefined; throw error; });
+    let pending: { signal?: AbortSignal; promise: ReturnType<typeof playbackEpisodes> } | undefined;
+    return (signal?: AbortSignal) => {
+      if (pending && !pending.signal?.aborted) return pending.promise;
+      const promise = playbackEpisodes(source.current!.episodes, target, localEpisodes, signal);
+      pending = { signal, promise };
+      void promise.catch(() => { if (pending?.promise === promise) pending = undefined; });
+      return promise;
+    };
   }, [group, playlist, type, slotId, parentId, parentSeason, seasonNumber, localEpisodes]);
   const episodePage = useEpisodePage(loadEpisodes, localEpisodes, movie);
   const [nextAfter, setNextAfter] = useState<{ movie: LibraryMovie; result: NonNullable<Awaited<ReturnType<typeof nextPlayable>>> }>();
   useEffect(() => {
     const active = source.current;
     if (!active || !loadEpisodes || !episodePage.value || followingEpisode || !movie) return;
-    let current = true;
+    const owner = new AbortController();
     // At a season boundary or when opened from Continue Watching the local list is incomplete.
-    void nextPlayable(active.episodes, movie, episodePage.value)
-      .then(result => { if (current && result) setNextAfter({ movie, result }); })
+    void nextPlayable(active.episodes, movie, episodePage.value, owner.signal)
+      .then(result => { if (!owner.signal.aborted && result) setNextAfter({ movie, result }); })
       .catch(() => { /* Keep playback usable when the server cannot list more episodes. */ });
-    return () => { current = false; };
+    return () => owner.abort();
   }, [movie, followingEpisode, loadEpisodes, episodePage.value]);
   const knownNext = nextAfter?.movie === movie ? nextAfter?.result : undefined;
   const nextEpisodeItem = followingEpisode ?? knownNext?.next;
@@ -1242,8 +1248,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     void run(async active => {
       await release.current?.();
       signal?.throwIfAborted();
-      if (card.kind === 'series') return readSeries(active, card.id, slot);
-      return { next: await active.call('details', card.id, card.versionId, slot) };
+      if (card.kind === 'series') return readSeries(active, card.id, slot, undefined, undefined, signal);
+      return { next: await active.call('details', card.id, card.versionId, slot, false, undefined, signal) };
     }, result => {
       setTrail(stack => [...stack, { movie, series, episodes, seasonId, merged: activeMergedEntry, episodeLink: card.kind === 'episode' }]);
       const target = 'show' in result ? result : undefined;

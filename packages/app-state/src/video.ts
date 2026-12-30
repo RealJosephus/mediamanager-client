@@ -947,18 +947,26 @@ export async function resolveEpisodeSource(client: Pick<ReturnType<typeof create
 type EpisodeSource = Pick<ReturnType<typeof createLibraryHub>, 'seriesSeasons' | 'seasonEpisodes'>;
 
 export async function playbackEpisodes(client: EpisodeSource,
-  current: Pick<LibraryMovie, 'type' | 'slotId' | 'seriesId' | 'seasonId' | 'seasonNumber'>, context?: EpisodeContext) {
+  current: Pick<LibraryMovie, 'type' | 'slotId' | 'seriesId' | 'seasonId' | 'seasonNumber'>, context?: EpisodeContext,
+  signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  // Two accounts can use the same episode and season IDs for different queues.
+  if (context?.detail.slotId && context.detail.slotId !== current.slotId) context = undefined;
   if (current.type !== 'episode' || !current.slotId || !current.seriesId && !context) return;
   if (context) return context;
-  const detail = await client.seriesSeasons(current.seriesId!, current.slotId);
+  const detail = await client.seriesSeasons(current.seriesId!, current.slotId, undefined, signal);
+  signal?.throwIfAborted();
+  if (detail.id !== current.seriesId || detail.slotId && detail.slotId !== current.slotId) throw Error('response');
   const seasonId = flatSeries(detail) ? undefined : detail.seasons.find(season => season.id === current.seasonId)?.id ??
     detail.seasons.find(season => current.seasonNumber !== undefined && season.number === current.seasonNumber)?.id;
-  const episodes = await client.seasonEpisodes(detail.id, seasonId, current.slotId);
+  const episodes = await client.seasonEpisodes(detail.id, seasonId, current.slotId, signal);
+  signal?.throwIfAborted();
   return { detail, episodes, seasonId };
 }
 
-export async function followingEpisode(client: EpisodeSource, current: LibraryMovie, context?: EpisodeContext) {
-  const list = await playbackEpisodes(client, current, context);
+export async function followingEpisode(client: EpisodeSource, current: LibraryMovie, context?: EpisodeContext, signal?: AbortSignal) {
+  const list = await playbackEpisodes(client, current, context, signal);
+  signal?.throwIfAborted();
   if (!list) return;
   const { detail, episodes, seasonId } = list;
   const index = episodes.findIndex(ep => ep.id === current.id);
@@ -970,7 +978,8 @@ export async function followingEpisode(client: EpisodeSource, current: LibraryMo
   if (seasonIndex < 0) return;
   for (const season of detail.seasons.slice(seasonIndex + 1)) {
     if (season.number === 0) continue;
-    const entries = await client.seasonEpisodes(detail.id, season.id, current.slotId);
+    const entries = await client.seasonEpisodes(detail.id, season.id, current.slotId, signal);
+    signal?.throwIfAborted();
     const first = entries.find(ep => !ep.missing && ep.id !== current.id);
     if (first) return { detail, episodes: entries, seasonId: season.id, next: first };
   }

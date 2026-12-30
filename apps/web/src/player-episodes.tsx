@@ -114,12 +114,12 @@ function EpisodeDetails({ item, current, source, busy, play, back }: Pick<Props,
   const load = !item.missing && (item.spoilerHidden ? reveal : !item.overview);
   useEffect(() => {
     if (!load) return;
-    let active = true;
+    const owner = new AbortController();
     fail(false);
-    void source.episodes.details(item.id, undefined, current.slotId, reveal)
-      .then(detail => { if (active) setExtra(detail); })
-      .catch(() => { if (active) fail(true); });
-    return () => { active = false; };
+    void source.episodes.details(item.id, undefined, current.slotId, reveal, undefined, owner.signal)
+      .then(detail => { if (!owner.signal.aborted) setExtra(detail); })
+      .catch(() => { if (!owner.signal.aborted) fail(true); });
+    return () => owner.abort();
   }, [source, current.slotId, item.id, reveal, load, attempt]);
   const detail = extra ?? item;
   const code = formatEpisodeTag(item);
@@ -167,8 +167,8 @@ export function PlayerEpisodes({ current, initial, source, busy, spoilerBlur, se
 
   const readSeason = useMemo(() => {
     if (!origin?.seasonId || season === undefined || season === origin.seasonId) return;
-    return async () => ({ detail: origin.detail, seasonId: season,
-      episodes: await source.episodes.seasonEpisodes(origin.detail.id, season, current.slotId) });
+    return async (signal: AbortSignal) => ({ detail: origin.detail, seasonId: season,
+      episodes: await source.episodes.seasonEpisodes(origin.detail.id, season, current.slotId, signal) });
   }, [origin, season, source, current.slotId]);
   const other = useEpisodePage(readSeason);
   const { value: page, failed, retry, pending } = readSeason ? other : initial;
