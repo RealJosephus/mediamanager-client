@@ -706,17 +706,12 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await mkdir(managed);
   await copyFile(Path, join(managed, 'restore.zip'));
   await running.close();
-  const replacement = join(work, 'replacement-storage.json'), newMedia = join(work, 'new-disk');
-  const sourceStorage = JSON.parse(await readFile(join(instance, 'data/plugins/node/storage.json'), 'utf8'));
-  const oldMount = sourceStorage.instances.find(row => row.config.root === media);
-  assert.ok(oldMount);
-  oldMount.config.root = newMedia;
-  await writeFile(replacement, JSON.stringify(sourceStorage), { flag: 'wx', mode: 0o600 });
+  const newMedia = join(work, 'new-disk');
   await rename(media, newMedia);
   await rename(instance, join(work, 'offline'));
   const initial = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const next = { ...env, MEDIAMANAGER_INSTANCE: join(managed, 'blank'), MEDIAMANAGER_POSTGRES_SCHEMA: initial,
-    MEDIAMANAGER_MIGRATION_WORKSPACE: managed, MEDIAMANAGER_RECOVERY_STORAGE: replacement };
+    MEDIAMANAGER_MIGRATION_WORKSPACE: managed };
   await prepareInstance(['--new', next.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', initial], next);
   schemas.push(initial);
   running = await migrationServer(t, next, managed);
@@ -733,14 +728,21 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
     await button('Restore from a backup').click();
     if (cancel) await setupScreen(page, 'reinstall');
     await button('Check backup').click();
+    await steps.getByRole('heading', { name: 'Media folders' }).waitFor();
+    assert.equal(await field('Server folder').inputValue(), media);
+    assert.equal(await button('Restore to a new instance').count(), 0);
+    if (cancel) await setupScreen(page, 'recovery-missing');
+    await field('Server folder').fill(newMedia);
+    await button('Review').click();
     await button('Restore to a new instance').waitFor();
+    assert.ok((await steps.innerText()).includes(newMedia));
     assert.ok((await steps.innerText()).includes('Database'));
     assert.equal((await selected()).postgresSchema, initial);
     if (cancel) {
       await setupScreen(page, 'recovery-review');
       await button('Keep the current server').click();
       await steps.getByText('The current server is unchanged.').waitFor();
-      assert.deepEqual(attempts, ['status', 'review', 'cancel']);
+      assert.deepEqual(attempts, ['status', 'review', 'folders', 'cancel']);
     }
   }
   await button('Restore to a new instance').click();

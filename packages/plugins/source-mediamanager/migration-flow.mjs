@@ -599,39 +599,82 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         if (info.state !== 'idle') return outcome(info);
         const result = await send({ action: 'review' }, signal);
         if (result.problem) return backup(reason(result.problem));
-        const data = result.backup;
-        if (typeof result.id !== 'string' || !result.id || !data?.options?.Database || typeof data.serverId !== 'string' ||
-          !Number.isSafeInteger(data.bytes) || !Number.isSafeInteger(data.folders) || !Number.isFinite(Date.parse(data.date))) throw Error('response');
-        reviewed = result.id;
-        const scope = [tr('Database'), data.options.Metadata && tr('Metadata'), data.options.Subtitles && tr('Subtitles'),
-          data.options.Trickplay && tr('Preview thumbnails')].filter(Boolean).join(' · ');
-        const lines = [new Date(data.date).toLocaleString(context.locale) + ' · MediaManager ' + clean(data.version),
-          scope + '\n' + tr('Media folders') + ' · ' + data.folders,
-          tr('The server will restart at this address. Your current instance stays available until you choose to switch.')];
-        const decision = show(2, 'Review', lines, [{ id: 'decision', kind: 'select', label: tr('Action'), required: true,
-          defaultValue: 'cancel', options: [{ value: 'restore', label: tr('Restore to a new instance') },
-            { value: 'cancel', label: tr('Keep the current server') }] }], 'Continue', async (values, signal) => {
-          if (values.decision === 'cancel') {
-            await send({ action: 'cancel', id: reviewed }, signal);
-            reviewed = '';
-            return show(2, 'Restore from a backup', [tr('The current server is unchanged.')]);
-          }
-          if (values.decision !== 'restore') throw Error('invalid-setting');
-          running = reviewed;
-          reviewed = '';
-          let started;
-          try { started = await send({ action: 'execute', id: running, confirm: true, maintenance: true }, signal); }
-          catch (error) {
-            if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
-            return outcome(await status(signal));
-          }
-          if (started.problem) return outcome(started);
-          if (started.id !== running || started.direction !== direction) throw Error('response');
-          return outcome(started);
-        });
-        return { ...decision, choiceButtons: true, details: { label: tr('Server details'),
-          text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
-      }), details: { label: tr('Server details'), text: 'MEDIAMANAGER_RECOVERY_ARCHIVE\nMEDIAMANAGER_RECOVERY_STORAGE\nMEDIAMANAGER_RECOVERY_KEY' } };
+        return backupReview(result);
+      }), details: { label: tr('Server details'), text: [
+        tr('Set these paths on the server only if needed.'),
+        'MEDIAMANAGER_RECOVERY_ARCHIVE · ' + tr('Backup archive'),
+        'MEDIAMANAGER_RECOVERY_STORAGE · ' + tr('Storage connections'),
+        'MEDIAMANAGER_RECOVERY_KEY · ' + tr('Original storage key'),
+      ].join('\n') } };
+  }
+  /** @param {any} result @param {boolean} [edit] @param {string} [message] @param {Values} [prior]
+   * @param {boolean} [acceptedEmpty] @returns {Page} */
+  function backupReview(result, edit = false, message = '', prior = {}, acceptedEmpty = false) {
+    const data = result.backup;
+    if (typeof result.id !== 'string' || !result.id || !data?.options?.Database || typeof data.serverId !== 'string' ||
+      !Number.isSafeInteger(data.bytes) || !Number.isSafeInteger(data.folders) || !Number.isFinite(Date.parse(data.date))) throw Error('response');
+    reviewed = result.id;
+    /** @type {(Folder & {editable:boolean})[]} */
+    const rows = data.mappings ?? [];
+    if (!Array.isArray(rows) || rows.some(row => typeof row?.root !== 'string' || !row.root ||
+      typeof row.identityRoot !== 'string' || !row.identityRoot || typeof row.editable !== 'boolean' ||
+      !['missing', 'denied', 'other-platform', 'linked', 'unavailable', 'empty', 'readable'].includes(row.status))) throw Error('response');
+    if (rows.length > 120 || rows.some(row => row.root.length > 4096 || clean(row.root) !== row.root))
+      return show(2, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
+    const editable = rows.filter(row => row.editable);
+    const missing = rows.filter(row => !['readable', 'empty'].includes(row.status));
+    const empty = rows.some(row => row.status === 'empty');
+    const scope = [tr('Database'), data.options.Metadata && tr('Metadata'), data.options.Subtitles && tr('Subtitles'),
+      data.options.Trickplay && tr('Preview thumbnails')].filter(Boolean).join(' · ');
+    const title = new Date(data.date).toLocaleString(context.locale) + ' · MediaManager ' + clean(data.version);
+    if (missing.some(row => !row.editable)) return backup([tr('Check the storage connections for this virtual folder.'),
+      ...missing.map(mediaPath), 'MEDIAMANAGER_RECOVERY_STORAGE'].join('\n'));
+    if (edit || missing.length || empty && !acceptedEmpty) {
+      /** @type {Field[]} */
+      const paths = editable.map((row, i) => ({ id: 'folder' + i, label: tr('Server folder') + (editable.length > 1 ? ' ' + (i + 1) : ''),
+        description: tr('Source') + ' · ' + clean(row.identityRoot) + '\n' + tr(row.status),
+        defaultValue: prior['folder' + i] ?? row.root, kind: 'text', required: true }));
+      if (empty) paths.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
+      return show(2, 'Media folders', [message, title, tr('Enter the folders visible to the destination service. Media stays in place. The saved connections will be read-only.'),
+        ...rows.filter(row => !row.editable).map(mediaPath)], paths, 'Review', async (values, signal) => {
+        const paths = editable.map((_, i) => String(values['folder' + i] ?? '').trim());
+        const consent = empty && values.allowEmpty === true && paths.every((path, i) => path === editable[i]?.root);
+        if (!editable.length) return backupReview(result, false, consent ? '' : reason('confirm'), values, consent);
+        const next = await send({ action: 'folders', id: reviewed, paths }, signal);
+        if (next.problem === 'changed') return backup(reason(next.problem));
+        if (next.problem) return backupReview(result, true, reason(next.problem), values);
+        return backupReview(next, false, '', {}, consent);
+      });
+    }
+    const lines = [title, scope + '\n' + tr('Media folders') + ' · ' + data.folders,
+      ...rows.map(mediaPath),
+      tr('The server will restart at this address. Your current instance stays available until you choose to switch.')];
+    const decision = show(2, 'Review', lines, [{ id: 'decision', kind: 'select', label: tr('Action'), required: true,
+      defaultValue: 'cancel', options: [{ value: 'restore', label: tr('Restore to a new instance') },
+        ...editable.length ? [{ value: 'folders', label: tr('Change media folders') }] : [],
+        { value: 'cancel', label: tr('Keep the current server') }] }], 'Continue', async (values, signal) => {
+      if (values.decision === 'folders' && editable.length) return backupReview(result, true);
+      if (values.decision === 'cancel') {
+        await send({ action: 'cancel', id: reviewed }, signal);
+        reviewed = '';
+        return show(2, 'Restore from a backup', [tr('The current server is unchanged.')]);
+      }
+      if (values.decision !== 'restore') throw Error('invalid-setting');
+      running = reviewed;
+      reviewed = '';
+      let started;
+      try { started = await send({ action: 'execute', id: running, confirm: true, maintenance: true, ...empty && { allowEmpty: true } }, signal); }
+      catch (error) {
+        if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
+        return outcome(await status(signal));
+      }
+      if (started.problem) return outcome(started);
+      if (started.id !== running || started.direction !== direction) throw Error('response');
+      return outcome(started);
+    });
+    if (!decision.schema) return decision;
+    return { ...decision, choiceButtons: true, details: { label: tr('Server details'),
+      text: 'ID · ' + clean(data.serverId) + '\n' + capacity(String(data.bytes)) } };
   }
   const page = recovering ? backup() : show(0, 'Deployment', [clean(context.address),
     tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);

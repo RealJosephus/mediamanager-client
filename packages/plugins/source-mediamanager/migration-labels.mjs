@@ -1,5 +1,10 @@
 /** @type {Record<string, readonly string[]>} */
 export default {
+  "Set these paths on the server only if needed.": ["Set these paths on the server only if needed.", "以下路径只需在有需要时在服务器端设置。", "以下路徑只需在有需要時於伺服器上設定。", "以下路徑只需在有需要時於伺服器上設定。", "必要な場合のみ、次のパスをサーバーで設定してください。", "필요한 경우에만 서버에서 다음 경로를 설정하세요.", "Legen Sie diese Pfade bei Bedarf auf dem Server fest.", "Ne définissez ces chemins sur le serveur que si nécessaire.", "Configura estas rutas en el servidor solo si es necesario.", "اضبط هذه المسارات على الخادم عند الحاجة فقط.", "יש להגדיר נתיבים אלה בשרת רק במידת הצורך."],
+  "Backup archive": ["Backup archive", "备份文件", "備份檔案", "備份檔案", "バックアップファイル", "백업 파일", "Sicherungsarchiv", "Archive de sauvegarde", "Archivo de copia de seguridad", "ملف النسخة الاحتياطية", "קובץ הגיבוי"],
+  "Storage connections": ["Storage connections", "存储连接", "儲存連線", "儲存連線", "ストレージ接続", "저장소 연결", "Speicherverbindungen", "Connexions au stockage", "Conexiones de almacenamiento", "اتصالات التخزين", "חיבורי אחסון"],
+  "Original storage key": ["Original storage key", "原服务器的存储密钥文件", "原伺服器的儲存金鑰檔", "原伺服器的儲存金鑰檔", "元のストレージ鍵ファイル", "기존 저장소 키 파일", "Ursprüngliche Schlüsseldatei für den Speicher", "Fichier de clé de stockage d’origine", "Archivo de clave de almacenamiento original", "ملف مفتاح التخزين الأصلي", "קובץ מפתח האחסון המקורי"],
+  "Change media folders": ["Change media folders", "更改媒体目录", "變更媒體資料夾", "更改媒體資料夾", "メディアフォルダーを変更", "미디어 폴더 변경", "Medienordner ändern", "Modifier les dossiers multimédias", "Cambiar carpetas multimedia", "تغيير مجلدات الوسائط", "שינוי תיקיות המדיה"],
   "Resume setup": ["Resume setup", "继续设置", "繼續設定", "繼續設定", "設定を再開", "설정 재개", "Einrichtung fortsetzen", "Reprendre la configuration", "Reanudar la configuración", "متابعة الإعداد", "המשך ההגדרה"],
   "Resume code": ["Resume code", "接续码", "接續碼", "接續碼", "再開コード", "재개 코드", "Fortsetzungscode", "Code de reprise", "Código de reanudación", "رمز المتابعة", "קוד להמשך"],
   "Check result": ["Check result", "查看结果", "查看結果", "查看結果", "結果を確認", "결과 확인", "Ergebnis prüfen", "Vérifier le résultat", "Comprobar el resultado", "التحقق من النتيجة", "בדיקת התוצאה"],
