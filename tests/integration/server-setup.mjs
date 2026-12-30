@@ -508,6 +508,48 @@ test('closing setup after restoring mounts releases the import owned by its temp
   assert.deepEqual(sent, ['status', 'recheck', 'acknowledge']);
 });
 
+test('a lost activation response verifies the address before sign-in and keeps the previous server on failure', async () => {
+  const signal = new AbortController().signal;
+  for (const recovery of ['rollback', 'port']) {
+    const direction = 'from-jellyfin', id = randomUUID(), serverId = randomUUID(), sent = [];
+    const receipt = { output: '/ready', schema: 'imported', serverId, verified: true, storage: '/ready.storage.json' };
+    let attempts = 0;
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (body.action === 'activate') throw Error('request');
+      if (body.action === 'acknowledge') return { state: 'idle' };
+      assert.equal(body.action, 'status');
+      if (attempts) return { id, direction, state: 'failed', receipt, problem: 'startup' };
+      return { id, direction, state: 'done', receipt, resumable: true,
+        activation: { serverId, serverName: 'Imported', httpPort: 8097, previous: '/previous' } };
+    }, true, undefined, async expected => {
+      assert.equal(expected, serverId);
+      attempts++;
+      if (recovery === 'rollback') return 'previous';
+      if (attempts <= 20) throw Error('request');
+      return 'ready';
+    });
+    await flow.submit({ location: 'local' }, signal);
+    let page = await flow.submit({ decision: 'switch' }, signal);
+    while (page.pollIntervalMs && attempts < 22) page = await flow.poll(signal);
+    assert.equal(page.returnToSignIn, undefined);
+    assert.equal(page.pollIntervalMs, undefined);
+    if (recovery === 'rollback') {
+      assert.match(page.description, /Switch failed.*previous server.*\/ready/s);
+      assert.equal(page.submitLabel, undefined);
+      assert.deepEqual(sent, ['status', 'activate', 'status']);
+    } else {
+      assert.match(page.description, /address and port.*8097.*\/previous.*save changes/s);
+      assert.ok(page.description.includes(serverId));
+      assert.doesNotMatch(page.description, /sign in with a Jellyfin account/);
+      const verified = await flow.submit({}, signal);
+      assert.equal(verified.returnToSignIn, true);
+      assert.deepEqual(sent, ['status', 'activate']);
+    }
+    await flow.dispose();
+  }
+});
+
 test('a failed switch keeps the verified import location out of the retry path', async () => {
   const direction = 'from-emby', id = randomUUID();
   const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
@@ -1041,8 +1083,44 @@ async function blankSetup(t, later) {
   await setupScreen(page, 'recovery-switch');
   assert.equal((await selected()).postgresSchema, initial);
   assert.match(await steps.innerText(), /account and password from the backup/);
-  await button('Switch and sign in').click();
+  // Lose the response after the real switch commits. During the first
+  // public probe, route this address to an unrelated, live installation.
+  const otherSchema = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
+  const other = { ...env, MEDIAMANAGER_INSTANCE: join(work, 'other'), MEDIAMANAGER_POSTGRES_SCHEMA: otherSchema };
+  await prepareInstance(['--new', other.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', otherSchema], other);
+  schemas.push(otherSchema);
+  const unrelated = await migrationServer(t, other);
   const login = page.getByRole('button', { name: 'Sign in', exact: true });
+  try {
+    assert.notEqual(unrelated.info.Id, running.info.Id);
+    assert.notEqual(unrelated.info.Id, ServerId);
+    const sent = writes.length;
+    await page.route(address => address.pathname === '/Startup/Import', async route => {
+      assert.equal(route.request().postDataJSON().action, 'activate');
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      assert.equal((await response.json()).state, 'switching');
+      await route.abort('connectionreset');
+    }, { times: 1 });
+    await page.route(address => address.pathname === '/System/Info/Public', async route => {
+      assert.equal(route.request().method(), 'GET');
+      assert.equal(route.request().postData(), null);
+      assert.doesNotMatch(route.request().headers().authorization ?? '', /\bToken\s*=/i);
+      const response = await route.fetch({ url: unrelated.base + '/System/Info/Public' });
+      assert.equal((await response.json()).Id, unrelated.info.Id);
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await button('Switch and sign in').click();
+    await steps.getByText(/Do not enter your password/).waitFor();
+    const warning = await steps.innerText();
+    assert.ok(warning.includes(ServerId));
+    assert.match(warning, /save changes made since the switch/);
+    assert.doesNotMatch(warning, /sign in with the account and password/);
+    assert.equal(await login.count(), 0);
+    assert.deepEqual(writes.slice(sent), ['/Startup/Import']);
+    await setupScreen(page, 'recovery-wrong-server');
+  } finally { await unrelated.close(); }
+  await button('Check progress').click();
   await login.waitFor({ timeout: 40000 });
   const target = await selected();
   await assert.rejects(readFile(resumeFile), { code: 'ENOENT' });

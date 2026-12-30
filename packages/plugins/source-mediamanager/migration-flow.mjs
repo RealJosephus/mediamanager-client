@@ -366,8 +366,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
           return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
         if (reply && (reply.id !== running || reply.state !== 'switching')) return outcome(data, reason(reply.problem));
         completed = '';
+        // A probe may reach a different installation after a port or routing
+        // change. Do not mix a credential prompt with an identity warning.
         const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
-          signIn(result.restoredServerId), actions, ...details,
+          firstRun && probe ? '' : signIn(result.restoredServerId), actions, ...details,
           tr('Keep both instances. Before switching back, save changes made since the switch.')]);
         if (!firstRun || !probe) return next;
         switching = { expected: target.serverId, page: next, attempts: 0 };
@@ -814,7 +816,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       const current = switching;
       const state = await probe(current.expected, signal).catch(() => undefined);
       if (signal.aborted) throw Error('aborted');
-      if (state === 'ready') return { title: tr('Verification complete'), returnToSignIn: true };
+      if (state === 'ready') {
+        switching = undefined;
+        return { title: tr('Verification complete'), returnToSignIn: true };
+      }
       if (state === 'other' || ++current.attempts >= 20) {
         const message = state === 'other'
           ? tr('This address is serving a different server or setup is incomplete. Do not enter your password.')
@@ -826,7 +831,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       }
       if (state === 'previous' && current.attempts > 2) {
         const previous = await status(signal);
-        if (previous.state === 'failed' && previous.problem !== 'active') return outcome(previous);
+        if (previous.state === 'failed' && previous.problem !== 'active') {
+          switching = undefined;
+          return outcome(previous);
+        }
         if (previous.state === 'done' && previous.activation?.serverId === current.expected) {
           switching = undefined;
           return outcome(previous, tr('The current server is unchanged.'));
