@@ -959,7 +959,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     seasonEpisodes: client.seasonEpisodes,
     missingEpisodes: client.missingEpisodes,
     /** @param {number} offset */
-    nextUp: offset => client.nextUp(offset),
+    nextUp: client.nextUp,
     details: client.details,
     receiverMedia: client.receiverMedia,
     receiverPreview: client.receiverPreview,

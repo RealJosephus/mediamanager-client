@@ -20,8 +20,8 @@ catalog scope. Sources without this method use the existing title search and
 the same provider ID checks. Normal shelf browsing is independent of this hook.
 
 The final optional argument to `browseMovies`, `browseSeries`, `browseTrending`,
-`catalogDetails`, `matchCatalog`, `details`, `seriesSeasons`, `seasonEpisodes` and
-`videoExtras` is an operation-local abort signal. Forward
+`catalogDetails`, `matchCatalog`, `details`, `seriesSeasons`, `seasonEpisodes`,
+`missingEpisodes`, `nextUp` and `videoExtras` is an operation-local abort signal. Forward
 it to the transport and check it before publishing results or writing cache
 entries. When several callers share a request, keep it alive for the remaining
 callers and release it as soon as the last caller cancels.

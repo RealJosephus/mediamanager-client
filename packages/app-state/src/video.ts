@@ -699,14 +699,15 @@ export function useMissingEpisodes(client: MissingEpisodeClient, series: Library
   const visible = expanded && !!series.missingEpisodeScope && !!slot;
   useEffect(() => {
     if (!visible || !slot) return;
-    let active = true;
+    const owner = new AbortController();
+    const { signal } = owner;
     const read = async () => {
       let start = offset;
-      while (active) {
+      while (!signal.aborted) {
         const page = await client.missingEpisodes(slot, id, {
           seasonId: scope, includeSpecials: specialsOnly || specials, includeUnaired: upcoming, offset: start,
-        });
-        if (!active) return;
+        }, signal);
+        if (signal.aborted) return;
         if (page.entries.length || page.next == null) {
           receive({ revision, page });
           return;
@@ -715,8 +716,8 @@ export function useMissingEpisodes(client: MissingEpisodeClient, series: Library
         start = page.next;
       }
     };
-    void read().catch(() => { if (active) receive({ revision }); });
-    return () => { active = false; };
+    void read().catch(() => { if (!signal.aborted) receive({ revision }); });
+    return () => owner.abort();
   }, [client, slot, id, visible, revision, scope, specialsOnly, specials, upcoming, offset]);
   const current = visible && result?.revision === revision ? result : undefined;
   const page = current?.page, next = page?.next;

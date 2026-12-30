@@ -3029,7 +3029,7 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
   async function hold(signal?: AbortSignal) {
     assert.ok(signal);
     signals.push(signal);
-    if (signals.length === 8) ready.resolve();
+    if (signals.length === 10) ready.resolve();
     await finish.promise;
     return { entries: [row], next: null };
   }
@@ -3048,6 +3048,8 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
         },
         async seriesSeasons(id, signal) { await hold(signal); return { ...row, id, seasons: [] }; },
         async seasonEpisodes(_id, _season, _language, signal) { await hold(signal); return []; },
+        async nextUp(_offset, signal) { await hold(signal); return { entries: [], next: null }; },
+        async missingEpisodes(_id, _query, signal) { await hold(signal); return { entries: [], next: null }; },
         async videoExtras(_id, _kind, _offset, _filter, signal) { await hold(signal); return { entries: [], next: null }; },
         async matchCatalog(_domain, _ids, offset, signal) {
           if (!offset) return { entries: [{ ...row, id: 'partial' }], next: 1, total: 2 };
@@ -3065,6 +3067,8 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
     hub.browseMerged('movie', 'old', {}, signal), hub.resolvePlayableSources(query, signal),
     hub.details('movie', 'main', slotId, false, undefined, signal), hub.seriesSeasons('show', slotId, undefined, signal),
     hub.seasonEpisodes('show', 'season', slotId, signal), hub.videoExtras(slotId, 'person', 'filmography', 0, 'series', signal),
+    hub.nextUp(0, slotId, signal),
+    hub.missingEpisodes(slotId, 'show', { offset: 0, includeSpecials: false, includeUnaired: false }, signal),
   ].map(task => assert.rejects(task, /superseded/));
   await ready.promise;
   owner.abort(Error('superseded'));
@@ -3072,7 +3076,7 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
   assert.ok(signals.every(request => request.aborted));
   await assert.rejects(hub.browseMerged('series', 'old', {}, signal), /superseded/);
   await assert.rejects(hub.details('movie', 'main', slotId, false, undefined, signal), /superseded/);
-  assert.equal(signals.length, 8);
+  assert.equal(signals.length, 10);
   await hub.browseMerged('movie', 'fresh');
   finish.resolve();
   await new Promise(resolve => setImmediate(resolve));

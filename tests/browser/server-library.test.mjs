@@ -3747,6 +3747,7 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const playlist = { Id: 'c'.repeat(32), Type: 'Playlist', Name: 'Screening order', IsFolder: true, Etag: 'festival-2026' };
   const screeningOrder = [ep2Id, ep1Id, ep1Id, ep3Id, ep2Id];
   let reportAttempts = 0;
+  const reportStarted = Promise.withResolvers(), reportClosed = Promise.withResolvers();
   const finalStop = Promise.withResolvers(), refreshing = Promise.withResolvers();
   const releaseStop = Promise.withResolvers(), releaseViews = Promise.withResolvers();
   t.after(() => { releaseStop.resolve(); releaseViews.resolve(); });
@@ -3788,7 +3789,14 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
       return;
     }
     if (url.pathname === '/media/emby/Shows/Missing') {
-      if (!reportAttempts++) return json(503, {});
+      if (++reportAttempts === 1) {
+        res.once('close', () => reportClosed.resolve(res.writableFinished));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"Items":[');
+        reportStarted.resolve();
+        return;
+      }
+      if (reportAttempts === 2) return json(503, {});
       const start = Number(url.searchParams.get('StartIndex'));
       const next = url.searchParams.get('IncludeUnaired') === 'true';
       const gap = { ParentIndexNumber: 1, IndexNumber: 4, Name: 'The lost shuttle', Overview: 'The voyage continues.' };
@@ -4045,6 +4053,14 @@ for (const fromPlaylist of [false, true]) test(fromPlaylist
   const missing = page.locator('.missing-episodes');
   const report = name => missing.getByRole('button', { name, exact: true });
   assert.equal(reportAttempts, 0);
+  const waitReport = promise => Promise.race([promise, new Promise((_, reject) => AbortSignal.timeout(10000)
+    .addEventListener('abort', () => reject(Error('Missing episode cancellation timeout'))))]);
+  await report('Missing episodes').press('Enter');
+  await waitReport(reportStarted.promise);
+  await missing.locator('[aria-busy=true]').waitFor();
+  await report('Missing episodes').press('Enter');
+  assert.equal(await waitReport(reportClosed.promise), false);
+  assert.equal(await missing.getByRole('alert').count(), 0);
   await report('Missing episodes').press('Enter');
   await report('Retry').click();
   await missing.getByText('The voyage continues.').waitFor();

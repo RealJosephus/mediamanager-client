@@ -412,7 +412,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     refresh?: MergedBrowseResult['loaded'], signal?: AbortSignal): Promise<Catalog> {
     if (!slotId && (kind === 'next' || kind === 'resume')) return { entries: [], next: null };
     if (kind === 'next') {
-      const { entries, next } = await target.nextUp(offset, slotId);
+      const { entries, next } = await target.nextUp(offset, slotId, signal);
       return { next, entries: entries.map(entry => ({ key: `${slotId}:${entry.id}`, id: entry.id, kind: 'episode',
         title: episodeHeading(entry).text, slotId: slotId || undefined })) };
     }

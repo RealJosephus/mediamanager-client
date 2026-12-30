@@ -3410,10 +3410,11 @@ export function createLibraryHub(
       return { ...show, slotId: runtime.slot.slotId, ...!runtime.session.setPlayed && { canSetPlayed: false } };
     },
 
-    async missingEpisodes(slotId: string, seriesId: string, query: import('@mediamanager/plugin-sdk').SourceMissingEpisodeQuery) {
+    async missingEpisodes(slotId: string, seriesId: string, query: import('@mediamanager/plugin-sdk').SourceMissingEpisodeQuery,
+      owner?: AbortSignal) {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.missingEpisodes) throw Error('unsupported');
-      const page = await withPersonalAccess(slotId, 'online', () => runtime.session.missingEpisodes!(seriesId, query));
+      const page = await readVideoPage(slotId, 'online', owner, signal => runtime.session.missingEpisodes!(seriesId, query, signal));
       if (requirePlayable(slotId) !== runtime) throw Error('configuration-changed');
       if (!page || !Array.isArray(page.entries) || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= query.offset))
         throw Error('response');
@@ -3429,11 +3430,13 @@ export function createLibraryHub(
       return entries;
     },
 
-    async nextUp(offset: number, slotId?: string): Promise<LibraryNextUpPage> {
+    async nextUp(offset: number, slotId?: string, owner?: AbortSignal): Promise<LibraryNextUpPage> {
       const runtime = requirePlayable(slotId);
       if (!isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
       if (!runtime.session.nextUp) throw new Error('unsupported');
-      return withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.nextUp!(offset));
+      const page = await readVideoPage(runtime.slot.slotId, 'online', owner, signal => runtime.session.nextUp!(offset, signal));
+      if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
+      return page;
     },
 
     async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter, owner?: AbortSignal) {

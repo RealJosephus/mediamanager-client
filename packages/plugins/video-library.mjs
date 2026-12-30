@@ -254,13 +254,14 @@ export function videoLibrary(options) {
     });
   }
   /** @type {NonNullable<Session['nextUp']>} */
-  async function nextUp(offset) {
+  async function nextUp(offset, signal) {
     const query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds,CanDownload',
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
     // The full library includes older series, even when the home shelf has a date cutoff.
     if (variant) query.set('LegacyNextUp', 'true');
     else if (model?.settings.enableRewatching !== undefined) query.set('EnableRewatching', String(model.settings.enableRewatching));
-    const page = cardPage(await get('Shows/NextUp?' + query), offset, pageSize, row => card(row, false, true));
+    const page = cardPage(await get('Shows/NextUp?' + query, signal), offset, pageSize, row => card(row, false, true));
+    signal?.throwIfAborted();
     return { ...page, entries: page.entries.map(entry => episode(entry)) };
   }
   /** @type {NonNullable<Session['seriesSeasons']>} */
@@ -282,7 +283,7 @@ export function videoLibrary(options) {
       }) };
   }
   /** @type {NonNullable<Session['missingEpisodes']>} */
-  async function missingEpisodes(seriesId, { seasonId, includeSpecials, includeUnaired, offset }) {
+  async function missingEpisodes(seriesId, { seasonId, includeSpecials, includeUnaired, offset }, signal) {
     if (!missingEpisodeScope || seasonId !== undefined && missingEpisodeScope !== 'series-and-season') throw Error('unsupported');
     const id = pathId(seriesId);
     if (seasonId !== undefined) pathId(seasonId);
@@ -300,7 +301,8 @@ export function videoLibrary(options) {
       params.set('IsMissing', 'true');
     }
     const endpoint = native ? 'emby/Shows/Missing' : variant ? 'Shows/Missing' : 'Shows/' + id + '/Episodes';
-    const page = await get(endpoint + '?' + params);
+    const page = await get(endpoint + '?' + params, signal);
+    signal?.throwIfAborted();
     const rows = list(page.Items), total = count(page.TotalRecordCount), end = offset + rows.length;
     if (page.StartIndex != null && page.StartIndex !== offset || !Number.isSafeInteger(end) || rows.length > pageSize
       || !rows.length && total !== undefined && offset < total) throw Error('response');

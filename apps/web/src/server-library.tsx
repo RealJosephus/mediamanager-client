@@ -568,7 +568,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (!worker) return;
       if (showId) {
         const { show, season, list } = await readSeries(worker, showId, scopedSlotId, seasonId ? { id: seasonId } : undefined,
-          activeMergedEntry?.domain === 'series' ? activeMergedEntry : undefined);
+          activeMergedEntry?.domain === 'series' ? activeMergedEntry : undefined, signal);
         if (active) { setSeries(show); setSeasonId(season); setEpisodes(list); }
       } else if (mergedView) {
         const domain = section === 'shows' ? 'series' : 'movie';
@@ -585,7 +585,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         const result = await refreshVisiblePages(offset => worker.call('browseBooks', bookSearch, offset, scopedSlotId), rowId, visiblePages, cancelled);
         if (active) setBookPage({ ...result, slotId: scopedSlotId });
       } else if (section === 'nextUp') {
-        const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId), rowId, visiblePages, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId, signal), rowId, visiblePages, cancelled);
         if (active) setNextUpPage(result);
       } else if (section === 'shows') {
         const result = await refreshVisiblePages(offset => worker.call('browseSeries', seriesSearch, offset, scopedSlotId, signal), rowId, visiblePages, cancelled);
@@ -832,7 +832,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   function browseNextUp(offset = 0, targetSlotId = activeSlotId) {
-    browse(offset, active => active.call('nextUp', offset, targetSlotId), result => {
+    browse(offset, (active, signal) => active.call('nextUp', offset, targetSlotId, signal), result => {
       setSection('nextUp');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
       setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
