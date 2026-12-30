@@ -14,6 +14,7 @@ import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/
 import { migrationServer } from './migration-server.mjs';
 import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
+import { watchHandoff } from './handoff-space.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
@@ -413,7 +414,16 @@ async function roundTrip(t, populated) {
     }
     let flow, ticket;
     try {
-      if (populated) return inbound ? await importInBrowser(server.base, again) : await handBackInBrowser(server.base);
+      if (populated) {
+        const stop = await watchHandoff(workspace, artwork, again ? 'emby-reinstall' : inbound ? 'emby-in' : 'emby-out');
+        let completed = false;
+        try {
+          if (inbound) await importInBrowser(server.base, again);
+          else await handBackInBrowser(server.base);
+          completed = true;
+        } finally { await stop(completed); }
+        return;
+      }
       const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: oldPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));

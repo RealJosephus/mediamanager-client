@@ -13,6 +13,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
+import { watchHandoff } from './handoff-space.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
@@ -1254,6 +1255,7 @@ test('production setup from the client survives a stopped database export and a 
       .match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]) : 0;
     if (inbound) assert.ok(port > 0);
     const { base, close, info } = await migrationServer(t, source, inbound ? work : undefined, port);
+    let stopSampling, completed = false;
     assert.equal(info.StartupWizardCompleted, !inbound);
     const endpoint = inbound ? '/Startup/Import' : '/System/Migrations';
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
@@ -1356,6 +1358,8 @@ test('production setup from the client survives a stopped database export and a 
         await steps.getByRole('switch', { name: /allow only one server/ }).click();
       }
       await steps.getByRole('switch', { name: !receiver && !inbound ? /Stop MediaManager and hand over/ : /I approve a brief outage/ }).click();
+      if (!receiver) stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),
+        inbound ? 'jellyfin-in' : 'jellyfin-out');
       await button('Start migration').click();
       try { await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 }); }
       catch (error) {
@@ -1424,16 +1428,18 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(login.ServerId, seed.serverId);
         assert.equal(login.User.Id, userId);
         assert.equal(login.User.Policy.IsAdministrator, true);
+        completed = true;
         return next;
       }
       assert.match(await steps.innerText(), /MediaManager has stopped writing/);
       assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
       await setupScreen(page, 'jellyfin-return-complete');
       await button('Done').click();
+      completed = true;
       return join(work, name, 'instance');
     } finally {
-      await page.close();
-      await close();
+      try { await stopSampling?.(completed); }
+      finally { await page.close(); await close(); }
     }
   }
   // Run the independent transfer before handing off the local installation.

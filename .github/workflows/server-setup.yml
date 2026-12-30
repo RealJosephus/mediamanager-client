@@ -17,6 +17,7 @@ on:
       - 'tests/integration/server-setup.mjs'
       - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
+      - 'tests/integration/handoff-space.mjs'
       - 'tests/integration/migration-server.mjs'
       - 'tests/integration/ssh-receiver.mjs'
   workflow_dispatch:
