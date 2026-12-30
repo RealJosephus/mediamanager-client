@@ -58,7 +58,7 @@ export interface FieldControls {
     field?: UiSchemaField; multiline?: boolean }>;
   Choices: ComponentType<{ label: string; choices: readonly UiSchemaOption[]; selected: readonly string[]; preferred?: boolean;
     disabled: boolean } & ({ multiple?: false; choose(value: string): void } | { multiple: true; choose(values: string[]): void })>;
-  Dialog: ComponentType<{ label: string; alert?: boolean; cancel(): void; children: ReactNode }>;
+  Dialog: ComponentType<{ label: string; alert?: boolean; focusKey?: string; cancel(): void; children: ReactNode }>;
   Picture: ComponentType<{ source: string; label: string; loaded(): void; failed(): void }>;
   importAttachment(field: UiSchemaField, signal: AbortSignal): Promise<string | undefined>;
   importLabel?: string;
@@ -266,7 +266,8 @@ function PathField({ controls: { Group, Choices, Button, Notice, Dialog }, field
       <Notice text={typeof value === 'string' && value ? value : chooseFile ? t('fields:noFile') : t('fields:noDirectory')} />
       <Button label={chooseFile ? t('fields:browseFiles') : t('fields:browse')} disabled={disabled || !browse} press={() => void visit([])} />
       {!browse && <Notice text={t('fields:cannotBrowse')} />}
-      {(entries || loading || error) && <Dialog label={label} cancel={close}>
+      {(entries || loading || error) && <Dialog label={label} cancel={close}
+        focusKey={!loading && !disabled && !error && (canOpen || canChoose || current) ? current?.value ?? '' : undefined}>
         <Notice label={t('fields:location')} text={current?.value ?? t('fields:available')} />
         {!!folders?.length && <Choices label={t('fields:open')} choices={folders} selected={[]} disabled={disabled || loading} preferred={canOpen}
           choose={id => { const entry = folders.find(item => item.value === id && !item.disabled); if (entry) void visit([...trail, entry]); }} />}

@@ -26,7 +26,12 @@ type NativeForm = {
 };
 type FocusTarget = RefObject<(PressableInstance & { requestTVFocus?(): void }) | null>;
 const FormContext = createContext<NativeForm & { lastButton?: RefObject<FocusTarget | null> }>({});
-const DialogReady = createContext(true);
+const DialogFocus = createContext<{ ready: boolean; enter?: () => void }>({ ready: true });
+
+function useDialogFocus(preferred = false) {
+  const { ready, enter } = useContext(DialogFocus);
+  return { preferred: ready && preferred, focusable: !enter || preferred, onFocus: preferred ? enter : undefined };
+}
 const ink = (light?: boolean) => light ? 'text-admin-ink text-xl' : 'text-ink text-xl';
 
 async function savedRules(scope: string, field: UiSchemaField) {
@@ -124,8 +129,9 @@ const controls = {
   Button: function Button({ press, ...props }) {
     const { light, lastButton } = useContext(FormContext);
     const ref = useRef<PressableInstance>(null);
-    const ready = useContext(DialogReady);
-    return <Action ref={ref} light={light} {...props} preferred={ready && props.preferred} press={() => {
+    const focus = useDialogFocus(props.preferred);
+    // Replace the previously focused Cancel view when a listing becomes available.
+    return <Action key={appleTV && props.preferred ? 'preferred' : 'regular'} ref={ref} light={light} {...props} {...focus} press={() => {
       if (lastButton) lastButton.current = ref;
       press();
     }} />;
@@ -133,7 +139,7 @@ const controls = {
   Switch: function Switch(props) { return <Action light={useContext(FormContext).light} toggle {...props} />; },
   Choices: function Choices(props: ChoiceProps) {
     const { label, selected, choices, disabled } = props;
-    const ready = useContext(DialogReady);
+    const focus = useDialogFocus(props.preferred);
     const searchable = choices.length >= 10 || choices.some(row => row.keywords);
     const { light } = useContext(FormContext), t = useMessages();
     const [draft, setDraft] = useState<readonly string[]>();
@@ -149,13 +155,6 @@ const controls = {
     // Offer exactly the saved choice until UIKit enters the list.
     const [entering, setEntering] = useState(false);
     const enteringChoice = entering && !!initial;
-    useEffect(() => {
-      // The directory can arrive after tvOS already focused Cancel. Move
-      // once when the preferred action becomes available in the dialog.
-      if (!appleTV || !ready || !props.preferred || disabled || !initial || draft || !dismissed) return;
-      const frame = requestAnimationFrame(() => trigger.current?.requestTVFocus?.());
-      return () => cancelAnimationFrame(frame);
-    }, [ready, props.preferred, disabled, initial?.value, draft, dismissed]);
     function close() {
       restoring.current = true;
       setDraft(undefined);
@@ -175,7 +174,7 @@ const controls = {
       setDraft(current => current?.includes(value) ? current.filter(item => item !== value) : [...current ?? [], value]);
     }
     return <View className="gap-2">
-      <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light} preferred={ready && props.preferred}
+      <Action ref={trigger} label={label + ' · ' + (summary || t('common:choose'))} light={light} {...focus}
         disabled={disabled || !initial} press={() => {
           restoring.current = false;
           if (appleTV) { setDismissed(false); setEntering(true); }
@@ -254,12 +253,16 @@ const controls = {
       </View>}
     </View>;
   },
-  Dialog: function FieldDialog({ label, cancel, children }) {
+  Dialog: function FieldDialog({ label, cancel, children, focusKey }) {
     const { light, lastButton } = useContext(FormContext);
     const opener = useRef(lastButton?.current);
     // Android requests preferred focus only on a false-to-true transition.
     // A cached listing may arrive before the new modal owns the window.
     const [ready, setReady] = useState(false);
+    // UIKit remembers Cancel while the directory loads. Offer only the preferred
+    // action on entry, then allow normal navigation, including nested dismissals.
+    const [entered, setEntered] = useState<string>();
+    const enter = appleTV && focusKey !== undefined && focusKey !== entered ? () => setEntered(focusKey) : undefined;
     useEffect(() => () => {
       requestAnimationFrame(() => opener.current?.current?.requestTVFocus?.());
     }, []);
@@ -269,7 +272,7 @@ const controls = {
           style={{ maxHeight: '85%', minWidth: '40%', maxWidth: '85%', backgroundColor: light ? '#fff' : '#1a1a1c', padding: 24, borderRadius: 16 }}>
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 12, padding: 4 }}>
             <Text accessibilityRole="header" className={light ? 'text-black text-xl' : 'text-white text-xl'}>{label}</Text>
-            <DialogReady.Provider value={ready}>{children}</DialogReady.Provider>
+            <DialogFocus.Provider value={{ ready, enter }}>{children}</DialogFocus.Provider>
           </ScrollView>
         </TVFocusGuideView>
       </View>

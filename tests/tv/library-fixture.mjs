@@ -263,6 +263,8 @@ const server = createServer(async (req, res) => {
   } });
   if (path === 'Environment/Drives' && req.method === 'GET') {
     record();
+    // Let the modal present with only Cancel before publishing the root listing.
+    await new Promise(resolve => setTimeout(resolve, 600));
     return json(200, [{ Type: 'Directory', Name: 'Key store', Path: '/keys' }]);
   }
   if (path === 'Environment/DirectoryContents' && req.method === 'GET') {
