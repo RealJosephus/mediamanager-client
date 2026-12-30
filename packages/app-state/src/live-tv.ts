@@ -88,13 +88,13 @@ function useAiringCopy(api: LiveTvLibrary, slotId: string, airing: SourceEpgProg
   const [result, receive] = useState<{ lookup: NonNullable<typeof lookup>; copy?: SourceRecordingEntry; failed?: boolean }>();
   useEffect(() => {
     if (!lookup) { receive(undefined); return; }
-    let active = true;
-    void lookup.api.recordingForProgram(lookup.slotId, lookup.airing).then(copy => {
-      if (active) receive({ lookup, copy });
+    const owner = new AbortController();
+    void lookup.api.recordingForProgram(lookup.slotId, lookup.airing, owner.signal).then(copy => {
+      if (!owner.signal.aborted) receive({ lookup, copy });
     }, reason => {
-      if (active) receive({ lookup, failed: !(reason instanceof Error && ['forbidden', 'broadcast-changed'].includes(reason.message)) });
+      if (!owner.signal.aborted) receive({ lookup, failed: !(reason instanceof Error && ['forbidden', 'broadcast-changed'].includes(reason.message)) });
     });
-    return () => { active = false; };
+    return () => owner.abort();
   }, [lookup]);
   if (!lookup || result?.lookup !== lookup) return;
   return result.failed ? { retry: () => retry(value => value + 1) } : { copy: result.copy };
@@ -151,7 +151,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const [days, setDays] = useState<readonly string[]>([]);
   const staleTimer = useRef(false);
   const [setup, setSetup] = useState<RecordingSetup>();
-  const setupVersion = useRef(0);
+  const setupRead = useRef<AbortController>(undefined);
   const settings = timer ?? setup?.defaults;
   const switches = seriesOptions.flatMap(([field, label]) => {
     if (!settings?.series || settings[field] === undefined) return [];
@@ -218,20 +218,20 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   const calendar = useMemo(() => range && guideDates(range, anchor, formats.date), [range, anchor, formats]);
   useEffect(() => {
     if (!calendarOpen) return;
-    let active = true;
+    const owner = new AbortController();
     setDateError(false);
-    void api.liveGuideRange(slotId).then(value => {
-      if (active) setRange(value);
+    void api.liveGuideRange(slotId, owner.signal).then(value => {
+      if (!owner.signal.aborted) setRange(value);
     }, () => {
-      if (active) { setRange(undefined); setDateError(true); }
+      if (!owner.signal.aborted) { setRange(undefined); setDateError(true); }
     });
-    return () => { active = false; };
+    return () => owner.abort();
   }, [api, slotId, calendarOpen, revision, dateRetry]);
 
   useEffect(() => {
     mounted.current = true;
     const interval = setInterval(() => setClock(Date.now()), 60000);
-    return () => { mounted.current = false; clearInterval(interval); };
+    return () => { mounted.current = false; setupRead.current?.abort(); clearInterval(interval); };
   }, []);
 
   // Keep the action list current when the selected airing starts or ends
@@ -249,12 +249,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
   // channel. Reload that exact airing after a write without fetching a grid.
   useEffect(() => {
     if (linkedId === undefined) return;
-    let active = true;
+    const owner = new AbortController();
     pageRead.current = recordingRevision;
     setLoading(true); setProgram(undefined); setChannels([]); setPrograms([]);
     const broadcast = linkedStart && linkedEnd ? { startIso: linkedStart, endIso: linkedEnd } : undefined;
-    void api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }).then(page => {
-      if (!active) return;
+    void api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }, owner.signal).then(page => {
+      if (owner.signal.aborted) return;
       const { entry } = page;
       setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable, programTimer: page.programTimerAvailable }));
       setBasis(page.seriesTimeBasis);
@@ -262,17 +262,17 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       setPrograms([entry]); setProgram(entry); setError(undefined);
       staleTimer.current = false;
     }, reason => {
-      if (!active) return;
+      if (owner.signal.aborted) return;
       const code = reason instanceof Error ? reason.message : undefined;
       setError(code === 'forbidden' ? 'library:forbidden'
         : code === 'broadcast-changed' ? 'library:broadcastChanged' : 'library:requestError');
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    }).finally(() => { if (!owner.signal.aborted) setLoading(false); });
+    return () => owner.abort();
   }, [api, slotId, linkedId, linkedChannel, linkedStart, linkedEnd, showGuideChannelNumber, revision]);
 
   useEffect(() => {
     if (linkedId !== undefined) return;
-    let active = true;
+    const owner = new AbortController();
     const background = previousRefresh.current !== pageRefresh;
     previousRefresh.current = pageRefresh;
     const retry = background ? channels : retryChannels.current;
@@ -284,21 +284,21 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     }
     async function read() {
       if (isSuggestions) {
-        const page = await api.suggestedPrograms(slotId, filter, offset);
-        if (!active) return;
+        const page = await api.suggestedPrograms(slotId, filter, offset, owner.signal);
+        if (owner.signal.aborted) return;
         const distinct = new Map(page.entries.map(item => [item.channelId, item.channel]));
         setChannels([...distinct.values()]); setPrograms(page.entries);
         setSuggestions(page.entries); setNext(page.next);
         return;
       }
       if (isRecordings) {
-        const page = await api.recordings(slotId, offset);
-        if (active) { setRecordings(page.entries); setNext(page.next); }
+        const page = await api.recordings(slotId, offset, owner.signal);
+        if (!owner.signal.aborted) { setRecordings(page.entries); setNext(page.next); }
         return;
       }
       if (timersOpen) {
-        const rows = await api.recordingTimers(slotId);
-        if (active) { setTimers(rows.entries.filter(row => row.series === (section === 'series'))); setBasis(rows.seriesTimeBasis); }
+        const rows = await api.recordingTimers(slotId, owner.signal);
+        if (!owner.signal.aborted) { setTimers(rows.entries.filter(row => row.series === (section === 'series'))); setBasis(rows.seriesTimeBasis); }
         return;
       }
       let entries: readonly SourceChannelEntry[];
@@ -306,8 +306,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       else if (retry?.length) entries = retry;
       else {
         const page = await api.liveChannels(slotId, offset, favorites, { guideOrder, guideChannelStyle, showGuideChannelNumber,
-          ...(tags.length ? { tagIds: tags.map(tag => tag.id) } : {}) });
-        if (!active) return;
+          ...(tags.length ? { tagIds: tags.map(tag => tag.id) } : {}) }, owner.signal);
+        if (owner.signal.aborted) return;
         setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable,
           programTimer: page.programTimerAvailable,
           options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable,
@@ -316,11 +316,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
       if (!entries.length || section === 'channels' && !channel) return;
-      const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id));
-      if (active) setPrograms(schedule);
+      const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id), owner.signal);
+      if (!owner.signal.aborted) setPrograms(schedule);
     }
-    void read().then(() => { if (active) setError(undefined); }, reason => {
-      if (!active) return;
+    void read().then(() => { if (!owner.signal.aborted) setError(undefined); }, reason => {
+      if (owner.signal.aborted) return;
       const forbidden = reason instanceof Error && reason.message === 'forbidden';
       if (background) {
         setPrograms([]); setSuggestions([]); setRecordings([]); setTimers([]);
@@ -328,13 +328,13 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       }
       setError(forbidden ? 'library:forbidden' : 'library:requestError');
     }).finally(() => {
-      if (!active) return;
+      if (owner.signal.aborted) return;
       // An airing may have been opened from the previous page while a
       // background refresh was in flight. Its own read is independent.
       pageRead.current = recordingRevision;
       setLoading(false);
     });
-    return () => { active = false; };
+    return () => owner.abort();
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
     favorites, tags, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId, pageRefresh]);
 
@@ -355,7 +355,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     if (!foreground || loading || saving || setup || timer || capture) return;
     const seen = program && detailRead.current?.id === program.id ? detailRead.current.version : pageRead.current;
     if (seen === recordingRevision) return;
-    let active = true;
+    const owner = new AbortController();
     const handle = setTimeout(() => {
       if (pendingWrite.current) return;
       if (!program) {
@@ -364,8 +364,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         return;
       }
       const { id, channelId, startIso, endIso } = program;
-      void api.liveProgram(slotId, { id, channelId, broadcast: { startIso, endIso } }).then(page => {
-        if (!active || pendingWrite.current) return;
+      void api.liveProgram(slotId, { id, channelId, broadcast: { startIso, endIso } }, owner.signal).then(page => {
+        if (owner.signal.aborted || pendingWrite.current) return;
         detailRead.current = { id, version: recordingRevision };
         const { entry } = page;
         setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable, programTimer: page.programTimerAvailable }));
@@ -376,7 +376,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         setError(undefined);
         setSubmission(undefined);
       }, reason => {
-        if (!active || pendingWrite.current) return;
+        if (owner.signal.aborted || pendingWrite.current) return;
         const code = reason instanceof Error ? reason.message : undefined;
         pageRead.current = recordingRevision;
         setProgram(undefined); setPrograms([]); setSuggestions([]); setChannels([]);
@@ -384,7 +384,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
           : code === 'broadcast-changed' ? 'library:broadcastChanged' : 'library:requestError');
       });
     }, 350);
-    return () => { active = false; clearTimeout(handle); };
+    return () => { owner.abort(); clearTimeout(handle); };
   }, [api, slotId, linkedId, recordingRevision, foreground, loading, saving, setup, timer, capture, program, revision]);
 
   function resetChannelPage() {
@@ -453,7 +453,7 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     setNotice(undefined);
   }
   function clearSetup() {
-    setupVersion.current++; setSetup(undefined);
+    setupRead.current?.abort(); setupRead.current = undefined; setSetup(undefined);
   }
   function chooseProgram(value: SourceEpgProgram) {
     if (pendingWrite.current) return;
@@ -476,43 +476,47 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       setCapture(undefined);
       return;
     }
-    let active = true;
-    void api.activeRecordingTimer(slotId, capture.id, capture.timerId).then(value => {
-      if (!active) return;
+    const owner = new AbortController();
+    void api.activeRecordingTimer(slotId, capture.id, capture.timerId, owner.signal).then(value => {
+      if (owner.signal.aborted) return;
       setCapture(undefined); chooseTimer(value);
     }, reason => {
-      if (!active) return;
+      if (owner.signal.aborted) return;
       setCapture(undefined);
       const code = reason instanceof Error ? reason.message : undefined;
       setError(code === 'forbidden' ? 'library:forbidden' : code === 'timer-changed' ? 'library:timerChanged' : 'library:requestError');
     });
-    return () => { active = false; };
+    return () => owner.abort();
   }, [api, slotId, capture, recordings, isRecordings, foreground, loading, error]);
   function reservation(item: SourceEpgProgram, series: boolean) {
     return { programId: item.id, channelId: item.channelId, startIso: item.startIso, endIso: item.endIso, series, recordAnyTime: anyTime };
   }
   async function customize(series: boolean, existing = false) {
     if (!program || timer || !(existing ? features.programTimer : features.options) || pendingWrite.current) return;
-    const request = reservation(program, series), version = ++setupVersion.current;
+    setupRead.current?.abort();
+    const owner = new AbortController(), request = reservation(program, series);
+    setupRead.current = owner;
     setSubmission(undefined); setSetup({ request, existing });
     try {
       if (existing) {
         const { id, channelId, startIso, endIso, timerId, seriesTimerId } = program;
-        const value = await api.programTimer(slotId, { id, channelId, startIso, endIso, timerId, seriesTimerId }, series);
-        if (!mounted.current || version !== setupVersion.current) return;
+        const value = await api.programTimer(slotId, { id, channelId, startIso, endIso, timerId, seriesTimerId }, series, owner.signal);
+        if (owner.signal.aborted) return;
         clearSetup(); chooseTimer(value);
         return;
       }
-      const defaults = await api.recordingDefaults(slotId, request);
-      if (!mounted.current || version !== setupVersion.current) return;
+      const defaults = await api.recordingDefaults(slotId, request, owner.signal);
+      if (owner.signal.aborted) return;
       if (defaults.series !== series) throw new Error('response');
       resetFields(defaults); setSetup({ request, existing, defaults });
     } catch (reason) {
-      if (!mounted.current || version !== setupVersion.current) return;
+      if (owner.signal.aborted) return;
       const code = reason instanceof Error ? reason.message : undefined;
       if (code === 'broadcast-changed' || code === 'timer-changed') staleTimer.current = true;
       setSetup({ request, existing, error: code === 'forbidden' ? 'library:forbidden'
         : code === 'broadcast-changed' ? 'library:broadcastChanged' : code === 'timer-changed' ? 'library:timerChanged' : 'library:requestError' });
+    } finally {
+      if (setupRead.current === owner) setupRead.current = undefined;
     }
   }
   function changes(value: SourceRecordingDefaults) {
@@ -665,14 +669,14 @@ export function useChannelTagPicker({ api, slotId, selected, apply }: ChannelTag
   const [result, setResult] = useState<{ request: typeof request;
     page?: Awaited<ReturnType<LiveTvLibrary['liveChannelTags']>>; error?: 'library:forbidden' | 'library:requestError' }>();
   useEffect(() => {
-    let current = true;
-    void api.liveChannelTags(slotId, request.offsets.at(-1), request.query).then(page => {
-      if (current) setResult({ request, page });
+    const owner = new AbortController();
+    void api.liveChannelTags(slotId, request.offsets.at(-1), request.query, owner.signal).then(page => {
+      if (!owner.signal.aborted) setResult({ request, page });
     }, reason => {
-      if (current) setResult({ request, error: reason instanceof Error && reason.message === 'forbidden'
+      if (!owner.signal.aborted) setResult({ request, error: reason instanceof Error && reason.message === 'forbidden'
         ? 'library:forbidden' : 'library:requestError' });
     });
-    return () => { current = false; };
+    return () => owner.abort();
   }, [api, slotId, request]);
   const active = result?.request === request ? result : undefined;
   const next = active?.page?.next;

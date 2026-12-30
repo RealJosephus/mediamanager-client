@@ -1211,9 +1211,9 @@ export function createLibraryHub(
     return !!(session.programDetails && session.recordingTimer && session.editRecordingTimer && session.cancelRecordingTimer);
   }
 
-  async function resolveBroadcast(slotId: string, session: SourceSession, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>) {
+  async function resolveBroadcast(slotId: string, session: SourceSession, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>, owner?: AbortSignal) {
     if (!session.programDetails) throw new Error('unsupported');
-    const entry = await withPersonalAccess(slotId, 'online', () => session.programDetails!(target.id));
+    const entry = await readLibraryPage(slotId, 'online', owner, signal => session.programDetails!(target.id, signal));
     const start = Date.parse(entry.startIso), end = Date.parse(entry.endIso);
     if (!(start < end) || !entry.channelId || entry.channel.id !== entry.channelId) throw new Error('response');
     if (entry.id !== target.id || target.channelId && entry.channelId !== target.channelId ||
@@ -2366,11 +2366,11 @@ export function createLibraryHub(
       if (!session.hideFromResume) throw new Error('unsupported');
       await withPersonalAccess(slotId, 'online', () => session.hideFromResume!(itemId, hidden));
     },
-    async liveChannelTags(slotId: string, offset = 0, search = '') {
+    async liveChannelTags(slotId: string, offset = 0, search = '', owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.listChannelTags) throw new Error('unsupported');
       const limit = 20;
-      const rows = await withPersonalAccess(slotId, 'online', () => session.listChannelTags!(offset, limit + 1, search.trim()));
+      const rows = await readLibraryPage(slotId, 'online', owner, signal => session.listChannelTags!(offset, limit + 1, search.trim(), signal));
       const ids = new Set<string>();
       const entries = rows.slice(0, limit).map(row => {
         if (typeof row?.id !== 'string' || !row.id || ids.has(row.id) || typeof row.name !== 'string' || !row.name.trim()) {
@@ -2381,12 +2381,12 @@ export function createLibraryHub(
       });
       return { entries, next: rows.length > limit ? offset + limit : null };
     },
-    async liveChannels(slotId: string, offset = 0, favorites = false, settings?: SourceChannelQuery) {
+    async liveChannels(slotId: string, offset = 0, favorites = false, settings?: SourceChannelQuery, owner?: AbortSignal) {
       const session = liveSession(slotId);
       const list = favorites ? session.listFavoriteChannels : session.listChannels;
       if (!list || settings?.tagIds?.length && !session.listChannelTags) throw new Error('unsupported');
       const limit = 12;
-      const rows = await withPersonalAccess(slotId, 'online', () => list.call(session, offset, limit + 1, settings));
+      const rows = await readLibraryPage(slotId, 'online', owner, signal => list.call(session, offset, limit + 1, settings, signal));
       const entries = rows.slice(0, limit).map(row => settings?.showGuideChannelNumber === false ? { ...row, number: undefined } : row);
       return { entries, next: rows.length > limit ? offset + limit : null,
         favoritesAvailable: !!session.listFavoriteChannels, favoriteActionAvailable: !!session.setFavorite,
@@ -2403,39 +2403,39 @@ export function createLibraryHub(
       if (!session.setFavorite) throw new Error('unsupported');
       await withPersonalAccess(slotId, 'online', () => session.setFavorite!(channelId, favorite));
     },
-    async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[]) {
+    async livePrograms(slotId: string, startIso: string, endIso: string, channelIds: readonly string[], owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.epgGrid) throw new Error('unsupported');
-      return channelIds.length ? withPersonalAccess(slotId, 'online', () => session.epgGrid!(startIso, endIso, channelIds)) : [];
+      return channelIds.length ? readLibraryPage(slotId, 'online', owner, signal => session.epgGrid!(startIso, endIso, channelIds, signal)) : [];
     },
-    async liveProgram(slotId: string, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>) {
+    async liveProgram(slotId: string, target: Pick<SourceMediaCard, 'id' | 'channelId' | 'broadcast'>, owner?: AbortSignal) {
       const session = liveSession(slotId);
-      const entry = await resolveBroadcast(slotId, session, target);
+      const entry = await resolveBroadcast(slotId, session, target, owner);
       return { entry, recordingOptionsAvailable: !!session.recordingDefaults, programTimerAvailable: programTimerAccess(session),
         seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
-    async recordingForProgram(slotId: string, expected: SourceEpgProgram) {
+    async recordingForProgram(slotId: string, expected: SourceEpgProgram, owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.recordingForProgram || !session.programDetails || !expected.timerId) return;
       const airing = await resolveBroadcast(slotId, session, { id: expected.id, channelId: expected.channelId,
-        broadcast: { startIso: expected.startIso, endIso: expected.endIso } });
+        broadcast: { startIso: expected.startIso, endIso: expected.endIso } }, owner);
       if (liveSession(slotId) !== session) throw new Error('forbidden');
       if (airing.timerId !== expected.timerId) return;
-      const copy = await withPersonalAccess(slotId, 'online', () => session.recordingForProgram!(airing));
+      const copy = await readLibraryPage(slotId, 'online', owner, signal => session.recordingForProgram!(airing, signal));
       if (liveSession(slotId) !== session) throw new Error('forbidden');
       if (copy?.id && copy.inProgress && copy.canPlay && copy.timerId === expected.timerId) return copy;
     },
     async programTimer(slotId: string, expected: Pick<SourceEpgProgram, 'id' | 'channelId' | 'startIso' | 'endIso' | 'timerId' | 'seriesTimerId'>,
-      series: boolean) {
+      series: boolean, owner?: AbortSignal) {
       const session = liveSession(slotId, true);
       if (!programTimerAccess(session)) throw new Error('unsupported');
       const id = series ? expected.seriesTimerId : expected.timerId;
       if (!id) throw new Error('timer-changed');
       const entry = await resolveBroadcast(slotId, session, { id: expected.id, channelId: expected.channelId,
-        broadcast: { startIso: expected.startIso, endIso: expected.endIso } });
+        broadcast: { startIso: expected.startIso, endIso: expected.endIso } }, owner);
       if (id !== (series ? entry.seriesTimerId : entry.timerId)) throw new Error('timer-changed');
       if (liveSession(slotId, true) !== session) throw new Error('forbidden');
-      const timer = await withPersonalAccess(slotId, 'online', () => session.recordingTimer!(id, series));
+      const timer = await readLibraryPage(slotId, 'online', owner, signal => session.recordingTimer!(id, series, undefined, signal));
       // A series rule can point to the pilot or a different channel. The
       // freshly resolved rule link is authoritative for subsequent airings.
       if (timer.id !== id || timer.series !== series || !series && (
@@ -2446,46 +2446,46 @@ export function createLibraryHub(
       }
       return timer;
     },
-    async liveGuideRange(slotId: string) {
+    async liveGuideRange(slotId: string, owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.guideRange) return;
-      const range = await withPersonalAccess(slotId, 'online', () => session.guideRange!());
+      const range = await readLibraryPage(slotId, 'online', owner, signal => session.guideRange!(signal));
       const start = Date.parse(range.startIso), end = Date.parse(range.endIso);
       if (!(start < end) || end - start > 366 * 86400000) throw new Error('response');
       return { startIso: new Date(start).toISOString(), endIso: new Date(end).toISOString() };
     },
-    async suggestedPrograms(slotId: string, filter: SourceProgramFilter, offset = 0) {
+    async suggestedPrograms(slotId: string, filter: SourceProgramFilter, offset = 0, owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.listSuggestedPrograms) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.listSuggestedPrograms!(filter, offset, 24));
+      return readLibraryPage(slotId, 'online', owner, signal => session.listSuggestedPrograms!(filter, offset, 24, signal));
     },
-    async recordings(slotId: string, offset = 0) {
+    async recordings(slotId: string, offset = 0, owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.listRecordings) throw new Error('unsupported');
-      const page = await withPersonalAccess(slotId, 'online', () => session.listRecordings!(offset, 30));
+      const page = await readLibraryPage(slotId, 'online', owner, signal => session.listRecordings!(offset, 30, signal));
       return { next: page.next, entries: page.entries.map(row => ({ ...row,
         timerId: row.inProgress && session.recordingTimer && session.cancelRecordingTimer ? row.timerId : undefined,
         canPlay: row.canPlay && session.playbackAllowed !== false && !!session.prepare && !!session.update,
       })) };
     },
-    async activeRecordingTimer(slotId: string, recordingId: string, timerId: string) {
+    async activeRecordingTimer(slotId: string, recordingId: string, timerId: string, owner?: AbortSignal) {
       const session = liveSession(slotId, true);
       if (!session.recordingTimer || !session.cancelRecordingTimer) throw new Error('unsupported');
       if (!recordingId || !timerId) throw new Error('timer-changed');
-      const timer = await withPersonalAccess(slotId, 'online', () => session.recordingTimer!(timerId, false, recordingId));
+      const timer = await readLibraryPage(slotId, 'online', owner, signal => session.recordingTimer!(timerId, false, recordingId, signal));
       if (liveSession(slotId, true) !== session) throw new Error('forbidden');
       if (timer.series || timer.id !== timerId || timer.recordingId !== recordingId) throw new Error('timer-changed');
       return timer;
     },
-    async recordingTimers(slotId: string) {
+    async recordingTimers(slotId: string, owner?: AbortSignal) {
       const session = liveSession(slotId);
       if (!session.listRecordingTimers) throw new Error('unsupported');
-      return { entries: await withPersonalAccess(slotId, 'online', () => session.listRecordingTimers!()), seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
+      return { entries: await readLibraryPage(slotId, 'online', owner, signal => session.listRecordingTimers!(signal)), seriesTimeBasis: session.seriesTimeBasis ?? 'server' };
     },
-    async recordingDefaults(slotId: string, request: Omit<SourceRecordingScheduleRequest, 'options'>) {
+    async recordingDefaults(slotId: string, request: Omit<SourceRecordingScheduleRequest, 'options'>, owner?: AbortSignal) {
       const session = liveSession(slotId, true);
       if (!session.recordingDefaults) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.recordingDefaults!(request));
+      return readLibraryPage(slotId, 'online', owner, signal => session.recordingDefaults!(request, signal));
     },
     async scheduleRecording(slotId: string, request: SourceRecordingScheduleRequest) {
       const session = liveSession(slotId, true);

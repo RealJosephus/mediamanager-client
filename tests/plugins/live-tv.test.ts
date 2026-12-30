@@ -58,6 +58,27 @@ test('the guide clock revisits the first and final minute of an active reservati
   assert.equal(recorderDue([{ ...row, timerId: undefined }], start, end), false);
 });
 
+async function isolatedGuide(session: SourceSession) {
+  const manifest: SourcePlugin['manifest'] = { id: 'guide-test', name: 'Guide', version: '1', slot: 'source',
+    sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback', 'profileLock'] };
+  const isolated = isolatedSourceModule(manifest, () => {
+    const lifetime = new AbortController();
+    const invoke = sourceEndpoint({ connectSource: () => ({ ...session, accountKind: 'user',
+      async profileLockEnabled() { return true; }, async setProfileLock() {},
+      async verifyProfilePin(pin: string) { return pin === '7412' ? 'accepted' : 'rejected'; },
+    }) }, {}, () => undefined, () => undefined);
+    return {
+      lifetime: lifetime.signal, async close() { lifetime.abort(); }, download() { throw new Error('unexpected'); },
+      async call<T>(name: string, ...args: unknown[]) { return await invoke(name, JSON.parse(JSON.stringify(args))) as T; },
+    };
+  });
+  const hub = createLibraryHub([{ manifest, connect: isolated.connectSource! }], '1');
+  const { slotId } = await hub.connectSlot({ pluginId: manifest.id, deviceId: 'tv-test',
+    values: { address: 'https://guide.invalid/proxy' } });
+  assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
+  return { hub, slotId };
+}
+
 for (const profile of profiles) {
   test(profile.name + ' scopes guide tags to the authenticated user and composes them with station filters', async () => {
     const root = profile.name === 'MediaManager' ? 'emby/LiveTv/' : 'LiveTv/';
@@ -247,6 +268,68 @@ for (const profile of profiles) {
     await assert.rejects(session.programDetails!(programId), /response/);
   });
 
+  test(profile.name + ' cancels retired guide and DVR reads across the isolated source bridge', { timeout: 10000 }, async t => {
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const signals: AbortSignal[] = [];
+    let fresh = false;
+    const { session, requests } = await fixture(profile, async ({ path, method, signal }) => {
+      assert.equal(method, 'GET');
+      if (fresh) return Response.json({ Items: [{ Id: channelId, Name: 'Studio' }], TotalRecordCount: 1 });
+      assert.ok(signal);
+      signals.push(signal);
+      if (signals.length === expected) entered.resolve();
+      await finish.promise;
+      // Late responses would cause another channel lookup or page request.
+      if (path === 'LiveTv/GuideInfo') return Response.json({ StartDate: guideStart, EndDate: guideEnd });
+      if (path.endsWith('/' + programId)) return Response.json({ ...defaultTimer, Id: programId });
+      return Response.json({ Items: [{ ...defaultTimer, Id: channelId }], TotalRecordCount: 2 });
+    });
+    const { hub, slotId } = await isolatedGuide(session);
+    t.after(() => { finish.resolve(); return hub.close(); });
+    const owner = new AbortController(), signal = owner.signal;
+    const calls = [
+      hub.liveChannels(slotId, 0, false, undefined, signal),
+      hub.liveChannels(slotId, 0, true, undefined, signal),
+      hub.liveGuideRange(slotId, signal),
+      hub.livePrograms(slotId, guideStart, guideEnd, [channelId], signal),
+      hub.suggestedPrograms(slotId, { when: 'upcoming' }, 0, signal),
+      hub.liveProgram(slotId, { id: programId }, signal),
+      hub.recordings(slotId, 0, signal),
+      hub.recordingTimers(slotId, signal),
+      hub.recordingDefaults(slotId, { programId, channelId, series: false, recordAnyTime: true }, signal),
+      ...(session.listChannelTags ? [hub.liveChannelTags(slotId, 0, 'local', signal)] : []),
+    ];
+    const expected = calls.length + 2; // The timer list and the archive each use two parallel reads.
+    const rejected = calls.map(call => assert.rejects(call, /left guide/));
+    await Promise.race([entered.promise, ...rejected]);
+    owner.abort(new Error('left guide'));
+    await Promise.all(rejected);
+    assert.equal(signals.length, expected);
+    assert.ok(signals.every(request => request.aborted));
+    finish.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, expected);
+    fresh = true;
+    const resumed = await hub.liveChannels(slotId);
+    assert.equal(resumed.entries[0]?.name, 'Studio');
+    assert.equal(requests.length, expected + 1);
+  });
+
+  test(profile.name + ' a failed DVR branch stops its sibling without cancelling the caller', async () => {
+    for (const timers of [false, true]) {
+      const owner = new AbortController();
+      let sibling: AbortSignal | undefined;
+      const { session } = await fixture(profile, async ({ path, url, signal }) => {
+        if (path === 'LiveTv/Timers' || url.searchParams.has('IsInProgress')) return new Response(null, { status: 503 });
+        sibling = signal;
+        return new Promise<Response>((_, reject) => signal?.addEventListener('abort', () => reject(Error('cancelled'))));
+      });
+      await assert.rejects(timers ? session.listRecordingTimers!(owner.signal) : session.listRecordings!(0, 30, owner.signal), /request/);
+      assert.equal(sibling?.aborted, true);
+      assert.equal(owner.signal.aborted, false);
+    }
+  });
+
   test(profile.name + ' revokes concurrent recorder preflights across the isolated source bridge', async t => {
     const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
     const signals: AbortSignal[] = [], writes: string[] = [];
@@ -262,24 +345,8 @@ for (const profile of profiles) {
       await finish.promise;
       return path.endsWith('/Defaults') ? timerResponse(defaultTimer) : timerResponse(saved);
     });
-    const manifest: SourcePlugin['manifest'] = { id: 'guide-test', name: 'Guide', version: '1', slot: 'source',
-      sourceCapabilities: ['liveTvDvr', 'manageRecordings', 'playback', 'profileLock'] };
-    const isolated = isolatedSourceModule(manifest, () => {
-      const lifetime = new AbortController();
-      const invoke = sourceEndpoint({ connectSource: () => ({ ...session, accountKind: 'user',
-        async profileLockEnabled() { return true; }, async setProfileLock() {},
-        async verifyProfilePin(pin: string) { return pin === '7412' ? 'accepted' : 'rejected'; },
-      }) }, {}, () => undefined, () => undefined);
-      return {
-        lifetime: lifetime.signal, async close() { lifetime.abort(); }, download() { throw new Error('unexpected'); },
-        async call<T>(name: string, ...args: unknown[]) { return await invoke(name, JSON.parse(JSON.stringify(args))) as T; },
-      };
-    });
-    const hub = createLibraryHub([{ manifest, connect: isolated.connectSource! }], '1');
+    const { hub, slotId } = await isolatedGuide(session);
     t.after(() => { finish.resolve(); return hub.close(); });
-    const { slotId } = await hub.connectSlot({ pluginId: manifest.id, deviceId: 'tv-test',
-      values: { address: 'https://guide.invalid/proxy' } });
-    assert.equal(await hub.setProfileLock(slotId, '7412'), 'accepted');
     const [, expected] = (await hub.recordingTimers(slotId)).entries;
     assert.ok(expected?.series);
     const input = { programId, channelId, series: false, recordAnyTime: true };

@@ -1,7 +1,7 @@
 // @ts-check
 import { strongETag } from './media-browser-configuration.mjs';
 import { independentSource } from './video-metadata.mjs';
-import { checkOffset } from './library-guide-pages.mjs';
+import { checkOffset, guideSignal } from './library-guide-pages.mjs';
 
 /**
  * An active recording can have both its ordinary library file and a stream
@@ -188,7 +188,7 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     return { body, values: settings(body, series) };
   }
   /** @type {NonNullable<Session['recordingDefaults']>} */
-  const recordingDefaults = async input => (await template(input)).values;
+  const recordingDefaults = async (input, signal) => (await template(input, signal)).values;
   /** @type {NonNullable<Session['scheduleRecording']>} */
   const scheduleRecording = async (input, signal) => {
     const { body, values } = await template(input, signal);
@@ -201,12 +201,17 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     return { utcWindowNotice: weekdayFilter && input.series && !body.RecordAnyTime };
   };
   /** @type {NonNullable<Session['listRecordingTimers']>} */
-  const listRecordingTimers = async () => {
+  const listRecordingTimers = async owner => {
+    const group = new AbortController();
+    const signal = owner ? AbortSignal.any([owner, group.signal]) : group.signal;
     const groups = await Promise.all([false, true].map(async series => {
-      const page = await (await request(timerPath(series))).json();
+      const page = await (await request(timerPath(series), { signal: guideSignal(signal) })).json();
       if (!Array.isArray(page?.Items)) throw new Error('response');
       return page.Items.map(/** @param {Record<string, any>} row */ row => describe(row, series));
-    }));
+    })).catch(reason => {
+      group.abort();
+      throw reason;
+    });
     return groups.flat();
   };
   /** @param {string} path @param {string} id @param {boolean} series @param {AbortSignal} [signal] */
@@ -231,11 +236,11 @@ export function recorderTimers({ request, timerPath, identifier, instant, minimu
     }
   }
   /** @type {NonNullable<Session['recordingTimer']>} */
-  const recordingTimer = async (id, series, recordingId) => {
+  const recordingTimer = async (id, series, recordingId, signal) => {
     const path = timerPath(series) + '/' + encodeURIComponent(identifier(id));
-    const { fresh } = await reread(path, id, series);
+    const { fresh } = await reread(path, id, series, signal);
     if (recordingId === undefined) return fresh;
-    await checkCapture(fresh, recordingId);
+    await checkCapture(fresh, recordingId, signal);
     return { ...fresh, recordingId };
   };
   /** @type {NonNullable<Session['editRecordingTimer']>} */
@@ -288,9 +293,9 @@ export function programBadges(row, explicitNewFlag) {
  */
 export function recordingLibrary(read, userId, identifier, filterByTimer = false) {
   const base = { UserId: userId, Fields: 'Overview,DateCreated', EnableUserData: 'true', EnableImages: 'false' };
-  /** @param {URLSearchParams} query @param {number} offset */
-  async function recordingPage(query, offset) {
-    const page = await read('LiveTv/Recordings', query);
+  /** @param {URLSearchParams} query @param {number} offset @param {AbortSignal} [signal] */
+  async function recordingPage(query, offset, signal) {
+    const page = await read('LiveTv/Recordings', query, signal);
     checkOffset(page, offset);
     return page;
   }
@@ -298,8 +303,8 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
   // Jellyfin filters the recording library after the offset and removes the
   // limit for active recordings. Only continue if the server advertises a
   // partial result. A timer match must be unique across the full result.
-  /** @param {string} [timerId] */
-  async function captures(timerId) {
+  /** @param {string} [timerId] @param {AbortSignal} [signal] */
+  async function captures(timerId, signal) {
     const query = new URLSearchParams({ ...base, IsInProgress: 'true' });
     if (filterByTimer && timerId) query.set('TimerId', identifier(timerId));
     /** @type {Map<string, Record<string, any>>} */
@@ -307,7 +312,7 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
     let total;
     for (;;) {
       if (rows.size) query.set('StartIndex', String(rows.size));
-      const page = await recordingPage(query, rows.size);
+      const page = await recordingPage(query, rows.size, signal);
       if (total !== undefined && page.TotalRecordCount !== undefined && total !== page.TotalRecordCount) throw new Error('response');
       total ??= page.TotalRecordCount;
       for (const row of page.Items) {
@@ -341,9 +346,9 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
   }
 
   /** @type {NonNullable<Session['recordingForProgram']>} */
-  const recordingForProgram = async airing => {
+  const recordingForProgram = async (airing, signal) => {
     if (!airing.timerId) return;
-    const rows = await captures(airing.timerId);
+    const rows = await captures(airing.timerId, signal);
     const matches = [...rows.values()].filter(row => row.TimerId === airing.timerId);
     if (matches.length !== 1) return;
     const row = matches[0];
@@ -354,13 +359,18 @@ export function recordingLibrary(read, userId, identifier, filterByTimer = false
     if (copy.canPlay) return copy;
   };
   /** @type {NonNullable<Session['listRecordings']>} */
-  const listRecordings = async (offset = 0, limit = 30) => {
+  const listRecordings = async (offset = 0, limit = 30, owner) => {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || offset + limit >= 2147483647) {
       throw new Error('response');
     }
+    const group = new AbortController();
+    const signal = owner ? AbortSignal.any([owner, group.signal]) : group.signal;
     /** @param {number} start */
-    const archive = start => recordingPage(new URLSearchParams({ ...base, StartIndex: String(start), Limit: String(limit + 1) }), start);
-    const [active, first] = await Promise.all([captures(), archive(offset)]);
+    const archive = start => recordingPage(new URLSearchParams({ ...base, StartIndex: String(start), Limit: String(limit + 1) }), start, signal);
+    const [active, first] = await Promise.all([captures(undefined, signal), archive(offset)]).catch(reason => {
+      group.abort();
+      throw reason;
+    });
     const entries = offset === 0 ? Array.from(active.values(), row => entry(row, true)) : [];
     const seen = new Set();
     let all = first;

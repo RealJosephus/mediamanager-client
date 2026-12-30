@@ -28,6 +28,7 @@ import { subtitlePlan, videoLibrary } from '../video-library.mjs';
 import { originalDownloads } from '../media-browser-downloads.mjs';
 import { needsTrackSelection, negotiateSubtitles, setRemuxSubtitle, subtitleDelivery, subtitleProfiles } from '../library-subtitles.mjs';
 import { recordingLibrary, recorderTimers, recordingPlaybackSources } from '../recording.mjs';
+import { guidePageReader } from '../library-guide-pages.mjs';
 import { guideChannels, guidePrograms } from '../library-programs.mjs';
 import { invalidationTypes } from '../media-browser-realtime.mjs';
 import { matroskaPolicy } from './matroska-policy.mjs';
@@ -1332,12 +1333,7 @@ const timerPath = series => series ? 'LiveTv/SeriesTimers' : 'LiveTv/Timers';
  *   resolveUrl(path: string): URL, token: () => string, canRecord: boolean }} context
  */
 function liveTelevision({ request, userId, resolveUrl, token, canRecord }) {
-  /** @param {string} path @param {URLSearchParams} query */
-  const read = async (path, query) => {
-    const result = await (await request(path + '?' + query)).json();
-    if (!Array.isArray(result?.Items)) throw new Error('response');
-    return result;
-  };
+  const read = guidePageReader(request);
 
   const channels = guideChannels(read, userId, identifier, resolveUrl, { tagRoot: 'emby/LiveTv/' });
   const { guideRange, epgGrid, programDetails, listSuggestedPrograms } = guidePrograms(read, request, userId, identifier, instant, false);

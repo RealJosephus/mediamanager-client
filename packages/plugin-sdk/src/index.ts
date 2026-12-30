@@ -1474,31 +1474,31 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Declare photos to expose the gallery. Include a usable imageUrl for every photo on the page. */
   browsePhotos?(search: string, offset: number, albumId?: string, signal?: AbortSignal): Promise<SourcePhotoPage>;
   readonly seriesTimeBasis?: 'utc' | 'server';
-  listChannels?(offset?: number, limit?: number, settings?: SourceChannelQuery): Promise<readonly SourceChannelEntry[]>;
+  listChannels?(offset?: number, limit?: number, settings?: SourceChannelQuery, signal?: AbortSignal): Promise<readonly SourceChannelEntry[]>;
   /** Offer only if both channel lists support tag filtering. Search is applied before paging. */
-  listChannelTags?(offset: number, limit: number, search: string): Promise<readonly SourceChannelTag[]>;
+  listChannelTags?(offset: number, limit: number, search: string, signal?: AbortSignal): Promise<readonly SourceChannelTag[]>;
   /** Page the account's favorites at the source, before applying the page limit. */
   listFavoriteChannels?: SourceSession['listChannels'];
-  epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[]): Promise<readonly SourceEpgProgram[]>;
+  epgGrid?(startIso: string, endIso: string, channelIds?: readonly string[], signal?: AbortSignal): Promise<readonly SourceEpgProgram[]>;
   /** Resolve one airing and its channel in this account without opening a stream. */
-  programDetails?(programId: string): Promise<SourceSuggestedProgram>;
-  guideRange?(): Promise<SourceGuideRange>;
-  listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number):
+  programDetails?(programId: string, signal?: AbortSignal): Promise<SourceSuggestedProgram>;
+  guideRange?(signal?: AbortSignal): Promise<SourceGuideRange>;
+  listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number, signal?: AbortSignal):
     Promise<{ entries: readonly SourceSuggestedProgram[]; next: number | null }>;
   prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;
   /** Inspect only the active live input. Never open another tuner to probe it. */
   liveMedia?(sessionId: string): Promise<SourceLiveMedia | undefined>;
-  recordingDefaults?(request: Omit<SourceRecordingScheduleRequest, 'options'>): Promise<SourceRecordingDefaults>;
+  recordingDefaults?(request: Omit<SourceRecordingScheduleRequest, 'options'>, signal?: AbortSignal): Promise<SourceRecordingDefaults>;
   /** Recheck cancellation between a recorder preflight and its write. Never replay a lost response. */
   scheduleRecording?(request: SourceRecordingScheduleRequest, signal?: AbortSignal): Promise<{ timerId?: string; utcWindowNotice: boolean }>;
-  listRecordings?(offset?: number, limit?: number): Promise<SourceRecordingsPage>;
+  listRecordings?(offset?: number, limit?: number, signal?: AbortSignal): Promise<SourceRecordingsPage>;
   /** Resolve the active, viewable copy of this exact airing without starting playback or managing its timer. */
-  recordingForProgram?(airing: SourceEpgProgram): Promise<SourceRecordingEntry | undefined>;
-  listRecordingTimers?(): Promise<readonly SourceRecordingTimer[]>;
+  recordingForProgram?(airing: SourceEpgProgram, signal?: AbortSignal): Promise<SourceRecordingEntry | undefined>;
+  listRecordingTimers?(signal?: AbortSignal): Promise<readonly SourceRecordingTimer[]>;
   /** Fetch one existing recording or series rule by its account-local identity. */
-  recordingTimer?(id: string, series: boolean, recordingId?: string): Promise<SourceRecordingTimer>;
+  recordingTimer?(id: string, series: boolean, recordingId?: string, signal?: AbortSignal): Promise<SourceRecordingTimer>;
   editRecordingTimer?(id: string, series: boolean, edit: SourceRecordingEdit, signal?: AbortSignal): Promise<void>;
   cancelRecordingTimer?(id: string, series: boolean, expected?: SourceRecordingTimer, signal?: AbortSignal): Promise<void>;
   searchSyncItems?(term: string, offset: number, seriesId?: string): Promise<import('./presentation.ts').SourceCardPage>;

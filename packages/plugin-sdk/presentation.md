@@ -49,6 +49,15 @@ revision. Cancellation of one page leaves its other shelves usable. When a
 filter editor and a grid share a lookup, the host releases the source request
 once both have left.
 
+The guide passes the same optional final signal to `listChannels`,
+`listFavoriteChannels`, `listChannelTags`, `guideRange`, `epgGrid`,
+`programDetails`, `listSuggestedPrograms`, `listRecordings`,
+`recordingForProgram`, `listRecordingTimers`, `recordingTimer` and
+`recordingDefaults`. Stop follow-up page, channel and timer lookups on
+cancellation. Release parallel requests if a required response fails.
+Leaving a recording editor cancels its preview. Submitted changes and open
+tuners have independent lifetimes.
+
 ## Grouped suggestions
 
 A library with a `suggestions` tab can return a complete ranked page with

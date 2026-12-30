@@ -36,7 +36,24 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const failures = new Map();
   const favoritePath = 'UserFavoriteItems/' + channel;
   let favorite = false;
-  let rule, refreshRecordings, retryListings, pendingDefaults;
+  let rule, refreshRecordings, retryListings, pendingRead;
+  function holdRead(path) {
+    const received = Promise.withResolvers(), closed = Promise.withResolvers();
+    pendingRead = { path, respond(res) {
+      res.once('close', () => closed.resolve(res.writableFinished));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.write('{"Items":[');
+      received.resolve();
+    } };
+    return {
+      async received() { await within(received.promise, 'was not requested'); },
+      async cancelled() { assert.equal(await within(closed.promise, 'remained open'), false); },
+    };
+    function within(promise, message) {
+      return Promise.race([promise, new Promise((_, reject) => AbortSignal.timeout(10000).addEventListener('abort',
+        () => reject(new Error(path + ' ' + message)), { once: true }))]);
+    }
+  }
   execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=12', '-f', 'lavfi', '-i', 'sine=frequency=440',
     '-t', '12', '-threads', '1', '-c:v', 'libx264', '-profile:v', 'baseline', '-preset', 'ultrafast', '-g', '12', '-sc_threshold', '0',
     '-c:a', 'aac', '-f', 'hls', '-hls_time', '1', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_flags', 'omit_endlist',
@@ -54,10 +71,10 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     requests.push({ path, method: req.method, body });
     if (holdRestore && path === 'Sessions/Playing/Stopped' && body.ItemId === capture.Id) revokedStop.resolve(body);
     if (path === 'LiveTv/Programs' && retryListings) await retryListings.promise;
-    if (path === 'LiveTv/Timers/Defaults' && pendingDefaults) {
-      const held = pendingDefaults;
-      pendingDefaults = undefined;
-      await held.promise;
+    if (req.method === 'GET' && path === pendingRead?.path) {
+      const held = pendingRead;
+      pendingRead = undefined;
+      return held.respond(res);
     }
     const status = failures.get(req.method + ' ' + path);
     if (status) return res.writeHead(status).end();
@@ -277,6 +294,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     const coastal = picker.getByRole('checkbox', { name: 'Coastal' });
     const regional = picker.getByRole('checkbox', { name: 'Regional' });
     assert.equal(tagReads.length, 0);
+    const tagsInFlight = holdRead('emby/LiveTv/ChannelTags');
+    await channelTags.click();
+    await tagsInFlight.received();
+    await page.keyboard.press('Escape');
+    await channelTags.and(page.locator(':focus')).waitFor();
+    await tagsInFlight.cancelled();
     failures.set('GET emby/LiveTv/ChannelTags', 503);
     await channelTags.click();
     await pick('Retry').waitFor();
@@ -581,14 +604,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await button('Back').click();
     await button('Discard changes').click();
     await button('Program recording options').and(page.locator(':focus')).waitFor();
-    const held = pendingDefaults = Promise.withResolvers();
-    try {
-      await Promise.all([page.waitForRequest(request => request.url().includes('LiveTv/Timers/Defaults')),
-        button('Program recording options').click()]);
-      await button('Back').click();
-      await button('Series recording options').click();
-      await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('5');
-    } finally { held.resolve(); }
+    const defaultsInFlight = holdRead('LiveTv/Timers/Defaults');
+    await button('Program recording options').click();
+    await defaultsInFlight.received();
+    await button('Back').click();
+    await button('Series recording options').click();
+    await page.getByRole('textbox', { name: /Episodes to keep/ }).fill('5');
+    await defaultsInFlight.cancelled();
     failures.set('POST LiveTv/SeriesTimers', 503);
     await button('Record series').click();
     await expectWriteError('Record series');
