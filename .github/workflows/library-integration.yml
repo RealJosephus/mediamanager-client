@@ -6,6 +6,10 @@ on:
     paths:
       - '.github/workflows/library-integration.yml'
       - 'tests/integration/mediamanager-library.mjs'
+      - 'tests/integration/catalog-lookup.mjs'
+      - 'tests/integration/directory-account.mjs'
+      - 'tests/integration/download-task.mjs'
+      - 'tests/integration/hls-playback.mjs'
       - 'tests/integration/active-recording.mjs'
       - 'tests/integration/similar-providers.mjs'
       - 'tests/integration/offline-watch.mjs'
