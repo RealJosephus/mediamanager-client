@@ -330,6 +330,68 @@ test('resuming a partially configured instance requires review and keeps the ori
   assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Startup/Complete']);
 });
 
+test('a managed switch probes without the previous administrator credential and never replays activation', async () => {
+  const direction = 'from-jellyfin';
+  for (const kind of ['session', 'admin-key']) for (const state of ['ready', 'lost', 'wrong', 'same', 'rollback']) {
+    const previous = 'original', serverId = state === 'same' ? previous : 'imported';
+    const id = 'review', token = 'admin-credential';
+    const calls: { path: string; auth: string; action?: string; redirect?: string }[] = [];
+    const ctx = context(async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      const auth = new Headers(init?.headers).get('Authorization') ?? '';
+      const action = init?.body && JSON.parse(String(init.body)).action;
+      calls.push({ path, auth, action, redirect: init?.redirect });
+      if (path === '/mounted/System/Info/Public') {
+        return Response.json({ ProductName: 'MediaManager', Version: '13.0.0', StartupWizardCompleted: true,
+          Id: state === 'wrong' ? 'unknown' : state === 'rollback' ? previous : serverId });
+      }
+      if (action === 'activate') {
+        if (state !== 'ready') throw Error('restarting');
+        return Response.json({ id, state: 'switching' });
+      }
+      if (action !== 'status') throw Error('request');
+      return Response.json({ id, direction, receipt: { serverId, verified: true, output: '/ready', schema: 'media' },
+        activation: { serverId, serverName: 'Imported', previous: '/previous', httpPort: 8096 },
+        ...calls.length > 1 ? { state: 'failed', problem: 'startup' } : { state: 'done' } });
+    });
+    await ctx.storage.set(kind, JSON.stringify({ address: ctx.address,
+      ...kind === 'session' ? { login: { AccessToken: token, ServerId: previous } } : { token, serverId: previous } }));
+    const connection = await manager({ ...ctx, guideTopic: direction });
+    assert.equal(calls.length, 0);
+    const flow = driver(connection);
+    await flow.submit({ location: 'local' });
+    const waiting = await flow.submit({ switchServer: true });
+    assert.ok(waiting.pollIntervalMs);
+    assert.doesNotMatch(waiting.description!, /sign in with a Jellyfin account/i);
+    assert.ok(connection.poll);
+    let result = await connection.poll(AbortSignal.timeout(2000));
+    if (state === 'rollback') {
+      for (let i = 0; i < 2; i++) result = await connection.poll(AbortSignal.timeout(2000));
+      assert.match(result.description!, /Switch failed/);
+      assert.equal(defaultValuesForSchema(result.schema!).switchServer, false);
+    } else if (state === 'same') {
+      assert.match(result.description!, /Check the active instance/);
+      assert.equal(result.submitLabel, undefined);
+    } else if (state === 'wrong') {
+      assert.match(result.description!, /Do not enter your password/);
+      assert.equal(result.submitLabel, 'Check progress');
+    } else {
+      assert.equal(result.title, 'Verification complete');
+      assert.match(result.description!, /sign in with a Jellyfin account.*imported.*Before switching back/is);
+    }
+    assert.equal(result.returnToSignIn, undefined);
+    assert.equal(result.pollIntervalMs, undefined);
+    await connection.dispose?.();
+    assert.deepEqual(calls.map(call => call.action ?? 'probe'),
+      ['status', 'activate', 'probe', ...state === 'rollback' ? ['probe', 'probe', 'status'] : []]);
+    for (const call of calls) {
+      assert.equal(call.redirect, 'error');
+      assert.equal(call.path, call.action ? '/mounted/System/Migrations' : '/mounted/System/Info/Public');
+      assert.equal(call.auth.includes(token), !!call.action);
+    }
+  }
+});
+
 test('a first import returns to sign-in only after the same address serves the reviewed identity', async () => {
   const ticket = 'a'.repeat(36);
   for (const result of ['verified', 'lost-response', 'wrong-server', 'wrong-product', 'unconfigured', 'disconnected']) {

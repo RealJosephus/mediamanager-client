@@ -994,8 +994,9 @@ export async function beginConnectionFlow(context) {
   const headers = authorizationHeader(context.deviceId, context.appVersion);
   let token = '';
   const request = createRequest(root, headers, context.fetch ?? fetch, () => token);
-  /** @param {string} direction @param {string} [startupServerId] */
-  function start(direction, startupServerId) {
+  const publicRequest = createRequest(root, headers, context.fetch ?? fetch);
+  /** @param {string} direction @param {string} [startupServerId] @param {string} [adminServerId] */
+  function start(direction, startupServerId, adminServerId) {
     /** @type {string | undefined} */
     let ticket;
     if (!startupServerId && !/^[\w.-]+$/.test(token)) throw Error('unauthorized');
@@ -1014,15 +1015,20 @@ export async function beginConnectionFlow(context) {
     }, !!startupServerId, signal => {
       const read = adminOperations(path => request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]) }), root);
       return read.loadAdminState('migration-inventory', 'form', context.locale);
-    }, !startupServerId ? undefined : async (expected, signal) => {
-      // Only a public probe of the original endpoint may bring the user
-      // back to sign-in. Never forward a setup handle to a new address.
-      const info = await (await request('System/Info/Public', {
+    }, async (expected, signal) => {
+      // The address may now belong to another installation. Never forward
+      // an administrator token, API key or setup ticket on this probe.
+      const response = await publicRequest('System/Info/Public', {
         signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-      })).json();
-      if (info?.ProductName !== 'MediaManager') return 'other';
-      if (info.Id === expected && info.StartupWizardCompleted === true) return 'ready';
-      return info.Id === startupServerId && info.StartupWizardCompleted === false ? 'previous' : 'other';
+      });
+      if (response.redirected) return 'other';
+      const info = await response.json();
+      if (info?.ProductName !== 'MediaManager' || typeof info.Id !== 'string' || !info.Id) return 'other';
+      if (info.Id === expected && info.StartupWizardCompleted === true)
+        return !startupServerId && (!adminServerId || adminServerId === expected) ? 'ambiguous' : 'ready';
+      const previous = startupServerId ? info.Id === startupServerId && info.StartupWizardCompleted === false
+        : info.Id === adminServerId && info.StartupWizardCompleted === true;
+      return previous ? 'previous' : 'other';
     });
   }
   if (context.guideTopic) {
@@ -1032,7 +1038,8 @@ export async function beginConnectionFlow(context) {
     if (typeof credentials?.address !== 'string' || serverRoot(credentials.address) !== root) throw Error('forbidden');
     token = credentials.login?.AccessToken ?? credentials.token;
     if (typeof token !== 'string') throw Error('unauthorized');
-    return start(context.guideTopic);
+    const previous = credentials.login?.ServerId ?? credentials.serverId;
+    return start(context.guideTopic, undefined, typeof previous === 'string' ? previous : undefined);
   }
   /** @type {ReturnType<typeof migrationFlow> | undefined} */
   let migration;

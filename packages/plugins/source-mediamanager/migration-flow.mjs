@@ -79,7 +79,7 @@ export function importChoice(locale) {
 /** @param {import('../../plugin-sdk/src/index.ts').SourcePluginConnectContext} context
  * @param {(body:object, signal:AbortSignal) => Promise<any>} send @param {boolean} [firstRun]
  * @param {(signal:AbortSignal) => Promise<import('../../plugin-sdk/src/index.ts').SourceAdminState>} [inventory]
- * @param {(expected:string, signal:AbortSignal) => Promise<'ready'|'previous'|'other'>} [probe]
+ * @param {(expected:string, signal:AbortSignal) => Promise<'ready'|'previous'|'other'|'ambiguous'>} [probe]
  * @returns {Flow} */
 export function migrationFlow(context, send, firstRun = false, inventory, probe) {
   const direction = context.guideTopic;
@@ -126,7 +126,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   let reviewed = '', running = '', completed = '', checks = 0;
   /** @type {Review | undefined} */
   let delivery;
-  /** @type {{ expected: string, page: Page, attempts:number } | undefined} */
+  /** @type {{ expected: string, page: Page, attempts:number, verified:string[] } | undefined} */
   let switching;
   /** @param {number} current @param {string} title @param {string[]} lines
    * @param {Field[]} [fields] @param {string} [next] @param {Flow['submit']} [action] @returns {Page} */
@@ -401,11 +401,14 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
           return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'), true);
         if (typeof target.serverId !== 'string' || !target.serverId) throw Error('response');
         let reply;
+        // Even a cancelled request may have switched the endpoint. Do not
+        // acknowledge the old job from dispose() using its credentials.
+        completed = '';
         try {
           reply = await send({ action: 'activate', id: running, serverId: target.serverId,
             confirm: true, remote: target.remote === true && (firstRun || values.remote === true) }, signal);
         } catch (error) {
-          if (signal.aborted || !firstRun || !probe ||
+          if (signal.aborted || !probe ||
             error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
           // A restart may race the response. Probe the original address only.
           // A retry must never issue a second activation on its own.
@@ -413,14 +416,14 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         if (reply?.problem === 'mounts')
           return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
         if (reply && (reply.id !== running || reply.state !== 'switching')) return outcome(data, reason(reply.problem));
-        completed = '';
         // A probe may reach a different installation after a port or routing
         // change. Do not mix a credential prompt with an identity warning.
+        const keep = tr('Keep both instances. Before switching back, save changes made since the switch.');
         const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
-          firstRun && probe ? '' : signIn(result.restoredServerId), actions, ...details,
-          tr('Keep both instances. Before switching back, save changes made since the switch.')]);
-        if (!firstRun || !probe) return next;
-        switching = { expected: target.serverId, page: next, attempts: 0 };
+          probe ? '' : signIn(result.restoredServerId), actions, ...details, keep]);
+        if (!probe) return next;
+        switching = { expected: target.serverId, page: next, attempts: 0,
+          verified: [signIn(result.restoredServerId), actions, ...details, keep] };
         return reconnect(next);
       });
     if (!firstRun || !decision.schema) return decision;
@@ -888,7 +891,15 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       if (signal.aborted) throw Error('aborted');
       if (state === 'ready') {
         switching = undefined;
-        return { title: tr('Verification complete'), returnToSignIn: true };
+        return firstRun ? { title: tr('Verification complete'), returnToSignIn: true }
+          : show(4, 'Verification complete', current.verified);
+      }
+      if (state === 'ambiguous') {
+        switching = undefined;
+        return show(4, 'Review on the server', [
+          tr('The server ID cannot distinguish these installations. Check the active instance on the host before signing in.'),
+          current.page.description ?? '',
+        ]);
       }
       if (state === 'other' || ++current.attempts >= 20) {
         const message = state === 'other'
