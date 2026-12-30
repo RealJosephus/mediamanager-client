@@ -212,7 +212,11 @@ export function videoLibrary(options) {
     if (!Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
     const { entries, next } = cardPage(result, offset, pageSize, row => {
       if (!row || !isId(row.Id) || typeof row.Name !== 'string' || (native && row.Type !== type)) throw new Error('response');
-      return card(row.Type ? row : { ...row, Type: type });
+      // Some servers include a collection or a virtual item in a typed
+      // search. Advance over it without indexing it as a playable edition.
+      if (row.Type && row.Type !== type) return;
+      const item = card(row.Type ? row : { ...row, Type: type });
+      if (!item?.missing) return item;
     });
     return { entries, next };
   }

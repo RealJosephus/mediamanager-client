@@ -2942,6 +2942,55 @@ test('opening a merged edition checks its live identity and retires a reassigned
   }
 });
 
+test('title-only discovery completes every source page before caching verified movies and series', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const reads: string[] = [];
+  let fault = '';
+  async function browse(domain: string, search: string, offset: number) {
+    assert.equal(search, 'Harbour');
+    reads.push(domain + '/' + offset);
+    const row = { id: 'one', title: search, providerIds: { tmdb: '51' }, duration: 0, position: 0, overview: 'Private' };
+    if (offset === 0) return { entries: [
+      { ...row, id: 'unrelated', providerIds: { imdb: 'tt9' } },
+      { ...row, id: 'conflict', providerIds: { tmdb: '51', imdb: 'tt9' } },
+      ...(domain === 'movie' ? [row] : []),
+    ], next: 4 };
+    if (offset === 4) return { entries: [], next: 7 };
+    assert.equal(offset, 7);
+    if (fault === 'offline') throw new Error('request');
+    const result = { ...row, id: fault === 'repeat' ? 'conflict' : 'two', providerIds: { imdb: 'tt51' },
+      episodeOrder: { kind: 'dvd' as const } };
+    return { entries: [result], next: fault === 'stuck' ? 7 : null };
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'source-paged', name: 'Paged', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 'home', serverName: 'Home', userId: 'viewer', playable: true, async signOut() {},
+        browseMovies: (title, offset) => browse('movie', title, offset),
+        browseSeries: (title, offset) => browse('series', title, offset) };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.signOut());
+  await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'desk', values: {} });
+  const find = (domain: 'movie' | 'series') =>
+    hub.resolvePlayableSources({ domain, title: 'Harbour', providerIds: { tmdb: '51', imdb: 'tt51' } });
+  for (fault of ['offline', 'repeat', 'stuck']) {
+    assert.deepEqual(await find('movie'), [], fault);
+    assert.deepEqual(await mediaStore.listCachedMedia('movie'), [], fault);
+    assert.deepEqual(reads.splice(0), ['movie/0', 'movie/4', 'movie/7']);
+  }
+  fault = '';
+  const movies = await find('movie');
+  assert.deepEqual(movies.map(row => [row.itemId, row.episodeOrder]), [['one', undefined], ['two', undefined]]);
+  const series = await find('series');
+  assert.deepEqual(series.map(row => [row.itemId, row.episodeOrder]), [['two', { kind: 'dvd' }]]);
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(row => row.itemId).sort(), ['one', 'two']);
+  assert.deepEqual(await find('movie'), movies);
+  assert.deepEqual(await find('series'), series);
+  assert.deepEqual(reads, ['movie/0', 'movie/4', 'movie/7', 'series/0', 'series/4', 'series/7']);
+});
+
 test('a localized discovery title resolves by provider ID, caching only a complete verified set of alternatives', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const calls: number[] = [];

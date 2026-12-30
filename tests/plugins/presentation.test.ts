@@ -83,6 +83,31 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('typed title lookups advance past hidden, virtual and unrelated entries on the original server cursor', async () => {
+  for (const connect of [jellyfin, emby]) {
+    const { session } = await fixture(connect, { pager(_path, query) {
+      const Type = query.get('IncludeItemTypes');
+      assert.equal(query.get('SearchTerm'), 'Harbour');
+      assert.ok(Type === 'Movie' || Type === 'Series');
+      const row = { Type, Name: 'Harbour', ProviderIds: { Tmdb: '51' } };
+      const start = Number(query.get('StartIndex'));
+      const Items = start === 0 ? [
+        { ...row, Id: a, PlayAccess: 'None' }, { ...row, Id: b, LocationType: 'Virtual' },
+        { ...row, Id: set, Type: 'BoxSet' }, { ...row, Id: song, Type: Type === 'Movie' ? 'Series' : 'Movie' },
+      ] : [{ ...row, Id: show, IsFolder: Type === 'Series' }];
+      return Response.json({ Items, StartIndex: start, TotalRecordCount: 5 });
+    } });
+    for (const browse of [session.browseMovies!, session.browseSeries!]) {
+      const first = await browse('Harbour', 0);
+      assert.deepEqual(first, { entries: [], next: 4 });
+      const tail = await browse('Harbour', first.next!);
+      assert.deepEqual(tail.entries.map(entry => entry.id), [show]);
+      assert.equal(tail.next, null);
+    }
+    await session.signOut();
+  }
+});
+
 test('library cards reauthorize scans against one visible, unchanged view and the current administrator', async () => {
   for (const connect of [mediaManager, jellyfin, emby]) {
     const policy = { IsAdministrator: true };

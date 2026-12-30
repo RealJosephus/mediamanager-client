@@ -764,13 +764,13 @@ export function createLibraryHub(
     return stopping;
   }
 
-  function checkCatalogPage(page: SourceCatalogPage, offset: number) {
+  type VideoIdentity = Pick<SourceMediaCard, 'id' | 'title' | 'providerIds' | 'episodeOrder'>;
+
+  function checkCatalogPage(page: { entries: readonly VideoIdentity[]; next: number | null }, offset: number) {
     if (!Array.isArray(page.entries) || page.entries.some(row => typeof row?.id !== 'string' || !row.id.trim()
       || typeof row.title !== 'string' || !row.title.trim())
       || page.next !== null && (!Number.isSafeInteger(page.next) || page.next <= offset)) throw new Error('response');
   }
-
-  type VideoIdentity = Pick<SourceMediaCard, 'id' | 'title' | 'providerIds' | 'episodeOrder'>;
 
   async function rememberVideos(runtime: SlotRuntime, domain: 'movie' | 'series', rows: readonly VideoIdentity[], cachedAt: number) {
     if (!mediaStore || !rows.length || !isPersonalMediaSlot(runtime.slot) || runtime.session.playbackAllowed === false
@@ -1885,28 +1885,40 @@ export function createLibraryHub(
   type DiscoveryLookup = Pick<MergedCatalogEntry, 'domain' | 'title' | 'providerIds'> &
     Partial<Pick<MergedCatalogEntry, 'playableSources' | 'unavailableSources'>>;
 
-  async function matchCatalog(runtime: SlotRuntime, domain: DiscoveryLookup['domain'], ids: ProviderIds,
+  async function matchCatalog(runtime: SlotRuntime, { domain, title }: DiscoveryLookup, ids: ProviderIds,
     access: ReturnType<typeof catalogAccess>) {
     const matches: (CatalogCandidate & { providerIds: ProviderIds })[] = [], seen = new Set<string>();
     const cachedAt = Date.now(), { slotId } = runtime.slot;
-    const lookup = runtime.session.matchCatalog;
-    if (!lookup) throw new Error('unsupported');
+    const { session } = runtime;
+    const lookup = session.matchCatalog;
+    if (!lookup && !(domain === 'movie' ? session.browseMovies : session.browseSeries)) return [];
+    if (!lookup && !title.trim()) throw new Error('response');
     let offset = 0;
     for (;;) {
       access.check();
-      const page = await lookup.call(runtime.session, domain, { ...ids }, offset);
+      // A title query can return unrelated namesakes, hidden cards or several
+      // editions on different pages. Do not publish a partial lookup.
+      const page = lookup ? await lookup.call(session, domain, { ...ids }, offset)
+        : domain === 'movie' ? await session.browseMovies?.(title, offset, false)
+        : await session.browseSeries?.(title, offset);
       await access.verify();
-      if (!Array.isArray(page?.entries)) throw new Error('response');
+      if (!page) throw new Error('response');
+      checkCatalogPage(page, offset);
       for (const row of page.entries) {
-        const providerIds = normalizeProviderIds(row?.providerIds);
-        if (typeof row?.id !== 'string' || !row.id.trim() || seen.has(row.id) ||
-          typeof row.title !== 'string' || !row.title.trim() || !providerIdsCompatible(ids, providerIds)) throw new Error('response');
+        if (seen.has(row.id)) throw new Error('response');
         seen.add(row.id);
+        const providerIds = normalizeProviderIds(row.providerIds);
+        if (!providerIdsCompatible(ids, providerIds)) {
+          if (lookup) throw new Error('response');
+          continue;
+        }
         matches.push({ slotId, itemId: row.id, title: row.title, domain, playable: true, providerIds,
           ...(domain === 'series' && { episodeOrder: catalogOrder(row.episodeOrder) }) });
       }
       if (page.next === null) break;
-      if (!page.entries.length || !Number.isSafeInteger(page.next) || page.next !== matches.length) throw new Error('response');
+      // Only exact ID lookups promise contiguous results. A browsing plugin
+      // advances over omitted rows using its own absolute source offset.
+      if (lookup && (!page.entries.length || page.next !== matches.length)) throw new Error('response');
       offset = page.next;
     }
     // A failed later page must not turn an incomplete result into a cache hit on retry.
@@ -1957,22 +1969,7 @@ export function createLibraryHub(
       }));
       const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
       if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
-      if (rt.session.matchCatalog) return matchCatalog(rt, entry.domain, ids, access);
-      const loader = entry.domain === 'movie' ? rt.session.browseMovies : rt.session.browseSeries;
-      if (!loader) return [];
-      const page = await catalogPage(rt, entry.domain, entry.title, 0, false, undefined, access);
-      return page.entries.map((item): CatalogCandidate => ({
-        slotId: rt.slot.slotId,
-        itemId: item.id,
-        domain: entry.domain,
-        playable: true,
-        title: item.title,
-        episodeOrder: entry.domain === 'series' ? catalogOrder(item.episodeOrder) : undefined,
-        year: item.year,
-        premiereDate: item.premiereDate,
-        overview: item.overview,
-        providerIds: item.providerIds,
-      }));
+      return matchCatalog(rt, entry, ids, access);
     }));
     await access.verify();
     access.check();
