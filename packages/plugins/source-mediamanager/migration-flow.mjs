@@ -168,6 +168,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (problem === 'backup-key') return tr('Storage credentials need the original private key file on the server.') + ' · MEDIAMANAGER_RECOVERY_KEY';
     if (problem === 'receiver') return tr('Check the SSH receiver, destination, server ID and connection. Keep any existing files.');
     if (problem === 'recovery') return tr('Keep the SQLite recovery files together. Let Jellyfin recover the database and shut down cleanly before trying again.');
+    if (problem === 'jellyfin-asset') return tr('No switch was made. Check the original image, subtitle or audio file and its mount. A VobSub subtitle needs both .idx and .sub files.');
     if (problem === 'emby-recovery') return tr('Keep the Emby databases and recovery files together. Open Emby, let it recover and shut it down cleanly before retrying.');
     if (problem === 'incompatible') return tr('The Jellyfin database structure or migration history is incompatible. Keep the original and check a copy with Jellyfin.');
     if (problem === 'startup') return tr('Switch failed. The previous server is still selected.');
@@ -215,6 +216,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       return { ...show(recovering ? 3 : 4, recovering ? 'Restore' : 'Migration in progress',
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
+    }
+    if (data.state === 'failed' && data.problem === 'jellyfin-asset') {
+      return show(4, 'Review on the server', [reason(data.problem), clean(data.receipt?.missingFile)]);
     }
     if (data.state === 'failed' && data.problem === 'handoff-review' && data.receipt?.report) {
       return show(4, 'Review on the server', [

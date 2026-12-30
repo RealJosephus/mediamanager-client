@@ -230,6 +230,8 @@ test('both local imports reuse one artwork volume and require explicit consent e
       }
       if (body.action === 'acknowledge') return { state: 'idle' };
       sent.push(body);
+      if (direction === 'from-jellyfin') return { id, direction, state: 'failed', problem: 'jellyfin-asset',
+        receipt: { missingFile: '/media/Winter/Winter.idx' } };
       return { id, direction, state: 'failed', problem: 'handoff-review', receipt: { report: '/local/handoff-review.json' } };
     }, true);
     const folders = await flow.submit({ location: 'local', source: 'host', target: 'docker', storage: 'disk' }, signal);
@@ -248,7 +250,10 @@ test('both local imports reuse one artwork volume and require explicit consent e
     assert.equal(sent.length, 1);
     assert.equal(sent[0].exclusive, true);
     assert.match(blocked.description, /No switch was made/);
-    assert.ok(blocked.description.includes('/local/handoff-review.json'));
+    if (direction === 'from-jellyfin') {
+      assert.match(blocked.description, /both \.idx and \.sub/);
+      assert.ok(blocked.description.includes('/media/Winter/Winter.idx'));
+    } else assert.ok(blocked.description.includes('/local/handoff-review.json'));
     await flow.dispose();
   }
 });
