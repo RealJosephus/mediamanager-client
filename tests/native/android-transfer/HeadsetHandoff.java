@@ -131,7 +131,7 @@ public final class HeadsetHandoff extends Instrumentation {
             "if(once.length!==1||once[0].trackRevision!==active.trackRevision||!once[0].paused||" +
             "Math.abs(once[0].time-active.time)>0.05)throw Error('concurrent stops returned '+JSON.stringify(stops));" +
             "for(const detached of [false,true]){" +
-            "const obsolete=Date.now()+6000,until=Date.now()+15000;" +
+            "const obsolete=Date.now()+10000,until=Date.now()+(detached?20000:15000);" +
             "if(detached)await invoke('open_network',{media:{...media,seconds:1,expiresAtMs:obsolete}});" +
             "await invoke('open_network',{media:{...media,expiresAtMs:until}});" +
             "const before=await ready(4,until);" +
@@ -141,11 +141,14 @@ public final class HeadsetHandoff extends Instrumentation {
             ".then(()=>false,e=>String(e).includes('expired'));" +
             "if(!result||(await read()).trackRevision!==before.trackRevision)throw Error('invalid grant replaced playback');}" +
             "if(detached){window.leaseResult='hide';" +
-            "while((await read()).trackRevision&&Date.now()<until)await wait(100);" +
+            "while((await read()).trackRevision&&Date.now()<obsolete)await wait(100);" +
+            "const hidden=await read();" +
+            "if(Date.now()>=obsolete||hidden.trackRevision||hidden.title!==media.title||hidden.networkPlaybackError)" +
+            "throw Error('surface did not suspend before the retired deadline '+JSON.stringify(hidden));" +
             "window.leaseResult=null;await wait(Math.max(0,obsolete-Date.now())+200);" +
             "const suspended=await read();" +
             "if(suspended.trackRevision||suspended.title!==media.title||suspended.networkPlaybackError)" +
-            "throw Error('retired grant changed the suspended decoder');}" +
+            "throw Error('retired grant changed the suspended decoder '+JSON.stringify(suspended));}" +
             "await wait(Math.max(0,until-Date.now())+300);" +
             "const after=await read();" +
             "if(after.networkPlaybackError!=='expired'||after.title||after.trackRevision||!after.paused||" +

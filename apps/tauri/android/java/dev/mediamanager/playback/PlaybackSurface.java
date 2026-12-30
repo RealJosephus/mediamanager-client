@@ -152,6 +152,14 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         } else subtitleLayer = null;
     }
 
+    @Override public void setVisibility(int visibility) {
+        super.setVisibility(visibility);
+        // SurfaceView tracks its own requested visibility. Hiding only the
+        // enclosing layout can leave its Surface and paused decoder alive.
+        if (picture != null) picture.setVisibility(visibility);
+        if (subtitleLayer != null) subtitleLayer.setVisibility(visibility);
+    }
+
     private static void mainThread() {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("Use the Android UI thread");
     }
@@ -610,6 +618,7 @@ public final class PlaybackSurface extends FrameLayout implements SurfaceHolder.
         picture.getHolder().removeCallback(this);
         removeView(picture);
         picture = new SurfaceView(getContext());
+        picture.setVisibility(getVisibility());
         picture.getHolder().addCallback(this);
         addView(picture, 0, new LayoutParams(-1, -1));
         // A React Native host can retain its current layout when only this native child changes.
