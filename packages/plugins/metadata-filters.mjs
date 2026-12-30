@@ -41,6 +41,7 @@ export function metadataFilters(view, variant, locale) {
  * @param {NonNullable<Request['filters']>} filters */
 export function applyMetadataFilters(params, view, tab, filters) {
   const available = view.metadataFilters?.[tab];
+  /** @type {Set<string>} */
   const seen = new Set();
   for (const present of [true, false]) {
     const keys = present ? filters.hasMetadata : filters.missingMetadata;
@@ -78,7 +79,88 @@ function candidates(scope, read) {
       if (seen.has(id)) throw Error('configuration-changed');
       seen.add(id);
     }
-    return { rows: page.Items, total, start: seen.size };
+    return { rows: page.Items, total, start: seen.size, seen };
+  };
+}
+
+// Emby 4.9 can resolve either relationship but drops the matching items
+// when GenreIds and StudioIds are sent together. Keep the two native scopes
+// identical in every other respect, including user, parent and visibility.
+/** @param {URLSearchParams} params @param {(params: URLSearchParams) => Promise<any>} read */
+export async function intersectLibraryFacets(params, read) {
+  const random = params.get('SortBy') === 'Random';
+  const descending = params.get('SortOrder') === 'Descending';
+  const size = 96;
+  /** @param {string} omit */
+  const identifiers = async omit => {
+    const scope = new URLSearchParams(params.toString());
+    scope.delete(omit);
+    scope.delete('Fields');
+    scope.set('EnableImages', 'false');
+    scope.set('EnableUserData', 'false');
+    scope.set('Limit', String(size));
+    if (random) { scope.set('SortBy', 'SortName'); scope.set('SortOrder', 'Ascending'); }
+    const next = candidates(scope, read);
+    for (;;) {
+      const { seen, start, total } = await next();
+      if (start === total) return seen;
+    }
+  };
+  const studios = await identifiers('GenreIds');
+  const genres = studios.size ? await identifiers('StudioIds') : new Set();
+  /** @type {string[]} */
+  const ids = [];
+  /** @type {number[]} */
+  const ranks = [];
+  let rank = 0;
+  for (const id of studios) {
+    if (id.includes(',')) throw Error('response');
+    if (genres.has(id)) { ids.push(id); ranks.push(rank); }
+    rank++;
+  }
+  if (random) for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [checkedId(ids[j]), checkedId(ids[i])];
+  }
+  // Keep the studio scope for native prefix ordering and range counts.
+  params.delete('GenreIds');
+  /** @param {string[]} keys */
+  const batch = keys => {
+    const query = new URLSearchParams(params.toString());
+    query.set('Ids', keys.join(','));
+    query.set('StartIndex', '0');
+    query.set('Limit', String(keys.length));
+    return query;
+  };
+  return {
+    /** @param {number} suffix */
+    count(suffix) {
+      if (suffix > studios.size) throw Error('configuration-changed');
+      return ranks.filter(index => descending ? index < suffix : index >= studios.size - suffix).length;
+    },
+    /** @param {(scope: URLSearchParams) => Promise<string[]>} lookup */
+    async prefixes(lookup) {
+      if (!ids.length) return [];
+      if (ids.length <= size) return lookup(batch(ids));
+      const present = new Set();
+      for (let i = 0; i < ids.length; i += size)
+        for (const name of await lookup(batch(ids.slice(i, i + size)))) present.add(name);
+      return (await lookup(params)).filter(name => present.has(name));
+    },
+    async page() {
+      const offset = Number(params.get('StartIndex')), limit = Number(params.get('Limit'));
+      const end = limit ? Math.min(ids.length, offset + limit) : ids.length;
+      const Items = [];
+      for (let i = offset; i < end; i += size) {
+        const keys = ids.slice(i, Math.min(end, i + size));
+        const result = record(await read(batch(keys)));
+        if (!Array.isArray(result.Items)) throw Error('response');
+        const rows = new Map(result.Items.map(row => [checkedId(record(row).Id), row]));
+        if (result.Items.length !== keys.length || keys.some(key => !rows.has(key))) throw Error('configuration-changed');
+        Items.push(...keys.map(key => rows.get(key)));
+      }
+      return { Items, TotalRecordCount: ids.length };
+    },
   };
 }
 

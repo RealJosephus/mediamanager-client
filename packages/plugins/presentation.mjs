@@ -251,6 +251,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const page = await fetchLibrary({ variant, native, modern: state.modernFilters, extendedVideo: state.extendedVideo,
       nullableProviderIds: !native && !variant && !atLeast(state.version, '10.11'),
       separateIsoTypes: !native && !variant && !atLeast(state.version, '12.0'),
+      separateFacets: variant && !native && !atLeast(state.version, '4.10'),
       userId, query, get: async path => {
         check(revision);
         const page = await get(path);

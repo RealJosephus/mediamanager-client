@@ -3,7 +3,7 @@ import { cardPage, checkedId, record, validId } from './presentation-cards.mjs';
 import { applyFilters, fetchFilters, matchesDisc } from './library-filters.mjs';
 import { movieRecommendationShelves } from './movie-recommendations.mjs';
 import { libraryShelves, suggestionPage } from './library-suggestions.mjs';
-import { applyMetadataFilters, legacyLibraryPage } from './metadata-filters.mjs';
+import { applyMetadataFilters, intersectLibraryFacets, legacyLibraryPage } from './metadata-filters.mjs';
 
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryRequest} Query */
 /** @typedef {import('../plugin-sdk/src/index.ts').SourceLibraryView} View */
@@ -96,11 +96,11 @@ async function libraryPrefixes(path, params, get) {
 
 /**
  * @param {{variant: boolean; modern: boolean; native: boolean; extendedVideo: boolean; userId: string; views: View[]; hideMissing: boolean; hidePlayed: boolean;
- *   query: Query; locale?: string; nullableProviderIds?: boolean; separateIsoTypes?: boolean; settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
+ *   query: Query; locale?: string; nullableProviderIds?: boolean; separateIsoTypes?: boolean; separateFacets?: boolean; settings: import('../plugin-sdk/src/index.ts').SourceDisplaySettings;
  *   get(path: string): Promise<any>; map(row: Row, kind?: Card['kind'], canHide?: boolean, episodeImages?: boolean): Card | undefined}} input
  * @returns {Promise<import('../plugin-sdk/src/index.ts').SourceCardPage>}
  */
-export async function fetchLibrary({ variant, modern, native, extendedVideo, nullableProviderIds, separateIsoTypes, userId, views, hideMissing, hidePlayed, query, get, map, locale, settings }) {
+export async function fetchLibrary({ variant, modern, native, extendedVideo, nullableProviderIds, separateIsoTypes, separateFacets, userId, views, hideMissing, hidePlayed, query, get, map, locale, settings }) {
   const view = views.find(row => row.id === query.viewId);
   if (!view || !view.tabs.includes(query.tab)) throw new Error('forbidden');
   const { tab, limit, filters = {}, offset, search, letter, descending } = query;
@@ -222,6 +222,10 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, nul
     params.set(variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems', String(filters.groupCollections));
   }
   const alphabetical = sort === 'title' && tab !== 'upcoming';
+  const intersection = separateFacets && params.has('GenreIds') && params.has('StudioIds')
+    ? await intersectLibraryFacets(params, scope => get(path + '?' + scope)) : undefined;
+  const prefixesForPage = () => intersection
+    ? intersection.prefixes(scope => libraryPrefixes(path, scope, get)) : libraryPrefixes(path, params, get);
   let start = offset;
   /** @type {string[] | undefined} */
   let ordered;
@@ -235,13 +239,13 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, nul
         if (prefix) sizeQuery.set('NameStartsWithOrGreater', prefix);
         const total = record(await get(path + '?' + sizeQuery)).TotalRecordCount;
         if (!Number.isSafeInteger(total) || total < 0) throw new Error('response');
-        return Number(total);
+        return intersection ? intersection.count(Number(total)) : Number(total);
       };
       const total = await count();
       if (descending && total > 1) {
         // The inclusive count for the selected letter would skip every title
         // in that group. Use the source's next label, including non-Latin ones.
-        ordered = await libraryPrefixes(path, params, get);
+        ordered = await prefixesForPage();
         const position = ordered.indexOf(letter);
         const after = position < 0 ? letter : ordered[position + 1];
         start = after === '#' ? total - 1 : after ? await count(after) : 0;
@@ -255,7 +259,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, nul
   }
   const missingIds = !!(nullableProviderIds && metadata && filters.missingMetadata?.length);
   const images = separateIsoTypes && !filters.discFormats?.includes('Iso') ? filters.discFormats : undefined;
-  const read = () => missingIds || images
+  const read = () => intersection ? intersection.page() : missingIds || images
     ? legacyLibraryPage(params, start, limit, query => get(path + '?' + query), missingIds, images)
     : get(path + '?' + params);
   const page = spokenTitles && limit
@@ -268,7 +272,7 @@ export async function fetchLibrary({ variant, modern, native, extendedVideo, nul
       return map(row, spoken && row.Type === 'Audio' ? 'audiobook' : group?.[1]);
     });
   const prefixes = variant && alphabetical && query.prefixThreshold !== undefined && (page.total ?? 0) > query.prefixThreshold
-    ? ordered ?? await libraryPrefixes(path, params, get) : undefined;
+    ? ordered ?? await prefixesForPage() : undefined;
   return { ...page, start, ...(prefixes ? { prefixes } : {}), alphabet: alphabetical ? variant ? 'jump' : 'filter' : undefined,
     next: sort === 'random' ? null : page.next };
 }

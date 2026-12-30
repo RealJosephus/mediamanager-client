@@ -249,6 +249,23 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
   }
   assert.deepEqual(combinedTitles, [title]);
   assert.deepEqual(await browse(filters), [title]);
+  assert.deepEqual(await browse({ genres: filters.genres, studios: [both[1]] }), []);
+  if (emby) {
+    const page = changes => source.libraryPage(model.revision, { ...scope, filters: { genres: filters.genres, studios: both },
+      sort: 'title', offset: 0, limit: 1, prefixThreshold: 0, ...changes });
+    const first = await page({});
+    assert.deepEqual(first.entries.map(item => item.title), [title]);
+    assert.deepEqual([first.total, first.next], [1, null]);
+    const tail = await page({ offset: 1 });
+    assert.deepEqual([tail.total, tail.next, tail.entries], [1, null, []]);
+    const letter = first.prefixes?.find(name => name.toUpperCase() === title[0].toUpperCase());
+    assert.ok(letter);
+    for (const descending of [false, true]) {
+      const selected = await page({ letter, descending });
+      assert.equal(selected.start, 0);
+      assert.deepEqual(selected.entries.map(item => item.id), first.entries.map(item => item.id));
+    }
+  }
   assert.deepEqual(await browse({ ...filters, resolution: 'sd', videoFeatures: ['subtitles'] }), [title]);
   for (const resolution of movies.resolutions.filter(value => value !== 'sd'))
     assert.deepEqual(await browse({ ...filters, resolution }), [], resolution + ' excludes the low-resolution sample');
