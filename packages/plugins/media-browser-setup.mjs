@@ -92,7 +92,16 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const data = await read(libraries + (emby ? '/Query' : ''), signal);
     const rows = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Name !== 'string')) throw Error('response');
-    return /** @type {{Name:string, Locations?:string[], RefreshStatus?:string, ItemId?:string}[]} */ (rows);
+    return /** @type {{Name:string, CollectionType?:string|null, Locations?:string[], RefreshStatus?:string, ItemId?:string}[]} */ (rows);
+  }
+  /** @param {Awaited<ReturnType<typeof folders>>} rows @param {ReturnType<typeof newLibrary>} item */
+  function matchesSavedLibrary(rows, item) {
+    const sameName = rows.filter(row => row.Name.toLowerCase() === item.name.toLowerCase());
+    const record = sameName[0];
+    return sameName.length === 1 && record?.Name === item.name &&
+      (record.CollectionType === null ? 'mixed' : record.CollectionType) === item.collectionType &&
+      Array.isArray(record.Locations) && record.Locations.length === item.paths.length &&
+      item.paths.every(path => record.Locations?.includes(path));
   }
   /** @param {AbortSignal} signal */
   const list = async signal => (await folders(signal)).map(row => row.Name);
@@ -289,8 +298,11 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       }
       await verify(signal);
       const [current, user, rows] = await Promise.all([configuration(signal), read(preview, signal), list(signal)]);
-      if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName
-        || additions.some(item => rows.some(name => name.toLowerCase() === item.name.toLowerCase()))) throw Error('configuration-changed');
+      if (current.tag !== before.tag || JSON.stringify(current.data) !== JSON.stringify(original) || user?.Name !== originalName)
+        throw Error('configuration-changed');
+      existing = rows;
+      const conflict = conflictingDraft();
+      if (conflict) return conflict;
       for (const [index, item] of additions.entries()) {
         const failed = await checkPaths(item.paths, signal);
         if (failed) return addFolder(libraryDraft(item), index, item.paths.length, failed);
@@ -315,8 +327,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
             throw error;
           }
         }
-        if (savedSettings !== configBody) await request(configPath, { method: 'POST', signal, body: configBody,
-          ...current.tag && { headers: { 'If-Match': current.tag } } });
+        if (savedSettings !== configBody && !(own && resuming && configBody === JSON.stringify(current.data)))
+          await request(configPath, { method: 'POST', signal, body: configBody,
+            ...current.tag && { headers: { 'If-Match': current.tag } } });
         for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
         if (settings.network === true && savedNetwork !== networkBody) {
           await request('Startup/RemoteAccess', { method: 'POST', signal, body: networkBody });
@@ -356,12 +369,16 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     keepAdministrator = progress.SetupProgress.HasPassword === true;
     existing = rows.map(row => row.Name);
     for (const [index, item] of [...additions.entries()].reverse()) {
-      const record = rows.find(row => row.Name === item.name);
-      if (record?.Locations?.length === item.paths.length && item.paths.every(path => record.Locations?.includes(path)))
-        additions.splice(index, 1);
+      if (matchesSavedLibrary(rows, item)) additions.splice(index, 1);
     }
-    return libraryPage([tr('The connection was interrupted. Check what was saved before you continue.'),
+    return conflictingDraft() ?? libraryPage([tr('The connection was interrupted. Check what was saved before you continue.'),
       tr('Continue setup. Saved libraries are listed first. Only entries marked + still need to be created.')].join('\n'));
+  }
+  /** @returns {Page | undefined} */
+  function conflictingDraft() {
+    const index = additions.findIndex(item => existing.some(name => name.toLowerCase() === item.name.toLowerCase()));
+    const item = additions[index];
+    if (item) return addFolder(libraryDraft(item), index, item.paths.length, tr('A library with that name already exists.'));
   }
   /** @param {string} [message] @returns {Page} */
   function complete(message) {
@@ -459,8 +476,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       catch (error) { if (signal.aborted || status(error) === 401) throw error; }
       const saved = await folders(signal);
       existing = saved.map(row => row.Name);
-      const record = saved.find(row => row.Name === item.name);
-      if (!record?.Locations || record.Locations.length !== item.paths.length || !item.paths.every(path => record.Locations?.includes(path)))
+      if (!matchesSavedLibrary(saved, item))
         return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
       additions.shift();
       created.set(item.name, { scan: item.scan, previous: before && (before.LastExecutionResult?.EndTimeUtc ?? '') });

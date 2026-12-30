@@ -1370,9 +1370,34 @@ test('production setup from the client survives a stopped database export and a 
         await button('Continue server setup').click();
         await button('Keep the existing administrator and finish').waitFor();
         assert.equal(await field('New password').count(), 0);
+        // Lose the second committed write as well. A fresh page can only
+        // rely on server state and must not claim or recreate either library.
+        await page.route(url => url.pathname === '/Library/VirtualFolders' && url.searchParams.get('name') === 'Television',
+          async route => {
+            const response = await route.fetch();
+            assert.ok(response.ok());
+            await route.abort('connectionreset');
+          }, { times: 1 });
+        await button('Keep the existing administrator and finish').click();
+        await button('Continue server setup').waitFor();
+        assert.doesNotMatch(await steps.innerText(), /\+ (Archive|Television)/);
+        await page.reload();
+        await steps.getByRole('heading', { name: 'Continue server setup' }).waitFor();
+        assert.equal(await button('Import from Jellyfin').count(), 0);
+        assert.equal(await button('Import from Emby').count(), 0);
+        assert.equal(await button('Restore from a backup').count(), 0);
+        assert.equal(await field('Server name').inputValue(), 'Studio');
+        await button('Continue').click();
+        await button('Continue server setup').waitFor();
+        assert.match(await steps.innerText(), /Archive\s+Television/);
+        await setupScreen(page, 'reopened-libraries');
+        await button('Continue server setup').click();
+        await button('Keep the existing administrator and finish').waitFor();
+        assert.equal(await steps.locator('input[type=password]').count(), 0);
         await button('Keep the existing administrator and finish').click();
         await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
         assert.equal(writes.filter(path => path === '/Startup/User').length, 1);
+        assert.equal(writes.filter(path => path === '/Startup/Configuration').length, 1);
         assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 2);
         await setupScreen(page, 'setup-complete');
         await button('Done').click();

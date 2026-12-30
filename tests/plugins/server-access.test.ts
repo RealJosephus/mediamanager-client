@@ -182,7 +182,7 @@ test('a replaced setup target or a changed configuration invalidates the entire 
 });
 
 test('a lost library response preserves the other draft and a reopened server skips import and password creation', async () => {
-  const writes: string[] = [], folders: { Name: string; Locations: string[] }[] = [];
+  const writes: string[] = [], folders: { Name: string; CollectionType: string; Locations: string[] }[] = [];
   let settings = { ServerName: 'First', UICulture: 'en-US', MetadataCountryCode: 'US', PreferredMetadataLanguage: 'en' };
   const ctx = context(async (input, init) => {
     const url = new URL(String(input)), path = url.pathname.slice('/mounted/'.length);
@@ -194,7 +194,8 @@ test('a lost library response preserves the other draft and a reopened server sk
       writes.push(path);
       if (path === 'Startup/Configuration') settings = JSON.parse(String(init.body));
       if (path === 'Library/VirtualFolders') {
-        folders.push({ Name: url.searchParams.get('name')!, Locations: [JSON.parse(String(init.body)).LibraryOptions.PathInfos[0].Path] });
+        folders.push({ Name: url.searchParams.get('name')!, CollectionType: url.searchParams.get('collectionType')!,
+          Locations: [JSON.parse(String(init.body)).LibraryOptions.PathInfos[0].Path] });
         if (folders.length === 1) throw Error('connection lost');
       }
       return new Response(null, { status: 204 });
@@ -227,6 +228,41 @@ test('a lost library response preserves the other draft and a reopened server sk
   assert.equal((await session.submit()).title, 'Server setup complete');
   assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Library/VirtualFolders', 'Library/VirtualFolders', 'Startup/Complete']);
   assert.deepEqual(folders.map(row => row.Name), ['Films', 'Series']);
+});
+
+test('a same-name library with different content or locations cannot silently absorb a setup draft', async () => {
+  for (const conflict of ['type', 'path', 'ambiguous']) {
+    const writes: string[] = [];
+    const settings = { ServerName: 'Home', UICulture: 'en-US', MetadataCountryCode: 'US', PreferredMetadataLanguage: 'en' };
+    const session = driver(await manager(context(async (input, init) => {
+      const path = new URL(String(input)).pathname.slice('/mounted/'.length);
+      if (init?.method === 'POST') {
+        writes.push(path);
+        assert.equal(path, 'Library/VirtualFolders');
+        throw Error('connection lost');
+      }
+      if (path === 'System/Info/Public') return Response.json({ Id: 'one', Version: '13.0.0', StartupWizardCompleted: false,
+        SetupProgress: { HasAccount: true, HasPassword: true } });
+      if (path === 'Startup/Configuration') return Response.json(settings, { headers: { ETag: '"current"' } });
+      if (path === 'Startup/User') return Response.json({ Name: 'Admin' });
+      if (path === 'Library/VirtualFolders') return Response.json(!writes.length ? [] : [
+        { Name: 'Films', CollectionType: conflict === 'type' ? 'tvshows' : 'movies', Locations: [conflict === 'path' ? '/other' : '/data'] },
+        ...conflict === 'ambiguous' ? [{ Name: 'FILMS', CollectionType: 'movies', Locations: ['/data'] }] : [],
+      ]);
+      return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
+        TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
+    })));
+    await session.submit();
+    await session.submit({ action: 'manual' });
+    await session.submit({ libraryName: 'Films', libraryPath: '/data' });
+    await session.submit();
+    const rejected = await session.submit();
+    assert.match(rejected.description!, /already exists/);
+    assert.equal(session.inputs().libraryName, 'Films');
+    assert.equal(session.inputs().libraryPath, '/data');
+    assert.equal(session.inputs().collection, 'movies');
+    assert.deepEqual(writes, ['Library/VirtualFolders']);
+  }
 });
 
 test('resuming a partially configured instance requires review and keeps the original password and network policy', async () => {
