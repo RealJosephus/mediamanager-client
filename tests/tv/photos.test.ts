@@ -38,6 +38,8 @@ test("TV source options retain the absolute cutoff and only accept the expired d
     localRecovery: 'software', referrer: '', sourcePluginId: 'source-test', expiresAtMs: String(expiresAtMs),
   });
   assert.equal('expiresAtMs' in networkVideoOptions({}), false);
+  assert.equal(networkVideoOptions({ expiresAtMs }, undefined, true).reauthorize, 'true');
+  assert.equal('reauthorize' in networkVideoOptions({}, undefined, true), false);
   const prior = { time: 12.25, paused: false, duration: 60, ended: false, trackRevision: 7, levels: { rate: 1.5 } };
   const last = { ...prior, error: 'expired', paused: true, time: 18.625, duration: 0 };
   assert.deepEqual(expiredVideoClock(prior, last), { ...prior, paused: true, time: 18.625 });

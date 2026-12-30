@@ -1819,16 +1819,26 @@ def test_directory_source():
         remote("DPAD_CENTER")
     wait_pixel("signed-directory-seek", (255, 0, 254))
 
-    def wait_signed_input(phase):
-        log = out / "network" / "requests.jsonl"
+    log = out / "network" / "requests.jsonl"
+
+    def wait_signed_input(phase, after=0):
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
-            lines = log.read_text(encoding="utf-8").split("\n")[:-1]
+            lines = log.read_text(encoding="utf-8").split("\n")[after:-1]
             media = [json.loads(line) for line in lines if '"signedMovie":true' in line and '"method":"GET"' in line]
             if media:
                 status = media[-1]
                 assert not status.get("status"), status
                 if status["phase"] == phase:
+                    if after:
+                        rows = [json.loads(line) for line in lines]
+                        opened = next((i for i, row in enumerate(rows)
+                                       if row.get("signedMovie") and row.get("from") == 0), None)
+                        if opened is None:
+                            time.sleep(0.2)
+                            continue
+                        assert any(row["path"] == "directory/api/fs/list" and row.get("code") == 200
+                                   for row in rows[:opened]), "The surface reopened before the source checked the file"
                     return time.monotonic() + status["until"] / 1000 - time.time()
             time.sleep(0.2)
         raise AssertionError(f"Expected signed input {phase}, got {media[-3:]}")
@@ -1841,6 +1851,13 @@ def test_directory_source():
     wait_signed_input(3)
     wait_button("Play")
     wait_pixel("signed-directory-resume", (255, 0, 254))
+    # Even before the next cutoff, ask the source before opening a new
+    # decoder. The source may return the same still valid ticket.
+    before = len(log.read_text(encoding="utf-8").split("\n")) - 1
+    cycle_foreground()
+    wait_signed_input(3, after=before)
+    wait_button("Play")
+    wait_pixel("signed-directory-rechecked", (255, 0, 254))
     remote("BACK")
     wait_focus(r"Resume playback · 0:[23]\d")
     remote("BACK")

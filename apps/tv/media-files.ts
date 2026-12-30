@@ -72,14 +72,15 @@ export function televisionStream(address: string): CachedMedia | undefined {
 
 export interface NetworkSurface {
   openNetwork(url: string, title: string, position: number, paused: boolean, protectedContent: boolean,
-    options: { referrer?: string; sourcePluginId?: string; localRecovery?: string; expiresAtMs?: string }): Promise<void>;
+    options: { referrer?: string; sourcePluginId?: string; localRecovery?: string; expiresAtMs?: string; reauthorize?: string }): Promise<void>;
 }
 
 // Expo passes this options map as strings on both platforms. Keep the
 // original absolute cutoff across fallback URLs and local decoder retries.
-export function networkVideoOptions(stream?: { mediaReferrer?: string; sourcePluginId?: string; expiresAtMs?: number }, localRecovery?: string) {
+export function networkVideoOptions(stream?: { mediaReferrer?: string; sourcePluginId?: string; expiresAtMs?: number },
+  localRecovery?: string, reauthorize = false) {
   return { referrer: stream?.mediaReferrer ?? '', sourcePluginId: stream?.sourcePluginId ?? '', localRecovery: localRecovery ?? '',
-    ...stream?.expiresAtMs !== undefined && { expiresAtMs: String(stream.expiresAtMs) } };
+    ...stream?.expiresAtMs !== undefined && { expiresAtMs: String(stream.expiresAtMs), ...reauthorize && { reauthorize: 'true' } } };
 }
 
 type DecoderClock = { trackRevision?: number; time: number; duration: number; paused: boolean; ended: boolean };

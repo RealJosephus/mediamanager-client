@@ -818,11 +818,13 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       }), cancelled)).finally(release);
     const onDemand = !target.growingRecording && !stream.isLive;
     const replaceable = canReplaceStream(stream, onDemand, target.protectedContent);
+    const reauthorizeOnResume = replaceable && !!stream.renewable && Array.isArray(stream.recovery?.alternatives);
     const choice = await openDecoderChoice(onDemand && !cancelled() && !stream.accessSignal?.aborted ? hub : undefined,
       stream, { ...resume, mediaSourceId });
     const session: Run = { queue, movie: target, stream, generation: ++playerGeneration.current, reportedAt: 0,
       running: Promise.resolve(), started: !!localRecovery && !!previous?.started, stopped: false,
       network: { stream: protectedStream(stream, target.protectedContent), growingRecording: target.growingRecording,
+        reauthorizeOnResume,
         position, localRecovery, refreshStream: hub.refreshStream, paused: resume.paused, ...choice, levels: resume.levels,
         ...videoContext(hub, target, stream),
         bindTransport: receiver ? receive => {
@@ -841,7 +843,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           if (session.stopped || playerRef.current !== session || !mounted.current) return;
           session.stopped = true;
           const state = session.seen ?? { time: position, duration: target.duration, paused: !!resume.paused, ended: false };
-          const retry = replaceable ? recovery.next(stream, reason, true) : undefined;
+          // Reauthorizing a suspended decoder is a normal lifecycle change.
+          // It must not consume this session's transport failure retry.
+          const retry = reauthorizeOnResume && reason === 'reauthorize' ? { kind: 'source' as const }
+            : replaceable ? recovery.next(stream, reason, true) : undefined;
           if (receiver) remote.current?.output();
           const continuing = () => mounted.current && playerRef.current === session && !session.cancelled && !stream.accessSignal?.aborted;
           session.replacement = run(async () => {

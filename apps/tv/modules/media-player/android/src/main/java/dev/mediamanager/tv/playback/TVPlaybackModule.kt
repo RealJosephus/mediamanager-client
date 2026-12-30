@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -49,7 +50,7 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     private val handler = Handler(Looper.getMainLooper())
     private var released: String? = null
     private val deadline = PlaybackDeadline(System::currentTimeMillis, { task, delay -> handler.postDelayed(task, delay) },
-        { handler.removeCallbacks(it) }, ::expireNetwork)
+        { handler.removeCallbacks(it) }, ::expireNetwork, SystemClock::elapsedRealtime)
     val playback: PlaybackSurface
         get() {
             check(deadline.check()) { "expired" }
@@ -60,8 +61,13 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
     private var playbackError: String? = null
 
     init {
-        surface.setBeforeSurfaceResume { deadline.check() }
+        surface.setBeforeSurfaceResume { deadline.beforeReopen() }
         addView(surface, FrameLayout.LayoutParams(-1, -1))
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        if (visibility != VISIBLE && current != null) deadline.hide()
+        super.onWindowVisibilityChanged(visibility)
     }
 
     private fun expireNetwork() {
@@ -146,7 +152,8 @@ class TVPlaybackView(context: Context, appContext: AppContext) : ExpoView(contex
             "Invalid network video address"
         }
         require(position.isFinite() && position >= 0.0) { "Invalid playback position" }
-        deadline.replace(options["expiresAtMs"])
+        deadline.replace(options["expiresAtMs"], options["reauthorize"] == "true")
+        if (windowVisibility != VISIBLE) deadline.hide()
         released = null
         surface.stop()
         current = null

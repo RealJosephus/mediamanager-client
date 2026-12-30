@@ -7,6 +7,43 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class PlaybackDeadlineTest {
+    @Test fun timeChangesCannotExtendAnAuthorizationAcrossSleep() {
+        var wall = 100000L
+        var elapsed = 5000L
+        var stopped = 0
+        val gate = PlaybackDeadline({ wall }, { _, _ -> }, {}, { stopped++ }, { elapsed })
+        gate.replace("110000")
+        wall -= 60000L
+        elapsed += 10000L
+        gate.beforeReopen()
+        assertFalse(gate.check())
+        assertEquals(1, stopped)
+    }
+
+    @Test fun onlyHiddenRenewableMoviesRequireAnotherGrantOnSurfaceRecreation() {
+        var stopped = 0
+        val gate = PlaybackDeadline({ 100L }, { _, _ -> }, {}, { stopped++ })
+        gate.replace("10000", true)
+        gate.beforeReopen()
+        assertTrue(gate.check())
+        gate.hide()
+        assertTrue(gate.check())
+        gate.beforeReopen()
+        gate.beforeReopen()
+        assertFalse(gate.check())
+        assertEquals(1, stopped)
+        gate.replace("12000")
+        gate.hide()
+        gate.beforeReopen()
+        assertTrue(gate.check())
+        gate.replace("12000", true)
+        gate.hide()
+        gate.replace("15000", true)
+        gate.beforeReopen()
+        assertTrue(gate.check())
+        assertEquals(1, stopped)
+    }
+
     @Test fun surfaceResumeUsesWallTimeBeforeTheTimerRuns() {
         var now = 1000L
         val pending = mutableListOf<Pair<Runnable, Long>>()
