@@ -358,9 +358,17 @@ def check_thumbnail(index, centered=False):
     raise AssertionError(f"{label} did not display its cached thumbnail")
 
 
+def check_media_storage(phase):
+    result = adb("shell", "am", "instrument", "-w", "-r", "-e", "phase", phase,
+                 "dev.mediamanager.tv.fixtures/.CheckMediaStorage")
+    (out / f"storage-{phase}.log").write_bytes(result)
+    assert b"INSTRUMENTATION_CODE: -1" in result and f"Verified media {phase} cache eviction".encode() in result, result
+
+
 def clear_application_cache():
     # Android TV can leave the shell cache-only observer waiting indefinitely.
     # Use the per-app Settings action and check its measured size on both sides.
+    check_media_storage("before")
     launch = adb("shell", "am", "start", "-W", "-a", "android.settings.APPLICATION_DETAILS_SETTINGS",
                  "-d", "package:" + package).decode()
     assert "Status: ok" in launch, launch
@@ -415,13 +423,16 @@ def clear_application_cache():
     while time.monotonic() < deadline:
         snapshot = settings()
         after = size(snapshot)
-        if after and re.fullmatch(r"0(?:[.,]0+)?\s*B", after) and "Cancel" not in labels(snapshot):
+        # Settings includes non-media allocations. Verify the actual gallery
+        # directories are empty and the private movie still matches the source.
+        if after and after != before and "Cancel" not in labels(snapshot):
             (out / "cache-after.xml").write_bytes(ET.tostring(snapshot))
             (out / "cache-after.png").write_bytes(adb("exec-out", "screencap", "-p"))
             print("Cleared TV application cache", before, "to", after, flush=True)
             remote("HOME")
+            check_media_storage("after")
             return
-    raise AssertionError(f"Cache size did not reach zero in {labels(snapshot)}")
+    raise AssertionError(f"Cache size did not change from {before} in {labels(snapshot)}")
 
 
 def reopen_library(*, clear_cache=False):
@@ -1188,6 +1199,9 @@ def test_live_guide():
 
 
 def test_cached_media():
+    # The offline survival case deliberately evicts both gallery directories.
+    seeded = adb("shell", "am", "instrument", "-w", "-r", "dev.mediamanager.tv.fixtures/.SeedPhotos")
+    assert b"INSTRUMENTATION_CODE: -1" in seeded and b"Seeded 256 photos" in seeded, seeded
     memory = adb("shell", "cat", "/proc/meminfo").decode()
     ram = int(re.search(r"^MemTotal:\s+(\d+)", memory, re.M)[1])
     assert 1024 * 1024 <= ram <= 2 * 1024 * 1024, ram

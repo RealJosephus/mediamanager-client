@@ -2,6 +2,7 @@
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="36" />
   <application android:label="TV gallery fixtures" />
   <instrumentation android:name=".SeedPhotos" android:targetPackage="dev.mediamanager.tv" />
+  <instrumentation android:name=".CheckMediaStorage" android:targetPackage="dev.mediamanager.tv" />
   <instrumentation android:name=".ScrollRemote" android:targetPackage="dev.mediamanager.tv.fixtures" />
   <instrumentation android:name=".ReadWindow" android:targetPackage="dev.mediamanager.tv.fixtures" />
 </manifest>
