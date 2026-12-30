@@ -1054,7 +1054,7 @@ async function blankSetup(t, later) {
 }
 
 test('production setup from the client survives a stopped database export and a second verified import', {
-  timeout: 180000,
+  timeout: 300000,
 }, async t => {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
@@ -1086,6 +1086,9 @@ test('production setup from the client survives a stopped database export and a 
   await writeFile(storage, JSON.stringify(storagePlan), { flag: 'wx' });
   const schema = () => 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const first = schema(), second = schema();
+  const film = join(films, 'Blue Lake (2026).webm'), subtitle = join(films, 'Blue Lake (2026).en.srt');
+  const ticks = 150 * 10_000_000;
+  let savedMovie, played;
   // Match examples against an allowlist, then run fixed npm tasks without a shell.
   function transfer(id, task, args, name) {
     const pg = ['--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', 'media'];
@@ -1231,6 +1234,37 @@ test('production setup from the client survives a stopped database export and a 
       assert.deepEqual(entries.find(row => row.Name === 'Archive')?.Locations?.sort(), [films, extras].sort());
       assert.deepEqual(entries.find(row => row.Name === 'Television')?.Locations, [series]);
       assert.equal(entries.find(row => row.Name === 'Television')?.CollectionType, 'tvshows');
+      if (name === second) {
+        execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=6',
+          '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '360', '-c:v', 'libvpx', '-deadline', 'realtime',
+          '-cpu-used', '5', '-b:v', '128k', '-g', '12', '-c:a', 'libopus', film]);
+        await writeFile(subtitle, '1\r\n00:02:29,000 --> 00:02:43,000\r\nCrossing the lake.\r\n');
+        const headers = { Authorization: 'MediaBrowser Token="' + session.AccessToken + '"' };
+        assert.ok((await fetch(url + '/Library/Refresh', { headers, method: 'POST' })).ok);
+        for (let attempt = 0; attempt < 75; attempt++) {
+          const result = await fetch(url + '/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path,MediaStreams', { headers });
+          assert.ok(result.ok);
+          const found = (await result.json()).Items.find(row => row.Path === film);
+          if (found?.RunTimeTicks > ticks && found.MediaStreams?.some(s => s.IsExternal && s.Type === 'Subtitle')) {
+            savedMovie = found;
+            break;
+          }
+          await page.waitForTimeout(400);
+        }
+        assert.ok(savedMovie?.Id, 'The library must index both the movie and its external subtitles before export');
+        const poster = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:size=180x270',
+          '-frames:v', '1', '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1']);
+        const uploaded = await fetch(url + '/Items/' + savedMovie.Id + '/Images/Primary', {
+          headers: { ...headers, 'Content-Type': 'image/png' }, method: 'POST', body: poster.toString('base64') });
+        assert.ok(uploaded.ok);
+        const favorite = await fetch(url + '/UserItems/' + savedMovie.Id + '/UserData', {
+          headers: { ...headers, 'Content-Type': 'application/json' }, method: 'POST',
+          body: JSON.stringify({ IsFavorite: true, Played: false, PlaybackPositionTicks: ticks }) });
+        assert.equal(favorite.status, 200);
+        assert.equal((await favorite.json()).PlaybackPositionTicks, ticks);
+      } else if (played) {
+        await resumeMovie(browser, url, password, session.User, savedMovie, played, 'jellyfin-reopened', { play: false });
+      }
       assert.deepEqual(errors, []);
     } finally {
       t.diagnostic(JSON.stringify({ setup, writes, errors }));
@@ -1247,23 +1281,25 @@ test('production setup from the client survives a stopped database export and a 
   await visit(second, false);
 
   async function guided(topic, name, extra, receiver) {
-    const inbound = topic === 'from-jellyfin', seedSchema = inbound ? schema() : second;
+    const inbound = topic === 'from-jellyfin';
+    let seedSchema = second;
     const source = { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: seedSchema,
       MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra };
-    if (inbound) {
-      const { prepareInstance } = await server('tools/database/prepare-instance.ts');
-      source.MEDIAMANAGER_INSTANCE = join(work, 'unconfigured');
-      delete source.MEDIAMANAGER_STORAGE;
-      await prepareInstance(['--new', source.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES',
-        '--schema', seedSchema], source);
-      schemas.push(seedSchema);
-    }
     // The exported fixture was stopped above. Reuse its listener to
     // verify the complete first-run handoff at the original address.
     const port = inbound ? Number((await readFile(join(extra, 'config/network.xml'), 'utf8'))
       .match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]) : 0;
     if (inbound) assert.ok(port > 0);
-    const { base, close, info } = await migrationServer(t, source, inbound ? work : undefined, port);
+    const { base, close, info } = await migrationServer(t, source, receiver ? undefined : work, port,
+      inbound ? 'after-handoff' : false);
+    if (inbound) {
+      const current = JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
+      assert.notEqual(current.postgresSchema, second);
+      seedSchema = current.postgresSchema;
+      schemas.push(seedSchema);
+      const previous = JSON.parse(await readFile(join(root, '.mediamanager-handoff/previous-target.json'), 'utf8'));
+      assert.equal(previous.postgresSchema, second);
+    }
     let stopSampling, completed = false;
     assert.equal(info.StartupWizardCompleted, !inbound);
     const endpoint = inbound ? '/Startup/Import' : '/System/Migrations';
@@ -1437,10 +1473,22 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal(login.ServerId, seed.serverId);
         assert.equal(login.User.Id, userId);
         assert.equal(login.User.Policy.IsAdministrator, true);
+        played = await resumeMovie(browser, base, password, login.User, savedMovie, ticks, 'jellyfin-reinstall', {
+          caption: 'Crossing the lake.',
+          async inspectDetails(tab) {
+            const sheet = tab.locator('.detail-sheet[open]');
+            await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
+            await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
+            await sheet.getByRole('button', { name: /^Subtitles / }).click();
+            await tab.getByRole('option', { name: /English|\beng\b|\bSRT\b/i }).click();
+          },
+        });
+        assert.ok(played > ticks);
         completed = true;
         return next;
       }
       assert.match(await steps.innerText(), /MediaManager has stopped writing/);
+      assert.match(await steps.innerText(), /--setup-after-handoff/);
       assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
       await setupScreen(page, 'jellyfin-return-complete');
       await button('Done').click();
