@@ -7253,7 +7253,8 @@ test('a standalone discovery source has a searchable home, real details and seas
   let frenchRequests = 0;
   const termReads = [];
   const languages = new Set();
-  let failGenre = true, failWork = false, failRank = true;
+  let failGenre = true, failWork = false, nextRankAttempt = 0;
+  const releaseStalePage = Promise.withResolvers();
   const reads = [], ranks = [];
   const api = await listen(t, createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -7291,8 +7292,13 @@ test('a standalone discovery source has a searchable home, real details and seas
     if (url.pathname === '/movie/popular') {
       const current = Number(url.searchParams.get('page') ?? 1);
       ranks.push(current);
-      if (current === 2 && failRank) { failRank = false; return res.writeHead(503).end(); }
-      return json({ total_pages: 2, total_results: 21, results: current === 2
+      if (current === 2) {
+        nextRankAttempt++;
+        if (nextRankAttempt === 1) return res.writeHead(503).end();
+        if (nextRankAttempt === 2) return void releaseStalePage.promise.then(() =>
+          json({ page: 1, total_pages: 2, total_results: 21, results: [{ ...film, id: 402, title: 'Stale ranking' }] }));
+      }
+      return json({ page: current, total_pages: 2, total_results: 21, results: current === 2
         ? [{ ...film, id: 401, title: 'Island lights' }]
         : Array.from({ length: 20 }, (_, i) => ({ id: i + 101, title: i ? 'Reef ' + i : 'Audience favorite', release_date: '2021-01-02' })) });
     }
@@ -7454,9 +7460,18 @@ test('a standalone discovery source has a searchable home, real details and seas
   const recovery = page.locator('.discovery-view .catalog-notice').getByRole('button', { name: 'Retry' });
   await recovery.and(page.locator(':focus')).waitFor();
   assert.equal(await page.locator('.discovery-view .catalog-grid .card-link').count(), 20);
+  // A 200 response for the previous page must keep both the retry cursor
+  // and keyboard focus. Release it only after observing the pending action.
+  try {
+    await page.keyboard.press('Enter');
+    await page.locator('.discovery-view .catalog-notice button[aria-busy=true]').waitFor();
+  } finally { releaseStalePage.resolve(); }
+  await recovery.and(page.locator(':focus')).waitFor();
+  assert.equal(await card('Stale ranking').count(), 0);
+  assert.equal(await page.locator('.discovery-view .catalog-grid .card-link').count(), 20);
   await page.keyboard.press('Enter');
   await card('Island lights').and(page.locator(':focus')).waitFor();
-  assert.deepEqual(ranks.slice(beforePaging), [2, 2]);
+  assert.deepEqual(ranks.slice(beforePaging), [2, 2, 2]);
   assert.equal(await page.locator('.discovery-view .catalog-grid .card-link').count(), 21);
   await ranking.getByRole('button', { name: 'Trending today' }).click();
   await page.locator('.discovery-view .catalog-grid .card-link').filter({ hasText: 'Recent but second' }).waitFor();
