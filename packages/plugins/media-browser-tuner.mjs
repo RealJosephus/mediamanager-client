@@ -154,8 +154,9 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
     await request('LiveStreams/Close?' + new URLSearchParams({ LiveStreamId: liveStreamId }), { method: 'POST', keepalive: true });
   }
 
-  /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
-  async function tune(channelId, supported, useDecoder) {
+  /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder @param {AbortSignal} [signal] */
+  async function tune(channelId, supported, useDecoder, signal) {
+    signal?.throwIfAborted();
     identifier(channelId);
     if (!useDecoder && !supported.includes(hls)) throw new Error('unsupported');
     const DeviceProfile = {
@@ -171,10 +172,13 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
     /** @type {Row | undefined} */
     let source;
     try {
+      // Both POSTs can return an allocated handle, even with auto-open disabled.
+      // Keep the transport timeout and read the reply before acting on cancellation.
       const info = await (await request('Items/' + encodeURIComponent(channelId) + '/PlaybackInfo' + query, {
         method: 'POST', body: JSON.stringify(variant ? { DeviceProfile } : { ...options, AutoOpenLiveStream: false, DeviceProfile }),
       })).json();
       source = chooseTuner(info?.MediaSources, channelId, variant, useDecoder);
+      signal?.throwIfAborted();
       checkPlayback(info?.ErrorCode);
       const id = identifier(info?.PlaySessionId);
       if (source?.RequiresOpening && !source.LiveStreamId) {
@@ -186,6 +190,7 @@ export function liveTuner({ request, userId, resolveUrl, token, identifier, vari
           body: JSON.stringify(variant ? { DeviceProfile, OpenToken } : { ...options, ItemId: channelId, PlaySessionId: id, DeviceProfile, OpenToken }),
         })).json();
         source = opened?.MediaSource;
+        signal?.throwIfAborted();
         checkPlayback(opened?.ErrorCode);
       }
       if (!source || (source.RequiresClosing || source.LiveStreamId) && !handle(source.LiveStreamId)) throw Error('response');

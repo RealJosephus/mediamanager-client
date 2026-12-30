@@ -7,11 +7,11 @@ type SignalIndex<Args extends unknown[]> = {
 }[number];
 
 // Both sides of the worker boundary replace the final signal with a request ID.
-export const readSignalAt: Readonly<Record<string, number | undefined>> = {
+export const requestSignalAt: Readonly<Record<string, number | undefined>> = {
   presentation: 3, fetchPage: 6, libraryPage: 3, libraryFilters: 3,
   instantMix: 2, playlistDirectory: 3, collectionDirectory: 3, mediaList: 5,
   searchCatalog: 3, receiverPreview: 2, browse: 4, browseSeries: 3, browseMerged: 3,
-  liveChannels: 4, liveChannelTags: 3, livePrograms: 4, liveProgram: 2, liveGuideRange: 1, suggestedPrograms: 3,
+  prepareLiveChannel: 4, liveChannels: 4, liveChannelTags: 3, livePrograms: 4, liveProgram: 2, liveGuideRange: 1, suggestedPrograms: 3,
   recordings: 2, recordingTimers: 1, activeRecordingTimer: 3, recordingForProgram: 2, programTimer: 3, recordingDefaults: 2,
   browseBooks: 3, browseSlotBooks: 3,
   browseArtists: 3, browseMusicGenres: 3, browseGenreTracks: 4, browseAlbums: 4,

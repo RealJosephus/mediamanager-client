@@ -720,7 +720,7 @@ export function LibraryMoviePlayer({ movie, autoplay, fromGuide, source, release
         const limits = active.videoLimits;
         const decoder = playback.decoderAvailable();
         const prepared = channel
-          ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), decoder)
+          ? await source.call('prepareLiveChannel', movie.slotId, movie.id, playback.supportedTypes(), decoder, signal)
           : await active.recovery.prepare(options.previous, recoveryId => source.call('prepare', movie.id, startPosition, playback.supportedTypes(),
           decoder, {
             ...((movie.type === 'recording' ? movie.inProgress : movie.growingRecording) && { growingRecording: true }),

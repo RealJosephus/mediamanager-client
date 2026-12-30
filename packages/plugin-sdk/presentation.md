@@ -58,6 +58,12 @@ cancellation. Release parallel requests if a required response fails.
 Leaving a recording editor cancels its preview. Submitted changes and open
 tuners have independent lifetimes.
 
+`prepareLiveChannel` takes an optional final signal for the attempt to tune.
+Check it before starting a new allocation. A pending offer or allocation can
+already own a tuner. Read that response with its normal timeout, release any
+acquired handle on cancellation, and reject the operation. After a successful
+handoff the host ends the stream through `update` with the stop event.
+
 ## Grouped suggestions
 
 A library with a `suggestions` tab can return a complete ranked page with

@@ -1485,7 +1485,8 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   guideRange?(signal?: AbortSignal): Promise<SourceGuideRange>;
   listSuggestedPrograms?(filter: SourceProgramFilter, offset: number, limit: number, signal?: AbortSignal):
     Promise<{ entries: readonly SourceSuggestedProgram[]; next: number | null }>;
-  prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean): Promise<SourcePreparedStream>;
+  /** Stop new allocations on cancellation. Drain any outstanding allocation and release its handle before rejecting. */
+  prepareLiveChannel?(channelId: string, supported: readonly string[], useDecoder: boolean, signal?: AbortSignal): Promise<SourcePreparedStream>;
   /** Called before the player first requests stream bytes, so teardown can also release a pending encoding. */
   beginLiveStreamRead?(sessionId: string): void | Promise<void>;
   /** Inspect only the active live input. Never open another tuner to probe it. */

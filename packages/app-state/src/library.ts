@@ -1754,6 +1754,7 @@ export function createLibraryHub(
       qualityId?: string;
       music?: boolean;
       musicEdition?: string;
+      signal?: AbortSignal;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
     } = {}) {
     if (session.playbackAllowed === false) throw new Error('forbidden');
@@ -1767,6 +1768,7 @@ export function createLibraryHub(
       const tier = qualityId === undefined ? options.preferredTier ?? (options.tier ? await preferredTier(options.tier) : undefined) : undefined;
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
+      options.signal?.throwIfAborted();
       const prepared = await prepare(tier);
       const authorized = await grant.verify().then(() => true, () => false);
       if (typeof prepared?.id !== 'string' || !prepared.id.trim()) throw new Error('response');
@@ -1780,7 +1782,7 @@ export function createLibraryHub(
       const mismatch = options.musicEdition && stream.mediaSourceId !== options.musicEdition
         || qualityId !== undefined && (stream.selectedQualityId !== qualityId || !Array.isArray(stream.qualities)
           || stream.qualities.filter(option => option?.id === qualityId).length !== 1);
-      if (!authorized || !grant.current() || !currentStream(stream) || mismatch) {
+      if (options.signal?.aborted || !authorized || !grant.current() || !currentStream(stream) || mismatch) {
         if (disabling.has(runtime.slot.pluginId) && runtimes.get(slotId) === runtime) {
           // The disable transaction owns stop/retry. Keep only the report target,
           // without publishing an address or recording a watch mutation.
@@ -1792,6 +1794,7 @@ export function createLibraryHub(
           try { await session.update(stream.id, 'stop', position, true); }
           finally { releasing.delete(stream.id); }
         }
+        options.signal?.throwIfAborted();
         throw new Error(mismatch ? 'response' : 'request');
       }
       // The server's playback ID may be identical on two accounts.
@@ -2502,12 +2505,14 @@ export function createLibraryHub(
       if (!session.cancelRecordingTimer) throw new Error('unsupported');
       await withRevocableWrite(slotId, 'recording', (_, signal) => session.cancelRecordingTimer!(id, series, expected, signal));
     },
-    async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean): Promise<LibraryStream> {
+    async prepareLiveChannel(slotId: string, channelId: string, supported: readonly string[], useDecoder: boolean,
+      signal?: AbortSignal): Promise<LibraryStream> {
+      signal?.throwIfAborted();
       const session = liveSession(slotId);
       if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
       return preparePlayback(slotId, session, 0, async () => ({
-        ...await session.prepareLiveChannel!(channelId, supported, useDecoder), isLive: true,
-      }), { tier: 'Video' });
+        ...await session.prepareLiveChannel!(channelId, supported, useDecoder, signal), isLive: true,
+      }), { tier: 'Video', signal });
     },
     restorePersistedState,
     refreshAccess,

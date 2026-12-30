@@ -9,7 +9,7 @@ import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferenc
 import { createLibraryHub, type LibraryBook, type LibraryStream } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots } from '@mediamanager/host-core';
 import type { LibraryRequest } from './library-source';
-import { readSignalAt } from './library-read';
+import { requestSignalAt } from './library-read';
 import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
@@ -400,17 +400,21 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  const signalAt = readSignalAt[data.method];
+  const signalAt = requestSignalAt[data.method];
   if (signalAt !== undefined) {
     // Register before waiting for authentication so even a queued request can be cancelled.
     const controller = new AbortController();
     reads.set(data.id, controller);
     data.args[signalAt] = controller.signal;
-    respond(data, () => authLifecycle.then(() => {
-      controller.signal.throwIfAborted();
-      return execute(data);
-    }).finally(() => reads.delete(data.id)));
-    return;
+    // Tuning remains on the ordered playback lane below, including while
+    // draining the reply of a cancelled allocation.
+    if (data.method !== 'prepareLiveChannel') {
+      respond(data, () => authLifecycle.then(() => {
+        controller.signal.throwIfAborted();
+        return execute(data);
+      }).finally(() => reads.delete(data.id)));
+      return;
+    }
   }
   if (data.method === 'startDownload' || data.method === 'resumeDownload') {
     // Capture the grant before any queued unlock can replace it.
@@ -445,7 +449,7 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     // before starting it, including when the account was already locked.
     const next = capture ? execute(data, playbackLane) : playbackLane.then(() => execute(data));
     playbackLane = next.then(() => undefined, () => undefined);
-    respond(data, () => next);
+    respond(data, () => data.method === 'prepareLiveChannel' ? next.finally(() => reads.delete(data.id)) : next);
     return;
   }
   // Browse/detail/metadata queries wait only for any in-flight sign-in, without blocking each other or stop().

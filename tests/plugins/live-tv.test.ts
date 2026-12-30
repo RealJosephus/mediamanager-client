@@ -943,6 +943,42 @@ for (const profile of profiles) {
     assert.deepEqual(second.entries.map(row => [row.id, row.canPlay]), [[hidden.Id, false]]);
   });
 
+  test(profile.name + ' drains a retired tuner offer or allocation and releases exactly its own handle',
+    { timeout: 10000 }, async t => {
+    for (const phase of ['offer', 'auto-opened', 'opening']) {
+      const received = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+      const owner = new AbortController(), closed: string[] = [];
+      const acquired = { Id: sourceId, LiveStreamId: liveId, RequiresClosing: true, TranscodingUrl: '/Videos/live/master.m3u8' };
+      let opens = 0;
+      const { session } = await fixture(profile, async ({ path, url, signal }) => {
+        const offer = path === 'Items/' + channelId + '/PlaybackInfo';
+        if (offer || path === 'LiveStreams/Open') {
+          if (!offer) opens++;
+          if (offer === (phase !== 'opening')) {
+            received.resolve();
+            await finish.promise;
+            assert.ok(!signal?.aborted, 'The reply can carry a live handle');
+          }
+          return Response.json(offer ? { PlaySessionId: playId, MediaSources: [phase === 'auto-opened' ? acquired :
+            { Id: channelId, RequiresOpening: true, OpenToken: 'own', SupportsTranscoding: true }] } : { MediaSource: acquired });
+        }
+        if (path === 'LiveStreams/Close') { closed.push(url.searchParams.get('LiveStreamId')!); return empty(); }
+        if (path === 'Sessions/Logout') return empty();
+        assert.fail('Unexpected request ' + path);
+      });
+      const { hub, slotId } = await isolatedGuide(session);
+      t.after(() => { finish.resolve(); return hub.close(); });
+      const opening = hub.prepareLiveChannel(slotId, channelId, ['application/vnd.apple.mpegurl'], false, owner.signal);
+      await Promise.race([received.promise, opening.then(() => assert.fail('Unexpected playback'))]);
+      owner.abort();
+      finish.resolve();
+      await assert.rejects(opening, error => error instanceof Error && error.name === 'AbortError');
+      await hub.release();
+      assert.equal(opens, Number(phase === 'opening'), phase);
+      assert.deepEqual(closed, phase === 'offer' ? [] : [liveId], phase);
+    }
+  });
+
   test(profile.name + ' picks one compatible live offer before opening and never retunes after an ambiguous failure', async () => {
     const direct = { Id: '7'.repeat(32), RequiresOpening: true, OpenToken: 'direct', SupportsDirectStream: true };
     const own = { Id: channelId, RequiresOpening: true, OpenToken: 'own', SupportsTranscoding: true };
@@ -1380,25 +1416,33 @@ test('guide favorites stay on their original slot, independently of active view 
   assert.deepEqual(updates, ['a:' + channelId + ':true']);
 });
 
-test('identical server playback IDs on two sources keep their own reports even after the active source changes', async () => {
+test('identical server playback IDs keep their own reports across account changes and late cancellation', async () => {
   const updates: string[] = [];
+  const retiring = new AbortController();
   const plugin: SourcePlugin = { manifest: { id: 'test-source', name: 'Guide', version: '1.0.0', slot: 'source',
     sourceCapabilities: ['liveTvDvr', 'playback'] }, async connect(values) {
     const name = String(values.name);
     return { serverId: name, serverName: name, userId, playable: true, listChannels: async () => [], epgGrid: async () => [],
-      prepareLiveChannel: async () => ({ id: 'same', url: 'https://guide.invalid/live', hasAudio: false, audioIndices: [], subtitleIndices: [],
-        audioTracks: [], externalSubtitles: [], isHls: true, playMethod: 'Transcode', qualities: [], selectedQualityId: 'auto' }),
+      async prepareLiveChannel() {
+        // A plugin that does not consume the optional signal can return a late stream.
+        if (name === 'late') retiring.abort();
+        return { id: 'same', url: 'https://guide.invalid/live', hasAudio: false, audioIndices: [], subtitleIndices: [],
+          audioTracks: [], externalSubtitles: [], isHls: true, playMethod: 'Transcode', qualities: [], selectedQualityId: 'auto' };
+      },
       async update(id, event) { updates.push([name, id, event].join(':')); }, async signOut() {} };
   } };
   const hub = createLibraryHub([plugin], '1');
   const connect = (name: string) => hub.connectSlot({ pluginId: 'test-source', values: { name }, deviceId: 'A' });
-  const a = await connect('a'), b = await connect('b');
+  const a = await connect('a'), b = await connect('b'), late = await connect('late');
   const first = await hub.prepareLiveChannel(a.slotId, channelId, [], true), second = await hub.prepareLiveChannel(b.slotId, channelId, [], true);
   assert.notEqual(first.id, second.id);
   await hub.selectSlot(b.slotId);
   await hub.update(first.id, 'start', 0, false);
   await hub.update(second.id, 'start', 0, false);
+  await assert.rejects(hub.prepareLiveChannel(late.slotId, channelId, [], true, retiring.signal),
+    reason => reason === retiring.signal.reason);
+  assert.deepEqual(updates, ['a:same:start', 'b:same:start', 'late:same:stop']);
   await hub.update(first.id, 'stop', 0, true);
   await hub.release();
-  assert.deepEqual(updates, ['a:same:start', 'b:same:start', 'a:same:stop', 'b:same:stop']);
+  assert.deepEqual(updates, ['a:same:start', 'b:same:start', 'late:same:stop', 'a:same:stop', 'b:same:stop']);
 });

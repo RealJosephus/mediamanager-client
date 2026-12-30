@@ -108,7 +108,7 @@ export function tuneTelevision(hub: Hub, slotId: string, item: SourceChannelEntr
           audioStreamIndex: restoreAudio, subtitleStreamIndex: restoreSubtitle,
           preferSeparateSubtitles: (restore.delays?.secondaryIndex ?? -1) >= 0 || !!restore.delays?.manifestSecondary || !!restore.delays?.samiSecondary || undefined,
           supportsExternalAudio: !video?.protectedContent, directVideoProfiles: nativeDirectVideoProfiles,
-        }), stale) : await hub.prepareLiveChannel(slotId, item.id, supported, true);
+        }), stale) : await hub.prepareLiveChannel(slotId, item.id, supported, true, lifetime.signal);
         if (stale()) { await hub.update(stream.id, 'stop', position, true); return; }
         if (stream.isLive) restore = { position: 0, levels: restore.levels, delays: restore.delays };
         active = { stream, started: false, lastReport: 0, reports: Promise.resolve() };

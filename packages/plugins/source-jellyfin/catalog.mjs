@@ -506,13 +506,14 @@ export async function connectJellyfin({ address, username, password, deviceId, v
         const media = await owner.input?.read();
         return owner === playback ? media : undefined;
       },
-      /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder */
-      prepareLiveChannel(channelId, supported, useDecoder) {
+      /** @param {string} channelId @param {readonly string[]} supported @param {boolean} useDecoder @param {AbortSignal} [signal] */
+      prepareLiveChannel(channelId, supported, useDecoder, signal) {
         return serialized(async () => {
+          signal?.throwIfAborted();
           if (!token) throw new Error('unauthorized');
           requirePlayback(login.User);
           await finish();
-          const { stream, sourceId, liveStreamId, input, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder);
+          const { stream, sourceId, liveStreamId, input, activeEncoding } = await liveTv.tune(channelId, supported, useDecoder, signal);
           playback = { id: stream.id, itemId: channelId, sourceId, playMethod: stream.playMethod,
             isLive: true, liveStreamId, input, activeEncoding, started: false, position: 0, paused: true };
           return stream;

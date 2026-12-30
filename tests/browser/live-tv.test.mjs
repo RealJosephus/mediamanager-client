@@ -36,7 +36,7 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
   const failures = new Map();
   const favoritePath = 'UserFavoriteItems/' + channel;
   let favorite = false;
-  let rule, refreshRecordings, retryListings, pendingRead;
+  let rule, refreshRecordings, retryListings, pendingRead, tunerOffer;
   function holdRead(path) {
     const received = Promise.withResolvers(), closed = Promise.withResolvers();
     pendingRead = { path, respond(res) {
@@ -201,8 +201,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     }
     if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'POST') { rule = body; return res.writeHead(204).end(); }
     if (path === 'LiveTv/SeriesTimers/series-rule' && req.method === 'DELETE') { rule = undefined; return res.writeHead(204).end(); }
-    if (path === 'Items/' + channel + '/PlaybackInfo') return json({ PlaySessionId: play,
-      MediaSources: [{ Id: 'tuner', RequiresOpening: true, OpenToken: 'opening' }] });
+    if (path === 'Items/' + channel + '/PlaybackInfo') {
+      if (tunerOffer) {
+        tunerOffer.received.resolve();
+        await tunerOffer.release.promise;
+      }
+      return json({ PlaySessionId: play, MediaSources: [{ Id: 'tuner', RequiresOpening: true, OpenToken: 'opening' }] });
+    }
     if (path === 'LiveStreams/Open') return json({ MediaSource: { Id: 'stream', LiveStreamId: 'lease', RequiresClosing: true,
       TranscodingSubProtocol: 'hls', TranscodingUrl: '/media/live.m3u8' } });
     if (path === 'LiveStreams/MediaInfo') return json({ Id: 'stream', LiveStreamId: 'lease', Path: 'sensitive-input',
@@ -754,6 +759,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         else window.mediaKeys.delete(name);
       };
     });
+    tunerOffer = { received: Promise.withResolvers(), release: Promise.withResolvers() };
+    try {
+      await button('Watch live').click();
+      await tunerOffer.received.promise;
+      await page.keyboard.press('Escape');
+      await button('Watch live').and(page.locator(':focus')).waitFor();
+    } finally { tunerOffer.release.resolve(); tunerOffer = undefined; }
     const scheduleInFlight = holdRead('LiveTv/Programs');
     await button('Refresh').click();
     await scheduleInFlight.received();

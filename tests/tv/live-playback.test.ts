@@ -91,6 +91,7 @@ test('leaving a recording during its edition lookup cancels the read before nego
 });
 
 test('a tuned channel retains one bound input behind the home screen only while AVKit owns the picture', async () => {
+  let tuning: AbortSignal | undefined;
   const views: TelevisionPlayback[] = [];
   const reports: Parameters<Hub['update']>[] = [];
   let ended = 0;
@@ -100,7 +101,8 @@ test('a tuned channel retains one bound input behind the home screen only while 
     async prepare() { throw Error('Unexpected recording'); },
     async refreshStream() { throw Error('Unexpected refresh'); },
     async update(...args) { reports.push(args); },
-    async prepareLiveChannel() {
+    async prepareLiveChannel(_slot, _channel, _supported, _decoder, signal) {
+      tuning = signal;
       return { id: 'bound-session', url: 'https://media.example/stream.m3u8', mediaSourceId: 'tuner',
         hasAudio: true, isLive: true, audioIndices: [], audioTracks: [], subtitleIndices: [], externalSubtitles: [],
         playMethod: 'Transcode', isHls: true, qualities: [], selectedQualityId: 'auto' };
@@ -118,6 +120,7 @@ test('a tuned channel retains one bound input behind the home screen only while 
   view.network.observe({ ...state, time: 52 }, tracks);
   await setImmediate();
   assert.equal(ended, 0);
+  assert.equal(tuning?.aborted, false);
   assert.deepEqual(reports.map(row => row[1]), ['opening', 'start', 'progress']);
   view.network.pictureActive!(false);
   close.background();
@@ -125,6 +128,7 @@ test('a tuned channel retains one bound input behind the home screen only while 
   close();
   await setImmediate();
   assert.equal(ended, 1);
+  assert.equal(tuning?.aborted, true);
   assert.deepEqual(reports.filter(row => row[1] === 'stop'), [['bound-session', 'stop', 52, true, await tracks(), false, undefined, undefined]]);
 });
 

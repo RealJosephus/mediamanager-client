@@ -11,7 +11,7 @@ import type { ProviderRequest } from './provider-channel';
 import { providerWorkers } from './provider-window';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { trackLibraryClose } from './native-window-close';
-import { readSignalAt } from './library-read';
+import { requestSignalAt } from './library-read';
 import { openLibraryRealtime, receiverTransport } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
 import type { createDanmakuRuntime } from './danmaku-runtime';
@@ -128,14 +128,18 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void, cata
   function call<K extends keyof WorkerCommands>(method: K, ...args: Parameters<WorkerCommands[K]>) {
     return new Promise<Awaited<ReturnType<WorkerCommands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
-      const signalAt = readSignalAt[method];
+      const signalAt = requestSignalAt[method];
       const signal = signalAt === undefined ? undefined : args[signalAt] as AbortSignal | undefined;
       signal?.throwIfAborted();
       const id = ++serial;
       const stop = method === 'update' && args[1] === 'stop' && typeof args[0] === 'string' ? args[0] : undefined;
       function cancel() {
-        if (!pending.delete(id)) return;
+        if (!pending.has(id)) return;
         worker.postMessage({ cancelRead: id });
+        // A stream may already be crossing the worker boundary. Deliver it
+        // to the retiring player so it can issue its one matching stop.
+        if (method === 'prepareLiveChannel') return;
+        pending.delete(id);
         reject(signal?.reason);
       }
       signal?.addEventListener('abort', cancel, { once: true });
