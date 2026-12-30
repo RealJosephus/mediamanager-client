@@ -3021,7 +3021,7 @@ test('title-only discovery completes every source page before caching verified m
   async function browse(domain: string, search: string, offset: number) {
     assert.equal(search, 'Harbour');
     reads.push(domain + '/' + offset);
-    const row = { id: 'one', title: search, providerIds: { tmdb: '51' }, duration: 0, position: 0, overview: 'Private' };
+    const row = { id: 'z-first', title: search, providerIds: { tmdb: '51' }, duration: 0, position: 0, overview: 'Private' };
     if (offset === 0) return { entries: [
       { ...row, id: 'unrelated', providerIds: { imdb: 'tt9' } },
       { ...row, id: 'conflict', providerIds: { tmdb: '51', imdb: 'tt9' } },
@@ -3030,7 +3030,7 @@ test('title-only discovery completes every source page before caching verified m
     if (offset === 4) return { entries: [], next: 7 };
     assert.equal(offset, 7);
     if (fault === 'offline') throw new Error('request');
-    const result = { ...row, id: fault === 'repeat' ? 'conflict' : 'two', providerIds: { imdb: 'tt51' },
+    const result = { ...row, id: fault === 'repeat' ? 'conflict' : 'a-second', providerIds: { imdb: 'tt51' },
       episodeOrder: { kind: 'dvd' as const } };
     return { entries: [result], next: fault === 'stuck' ? 7 : null };
   }
@@ -3054,13 +3054,22 @@ test('title-only discovery completes every source page before caching verified m
   }
   fault = '';
   const movies = await find('movie');
-  assert.deepEqual(movies.map(row => [row.itemId, row.episodeOrder]), [['one', undefined], ['two', undefined]]);
+  assert.deepEqual(movies.map(row => [row.itemId, row.episodeOrder]), [['z-first', undefined], ['a-second', undefined]]);
   const series = await find('series');
-  assert.deepEqual(series.map(row => [row.itemId, row.episodeOrder]), [['two', { kind: 'dvd' }]]);
-  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(row => row.itemId).sort(), ['one', 'two']);
+  assert.deepEqual(series.map(row => [row.itemId, row.episodeOrder]), [['a-second', { kind: 'dvd' }]]);
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(row => row.itemId).sort(), ['a-second', 'z-first']);
+  assert.deepEqual(await find('movie'), movies);
+  // A later home row has no information about edition order.
+  const [first] = movies;
+  assert.ok(first);
+  const identity = { itemId: first.itemId, title: 'Harbour', providerIds: { tmdb: '51' } };
+  await mediaStore.rememberCatalog(first.slotId, 'movie', [identity], Date.now(), 60_000);
   assert.deepEqual(await find('movie'), movies);
   assert.deepEqual(await find('series'), series);
   assert.deepEqual(reads, ['movie/0', 'movie/4', 'movie/7', 'series/0', 'series/4', 'series/7']);
+  const updated = { ...identity, providerIds: { tmdb: '99' } };
+  await mediaStore.rememberCatalog(first.slotId, 'movie', [updated], Date.now(), 60_000);
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).find(row => row.itemId === first.itemId)?.payload, {});
 });
 
 test('a localized discovery title resolves by provider ID, caching only a complete verified set of alternatives', async t => {
@@ -3076,10 +3085,10 @@ test('a localized discovery title resolves by provider ID, caching only a comple
           assert.equal(domain, 'series');
           assert.deepEqual(ids, { tvdb: '81', imdb: 'tt81' });
           calls.push(offset);
-          if (!offset) return { entries: [{ id: 'first', title: 'La laguna', providerIds: { tvdb: '81' },
+          if (!offset) return { entries: [{ id: 'z-first', title: 'La laguna', providerIds: { tvdb: '81' },
             episodeOrder: { kind: 'group', id: 'coast' } }], next: 1 };
           if (fault === 'offline') throw new Error('request');
-          return { entries: [{ id: fault === 'repeated' ? 'first' : 'second', title: 'El lago',
+          return { entries: [{ id: fault === 'repeated' ? 'z-first' : 'a-second', title: 'El lago',
             providerIds: { tvdb: '81', imdb: fault === 'conflict' ? 'tt82' : 'tt81' }, episodeOrder: { kind: 'dvd' } }],
             next: fault === 'loop' ? 1 : null };
         } };
@@ -3095,7 +3104,7 @@ test('a localized discovery title resolves by provider ID, caching only a comple
   fault = '';
   const resolved = await lookup();
   assert.deepEqual(resolved.map(row => [row.itemId, row.episodeOrder]), [
-    ['first', { kind: 'group', id: 'coast' }], ['second', { kind: 'dvd' }],
+    ['z-first', { kind: 'group', id: 'coast' }], ['a-second', { kind: 'dvd' }],
   ]);
   assert.deepEqual(await lookup(), resolved);
   assert.deepEqual(calls, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);

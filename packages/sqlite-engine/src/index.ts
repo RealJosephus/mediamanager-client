@@ -521,22 +521,30 @@ export class ClientMediaStore {
   }
 
   /** Recheck the grant in the write itself. A different window may have renewed or disabled the account. */
-  async rememberCatalog(slotId: string, domain: CatalogDomain, entries: readonly CatalogIdentity[], cachedAt: number, ttlMs: number,
-    grant?: Pick<ConnectionSlot, 'loginRevision' | 'capabilities'>) {
+  async rememberCatalog(slotId: string, domain: CatalogDomain, entries: readonly (CatalogIdentity & { lookupPosition?: number })[],
+    cachedAt: number, ttlMs: number, grant?: Pick<ConnectionSlot, 'loginRevision' | 'capabilities'>) {
     assertFiniteNonNegative(cachedAt, 'cachedAt');
     assertFiniteNonNegative(ttlMs, 'ttlMs');
+    // A home card may refresh a lookup without knowing its edition order. Keep the
+    // position only for the same unexpired identity and visibility scope.
     await this.#db.run(`INSERT INTO media_cache (slot_id, domain, item_id, title, provider_ids_json, payload_json, cached_at, ttl_ms)
       SELECT ?1, ?2, json_extract(value, '$.itemId'), json_extract(value, '$.title'), json_extract(value, '$.providerIds'),
         json_patch(CASE WHEN ?2 = 'series' AND json_type(value, '$.episodeOrder') = 'object'
           THEN json_object('episodeOrder', json_extract(value, '$.episodeOrder')) ELSE '{}' END,
-          json_object('catalogScope', json_extract(value, '$.catalogScope'))), ?4, ?5
+          json_object('catalogScope', json_extract(value, '$.catalogScope'),
+            'lookupPosition', json_extract(value, '$.lookupPosition'))), ?4, ?5
       FROM json_each(?3)
       WHERE EXISTS (SELECT 1 FROM connection_slot s JOIN enabled_connection e ON e.slot_id = s.slot_id
         WHERE s.slot_id = ?1 AND s.playable AND NOT s.is_api_key_admin
           AND (?6 IS NULL OR e.login_revision = ?6)
           AND (?7 IS NULL OR ?7 = EXISTS (SELECT 1 FROM json_each(s.capabilities_json) WHERE value = 'playback')))
       ON CONFLICT(slot_id, domain, item_id) DO UPDATE SET title = excluded.title,
-        payload_json = json_patch(json_remove(media_cache.payload_json, '$.episodeOrder', '$.catalogScope'), excluded.payload_json),
+        payload_json = json_patch(json_remove(
+          CASE WHEN media_cache.provider_ids_json = excluded.provider_ids_json
+            AND json_extract(media_cache.payload_json, '$.catalogScope') IS json_extract(excluded.payload_json, '$.catalogScope')
+            AND media_cache.cached_at + media_cache.ttl_ms > excluded.cached_at
+          THEN media_cache.payload_json ELSE json_remove(media_cache.payload_json, '$.lookupPosition') END,
+          '$.episodeOrder', '$.catalogScope'), excluded.payload_json),
         provider_ids_json = excluded.provider_ids_json, cached_at = excluded.cached_at, ttl_ms = excluded.ttl_ms
       WHERE excluded.cached_at >= media_cache.cached_at`, [slotId, domain, JSON.stringify(entries), cachedAt, ttlMs,
         grant ? grant.loginRevision ?? 0 : null, grant ? Number(grant.capabilities.includes('playback')) : null]);
@@ -551,7 +559,7 @@ export class ClientMediaStore {
         AND ((?4 IS NULL AND json_extract(c.payload_json, '$.catalogScope') IS NULL)
           OR EXISTS (SELECT 1 FROM json_each(?4) v WHERE v.key = c.slot_id AND v.value IS json_extract(c.payload_json, '$.catalogScope')))
         AND EXISTS (SELECT 1 FROM json_each(?2) k WHERE json_extract(c.provider_ids_json, '$.' || k.key) = k.value)
-      ORDER BY c.slot_id, c.item_id`,
+      ORDER BY c.slot_id, json_extract(c.payload_json, '$.lookupPosition') NULLS LAST, c.item_id`,
       [domain, JSON.stringify(ids), now, scopes ? JSON.stringify(scopes) : null]);
     return rows.map(row => ({ slotId: String(row.slot_id), itemId: String(row.item_id), title: String(row.title),
       ...row.episode_order != null && { episodeOrder: parseJsonColumn<SourceEpisodeOrder>(row.episode_order, 'episode_order', isPlainObj) },

@@ -1927,8 +1927,9 @@ export function createLibraryHub(
     // A failed later page must not turn an incomplete result into a cache hit on retry.
     if (mediaStore && matches.length) {
       access.check();
-      const entries = matches.map(({ itemId, title, providerIds, episodeOrder }) =>
-        ({ itemId, title, providerIds, episodeOrder, catalogScope: runtime.session.catalogScope }));
+      const entries = matches.map(({ itemId, title, providerIds, episodeOrder }, index) =>
+        ({ itemId, title, providerIds, episodeOrder, catalogScope: runtime.session.catalogScope,
+          ...matches.length > 1 && { lookupPosition: index } }));
       await mediaStore.rememberCatalog(slotId, domain, entries, cachedAt, 15 * 60_000, runtime.slot);
       access.check();
     }
