@@ -649,8 +649,9 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
   await setupScreen(page, 'connect-folder');
   const local = button('Local folder');
-  if (await local.count()) await local.click();
-  else await button('Continue').click();
+  await local.click();
+  await button('Back to folder types').click();
+  await local.click();
   await field('Server folder').fill(join(media, 'missing'));
   await button('Check access and connect read-only').click();
   await steps.getByText(/The server cannot read this folder/).waitFor();
@@ -660,12 +661,24 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await button('Check access and connect read-only').click();
   await steps.getByText(/The folder is empty/).waitFor();
   await setupScreen(page, 'empty-folder');
-  await button('Continue').click();
+  await button('Use this folder').click();
+  const file = 'Daybreak (2026).mp4';
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24',
+    '-t', '12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(media, file)]);
+  const originalVideo = await readFile(join(media, file));
   await field('Library name').fill('Films');
   await button('Add library').click();
   await button('Save changes').click();
   await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+  const found = steps.getByText(/Media found · 1/);
+  for (let attempt = 0; attempt < 30 && !await found.count(); attempt++) {
+    await page.waitForTimeout(500);
+    await button('Check scan status').click();
+  }
+  assert.ok(await found.count(), await steps.innerText());
   await setupScreen(page, 'first-library-saved');
+  await button('Continue to sign in').click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
   assert.equal(writes.filter(path => path === '/Sessions/Logout').length, 1);
   await running.close();
@@ -681,6 +694,9 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   const mounts = (await read('/Storage/Management')).mounts.filter(row => row.purpose === 'library');
   assert.equal(mounts.length, 1);
   assert.deepEqual(mounts[0].writes, []);
+  const movies = '/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path';
+  const movie = (await read(movies)).Items.find(row => row.Path === join(media, file));
+  assert.ok(movie?.Id);
   const archive = await fetch(base + '/Backup/Create', { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
     body: JSON.stringify({ Database: true, Metadata: true, Subtitles: true, Trickplay: true }) });
@@ -690,10 +706,17 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await mkdir(managed);
   await copyFile(Path, join(managed, 'restore.zip'));
   await running.close();
+  const replacement = join(work, 'replacement-storage.json'), newMedia = join(work, 'new-disk');
+  const sourceStorage = JSON.parse(await readFile(join(instance, 'data/plugins/node/storage.json'), 'utf8'));
+  const oldMount = sourceStorage.instances.find(row => row.config.root === media);
+  assert.ok(oldMount);
+  oldMount.config.root = newMedia;
+  await writeFile(replacement, JSON.stringify(sourceStorage), { flag: 'wx', mode: 0o600 });
+  await rename(media, newMedia);
   await rename(instance, join(work, 'offline'));
   const initial = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const next = { ...env, MEDIAMANAGER_INSTANCE: join(managed, 'blank'), MEDIAMANAGER_POSTGRES_SCHEMA: initial,
-    MEDIAMANAGER_MIGRATION_WORKSPACE: managed };
+    MEDIAMANAGER_MIGRATION_WORKSPACE: managed, MEDIAMANAGER_RECOVERY_STORAGE: replacement };
   await prepareInstance(['--new', next.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', initial], next);
   schemas.push(initial);
   running = await migrationServer(t, next, managed);
@@ -744,6 +767,12 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   assert.equal(restored.User.Id, User.Id);
   const restoredFolders = await fetch(url + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + restored.AccessToken + '"' } });
   assert.deepEqual((await restoredFolders.json()).find(row => row.Name === 'Films')?.Locations, [media]);
+  const ownerHeaders = { Authorization: 'MediaBrowser Token="' + restored.AccessToken + '"' };
+  const after = await (await fetch(url + movies, { headers: ownerHeaders })).json();
+  assert.equal(after.Items.find(row => row.Id === movie.Id)?.Path, join(media, file));
+  const stream = await fetch(url + '/Videos/' + movie.Id + '/stream.mp4?Static=true', { headers: ownerHeaders });
+  assert.equal(stream.status, 200);
+  assert.deepEqual(Buffer.from(await stream.arrayBuffer()), originalVideo);
   assert.equal((await selected()).instancePath, target.instancePath);
   // Repeat the independent, in-place restore path from the real administration UI.
   await librarySettings(page, 1).click();
@@ -876,10 +905,10 @@ test('production setup from the client survives a stopped database export and a 
         const steps = page.locator('.connection-steps');
         await button('Browse server folders').click();
         await steps.getByText(movies, { exact: true }).waitFor();
-        await button('Continue').click();
+        await button(movies).click();
         await steps.getByText('Use this folder', { exact: true }).waitFor();
         await setupScreen(page, 'library-folders');
-        await button('Continue').click();
+        await button('Use this folder').click();
         await field('Library name').fill('Archive');
         await setupScreen(page, 'library-details');
         await button('Add library').click();

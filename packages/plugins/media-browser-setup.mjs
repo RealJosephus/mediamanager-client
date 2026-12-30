@@ -92,7 +92,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const data = await read(libraries + (emby ? '/Query' : ''), signal);
     const rows = Array.isArray(data) ? data : data?.Items;
     if (!Array.isArray(rows) || rows.some(row => typeof row?.Name !== 'string')) throw Error('response');
-    return /** @type {{Name:string, Locations?:string[], RefreshStatus?:string}[]} */ (rows);
+    return /** @type {{Name:string, Locations?:string[], RefreshStatus?:string, ItemId?:string}[]} */ (rows);
   }
   /** @param {AbortSignal} signal */
   const list = async signal => (await folders(signal)).map(row => row.Name);
@@ -171,13 +171,15 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     const folders = rows.filter(row => ['Directory', 'NetworkShare'].includes(row?.Type)
       && typeof row.Path === 'string' && row.Path && row.Path.length <= 4096 && !stack.includes(row.Path));
     const description = path && own && !rows.length ? path + '\n' + tr('The folder is empty.') : path || target;
-    return stage(authenticated ? 2 : 1)(form(tr('Browse server folders'), description, tr('Continue'), [
+    const buttons = (path || folders.length) && folders.length <= (path ? 3 : 5)
+      && folders.every(row => String(row.Name || row.Path).length <= 128);
+    return stage(authenticated ? 2 : 1)({ choiceButtons: !!buttons, ...form(tr('Browse server folders'), description, tr('Continue'), [
       choice(tr('Media folder'), path ? 'use' : folders.length ? '0' : 'cancel', [
         ...path ? [{ value: 'use', label: tr('Use this folder') }, { value: 'parent', label: tr('Parent folder') }] : [],
         ...folders.map((row, i) => ({ value: String(i), label: String(row.Name || row.Path) })),
         { value: 'cancel', label: tr('Back to libraries') },
       ]),
-    ]), async ({ action }, next) => {
+    ]) }, async ({ action }, next) => {
       if (action === 'cancel') return libraryPage();
       if (action === 'use' && path) {
         const item = append === undefined ? undefined : additions[append];
@@ -388,7 +390,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     if (!authenticated || !storage) throw Error('unauthorized');
     const providers = await storage.providers(signal);
     const help = tr('Use the path on the server. In Docker, enter the path inside the container. For network storage, choose its service or a mounted folder.');
-    const options = [...providers.options, { value: 'cancel', label: tr('Back to libraries') }];
+    const options = [...providers.options].sort((a, b) => Number(b.value === 'local') - Number(a.value === 'local'));
+    options.push({ value: 'cancel', label: tr('Back to libraries') });
     const initial = options.find(row => row.value === 'local') ?? options[0];
     if (!initial || !providers.options.length) return complete(help);
     return stage(1)({ choiceButtons: options.length <= 6, ...form(tr('Connect a folder'), help, tr('Continue'), [
@@ -400,9 +403,17 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       const editor = await providers.open(option.value);
       /** @param {Values} [draft] @param {string} [message] @returns {Page} */
       function edit(draft = {}, message) {
-        return stage(1)(form(option?.label || tr('Connect a folder'), [message, help].filter(Boolean).join('\n'),
-          tr('Check access and connect read-only'), editor.fields.map(field => field.kind === 'secret' ? field :
-            { ...field, defaultValue: draft[field.id] ?? field.defaultValue })), async (values, next) => {
+        const submit = tr('Check access and connect read-only');
+        const inputs = editor.fields.map(field => field.kind === 'secret' ? field :
+          { ...field, defaultValue: draft[field.id] ?? field.defaultValue });
+        const simple = inputs.every(field => !field.visibleWhen && !field.conditions && field.id !== 'action');
+        const fields = simple ? [choice(tr('Action'), 'save', [
+          { value: 'save', label: submit }, { value: 'back', label: tr('Back to folder types') },
+        ]), ...inputs.map(field => ({ ...field, visibleWhen: { fieldId: 'action', equals: 'save' } }))] : inputs;
+        return stage(1)({ formButtons: simple, ...form(option?.label || tr('Connect a folder'),
+          [message, help].filter(Boolean).join('\n'), submit, fields) }, async (values, next) => {
+          if (simple && values.action === 'back') return connectFolder(next);
+          if (simple && values.action !== 'save') throw Error('invalid-setting');
           let root;
           try { root = await editor.save(values, next); }
           catch (error) {
@@ -431,7 +442,6 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       const failed = await checkPaths(item.paths, signal);
       if (failed) return addFolder(libraryDraft(item), index, item.paths.length, failed);
     }
-    const messages = [];
     while (additions.length) {
       const item = additions[0];
       if (!item) break;
@@ -448,9 +458,46 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (!record?.Locations || record.Locations.length !== item.paths.length || !item.paths.every(path => record.Locations?.includes(path)))
         return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
       additions.shift();
-      messages.push(item.name + ' · ' + (item.scan ? tr('Library scan requested.') : tr('Save changes')));
+      created.set(item.name, item.scan);
     }
-    return complete(messages.join('\n'));
+    return created.size ? scanStatus(signal) : complete();
+  }
+  /** @type {Map<string,boolean>} */
+  const created = new Map();
+  /** @param {AbortSignal} signal @returns {Promise<Page>} */
+  async function scanStatus(signal) {
+    const messages = [];
+    try {
+      const current = await folders(signal);
+      for (const [name, scan] of created) {
+        const row = current.find(folder => folder.Name === name);
+        const state = row?.RefreshStatus;
+        const summary = [name];
+        if (!scan) summary.push(tr('Automatic scan off'));
+        else if (state === 'Active' || state === 'Queued') summary.push(tr('Scan status') + ' · ' + tr(state));
+        if (row?.ItemId) {
+          const query = new URLSearchParams({ ParentId: row.ItemId, Recursive: 'true', IsFolder: 'false',
+            Limit: '1', EnableTotalRecordCount: 'true' });
+          const count = (await read('Items?' + query, signal))?.TotalRecordCount;
+          if (!Number.isSafeInteger(count) || count < 0) throw Error('response');
+          summary.push(count ? tr('Media found') + ' · ' + String(count) : tr('No media found yet.'));
+        } else if (scan && !state) summary.push(tr('Library scan requested.'));
+        messages.push(summary.join(' · '));
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+      messages.push(tr('Libraries saved. Check scan status after signing in.'));
+    }
+    return step({ choiceButtons: true, ...form(tr('Server setup complete'), messages.join('\n'), tr('Continue'), [
+      choice(tr('Action'), 'signin', [
+        { value: 'signin', label: tr('Continue to sign in') },
+        { value: 'refresh', label: tr('Check scan status') },
+      ]),
+    ]) }, async ({ action }, next) => {
+      if (action === 'refresh') return scanStatus(next);
+      if (action !== 'signin') throw Error('invalid-setting');
+      return { title: tr('Server setup complete'), returnToSignIn: true };
+    });
   }
   return preferences();
 }
