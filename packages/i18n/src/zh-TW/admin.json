@@ -74,6 +74,7 @@
   "backup_host_file_unavailable": "無法恢復伺服器上的本地檔案。",
   "backup_invalid_backup": "伺服器拒絕了備份歸檔或其儲存卷（HTTP 422）。",
   "backup_conflict": "備份與其他操作衝突，或原始檔已更改。",
+  "backup_library_scan": "請等媒體庫掃描完成後再建立備份。",
   "backup_created": "備份已建立。",
   "backup_unverified": "無法確認備份是否已儲存。請先檢查備份清單，再決定是否重試。",
   "backup_restored": "還原完成。伺服器已重新啟動並確認還原生效。",

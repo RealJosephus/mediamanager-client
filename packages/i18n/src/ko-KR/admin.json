@@ -74,6 +74,7 @@
   "backup_host_file_unavailable": "서버의 로컬 파일을 복원할 수 없습니다.",
   "backup_invalid_backup": "서버에서 백업 파일 또는 저장 볼륨을 거부했습니다(HTTP 422).",
   "backup_conflict": "백업이 다른 작업과 충돌하거나 원본 파일이 변경되었습니다.",
+  "backup_library_scan": "라이브러리 스캔이 끝나면 백업을 다시 만드세요.",
   "backup_created": "백업이 생성되었습니다.",
   "backup_unverified": "저장된 백업을 확인할 수 없습니다. 다시 시도하기 전에 백업 목록을 확인하세요.",
   "backup_restored": "복원 완료. 서버를 다시 시작하고 복원된 데이터를 확인했습니다.",

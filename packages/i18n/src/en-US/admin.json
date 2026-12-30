@@ -74,6 +74,7 @@
   "backup_host_file_unavailable": "A local server file cannot be restored.",
   "backup_invalid_backup": "The server rejected the backup archive or its storage volume (HTTP 422).",
   "backup_conflict": "The backup conflicts with another operation or a changed source file.",
+  "backup_library_scan": "Wait for the library scan to finish, then create the backup again.",
   "backup_created": "Backup created.",
   "backup_unverified": "Could not verify the saved backup. Check the archive list before trying again.",
   "backup_restored": "Restore complete. The server restarted and confirmed the restored data.",

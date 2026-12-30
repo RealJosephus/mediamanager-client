@@ -258,6 +258,8 @@ function createRequest(root, authorization, transport, currentToken = () => '') 
     }
     if (!response.ok) {
       let reason;
+      if (response.status === 500 && path === 'Backup/Create' && response.headers.get('X-MediaManager-Backup') === 'library-scan')
+        reason = 'library_scan';
       if (response.status === 422 && (path === 'Backup/Restore' || path === 'Backup/Create')) {
         const problem = await response.json().catch(() => undefined);
         if (problem?.status === 422 && typeof problem.code === 'string' && /^[a-z_]{1,48}$/.test(problem.code)) reason = problem.code;

@@ -169,6 +169,8 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreArchive,
     } catch (error) {
       const { status, reason } = /** @type {{ status?: number, reason?: string }} */ (error);
       if (!create && status === 404) throw new Error('configuration-changed');
+      if (create && status === 500 && reason === 'library_scan') return { outcome: 'blocked', messageCode: 'backup.library_scan',
+        refresh: true, message: 'Wait for the library scan to finish, then create the backup again.' };
       if (status === 422) return { outcome: 'blocked', messageCode: 'backup.' + (reason || 'invalid_backup'), ...(consume && { refresh: true }),
         message: 'The server rejected the backup archive or its storage volume (HTTP 422).' };
       if (status === 409 || status === 412) return { outcome: 'blocked', messageCode: 'backup.conflict', refresh: true,

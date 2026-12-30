@@ -1667,7 +1667,7 @@ test('administrator API keys manage backups, viewer templates and plugin release
     EnableAllDevices: true, EnabledDevices: [], EnableContentDeletion: false, EnableContentDeletionFromFolders: [],
     BlockedChannels: [], EnabledChannels: [], BlockedMediaFolders: [], EnabledFolders: [], BlockedTags: [], BlockUnratedItems: [],
     AccessSchedules: [{ DayOfWeek: 'Tuesday', StartHour: 7.5, EndHour: 14, UserId: accountId, Private: 'protected-row' }] };
-  let allowed = false, creations = 0;
+  let allowed = false, scanning = false, creations = 0;
   const archives = ['new-backup.zip', 'older-backup.zip'].map((name, i) => ({
     Path: '/private/backups/' + name, ServerVersion: i ? '12.3.4' : '13.0.0', BackupEngineVersion: '1.0.0',
     DateCreated: '2026-03-0' + (2 - i) + 'T09:30:00Z',
@@ -1898,6 +1898,9 @@ test('administrator API keys manage backups, viewer templates and plugin release
         return json(200, creations ? archives : []);
       case '/Backup/Create':
         if (!allowed) return json(422, {});
+        if (scanning) return res.writeHead(500, { 'Content-Type': 'text/plain',
+          'Access-Control-Expose-Headers': 'ETag, X-MediaManager-Backup',
+          'X-MediaManager-Backup': 'library-scan' }).end('Error processing request.');
         creations++; return json(200, archives[0]);
       case '/Backup/Manifest?path=new-backup.zip':
         assert.equal(req.method, 'GET');
@@ -1967,6 +1970,13 @@ test('administrator API keys manage backups, viewer templates and plugin release
   await page.getByRole('alert').filter({ hasText: /server rejected/ }).waitFor();
   assert.equal(creations, 0);
   allowed = true;
+  scanning = true;
+  await start();
+  await confirm();
+  await page.getByRole('alert').filter({ hasText: /Wait for the library scan/ }).waitFor();
+  assert.equal(creations, 0);
+  assert.equal(requests.filter(path => path === '/Backup/Create').length, 2);
+  scanning = false;
   await start();
   await confirm();
   await page.getByText('Backup created.', { exact: true }).waitFor();
