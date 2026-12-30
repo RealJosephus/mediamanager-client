@@ -370,6 +370,7 @@ async function roundTrip(t, populated) {
       assert.equal(requests.filter(action => action === 'execute').length, 1);
       const result = await steps.innerText();
       assert.match(result, /MediaManager has stopped writing/);
+      assert.match(result, /--setup-after-handoff/);
       assert.match(result, /keep their Emby passwords and access rules/);
       assert.doesNotMatch(result, /MEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA/);
       assert.ok(result.includes(returned) && result.includes(artwork));
@@ -403,7 +404,8 @@ async function roundTrip(t, populated) {
       t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: selected.MEDIAMANAGER_POSTGRES,
         schema: selected.MEDIAMANAGER_POSTGRES_SCHEMA })));
     }
-    const server = await migrationServer(t, selected, inbound ? workspace : undefined, 0, again ? 'after-handoff' : false);
+    const server = await migrationServer(t, selected, inbound || populated ? workspace : undefined, 0,
+      again ? 'after-handoff' : populated && !inbound);
     const deviceId = randomUUID();
     async function performRequest(path, body) {
       const result = await fetch(server.base + '/' + path, { method: body ? 'POST' : 'GET', signal: t.signal,

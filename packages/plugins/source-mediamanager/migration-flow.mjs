@@ -214,6 +214,12 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
     }
+    if (data.state === 'failed' && data.problem === 'handoff-review' && data.receipt?.report) {
+      return show(4, 'Review on the server', [
+        tr('No switch was made. Restore missing files or resolve conflicting edits, then review again.'),
+        tr('Exchange report') + '\n' + clean(data.receipt.report),
+      ]);
+    }
     if (data.state === 'failed' && data.receipt?.output) {
       return show(4, 'Review on the server', [data.problem === 'original-login' ? tr('The imported server has no usable local administrator. Check its setup and account settings before switching.') : reason(data.problem),
         tr('New folder') + '\n' + clean(data.receipt.output),
@@ -272,6 +278,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const lines = [
       result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '',
       result.handedOff ? tr('Metadata') + '\n' + clean(result.metadata) : '',
+      result.handedOff && result.managedSetup ? tr('To reinstall later, stop the other server. Start MediaManager once with this option and import the latest data folder.') +
+        '\n--setup-after-handoff' : '',
       result.handedOff && result.reconnect && direction === 'to-emby' ? reason('previous-schema') + '\n' + clean(result.schema) : '',
       actions,
       signIn(result.restoredServerId),
