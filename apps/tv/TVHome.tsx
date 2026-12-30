@@ -11,9 +11,9 @@ import { tileColumns, type IconName } from '@mediamanager/design-tokens';
 import type { ConnectionSlot } from '@mediamanager/host-core';
 import { useMessages } from '@mediamanager/i18n/react';
 import type { SourceCardShape, SourceHomeView } from '@mediamanager/plugin-sdk';
-import { useEffect, useRef, useState } from 'react';
+import { createRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Text } from './LocalizedText';
-import { AccessibilityInfo, Animated, Image, Pressable, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, Animated, findNodeHandle, Image, Platform, Pressable, type PressableInstance, ScrollView, StyleSheet, TVFocusGuideView, View, useWindowDimensions } from 'react-native';
 import { Modal } from './LocalizedModal';
 import { Action, ConfirmationActions, PanelHeading } from './Action';
 import { TVFolioSymbol } from './Brand';
@@ -46,6 +46,14 @@ function rowShape(view: SourceHomeView): SourceCardShape {
 
 type Destination = { icon: IconName; label: string; press(): void };
 function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
+  // The compact player shortens the rail. Android's geometric search can
+  // then choose a card in the adjacent shelf while stepping down the menu.
+  const order = items.map(item => item.icon).join(',');
+  const buttons = useMemo(() => order.split(',').map(() => createRef<PressableInstance>()), [order]);
+  const [targets, setTargets] = useState<(number | undefined)[]>([]);
+  useLayoutEffect(() => {
+    if (Platform.OS === 'android') setTargets(buttons.map(button => findNodeHandle(button.current) ?? undefined));
+  }, [buttons]);
   const opacity = useRef(new Animated.Value(0)).current, movement = useRef(new Animated.Value(-32)).current;
   const [expanded, setExpanded] = useState(false), leaving = useRef<number | undefined>(undefined);
   useEffect(() => {
@@ -64,7 +72,8 @@ function Rail({ items, reduced }: { items: Destination[]; reduced: boolean }) {
       <TVFolioSymbol size={26} />
       <Animated.Text style={[styles.railLabel, style]} numberOfLines={1}>MediaManager</Animated.Text>
     </View>
-    {items.map(item => <Pressable key={item.label} accessibilityRole="button" accessibilityLabel={item.label}
+    {items.map((item, index) => <Pressable key={item.icon} ref={buttons[index]} accessibilityRole="button" accessibilityLabel={item.label}
+      nextFocusUp={targets[index - 1]} nextFocusDown={targets[index + 1]}
       onFocus={() => { if (leaving.current !== undefined) cancelAnimationFrame(leaving.current); setExpanded(true); }}
       onBlur={() => { leaving.current = requestAnimationFrame(() => setExpanded(false)); }}
       style={({ focused }) => [styles.railButton, focused && { backgroundColor: '#242426' }, focused && styles.focused]}

@@ -161,16 +161,21 @@ def select_button(pattern, activate=True, scroll=False):
 
 def wait_input(label, expected, *, above_keyboard=False):
     deadline = time.monotonic() + 5
+    observed = None
     while time.monotonic() < deadline:
         snapshot = hierarchy()
         top = snapshot.get("keyboard-top")
         for node in snapshot.iter("node"):
-            if node.get("content-desc") != label or node.get("text") != expected:
+            if node.get("content-desc") != label or node.get("class") != "android.widget.EditText":
+                continue
+            actual = node.get("text", "")
+            observed = (len(actual), node.get("bounds"), top)
+            if actual != expected:
                 continue
             if above_keyboard and top and int(re.findall(r"-?\d+", node.get("bounds"))[-1]) > int(top):
                 continue
             return
-    raise AssertionError(f"The {label} field did not contain the complete entered value")
+    raise AssertionError(f"Expected {len(expected)} characters in {label}, observed (length, bounds, keyboard top) {observed}")
 
 
 def wait_secret(label, length):
@@ -402,8 +407,18 @@ def cycle_foreground(*, resume_after=0):
 def receiver_text(value):
     select_button("Text to send", activate=False, scroll=True)
     wait_button("Send text", present=False)
-    adb("shell", "input", "text", value.replace(" ", "%s"))
-    wait_input("Text to send", value, above_keyboard=True)
+    # Wait for the TV IME to take focus before injecting hardware keys.
+    # Verify each burst in full, including its position in the draft.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        snapshot = hierarchy()
+        if focused(snapshot) == "Text to send" and snapshot.get("keyboard") == "true":
+            break
+    else:
+        raise AssertionError("The remote text editor did not open its keyboard")
+    for offset in range(0, len(value), 64):
+        adb("shell", "input", "text", value[offset:offset + 64].replace(" ", "%s"))
+        wait_input("Text to send", value[:offset + 64], above_keyboard=True)
 
 
 def receiver_remote(playing):
@@ -418,7 +433,7 @@ def receiver_remote(playing):
     else:
         wait_button("Toggle fullscreen", present=False)
         # A long draft must stay intact for correction, never send a truncated prefix.
-        receiver_text("x" * 513)
+        receiver_text("".join(f"{index:04d}" for index in range(128)) + "x")
         remote("ENTER")
         wait_focus("Clear", keyboard_closed=True)
         wait_button("Send text", present=False)
