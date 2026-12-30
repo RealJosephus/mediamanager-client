@@ -57,8 +57,8 @@ public final class TvVideoOutputPolicyTest {
 
         policy.startTitle();
         for (int i = 1; i < 5; i++) {
-            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "no", true, 30, 60));
-            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "mediacodec", false, 30, 60));
+            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "no", true, 30, 60, i));
+            expect(NONE, policy.observe(i * 1000, i, i * 10, "gpu-next", "mediacodec", false, 30, 60, i));
         }
         expect(NONE, gpu(policy, 6, 6, 0));
         expect(NONE, gpu(policy, 7, 7, 6));
