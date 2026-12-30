@@ -160,7 +160,7 @@ export async function verifyStreamFilters(t, request, userId, title, layoutTitle
   });
 }
 
-export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby, layoutTitle }) {
+export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emby, studioTitle, monoTitle }) {
   const model = await source.presentation({ television: false });
   const movies = model.library.views.find(view => view.name === 'Movies');
   assert.ok(movies?.canListFilters);
@@ -230,8 +230,8 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
       assert.deepEqual([...first.entries, ...last.entries].map(row => row.title), [isoTitle, dvdTitle]);
     }
   }
-  assert.deepEqual((await browse({ studios: both, years: filters.years }, 'release')).sort(), [title, layoutTitle].sort());
-  assert.deepEqual(await browse({ studios: [both[1]] }), [layoutTitle]);
+  assert.deepEqual((await browse({ studios: both, years: filters.years }, 'release')).sort(), [title, studioTitle].sort());
+  assert.deepEqual(await browse({ studios: [both[1]] }), [studioTitle]);
   const combined = { ...filters, studios: both };
   const combinedTitles = await browse(combined);
   if (emby && !combinedTitles.includes(title)) {
@@ -279,9 +279,10 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
       if (emby && field === 'audioLayouts') {
         assert.ok(options.some(row => row.value === 'mono'));
         const mono = await browse({ audioLayouts: ['mono'] });
-        assert.ok(mono.includes(layoutTitle));
+        assert.ok(mono.includes(monoTitle));
+        if (studioTitle !== monoTitle) assert.ok(!mono.includes(studioTitle), 'silent film has no mono track');
         const aac = await browse({ audioLayouts: ['mono'], audioCodecs: ['aac'], containers: ['mp4'] });
-        assert.ok(aac.includes(layoutTitle) && !aac.includes(title));
+        assert.ok(aac.includes(monoTitle) && !aac.includes(title));
         continue;
       }
       if (emby && field === 'videoRanges' && !options.length) continue;

@@ -531,7 +531,7 @@ test('upstream source plays real media and persists per-account sessions', { tim
     assert.ok(index.pages.some(entry => entry.value === 'users'));
     assert.ok(index.pages.some(entry => entry.value === 'tasks'));
     await child.test('filter the scanned library by its available genres, tags, ratings and years', scenario =>
-      verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby', layoutTitle: title }));
+      verifyLibraryFilters(scenario, account, mkvTitle, { emby: kind === 'emby', studioTitle: title, monoTitle: title }));
     await child.test('movie recommendations use the viewer history and scanned director credits', async scenario => {
       // Stopping the short remote-control sample can legitimately mark it
       // played. Build the recommendation history on a separate account.
