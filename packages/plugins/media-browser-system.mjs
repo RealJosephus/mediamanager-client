@@ -176,8 +176,11 @@ export function systemAdmin(tr, request, { storageInfo = true, categoryCountsOnl
         folders: tr('Media libraries') + ' · ' + libraries.length,
       };
       /** @type {Field[]} */
-      const fields = ['overview', 'accounts', 'folders'].map((id, i) => ({ id, kind: 'status-card',
-        label: tr(['Migration inventory', 'User accounts', 'Media libraries'][i]) }));
+      const fields = [
+        { id: 'overview', kind: 'status-card', label: tr('Migration inventory') },
+        { id: 'accounts', kind: 'status-card', label: tr('User accounts') },
+        { id: 'folders', kind: 'status-card', label: tr('Media libraries') },
+      ];
       for (const [key, title] of paths) {
         if (!server[key + 'Path']) continue;
         fields.push({ id: key, kind: 'status-card', label: tr(title) });

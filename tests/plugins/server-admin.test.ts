@@ -35,6 +35,9 @@ test('migration inventory rechecks admin rights and does not retain private acco
   allowed = true;
   const result = await session.loadAdminState('migration-inventory');
   assert.ok(validateUiSchema(result.schema).valid);
+  assert.deepEqual(result.schema.sections[0]?.fields.slice(0, 3).map(({ id, label }) => [id, label]), [
+    ['overview', 'Migration inventory'], ['accounts', 'User accounts'], ['folders', 'Media libraries'],
+  ]);
   assert.deepEqual(result.editableFields, []);
   assert.match(String(result.values.accounts), /Administrators · 1/);
   assert.match(String(result.values['library.0']), /movies.*Verify on host.*Shows/s);

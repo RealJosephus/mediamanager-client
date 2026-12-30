@@ -78,7 +78,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   /** @param {string} key */
   const tr = key => {
     const text = translate(key);
-    return text === key && Object.hasOwn(messages, key) ? messages[key][0] : text;
+    return text === key && Object.hasOwn(messages, key) ? messages[key]?.[0] ?? text : text;
   };
   const fresh = direction === 'create';
   const returning = direction.startsWith('to-');
