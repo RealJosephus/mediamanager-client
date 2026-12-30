@@ -76,6 +76,8 @@
   "backup_conflict": "La sauvegarde est en conflit avec une autre opération ou un fichier source modifié.",
   "backup_created": "Sauvegarde créée.",
   "backup_unverified": "Impossible de vérifier la sauvegarde enregistrée. Consultez la liste des archives avant de réessayer.",
+  "backup_restored": "Restauration terminée. Le serveur a redémarré et confirmé la restauration.",
+  "backup_restore_unconfirmed": "Restauration non confirmée. Reconnectez-vous et vérifiez votre médiathèque avant de réessayer.",
   "backup_restore_accepted": "Restauration acceptée. Rechargement du serveur.",
   "contract_backupSpace": "Espace libre insuffisant sur le volume de sauvegarde.",
   "contract_backupBusy": "Une autre sauvegarde est en cours.",

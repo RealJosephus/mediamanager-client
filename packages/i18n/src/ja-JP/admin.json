@@ -76,6 +76,8 @@
   "backup_conflict": "別の操作との競合または元ファイルの変更によりバックアップできません。",
   "backup_created": "バックアップを作成しました。",
   "backup_unverified": "保存されたバックアップを確認できませんでした。再試行する前にアーカイブ一覧を確認してください。",
+  "backup_restored": "復元が完了しました。サーバーが再起動し、復元を確認しました。",
+  "backup_restore_unconfirmed": "復元を確認できませんでした。再接続してライブラリを確認してから再試行してください。",
   "backup_restore_accepted": "復元を受け付けました。サーバーを再読み込みしています。",
   "contract_backupSpace": "バックアップ先の空き容量が不足しています。",
   "contract_backupBusy": "別のバックアップが進行中です。",

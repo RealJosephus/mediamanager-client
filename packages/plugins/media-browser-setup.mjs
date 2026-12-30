@@ -28,6 +28,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const drives = 'Environment/Drives' + (own ? '?purpose=library' : '');
   let noMounts = false;
   let connect = false, authenticated = false;
+  let resuming = info.SetupProgress?.HasAccount === true, keepAdministrator = info.SetupProgress?.HasPassword === true;
+  let savedSettings = '', savedNetwork = '';
   const labels = [tr('Server settings'), tr('Media libraries'), tr('Set up administrator')];
   /** @param {number} current @returns {Setup['step']} */
   function stage(current) {
@@ -51,7 +53,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
     : read(route, signal);
   const [before, languages, cultures, countries] = await Promise.all([pending, read('Localization/Options', signal),
     choices('PreferredMetadataLanguage', 'Localization/Cultures'), choices('MetadataCountryCode', 'Localization/Countries')]);
-  const original = before.data;
+  let original = before.data;
   /** @type {Field[]} */
   const fields = [];
   if (own || Object.hasOwn(original, 'ServerName') || family === 'jellyfin' && atLeast(info.Version, '10.11')) {
@@ -96,7 +98,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   const list = async signal => (await folders(signal)).map(row => row.Name);
   /** @param {string} [problem] @returns {Page} */
   function preferences(problem) {
-    return stage(0)(form(tr('Set up server'), [target, problem].filter(Boolean).join('\n'), tr('Continue'),
+    return stage(0)(form(tr(resuming ? 'Continue server setup' : 'Set up server'), [target, problem,
+      keepAdministrator && tr('This administrator already has a password. It will not be changed.')].filter(Boolean).join('\n'), tr('Continue'),
       fields.map(field => ({ ...field, defaultValue: draft[field.id] ?? field.defaultValue }))), async (values, signal) => {
       draft = { ...draft, ...values };
       settings = values;
@@ -107,7 +110,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         if (!Array.isArray(roots)) throw Error('response');
         noMounts = roots.length === 0;
       } else noMounts = false;
-      return libraryPage();
+      return libraryPage(resuming ? tr('Continue setup. Saved libraries are listed first. Only entries marked + still need to be created.') : undefined);
     });
   }
   const summary = () => [...existing, ...additions.map(entry => '+ ' + entry.name + ' · ' +
@@ -139,7 +142,8 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       await verify(signal);
       const user = await read(preview, signal);
       if (typeof user?.Name !== 'string') throw Error('response');
-      return review(user.Name);
+      return review(user.Name, keepAdministrator ? tr('This administrator already has a password. It will not be changed.') : undefined,
+        keepAdministrator);
     });
   }
   /** @returns {Page} */
@@ -287,28 +291,38 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         const failed = await checkPaths(item.paths, signal);
         if (failed) return addFolder(libraryDraft(item), index, item.paths.length, failed);
       }
-      if (!configured) {
-        if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
-        try {
-          if (own && !originalName) await read('Startup/User', signal);
-          await request('Startup/User', { method: 'POST', signal, body: JSON.stringify({ Name: values.username.trim(), Password: values.password }) });
-        } catch (error) {
-          if (status(error) === 403 && !emby) {
-            await verify(signal);
-            return review(originalName, tr('This administrator already has a password. It will not be changed.'), true);
-          }
-          throw error;
-        }
-      }
       const updated = { ...current.data };
       for (const field of fields) if (field.kind !== 'switch') updated[field.id] = settings[field.id];
-      await request(configPath, { method: 'POST', signal, body: JSON.stringify(updated),
-        ...current.tag && { headers: { 'If-Match': current.tag } } });
-      for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
       const network = { ...!emby && { EnableRemoteAccess: settings.remote === true },
         ...upnp && { EnableAutomaticPortMapping: settings.mapping === true } };
-      if (settings.network === true) await request('Startup/RemoteAccess', { method: 'POST', signal, body: JSON.stringify(network) });
-      await request('Startup/Complete', { method: 'POST', signal });
+      const networkBody = JSON.stringify(network), configBody = JSON.stringify(updated);
+      try {
+        if (!configured) {
+          if (typeof values.username !== 'string' || !values.username.trim()) throw Error('invalid-setting');
+          try {
+            if (own && !originalName) await read('Startup/User', signal);
+            await request('Startup/User', { method: 'POST', signal, body: JSON.stringify({ Name: values.username.trim(), Password: values.password }) });
+          } catch (error) {
+            if (status(error) === 403 && !emby) {
+              await verify(signal);
+              keepAdministrator = true;
+              return review(originalName, tr('This administrator already has a password. It will not be changed.'), true);
+            }
+            throw error;
+          }
+        }
+        if (savedSettings !== configBody) await request(configPath, { method: 'POST', signal, body: configBody,
+          ...current.tag && { headers: { 'If-Match': current.tag } } });
+        for (const item of additions) await request(item.url, { method: 'POST', signal, body: item.body });
+        if (settings.network === true && savedNetwork !== networkBody) {
+          await request('Startup/RemoteAccess', { method: 'POST', signal, body: networkBody });
+          savedNetwork = networkBody;
+        }
+        await request('Startup/Complete', { method: 'POST', signal });
+      } catch (error) {
+        if (!own || signal.aborted || status(error) === 412) throw error;
+        return reconcile(configBody, signal);
+      }
       const result = await read('System/Info/Public', signal);
       if (result?.Id !== info.Id || (result?.StartupWizardCompleted !== true && !(emby && result?.StartupWizardCompleted == null))) {
         throw Error('response');
@@ -320,6 +334,30 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       }
       return complete();
     });
+  }
+  /** Read back a possibly committed write. Never replay a password, or assume a matching name is our library.
+   * @param {string} submitted @param {AbortSignal} signal @returns {Promise<Page>} */
+  async function reconcile(submitted, signal) {
+    const progress = await read('System/Info/Public?setup=true', signal);
+    if (progress?.Id !== info.Id || progress.Version !== info.Version) throw Error('configuration-changed');
+    if (progress.StartupWizardCompleted === true) return connect ? signIn(draftName || '') : complete();
+    if (!progress.SetupProgress || progress.StartupWizardCompleted !== false) throw Error('configuration-changed');
+    const [snapshot, rows] = await Promise.all([configuration(signal), folders(signal)]);
+    const saved = JSON.stringify(snapshot.data);
+    if (saved !== submitted && saved !== JSON.stringify(original)) throw Error('configuration-changed');
+    if (saved === submitted) savedSettings = saved;
+    before.tag = snapshot.tag;
+    original = snapshot.data;
+    resuming = progress.SetupProgress.HasAccount === true;
+    keepAdministrator = progress.SetupProgress.HasPassword === true;
+    existing = rows.map(row => row.Name);
+    for (const [index, item] of [...additions.entries()].reverse()) {
+      const record = rows.find(row => row.Name === item.name);
+      if (record?.Locations?.length === item.paths.length && item.paths.every(path => record.Locations?.includes(path)))
+        additions.splice(index, 1);
+    }
+    return libraryPage([tr('The connection was interrupted. Check what was saved before you continue.'),
+      tr('Continue setup. Saved libraries are listed first. Only entries marked + still need to be created.')].join('\n'));
   }
   /** @param {string} [message] @returns {Page} */
   function complete(message) {

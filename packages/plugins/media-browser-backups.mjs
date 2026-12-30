@@ -28,8 +28,8 @@ function manifest(entry) {
 
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
- * @param {{backups?: 'required' | 'optional' | 'none'}} options */
-export function backupAdmin(tr, request, { backups = 'optional' }) {
+ * @param {{backups?: 'required' | 'optional' | 'none', restoreResult?:(response:Response)=>Promise<boolean>}} options */
+export function backupAdmin(tr, request, { backups = 'optional', restoreResult }) {
   /** @type {Archive | undefined} */
   let created;
   async function load() {
@@ -152,7 +152,15 @@ export function backupAdmin(tr, request, { backups = 'optional' }) {
       if (create) {
         if (!await verifyCreation(response, payload, baseline)) return { outcome: 'blocked', messageCode: 'backup.unverified',
           refresh: true, message: 'Could not verify the saved backup. Check the archive list before trying again.' };
-      } else await response.body?.cancel();
+      } else {
+        await response.body?.cancel();
+        if (restoreResult) {
+          if (await restoreResult(response)) return { outcome: 'completed', messageCode: 'backup.restored',
+            message: 'Restore complete. The server restarted and confirmed the restored data.', refresh: true };
+          return { outcome: 'blocked', messageCode: 'backup.restore_unconfirmed', refresh: false,
+            message: 'Restore could not be confirmed. Reconnect and check your library before trying again.' };
+        }
+      }
     } catch (error) {
       const { status, reason } = /** @type {{ status?: number, reason?: string }} */ (error);
       if (!create && status === 404) throw new Error('configuration-changed');

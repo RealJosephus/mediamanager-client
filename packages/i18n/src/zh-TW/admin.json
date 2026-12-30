@@ -76,6 +76,8 @@
   "backup_conflict": "備份與其他操作衝突，或原始檔已更改。",
   "backup_created": "備份已建立。",
   "backup_unverified": "無法確認備份是否已儲存。請先檢查備份清單，再決定是否重試。",
+  "backup_restored": "還原完成。伺服器已重新啟動並確認還原生效。",
+  "backup_restore_unconfirmed": "無法確認還原結果。請先重新連線並檢查媒體庫，再決定是否重試。",
   "backup_restore_accepted": "已接受恢復請求，正在重新載入伺服器。",
   "contract_backupSpace": "備份卷可用空間不足。",
   "contract_backupBusy": "已有其他備份正在進行。",

@@ -76,6 +76,8 @@
   "backup_conflict": "La copia entra en conflicto con otra operación o con un archivo de origen modificado.",
   "backup_created": "Copia de seguridad creada.",
   "backup_unverified": "No se pudo verificar la copia de seguridad guardada. Comprueba la lista de archivos antes de volver a intentarlo.",
+  "backup_restored": "Restauración completa. El servidor se ha reiniciado y ha confirmado la restauración.",
+  "backup_restore_unconfirmed": "No se pudo confirmar la restauración. Vuelve a conectarte y revisa la biblioteca antes de reintentar.",
   "backup_restore_accepted": "Restauración aceptada. Recargando el servidor.",
   "contract_backupSpace": "No hay suficiente espacio libre en el volumen de copia.",
   "contract_backupBusy": "Ya hay otra copia en curso.",

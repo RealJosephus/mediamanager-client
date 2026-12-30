@@ -181,6 +181,54 @@ test('a replaced setup target or a changed configuration invalidates the entire 
   }
 });
 
+test('a lost library response preserves the other draft and a reopened server skips import and password creation', async () => {
+  const writes: string[] = [], folders: { Name: string; Locations: string[] }[] = [];
+  let settings = { ServerName: 'First', UICulture: 'en-US', MetadataCountryCode: 'US', PreferredMetadataLanguage: 'en' };
+  const ctx = context(async (input, init) => {
+    const url = new URL(String(input)), path = url.pathname.slice('/mounted/'.length);
+    const configured = writes.includes('Startup/User');
+    if (path === 'System/Info/Public') return Response.json({ Id: 'one', Version: '13.0.0',
+      StartupWizardCompleted: writes.includes('Startup/Complete'),
+      SetupProgress: { HasAccount: configured, HasPassword: configured } });
+    if (init?.method === 'POST') {
+      writes.push(path);
+      if (path === 'Startup/Configuration') settings = JSON.parse(String(init.body));
+      if (path === 'Library/VirtualFolders') {
+        folders.push({ Name: url.searchParams.get('name')!, Locations: [JSON.parse(String(init.body)).LibraryOptions.PathInfos[0].Path] });
+        if (folders.length === 1) throw Error('connection lost');
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (path === 'Startup/Configuration') return Response.json(settings, { headers: { ETag: configured ? '"after"' : '"before"' } });
+    if (path === 'Startup/User') return Response.json({ Name: configured ? 'Admin' : '' });
+    if (path === 'Library/VirtualFolders') return Response.json(folders);
+    return Response.json([{ Name: 'English', Value: 'en-US', DisplayName: 'Sample',
+      TwoLetterISORegionName: 'US', TwoLetterISOLanguageName: 'en' }]);
+  });
+  const session = driver(await manager(ctx));
+  await session.submit({ initialLibrary: 'empty' });
+  await session.submit({ ServerName: 'Home' });
+  for (const name of ['Films', 'Series']) {
+    await session.submit({ action: 'manual' });
+    await session.submit({ libraryName: name, libraryPath: '/' + name });
+  }
+  await session.submit();
+  const interrupted = await session.submit({ username: 'Admin', password: 'private', confirm: 'private' });
+  assert.match(interrupted.description!, /\nFilms\n\+ Series/);
+  assert.doesNotMatch(JSON.stringify(interrupted), /private/);
+  const reopened = driver(await manager(ctx));
+  assert.equal(reopened.page.title, 'Continue server setup');
+  assert.equal(reopened.inputs().initialLibrary, undefined);
+  await reopened.submit();
+  await reopened.submit();
+  assert.equal(reopened.inputs().password, undefined);
+  await session.submit();
+  assert.equal(session.inputs().password, undefined);
+  assert.equal((await session.submit()).title, 'Server setup complete');
+  assert.deepEqual(writes, ['Startup/User', 'Startup/Configuration', 'Library/VirtualFolders', 'Library/VirtualFolders', 'Startup/Complete']);
+  assert.deepEqual(folders.map(row => row.Name), ['Films', 'Series']);
+});
+
 test('resuming a partially configured instance requires review and keeps the original password and network policy', async () => {
   const writes: string[] = [];
   const flow = driver(await manager(context(async (input, init) => {
@@ -218,7 +266,7 @@ test('a first import returns to sign-in only after the same address serves the r
     const ctx = context(async (input, init) => {
       const url = new URL(String(input));
       assert.equal(url.origin, 'https://test.invalid');
-      assert.equal(url.search, '');
+      assert.ok(!url.search || !switching && url.pathname === '/mounted/System/Info/Public' && url.search === '?setup=true');
       assert.equal(init?.redirect, 'error');
       assert.doesNotMatch(new Headers(init?.headers).get('Authorization') ?? '', /Token=/);
       if (url.pathname === '/mounted/System/Info/Public') {

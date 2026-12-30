@@ -76,6 +76,8 @@
   "backup_conflict": "备份与其他操作冲突，或源文件已更改。",
   "backup_created": "备份已创建。",
   "backup_unverified": "无法核实已保存的备份。请先检查备份列表，再决定是否重试。",
+  "backup_restored": "恢复完成。服务器已重启并确认本次恢复已生效。",
+  "backup_restore_unconfirmed": "暂时无法确认恢复结果。请重新连接并检查媒体库，确认后再决定是否重试。",
   "backup_restore_accepted": "已接受恢复请求，正在重新加载服务器。",
   "contract_backupSpace": "备份卷可用空间不足。",
   "contract_backupBusy": "已有其他备份正在进行。",

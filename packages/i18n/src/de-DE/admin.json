@@ -76,6 +76,8 @@
   "backup_conflict": "Die Sicherung kollidiert mit einem anderen Vorgang oder einer geänderten Quelldatei.",
   "backup_created": "Sicherung erstellt.",
   "backup_unverified": "Die gespeicherte Sicherung konnte nicht bestätigt werden. Prüfe vor einem erneuten Versuch die Archivliste.",
+  "backup_restored": "Wiederherstellung abgeschlossen. Der Server wurde neu gestartet und hat die Wiederherstellung bestätigt.",
+  "backup_restore_unconfirmed": "Wiederherstellung nicht bestätigt. Stelle die Verbindung wieder her und prüfe vor einem erneuten Versuch die Mediathek.",
   "backup_restore_accepted": "Wiederherstellung angenommen. Server wird neu geladen.",
   "contract_backupSpace": "Zu wenig freier Speicher auf dem Sicherungsvolume.",
   "contract_backupBusy": "Eine weitere Sicherung läuft bereits.",

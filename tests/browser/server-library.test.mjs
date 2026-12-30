@@ -582,7 +582,7 @@ for (const engine of [chromium, webkit, firefox]) {
         if (req.url === '/Startup/Complete') completed = true;
         return res.writeHead(204).end();
       }
-      if (req.url === '/System/Info/Public') return json({
+      if (req.url === '/System/Info/Public' || req.url === '/System/Info/Public?setup=true') return json({
         ProductName: 'MediaManager', Version: '13.0.0', ServerName: 'Cinema', Id: 'f'.repeat(32), StartupWizardCompleted: completed,
       });
       if (req.url === '/Startup/Configuration') { res.setHeader('ETag', '"draft"'); return json({ ServerName: 'Cinema' }); }

@@ -10,7 +10,8 @@ import { setupServer } from './media-browser-setup.mjs';
 /** @typedef {import('../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('./media-browser-admin.mjs').AdminRequest} Request */
 /** @typedef {'jellyfin' | 'mediamanager' | 'emby'} Family */
-/** @typedef {{ Id: string, Version: string, ServerName?: string, ProductName?: string, StartupWizardCompleted?: boolean }} Info */
+/** @typedef {{ Id: string, Version: string, ServerName?: string, ProductName?: string, StartupWizardCompleted?: boolean,
+ * SetupProgress?: { HasAccount:boolean, HasPassword:boolean } }} Info */
 
 /** @param {string} title @param {string} description @param {string} submitLabel @param {Field[]} [fields] @returns {Page} */
 function form(title, description, submitLabel, fields) {
@@ -39,8 +40,8 @@ export async function connectionFlow(send, context, family, imports) {
   };
   const tr = localize({ ...labels, ...accessLabels }, context.locale);
   /** @param {AbortSignal | undefined} signal @returns {Promise<Info>} */
-  async function identify(signal) {
-    const current = await (await request('System/Info/Public', { signal })).json();
+  async function identify(signal, progress = false) {
+    const current = await (await request('System/Info/Public' + (progress ? '?setup=true' : ''), { signal })).json();
     if (typeof current?.Id !== 'string' || !current.Id || typeof current.Version !== 'string'
       || (current.StartupWizardCompleted != null && typeof current.StartupWizardCompleted !== 'boolean')
       || (family !== 'emby' && typeof current.StartupWizardCompleted !== 'boolean')) throw Error('response');
@@ -49,6 +50,11 @@ export async function connectionFlow(send, context, family, imports) {
     return current;
   }
   const info = await identify(context.signal);
+  if (imports && info.StartupWizardCompleted === false) {
+    const setup = await identify(context.signal, true);
+    if (setup.Id !== info.Id || setup.StartupWizardCompleted !== false || setup.Version !== info.Version) throw Error('configuration-changed');
+    info.SetupProgress = setup.SetupProgress;
+  }
   const target = [info.ServerName, context.address].filter(Boolean).join('\n');
   /** @param {AbortSignal} signal */
   async function verify(signal) {
@@ -118,7 +124,7 @@ export async function connectionFlow(send, context, family, imports) {
   }
   const setup = (/** @type {AbortSignal | undefined} */ signal) =>
     setupServer({ request, info, family, tr, target, step, choice, form, verify, storage: imports?.storage }, signal);
-  const firstRun = () => imports ? step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
+  const firstRun = () => imports && !info.SetupProgress?.HasAccount ? step({ ...form(tr('Set up server'), target, tr('Continue'), [imports.field]),
     choiceButtons: true }, async (values, signal) => {
     const direction = values[imports.field.id];
     await verify(signal);

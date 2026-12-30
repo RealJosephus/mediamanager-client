@@ -47,6 +47,24 @@ const accountHistory = async () => ({ tracks: true, search: true });
 /** @param {import('../media-browser-admin.mjs').AdminRequest} request @param {string} serverId */
 function adminCapabilities(request, serverId) {
   return /** @type {const} */ ({
+    /** @param {Response} response */
+    async restoreResult(response) {
+      const expected = response.headers.get('X-MediaManager-Restore');
+      if (!expected || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(expected)) return false;
+      const end = Date.now() + 90000;
+      for (let attempt = 0; Date.now() < end; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, attempt < 5 ? 1000 : 3000));
+        try {
+          const result = await (await request('Backup/Restore/Status', { timeoutMs: 4000 })).json();
+          if (!serverId || result?.ServerId !== serverId) return false;
+          if (result.LastCommitted === expected) return true;
+        } catch (error) {
+          if (error instanceof Error && ['forbidden', 'unauthorized', 'closed'].includes(error.message)) return false;
+          // A cold restart can close several connections. Never repeat the restore POST.
+        }
+      }
+      return false;
+    },
     backups: 'required', linePages: true, listingCatalog: true, tunerDefaults: true, activityMode: 'full', labels, extension: storageAdmin(request),
     accountEditor: accountEditor(request), libraryEditor: libraryEditor(request), copyAccounts: true, history: accountHistory,
     viewerOptions: { server: serverId, review: configurationEditor(request) },

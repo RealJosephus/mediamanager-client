@@ -745,6 +745,40 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   const restoredFolders = await fetch(url + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + restored.AccessToken + '"' } });
   assert.deepEqual((await restoredFolders.json()).find(row => row.Name === 'Films')?.Locations, [media]);
   assert.equal((await selected()).instancePath, target.instancePath);
+  // Repeat the independent, in-place restore path from the real administration UI.
+  await librarySettings(page, 1).click();
+  const control = name => page.getByRole('button', { name, exact: true });
+  await control('Manage server').click();
+  await control('Settings section Server settings').click();
+  await page.getByRole('option', { name: 'Create a backup' }).click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await control('Create backup').waitFor();
+  await setupScreen(page, 'create-backup', 'Create a backup');
+  await control('Create backup').click();
+  const confirm = name => page.getByRole('alertdialog').getByRole('button', { name, exact: true });
+  await confirm('Create backup').click();
+  await page.getByText('Backup created.', { exact: true }).waitFor({ timeout: 30000 });
+  await control('Restore a backup').click();
+  await page.locator('.schema-status-card').filter({ hasText: 'Archive details' }).waitFor();
+  await setupScreen(page, 'backup-scope', 'Restore a backup');
+  await control('Restore backup').click();
+  await confirm('Cancel').click();
+  assert.equal(writes.includes('/Backup/Restore'), false);
+  const headers = { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + restored.AccessToken + '"' };
+  const accounts = async () => (await (await fetch(url + '/Users', { headers })).json()).map(row => row.Name);
+  const added = await fetch(url + '/Users/New', { method: 'POST', headers, body: JSON.stringify({ Name: 'After snapshot' }) });
+  assert.ok(added.ok);
+  assert.ok((await accounts()).includes('After snapshot'));
+  await control('Restore backup').click();
+  await confirm('Restore backup').waitFor();
+  await setupScreen(page, 'backup-confirm', 'Restore backup');
+  await confirm('Restore backup').click();
+  await page.getByText('Restore complete. The server restarted and confirmed the restored data.', { exact: true })
+    .waitFor({ timeout: 95000 });
+  assert.equal(writes.filter(path => path === '/Backup/Restore').length, 1);
+  assert.deepEqual(await accounts(), ['Owner']);
+  assert.equal((await selected()).instancePath, target.instancePath);
+  await setupScreen(page, 'backup-restored', 'Restore complete');
 });
 
 test('production setup from the client survives a stopped database export and a second verified import', {

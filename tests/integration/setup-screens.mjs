@@ -12,10 +12,10 @@ const revision = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encodi
 
 // Only capture explicitly selected steps of the disposable server. Keep the
 // actual viewport, including the fold, rather than expanding scroll containers.
-export async function setupScreen(page, step) {
+export async function setupScreen(page, step, adminTitle) {
   const output = process.env.MM_SETUP_SCREENSHOTS;
   if (!output) return;
-  const form = page.locator('.connection-steps[aria-busy="false"]');
+  const form = page.locator(adminTitle ? '.admin-panel' : '.connection-steps[aria-busy="false"]');
   await form.waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   assert.equal(await page.locator('input[type=password]').evaluateAll(inputs => inputs.some(input => input.value)), false);
@@ -24,7 +24,7 @@ export async function setupScreen(page, step) {
   const file = step + '.png';
   await mkdir(output, { recursive: true });
   await page.screenshot({ path: join(output, file), animations: 'disabled', caret: 'hide' });
-  screens.push({ file, locale, viewport, title: await form.locator('h3').first().innerText() });
+  screens.push({ file, locale, viewport, title: adminTitle ?? await form.locator('h3').first().innerText() });
   await writeFile(join(output, 'screens.json'), JSON.stringify({
     client: revision(process.cwd()), server: revision(process.env.MEDIAMANAGER_SERVER_ROOT),
     run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, screens,

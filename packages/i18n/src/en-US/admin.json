@@ -76,6 +76,8 @@
   "backup_conflict": "The backup conflicts with another operation or a changed source file.",
   "backup_created": "Backup created.",
   "backup_unverified": "Could not verify the saved backup. Check the archive list before trying again.",
+  "backup_restored": "Restore complete. The server restarted and confirmed the restored data.",
+  "backup_restore_unconfirmed": "Restore could not be confirmed. Reconnect and check your library before trying again.",
   "backup_restore_accepted": "Restore accepted. Reloading the server.",
   "contract_backupSpace": "Insufficient free space on the backup volume.",
   "contract_backupBusy": "Another backup is already in progress.",
