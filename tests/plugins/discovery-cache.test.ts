@@ -141,6 +141,64 @@ test('discovery validates the requested page and media type before publishing or
   assert.deepEqual(await session.browseSeries(''), { entries: [], next: null, total: 0 });
 });
 
+test('discovery resumes at the original row inside a cached page, including skipped people', async t => {
+  const store = new ClientMediaStore(await libraryDatabase(t));
+  const storage = store.scopedPluginStorage('source-tmdb', 'one');
+  let online = true;
+  const context = {
+    deviceId: 'desk', appVersion: '1', locale: 'en-US', storage,
+    async fetch(input: Parameters<typeof fetch>[0]) {
+      if (!online) return new Response(null, { status: 503 });
+      const url = new URL(String(input));
+      const page = Number(url.searchParams.get('page'));
+      const results = Array.from({ length: 20 }, (_, i) => {
+        const id = (page - 1) * 20 + i + 1;
+        if (url.pathname.includes('/trending/all/') && i === 1) return { media_type: 'person' };
+        if (url.pathname.endsWith('/tv') || url.pathname.includes('/trending/all/') && i === 2)
+          return { id, media_type: 'tv', name: 'Show ' + id };
+        return { id, media_type: 'movie', title: 'Film ' + id };
+      });
+      return Response.json({ page, total_pages: 3, total_results: 60, results });
+    },
+  };
+  const session = await connectSource({}, context);
+  const ids = (page: { entries: readonly { id: string }[] }) => page.entries.map(row => row.id);
+  const movies = await session.browseMovies('', 38);
+  assert.deepEqual(ids(movies), ['39', '40']);
+  assert.equal(movies.next, 40);
+  assert.equal(movies.total, 60);
+  assert.deepEqual(ids(await session.browseSeries('Show', 59)), ['60']);
+  online = false;
+  assert.deepEqual(ids(await session.browseMovies('', 37)), ['38', '39', '40']);
+  const firstKey = (await storage.listKeys()).find(key => key.startsWith('catalog.'))!;
+  const savedMovies = JSON.parse((await storage.get(firstKey))!);
+  savedMovies.data.data.total = 39;
+  await storage.set(firstKey, JSON.stringify(savedMovies));
+  await assert.rejects(session.browseMovies('', 38), /request/);
+  online = true;
+  const trending = await session.browseTrending('day', 22);
+  assert.equal(trending.entries[0]?.id, '23');
+  assert.equal(trending.entries[0]?.domain, 'series');
+  assert.equal(trending.entries.length, 18);
+  assert.equal(trending.next, 40);
+  assert.ok(trending.entries.every(row => !('sourceIndex' in row)));
+  await session.signOut();
+  online = false;
+  const restored = await restoreSource(context);
+  t.after(() => restored.signOut());
+  assert.deepEqual(ids(await restored.browseTrending('day', 21)), ids(trending));
+  assert.deepEqual(ids(await restored.browseTrending('day', 23)), ids(trending).slice(1));
+  for (const key of await storage.listKeys()) {
+    if (!key.startsWith('catalog.')) continue;
+    const saved = JSON.parse((await storage.get(key))!);
+    const data = saved.data.data;
+    if (data.total !== undefined) continue;
+    data.entries[1].sourceIndex = data.entries[0].sourceIndex;
+    await storage.set(key, JSON.stringify(saved));
+  }
+  await assert.rejects(restored.browseTrending('day', 22), /request/);
+});
+
 test('revoking discovery stops searches and shared refreshes across languages without retrying the connection', async t => {
   const store = new ClientMediaStore(await libraryDatabase(t));
   for (const reason of ['signOut', 'disable']) {

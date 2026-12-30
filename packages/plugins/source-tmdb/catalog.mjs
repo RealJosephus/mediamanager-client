@@ -8,6 +8,13 @@ const DEFAULT_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
 const TMDB_PAGE_SIZE = 20;
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourceDiscoveryOrder} DiscoveryOrder */
 /** @typedef {{ kind: 'genre' | 'studio', id: string }} TermFilter */
+/** @typedef {TmdbEntry & { sourceIndex: number }} TrendingEntry */
+
+/** @param {number} offset */
+function pageWindow(offset) {
+  const start = Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
+  return { page: Math.floor(start / TMDB_PAGE_SIZE) + 1, skip: start % TMDB_PAGE_SIZE };
+}
 
 /** @param {string} address */
 function normalizeApiBase(address) {
@@ -231,11 +238,13 @@ export function createTmdbSource(config) {
       const endpoint = 'trending/all/' + (window === 'week' ? 'week' : 'day');
       const payload = await fetchJson(endpoint, { page: String(page) }, signal);
       const totalPages = pageCount(payload, page);
-      /** @type {TmdbEntry[]} */
-      const entries = payload.results.flatMap(/** @param {Record<string, unknown>} item */ item => {
+      // People occupy positions in the upstream page even though only movies
+      // and series are displayed. Retain the raw index in the cached page.
+      /** @type {TrendingEntry[]} */
+      const entries = payload.results.flatMap(/** @param {Record<string, unknown>} item @param {number} sourceIndex */ (item, sourceIndex) => {
         if (item?.media_type === 'person') return [];
         if (item?.media_type !== 'movie' && item?.media_type !== 'tv') throw new Error('response');
-        return [normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale)];
+        return [{ ...normalizeEntry(item, item.media_type === 'movie' ? 'movie' : 'series', imageBase, locale), sourceIndex }];
       });
       return { data: { entries, totalPages } };
     },
@@ -384,14 +393,19 @@ async function openSource(values, context, restoring) {
     return typeof entry?.id === 'string' && /^[1-9]\d*$/.test(entry.id) && entry.providerIds?.tmdb === entry.id
       && !!label(entry.title) && entry.playable === false && ['movie', 'series'].includes(entry.domain);
   }
-  /** @param {any} result @param {'movie' | 'series'} [domain] */
-  function validPage(result, domain) {
+  /** @param {any} result @param {number} page @param {'movie' | 'series'} [domain] */
+  function validPage(result, page, domain) {
     const data = result?.data;
     return Array.isArray(data?.entries) && data.entries.length <= TMDB_PAGE_SIZE && data.entries.every(/** @param {TmdbEntry} entry */ entry =>
       validEntry(entry) && (!domain || entry.domain === domain))
+      && (domain !== undefined || data.entries.every(/** @param {TrendingEntry} row @param {number} index */ (row, index) =>
+        Number.isSafeInteger(row.sourceIndex) && row.sourceIndex >= 0 && row.sourceIndex < TMDB_PAGE_SIZE &&
+        (!index || row.sourceIndex > data.entries[index - 1].sourceIndex)))
       && new Set(data.entries.map(/** @param {TmdbEntry} entry */ entry => entry.domain + '/' + entry.id)).size === data.entries.length
       && Number.isSafeInteger(data.totalPages) && data.totalPages > 0 && data.totalPages <= 500
-      && (data.total === undefined || Number.isSafeInteger(data.total) && data.total >= data.entries.length);
+      && (data.total === undefined || Number.isSafeInteger(data.total) && data.total >= 0
+        && (!data.entries.length || data.total >= (page - 1) * TMDB_PAGE_SIZE + data.entries.length)
+        && (page >= data.totalPages || data.total > page * TMDB_PAGE_SIZE));
   }
   /** @param {'movie' | 'series'} domain @param {string} id @param {string} [language] @param {AbortSignal} [owner] */
   function detail(domain, id, language, owner) {
@@ -415,16 +429,15 @@ async function openSource(values, context, restoring) {
   /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] @param {DiscoveryOrder} [order] @param {TermFilter} [term] @param {AbortSignal} [owner] */
   async function query(domain, search, offset = 0, language, order, term, owner) {
     const source = localized(language);
-    const safeOffset = Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
-    const page = Math.floor(safeOffset / TMDB_PAGE_SIZE) + 1;
+    const { page, skip } = pageWindow(offset);
     const result = search.trim()
       ? await source.search(domain, search.trim(), page, owner)
       : await cache.load([current, 'discover', domain, page, order ?? '', term?.kind ?? '', term?.id ?? ''],
-        request => source.discover(domain, page, order, term, request), result => validPage(result, domain), owner);
+        request => source.discover(domain, page, order, term, request), result => validPage(result, page, domain), owner);
     owner?.throwIfAborted();
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
-      entries: result.data.entries.map(catalogEntry),
+      entries: result.data.entries.slice(skip).map(catalogEntry),
       total: result.data.total,
       next: hasNext ? page * TMDB_PAGE_SIZE : null,
     };
@@ -456,10 +469,13 @@ async function openSource(values, context, restoring) {
     browseSeries: (search, offset = 0, language, order, owner) => query('series', search, offset, language, order, undefined, owner),
     /** @param {'day' | 'week'} window @param {number} offset @param {string} [language] @param {AbortSignal} [owner] */
     async browseTrending(window, offset, language, owner) {
-      const page = Math.floor(Math.max(0, offset) / TMDB_PAGE_SIZE) + 1;
+      const { page, skip } = pageWindow(offset);
       const source = localized(language);
-      const { data } = await cache.load([current, 'trending', window, page], request => source.trending(window, page, request), validPage, owner);
-      return { entries: data.entries.map((/** @type {TmdbEntry} */ entry) => ({ ...catalogEntry(entry), domain: entry.domain })),
+      const { data } = await cache.load([current, 'trending', window, page], request => source.trending(window, page, request),
+        result => validPage(result, page), owner);
+      owner?.throwIfAborted();
+      return { entries: data.entries.filter((/** @type {TrendingEntry} */ entry) => entry.sourceIndex >= skip)
+        .map((/** @type {TmdbEntry} */ entry) => ({ ...catalogEntry(entry), domain: entry.domain })),
         next: page < data.totalPages ? page * TMDB_PAGE_SIZE : null };
     },
     /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] @param {AbortSignal} [owner] */

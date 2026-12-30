@@ -9,6 +9,7 @@ test('the installed TMDB credential serves real discovery, search and details ac
     storage: { async get(key) { return entries.get(key) ?? null; }, async set(key, value) { entries.set(key, value); } },
   };
   const transport = globalThis.fetch;
+  let secondPage, trending;
   t.after(() => { globalThis.fetch = transport; });
   globalThis.fetch = async (input, options) => {
     const url = new URL(input);
@@ -16,6 +17,9 @@ test('the installed TMDB credential serves real discovery, search and details ac
     assert.equal(options.redirect, 'error');
     assert.ok(url.searchParams.has('api_key'));
     const response = await transport(input, options);
+    if (response.ok && url.pathname.endsWith('/discover/movie') && url.searchParams.get('page') === '2')
+      secondPage = (await response.clone().json()).results;
+    if (response.ok && url.pathname.endsWith('/trending/all/day')) trending = (await response.clone().json()).results;
     requests.push(url.pathname);
     t.diagnostic(`${url.pathname} HTTP ${response.status} ${response.headers.get('content-type')?.split(';')[0]}`);
     return response;
@@ -39,6 +43,14 @@ test('the installed TMDB credential serves real discovery, search and details ac
     assert.ok(detail.providerIds.imdb || detail.providerIds.tvdb);
   }
   assert.equal(requests.length, 6);
+  const resumed = await restored.browseMovies('', 21);
+  assert.ok(resumed.entries.length > 0);
+  assert.deepEqual(resumed.entries.map(row => row.id), secondPage.slice(1).map(row => String(row.id)));
+  const mixed = await restored.browseTrending('day', 2);
+  assert.ok(mixed.entries.length > 0);
+  assert.deepEqual(mixed.entries.map(row => [row.domain, row.id]), trending.slice(2)
+    .filter(row => row.media_type !== 'person').map(row => [row.media_type === 'tv' ? 'series' : 'movie', String(row.id)]));
+  assert.equal(requests.length, 8);
   const cached = [...entries].filter(([key]) => key !== 'settings');
   assert.ok(cached.length > 0);
   for (const [key, value] of cached) {
