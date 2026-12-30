@@ -6,6 +6,7 @@ import { FlashList } from '@shopify/flash-list';
 import type { ReactNode } from 'react';
 import { TVPlaylistSettings } from './TVPlaylistSettings';
 import { TVPlaybackDevices } from './TVPlaybackDevices';
+import { FormScroll } from './FormScroll';
 import { Text } from './LocalizedText';
 import { Pressable, ScrollView, TextInput, TVFocusGuideView, View } from 'react-native';
 import { LayeredModal } from './LocalizedModal';
@@ -51,10 +52,10 @@ export function TVPlaylists(props: ListProps) {
             <NavigationAction preferred press={state.back} />
             <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t('library:cast')}</Text>
           </View>
-          <ScrollView contentContainerStyle={{ gap: 16 }}>
+          <FormScroll>
             <TVPlaybackDevices hub={props.devices} movie={state.casting} tracks={{}} resume={0}
               server={[account.slot.serverName, account.slot.username].filter(Boolean).join(' · ')} />
-          </ScrollView>
+          </FormScroll>
         </View> : state.deletion ? <View className="gap-6 flex-1">
           <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{state.deleteLabel}</Text>
           <ScrollView contentContainerStyle={{ gap: 16 }}>

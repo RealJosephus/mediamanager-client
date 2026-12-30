@@ -14,7 +14,8 @@ import { useMessages } from '@mediamanager/i18n/react';
 import { FlashList } from '@shopify/flash-list';
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Text } from './LocalizedText';
-import { AppState, BackHandler, Image, Pressable, ScrollView, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { AppState, BackHandler, Image, Pressable, TVFocusGuideView, View, type PressableInstance } from 'react-native';
+import { FormScroll } from './FormScroll';
 import { Action, BrowseSearch, CatalogTabs, LibraryHeading, NavigationAction, PageFooter, Reorder, RetryNotice, useFocusTarget } from './Action';
 import { Modal, type FocusButton } from './LocalizedModal';
 import { TVTimeline } from './TVTimeline';
@@ -278,9 +279,9 @@ function MusicCatalog({ library, slots, lists, editMetadata, devices }: { lists:
             <NavigationAction preferred press={cast.close} />
             <Text accessibilityRole="header" className="text-ink text-3xl font-semibold">{t('library:cast')}</Text>
           </View>
-          <ScrollView contentContainerStyle={{ gap: 16 }}>
+          <FormScroll>
             <TVPlaybackDevices hub={devices} movie={cast.target.selection} tracks={{}} resume={cast.target.resume} server={cast.target.server} />
-          </ScrollView>
+          </FormScroll>
         </TVFocusGuideView>
       </View>
     </Modal>}

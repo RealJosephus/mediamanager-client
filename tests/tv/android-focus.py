@@ -159,10 +159,16 @@ def select_button(pattern, activate=True, scroll=False):
     raise AssertionError(f"Could not focus {pattern}; available controls: {[control_label(node) for node in controls]}")
 
 
-def wait_input(label, expected):
+def wait_input(label, expected, *, above_keyboard=False):
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        if any(node.get("content-desc") == label and node.get("text") == expected for node in window()):
+        snapshot = hierarchy()
+        top = snapshot.get("keyboard-top")
+        for node in snapshot.iter("node"):
+            if node.get("content-desc") != label or node.get("text") != expected:
+                continue
+            if above_keyboard and top and int(re.findall(r"-?\d+", node.get("bounds"))[-1]) > int(top):
+                continue
             return
     raise AssertionError(f"The {label} field did not contain the complete entered value")
 
@@ -397,7 +403,7 @@ def receiver_text(value):
     select_button("Text to send", activate=False, scroll=True)
     wait_button("Send text", present=False)
     adb("shell", "input", "text", value.replace(" ", "%s"))
-    wait_input("Text to send", value)
+    wait_input("Text to send", value, above_keyboard=True)
 
 
 def receiver_remote(playing):

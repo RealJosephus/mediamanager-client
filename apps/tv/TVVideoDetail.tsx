@@ -15,6 +15,7 @@ import type { SourceCatalogDetail, SourceDisplaySettings, SourceMediaCard, Sourc
 import { Action, NavigationAction, PanelHeading, focusBounds } from './Action';
 import { TVChoices } from './PluginFields';
 import { TVPlaybackDevices } from './TVPlaybackDevices';
+import { FormScroll } from './FormScroll';
 import { trackMenuOptions } from '@mediamanager/app-state/choice-search';
 import { Icon } from './Icon';
 import { styles } from './TVCard';
@@ -55,13 +56,16 @@ type ShowProps = {
   show: EpisodeContext; season(id: string): void; episode(id: string): void; selected?: string;
 };
 
-function Panel({ title, children, close, restoring, nested }: { title: string; children: ReactNode; close(): void; restoring?: boolean; nested?: boolean }) {
+function Panel({ title, children, close, restoring, nested, form }: {
+  title: string; children: ReactNode; close(): void; restoring?: boolean; nested?: boolean; form?: boolean;
+}) {
   return <Modal transparent onRequestClose={close}>
     <View className="flex-1 items-center justify-center bg-black/70">
       <TVFocusGuideView autoFocus trapFocusUp trapFocusDown trapFocusLeft trapFocusRight
-        style={[styles.modal, { width: '76%', maxHeight: '85%' }]}>
+        style={[styles.modal, { width: '76%', maxHeight: '85%' }, form && { height: '85%' }]}>
         <PanelHeading title={title} close={close} preferred={!restoring} nested={nested} />
-        <ScrollView contentContainerStyle={{ padding: 10, gap: 16 }}>{children}</ScrollView>
+        {form ? <FormScroll>{children}</FormScroll> :
+          <ScrollView contentContainerStyle={{ padding: 10, gap: 16 }}>{children}</ScrollView>}
       </TVFocusGuideView>
     </View>
   </Modal>;
@@ -373,7 +377,7 @@ function Controls({ props, inline, values, choose }: {
         {props.watchTogether && <Action iconOnly icon="people" label={props.groupMember ? syncItemAction(props.movie).label
           : t('library:syncPlay')} disabled={busy || props.groupBusy} press={props.watchTogether} />}
         {props.canCast && <Action ref={castButton} iconOnly icon="tv" label={t('library:cast')} disabled={busy} press={() => cast(true)} />}
-        {props.canCast && casting && <Panel title={t('library:cast')} close={() => {
+        {props.canCast && casting && <Panel form title={t('library:cast')} close={() => {
           cast(false);
           requestAnimationFrame(() => castButton.current?.requestTVFocus?.());
         }}>

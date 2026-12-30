@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { AppState, TextInput, View } from 'react-native';
 import { deviceQueue, remoteKeyLabels, useDeviceQueue, usePlaybackDevices, validRemoteText, volumeStep, type DeviceMedia, type DeviceQueueProps,
   type PlaybackController } from '@mediamanager/app-state/device-playback';
@@ -13,6 +13,7 @@ import { Action, useFocusTarget } from './Action';
 import type { FocusButton } from './LocalizedModal';
 import { Text } from './LocalizedText';
 import { TVChoices } from './PluginFields';
+import { useFormInputFocus } from './FormScroll';
 
 type Playing = NonNullable<PlaybackDevice['playing']>;
 type Remote = NonNullable<PlaybackDevice['remote']>;
@@ -156,7 +157,7 @@ function RemoteControl({ remote, pending, send, toggle, inputKey, attachStart }:
 
 function RemoteText({ pending, send, toggle }: Controls<SourceRemoteInput> & { toggle: ToggleRef }) {
   const t = useMessages();
-  const editor = useRef<ComponentRef<typeof TextInput>>(null);
+  const { input: editor, onFocus, onBlur } = useFormInputFocus();
   const submit = useRef<FocusButton>(null), clearButton = useRef<FocusButton>(null);
   const draft = useRef('');
   const [validity, setValidity] = useState<'empty' | 'valid' | 'invalid'>('empty');
@@ -185,6 +186,7 @@ function RemoteText({ pending, send, toggle }: Controls<SourceRemoteInput> & { t
     <View className="flex-row flex-wrap items-center gap-3">
       <TextInput ref={editor} className="bg-stage text-ink border border-secondary focus:border-white rounded-lg px-4 py-2 text-xl"
         style={{ flexGrow: 1, flexBasis: 240 }} accessibilityLabel={label} placeholder={label} focusable={!pending} editable={!pending}
+        onFocus={onFocus} onBlur={onBlur}
         autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" importantForAutofill="no"
         spellCheck={false} disableFullscreenUI returnKeyType="done" submitBehavior="blurAndSubmit"
         onChangeText={value => {
