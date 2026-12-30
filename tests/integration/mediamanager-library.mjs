@@ -660,6 +660,14 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
     assert.deepEqual(continuing.entries.map(item => [item.id, item.position]), [[movie.id, saved.position]]);
     await t.test('the signed-in library filters scanned film metadata and stream languages', scenario =>
       verifyLibraryFilters(scenario, catalog.presentation, mkvTitle, { sidecarTitle, layoutTitle: title }));
+    for (const [name, connect] of [['Jellyfin', connectJellyfin], ['Emby', connectEmby]]) {
+      await t.test(name + ' filters the same scanned films through its own catalog contract', async scenario => {
+        const viewer = await createViewer(name + ' movie filters', 'eng', fetch, connect);
+        try {
+          await verifyLibraryFilters(scenario, viewer.presentation, mkvTitle, { emby: name === 'Emby', layoutTitle: title });
+        } finally { await viewer.signOut(); }
+      });
+    }
     await t.test('movie recommendations use the viewer history and scanned director credits', async scenario => {
       const viewer = await createViewer('Recommendation viewer', 'eng');
       try { await verifyMovieRecommendations(scenario, viewer.presentation, mkvTitle, title); }
