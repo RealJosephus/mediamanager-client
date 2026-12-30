@@ -1043,7 +1043,8 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
 
   // Gapless playback adopts the next stream on the same surface. Do not send
   // a seek using the previous song's clock while the new decoder is opening.
-  const canSeek = !!state && !network?.stream.isLive && (!network?.audioOnly || state.musicStreamId === network.stream.id)
+  const live = network?.stream.isLive || network?.growingRecording;
+  const canSeek = !!state && !live && (!network?.audioOnly || state.musicStreamId === network.stream.id)
     && canSeekMedia(network?.reposition ? { ...state, seekable: true } : state);
   const openPreview = useCallback((revision: number) => nativePreviews({
     revision, read: async (id, request) => surface.current?.timelinePreview(id, request) ?? 'empty',
@@ -1057,7 +1058,9 @@ function PlayerSurface({ item, movie, seriesLogo, close, previousInPlaylist, nex
     await surface.current.setVideoShaders(revision, selection);
   }, []);
   const rawTime = state && Number.isFinite(state.time) && state.time > 0 ? state.time : 0;
-  const duration = state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
+  // A sliding HLS window can report a finite duration even after a live
+  // surface is restored. It is not a timeline for the channel or writer.
+  const duration = !live && state && Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0;
   const videoSettings = network?.playbackSettings ?? offline?.item.playbackSettings;
   const { back, forward } = network?.audioOnly ? { back: 30, forward: 30 } : skipSteps(videoSettings);
   const seekTo = useCallback((seconds: number, skip?: ReturnType<typeof skipTarget>) => {

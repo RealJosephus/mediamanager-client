@@ -499,14 +499,18 @@ const server = createServer(async (req, res) => {
     record({ active });
     return list(active ? [] : [recording]);
   }
+  if (path === `Users/${userId}/Items/${recording.Id}` && req.method === 'GET') {
+    record({ edition: recordedEdition });
+    return json(200, { ...recording, MediaSources: [{ Id: recordedEdition, ItemId: recording.Id, Container: 'mkv' }] });
+  }
   const recorded = path === `Items/${recording.Id}/PlaybackInfo`;
   if (path === `Items/${movieId}/PlaybackInfo` || recorded) {
     const profiles = body?.DeviceProfile?.DirectPlayProfiles;
     if (!profiles?.some(profile => profile.Container.includes('mkv') && profile.VideoCodec.split(',').includes('ffv1'))) return json(400, {});
     const direct = body.EnableDirectPlay;
-    // Neither entry lists an edition. The recording deliberately has a non-item source ID.
+    // The guide omits the edition. The authenticated recording detail pins it.
     const edition = recorded ? recordedEdition : movieId;
-    const expectedSource = (recorded ? recordingRevision : movieRevision) === 0 ? undefined : edition;
+    const expectedSource = !recorded && movieRevision === 0 ? undefined : edition;
     if (encoding || body.MediaSourceId !== expectedSource || body.MaxStreamingBitrate !== body.DeviceProfile.MaxStreamingBitrate ||
         (!direct && (body.MaxStreamingBitrate !== 720000 || !body.EnableTranscoding || body.AudioStreamIndex !== 2))) return json(400, {});
     const session = recorded ? (++recordingRevision).toString().padStart(32, '4') : (++movieRevision).toString().padStart(32, '3');

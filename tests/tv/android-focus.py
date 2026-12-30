@@ -1008,6 +1008,7 @@ def test_live_guide():
     remote("MEDIA_PAUSE")
     wait_transport("Play", "Play")
     controls = [control_label(node) for node in window()]
+    assert not any(label.startswith("Seek") for label in controls), controls
     assert "Play" in controls and not any(re.fullmatch(r"(Back|Forward) \d+ s", label) for label in controls), controls
     for _ in range(2):
         select_button("Statistics")

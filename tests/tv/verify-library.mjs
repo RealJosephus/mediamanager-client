@@ -99,8 +99,10 @@ assert.ok(vod.some(r => /^vod\/scene1[5-9]\.ts$/.test(r.path)), 'Read the reques
 assert.ok(vod.some(r => /^vod\/small1[5-9]\.ts$/.test(r.path)), 'Read the matching scene of the locked rendition in the same session');
 const releases = requests.filter(r => r.path === 'Videos/ActiveEncodings').sort((a, b) => a.session.localeCompare(b.session));
 const recorded = requests.filter(r => r.path === 'Items/' + 'a'.repeat(32) + '/PlaybackInfo');
+const recordingDetail = requests.find(r => r.path === 'Users/' + '1'.repeat(32) + '/Items/' + 'a'.repeat(32) && r.edition === 'Studio-Mix-A');
+assert.ok(recordingDetail && requests.indexOf(recordingDetail) < requests.indexOf(recorded[0]));
 assert.deepEqual(recorded.map(r => [r.direct, r.bitrate, r.source]), [
-  [true, 2147483647, undefined], [false, 720000, 'Studio-Mix-A'], [true, 2147483647, 'Studio-Mix-A'],
+  [true, 2147483647, 'Studio-Mix-A'], [false, 720000, 'Studio-Mix-A'], [true, 2147483647, 'Studio-Mix-A'],
 ]);
 assert.equal(new Set(recorded.map(r => r.session)).size, 3);
 assert.equal(recorded[0].position, 320000000);
