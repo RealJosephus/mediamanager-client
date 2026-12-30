@@ -1260,6 +1260,18 @@ test('a restored player acknowledges only the mounted transport of the current d
   for (const name of ['Stop playback', 'Open file', 'Playback settings']) {
     await strip.getByRole('button', { name, exact: true }).waitFor();
   }
+  const transport = page.locator('.native-stage .controls[role=presentation]');
+  const seek = transport.locator('.timeline-row[role=presentation]').getByRole('slider', { name: 'Seek', exact: true });
+  const play = transport.locator('.transport-row[role=presentation]').getByRole('button', { name: 'Play', exact: true });
+  await seek.waitFor();
+  await play.waitFor();
+  assert.ok(await seek.isEnabled() && await play.isEnabled());
+  await seek.focus();
+  assert.ok(await seek.evaluate(node => node === document.activeElement));
+  // The compact layout may omit the skip-back button between Seek and Play.
+  await page.keyboard.press('Tab');
+  if (!await play.evaluate(node => node === document.activeElement)) await page.keyboard.press('Tab');
+  assert.ok(await play.evaluate(node => node === document.activeElement));
 });
 
 test('native seek previews stay on the current video and abort a pending read when leaving the rail', async t => {

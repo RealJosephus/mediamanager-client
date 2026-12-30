@@ -79,7 +79,9 @@ export function playerHeader({ ref, label, title, subtitle, navigation, artwork,
 }
 
 export function osdControls(ref?: Ref<HTMLDivElement>) {
-  return (content: ReactNode) => <div className="controls" ref={ref}>{content}</div>;
+  // Layout boxes must not become a single virtual control when WebView
+  // rebuilds its accessibility tree. Keep the range and buttons as peers.
+  return (content: ReactNode) => <div className="controls" role="presentation" ref={ref}>{content}</div>;
 }
 
 export interface TransportProps extends TimelineProps {
@@ -480,7 +482,7 @@ export function CorePlayer(props: CorePlayerProps) {
       {...skipSteps(props.settings)} {...scrubber}
       controls={osdControls(toolbar)}
       next={props.onNext} nextLabel={props.nextLabel} chapter={nextChapter && (() => props.onSeek(nextChapter.start))}
-      row={(kind, content) => <div className={kind + '-row'}>{content}</div>}
+      row={(kind, content) => <div className={kind + '-row'} role="presentation">{content}</div>}
       levels={<LevelControls controller={props.levels} t={t} />}
       spacer={<span className="transport-spacer" />}
       rate={props.levels && !props.liveLabel && <PlayerRate controller={props.levels} label={t('player:playbackSpeed')}

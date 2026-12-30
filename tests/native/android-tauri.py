@@ -548,8 +548,10 @@ try:
     replace_renderer(touch=True)
     color((255, 0, 255))
     color((0, 0, 255), point=(240, 32))
-    find("Seek", reveal_controls=True)
-    find("Play", reveal_controls=True)
+    restored_seek = find("Seek", reveal_controls=True)
+    assert restored_seek.get("enabled") == "true" and restored_seek.get("class") == "android.widget.SeekBar"
+    restored_play = find("Play", reveal_controls=True)
+    assert restored_play.get("enabled") == "true" and restored_play.get("clickable") == "true"
     # Check the restored strip separately. A usable timeline does not imply
     # that the title and file actions were published to accessibility services.
     find(filename)
@@ -562,6 +564,8 @@ try:
         result = check_controls(activate=False)
         assert result == "OK", f"Late screen reader could not focus the restored controls: {result}"
     wait_for_touch_exploration(False)
+    tap(find("Seek", reveal_controls=True), 0.18)
+    color((0, 255, 0))
     stop_by_touch("restored")
 
     checking_reader = True

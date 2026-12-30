@@ -71,6 +71,10 @@ public final class RestoredControls extends AccessibilityService {
 
     private static void recordLabel(Map<String, AccessibilityNodeInfo> labels, CharSequence text, AccessibilityNodeInfo node) {
         if (text == null || text.length() == 0) return;
+        // WebView can prepend the current playback time to the slider name.
+        if ("android.widget.SeekBar".equals(String.valueOf(node.getClassName())) && text.toString().endsWith(", Seek")) {
+            labels.put("Seek", node);
+        }
         if (node.isClickable()) labels.put(text.toString(), node);
         else labels.putIfAbsent(text.toString(), node);
     }
@@ -148,7 +152,10 @@ public final class RestoredControls extends AccessibilityService {
                 AccessibilityNodeInfo target = selectsDocument ? pickerItem(labels, document)
                     : labels.get(reference == null ? "Stop playback" : reference);
                 AccessibilityNodeInfo play = labels.get("Play");
-                boolean ready = reference != null || (play != null && play.isEnabled() && labels.containsKey(document));
+                AccessibilityNodeInfo seek = labels.get("Seek");
+                boolean ready = reference != null || (play != null && play.isEnabled() && play.isClickable()
+                        && seek != null && seek.isEnabled() && "android.widget.SeekBar".equals(String.valueOf(seek.getClassName()))
+                        && labels.containsKey(document));
                 if (!clicked && ready && target != null && target.refresh() && target.isEnabled() && target.isClickable()) {
                     boolean hasFocus = target.equals(focused) && focused.getWindowId() == window.getWindowId();
                     if (hasFocus) {
