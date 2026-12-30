@@ -132,6 +132,28 @@ test('movie and series lookups preserve all shared identifiers and isolate confl
   }
 });
 
+test('a zero-count server can end a full title page with an empty page without changing totals', async () => {
+  for (const connect of [jellyfin, emby]) {
+    const { session } = await fixture(connect, { pager(_path, query) {
+      const start = Number(query.get('StartIndex'));
+      const limit = Number(query.get('Limit'));
+      assert.equal(limit, 40);
+      const Type = query.get('IncludeItemTypes');
+      const Items = start ? [] : Array.from({ length: limit }, (_, index) => ({
+        Id: String(100 + index).padStart(32, '1'), Name: 'Harbour', Type, IsFolder: Type === 'Series',
+        ProviderIds: { Imdb: 'tt0000' + index },
+      }));
+      return Response.json({ Items, StartIndex: start, TotalRecordCount: 0 });
+    } });
+    for (const browse of [session.browseMovies!, session.browseSeries!]) {
+      const first = await browse('Harbour', 0);
+      assert.deepEqual([first.entries.length, first.next, first.total], [40, 40, undefined]);
+      assert.deepEqual(await browse('Harbour', first.next!), { entries: [], next: null });
+    }
+    await session.signOut();
+  }
+});
+
 test('typed title lookups reject a shifted, empty or overrun source page before presenting any matches', async () => {
   for (const connect of [jellyfin, emby]) {
     const row = { Id: a, Name: 'Harbour', Type: 'Movie' };

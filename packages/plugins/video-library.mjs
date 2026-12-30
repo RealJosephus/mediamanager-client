@@ -221,7 +221,9 @@ export function videoLibrary(options) {
       const item = card(row.Type ? row : { ...row, Type: type });
       if (!item?.missing) return item;
     });
-    return { entries, next, ...total !== undefined && { total } };
+    // A server reporting zero on every page needs one last empty request
+    // after an exact multiple of the page size. Its total is still unknown.
+    return { entries, next, ...total !== undefined && (offset === 0 || total > 0) && { total } };
   }
   /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
   function browseMovies(search, offset, resumeOnly = false) {
