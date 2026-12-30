@@ -738,7 +738,17 @@ async function blankSetup(t, later) {
   const found = steps.getByText(/Scan complete · Media found · 1/);
   for (let attempt = 0; attempt < 30 && !await found.count(); attempt++) {
     await page.waitForTimeout(500);
-    await button('Check scan status').click();
+    const [checked] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === '/ScheduledTasks' && item.request().method() === 'GET'),
+      button('Check scan status').click(),
+    ]);
+    assert.ok(checked.ok(), 'Scan status returned ' + checked.status());
+    await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+    if (attempt === 29 && !await found.count()) {
+      await setupScreen(page, 'first-library-status');
+      const scan = (await checked.json()).find(item => item.Key === 'RefreshLibrary');
+      t.diagnostic(JSON.stringify({ state: scan?.State, last: scan?.LastExecutionResult?.Status }));
+    }
   }
   assert.ok(await found.count(), await steps.innerText());
   await setupScreen(page, 'first-library-saved');
