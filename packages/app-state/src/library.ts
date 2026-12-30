@@ -1780,7 +1780,7 @@ export function createLibraryHub(
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
       options.signal?.throwIfAborted();
-      options.tuner?.signal.throwIfAborted();
+      if (options.tuner?.signal.aborted) throw new Error('request');
       const prepared = await prepare(tier);
       const authorized = await grant.verify().then(() => true, () => false);
       if (typeof prepared?.id !== 'string' || !prepared.id.trim()) throw new Error('response');
@@ -2526,9 +2526,17 @@ export function createLibraryHub(
       // Retire that allocation independently of the player's own lifetime.
       const tuner = new AbortController();
       const lifetime = signal ? AbortSignal.any([signal, tuner.signal]) : tuner.signal;
-      return preparePlayback(slotId, session, 0, async () => ({
-        ...await session.prepareLiveChannel!(channelId, supported, useDecoder, lifetime), isLive: true,
-      }), { tier: 'Video', signal, tuner });
+      return preparePlayback(slotId, session, 0, async () => {
+        try {
+          return { ...await session.prepareLiveChannel!(channelId, supported, useDecoder, lifetime), isLive: true };
+        } catch (reason) {
+          // A worker can lose the AbortError prototype. Use the actual owners
+          // after the provider has had a chance to release a late allocation.
+          signal?.throwIfAborted();
+          if (tuner.signal.aborted) throw new Error('request', { cause: reason });
+          throw reason;
+        }
+      }, { tier: 'Video', signal, tuner });
     },
     restorePersistedState,
     refreshAccess,

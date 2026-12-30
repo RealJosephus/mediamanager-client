@@ -524,6 +524,40 @@ test('a late allocation cannot replace or stop an active session across video, l
   assert.deepEqual(events.slice(3), ['one/shared/stop', 'one/shared/stop', 'one/shared/stop']);
 });
 
+test('a late tuner rejection distinguishes player cancellation from account shutdown across plugin runtimes', { timeout: 5000 }, async () => {
+  for (const byPlayer of [true, false]) {
+    const entered = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const plugin: SourcePlugin = {
+      manifest: { id: 'media', name: 'Media', version: '1', slot: 'source', sourceCapabilities: ['playback', 'liveTvDvr'] },
+      async connect() {
+        return { serverId: 's', serverName: 'Media', userId: 'one', accountKind: 'user', playable: true,
+          async prepare(id) { return authorizedStream(id); }, async update() { events.push('update'); },
+          async listChannels() { return []; }, async epgGrid() { return []; }, async signOut() {},
+          async prepareLiveChannel(_id, _supported, _decoder, signal) {
+            assert.ok(signal);
+            entered.resolve();
+            await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+            events.push('released');
+            throw Error('The operation was aborted');
+          } };
+      },
+    };
+    const hub = createLibraryHub([plugin], '1');
+    const { slotId } = await hub.connectSlot({ pluginId: 'media', deviceId: 'tv', values: { address: 'https://media.test/', username: 'one' } });
+    const caller = new AbortController();
+    const reason = new Error('channel changed');
+    const rejected = assert.rejects(hub.prepareLiveChannel(slotId, 'station', [], true, caller.signal),
+      (error: unknown) => byPlayer ? error === reason : error instanceof Error && error.message === 'request');
+    await entered.promise;
+    if (byPlayer) caller.abort(reason);
+    else await hub.close();
+    await rejected;
+    if (byPlayer) await hub.close();
+    assert.deepEqual(events, ['released']);
+  }
+});
+
 test('a late live input probe cannot describe another account or the next use of the same source session id', async t => {
   let release!: () => void, entered!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
