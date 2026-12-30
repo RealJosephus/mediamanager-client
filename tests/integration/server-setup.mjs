@@ -597,9 +597,12 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
-test('a blank server connects a folder, reopens it and restores its backup on a new installation', {
-  timeout: 180000,
-}, async t => {
+test('a blank server connects a folder, reopens it and restores its backup on a new installation',
+  { timeout: 240000 }, t => blankSetup(t, false));
+test('the administrator can skip the first library and connect a folder after signing in',
+  { timeout: 120000 }, t => blankSetup(t, true));
+
+async function blankSetup(t, later) {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
   const server = file => import(pathToFileURL(resolve(cwd, file)).href);
@@ -640,10 +643,43 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await page.goto(running.base);
   await button('Set up a new server').click();
   await button('Continue').click();
-  await button('Add a library').click();
+  await button(later ? 'Set up libraries later' : 'Add a library').click();
   await field('Username').fill('Owner');
   await field('New password').fill(password);
   await field('Repeat new password').fill(password);
+  if (later) {
+    await button('Create administrator and finish').click();
+    await steps.getByText(/Settings → Manage server → Media libraries/).waitFor();
+    await setupScreen(page, 'libraries-later');
+    await button('Done').click();
+    const control = name => page.getByRole('button', { name, exact: true });
+    const confirm = name => page.getByRole('alertdialog').getByRole('button', { name, exact: true });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('Owner');
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await control('Sign in').click();
+    await librarySettings(page, 1).click();
+    await control('Manage server').click();
+    await control('Media libraries').click();
+    await control('Connect a folder').waitFor();
+    await setupScreen(page, 'empty-libraries', 'Media libraries');
+    await control('Connect a folder').click();
+    await page.getByLabel('Server folder', { exact: true }).fill(media);
+    await control('Check access and connect read-only').click();
+    await confirm('Check access and connect read-only').click();
+    await control('Add a library').click();
+    await page.getByLabel('Library name', { exact: true }).fill('After login');
+    await control('Browse directories').click();
+    await page.getByRole('button', { name: /^Open directory/ }).click();
+    await page.getByRole('option', { name: media, exact: true }).click();
+    await control('Use this directory').click();
+    await control('Add library').click();
+    await confirm('Add library').click();
+    await control('After login').waitFor();
+    assert.equal(writes.filter(path => path === '/Storage/Management').length, 1);
+    assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 1);
+    return;
+  }
   await button('Create administrator and connect a folder').click();
   await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
@@ -847,7 +883,7 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await control('Pause').press('Enter');
   await control('Play').waitFor();
   await setupScreen(page, 'restored-playback', 'Play restored media', '.surface video');
-});
+}
 
 test('production setup from the client survives a stopped database export and a second verified import', {
   timeout: 180000,

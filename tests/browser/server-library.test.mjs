@@ -635,6 +635,7 @@ for (const engine of [chromium, webkit, firefox]) {
     await steps.getByLabel('Repeat new password', { exact: true }).fill('first-secret');
     await button('Create administrator and finish').click();
     await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+    assert.match(await steps.innerText(), /Manage server → Media libraries/);
     assert.deepEqual(posts.map(row => row[0]), ['/Startup/User', '/Startup/Configuration', '/Startup/Complete']);
     assert.deepEqual(posts[0][1], { Name: 'Owner', Password: 'first-secret' });
     assert.equal(posts[1][1].ServerName, 'Family');

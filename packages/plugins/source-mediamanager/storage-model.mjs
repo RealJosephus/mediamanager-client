@@ -11,7 +11,7 @@
 /** @typedef {{ selected: string, profiles: ProxyProfile[] }} StreamProxy */
 /** @typedef {{ mode: 'disabled' | 'built-in', profile?: never } | { mode: 'external', profile: string }} MatroskaProxy */
 /** @typedef {{ revision: string, types: Provider[], instances: Instance[], mounts: Mount[], streamProxy: StreamProxy, matroskaProxy?: MatroskaProxy, libraryRoots: string[] | null }} Management */
-/** @typedef {{kind: 'instance' | 'proxy' | 'mount', id?: string, type?: string}} Target */
+/** @typedef {{kind: 'instance' | 'proxy' | 'mount' | 'folder', id?: string, type?: string}} Target */
 /** @typedef {{ body: Values, verify(current: Management): boolean, next?: Target }} Change */
 /** @typedef {{ sections: import('../media-browser-admin.mjs').AdminSection[], values: Record<string, unknown>,
  * commands: Map<string, (inputs: Values) => Change>, draftKeys: Record<string, string> }} Editor */

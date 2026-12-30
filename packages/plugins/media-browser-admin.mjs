@@ -59,6 +59,7 @@ import { backupAdmin } from './media-browser-backups.mjs';
  *   load(tr: Translate): Promise<{ section: AdminSection, values: Record<string, unknown>, editableFields: string[], baseline: unknown }>,
  *   pages?: {
  *     link(tr: Translate): import('../plugin-sdk/src/index.ts').UiSchemaOption,
+ *     libraryLinks?(tr: Translate, locale: string): import('../plugin-sdk/src/index.ts').UiSchemaOption[],
  *     owns(page: string): boolean,
  *     load(page: string, tr: Translate, locale: string): Promise<AdminState>,
  *     act(id: string, values: AdminState['values'], baseline: AdminState['baselineSnapshot'], tr: Translate): Promise<import('../plugin-sdk/src/index.ts').SourceAdminActionResult>
@@ -630,7 +631,11 @@ export function adminOperations(request, root, options = {}) {
     if (systemPage(page)) return system.load(page, query);
     if (page === 'logs' || page.startsWith('log:')) return logs.load(page);
     if (manager.owns(page)) return manager.load(page);
-    if (libraries.owns(page)) return libraries.load(page, review);
+    if (libraries.owns(page)) {
+      const state = await libraries.load(page, review);
+      if (page !== 'libraries' || !extension?.pages?.libraryLinks) return state;
+      return { ...state, pages: [...(state.pages ?? []), ...extension.pages.libraryLinks(tr, locale)] };
+    }
     if (page === 'live-sources' || page === 'live-discover') {
       const state = await live.load(page === 'live-discover');
       return stations && page === 'live-sources' ? stations.attach(state) : state;

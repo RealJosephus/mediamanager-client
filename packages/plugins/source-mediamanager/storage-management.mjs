@@ -1,7 +1,11 @@
 // @ts-check
 import { instanceEditor, proxyEditor } from './storage-instances.mjs';
 import { mountEditor } from './storage-mounts.mjs';
-import { management } from './storage-model.mjs';
+import { editor, management } from './storage-model.mjs';
+import { folderConnection } from './setup-storage.mjs';
+import { localize } from '../localize.mjs';
+import access from '../access-labels.mjs';
+import { action } from '../media-browser-controls.mjs';
 
 /** @typedef {import('./storage-model.mjs').Translate} Translate */
 /** @typedef {import('./storage-model.mjs').Editor} Editor */
@@ -13,6 +17,22 @@ import { management } from './storage-model.mjs';
 
 const index = 'storage-connections';
 const path = 'Storage/Management';
+const quick = 'storage-entry:library-folder';
+
+/** @param {Management} data @param {Translate} tr @param {string} locale */
+async function localFolder(data, tr, locale) {
+  const form = editor();
+  const label = localize(access, locale);
+  const { fields, prepare } = await folderConnection(data, 'local', tr, locale);
+  const help = label('Use the path on the server. In Docker, enter the path inside the container. For network storage, choose its service or a mounted folder.');
+  const title = label('Check access and connect read-only');
+  form.sections.push({ id: 'connect', title: tr('Local folder'), fields: [
+    ...fields.map(field => ({ ...field, description: help })),
+    action('connectFolder', title, tr('Save this connection on the server?')),
+  ] });
+  form.commands.set('connectFolder', prepare);
+  return form;
+}
 
 /** @param {Read} read @returns {NonNullable<import('../media-browser-admin.mjs').AdminExtension['pages']>} */
 export function storageManagement(read) {
@@ -54,6 +74,10 @@ export function storageManagement(read) {
   }
   return {
     link: tr => ({ value: index, label: tr('Storage connections') }),
+    libraryLinks: (tr, locale) => [
+      { value: quick, label: localize(access, locale)('Connect a folder') },
+      { value: index, label: tr('Storage connections') },
+    ],
     owns: page => page === index || page.startsWith('storage-entry:'),
     async load(page, tr, locale) {
       active = undefined;
@@ -64,9 +88,10 @@ export function storageManagement(read) {
           fields: [{ id: 'saved', kind: 'status-card', label: tr('Storage settings saved.') }] }] },
           values: { saved: tr('Return to the list to select another connection.') }, baselineSnapshot: { page } };
       }
-      const target = links.get(page);
+      const target = page === quick ? { kind: /** @type {const} */ ('folder') } : links.get(page);
       if (!target) throw Error('configuration-changed');
-      const form = target.kind === 'instance' ? await instanceEditor(data, target, tr, locale)
+      const form = target.kind === 'folder' ? await localFolder(data, tr, locale)
+        : target.kind === 'instance' ? await instanceEditor(data, target, tr, locale)
         : target.kind === 'proxy' ? proxyEditor(data, target, tr) : mountEditor(data, target, tr);
       for (const section of form.sections) {
         if (!section.fields.some(field => field.kind === 'danger-action')) continue;
@@ -107,7 +132,7 @@ export function storageManagement(read) {
         throw error;
       }));
       if (saved.revision === current.revision || !change.verify(saved)) throw Error('configuration-changed');
-      if (active === review) {
+      if (active === review && review.target.kind !== 'folder') {
         if (change.next) links.set(review.page, change.next);
         else if (review.target.kind === 'mount' && !review.target.id) {
           const created = saved.mounts.find(row => row.identityRoot === change.body.identityRoot && row.purpose === change.body.purpose);

@@ -10,6 +10,41 @@ import storage from './storage-labels.mjs';
 /** @typedef {import('../media-browser-access.mjs').Field} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 
+/** @param {import('./storage-model.mjs').Management} data @param {string} type
+ * @param {ReturnType<typeof localize>} tr @param {string} locale */
+export async function folderConnection(data, type, tr, locale) {
+  const local = type === 'local';
+  const form = await instanceEditor(data, { kind: 'instance', type }, tr, locale);
+  let n = 1;
+  while (data.instances.some(row => row.id === 'media' + n)) n++;
+  const name = 'media' + n;
+  const fields = form.sections.flatMap(section => section.fields).flatMap(field => {
+    if (!field.id.startsWith('setting.') || local && field.id !== 'setting.root') return [];
+    if (!['text', 'secret', 'number', 'switch', 'select', 'multiselect'].includes(field.kind)) {
+      if (field.required) throw Error('unsupported');
+      return [];
+    }
+    return [{ ...field, ...local && { label: tr('Server folder') },
+      ...field.kind !== 'secret' && { defaultValue: form.values[field.id] } }];
+  });
+  /** @param {import('./storage-model.mjs').Values} values */
+  function prepare(values) {
+    const create = form.commands.get('saveInstance');
+    if (!create) throw Error('response');
+    const change = create({ ...values, name, rights: [], ...local && { 'setting.writable': false, 'setting.createRoot': false } });
+    const root = local ? values['setting.root'] : '/media/' + name;
+    if (typeof root !== 'string' || !root.trim()) throw Error('invalid-setting');
+    const windows = /^[a-z]:[\\/]|^\\\\/i.test(root);
+    const body = { ...change.body, revision: data.revision, action: 'create-library-source', identityRoot: root,
+      style: windows ? 'windows' : 'posix', caseSensitive: !windows, returnAccess: 'Keep this media folder mounted.' };
+    /** @param {import('./storage-model.mjs').Management} current */
+    const verify = current => change.verify(current) && current.mounts.some(row => row.instanceId === name &&
+      row.identityRoot === root && row.purpose === 'library' && !row.writes.length);
+    return { body, verify, root };
+  }
+  return { fields, prepare };
+}
+
 /** The temporary session belongs to this flow. Never persist it in a source slot.
  * @param {Request} request @param {string} locale @param {(value:string) => void} setToken */
 export function setupStorage(request, locale, setToken) {
@@ -46,30 +81,10 @@ export function setupStorage(request, locale, setToken) {
     const options = data.types.map(({ type, label }) => ({ value: type, label: type === 'local' ? tr('Local folder') : label }));
     /** @param {string} type */
     async function open(type) {
-      const local = type === 'local';
-      const form = await instanceEditor(data, { kind: 'instance', type }, tr, locale);
-      let n = 1;
-      while (data.instances.some(row => row.id === 'media' + n)) n++;
-      const name = 'media' + n;
-      const fields = form.sections.flatMap(section => section.fields).flatMap(field => {
-        if (!field.id.startsWith('setting.') || local && field.id !== 'setting.root') return [];
-        if (!['text', 'secret', 'number', 'switch', 'select', 'multiselect'].includes(field.kind)) {
-          if (field.required) throw Error('unsupported');
-          return [];
-        }
-        return [{ ...field, ...local && { label: tr('Server folder') },
-          ...field.kind !== 'secret' && { defaultValue: form.values[field.id] } }];
-      });
+      const { fields, prepare } = await folderConnection(data, type, tr, locale);
       /** @param {Values} values @param {AbortSignal} signal */
       async function save(values, signal) {
-        const create = form.commands.get('saveInstance');
-        if (!create) throw Error('response');
-        const change = create({ ...values, name, rights: [], ...local && { 'setting.writable': false, 'setting.createRoot': false } });
-        const root = local ? values['setting.root'] : '/media/' + name;
-        if (typeof root !== 'string' || !root.trim()) throw Error('invalid-setting');
-        const windows = /^[a-z]:[\\/]|^\\\\/i.test(root);
-        const body = { ...change.body, revision: data.revision, action: 'create-library-source', identityRoot: root,
-          style: windows ? 'windows' : 'posix', caseSensitive: !windows, returnAccess: 'Keep this media folder mounted.' };
+        const { body, root, verify } = prepare(values);
         let current;
         try {
           current = management(await (await request(route, { method: 'POST', body: JSON.stringify(body), signal })).json());
@@ -79,8 +94,7 @@ export function setupStorage(request, locale, setToken) {
           current = management(await (await request(route, { signal })).json());
           if (current.revision === data.revision) throw error;
         }
-        if (!change.verify(current) || !current.mounts.some(row => row.instanceId === name && row.identityRoot === root
-          && row.purpose === 'library' && !row.writes.length)) throw Error('configuration-changed');
+        if (!verify(current)) throw Error('configuration-changed');
         return root;
       }
       return { fields, save };

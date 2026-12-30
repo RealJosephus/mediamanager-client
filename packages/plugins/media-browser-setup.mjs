@@ -365,7 +365,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   }
   /** @param {string} [message] @returns {Page} */
   function complete(message) {
-    return { title: tr('Server setup complete'), description: [message, tr('Sign in with the administrator account.')].filter(Boolean).join('\n') };
+    const later = storage && !additions.length && !existing.length;
+    return { title: tr('Server setup complete'), description: [message, tr('Sign in with the administrator account.'),
+      later && tr('To add a library later, open Settings → Manage server → Media libraries. Choose Connect a folder for a local disk or Storage connections for a network service.')].filter(Boolean).join('\n') };
   }
   /** @param {string} name @returns {Page} */
   function signIn(name) {
