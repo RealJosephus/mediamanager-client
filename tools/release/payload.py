@@ -329,7 +329,8 @@ class Payload:
                     if missing:
                         raise ValueError(f"Incomplete Quest provider: {sorted(missing)}")
             if self.tv_bundle and plugin in self.isolates:
-                if f'/{plugin}/{manifest["entry"]}"' in metro or f'"./danmaku/{plugin}.bundle.js"' not in metro:
+                image = hashlib.sha256(self.isolates[plugin]).hexdigest()
+                if f'/{plugin}/{manifest["entry"]}"' in metro or f'"./danmaku/{image}.bundle.js"' not in metro:
                     raise ValueError(f"Invalid isolated Metro registration for {plugin}")
             if not item["assets"] and not any(k in item for k in ("compiledModels", "providerBytecode", "workerEntry")):
                 continue

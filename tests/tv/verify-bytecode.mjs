@@ -15,6 +15,10 @@ for await (const name of glob("*/manifest.json", { cwd: new URL("../../packages/
   const manifest = JSON.parse(await readFile(new URL("../../packages/plugins/" + relative, import.meta.url)));
   if (!installed.has(manifest.slot)) continue;
   installed.get(manifest.slot).push(manifest.id);
+  const provider = catalogs[manifest.slot].find(p => p.manifest.id === manifest.id);
+  assert.deepEqual(provider?.manifest, manifest);
+  const compiled = await readFile(new URL("../../apps/tv/.expo/danmaku/" + manifest.id + ".hbc", import.meta.url));
+  assert.equal(provider.bytecode(), compiled.toString("base64"), "Mismatched TV provider " + manifest.id);
   assert.ok(!bundleModule.includes("/" + relative.replace(/manifest\.json$/, manifest.entry) + '"'), "Plugin entry in the app VM: " + manifest.id);
 }
 for (const [slot, entries] of Object.entries(catalogs)) {

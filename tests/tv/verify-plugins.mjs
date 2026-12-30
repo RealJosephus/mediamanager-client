@@ -3,7 +3,8 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -20,6 +21,8 @@ import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import { bilibiliEndpoints, bvid, key } from '../plugins/bilibili-endpoints.ts';
 import { directoryFixture } from './directory-fixture.mjs';
 import { homeFixture } from './home-fixture.mjs';
+import { exercisePackageUpdates } from './package-lifecycle.mjs';
+import publishCatalog from '../../apps/tv/plugins/catalog.cjs';
 
 // The executable embeds DanmakuVM.h from the production TV module. No source interpreter fallback.
 const [, , executable, imageDirectory] = process.argv;
@@ -27,7 +30,8 @@ assert.ok(executable, 'Pass the standalone TV Hermes driver');
 const driver = path.resolve(executable);
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const temp = await mkdtemp(path.join(tmpdir(), 'tv-plugin-test-'));
-const images = imageDirectory ?? temp;
+const compiled = path.join(temp, 'danmaku');
+const images = imageDirectory ?? compiled;
 const files = new Map(), calls = [];
 let opens = 0, releases = 0;
 const processVMs = spawn(driver, ['--instances'], { stdio: ['pipe', 'pipe', 'inherit'] });
@@ -319,9 +323,8 @@ try {
   const fixture = path.join(import.meta.dirname, 'plugin-fixtures/alternate-source');
   const raw = spawnSync(driver, [path.join(fixture, 'provider.mjs')], { encoding: 'utf8' });
   assert.equal(raw.status, 1); assert.match(raw.stderr, /Invalid plugin bytecode/);
-  const compile = directory => JSON.parse(execFileSync(process.execPath,
-    [path.join(root, 'apps/tv/plugins/build-danmaku.mjs'), '--inventory', directory],
-    { env: { ...process.env, TV_PLUGIN_OUTPUT: temp }, encoding: 'utf8' }));
+  const assets = path.join(temp, 'library-assets.cjs');
+  const compile = directory => publishCatalog(assets, directory, []);
   const discovered = [];
   for (const dir of await readdir(dirs, { withFileTypes: true })) {
     if (!dir.isDirectory()) continue;
@@ -351,7 +354,7 @@ try {
   const inventory = compile(installed);
   assert.deepEqual(inventory.map(record => record.id), ['alternate-source', 'direct-comments', 'stateful-filter', 'stateful-shader']);
   for (const metadata of inventory) {
-    const item = await program(path.join(installed, metadata.id), temp);
+    const item = await program(path.join(installed, metadata.id), compiled);
     assert.deepEqual(item.manifest, metadata);
     (metadata.slot === 'source' ? sources : effects).push(item);
   }
@@ -794,6 +797,24 @@ try {
   await rm(installed, { recursive: true });
   await mkdir(installed);
   assert.deepEqual(compile(installed), [], 'retired packages must not return from the bytecode cache');
+  const require = createRequire(import.meta.url);
+  await exercisePackageUpdates(installed, async () => {
+    const before = await readFile(assets);
+    try { compile(installed); }
+    catch (error) {
+      assert.deepEqual(await readFile(assets), before);
+      assert.ok(!(await readdir(compiled)).some(name => name.startsWith('.compile-')));
+      throw error;
+    }
+    delete require.cache[require.resolve(assets)];
+    return require(assets).playbackFilters;
+  }, entries => tvFilterCatalog(entries, { async open(image) {
+    const file = path.join(temp, createHash('sha256').update(image).digest('hex') + '.hbc');
+    await writeFile(file, Buffer.from(image, 'base64'));
+    files.set(image, file);
+    return open(image);
+  } }));
+  assert.equal(releases, opens);
   await cp(fixture, path.join(installed, 'alias'), { recursive: true });
   assert.throws(() => compile(installed), /Invalid plugin directory: alias/);
   processVMs.stdin.end();

@@ -7,6 +7,17 @@ import test from 'node:test';
 import { createMemoryBackend, createScopedStorage, type QualityOption } from '../../packages/plugin-sdk/src/index.ts';
 import { portablePlugin, standaloneDescriptor, webPrograms } from '../../tools/portable-plugin.mjs';
 import { createPluginRuntimeRegistry } from '../../packages/host-core/src/index.ts';
+import { createPlaybackFilterCatalog } from '../../packages/host-core/src/playback-filters.ts';
+import { exercisePackageUpdates } from '../tv/package-lifecycle.mjs';
+
+test('a failed or replaced browser build keeps old manifests bound to their own programs', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'portable-updates-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await exercisePackageUpdates(root, async () => [...(await webPrograms(root)).values()].map(({ manifest, code }) => ({
+    manifest,
+    loadModule: () => import('data:text/javascript;base64,' + Buffer.from(code).toString('base64') + '#' + crypto.randomUUID()),
+  })), (entries: Parameters<typeof createPlaybackFilterCatalog>[0]) => createPlaybackFilterCatalog(entries, new Set(['tvRemote'])));
+});
 
 test('a fresh browser build sees third-party installs and removals and refuses ambiguous ownership', async t => {
   const root = await mkdtemp(join(tmpdir(), 'portable-packages-'));
