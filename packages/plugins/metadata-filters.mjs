@@ -83,9 +83,9 @@ function candidates(scope, read) {
   };
 }
 
-// Emby 4.9 can resolve either relationship but drops the matching items
-// when GenreIds and StudioIds are sent together. Keep the two native scopes
-// identical in every other respect, including user, parent and visibility.
+// Emby 4.9 drops matches and 4.11 returns unrelated films for a disjoint
+// genre and studio. Keep both native queries identical in every other
+// respect, including user, parent, additional filters and visibility.
 /** @param {URLSearchParams} params @param {(params: URLSearchParams) => Promise<any>} read */
 export async function intersectLibraryFacets(params, read) {
   const random = params.get('SortBy') === 'Random';

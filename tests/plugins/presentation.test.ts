@@ -794,7 +794,8 @@ test('Emby disc options require scoped matches and reject replies ignoring a pre
   }
 });
 
-test('Emby 4.9 intersects paged genre and studio scopes before counting, jumping and loading posters', async () => {
+for (const version of ['4.9.1.0', '4.11.0.28'])
+test('Emby ' + version + ' intersects genre and studio scopes before counting, jumping and loading posters', async () => {
   const rows = Array.from({ length: 225 }, (_, index) => ({
     Id: String(index + 1), Type: 'Movie',
     Name: (index < 106 ? 'A' : index < 115 ? 'B' : index < 203 ? 'D' : '雪') + String(index).padStart(3, '0'),
@@ -803,8 +804,8 @@ test('Emby 4.9 intersects paged genre and studio scopes before counting, jumping
   const hasGenre = (row: typeof rows[number]) => !row.Name.startsWith('B') && Number(row.Id) % 5 !== 0;
   const matching = rows.filter(row => hasStudio(row) && hasGenre(row));
   const loaded: string[] = [];
-  let changed = false;
-  const { session } = await fixture(emby, { version: '4.9.1.0', pager(path, query) {
+  let changed = false, disjoint = false;
+  const { session } = await fixture(emby, { version, sections: [], pager(path, query) {
     assert.equal(query.get('ParentId'), a);
     assert.equal(query.get('UserId'), user);
     assert.equal(query.get('Years'), '2026');
@@ -814,7 +815,7 @@ test('Emby 4.9 intersects paged genre and studio scopes before counting, jumping
     assert.equal(query.get(studios ? 'StudioIds' : 'GenreIds'), studios ? '2,3' : '1');
     const selected = query.get('Ids')?.split(',');
     const lower = query.get('NameStartsWithOrGreater') ?? '';
-    const filtered = rows.filter(studios ? hasStudio : hasGenre)
+    const filtered = rows.filter(studios ? hasStudio : disjoint ? row => !hasStudio(row) : hasGenre)
       .filter(row => row.Name >= lower && (!selected || selected.includes(row.Id)));
     if (path === 'Items/Prefixes') return Response.json([...new Set(filtered.map(row => row.Name[0]))].map(Name => ({ Name })));
     assert.equal(path, 'Users/' + user + '/Items');
@@ -853,6 +854,11 @@ test('Emby 4.9 intersects paged genre and studio scopes before counting, jumping
   const tail = await session.libraryPage!(revision, { ...request, offset: matching.length - 1 });
   assert.deepEqual(tail.entries.map(row => row.id), [matching.at(-1)!.Id]);
   assert.equal(tail.next, null);
+  loaded.length = 0;
+  disjoint = true;
+  const empty = await session.libraryPage!(revision, request);
+  assert.deepEqual([empty.entries, empty.total, empty.next, loaded], [[], 0, null, []]);
+  disjoint = false;
   changed = true;
   await assert.rejects(session.libraryPage!(revision, request), /configuration-changed/);
 });
