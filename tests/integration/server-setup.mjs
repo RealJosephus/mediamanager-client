@@ -14,6 +14,7 @@ import { migrationServer } from './migration-server.mjs';
 import { checkEmptySetup, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
 import { libraryCard, librarySettings } from '../browser/library-controls.mjs';
+import { videoBack } from '../browser/playback-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationRoute } from '../../packages/plugins/source-mediamanager/migration-route.mjs';
@@ -702,9 +703,12 @@ async function blankSetup(t, later) {
   await steps.getByText(/The folder is empty/).waitFor();
   await setupScreen(page, 'empty-folder');
   await button('Use this folder').click();
-  const file = 'Daybreak (2026).mp4';
-  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24',
-    '-t', '12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(media, file)]);
+  // Use Chromium's native format and exceed the server's default five-minute
+  // minimum for saving a new position after playback stops.
+  const file = 'Daybreak (2026).webm';
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=6',
+    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '360', '-c:v', 'libvpx', '-deadline', 'realtime',
+    '-cpu-used', '5', '-b:v', '128k', '-g', '12', '-c:a', 'libopus', join(media, file)]);
   const originalVideo = await readFile(join(media, file));
   await field('Library name').fill('Films');
   await button('Add library').click();
@@ -738,6 +742,13 @@ async function blankSetup(t, later) {
   const reopened = (await read(movies)).Items;
   const movie = reopened.find(row => row.Path === join(media, file));
   assert.ok(movie?.Id, JSON.stringify(reopened.map(({ Type, Name, Path }) => ({ Type, Name, Path }))));
+  const progress = '/UserItems/' + movie.Id + '/UserData';
+  const savedTicks = 120 * 10_000_000;
+  const mark = await fetch(base + progress, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
+    body: JSON.stringify({ PlaybackPositionTicks: savedTicks, Played: false }) });
+  assert.equal(mark.status, 200);
+  assert.equal((await read(progress)).PlaybackPositionTicks, savedTicks);
   const archive = await fetch(base + '/Backup/Create', { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
     body: JSON.stringify({ Database: true, Metadata: true, Subtitles: true, Trickplay: true }) });
@@ -832,7 +843,9 @@ async function blankSetup(t, later) {
   const ownerHeaders = { Authorization: 'MediaBrowser Token="' + restored.AccessToken + '"' };
   const after = await (await fetch(url + movies, { headers: ownerHeaders })).json();
   assert.equal(after.Items.find(row => row.Id === movie.Id)?.Path, join(media, file));
-  const stream = await fetch(url + '/Videos/' + movie.Id + '/stream.mp4?Static=true', { headers: ownerHeaders });
+  const restoredPosition = async () => (await (await fetch(url + progress, { headers: ownerHeaders })).json()).PlaybackPositionTicks;
+  assert.equal(await restoredPosition(), savedTicks);
+  const stream = await fetch(url + '/Videos/' + movie.Id + '/stream?Static=true', { headers: ownerHeaders });
   assert.equal(stream.status, 200);
   assert.deepEqual(Buffer.from(await stream.arrayBuffer()), originalVideo);
   assert.equal((await selected()).instancePath, target.instancePath);
@@ -880,14 +893,25 @@ async function blankSetup(t, later) {
   await control('Library').click();
   await control('All movies').click();
   await libraryCard(page, movie.Name).click();
-  await control('Start playback').click();
+  const resume = control('Resume playback');
+  assert.equal(await resume.innerText(), 'Resume at 2:00');
+  await setupScreen(page, 'restored-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
+  await resume.click();
   await page.waitForFunction(() => {
     const video = document.querySelector('.surface video');
-    return video && !video.paused && video.videoWidth > 0 && video.currentTime > 0.4;
+    return video && !video.paused && video.videoWidth > 0 && video.currentTime > 121 && video.currentTime < 130;
   }, undefined, { timeout: 30000 });
   await control('Pause').press('Enter');
   await control('Play').waitFor();
   await setupScreen(page, 'restored-playback', 'Play restored media', '.surface video');
+  const stopped = page.waitForResponse(response => new URL(response.url()).pathname === '/Sessions/Playing/Stopped'
+    && response.request().method() === 'POST' && response.request().postDataJSON().ItemId === movie.Id);
+  await videoBack(page).click();
+  const receipt = await stopped;
+  assert.ok(receipt.ok());
+  const position = receipt.request().postDataJSON().PositionTicks;
+  assert.ok(position > savedTicks && position < 140 * 10_000_000);
+  assert.equal(await restoredPosition(), position);
 }
 
 test('production setup from the client survives a stopped database export and a second verified import', {
