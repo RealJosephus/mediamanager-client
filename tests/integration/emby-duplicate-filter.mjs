@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 // Add these only after the other scenarios have finished with the movie
 // library. Every case uses the same bytes but a separate catalog identity.
-export async function verifyDuplicateFilter(t, { admin, userId, media, file, eventually, source }) {
+export async function verifyDuplicateFilter(t, { admin, userId, media, file, eventually, source, version }) {
   const cases = [
     ['matched-a', 'River crossing', 2025, 'tt8910001', '8910001'],
     ['matched-b', 'River crossing', 2025, 'tt8910001', '8910001'],
@@ -107,6 +107,10 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
     if (options.IsDuplicate === 'false') {
       assert.deepEqual(page.Items.map(row => row.Id), ordinary.map(row => row.Id));
       assert.equal(page.TotalRecordCount, ordinary.length);
+    } else if (route === 'Items' && !options.UserId && /^4\.9\./u.test(version)) {
+      // The 4.9 global route without UserId returns individual library
+      // records, including both provider matches and all controls.
+      assert.deepEqual(page.Items.filter(label).map(row => row.Id).sort(), [...identities.keys()].sort());
     } else if (options.SearchTerm) {
       assert.deepEqual(groups(page.Items), []);
     } else {
@@ -137,8 +141,9 @@ export async function verifyDuplicateFilter(t, { admin, userId, media, file, eve
     libraryGrid.Items.filter(row => families.includes(family(row))).map(row => row.Id));
   for (const sort of ['title', 'release']) {
     const order = sort === 'title' ? { SortBy: 'SortName', SortOrder: 'Ascending' } :
-      { SortBy: 'PremiereDate,SortName', SortOrder: 'Ascending,Ascending', IsMissing: 'false' };
+      { SortBy: 'PremiereDate,SortName', SortOrder: 'Ascending,Ascending' };
     const scoped = await read({ ...scope, ...order, ...parent }, viewerRoute);
+    t.diagnostic(JSON.stringify({ sort, scoped: project(scoped.Items) }));
     assert.deepEqual(groups(scoped.Items), families, sort);
     assert.equal(scoped.TotalRecordCount, scoped.Items.length);
     const ids = new Set();

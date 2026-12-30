@@ -598,6 +598,7 @@ test('duplicate queries target the current library and never regroup copies as c
     assert.equal(last.path, (connect === mediaManager ? 'emby/' : '') + 'Users/' + user + '/Items');
     assert.equal(last.query.get('IsDuplicate'), 'true');
     assert.equal(last.query.has('MaxPremiereDate'), false);
+    assert.equal(last.query.has('IsMissing'), false);
     assert.equal(last.query.get('GroupItemsIntoCollections'), 'false');
     assert.equal(last.query.get('ParentId'), b);
     await assert.rejects(session.libraryPage!(revision, { ...query, tab: 'collections' }), /request/);
@@ -605,6 +606,7 @@ test('duplicate queries target the current library and never regroup copies as c
     assert.equal(calls.at(-1)?.path, 'Users/' + user + '/Items');
     assert.equal(calls.at(-1)?.query.has('IsDuplicate'), false);
     assert.equal(calls.at(-1)?.query.has('MaxPremiereDate'), true);
+    assert.equal(calls.at(-1)?.query.get('IsMissing'), 'false');
   }
 });
 

@@ -232,7 +232,22 @@ export async function verifyLibraryFilters(t, source, title, { sidecarTitle, emb
   }
   assert.deepEqual((await browse({ studios: both, years: filters.years }, 'release')).sort(), [title, layoutTitle].sort());
   assert.deepEqual(await browse({ studios: [both[1]] }), [layoutTitle]);
-  assert.deepEqual(await browse({ ...filters, studios: both }), [title]);
+  const combined = { ...filters, studios: both };
+  const combinedTitles = await browse(combined);
+  if (emby && !combinedTitles.includes(title)) {
+    // Identify which server-side intersection discarded an individually
+    // verified movie without relaxing the required result below.
+    const controls = { oneStudio: await browse(filters), release: await browse(combined, 'release'),
+      individual: await browse({ ...combined, groupCollections: false }) };
+    for (const key of Object.keys(combined)) {
+      const reduced = { ...combined };
+      delete reduced[key];
+      controls['without-' + key] = await browse(reduced);
+    }
+    for (const [index, value] of filters.tags.entries()) controls['tag-' + index] = await browse({ ...combined, tags: [value] });
+    t.diagnostic(JSON.stringify({ intersection: controls }));
+  }
+  assert.deepEqual(combinedTitles, [title]);
   assert.deepEqual(await browse(filters), [title]);
   assert.deepEqual(await browse({ ...filters, resolution: 'sd', videoFeatures: ['subtitles'] }), [title]);
   for (const resolution of movies.resolutions.filter(value => value !== 'sd'))
