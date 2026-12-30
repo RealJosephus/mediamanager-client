@@ -14,6 +14,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
+ * retainedPostgresBytes?:string,retainedEmbyBytes?:string,
  * embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
@@ -283,14 +284,16 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     }
     const lines = [
       result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '',
+      result.handedOff ? tr('New folder') + '\n' + clean(result.output) : '',
       result.handedOff ? tr('Metadata') + '\n' + clean(result.metadata) : '',
+      result.handedOff && result.schema ? 'PostgreSQL · ' + clean(result.schema) : '',
       result.handedOff && result.managedSetup ? tr('To reinstall later, stop the other server. Start MediaManager once with this option and import the latest data folder.') +
         '\n--setup-after-handoff' : '',
       result.handedOff && result.reconnect && direction === 'to-emby' ? reason('previous-schema') + '\n' + clean(result.schema) : '',
       actions,
       signIn(result.restoredServerId),
       pendingLogins(result.pendingLogins),
-      tr('New folder') + '\n' + clean(result.output),
+      !result.handedOff ? tr('New folder') + '\n' + clean(result.output) : '',
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
       result.report ? tr('Exchange report') + '\n' + clean(result.report) + '\n' +
         tr('Conflicts') + ' · ' + clean(result.conflicts) + '\n' + tr('Issues') + ' · ' + clean(result.issues) : '',
@@ -458,6 +461,17 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     ].filter(Boolean).join('\n');
     const copyWarning = plan.copySpaceWarning === true
       ? tr('The copies may fill this drive. Check copy-on-write support or choose a larger drive.') : '';
+    for (const bytes of [plan.retainedPostgresBytes, plan.retainedEmbyBytes])
+      if (bytes !== undefined && (typeof bytes !== 'string' || !/^\d{1,24}$/u.test(bytes))) throw Error('response');
+    const retained = [
+      plan.retainedPostgresBytes && ('PostgreSQL · ' + capacity(plan.retainedPostgresBytes)),
+      plan.retainedEmbyBytes && ('Emby SQLite · ' + capacity(plan.retainedEmbyBytes)),
+    ].filter(Boolean);
+    const retainedDetails = retained.length ? [
+      tr('Already on disk') + '\n' + retained.join('\n'),
+      route.inbound && tr('Keep the previous PostgreSQL database. Reinstalling creates a new schema alongside it.'),
+    ].filter(Boolean).join('\n') : '';
+    const temporary = reused && direction?.endsWith('-emby') ? tr('Conversion also uses a temporary SQLite database.') : '';
     const database = plan.databaseBytes ? ['SQLite', capacity(plan.databaseBytes),
       plan.databaseMode === 'reserved-source' || plan.databaseMode === 'retained-source' ? tr('Read in place') :
         plan.databaseMode === 'independent-copy' ? tr('Independent copy') : '']
@@ -482,7 +496,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       pendingLogins(plan.pendingLogins),
       remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
       (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
-      [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artworkDetails].filter(Boolean).join('\n'),
+      [tr('Available space') + ' · ' + capacity(plan.availableBytes), retainedDetails, database, artworkDetails, temporary].filter(Boolean).join('\n'),
       firstRun ? '' : copyEstimate,
       route.inbound && (firstRun || !copyEstimate) ? tr('PostgreSQL needs additional space for the imported data, indexes and logs.') : '',
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
@@ -498,7 +512,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     ];
     const summary = firstRun ? [
       [problem, copyWarning, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
-      [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artwork, copyEstimate,
+      [tr('Available space') + ' · ' + capacity(plan.availableBytes), retainedDetails, database, artwork,
+        reused && clean(plan.metadata), copyEstimate, temporary,
         folders.length && tr('Media folders') + ' · ' + folders.length,
         storage && !storage.ready && tr('Resolve all issues and mount original paths before scanning.'),
         ...storage?.folders.filter(folder => folder.status !== 'readable').map(mediaPath) ?? []].filter(Boolean).join('\n'),

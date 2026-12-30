@@ -226,6 +226,12 @@ async function roundTrip(t, populated) {
       if (populated) {
         assert.match(await steps.innerText(), /Reuse the original metadata folder/);
         assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
+        assert.ok((await steps.innerText()).includes(artwork));
+        assert.match(await steps.innerText(), /temporary SQLite database/);
+        if (again) {
+          assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
+          assert.match(await steps.innerText(), /new schema alongside it/);
+        }
         assert.doesNotMatch(await steps.innerText(), /working copy/);
       } else {
         assert.match(await steps.innerText(), /Convert references and preserve original files/);
@@ -359,6 +365,7 @@ async function roundTrip(t, populated) {
       await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), /After handover/);
+      assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB\s+Emby SQLite · [\d.]+ [KMG]iB/);
       assert.ok((await steps.innerText()).includes(artwork));
       await setupScreen(tab, 'emby-handoff-review');
       const approval = steps.getByRole('switch', { name: /Stop MediaManager and hand over/ });

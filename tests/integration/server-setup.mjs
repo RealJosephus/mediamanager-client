@@ -1458,7 +1458,10 @@ test('production setup from the client survives a stopped database export and a 
         await steps.getByRole('switch', { name: /I approve sending/ }).click();
       }
       if (!receiver) {
-        if (!inbound) await setupScreen(page, 'jellyfin-return-review');
+        if (!inbound) {
+          assert.match(await steps.innerText(), /Already on disk\s+PostgreSQL · [\d.]+ [KMG]iB/);
+          await setupScreen(page, 'jellyfin-return-review');
+        }
         await steps.getByRole('switch', { name: /allow only one server/ }).click();
         const empty = steps.getByRole('switch', { name: /I checked the mounts/ });
         assert.equal(await empty.getAttribute('aria-checked'), 'false');
