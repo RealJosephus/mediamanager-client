@@ -597,8 +597,8 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
-test('a blank server connects a folder from the wizard and reopens the library without the setup session', {
-  timeout: 120000,
+test('a blank server connects a folder, reopens it and restores its backup on a new installation', {
+  timeout: 180000,
 }, async t => {
   const cwd = process.env.MEDIAMANAGER_SERVER_ROOT;
   assert.ok(cwd && process.env.MEDIAMANAGER_TEST_POSTGRES);
@@ -609,6 +609,7 @@ test('a blank server connects a folder from the wizard and reopens the library w
   const work = await realpath(await mkdtemp(join(tmpdir(), 'mm-blank-')));
   const instance = join(work, 'instance'), media = join(work, 'Films');
   const schema = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
+  const schemas = [schema];
   const env = { ...process.env, MEDIAMANAGER_INSTANCE: instance, MEDIAMANAGER_POSTGRES_SCHEMA: schema,
     MEDIAMANAGER_POSTGRES: process.env.MEDIAMANAGER_TEST_POSTGRES };
   delete env.MEDIAMANAGER_STORAGE;
@@ -618,8 +619,11 @@ test('a blank server connects a folder from the wizard and reopens the library w
   t.after(async () => {
     await browser.close();
     await running?.close();
-    const owner = await PostgresDatabase.open({ connectionString: env.MEDIAMANAGER_POSTGRES, schema });
-    await dropPostgresTestDatabase(owner);
+    for (const name of schemas) {
+      const owner = await PostgresDatabase.open({ connectionString: env.MEDIAMANAGER_POSTGRES, schema: name });
+      await owner.close();
+      await dropPostgresTestDatabase(owner);
+    }
     await rm(work, { recursive: true, force: true });
   });
   await mkdir(media);
@@ -671,12 +675,76 @@ test('a blank server connects a folder from the wizard and reopens the library w
     headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Client="Readback", Device="Browser", DeviceId="reopen", Version="1"' },
     body: JSON.stringify({ Username: 'Owner', Pw: password }) });
   assert.equal(response.status, 200);
-  const { AccessToken } = await response.json();
+  const { AccessToken, ServerId, User } = await response.json();
   const read = async path => (await fetch(base + path, { headers: { Authorization: 'MediaBrowser Token="' + AccessToken + '"' } })).json();
   assert.deepEqual((await read('/Library/VirtualFolders')).find(row => row.Name === 'Films')?.Locations, [media]);
   const mounts = (await read('/Storage/Management')).mounts.filter(row => row.purpose === 'library');
   assert.equal(mounts.length, 1);
   assert.deepEqual(mounts[0].writes, []);
+  const archive = await fetch(base + '/Backup/Create', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
+    body: JSON.stringify({ Database: true, Metadata: true, Subtitles: true, Trickplay: true }) });
+  assert.equal(archive.status, 200);
+  const { Path } = await archive.json();
+  const managed = join(work, 'replacement');
+  await mkdir(managed);
+  await copyFile(Path, join(managed, 'restore.zip'));
+  await running.close();
+  await rename(instance, join(work, 'offline'));
+  const initial = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
+  const next = { ...env, MEDIAMANAGER_INSTANCE: join(managed, 'blank'), MEDIAMANAGER_POSTGRES_SCHEMA: initial,
+    MEDIAMANAGER_MIGRATION_WORKSPACE: managed };
+  await prepareInstance(['--new', next.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', initial], next);
+  schemas.push(initial);
+  running = await migrationServer(t, next, managed);
+  assert.notEqual(running.info.Id, ServerId);
+  const selected = async () => JSON.parse(await readFile(join(managed, 'current.json'), 'utf8'));
+  const url = running.base;
+  const attempts = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/Startup/Import' && request.method() === 'POST')
+      attempts.push(request.postDataJSON().action);
+  });
+  for (const cancel of [true, false]) {
+    await page.goto(url);
+    await button('Restore from a backup').click();
+    if (cancel) await setupScreen(page, 'reinstall');
+    await button('Check backup').click();
+    await button('Restore to a new instance').waitFor();
+    assert.ok((await steps.innerText()).includes('Database'));
+    assert.equal((await selected()).postgresSchema, initial);
+    if (cancel) {
+      await setupScreen(page, 'recovery-review');
+      await button('Keep the current server').click();
+      await steps.getByText('The current server is unchanged.').waitFor();
+      assert.deepEqual(attempts, ['status', 'review', 'cancel']);
+    }
+  }
+  await button('Restore to a new instance').click();
+  await button('Switch and sign in').waitFor({ timeout: 75000 });
+  await setupScreen(page, 'recovery-switch');
+  assert.equal((await selected()).postgresSchema, initial);
+  assert.match(await steps.innerText(), /account and password from the backup/);
+  await button('Switch and sign in').click();
+  const login = page.getByRole('button', { name: 'Sign in', exact: true });
+  await login.waitFor({ timeout: 40000 });
+  const target = await selected();
+  assert.match(target.postgresSchema, /^media_[a-f0-9]{32}$/);
+  schemas.push(target.postgresSchema);
+  assert.equal(attempts.filter(action => action === 'execute').length, 1);
+  assert.equal(attempts.filter(action => action === 'activate').length, 1);
+  assert.equal((await (await fetch(url + '/System/Info/Public')).json()).Id, ServerId);
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '');
+  await page.getByLabel('Username', { exact: true }).fill('Owner');
+  await page.getByLabel('Password', { exact: true }).fill(password);
+  const [signin] = await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname === '/Users/AuthenticateByName'),
+    login.click()]);
+  assert.equal(signin.status(), 200);
+  const restored = await signin.json();
+  assert.equal(restored.User.Id, User.Id);
+  const restoredFolders = await fetch(url + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + restored.AccessToken + '"' } });
+  assert.deepEqual((await restoredFolders.json()).find(row => row.Name === 'Films')?.Locations, [media]);
+  assert.equal((await selected()).instancePath, target.instancePath);
 });
 
 test('production setup from the client survives a stopped database export and a second verified import', {

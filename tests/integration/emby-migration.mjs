@@ -175,7 +175,7 @@ test('the selected server imports stopped Emby data and returns it to a new offi
         assert.equal(server.info.StartupWizardCompleted, false);
         assert.equal(page.choiceButtons, true);
         assert.deepEqual(page.schema.sections[0].fields[0].options.map(option => option.label),
-          ['Set up a new server', 'Import from Jellyfin', 'Import from Emby']);
+          ['Set up a new server', 'Import from Jellyfin', 'Import from Emby', 'Restore from a backup']);
         await submit({ initialLibrary: direction });
         assert.equal(page.title, 'Deployment');
         assert.equal(await storage.get('session'), null);

@@ -613,7 +613,7 @@ for (const engine of [chromium, webkit, firefox]) {
     await button('Set up server').click();
     await steps.getByRole('heading', { name: 'Set up server' }).waitFor();
     assert.deepEqual(await steps.locator('.connection-choices button').allTextContents(),
-      ['Set up a new server', 'Import from Jellyfin', 'Import from Emby']);
+      ['Set up a new server', 'Import from Jellyfin', 'Import from Emby', 'Restore from a backup']);
     assert.equal(await steps.getByRole('textbox').count(), 0);
     assert.deepEqual(posts, []);
     assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));

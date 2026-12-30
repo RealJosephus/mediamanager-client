@@ -62,7 +62,8 @@ export function importChoice(locale) {
   /** @type {Field} */
   const field = { id: 'initialLibrary', kind: 'select', label: tr('Starting library'), defaultValue: 'empty', required: true,
     options: [{ value: 'empty', label: tr('Set up a new server') },
-      { value: 'from-jellyfin', label: tr('Import from Jellyfin') }, { value: 'from-emby', label: tr('Import from Emby') }] };
+      { value: 'from-jellyfin', label: tr('Import from Jellyfin') }, { value: 'from-emby', label: tr('Import from Emby') },
+      { value: 'from-backup', label: tr('Restore from a backup') }] };
   return { field };
 }
 
@@ -81,6 +82,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     return text === key && Object.hasOwn(messages, key) ? messages[key]?.[0] ?? text : text;
   };
   const fresh = direction === 'create';
+  const recovering = direction === 'from-backup';
+  if (recovering && !firstRun) throw Error('forbidden');
   const returning = direction.startsWith('to-');
   const product = direction.endsWith('jellyfin') ? 'Jellyfin' : 'Emby';
   /** @param {Folder} f */
@@ -96,7 +99,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     return location + (f.rcloneMount ? '\n' + tr('Keep this mount available to the destination service.') : '');
   }
   /** @param {string | undefined} previous */
-  const signIn = previous => previous && direction === 'from-emby'
+  const signIn = previous => recovering ? tr('After switching, sign in with the account and password from the backup.')
+    : previous && direction === 'from-emby'
     ? tr('This restores your previous MediaManager accounts. Sign in with your previous MediaManager password after switching.') +
       '\nMediaManager · ' + clean(previous)
     : direction === 'to-emby'
@@ -106,7 +110,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   /** @param {number | undefined} count */
   const pendingLogins = count => direction === 'to-jellyfin' && count && Number.isSafeInteger(count) && count > 0
     ? count + ' · ' + tr('These Emby users need to sign in to MediaManager once before export or reset their passwords in Jellyfin.') : '';
-  const labelsForSteps = ['Deployment', 'Folders', 'Review', 'Result'].map(label => tr(label));
+  const labelsForSteps = (recovering ? ['Check backup', 'Review', 'Restore', 'Result']
+    : ['Deployment', 'Folders', 'Review', 'Result']).map(label => tr(label));
   /** @type {Flow['submit']} */
   let submit = async () => { throw Error('configuration-changed'); };
   let reviewed = '', running = '', completed = '', checks = 0;
@@ -149,6 +154,11 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @param {string} problem */
   function reason(problem) {
+    if (problem === 'backup-missing') return tr('Backup not found. Check the file name and the server’s read permission.');
+    if (problem === 'backup-invalid' || problem === 'backup-database')
+      return tr('Choose a MediaManager backup that includes the database.');
+    if (problem === 'backup-managed') return tr('Start the server with a managed data directory to enable recovery.') + ' · MEDIAMANAGER_DATA_DIR';
+    if (problem === 'backup-key') return tr('Storage credentials need the original private key file on the server.') + ' · MEDIAMANAGER_RECOVERY_KEY';
     if (problem === 'receiver') return tr('Check the SSH receiver, destination, server ID and connection. Keep any existing files.');
     if (problem === 'recovery') return tr('Keep the SQLite recovery files together. Let Jellyfin recover the database and shut down cleanly before trying again.');
     if (problem === 'incompatible') return tr('The Jellyfin database structure or migration history is incompatible. Keep the original and check a copy with Jellyfin.');
@@ -175,7 +185,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   function outcome(data, problem = '', awaitingConsent = false) {
     if (data.state === 'running') {
       const pollIntervalMs = checks++ < 10 ? 1500 : checks < 40 ? 5000 : 15000;
-      return { ...show(4, 'Migration in progress',
+      return { ...show(recovering ? 3 : 4, recovering ? 'Restore' : 'Migration in progress',
         [tr('This page refreshes automatically while the server restarts. Closing it will not stop the migration.')],
         [], 'Check progress', async (_, signal) => poll(signal)), pollIntervalMs };
     }
@@ -551,7 +561,51 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     const info = await status(signal);
     return info.state === 'idle' ? paths(route, info, tips) : outcome(info);
   };
-  const page = show(0, 'Deployment', [clean(context.address), tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);
+  /** @param {string} [problem] @returns {Page} */
+  function backup(problem) {
+    const instructions = tr('Reinstalling or changing machines? Place a trusted MediaManager ZIP with the database in the server data directory as restore.zip. Keep your media separately.');
+    return { ...show(1, 'Restore from a backup', [problem || '', instructions, clean(context.address)], [], 'Check backup',
+      async (_, signal) => {
+        const info = await status(signal);
+        if (info.state !== 'idle') return outcome(info);
+        const result = await send({ action: 'review' }, signal);
+        if (result.problem) return backup(reason(result.problem));
+        const data = result.backup;
+        if (typeof result.id !== 'string' || !result.id || !data?.options?.Database || typeof data.serverId !== 'string' ||
+          !Number.isSafeInteger(data.bytes) || !Number.isSafeInteger(data.folders) || !Number.isFinite(Date.parse(data.date))) throw Error('response');
+        reviewed = result.id;
+        const scope = [tr('Database'), data.options.Metadata && tr('Metadata'), data.options.Subtitles && tr('Subtitles'),
+          data.options.Trickplay && tr('Preview thumbnails')].filter(Boolean).join(' · ');
+        const lines = [new Date(data.date).toLocaleString(context.locale) + ' · MediaManager ' + clean(data.version),
+          scope + '\n' + tr('Media folders') + ' · ' + data.folders,
+          tr('The server will restart at this address. Your current instance stays available until you choose to switch.')];
+        const decision = show(2, 'Review', lines, [{ id: 'decision', kind: 'select', label: tr('Action'), required: true,
+          defaultValue: 'cancel', options: [{ value: 'restore', label: tr('Restore to a new instance') },
+            { value: 'cancel', label: tr('Keep the current server') }] }], 'Continue', async (values, signal) => {
+          if (values.decision === 'cancel') {
+            await send({ action: 'cancel', id: reviewed }, signal);
+            reviewed = '';
+            return show(2, 'Restore from a backup', [tr('The current server is unchanged.')]);
+          }
+          if (values.decision !== 'restore') throw Error('invalid-setting');
+          running = reviewed;
+          reviewed = '';
+          let started;
+          try { started = await send({ action: 'execute', id: running, confirm: true, maintenance: true }, signal); }
+          catch (error) {
+            if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
+            return outcome(await status(signal));
+          }
+          if (started.problem) return outcome(started);
+          if (started.id !== running || started.direction !== direction) throw Error('response');
+          return outcome(started);
+        });
+        return { ...decision, choiceButtons: true, details: { label: tr('Server details'),
+          text: 'ID · ' + clean(data.serverId) + '\n' + (data.bytes / 1048576).toFixed(1) + ' MiB' } };
+      }), details: { label: tr('Server details'), text: 'MEDIAMANAGER_RECOVERY_ARCHIVE\nMEDIAMANAGER_RECOVERY_STORAGE\nMEDIAMANAGER_RECOVERY_KEY' } };
+  }
+  const page = recovering ? backup() : show(0, 'Deployment', [clean(context.address),
+    tr('Choose where each service runs. No connection is made yet.')], fields, 'Continue', deploy);
   /** @param {Page} page @returns {Page} */
   function reconnect(page) {
     submit = (_, signal) => poll(signal);
