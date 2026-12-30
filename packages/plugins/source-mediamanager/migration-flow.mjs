@@ -12,6 +12,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
 /** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
+ * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,embyAccounts:Account[],managerAccounts:Account[],template?:string,receiver?:string,currentOwner?:string,pendingLogins?:number,
  * storage?:{ready:boolean,folders:Folder[],unsupported:number}}} Review */
 
@@ -173,6 +174,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (problem === 'stopped') return tr('Stop the other server and confirm before continuing.');
     if (problem === 'space') return tr('There is not enough space for another database copy. Use the space-saving option or choose a larger drive.');
     if (problem === 'metadata') return tr('The old artwork folder still has files. Keep it separate from the active folder until you have checked both.');
+    if (problem === 'artwork') return tr('Check the metadata folder and its permissions. For Docker, mount the original folder where this server can read it.');
     if (problem === 'mounted-database') return tr('Keep the database and migration workspace on a local disk. Your media can stay on rclone.');
     if (problem === 'owner') return tr('Choose a unique administrator account and set a password.');
     if (problem === 'original-login' && direction !== 'from-emby') return tr('The imported server has no usable local administrator. Check its setup and account settings before switching.');
@@ -420,15 +422,23 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
     fields.push(toggle('confirm', 'I approve a brief outage and writing to the new destination.'));
     const folders = (storage?.folders ?? []).map(mediaPath);
+    const database = plan.databaseBytes ? ['SQLite', capacity(plan.databaseBytes),
+      plan.databaseMode === 'reserved-source' ? tr('Read in place') : plan.databaseMode === 'independent-copy' ? tr('Independent copy') : '']
+      .filter(Boolean).join(' · ') : '';
+    const artwork = plan.metadata || plan.metadataOutput ? [
+      [tr('Metadata'), plan.metadataBytes && capacity(plan.metadataBytes)].filter(Boolean).join(' · '),
+      tr(reused ? 'Reuse the original metadata folder'
+        : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy'),
+    ].join('\n') : '';
+    const artworkDetails = [artwork, plan.metadataFiles !== undefined && tr('Metadata files') + ' · ' + plan.metadataFiles,
+      clean(plan.metadata), !reused && plan.metadataOutput && '→ ' + clean(plan.metadataOutput)].filter(Boolean).join('\n');
     const details = [
       problem, plan.source && tr('Source') + '\n' + clean(plan.source) + '\nID · ' + clean(plan.serverId),
       plan.template ? 'Emby\n' + clean(plan.template) : '',
       pendingLogins(plan.pendingLogins),
       remote ? tr('This transfers only the database. Restore matching configuration, metadata, plugin data and mounts before starting Jellyfin.') : '',
       (remote ? 'SSH · ' + clean(remote) : tr('New folder')) + '\n' + clean(plan.output),
-      tr('Available space') + ' · ' + capacity(plan.availableBytes) + (plan.databaseBytes ? '\nSQLite · ' + capacity(plan.databaseBytes) : ''),
-      plan.metadata ? tr('Metadata') + '\n' + clean(plan.metadata) + '\n' + tr(reused ? 'Reuse the original metadata folder'
-        : plan.metadataMode === 'convert' ? 'Convert references and preserve original files' : 'Independent copy') : '',
+      [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artworkDetails].filter(Boolean).join('\n'),
       folders.join('\n'), storage && !storage.ready ? tr('Resolve all issues and mount original paths before scanning.') : '',
       signIn(plan.restoredServerId),
       onlyAdmin && !current && !original.length ? tr('Administrator') + ' · ' + clean(onlyAdmin.name) : '',
@@ -440,9 +450,9 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     ];
     const summary = firstRun ? [
       [problem, tr('Source') + ' · ' + product, clean(plan.source), tr('New folder'), clean(plan.output)].filter(Boolean).join('\n'),
-      [tr('Available space') + ' · ' + capacity(plan.availableBytes),
+      [tr('Available space') + ' · ' + capacity(plan.availableBytes), database, artwork,
         folders.length && tr('Media folders') + ' · ' + folders.length,
-        reused && tr('Reuse the original metadata folder'), storage && !storage.ready && tr('Resolve all issues and mount original paths before scanning.'),
+        storage && !storage.ready && tr('Resolve all issues and mount original paths before scanning.'),
         ...storage?.folders.filter(folder => folder.status !== 'readable').map(mediaPath) ?? []].filter(Boolean).join('\n'),
       signIn(plan.restoredServerId),
     ] : details;
@@ -528,8 +538,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (fresh) fields.push({ id: 'port', kind: 'text', label: 'HTTP', required: true, defaultValue: String(prior.port ?? '8096') });
     if (route.canCompact) fields.push({ ...toggle('compact', 'Save space by reading the original database in place'),
       description: tr('Use a stopped local database. PostgreSQL still needs space. Your media can stay mounted.'),
-      defaultValue: prior.compact === true });
-    if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'), defaultValue: prior.reuse === true });
+      defaultValue: prior.compact === undefined ? route.canReuse : prior.compact === true });
+    if (route.inbound && route.canReuse) fields.push({ ...toggle('reuse', 'Reuse the original metadata folder'),
+      description: tr('Changes to this folder also affect the old server. To keep a separate rollback copy, leave this off.'),
+      defaultValue: prior.reuse === true });
     const external = route.inbound || template;
     if (external) fields.push({ ...toggle('stopped', 'The other server is stopped'), defaultValue: prior.stopped === true });
     const preparation = template ? [tr('Create the matching users in Emby, then stop it. MediaManager reads this folder and writes the result to a new one.'),

@@ -162,7 +162,7 @@ test('only an intentionally empty import asks for mount confirmation before main
 
 test('mounted media can use compact local import and review failures preserve the choices', async () => {
   const signal = new AbortController().signal;
-  const issues = ['space', 'mounted-database', 'metadata'];
+  const issues = ['space', 'mounted-database', 'metadata', 'artwork'];
   const flow = migrationFlow({ guideTopic: 'from-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
     if (body.action === 'status') return { state: 'idle', workspace: '/local' };
     assert.equal(body.action, 'review');
@@ -171,11 +171,13 @@ test('mounted media can use compact local import and review failures preserve th
   let page = await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
   const draft = { stopped: true, source: 'source', name: '库' };
   const fields = () => defaultValuesForSchema(page.schema);
-  assert.equal(fields().compact, false);
-  page = await flow.submit(draft, signal);
+  assert.equal(fields().compact, true);
+  assert.equal(fields().reuse, false);
+  page = await flow.submit({ ...draft, compact: false }, signal);
   assert.match(page.description, /not enough space/);
+  assert.equal(fields().compact, false);
   assert.equal(fields().stopped, false);
-  for (const reason of [/media can stay on rclone/, /old artwork folder/]) {
+  for (const reason of [/media can stay on rclone/, /old artwork folder/, /metadata folder and its permissions/]) {
     page = await flow.submit({ ...draft, compact: true, reuse: true }, signal);
     assert.match(page.description, reason);
     assert.equal(fields().name, draft.name);
@@ -1260,14 +1262,19 @@ test('production setup from the client survives a stopped database export and a 
       assert.equal(await steps.getByLabel('New PostgreSQL schema').count(), 0);
       const stopped = steps.getByRole('switch', { name: 'The other server is stopped' });
       if (topic === 'from-jellyfin') {
-        await steps.getByRole('switch', { name: /Save space by reading/ }).click();
+        assert.equal(await steps.getByRole('switch', { name: /Save space by reading/ }).getAttribute('aria-checked'), 'true');
         await stopped.click();
       } else assert.equal(await stopped.count(), 0);
       await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       if (inbound) {
+        assert.match(await steps.innerText(), /SQLite · [^\n]+ · Read in place/);
+        assert.match(await steps.innerText(), /Metadata · /);
         await setupScreen(page, 'jellyfin-review');
         await steps.locator('details summary').click();
+        assert.match(await steps.innerText(), /Metadata files · \d+/);
+        assert.ok((await steps.innerText()).includes(join(work, name, 'instance/data/metadata')));
+        await setupScreen(page, 'jellyfin-folders');
       }
       if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
       assert.ok((await steps.innerText()).includes(seed.serverId));

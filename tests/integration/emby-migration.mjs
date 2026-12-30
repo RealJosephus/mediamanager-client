@@ -195,8 +195,18 @@ async function roundTrip(t, populated) {
       if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
       assert.match(await steps.innerText(), /original Emby account/);
+      assert.match(await steps.innerText(), /SQLite · /);
+      assert.match(await steps.innerText(), /Metadata · /);
+      assert.match(await steps.innerText(), /Convert references and preserve original files/);
       assert.equal(await steps.locator('input[type=password]').count(), 0);
       await setupScreen(page, prefix + '-review');
+      await steps.locator('details summary').click();
+      const details = await steps.innerText();
+      assert.ok(details.includes(join(original, 'metadata')));
+      assert.ok(details.includes(join(workspace, 'Browser import/data/metadata')));
+      if (populated) assert.match(details, /Metadata files · [1-9]\d*/);
+      await setupScreen(page, prefix + '-folders');
+      await steps.locator('details summary').click();
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
       await button('Start migration').click();
       try { await button('Switch and sign in').waitFor({ timeout: 60000 }); }
