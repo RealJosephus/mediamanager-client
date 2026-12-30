@@ -17,10 +17,23 @@ unsafe extern "C" {
     fn mm_wayland_destroy(host: *mut c_void);
 }
 
+// GTK owns a reference to every toplevel. Only the player may destroy the
+// video parent, and only after mpv has retired the embedded output window.
+pub(super) struct VideoWindow(gtk::Window);
+
+impl Drop for VideoWindow {
+    fn drop(&mut self) {
+        // All front-window callbacks use Weak<VideoWindow>, so none can
+        // reach this widget once destruction starts. A delete event queued
+        // by gtk_window_close may never run as the GTK loop is exiting.
+        unsafe { self.0.destroy() }
+    }
+}
+
 pub(super) enum Surface {
     X11 {
         front: gtk::glib::WeakRef<gtk::ApplicationWindow>,
-        back: gtk::Window,
+        back: Rc<VideoWindow>,
         placement: Rc<Cell<Option<Placement>>>,
     },
     Wayland(NonNull<c_void>),
@@ -42,7 +55,7 @@ impl Surface {
             && let Some(front) = front.upgrade()
         {
             placement.set(rect);
-            place_video(&front, back, rect);
+            place_video(&front, &back.0, rect);
         }
     }
 
@@ -58,9 +71,8 @@ impl Surface {
 
 impl Drop for Surface {
     fn drop(&mut self) {
-        match self {
-            Surface::Wayland(host) => unsafe { mm_wayland_destroy(host.as_ptr()) },
-            Surface::X11 { back, .. } => back.close(),
+        if let Surface::Wayland(host) = self {
+            unsafe { mm_wayland_destroy(host.as_ptr()) };
         }
     }
 }
@@ -70,7 +82,7 @@ impl HasWindowHandle for Surface {
         let Self::X11 { back, .. } = self else {
             return Err(HandleError::NotSupported);
         };
-        let native = back.window().ok_or(HandleError::Unavailable)?;
+        let native = back.0.window().ok_or(HandleError::Unavailable)?;
         let window = native
             .downcast::<gdkx11::X11Window>()
             .map_err(|_| HandleError::NotSupported)?;
@@ -149,27 +161,38 @@ pub(super) fn create(window: &WebviewWindow) -> Result<Surface, Box<dyn std::err
     let back = gtk::Window::new(gtk::WindowType::Toplevel);
     back.set_title("MediaManager video");
     back.set_decorated(false);
+    back.set_deletable(false);
+    back.connect_delete_event(|_, _| gtk::glib::Propagation::Stop);
     back.set_accept_focus(false);
     back.set_skip_taskbar_hint(true);
     back.set_skip_pager_hint(true);
     back.set_default_size(960, 540);
     back.show();
     front.set_transient_for(Some(&back));
+    let back = Rc::new(VideoWindow(back));
     let placement = Rc::new(Cell::new(None));
     let rect = placement.clone();
-    let target = back.clone();
+    let target = Rc::downgrade(&back);
     front.connect_configure_event(move |front, _| {
-        place_video(front, &target, rect.get());
+        if let Some(target) = target.upgrade() {
+            place_video(front, &target.0, rect.get());
+        }
         false
     });
     let rect = placement.clone();
-    let target = back.clone();
+    let target = Rc::downgrade(&back);
     front.connect_map(move |front| {
-        target.show();
-        place_video(front, &target, rect.get());
+        if let Some(target) = target.upgrade() {
+            target.0.show();
+            place_video(front, &target.0, rect.get());
+        }
     });
-    let target = back.clone();
-    front.connect_unmap(move |_| target.hide());
+    let target = Rc::downgrade(&back);
+    front.connect_unmap(move |_| {
+        if let Some(target) = target.upgrade() {
+            target.0.hide();
+        }
+    });
     front.connect_destroy(release_player);
     Ok(Surface::X11 {
         front: front.downgrade(),

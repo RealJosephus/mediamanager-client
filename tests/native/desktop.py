@@ -13,7 +13,9 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 
 from PIL import ImageGrab
+from Xlib import X
 from Xlib.display import Display
+from Xlib.protocol.event import ClientMessage
 
 from desktop_controls import wait_for_pause
 from linux_core import watch_dump
@@ -52,6 +54,18 @@ def wait_for(description, check):
 def find_window(title):
     found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", title], capture_output=True, text=True)
     return found.stdout.splitlines()[0] if found.returncode == 0 else None
+
+
+def request_video_close():
+    # A compositor can target the undecorated video toplevel directly. The
+    # controls still own it until the final stop and the real player close.
+    video = wait_for("Missing X11 video parent", lambda: find_window("^MediaManager video$"))
+    with closing(Display()) as display:
+        target = display.create_resource_object("window", int(video))
+        target.send_event(ClientMessage(window=target, client_type=display.intern_atom("WM_PROTOCOLS"),
+                                        data=(32, [display.intern_atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0])))
+        display.sync()
+    return video
 
 
 def geometry():
@@ -472,12 +486,14 @@ try:
     window = wait_for("The React controls did not receive the native file", lambda: find_window(re.escape(fixture.name) + r" \| MediaManager$"))
     command("xdotool", "windowactivate", "--sync", window)
     green = wait_for("Transparent WebKitGTK did not reveal the native video", green_pixel)
+    video = request_video_close()
     click(left=80, pause=True)
     wait_for("The on-screen pause button did not pause mpv", lambda: "(Paused)" in command("xdotool", "getwindowname", window))
     command("xdotool", "windowsize", "--sync", window, "660", "425")
     wait_for("The video surface did not follow the resized controls", lambda: geometry()[2:] == (660, 425) and green_pixel())
     click(x_fraction=0.68, offset=80)
     magenta = wait_for("Seeking from the WebView did not change the decoded picture", magenta_pixel)
+    assert find_window("^MediaManager video$") == video, "The video parent was replaced while mpv was active"
     click(right=36)
     wait_for("The native window did not enter fullscreen", lambda: "_NET_WM_STATE_FULLSCREEN" in command("xprop", "-id", window, "_NET_WM_STATE"))
     wait_for("The native video did not follow fullscreen", magenta_pixel)
