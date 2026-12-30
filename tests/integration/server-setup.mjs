@@ -569,7 +569,47 @@ test('a lost activation response verifies the address before sign-in and keeps t
   }
 });
 
-test('a failed switch keeps the verified import location out of the retry path', async () => {
+test('a failed launch preserves the reviewed import, requires fresh consent and never replays the transfer', async () => {
+  const signal = new AbortController().signal;
+  for (const close of [false, true]) {
+    const direction = 'from-jellyfin', id = randomUUID(), serverId = randomUUID(), sent = [];
+    const receipt = { output: '/ready', schema: 'imported', serverId, verified: true, storage: '/ready.storage.json' };
+    const activation = { serverId, serverName: 'Imported', httpPort: 8097, previous: '/previous', remote: true };
+    const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      sent.push(body.action);
+      if (body.action === 'activate') {
+        assert.deepEqual(body, { action: 'activate', id, serverId, confirm: true, remote: true });
+        return { id, state: 'switching' };
+      }
+      assert.equal(body.action, 'status');
+      return { id, direction, receipt, activation, resumable: true,
+        ...sent.length === 1 ? { state: 'done' } : { state: 'failed', problem: 'startup' } };
+    }, true, undefined, async expected => {
+      assert.equal(expected, serverId);
+      return sent.length < 4 ? 'previous' : 'ready';
+    });
+    await flow.submit({ location: 'local' }, signal);
+    await flow.submit({ decision: 'switch' }, signal);
+    for (let index = 0; index < 2; index++) assert.ok((await flow.poll(signal)).pollIntervalMs);
+    const failure = await flow.poll(signal);
+    assert.equal(failure.pollIntervalMs, undefined);
+    assert.equal(failure.returnToSignIn, undefined);
+    assert.match(failure.description, /Switch failed.*port and mounts.*imported database.*8097.*remote connections/s);
+    assert.match(failure.details.text, /setup-resume.json.*\/previous.*\/ready/s);
+    assert.doesNotMatch(failure.description + failure.details.text, /sign in with a Jellyfin account/);
+    assert.deepEqual(defaultValuesForSchema(failure.schema), { decision: 'stay' });
+    assert.deepEqual(sent, ['status', 'activate', 'status']);
+    if (!close) {
+      const again = await flow.submit({ decision: 'switch' }, signal);
+      assert.ok(again.pollIntervalMs);
+      assert.equal((await flow.poll(signal)).returnToSignIn, true);
+    }
+    await flow.dispose();
+    assert.deepEqual(sent, ['status', 'activate', 'status', ...close ? [] : ['activate']]);
+  }
+});
+
+test('a failed switch without a fresh server offer keeps the verified import location out of the retry path', async () => {
   const direction = 'from-emby', id = randomUUID();
   const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
     if (body.action === 'acknowledge') return { state: 'idle' };

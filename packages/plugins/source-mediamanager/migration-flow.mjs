@@ -145,6 +145,13 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @param {string} id @param {string} label @returns {Field} */
   function toggle(id, label) { return { id, label: tr(label), kind: 'switch', defaultValue: false }; }
+  // Only the server can offer a new attempt on the same verified import.
+  // Older servers return just the failure and the destination folder.
+  /** @param {any} data */
+  function retryableSwitch(data) {
+    return data.state === 'failed' && data.problem === 'startup' && direction?.startsWith('from-') &&
+      typeof data.activation?.serverId === 'string' && !!data.activation.serverId && !!data.receipt?.output;
+  }
   /** @param {AbortSignal} signal @param {string} [resume] */
   async function status(signal, resume) {
     let info;
@@ -160,7 +167,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     }
     if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
     running = info.id;
-    if (info.state === 'done' && !info.resumable && (!info.activation || firstRun) || info.state === 'failed') completed = running;
+    if (retryableSwitch(info)) completed = '';
+    else if (info.state === 'done' && !info.resumable && (!info.activation || firstRun) || info.state === 'failed') completed = running;
     return info;
   }
   /** @param {string} problem */
@@ -230,12 +238,13 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         tr('Exchange report') + '\n' + clean(data.receipt.report),
       ]);
     }
-    if (data.state === 'failed' && data.receipt?.output) {
+    const retry = retryableSwitch(data);
+    if (data.state === 'failed' && data.receipt?.output && !retry) {
       return show(4, 'Review on the server', [data.problem === 'original-login' ? tr('The imported server has no usable local administrator. Check its setup and account settings before switching.') : reason(data.problem),
         tr('New folder') + '\n' + clean(data.receipt.output),
         data.receipt.report ? tr('Exchange report') + '\n' + clean(data.receipt.report) : '']);
     }
-    if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
+    if (data.state !== 'done' && !retry || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
     const resumeHint = firstRun && data.resumable
       ? tr('To continue on another device within 30 minutes, open this setup again and enter the code from setup-resume.json on the original server.') : '';
@@ -330,7 +339,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       const affected = names.map(name => '• ' + clean(name)).join('\n');
       if (affected.length <= 2048) actions += '\n' + affected;
     }
+    const retryHint = retry ? reason('startup') + '\n' +
+      tr('Check the port and mounts, then approve another switch. The imported database will be reused.') : '';
     const lines = [
+      retryHint,
       result.handedOff ? tr('MediaManager has stopped writing. Stop its service before starting the other server. Keep the original data and database.') : '',
       result.handedOff ? tr('New folder') + '\n' + clean(result.output) : '',
       result.handedOff ? tr('Metadata') + '\n' + clean(result.metadata) : '',
@@ -339,7 +351,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         '\n--setup-after-handoff' : '',
       result.handedOff && result.reconnect && direction === 'to-emby' ? reason('previous-schema') + '\n' + clean(result.schema) : '',
       actions,
-      signIn(result.restoredServerId),
+      retry ? '' : signIn(result.restoredServerId),
       pendingLogins(result.pendingLogins),
       !result.handedOff ? tr('New folder') + '\n' + clean(result.output) : '',
       result.serverId ? 'ID · ' + clean(result.serverId) : '',
@@ -363,7 +375,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       defaultValue: awaitingConsent };
     const network = { ...toggle('remote', 'I approve remote access as configured on the imported server.'),
       visibleWhen: { fieldId: 'switchServer', equals: true } };
-    const heading = followUps ? result.loginReviews ? 'Account review required' : 'Check playback details' : 'Verification complete';
+    const heading = retry ? 'Review on the server' :
+      followUps ? result.loginReviews ? 'Account review required' : 'Check playback details' : 'Verification complete';
     const playback = followUps && notes
       ? tr('You can switch now. Keep the original data and check playback settings and skip markers after signing in.') : '';
     /** @type {Field[]} */
@@ -373,8 +386,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         { value: 'stay', label: tr('Keep the current server') },
       ] }] : [change, ...target.remote ? [network] : []];
     if (firstRun && target.remote) lines.unshift(tr('The imported server allows remote connections.'));
-    const summary = firstRun ? [problem, playback, clean(target.serverName), details[1] ?? '',
-      target.remote ? tr('The imported server allows remote connections.') : '', actions, signIn(result.restoredServerId)]
+    const summary = firstRun ? [problem, retryHint, playback, clean(target.serverName), details[1] ?? '',
+      target.remote ? tr('The imported server allows remote connections.') : '', actions, retry ? '' : signIn(result.restoredServerId)]
       : [problem, playback, ...details, ...lines];
     const decision = show(4, heading, summary, choices,
       'Continue', async (values, signal) => {
