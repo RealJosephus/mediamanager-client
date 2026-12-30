@@ -537,11 +537,19 @@ export function mediaStorageOrigin(headers: Headers, fields?: Readonly<SourceMed
  * type separately from the identity representation required for byte ranges.
  * Generic XML can carry timed text. DASH and TTML have their own MIME types. */
 export function singleMediaContentType(value: string | null, { allowXml = false } = {}) {
-  const type = value ?? '';
-  return !/(?:^|,)\s*multipart\//iu.test(type)
-    && !/(?:^|,)\s*(?:application|text)\/(?:[^\s,;/]+\+)?json(?=\s*(?:[,;]|$))/iu.test(type)
-    && !/(?:^|,)\s*(?:text\/html|application\/(?:xhtml|problem)\+xml)(?=\s*(?:[,;]|$))/iu.test(type)
-    && (allowXml || !/(?:^|,)\s*(?:text|application)\/xml(?=\s*(?:[,;]|$))/iu.test(type));
+  if (value === null) return true;
+  // Fetch joins repeated Content-Type fields. Accept commas only inside
+  // quoted parameters, including codec lists with escaped quotes.
+  const base = /^([!#$%&'*+.^_\x60|~\w-]+\/[!#$%&'*+.^_\x60|~\w-]+)[ \t]*/u.exec(value);
+  if (!base) return false;
+  const parameter = /;[ \t]*(?:[!#$%&'*+.^_\x60|~\w-]+[ \t]*=[ \t]*(?:"(?:[^"\\]|\\.)*"|[!#$%&'*+.^_\x60|~\w-]+)[ \t]*)?/uy;
+  parameter.lastIndex = base[0].length;
+  while (parameter.lastIndex < value.length) if (!parameter.test(value)) return false;
+  const type = base[1]!.toLowerCase();
+  return !type.startsWith('multipart/')
+    && !/^(?:application|text)\/(?:[^/]+\+)?json$/u.test(type)
+    && !/^(?:text\/html|application\/(?:xhtml|problem)\+xml)$/u.test(type)
+    && (allowXml || !/^(?:text|application)\/xml$/u.test(type));
 }
 
 export function singleMediaBody(headers: Headers) {

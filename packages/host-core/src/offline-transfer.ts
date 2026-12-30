@@ -74,8 +74,8 @@ export async function openDownloadBody(open: OpenDownload, checkpoint: ByteCheck
     if (!range && response.status !== 200) throw new Error('request');
     const mime = response.headers.get('Content-Type') ?? 'application/octet-stream';
     const contentType = mime.split(';')[0]!.trim().toLowerCase();
-    if (!response.body || !originalMediaBytes(response.headers) || /,\s*[^,;\s/]+\//u.test(mime)
-      || !/^[^\s,;/]+\/[^\s,;/]+$/u.test(contentType) || /^(?:text\/|audio\/x-scpls$)|(?:json|xml)$|mpegurl/u.test(contentType)
+    if (!response.body || !originalMediaBytes(response.headers)
+      || /^(?:text\/|audio\/x-scpls$)|(?:json|xml)$|mpegurl/u.test(contentType)
       || (!range && response.headers.has('Content-Range'))) throw new Error('response');
     const total = range?.total ?? byteLength(response.headers.get('Content-Length'));
     if (total === 0) throw new Error('response');

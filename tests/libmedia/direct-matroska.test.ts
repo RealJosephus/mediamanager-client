@@ -707,6 +707,8 @@ test('a direct decoder rejects transformed or inconsistently framed responses be
   const normal = { 'Content-Range': 'bytes 0-7/' + length, 'Content-Length': '8' };
   for (const [status, headers] of [
     [206, { ...normal, 'Content-Type': 'video/webm, MULTIPART/byteranges; boundary=a' }],
+    [206, { ...normal, 'Content-Type': 'video/webm; codecs="vp9,opus", video/mp4' }],
+    [200, { 'Content-Length': String(length), 'Content-Type': 'video/x-matroska, video/x-matroska' }],
     [206, { ...normal, 'Content-Type': 'video/x-matroska, text/html; charset=utf-8' }],
     [206, { ...normal, 'Content-Type': 'application/problem+json' }],
     [200, { 'Content-Length': String(length), 'Content-Type': 'application/xml' }],

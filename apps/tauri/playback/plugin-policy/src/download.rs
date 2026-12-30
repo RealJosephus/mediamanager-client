@@ -88,33 +88,65 @@ pub fn original_field(key: &str, value: &[u8]) -> bool {
             && b"AEIMQUYcgkosw048".contains(&value[42]))
 }
 
+fn media_token(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "!#$%&'*+-.^_\x60|~".contains(c)
+}
+
+// Content-Type is a single field. Commas and semicolons are data inside a
+// quoted parameter, even when a quoted pair precedes the separator.
+fn valid_parameters(mut rest: &str) -> bool {
+    while let Some(tail) = rest.strip_prefix(';') {
+        rest = tail.trim_start_matches([' ', '\t']);
+        if rest.is_empty() || rest.starts_with(';') {
+            continue;
+        }
+        let name_end = rest.trim_start_matches(media_token);
+        if name_end.len() == rest.len() {
+            return false;
+        }
+        let Some(value) = name_end.trim_start_matches([' ', '\t']).strip_prefix('=') else {
+            return false;
+        };
+        let value = value.trim_start_matches([' ', '\t']);
+        if let Some(quoted) = value.strip_prefix('"') {
+            let mut chars = quoted.chars();
+            loop {
+                match chars.next() {
+                    Some('"') => break,
+                    Some('\\') if chars.next().is_none() => return false,
+                    None => return false,
+                    _ => {}
+                }
+            }
+            rest = chars.as_str();
+        } else {
+            rest = value.trim_start_matches(media_token);
+            if rest.len() == value.len() {
+                return false;
+            }
+        }
+        rest = rest.trim_start_matches([' ', '\t']);
+    }
+    rest.is_empty()
+}
+
 pub fn valid_body(content_type: Option<&str>, encoding: Option<&str>) -> bool {
     if !encoding.is_none_or(|value| value.eq_ignore_ascii_case("identity")) {
         return false;
     }
     let value = content_type.unwrap_or("application/octet-stream");
-    if value.split(',').skip(1).any(|part| {
-        part.trim_start()
-            .split([';', ' '])
-            .next()
-            .is_some_and(|s| s.contains('/'))
-    }) {
+    let (base, parameters) = value.split_at(value.find(';').unwrap_or(value.len()));
+    if !valid_parameters(parameters) {
         return false;
     }
-    let mime = value
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
+    let mime = base.trim().to_ascii_lowercase();
     let Some((kind, subtype)) = mime.split_once('/') else {
         return false;
     };
     !(kind.is_empty()
         || subtype.is_empty()
-        || subtype.contains('/')
-        || mime.contains(',')
-        || mime.contains(char::is_whitespace)
+        || !kind.chars().all(media_token)
+        || !subtype.chars().all(media_token)
         || mime.starts_with("text/")
         || mime.starts_with("multipart/")
         || mime.ends_with("json")
@@ -215,6 +247,13 @@ mod tests {
             Some("video/mp4; codecs=\"avc1,mp4a\""),
             Some("identity")
         ));
+        assert!(valid_body(
+            Some("video/mp4; codecs=\"avc1,mp4a\"; note=\"a\\\",audio/mp4\""),
+            None
+        ));
+        assert!(!valid_body(Some("video/mp4; codecs=\"avc1,mp4a"), None));
+        assert!(!valid_body(Some("video/mp4; profile=main,video/mp4"), None));
+        assert!(!valid_body(Some("video/mp4; note=\"a,b\",audio/aac"), None));
         assert!(!valid_body(Some("video/mp4"), Some("gzip")));
         assert!(valid_body(Some("application/octet-stream"), None));
     }

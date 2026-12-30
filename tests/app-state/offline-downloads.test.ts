@@ -704,6 +704,7 @@ test('full and resumed downloads reject playlists, encoded responses and ambiguo
     ['Content-Type', 'application/vnd.apple.mpegurl'], ['Content-Type', 'application/dash+xml'],
     ['Content-Type', 'audio/x-scpls'], ['Content-Type', 'multipart/byteranges; boundary=a'],
     ['Content-Type', 'video/mp4; charset=UTF-8, text/html'], ['Content-Encoding', 'gzip'],
+    ['Content-Type', 'video/mp4; codecs="avc1,mp4a", audio/mp4'], ['Content-Type', 'video/mp4; codecs="avc1,mp4a'],
     ['Last-Modified', 'Sun, 06 Nov 1994 08:49:37 GMT, Sun, 06 Nov 1994 08:49:38 GMT'],
   ] as const) {
     for (const bytes of [0, 3]) {
@@ -715,6 +716,11 @@ test('full and resumed downloads reject playlists, encoded responses and ambiguo
   }
   const ambiguous = full('bytes', '"one", "two"');
   await assert.rejects(openDownloadBody(async () => ambiguous, { bytes: 0, total: null, validator: null }, t.signal), /response/);
+  const quoted = full('bytes');
+  quoted.headers.set('Content-Type', 'video/mp4; codecs="avc1,mp4a"; note="a\\",audio/mp4"');
+  const download = await openDownloadBody(async () => quoted, { bytes: 0, total: null, validator: null }, t.signal);
+  assert.equal(download.contentType, 'video/mp4');
+  await download.body.cancel();
 });
 
 test('pause and restart do not wait for a late open or a stalled transport cleanup', { timeout: 5000 }, async t => {
