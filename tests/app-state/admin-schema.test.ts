@@ -998,7 +998,9 @@ test('TV opens the authorized legacy document as native fields and merges an edi
     switch (path) {
       case '/Auth/Keys': return Response.json([]);
       case '/System/Info/Public': return Response.json({ Id: 'server' });
-      case '/web/ConfigurationPages': return Response.json([{ PluginId: id, Name: 'example' }]);
+      case '/Plugins/' + id + '/ConfigurationPages':
+        assert.equal(new URL(String(url)).search, '?installedDigest=' + 'a'.repeat(64) + '&enabled=true');
+        return Response.json([{ Name: 'example', DisplayName: 'Example', ContentType: 'text/html', ResourceOnly: false }]);
       case '/Plugins': return Response.json([{ Id: id, Name: 'Example', NodePackage: { extensions: ['configurationPage'], id: 'example', version: '1.0.0', enabled: true, digest: 'a'.repeat(64) } }]);
       case '/Plugins/' + id + '/Configuration': {
         assert.equal(new URL(String(url)).search, '');
@@ -1023,5 +1025,6 @@ test('TV opens the authorized legacy document as native fields and merges an edi
   const saved = await hub.saveAdminView(slotId, view.revision, { Name: 'New' });
   assert.deepEqual(saved.values, { Name: 'New', Enabled: false });
   await assert.rejects(hub.loadAdminView(slotId, 'html:' + id + ':missing', 'form'), /forbidden/);
-  assert.equal(requests.includes('/web/ConfigurationPage'), false);
+  assert.ok(requests.includes('/Plugins/' + id + '/ConfigurationPages'));
+  assert.ok(!requests.some(path => path.startsWith('/web/') || path.endsWith('/ConfigurationPage')));
 });

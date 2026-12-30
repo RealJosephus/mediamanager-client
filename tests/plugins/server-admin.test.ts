@@ -1145,7 +1145,9 @@ test('declared settings keep private fields in the source, mask custom credentia
   await assert.rejects(session.saveAdminState({ Limit: 2 }, cleared.baselineSnapshot), /configuration-changed/);
   replace = false;
   assert.equal(writes, 3);
-  await assert.rejects(session.saveAdminState({ 'restoreDefault:Pass': true }, cleared.baselineSnapshot), /forbidden/);
+  const updated = await session.loadAdminState(page);
+  await assert.rejects(session.saveAdminState({ 'restoreDefault:Pass': true }, updated.baselineSnapshot), /forbidden/);
+  assert.equal(writes, 3);
   for (const invalid of [['Internal'], ['Pass', 'Pass']]) {
     node.overriddenSettings = invalid;
     await assert.rejects(session.loadAdminState(page), /response/);
