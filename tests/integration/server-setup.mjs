@@ -768,7 +768,16 @@ async function blankSetup(t, later) {
   const originalVideo = await readFile(join(media, file));
   await field('Library name').fill('Films');
   await button('Add library').click();
-  await button('Save changes').click();
+  const [inventoryResponse] = await Promise.all([
+    page.waitForResponse(item => {
+      const url = new URL(item.url());
+      return url.pathname === '/Items' && url.searchParams.get('EnableTotalRecordCount') === 'true'
+        && url.searchParams.has('ParentId');
+    }),
+    button('Save changes').click(),
+  ]);
+  assert.ok(inventoryResponse.ok());
+  assert.equal(new URL(inventoryResponse.url()).searchParams.get('Filters'), 'IsNotFolder');
   await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
   const found = steps.getByText(/Scan complete · Media found · 1/);
   for (let attempt = 0; attempt < 30 && !await found.count(); attempt++) {

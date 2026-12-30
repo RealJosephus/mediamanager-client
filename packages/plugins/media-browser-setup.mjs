@@ -502,7 +502,9 @@ export async function setupServer({ request, info, family, tr, target, step, cho
             : tr('Scan interrupted. Check the library and run the scan again after signing in.'));
         else summary.push(tr('Library scan requested.'));
         if (row?.ItemId) {
-          const query = new URLSearchParams({ ParentId: row.ItemId, Recursive: 'true', IsFolder: 'false',
+          // IsFolder is a response property. The Items API takes a filter
+          // to exclude the physical directory from a recursive result.
+          const query = new URLSearchParams({ ParentId: row.ItemId, Recursive: 'true', Filters: 'IsNotFolder',
             Limit: '1', EnableTotalRecordCount: 'true' });
           const count = (await read('Items?' + query, signal))?.TotalRecordCount;
           if (!Number.isSafeInteger(count) || count < 0) throw Error('response');
