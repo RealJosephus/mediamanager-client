@@ -674,6 +674,58 @@ test('database-only SSH delivery is opt-in and bound to the receiver advertised 
   }
 });
 
+test('a private installation needs its own receiver, explicit file consent and a matching full receipt', async () => {
+  const signal = new AbortController().signal;
+  for (const scenario of ['normal', 'wrong-plan', 'wrong-receipt', 'wrong-output', 'database']) {
+    const id = randomUUID(), serverId = randomUUID(), output = '/private/received';
+    const full = scenario !== 'database', receiver = full ? 'private-host' : 'database-host';
+    let sent = false;
+    const flow = migrationFlow({ guideTopic: 'to-jellyfin', address: 'https://library.invalid', locale: 'en-US' }, async body => {
+      if (body.action === 'status') return sent ? { id, direction: 'to-jellyfin', state: 'done',
+        receipt: { verified: true, serverId, receiver, streamSha256: 'a'.repeat(64), output: scenario === 'wrong-output' ? '/other' : output,
+          ...full && scenario !== 'wrong-receipt' ? { wholeInstance: true, generation: 'f'.repeat(64), sent: 5, reused: 73 }
+            : { databaseOnly: true } } }
+        : { state: 'idle', workspace: '/local', instanceReceiver: 'private-host', receiver: 'database-host' };
+      if (body.action === 'review') {
+        assert.equal(body.receiver, full ? 'instance' : true);
+        assert.ok(!['name', 'delivery', 'output', 'source'].some(key => key in body));
+        return { id, plan: { direction: body.direction, serverId, output, receiver, source: '/source',
+          availableBytes: '10485760', wholeInstance: full && scenario !== 'wrong-plan', resuming: full,
+          embyAccounts: [], managerAccounts: [] } };
+      }
+      if (body.action === 'acknowledge') return { state: 'idle' };
+      assert.equal(body.action, 'execute');
+      assert.equal(body.transferInstance, full ? true : undefined);
+      assert.equal(body.transfer, full ? undefined : true);
+      sent = true;
+      return { id, direction: 'to-jellyfin', state: 'running' };
+    });
+    const page = await flow.submit({ location: 'transfer', target: 'docker', source: 'host', storage: 'mount' }, signal);
+    assert.ok(validateUiSchema(page.schema).valid);
+    assert.equal(defaultValuesForSchema(page.schema).delivery, 'local');
+    const choose = () => flow.submit({ delivery: full ? 'instance' : 'database', name: 'unused' }, signal);
+    if (scenario === 'wrong-plan') { await assert.rejects(choose(), /response/); continue; }
+    const review = await choose();
+    assert.ok(validateUiSchema(review.schema).valid);
+    assert.equal(review.description.includes('check the existing files'), full);
+    assert.equal(review.description.includes('only the database'), !full);
+    const consent = { confirm: true, transfer: !full, transferInstance: full };
+    assert.match((await flow.submit({ confirm: true, transfer: full, transferInstance: !full }, signal)).description,
+      /Confirm the SSH destination/);
+    assert.equal(sent, false);
+    await flow.submit(consent, signal);
+    assert.ok(sent);
+    if (scenario.startsWith('wrong-')) { await assert.rejects(flow.submit({}, signal), /response/); continue; }
+    const result = await flow.submit({}, signal);
+    assert.equal(result.title, 'Verification complete');
+    if (full) {
+      assert.match(result.description, /Verified files reused · 73/);
+      assert.match(result.description, /--datadir\n\/private\/received\/instance\/data/);
+    } else assert.match(result.description, /only the database/);
+    await flow.dispose();
+  }
+});
+
 test('Emby review hides private evidence and distinguishes follow-ups without an extra account prompt', async () => {
   const signal = new AbortController().signal;
   const counts = { conflict: 0, missing: 0, external: 0, 'origin-only': 0, 'requires-action': 1, retained: 0, inferred: 0 };
@@ -1564,7 +1616,11 @@ test('production setup from the client survives a stopped database export and a 
         await page.getByRole('option', { name: 'Between computers' }).click();
       }
       await button('Continue').click();
-      if (receiver) {
+      if (receiver?.wholeInstance) {
+        await steps.getByRole('button', { name: /Destination.*On the selected server/ }).click();
+        await page.getByRole('option', { name: /Full Jellyfin installation.*isolated-receiver/ }).click();
+        assert.equal(await steps.getByLabel('New folder', { exact: true }).count(), 0);
+      } else if (receiver) {
         const remote = steps.getByRole('switch', { name: /Build the database on the SSH receiver/ });
         assert.equal(await remote.getAttribute('aria-checked'), 'false');
         await remote.click();
@@ -1607,6 +1663,11 @@ test('production setup from the client survives a stopped database export and a 
         const plan = await steps.innerText();
         assert.ok(plan.includes('isolated-receiver') && plan.includes(receiver.output));
         await assert.rejects(readFile(receiver.output), { code: 'ENOENT' });
+        if (receiver.wholeInstance) {
+          assert.match(plan, /accounts, configuration, artwork, cache, logs, plugins and private databases/);
+          assert.doesNotMatch(plan, /only the database/);
+          await setupScreen(page, 'jellyfin-ssh-review');
+        }
         await steps.getByRole('switch', { name: /I approve sending/ }).click();
       }
       if (!receiver) {
@@ -1696,11 +1757,37 @@ test('production setup from the client survives a stopped database export and a 
       assert.ok(await steps.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
       if (receiver) {
         assert.match(await steps.innerText(), /SHA-256 · [0-9a-f]{64}/);
-        const db = new DatabaseSync(receiver.output, { readOnly: true });
+        const target = join(receiver.output, 'instance');
+        if (receiver.wholeInstance) {
+          assert.match(await steps.innerText(), /Files sent · [1-9]\d*/);
+          assert.ok((await steps.innerText()).includes(join(target, 'data')));
+          for (const file of ['config/network.xml', 'data/data/device.txt', 'data/data/extension/private.db'])
+            assert.deepEqual(await readFile(join(target, file)), await readFile(join(root, file)));
+          assert.match(await readFile(join(target, 'config/system.xml'), 'utf8'), /Studio/);
+          await setupScreen(page, 'jellyfin-ssh-done');
+        }
+        const db = new DatabaseSync(receiver.wholeInstance ? join(target, 'data/data/jellyfin.db') : receiver.output, { readOnly: true });
         try {
           assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
           const user = db.prepare('SELECT Id FROM Users WHERE Username = ?').get(owner);
           assert.equal(user.Id.replaceAll('-', '').toLowerCase(), userId.replaceAll('-', '').toLowerCase());
+          if (receiver.wholeInstance) {
+            const paths = db.prepare('SELECT Path FROM BaseItems WHERE Type=? AND Name=?')
+              .all('MediaBrowser.Controller.Entities.CollectionFolder', 'Archive');
+            assert.deepEqual(paths.map(row => row.Path), [join(target, 'data/root/default/Archive')]);
+            const state = db.prepare('SELECT IsFavorite,PlaybackPositionTicks FROM UserData WHERE UserId=? AND lower(replace(ItemId,?,?))=?');
+            for (const [item, position] of [[savedMovie, ticks], [episode, episodeTicks]]) {
+              const rows = state.all(user.Id, '-', '', item.Id.replaceAll('-', '').toLowerCase());
+              assert.ok(rows.some(row => row.PlaybackPositionTicks === position && (item !== savedMovie || row.IsFavorite === 1)));
+            }
+            const images = db.prepare('SELECT Path FROM BaseItemImageInfos WHERE Path IS NOT NULL').all();
+            assert.ok(images.length > 0);
+            for (const { Path } of images) {
+              const file = Path.replace(/^%MetadataPath%/i, join(target, 'data/metadata'));
+              assert.ok(file.startsWith(join(target, 'data/metadata') + '/'), file);
+              assert.deepEqual(await readFile(file), await readFile(join(root, file.slice(target.length))));
+            }
+          }
         } finally { db.close(); }
         return receiver.output;
       }
@@ -1781,6 +1868,10 @@ test('production setup from the client survives a stopped database export and a 
   // Run the independent transfer before handing off the local installation.
   const receiver = await receiverFixture(t, seed.serverId);
   await guided('to-jellyfin', 'ssh', undefined, receiver);
+  await mkdir(join(root, 'data/data/extension'));
+  await writeFile(join(root, 'data/data/extension/private.db'), Buffer.from([0, 0x7f, 0xff, 13, 10]));
+  const whole = await receiverFixture(t, seed.serverId, [{ root: films }, { root: extras, allowEmpty: true }, { root: series }]);
+  await guided('to-jellyfin', 'ssh-complete', undefined, whole);
   const native = await guided('to-jellyfin', 'native');
   // Inspect the persisted identity before a scan can replace the record.
   // Its configuration moved with the instance. Its media did not move.

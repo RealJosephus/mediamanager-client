@@ -6,20 +6,23 @@ import { join } from 'node:path';
 
 // Like OpenSSH's own regression harness, use sshd in inetd mode. Each
 // connection has real host and user authentication without opening a port.
-export async function receiverFixture(t, serverId) {
+export async function receiverFixture(t, serverId, libraries) {
   // StrictModes checks every ancestor of authorized_keys back to the
   // account's home. A private subdirectory of world-writable /tmp fails.
   const root = await mkdtemp(join(userInfo().homedir, '.mm-receiver-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const cli = join(process.env.MEDIAMANAGER_SERVER_ROOT, 'tools/database/stream-jellyfin.ts');
-  const output = join(root, 'returned.db'), config = join(root, 'config');
+  const output = join(root, libraries ? 'returned-server' : 'returned.db'), config = join(root, 'config');
   for (const value of [root, cli, process.execPath, serverId, userInfo().username]) assert.match(value, /^[a-zA-Z0-9_./-]+$/);
   for (const name of ['host', 'transfer'])
     execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(root, name)]);
   const key = name => readFile(join(root, name + '.pub'), 'utf8');
   await writeFile(join(root, 'authorized_keys'), 'restrict ' + await key('transfer'), { mode: 0o600 });
   await writeFile(join(root, 'known_hosts'), 'isolated-receiver ' + await key('host'), { mode: 0o600 });
-  const receiver = [process.execPath, cli, 'receiver', '--expect-server-id', serverId, '--output', output].join(' ');
+  const approved = join(root, 'mounts.json');
+  if (libraries) await writeFile(approved, JSON.stringify(libraries), { mode: 0o600 });
+  const receiver = [process.execPath, cli, libraries ? 'instance-receiver' : 'receiver',
+    '--expect-server-id', serverId, '--output', output, ...libraries ? ['--libraries', approved] : []].join(' ');
   await writeFile(join(root, 'sshd_config'), [
     'HostKey ' + join(root, 'host'), 'AuthorizedKeysFile ' + join(root, 'authorized_keys'),
     'AllowUsers ' + userInfo().username, 'StrictModes yes', 'AuthenticationMethods publickey', 'PasswordAuthentication no',
@@ -40,6 +43,7 @@ export async function receiverFixture(t, serverId) {
   assert.equal(hello.output, output);
   assert.equal(hello.serverId, serverId);
   assert.equal(closed.review, true);
-  return { output, environment: { MEDIAMANAGER_MIGRATION_SSH_CONFIG: config,
-    MEDIAMANAGER_MIGRATION_SSH_RECEIVER: 'isolated-receiver' } };
+  if (libraries) assert.deepEqual(hello.libraries, libraries.map(row => row.root));
+  return { output, wholeInstance: !!libraries, environment: { MEDIAMANAGER_MIGRATION_SSH_CONFIG: config,
+    [libraries ? 'MEDIAMANAGER_MIGRATION_SSH_INSTANCE_RECEIVER' : 'MEDIAMANAGER_MIGRATION_SSH_RECEIVER']: 'isolated-receiver' } };
 }
