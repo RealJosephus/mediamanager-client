@@ -311,14 +311,23 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         if (!firstRun && target.remote && values.remote !== true)
           return outcome(data, tr('Approve remote access to switch, or turn off the restart option to keep the current server.'), true);
         if (typeof target.serverId !== 'string' || !target.serverId) throw Error('response');
-        const reply = await send({ action: 'activate', id: running, serverId: target.serverId,
-          confirm: true, remote: target.remote === true && (firstRun || values.remote === true) }, signal);
-        if (reply.problem === 'mounts')
+        let reply;
+        try {
+          reply = await send({ action: 'activate', id: running, serverId: target.serverId,
+            confirm: true, remote: target.remote === true && (firstRun || values.remote === true) }, signal);
+        } catch (error) {
+          if (signal.aborted || !firstRun || !probe ||
+            error instanceof Error && ['forbidden', 'unauthorized'].includes(error.message)) throw error;
+          // A restart may race the response. Probe the original address only.
+          // A retry must never issue a second activation on its own.
+        }
+        if (reply?.problem === 'mounts')
           return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
-        if (reply.id !== running || reply.state !== 'switching') return outcome(data, reason(reply.problem));
+        if (reply && (reply.id !== running || reply.state !== 'switching')) return outcome(data, reason(reply.problem));
         completed = '';
         const next = show(4, 'Switch requested', [tr('Reconnect after restart and check the server ID before using the library.'),
-          signIn(result.restoredServerId), actions, ...details]);
+          signIn(result.restoredServerId), actions, ...details,
+          tr('Keep both instances. Before switching back, save changes made since the switch.')]);
         if (!firstRun || !probe) return next;
         switching = { expected: target.serverId, page: next, attempts: 0 };
         return reconnect(next);
@@ -690,10 +699,22 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       const state = await probe(current.expected, signal).catch(() => undefined);
       if (signal.aborted) throw Error('aborted');
       if (state === 'ready') return { title: tr('Verification complete'), returnToSignIn: true };
-      if (state === 'other' || ++current.attempts >= 20) return current.page;
+      if (state === 'other' || ++current.attempts >= 20) {
+        const message = state === 'other'
+          ? tr('This address is serving a different server or setup is incomplete. Do not enter your password.')
+          : tr('The new server could not be verified. Check its address and port before signing in.');
+        return show(4, 'Review on the server', [message, current.page.description ?? ''], [], 'Check progress', async (_, next) => {
+          current.attempts = 0;
+          return poll(next);
+        });
+      }
       if (state === 'previous' && current.attempts > 2) {
         const previous = await status(signal);
         if (previous.state === 'failed' && previous.problem !== 'active') return outcome(previous);
+        if (previous.state === 'done' && previous.activation?.serverId === current.expected) {
+          switching = undefined;
+          return outcome(previous, tr('The current server is unchanged.'));
+        }
       }
       return reconnect(current.page);
     }

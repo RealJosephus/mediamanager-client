@@ -259,7 +259,7 @@ test('resuming a partially configured instance requires review and keeps the ori
 
 test('a first import returns to sign-in only after the same address serves the reviewed identity', async () => {
   const ticket = 'a'.repeat(36);
-  for (const result of ['verified', 'wrong-server', 'wrong-product', 'unconfigured', 'disconnected']) {
+  for (const result of ['verified', 'lost-response', 'wrong-server', 'wrong-product', 'unconfigured', 'disconnected']) {
     const remote = result === 'wrong-product';
     let switching = false;
     const actions: string[] = [];
@@ -289,6 +289,7 @@ test('a first import returns to sign-in only after the same address serves the r
       assert.deepEqual(body, { action: 'activate', id: 'review', serverId: 'destination', confirm: true, remote,
         direction: 'from-jellyfin', startupServerId: 'blank', ticket });
       switching = true;
+      if (result === 'lost-response') throw Error('restarting');
       return Response.json({ id: 'review', state: 'switching' });
     });
     const connection = await manager(ctx);
@@ -304,8 +305,18 @@ test('a first import returns to sign-in only after the same address serves the r
     assert.ok(page.pollIntervalMs);
     assert.ok(connection.poll);
     const next = await connection.poll(AbortSignal.timeout(2000));
-    assert.equal(next.returnToSignIn, result === 'verified' ? true : undefined);
+    assert.equal(next.returnToSignIn, result === 'verified' || result === 'lost-response' ? true : undefined);
     assert.equal(!!next.pollIntervalMs, result === 'disconnected');
+    if (result === 'disconnected') {
+      let stalled = next;
+      for (let i = 1; i < 20; i++) stalled = await connection.poll(AbortSignal.timeout(2000));
+      assert.match(stalled.description!, /could not be verified/);
+      assert.equal(stalled.pollIntervalMs, undefined);
+      assert.ok((await connection.submit({}, AbortSignal.timeout(2000))).pollIntervalMs);
+    } else if (!next.returnToSignIn) {
+      assert.match(next.description!, /Do not enter your password/);
+      assert.equal(next.submitLabel, 'Check progress');
+    }
     await connection.dispose?.();
     assert.deepEqual(actions, ['status', 'activate']);
     assert.deepEqual(await ctx.storage.listKeys(), []);
