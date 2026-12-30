@@ -110,7 +110,7 @@ export async function checkEmptySetup(browser, base) {
 
 // A fresh browser must recover the position from the server. No local
 // session, previous page state or cached player can supply the answer.
-export async function resumeMovie(browser, url, password, user, movie, ticks, step, { play = true, inspectDetails, caption } = {}) {
+export async function resumeMovie(browser, url, password, user, movie, ticks, step, { play = true, inspectDetails, caption, series } = {}) {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(20000);
   const control = name => page.getByRole('button', { name, exact: true });
@@ -136,19 +136,25 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
     const listings = [];
     function listResult(request, status) {
       const { pathname, searchParams } = new URL(request.url());
-      if (request.method() === 'GET' && /\/Items$/.test(pathname) && searchParams.get('IncludeItemTypes') === 'Movie' &&
+      if (request.method() === 'GET' && /\/Items$/.test(pathname) && searchParams.get('IncludeItemTypes') === (series ? 'Series' : 'Movie') &&
         searchParams.get('SortBy') === 'PremiereDate,SortName') listings.push(status);
     }
     page.on('response', response => listResult(response.request(), response.status()));
     page.on('requestfailed', request => listResult(request, 'failed'));
     await librarySettings(page, 1).waitFor();
     await control('Library').click();
-    await control('All movies').click();
-    try { await libraryCard(page, movie.Name).click(); }
+    await control(series ? 'TV shows' : 'All movies').click();
+    try {
+      await libraryCard(page, series ?? movie.Name).click();
+      if (series) {
+        await page.locator('.season-grid').getByRole('button', { name: /Season 1/ }).click();
+        await page.locator('.detail-episode .episode-link').filter({ hasText: movie.Name }).click();
+      }
+    }
     catch (error) {
-      await setupScreen(page, step + '-library-interrupted', 'Locate the imported movie', 'body');
+      await setupScreen(page, step + '-library-interrupted', 'Locate the imported video', 'body');
       const retryOffered = await control('Retry').count() > 0;
-      throw new Error('Unable to open the imported movie. ' + JSON.stringify({ step, listings, retryOffered }), { cause: error });
+      throw new Error('Unable to open the imported video. ' + JSON.stringify({ step, listings, retryOffered }), { cause: error });
     }
     const resume = control('Resume playback');
     const seconds = ticks / 10_000_000;

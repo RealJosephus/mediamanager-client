@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { extname, join } from 'node:path';
 
 const title = 'Winter crossings';
 const episodeNames = [['Harbour', 'Open water', 'Landfall'], ['The lighthouse']];
@@ -18,7 +18,7 @@ export async function makeSeriesFixture(directory, movie) {
     for (const [position, name] of names.entries()) {
       const number = position + 1;
       const episode = join(folder, title + ' S0' + season + 'E0' + number);
-      await copyFile(movie, episode + '.mp4');
+      await copyFile(movie, episode + extname(movie));
       await writeFile(episode + '.nfo', '<episodedetails><title>' + name + '</title><season>' + season +
         '</season><episode>' + number + '</episode><aired>2025-0' + season + '-0' + number +
         '</aired><lockdata>true</lockdata></episodedetails>');

@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
+import { makeSeriesFixture } from './series.mjs';
 import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
 import { handoffCategory, watchHandoff } from './handoff-space.mjs';
@@ -1252,7 +1253,8 @@ test('production setup from the client survives a stopped database export and a 
   const first = schema(), second = schema();
   const film = join(films, 'Blue Lake (2026).webm'), subtitle = join(films, 'Blue Lake (2026).en.srt');
   const ticks = 150 * 10_000_000;
-  let savedMovie, played;
+  const episodeTicks = 80 * 10_000_000;
+  let savedMovie, played, episode, episodeStop;
   // Match examples against an allowlist, then run fixed npm tasks without a shell.
   function transfer(id, task, args, name) {
     const pg = ['--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', 'media'];
@@ -1428,19 +1430,29 @@ test('production setup from the client survives a stopped database export and a 
           '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', '360', '-c:v', 'libvpx', '-deadline', 'realtime',
           '-cpu-used', '5', '-b:v', '128k', '-g', '12', '-c:a', 'libopus', film]);
         await writeFile(subtitle, '1\r\n00:02:29,000 --> 00:02:43,000\r\nCrossing the lake.\r\n');
+        await makeSeriesFixture(series, film);
         const headers = { Authorization: 'MediaBrowser Token="' + session.AccessToken + '"' };
         assert.ok((await fetch(url + '/Library/Refresh', { headers, method: 'POST' })).ok);
         for (let attempt = 0; attempt < 75; attempt++) {
-          const result = await fetch(url + '/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path,MediaStreams', { headers });
+          const result = await fetch(url + '/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=Path,MediaStreams', { headers });
           assert.ok(result.ok);
-          const found = (await result.json()).Items.find(row => row.Path === film);
-          if (found?.RunTimeTicks > ticks && found.MediaStreams?.some(s => s.IsExternal && s.Type === 'Subtitle')) {
+          const items = (await result.json()).Items;
+          const found = items.find(row => row.Path === film);
+          episode = items.find(row => row.Type === 'Episode' && row.Name === 'Harbour' && row.SeriesName === 'Winter crossings');
+          if (episode?.RunTimeTicks > episodeTicks && found?.RunTimeTicks > ticks && found.MediaStreams?.some(s => s.IsExternal && s.Type === 'Subtitle')) {
             savedMovie = found;
             break;
           }
           await page.waitForTimeout(400);
         }
         assert.ok(savedMovie?.Id, 'The library must index both the movie and its external subtitles before export');
+        assert.ok(episode?.Id && episode.Id !== savedMovie.Id);
+        assert.equal(episode.IndexNumber, 1);
+        const progress = await fetch(url + '/UserItems/' + episode.Id + '/UserData', {
+          headers: { ...headers, 'Content-Type': 'application/json' }, method: 'POST',
+          body: JSON.stringify({ Played: false, PlaybackPositionTicks: episodeTicks }) });
+        assert.equal(progress.status, 200);
+        assert.equal((await progress.json()).PlaybackPositionTicks, episodeTicks);
         const poster = execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'color=blue:size=180x270',
           '-frames:v', '1', '-threads', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1']);
         const uploaded = await fetch(url + '/Items/' + savedMovie.Id + '/Images/Primary', {
@@ -1453,6 +1465,8 @@ test('production setup from the client survives a stopped database export and a 
         assert.equal((await favorite.json()).PlaybackPositionTicks, ticks);
       } else if (played) {
         await resumeMovie(browser, url, password, session.User, savedMovie, played, 'jellyfin-reopened', { play: false });
+        await resumeMovie(browser, url, password, session.User, episode, episodeStop, 'jellyfin-show-reopened',
+          { play: false, series: episode.SeriesName });
       }
       assert.deepEqual(errors, []);
     } finally {
@@ -1746,6 +1760,9 @@ test('production setup from the client survives a stopped database export and a 
           },
         });
         assert.ok(played > ticks);
+        episodeStop = await resumeMovie(browser, base, password, login.User, episode, episodeTicks, 'jellyfin-show',
+          { series: episode.SeriesName });
+        assert.ok(episodeStop > episodeTicks);
         completed = true;
         return next;
       }
@@ -1780,8 +1797,6 @@ test('production setup from the client survives a stopped database export and a 
   // The Classics library stays intentionally empty. The TV volume is
   // unplugged while setup imports the catalog and returned after restart.
   await rename(series, series + '-offline');
-  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=6',
-    '-t', '3', '-c:v', 'libvpx', join(series + '-offline', 'Harbour S01E01.webm')]);
   const third = await guided('from-jellyfin', 'third', native);
   environment.MEDIAMANAGER_INSTANCE = third.instancePath;
   await assert.rejects(readFile(join(environment.MEDIAMANAGER_INSTANCE, 'data/data/jellyfin.db')), { code: 'ENOENT' });
