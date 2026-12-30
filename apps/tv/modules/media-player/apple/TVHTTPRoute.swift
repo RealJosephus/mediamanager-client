@@ -80,6 +80,10 @@ final class TVNetworkProtocol: URLProtocol, URLSessionDataDelegate, @unchecked S
     private let route = TVHTTPRoute.current
     private let lock = NSLock()
     private var active: URLSession?
+    // URLSession invokes our delegate on a private queue. Deliver protocol
+    // events on the client's loading loop, where a followed redirect can
+    // stop this instance before the old response or EOF is forwarded.
+    private var deliver: (@escaping @Sendable () -> Void) -> Void = { $0() }
 
     static func configuration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
@@ -104,6 +108,11 @@ final class TVNetworkProtocol: URLProtocol, URLSessionDataDelegate, @unchecked S
         guard let url = request.url else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
+        }
+        let loop = RunLoop.current
+        if let mode = loop.currentMode {
+            let modes: [RunLoop.Mode] = mode == .default ? [.default] : [mode, .default]
+            deliver = { action in loop.perform(inModes: modes, block: action) }
         }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -147,25 +156,34 @@ final class TVNetworkProtocol: URLProtocol, URLSessionDataDelegate, @unchecked S
         // fetch redirect=manual and host-side plugin authorization checks.
         // A declined redirect still needs the original 3xx response and
         // body. When it follows, the parent retires this load itself.
-        if live { client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: response) }
-        completionHandler(nil)
+        deliver { [self] in
+            if live { client?.urlProtocol(self, wasRedirectedTo: request, redirectResponse: response) }
+            // The child must never contact the redirect target itself.
+            completionHandler(nil)
+        }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        guard live else { completionHandler(.cancel); return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        completionHandler(.allow)
+        deliver { [self] in
+            guard live else { completionHandler(.cancel); return }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            completionHandler(live ? .allow : .cancel)
+        }
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        if live { client?.urlProtocol(self, didLoad: data) }
+        deliver { [self] in
+            if live { client?.urlProtocol(self, didLoad: data) }
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let session = retire() else { return }
-        defer { session.finishTasksAndInvalidate() }
-        if let error { client?.urlProtocol(self, didFailWithError: error) }
-        else { client?.urlProtocolDidFinishLoading(self) }
+        deliver { [self] in
+            guard let session = retire() else { return }
+            defer { session.finishTasksAndInvalidate() }
+            if let error { client?.urlProtocol(self, didFailWithError: error) }
+            else { client?.urlProtocolDidFinishLoading(self) }
+        }
     }
 }

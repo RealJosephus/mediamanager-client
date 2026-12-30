@@ -81,15 +81,16 @@ final class MediaDownloadTests: XCTestCase {
         wait(for: [hello], timeout: 15)
         socket.close()
 
-        func fetch(_ url: URL, accepted: Bool) {
+        func fetch(_ url: URL, accepted: Bool, destination: URL? = nil) {
             let done = expectation(description: url.host ?? "")
             var request = URLRequest(url: url)
             request.setValue("Basic untrusted", forHTTPHeaderField: "Proxy-Authorization")
             session.dataTask(with: request) { data, response, error in
                 if accepted {
-                    XCTAssertNil(error)
-                    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-                    XCTAssertEqual(data, expected)
+                    XCTAssertNil(error, url.path)
+                    XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, url.path)
+                    XCTAssertEqual(response?.url, destination ?? url)
+                    XCTAssertEqual(data, expected, url.path)
                 } else {
                     XCTAssertNotNil(error)
                     XCTAssertNil(response)
@@ -101,17 +102,20 @@ final class MediaDownloadTests: XCTestCase {
         let delivery = try XCTUnwrap(URL(string: "https://tv-proxy.invalid/delivery"))
         let manual = URLSession(configuration: config, delegate: ManualRedirects(), delegateQueue: nil)
         defer { manual.invalidateAndCancel() }
-        let reviewed = expectation(description: "source plugin receives the original redirect for authorization")
-        manual.dataTask(with: delivery) { data, response, error in
-            XCTAssertNil(error)
-            let redirect = response as? HTTPURLResponse
-            XCTAssertEqual(redirect?.statusCode, 302)
-            XCTAssertEqual(redirect?.value(forHTTPHeaderField: "Location"), "/complete")
-            XCTAssertEqual(data, Data("review".utf8))
-            reviewed.fulfill()
-        }.resume()
-        wait(for: [reviewed], timeout: 15)
-        fetch(delivery, accepted: true)
+        for _ in 0..<5 {
+            let reviewed = expectation(description: "source plugin receives the original redirect for authorization")
+            manual.dataTask(with: delivery) { data, response, error in
+                XCTAssertNil(error)
+                let redirect = response as? HTTPURLResponse
+                XCTAssertEqual(redirect?.url, delivery)
+                XCTAssertEqual(redirect?.statusCode, 302)
+                XCTAssertEqual(redirect?.value(forHTTPHeaderField: "Location"), "/complete")
+                XCTAssertEqual(data, Data("review".utf8))
+                reviewed.fulfill()
+            }.resume()
+            wait(for: [reviewed], timeout: 15)
+            fetch(delivery, accepted: true, destination: complete)
+        }
         fetch(complete, accepted: true)
         fetch(try XCTUnwrap(URL(string: "https://tv-mismatch.invalid/complete")), accepted: false)
         TVHTTPRoute.replace(.direct)
