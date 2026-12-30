@@ -313,7 +313,7 @@ export function createLibraryHub(
   const disabling = new Set<string>();
   const sourceRevisions = new Map<string, symbol>();
   let preferenceRevision = 0;
-  const negotiating = new Map<Promise<LibraryStream>, string>();
+  const negotiating = new Map<Promise<LibraryStream>, { slotId: string; tuner?: AbortController }>();
   const adminSnapshots = new Map<string, { revision: string; state: SourceAdminState; presentation?: 'form'; account: boolean;
     directories: AdminPathGrants; preview?: AdminPreview; running?: { actionId: string; controller?: AbortController } }>();
   const adminAccess = new Map<string, symbol>();
@@ -1137,8 +1137,15 @@ export function createLibraryHub(
     active?.controller.abort();
   }
 
+  function cancelTuning(slotId?: string) {
+    for (const attempt of negotiating.values()) {
+      if (slotId === undefined || attempt.slotId === slotId) attempt.tuner?.abort();
+    }
+  }
+
   function revokePersonalAccess(slotId: string, keepReview = false) {
     if (!keepReview) accessReviews.get(slotId)?.controller.abort();
+    cancelTuning(slotId);
     for (const binding of playbackSessions.values()) {
       if (binding.slotId === slotId) binding.access?.abort();
     }
@@ -1539,7 +1546,7 @@ export function createLibraryHub(
   }
 
   async function drainNegotiations(slotId: string) {
-    await Promise.allSettled(Array.from(negotiating, ([pending, id]) => id === slotId ? pending : undefined));
+    await Promise.allSettled(Array.from(negotiating, ([pending, attempt]) => attempt.slotId === slotId ? pending : undefined));
   }
 
   function retire(runtime: SlotRuntime, keepReview = false) {
@@ -1755,6 +1762,7 @@ export function createLibraryHub(
       music?: boolean;
       musicEdition?: string;
       signal?: AbortSignal;
+      tuner?: AbortController;
       watchFor?: (stream: SourcePreparedStream) => PlaybackBinding['watch'];
     } = {}) {
     if (session.playbackAllowed === false) throw new Error('forbidden');
@@ -1769,6 +1777,7 @@ export function createLibraryHub(
       await grant.verify();
       if (!grant.current()) throw new Error('forbidden');
       options.signal?.throwIfAborted();
+      options.tuner?.signal.throwIfAborted();
       const prepared = await prepare(tier);
       const authorized = await grant.verify().then(() => true, () => false);
       if (typeof prepared?.id !== 'string' || !prepared.id.trim()) throw new Error('response');
@@ -1782,7 +1791,7 @@ export function createLibraryHub(
       const mismatch = options.musicEdition && stream.mediaSourceId !== options.musicEdition
         || qualityId !== undefined && (stream.selectedQualityId !== qualityId || !Array.isArray(stream.qualities)
           || stream.qualities.filter(option => option?.id === qualityId).length !== 1);
-      if (options.signal?.aborted || !authorized || !grant.current() || !currentStream(stream) || mismatch) {
+      if (options.signal?.aborted || options.tuner?.signal.aborted || !authorized || !grant.current() || !currentStream(stream) || mismatch) {
         if (disabling.has(runtime.slot.pluginId) && runtimes.get(slotId) === runtime) {
           // The disable transaction owns stop/retry. Keep only the report target,
           // without publishing an address or recording a watch mutation.
@@ -1814,7 +1823,7 @@ export function createLibraryHub(
       const published = publishedStream(selected, id, slotId, !!lease);
       return !options.music && tier ? { ...published, preferredTier: tier } : published;
     })();
-    negotiating.set(pending, slotId);
+    negotiating.set(pending, { slotId, tuner: options.tuner });
     return pending.finally(() => negotiating.delete(pending));
   }
 
@@ -2510,9 +2519,13 @@ export function createLibraryHub(
       signal?.throwIfAborted();
       const session = liveSession(slotId);
       if (!session.prepareLiveChannel || !session.update) throw new Error('unsupported');
+      // A profile can lock and unlock while the guide is still mounted.
+      // Retire that allocation independently of the player's own lifetime.
+      const tuner = new AbortController();
+      const lifetime = signal ? AbortSignal.any([signal, tuner.signal]) : tuner.signal;
       return preparePlayback(slotId, session, 0, async () => ({
-        ...await session.prepareLiveChannel!(channelId, supported, useDecoder, signal), isLive: true,
-      }), { tier: 'Video', signal });
+        ...await session.prepareLiveChannel!(channelId, supported, useDecoder, lifetime), isLive: true,
+      }), { tier: 'Video', signal, tuner });
     },
     restorePersistedState,
     refreshAccess,
@@ -2570,7 +2583,7 @@ export function createLibraryHub(
           const slots = (mediaStore ? await mediaStore.listConnectionSlots() : savedSlots())
             .filter(slot => slot.pluginId === pluginId);
           const ids = new Set(slots.map(slot => slot.slotId));
-          await Promise.allSettled(Array.from(negotiating, ([pending, id]) => ids.has(id) ? pending : undefined));
+          await Promise.allSettled(Array.from(negotiating, ([pending, attempt]) => ids.has(attempt.slotId) ? pending : undefined));
           // A failed stop must not destroy the token or the account's cached data.
           const reports = await Promise.allSettled(Array.from(playbackSessions, ([id, binding]) => ids.has(binding.slotId)
             ? hub.update(id, 'stop', binding.position, binding.paused, binding.tracks) : undefined));
@@ -3395,6 +3408,7 @@ export function createLibraryHub(
 
     async signOut(): Promise<void> {
       releaseGeneration++;
+      cancelTuning();
       for (const id of adminAccess.keys()) revokeAdmin(id);
       for (const start of starting.values()) start.controller.abort();
       await assistance.cancelAll();
@@ -3670,7 +3684,7 @@ export function createLibraryHub(
         const renewed = publishedStream({ ...lease.stream, selectedQualityId: lease.selectedQualityId }, id, slotId, true);
         return lease.preferredTier ? { ...renewed, preferredTier: lease.preferredTier } : renewed;
       })();
-      negotiating.set(pending, slotId);
+      negotiating.set(pending, { slotId });
       lease.pending = pending.finally(() => { negotiating.delete(pending); lease.pending = undefined; });
       return lease.pending;
     },
@@ -3862,6 +3876,7 @@ export function createLibraryHub(
 
     async release(): Promise<void> {
       releaseGeneration++;
+      cancelTuning();
       for (const review of accessReviews.values()) review.controller.abort();
       directories.clear();
       for (const id of adminAccess.keys()) revokeAdmin(id);

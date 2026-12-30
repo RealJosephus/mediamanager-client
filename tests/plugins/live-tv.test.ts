@@ -945,7 +945,7 @@ for (const profile of profiles) {
 
   test(profile.name + ' drains a retired tuner offer or allocation and releases exactly its own handle',
     { timeout: 10000 }, async t => {
-    for (const phase of ['offer', 'auto-opened', 'opening']) {
+    for (const phase of ['offer', 'auto-opened', 'opening', 'profile-lock', 'release']) {
       const received = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
       const owner = new AbortController(), closed: string[] = [];
       const acquired = { Id: sourceId, LiveStreamId: liveId, RequiresClosing: true, TranscodingUrl: '/Videos/live/master.m3u8' };
@@ -954,7 +954,7 @@ for (const profile of profiles) {
         const offer = path === 'Items/' + channelId + '/PlaybackInfo';
         if (offer || path === 'LiveStreams/Open') {
           if (!offer) opens++;
-          if (offer === (phase !== 'opening')) {
+          if (offer === (phase !== 'opening' && phase !== 'release')) {
             received.resolve();
             await finish.promise;
             assert.ok(!signal?.aborted, 'The reply can carry a live handle');
@@ -970,12 +970,19 @@ for (const profile of profiles) {
       t.after(() => { finish.resolve(); return hub.close(); });
       const opening = hub.prepareLiveChannel(slotId, channelId, ['application/vnd.apple.mpegurl'], false, owner.signal);
       await Promise.race([received.promise, opening.then(() => assert.fail('Unexpected playback'))]);
-      owner.abort();
+      if (phase === 'profile-lock') {
+        await hub.lockProfiles();
+        assert.equal(await hub.unlockProfile(slotId, '7412'), 'accepted');
+        assert.equal(owner.signal.aborted, false);
+      } else if (phase === 'release') {
+        await hub.release();
+        assert.equal(owner.signal.aborted, false);
+      } else owner.abort();
       finish.resolve();
       await assert.rejects(opening, error => error instanceof Error && error.name === 'AbortError');
       await hub.release();
-      assert.equal(opens, Number(phase === 'opening'), phase);
-      assert.deepEqual(closed, phase === 'offer' ? [] : [liveId], phase);
+      assert.equal(opens, Number(phase === 'opening' || phase === 'release'), phase);
+      assert.deepEqual(closed, phase === 'offer' || phase === 'profile-lock' ? [] : [liveId], phase);
     }
   });
 
