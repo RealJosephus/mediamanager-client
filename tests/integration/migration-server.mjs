@@ -14,14 +14,20 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
   await once(net, 'listening');
   const { port } = net.address();
   await new Promise(resolve => net.close(resolve));
-  const file = join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml');
-  let xml = (await readFile(file, 'utf8')).replace(/<InternalHttpPort>\d+<\/InternalHttpPort>/,
-    '<InternalHttpPort>' + port + '</InternalHttpPort>');
-  if (!xml.includes('<LocalNetworkAddresses>')) xml = xml.replace('</NetworkConfiguration>',
-    '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>');
-  assert.ok(xml.includes('<InternalHttpPort>' + port + '</InternalHttpPort>'));
-  await writeFile(file, xml);
   const env = { ...environment, MEDIAMANAGER_WEB_DIR: resolve('apps/web/dist') };
+  const reinstall = reopen === 'after-handoff';
+  if (reinstall) {
+    assert.ok(managed);
+    env.MEDIAMANAGER_HTTP_PORT = String(port);
+  } else {
+    const file = join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml');
+    let xml = (await readFile(file, 'utf8')).replace(/<InternalHttpPort>\d+<\/InternalHttpPort>/,
+      '<InternalHttpPort>' + port + '</InternalHttpPort>');
+    if (!xml.includes('<LocalNetworkAddresses>')) xml = xml.replace('</NetworkConfiguration>',
+      '<LocalNetworkAddresses><string>127.0.0.1</string></LocalNetworkAddresses><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>');
+    assert.ok(xml.includes('<InternalHttpPort>' + port + '</InternalHttpPort>'));
+    await writeFile(file, xml);
+  }
   if (managed) {
     const { publishProductionTarget } = await import(pathToFileURL(
       join(process.env.MEDIAMANAGER_SERVER_ROOT, 'src/production-target.js')).href);
@@ -32,7 +38,7 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
     for (const key of ['MEDIAMANAGER_INSTANCE', 'MEDIAMANAGER_POSTGRES_SCHEMA', 'MEDIAMANAGER_STORAGE']) delete env[key];
   }
   const base = 'http://127.0.0.1:' + port;
-  const child = spawn(process.execPath, ['src/main.js'], { cwd: process.env.MEDIAMANAGER_SERVER_ROOT,
+  const child = spawn(process.execPath, ['src/main.js', ...reinstall ? ['--setup-after-handoff'] : []], { cwd: process.env.MEDIAMANAGER_SERVER_ROOT,
     env, stdio: ['ignore', 'ignore', 'pipe'] });
   const done = once(child, 'close');
   child.stderr.setEncoding('utf8');

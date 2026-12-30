@@ -394,16 +394,16 @@ async function roundTrip(t, populated) {
     const again = inbound && folder === 'again';
     const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
       MEDIAMANAGER_MIGRATION_EMBY: again ? returned : original };
-    if (inbound) {
+    if (inbound && !again) {
       delete selected.MEDIAMANAGER_STORAGE;
-      selected.MEDIAMANAGER_INSTANCE = join(workspace, again ? 'setup-again' : 'setup');
+      selected.MEDIAMANAGER_INSTANCE = join(workspace, 'setup');
       selected.MEDIAMANAGER_POSTGRES_SCHEMA = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
       await prepareInstance(['--new', selected.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES',
         '--schema', selected.MEDIAMANAGER_POSTGRES_SCHEMA], selected);
       t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: selected.MEDIAMANAGER_POSTGRES,
         schema: selected.MEDIAMANAGER_POSTGRES_SCHEMA })));
     }
-    const server = await migrationServer(t, selected, inbound ? workspace : undefined);
+    const server = await migrationServer(t, selected, inbound ? workspace : undefined, 0, again ? 'after-handoff' : false);
     const deviceId = randomUUID();
     async function performRequest(path, body) {
       const result = await fetch(server.base + '/' + path, { method: body ? 'POST' : 'GET', signal: t.signal,
@@ -415,6 +415,18 @@ async function roundTrip(t, populated) {
     let flow, ticket;
     try {
       if (populated) {
+        if (again) {
+          // Use the installer entry point against the real previous selection.
+          // Never substitute a hand-built second wizard for a reinstall.
+          const current = JSON.parse(await readFile(join(workspace, 'current.json'), 'utf8'));
+          assert.notEqual(current.postgresSchema, selected.MEDIAMANAGER_POSTGRES_SCHEMA);
+          t.after(async () => dropPostgresTestDatabase(await PostgresDatabase.open({
+            connectionString: selected.MEDIAMANAGER_POSTGRES, schema: current.postgresSchema })));
+          const old = JSON.parse(await readFile(join(selected.MEDIAMANAGER_INSTANCE, '.mediamanager-handoff/previous-target.json'), 'utf8'));
+          assert.equal(old.postgresSchema, selected.MEDIAMANAGER_POSTGRES_SCHEMA);
+          assert.equal(old.instancePath, selected.MEDIAMANAGER_INSTANCE);
+          assert.equal(server.info.StartupWizardCompleted, false);
+        }
         const stop = await watchHandoff(workspace, artwork, again ? 'emby-reinstall' : inbound ? 'emby-in' : 'emby-out');
         let completed = false;
         try {
