@@ -177,10 +177,21 @@
          if (gm->xy_valid || (gm->wh_valid && (gm->w > 0 || gm->h > 0)))
          {
              m_rect_apply(&o_params.crop, o_params.w, o_params.h, gm);
-@@ -3065,6 +3066,81 @@
+@@ -3065,6 +3066,92 @@
      return res;
  }
  
++// Use the last picture submitted by the player. A VO_CAP_NORETAIN driver
++// such as mediacodec_embed releases the frame before the next status poll.
++static int mp_property_video_pts(void *ctx, struct m_property *prop,
++                                 int action, void *arg)
++{
++    MPContext *mpctx = ctx;
++    if (!mpctx->playback_initialized || !mpctx->vo_chain || !mpctx->video_out)
++        return M_PROPERTY_UNAVAILABLE;
++    return property_time(action, arg, mpctx->video_pts);
++}
++
 +// Single-input PCM filter names from the linked FFmpeg build.
 +static int mp_property_lavfi_audio_filters(void *ctx, struct m_property *prop,
 +                                          int action, void *arg)
@@ -259,7 +270,15 @@
  static int mp_property_vo_passes(void *ctx, struct m_property *prop,
                                   int action, void *arg)
  {
-@@ -4798,6 +4874,9 @@
+@@ -4719,6 +4806,7 @@
+     {"time-pos", mp_property_time_pos},
+     {"time-remaining", mp_property_remaining},
+     {"audio-pts", mp_property_audio_pts},
++    {"video-pts", mp_property_video_pts},
+     {"playtime-remaining", mp_property_playtime_remaining},
+     M_PROPERTY_ALIAS("playback-time", "time-pos"),
+     {"remaining-file-loops", mp_property_remaining_file_loops},
+@@ -4798,6 +4886,9 @@
      M_PROPERTY_ALIAS("width", "video-params/w"),
      M_PROPERTY_ALIAS("height", "video-params/h"),
      {"current-window-scale", mp_property_current_window_scale},
@@ -269,6 +288,13 @@
      {"vo-configured", mp_property_vo_configured},
      {"vo-passes", mp_property_vo_passes},
      {"perf-info", mp_property_perf_info},
+@@ -4935,5 +5026,5 @@
+     E(MPV_EVENT_IDLE, "*"),
+-    E(MPV_EVENT_TICK, "time-pos", "audio-pts", "stream-pos", "avsync",
++    E(MPV_EVENT_TICK, "time-pos", "audio-pts", "video-pts", "stream-pos", "avsync",
+       "percent-pos", "time-remaining", "playtime-remaining", "playback-time",
+       "estimated-vf-fps", "total-avsync-change", "audio-speed-correction",
+       "video-speed-correction", "vo-delayed-frame-count", "mistimed-frame-count",
 --- a/player/video.c
 +++ b/player/video.c
 @@ -1059,7 +1059,10 @@ static void calculate_frame_duration(struct MPContext *mpctx)
