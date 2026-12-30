@@ -6119,6 +6119,43 @@ test('a narrow catalog edits the selected item, merges conflicts and protects un
   assert.equal(await button('Edit metadata').count(), 0);
 });
 
+test('returning from details restores a cancelled page cursor even if revalidation fails', { timeout: 60000 }, async t => {
+  const reads = [], more = pendingItemPage(), refresh = Promise.withResolvers();
+  const items = Array.from({ length: 42 }, (_, i) => ({
+    Id: i ? String(i + 100).padStart(32, '0') : '7'.repeat(32), Type: 'Movie', Name: i ? 'Harbor ' + (i + 1) : 'Harbor',
+  }));
+  const { page } = await openSearchCatalog(t, { async readSearch(term, offset, res) {
+    reads.push([term, offset]);
+    if (offset && !more.disconnected) return more.respond(res);
+    if (!offset && more.disconnected) {
+      res.once('finish', () => refresh.resolve());
+      return;
+    }
+    return { Items: items.slice(offset, offset + 36), TotalRecordCount: items.length };
+  } });
+  await page.locator('.home-bar nav').getByRole('button', { name: 'Search' }).click();
+  const input = page.getByRole('searchbox'), grid = page.locator('.catalog-view .catalog-grid');
+  await input.fill('Harbor');
+  await input.press('Enter');
+  const first = grid.locator('.card-link').first();
+  await first.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('End');
+  await more.started;
+  await first.click();
+  await page.locator('.detail-sheet .detail-back').waitFor();
+  await more.verifyCancelled();
+  await page.locator('.detail-sheet .detail-back').click();
+  await refresh.promise;
+  await grid.and(page.locator('[aria-busy=false]')).waitFor();
+  assert.equal(await grid.locator('.card-link').count(), 36);
+  assert.deepEqual(reads, [['Harbor', 0], ['Harbor', 36], ['Harbor', 0]]);
+  await first.focus();
+  await page.keyboard.press('End');
+  await grid.locator('.card-link').filter({ hasText: 'Harbor 42' }).waitFor();
+  assert.equal(await grid.locator('.card-link').count(), 42);
+  assert.deepEqual(reads.slice(3), [['Harbor', 36]]);
+});
+
 test('retrying a catalog page retains focus until new results arrive or the user moves on', async t => {
   const reads = [], gates = [Promise.withResolvers(), Promise.withResolvers()];
   const { page, button } = await openSearchCatalog(t, { async readSearch(term, offset) {

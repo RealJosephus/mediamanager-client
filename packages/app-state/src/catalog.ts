@@ -489,6 +489,11 @@ interface Cursor extends SourceCardPage {
   retryPrevious?: boolean;
   jumpKey?: string;
 }
+interface PageRequest {
+  revision: string;
+  owner: AbortController;
+  committed?: Cursor;
+}
 interface Target extends AccountHome {
   id: string;
   identifier?: string;
@@ -588,7 +593,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
   const live = useRef(false);
-  const inFlight = useRef(new Map<string, { revision: string; owner: AbortController }>());
+  const inFlight = useRef(new Map<string, PageRequest>());
   const seenRefresh = useRef(new Map<string, string>());
   function request(target: Target, previous = false, refresh = false) {
     if (!live.current || current.current !== active || target.presentationState) return;
@@ -601,7 +606,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const offset = revalidate ? (old?.start ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
     const pending = inFlight.current;
     if (pending.get(id)?.revision === model.revision || offset === null || previous && !old?.previous) return;
-    const operation = { revision: model.revision, owner: new AbortController() };
+    const operation = { revision: model.revision, owner: new AbortController(), committed: old };
     const { signal } = operation.owner;
     const cancelled = () => current.current !== active || !live.current || pending.get(id) !== operation;
     function put(value: Cursor) {
@@ -651,13 +656,32 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   }
   const sources = JSON.stringify(targets.map(item => [item.id, item.model.revision, item.presentationState]));
   useLayoutEffect(() => {
-    // A provider invalidates existing cursors as soon as it starts loading a presentation.
-    // Ignore any late page result for that slot without cancelling unrelated accounts.
-    const available = new Set(targets.filter(target => !target.presentationState).map(target => target.id));
-    for (const [id, request] of inFlight.current) if (!available.has(id)) {
+    current.current = active;
+    const operations = new Map<string, PageRequest>();
+    inFlight.current = operations;
+    seenRefresh.current = new Map();
+    return () => {
+      live.current = false;
+      for (const operation of operations.values()) operation.owner.abort();
+      operations.clear();
+    };
+  }, [active]);
+  useLayoutEffect(() => {
+    live.current = foreground;
+    const available = new Map(targets.filter(target => foreground && !target.presentationState)
+      .map(target => [target.id, target.model.revision]));
+    let restored = false;
+    for (const [id, request] of inFlight.current) if (available.get(id) !== request.revision) {
       request.owner.abort();
       inFlight.current.delete(id);
       seenRefresh.current.delete(id);
+      // A revalidation can fail while keeping the displayed cards. Restore
+      // their previous cursor now so it cannot retain a cancelled spinner.
+      if (active.get(id)?.loading) {
+        if (request.committed) active.set(id, request.committed);
+        else active.delete(id);
+        restored = true;
+      }
     }
     const visible = new Set(targets.map(target => target.id));
     const previousSize = active.size;
@@ -665,24 +689,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       active.delete(id);
       seenRefresh.current.delete(id);
     }
-    if (active.size !== previousSize) setState({ key, pages: new Map(active) });
-  }, [sources, active]);
-  useEffect(() => {
-    current.current = active; inFlight.current = new Map();
-    seenRefresh.current = new Map();
-  }, [active]);
-  useEffect(() => {
-    live.current = foreground;
-    const operations = inFlight.current;
-    return () => {
-      live.current = false;
-      for (const [id, operation] of operations) {
-        operation.owner.abort();
-        seenRefresh.current.delete(id);
-      }
-      operations.clear();
-    };
-  }, [active, foreground]);
+    if (restored || active.size !== previousSize) setState({ key, pages: new Map(active) });
+  }, [sources, active, foreground]);
   useEffect(() => {
     if (!foreground) return;
     for (const target of targets) {
