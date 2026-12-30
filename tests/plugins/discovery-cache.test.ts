@@ -273,6 +273,44 @@ test('shared discovery reads cancel per viewer and never let a late response evi
   assert.match((await storage.get(slots[0]!))!, /Replacement/);
 });
 
+test('a late native cache write cannot replace a newer snapshot or erase the last confirmed edition on cancellation', async t => {
+  const storage = new ClientMediaStore(await libraryDatabase(t)).scopedPluginStorage('source-tmdb', 'bridge');
+  for (const replace of [false, true]) {
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const cache = discoveryCache({
+      get: key => storage.get(key),
+      async set(key, raw) {
+        if (raw.includes('Abandoned')) { entered.resolve(); await finish.promise; }
+        await storage.set(key, raw);
+      },
+    }, String(replace), 'secret');
+    const load = (read: () => Promise<string>, owner?: AbortSignal) =>
+      cache.load(['en-US', 'details', 1], read, value => typeof value === 'string', owner);
+    await load(async () => 'Confirmed');
+    const owner = new AbortController();
+    const stale = assert.rejects(load(async () => 'Abandoned', owner.signal), /superseded/);
+    await entered.promise;
+    owner.abort(Error('superseded'));
+    await stale;
+    // Neither another bucket nor the replacement's network fetch waits
+    // for a write that is still in the native message queue.
+    const opened = Promise.withResolvers<void>();
+    const next = load(async () => {
+      opened.resolve();
+      if (!replace) throw Error('request');
+      return 'Replacement';
+    });
+    await opened.promise;
+    assert.equal(await cache.load(['en-US', 'details', 2], async () => 'Other', value => !!value), 'Other');
+    finish.resolve();
+    const expected = replace ? 'Replacement' : 'Confirmed';
+    assert.equal(await next, expected);
+    assert.equal(await load(async () => { throw Error('request'); }), expected);
+    for (const key of await storage.listKeys()) assert.doesNotMatch((await storage.get(key))!, /Abandoned/);
+    cache.close();
+  }
+});
+
 test('expired, corrupt, invalidated and oversized discovery entries never mask errors or escape their bounded storage', async t => {
   const store = new ClientMediaStore(await libraryDatabase(t));
   const storage = store.scopedPluginStorage('source-tmdb', 'cache');

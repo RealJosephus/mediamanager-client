@@ -76,31 +76,56 @@ export function discoveryCache(storage, generation, credential, signal) {
   const active = () => !closed && !signal?.aborted;
   /** @type {Map<string, Flight<Result>>} */
   const pending = new Map();
+  // Storage calls may cross a native bridge. Cancelling a request cannot
+  // withdraw a write that has already been handed to SQLite. Order access
+  // to that bucket only, leaving other titles and all network reads free.
+  /** @type {Map<string, Promise<void>>} */
+  const writing = new Map();
 
   /** @param {string} slot @param {string} key @param {(value: any) => boolean} valid */
   async function lookup(slot, key, valid) {
     try {
+      if (writing.has(slot)) await writing.get(slot);
       const raw = await storage.get(slot);
       if (!raw || raw.length > maxLength) return;
       const row = JSON.parse(raw);
       const age = Date.now() - row.time;
-      if (row.key === key && Number.isSafeInteger(row.time) && age >= 0 && age <= lifetime && valid(row.data)) return row.data;
+      if (row.key === key && Number.isSafeInteger(row.time) && age >= 0 && age <= lifetime && valid(row.data)) {
+        return { value: row.data, raw };
+      }
     } catch { /* Corrupt or unavailable local storage cannot block live discovery. */ }
   }
 
-  /** @param {string} slot @param {string} key @param {Result} result @param {AbortSignal} request */
-  async function persist(slot, key, result, request) {
+  /** @param {string} slot @param {string} key @param {Result} result @param {AbortSignal} request
+   * @param {ReturnType<typeof lookup>} snapshot */
+  async function persist(slot, key, result, request, snapshot) {
     if (!active() || request.aborted) return;
     if (result.ok) {
       const raw = JSON.stringify({ key, time: Date.now(), data: result.value });
       if (raw.length <= maxLength && !raw.includes(credential)) {
         await storage.set(slot, raw);
+        if (request.aborted && active()) {
+          const previous = await snapshot;
+          const current = await storage.get(slot);
+          if (current === raw && active()) await storage.set(slot, previous?.raw ?? '');
+        }
         return;
       }
     } else if (transient(result.error)) return;
     // Do not resurrect a revoked, missing, oversized or malformed result on a later outage.
     const raw = await storage.get(slot);
     if (active() && !request.aborted && raw && JSON.parse(raw)?.key === key) await storage.set(slot, '');
+  }
+
+  /** @param {string} slot @param {string} key @param {Result} result @param {AbortSignal} request
+   * @param {ReturnType<typeof lookup>} snapshot */
+  async function save(slot, key, result, request, snapshot) {
+    const prior = writing.get(slot);
+    const write = () => persist(slot, key, result, request, snapshot);
+    const current = (prior ? prior.then(write) : write()).catch(() => undefined);
+    writing.set(slot, current);
+    try { await current; }
+    finally { if (writing.get(slot) === current) writing.delete(slot); }
   }
 
   /**
@@ -115,8 +140,10 @@ export function discoveryCache(storage, generation, credential, signal) {
    */
   async function load(query, read, valid, owner) {
     if (!active()) throw Error('closed');
+    owner?.throwIfAborted();
     const key = JSON.stringify([generation, ...query]);
     const slot = bucket(key);
+    const snapshot = lookup(slot, key, valid);
     const flight = shareRead(pending, key, async (request, settled) => {
       /** @type {Result} */
       let result;
@@ -126,11 +153,11 @@ export function discoveryCache(storage, generation, credential, signal) {
         result = { ok: true, value };
       } catch (error) { result = { ok: false, error }; }
       settled();
-      await persist(slot, key, result, request).catch(() => undefined);
+      await save(slot, key, result, request, snapshot);
       return result;
     }, owner);
     const live = flight.result;
-    const previous = lookup(slot, key, valid);
+    const previous = snapshot.then(row => row?.value);
     /** @type {ReturnType<typeof setTimeout> | undefined} */
     let timer;
     try {
