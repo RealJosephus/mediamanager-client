@@ -2,7 +2,7 @@ import type { BookState, ReadingPhase } from '@mediamanager/app-state/reading';
 import { Reader, HttpReader, Uint8ArrayReader, ZipReader, type CreateReadableOptions, type FileEntry, type HttpOptions } from '@zip.js/zip.js/external';
 import { originalMediaBytes } from '@mediamanager/host-core/media-range';
 import { singleMediaContentType, type SourceBookManifest } from '@mediamanager/plugin-sdk';
-import { readLibraryAsset, routesLibraryAsset } from './library-asset.ts';
+import { InvalidLibraryAsset, readLibraryAsset, routesLibraryAsset } from './library-asset.ts';
 
 export const maxPageBytes = 64 * 1024 * 1024;
 const maxArchiveBytes = 256 * 1024 * 1024;
@@ -140,7 +140,13 @@ class BookHttpReader extends HttpReader {
     this.lifetime.throwIfAborted();
     const offset = options.offset ?? 0;
     if (this.tail && offset >= this.size - this.tail.length) {
-      return new Uint8ArrayReader(this.tail).createReadable({ ...options, offset: offset - (this.size - this.tail.length) });
+      const source = new Uint8ArrayReader(this.tail).createReadable({ ...options, offset: offset - (this.size - this.tail.length) });
+      // The entry can be opened before another read discovers a replacement
+      // and consumed only afterwards. Gate each pull on the original lifetime.
+      const signal = this.lifetime;
+      return source.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) { signal.throwIfAborted(); controller.enqueue(chunk); },
+      }), { signal });
     }
     return super.createReadable(options);
   }
@@ -184,8 +190,14 @@ function bookRangeSize(response: Response, range: string, sizeOnly: boolean) {
   return { size, count };
 }
 
-function checkedBody(response: Response, signal: AbortSignal, expected: number | undefined, limit: number, report?: ReportPhase) {
+function checkedBody(response: Response, signal: AbortSignal, expected: number | undefined, limit: number, report?: ReportPhase,
+  changed?: AbortController) {
   if (!response.body) throw Error('Missing book body');
+  function invalid(): never {
+    const error = Error('Invalid book range');
+    changed?.abort(error);
+    throw error;
+  }
   let length = 0;
   let last: Uint8Array | undefined;
   return response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -193,7 +205,7 @@ function checkedBody(response: Response, signal: AbortSignal, expected: number |
       signal.throwIfAborted();
       if (!chunk.byteLength) return;
       length += chunk.byteLength;
-      if (expected !== undefined && length > expected) throw Error('Invalid book range');
+      if (expected !== undefined && length > expected) invalid();
       if (length > limit) throw Error('archive-limit');
       report?.({ stage: 'loading', done: length, total: expected });
       // zip.js cancels the stream as soon as it receives the requested count.
@@ -203,7 +215,7 @@ function checkedBody(response: Response, signal: AbortSignal, expected: number |
     },
     flush(controller) {
       signal.throwIfAborted();
-      if (!length || (expected !== undefined && length !== expected)) throw Error('Invalid book range');
+      if (!length || (expected !== undefined && length !== expected)) invalid();
       if (last) controller.enqueue(last);
     },
   }), { signal });
@@ -243,7 +255,11 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
       if (!range) throw new Error('This book requires byte-range support');
       const request = (owner: AbortSignal) => fetchRange(url, owner, { ...init, method: 'GET', headers });
       const probe = sizeOnly || probing;
-      const response = await (probe ? probeLength(request, lifetime) : request(lifetime));
+      lifetime.throwIfAborted();
+      const response = await (probe ? probeLength(request, lifetime) : request(lifetime)).catch(error => {
+        if (error instanceof InvalidLibraryAsset) changed.abort(error);
+        throw error;
+      });
       // Some original-file endpoints ignore Range. PDF.js can consume that
       // same complete response without reissuing the signed request.
       if (probing && book.format === 'pdf' && response.status === 200) {
@@ -258,8 +274,13 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
       // headers of the initial one-byte probe. Release its body on native too.
       if (probe || response.status !== 206) void response.body?.cancel().catch(() => undefined);
       if (response.status !== 206) {
-        if (response.status === 200) throw new Error('The server did not return a book range');
-        throw new Error('Book range request failed with HTTP ' + response.status);
+        const error = response.status === 200 ? new Error('The server did not return a book range')
+          : new Error('Book range request failed with HTTP ' + response.status);
+        // A whole representation after a successful probe, a lost grant, or
+        // a rejected range cannot be combined with an old directory. Keep
+        // transient server failures retryable on the same reader.
+        if (response.ok || [401, 403, 404, 410, 412, 416].includes(response.status)) changed.abort(error);
+        throw error;
       }
       try {
         lifetime.throwIfAborted();
@@ -276,7 +297,7 @@ export function bookHttpReader(book: ReaderBook, signal: AbortSignal) {
         modified ??= date;
         total ??= size;
         if (probe) return response;
-        const body = checkedBody(response, lifetime, count, count);
+        const body = checkedBody(response, lifetime, count, count, undefined, changed);
         const init = { status: 206, headers: response.headers };
         return book.rangeResponse?.(body, init) ?? new Response(body, init);
       } catch (error) {

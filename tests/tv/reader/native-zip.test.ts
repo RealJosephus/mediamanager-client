@@ -179,11 +179,62 @@ test('Apple TV ZIP bundle decodes a ranged DEFLATE entry without browser codecs 
   }
 });
 
+test('a replaced or inaccessible ZIP retires its tail and already opened streams without disabling a clean reopen', async () => {
+  const { bookHttpReader } = await import('../../../apps/web/src/book-reader-io.ts');
+  const { InvalidLibraryAsset } = await import('../../../apps/web/src/library-asset.ts');
+  const signal = new AbortController().signal;
+  for (const failure of [200, 401, 403, 404, 410, 412, 416, 'native', 'short', 'long', 503] as const) {
+    let reads = 0, failed = false;
+    const open = () => bookHttpReader({
+      id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'cbz', durationKnown: true,
+      async fetchFile(_url, _signal, init) {
+        reads++;
+        const range = new Headers(init?.headers).get('Range');
+        const bounds = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+        assert.ok(bounds);
+        const start = Number(bounds[1]), end = Number(bounds[2]);
+        let length = end - start + 1;
+        if (start === 10 && !failed) {
+          failed = true;
+          if (failure === 'native') throw new InvalidLibraryAsset();
+          if (typeof failure === 'number') return new Response(new Uint8Array(1000), { status: failure });
+          length += failure === 'short' ? -1 : 1;
+        }
+        const replaced = failed && failure !== 503 && start !== 10;
+        return new Response(new Uint8Array(length).fill(replaced ? 2 : 1),
+          { status: 206, headers: { 'Content-Range': 'bytes ' + start + '-' + end + '/1000', ETag: replaced ? '"next"' : '"first"' } });
+      },
+    }, signal);
+    const reader = open();
+    await reader.init?.();
+    assert.equal((await reader.readUint8Array(990, 10))[0], 1);
+    const stream = reader.createReadable({ offset: 995, size: 5 });
+    const error = failure === 200 ? /did not return a book range/ : failure === 'native' ? /Invalid library asset/
+      : typeof failure === 'number' ? new RegExp('HTTP ' + failure) : /Invalid book range/;
+    await assert.rejects(async () => reader.readUint8Array(10, 4), error);
+    const before = reads;
+    if (failure === 503) {
+      assert.equal((await reader.readUint8Array(995, 5))[0], 1);
+      assert.equal(new Uint8Array(await new Response(stream).arrayBuffer())[0], 1);
+      assert.equal(reads, before);
+      assert.deepEqual(await reader.readUint8Array(10, 4), new Uint8Array(4).fill(1));
+    } else {
+      await assert.rejects(async () => reader.readUint8Array(995, 5), error);
+      await assert.rejects(new Response(stream).arrayBuffer(), error);
+      assert.equal(reads, before);
+      assert.equal(signal.aborted, false);
+      const reopened = open();
+      await reopened.init?.();
+      assert.equal((await reopened.readUint8Array(995, 5))[0], 2);
+    }
+  }
+});
+
 test('native ZIP reads cannot publish a short body or truncate an overrun that arrives in a later chunk', async () => {
   const { bookHttpReader } = await import('../../../apps/web/src/book-reader-io.ts');
   for (const kind of ['short', 'long', 'exact']) {
     const controller = new AbortController();
-    const book = bookHttpReader({
+    const open = () => bookHttpReader({
       id: 'book', title: 'Book', url: 'https://reader.invalid/book', format: 'cbz', durationKnown: true,
       rangeResponse: (body, init) => attachResponseBody(new Response(null, init), body),
       async fetchFile(_url, _signal, init) {
@@ -202,9 +253,10 @@ test('native ZIP reads cannot publish a short body or truncate an overrun that a
         return new Response(body, { status: 206, headers: { 'Content-Range': 'bytes 10-13/1000' } });
       },
     }, controller.signal);
-    await book.init?.();
+    const book = open(), second = open();
+    await Promise.all([book.init?.(), second.init?.()]);
     const bytes = () => book.readUint8Array(10, 4);
-    const streamed = () => new Response(book.createReadable({ offset: 10, size: 4 })).arrayBuffer();
+    const streamed = () => new Response(second.createReadable({ offset: 10, size: 4 })).arrayBuffer();
     if (kind === 'exact') {
       assert.deepEqual(await bytes(), new Uint8Array([1, 2, 3, 4]));
       assert.deepEqual(new Uint8Array(await streamed()), new Uint8Array([1, 2, 3, 4]));

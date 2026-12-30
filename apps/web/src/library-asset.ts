@@ -3,6 +3,12 @@ type Metadata = { status: number; headers: [string, string][] };
 
 let transport: Invoke | undefined;
 
+// Only a fixed native error denotes invalid metadata or a rejected redirect.
+// Other failures may be transient and can contain a signed URL.
+export class InvalidLibraryAsset extends Error {
+  constructor() { super('Invalid library asset'); }
+}
+
 // Only NativePlayer installs the transport. Browser and television readers
 // keep their own HTTP implementations and do not import desktop APIs.
 export function setLibraryAssetTransport(invoke?: Invoke) { transport = invoke; }
@@ -54,9 +60,10 @@ export async function readLibraryAsset(url: string, image: boolean, signal: Abor
       cancel,
     }, { highWaterMark: 0 });
     return new Response(body, metadata);
-  } catch {
+  } catch (reason) {
     cancel();
     signal.throwIfAborted();
+    if (reason === 'Invalid library asset') throw new InvalidLibraryAsset();
     throw Error('Library asset unavailable');
   }
 }

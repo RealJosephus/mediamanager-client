@@ -1,7 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readLibraryAsset, readLibraryImage, routesLibraryAsset, setLibraryAssetTransport } from '../../apps/web/src/library-asset.ts';
+import { InvalidLibraryAsset, readLibraryAsset, readLibraryImage, routesLibraryAsset, setLibraryAssetTransport } from '../../apps/web/src/library-asset.ts';
 import { fetchBook } from '../../apps/web/src/book-reader-io.ts';
+
+test('native metadata rejection retires a book while private transport diagnostics remain hidden', async t => {
+  const url = 'https://library.invalid/book?key=private';
+  let failure = 'Invalid library asset', cancelled = 0;
+  setLibraryAssetTransport(async <T>(name: string) => {
+    if (name === 'cancel_library_http') { cancelled++; return undefined as T; }
+    throw failure;
+  });
+  t.after(() => setLibraryAssetTransport());
+  const read = () => fetchBook(url, new AbortController().signal, { headers: { Range: 'bytes=1-2' } });
+  await assert.rejects(read, InvalidLibraryAsset);
+  failure += ' at ' + url;
+  await assert.rejects(read, { message: 'Library asset unavailable' });
+  assert.equal(cancelled, 2);
+});
 
 test('native books pull on demand, preserve validators and cancel ignored byte ranges without buffering', async t => {
   const calls: string[] = [];
