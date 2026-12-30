@@ -273,25 +273,31 @@ export class DownloadStore<Media> {
         // Keep the durable prefix and its validators until the first write.
         const cursor = { bytes: current.append ? record.bytes : 0, total: current.total, validator: current.validator };
         let first = true;
-        const replacement = await writeDownloadBody(current, cursor, signal, (data, modified) => checkpoint(async () => {
+        const replacement = await writeDownloadBody(current, cursor, signal, async (data, modified) => {
           if (first) {
-            if (!current.append) {
-              await this.files.remove(record.item.slotId, record.fileId);
-              record.chunks = 0;
-              record.bytes = 0;
-              record.modified = null;
-            }
-            record.phase = 'partial';
-            record.total = current.total;
-            record.validator = current.validator;
-            record.contentType = current.contentType;
+            // Commit the reset separately. A failed disk write must never
+            // pair same-length replacement bytes with the old validator.
+            await checkpoint(async () => {
+              if (!current.append) {
+                await this.files.remove(record.item.slotId, record.fileId);
+                record.chunks = 0;
+                record.bytes = 0;
+                record.modified = null;
+              }
+              record.phase = 'partial';
+              record.total = current.total;
+              record.validator = current.validator;
+              record.contentType = current.contentType;
+            });
             first = false;
           }
-          await this.files.write(record.item.slotId, record.fileId, record.chunks, record.bytes, data);
-          record.modified = modified;
-          record.chunks++;
-          record.bytes += data.byteLength;
-        }));
+          await checkpoint(async () => {
+            await this.files.write(record.item.slotId, record.fileId, record.chunks, record.bytes, data);
+            record.modified = modified;
+            record.chunks++;
+            record.bytes += data.byteLength;
+          });
+        });
         if (!replacement) break;
         response = replacement;
       } finally { void current.body.cancel().catch(() => undefined); }

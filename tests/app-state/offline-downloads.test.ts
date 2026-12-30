@@ -626,6 +626,30 @@ test('a replacement that fails before its first writable block leaves the origin
   assert.equal(await (await reopened.open(item)).file.text(), 'abcdefgh');
 });
 
+test('a failed replacement write cannot bind new bytes to an old checkpoint of the same size', async t => {
+  const { worker, files } = await fixture(t);
+  const partial = full('abc');
+  partial.headers.set('Content-Length', '8');
+  const downloads = worker();
+  await downloads.start(item, async () => partial, item);
+  const write = files.write;
+  files.write = async (...args) => {
+    await write(...args);
+    throw new Error('request');
+  };
+  await downloads.start(item, async () => full('XYZ', '"second"'), await revision(downloads));
+  files.write = write;
+  const reopened = worker();
+  const [failed] = await reopened.list('alice');
+  assert.equal(failed?.state, 'failed');
+  assert.equal(failed.bytes, 0);
+  await reopened.start(item, async ({ resume }) => {
+    assert.equal(resume, undefined);
+    return full('abcdefgh');
+  }, await revision(reopened));
+  assert.equal(await (await reopened.open(item)).file.text(), 'abcdefgh');
+});
+
 test('resume verifies strong validators, range boundaries, totals and body length, with at most one clean retry', async () => {
   const checkpoint = { bytes: 3, total: 8, validator: '"first"' };
   const signal = new AbortController().signal;
