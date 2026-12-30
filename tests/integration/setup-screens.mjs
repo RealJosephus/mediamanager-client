@@ -11,10 +11,10 @@ const revision = cwd => execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encodi
 
 // Only capture explicitly selected steps of the disposable server. Keep the
 // actual viewport, including the fold, rather than expanding scroll containers.
-export async function setupScreen(page, step, adminTitle) {
+export async function setupScreen(page, step, adminTitle, surface) {
   const output = process.env.MM_SETUP_SCREENSHOTS;
   if (!output) return;
-  const form = page.locator(adminTitle ? '.admin-panel' : '.connection-steps[aria-busy="false"]');
+  const form = page.locator(surface ?? (adminTitle ? '.admin-panel' : '.connection-steps[aria-busy="false"]'));
   await form.waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   assert.equal(await page.locator('input[type=password]').evaluateAll(inputs => inputs.some(input => input.value)), false);

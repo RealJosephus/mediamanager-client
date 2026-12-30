@@ -13,7 +13,7 @@ import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
 import { checkEmptySetup, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
-import { librarySettings } from '../browser/library-controls.mjs';
+import { libraryCard, librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { migrationRoute } from '../../packages/plugins/source-mediamanager/migration-route.mjs';
@@ -833,6 +833,18 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   assert.deepEqual(await accounts(), ['Owner']);
   assert.equal((await selected()).instancePath, target.instancePath);
   await setupScreen(page, 'backup-restored', 'Restore complete');
+  await control('Back to library').click();
+  await control('Library').click();
+  await control('All movies').click();
+  await libraryCard(page, movie.Name).click();
+  await control('Start playback').click();
+  await page.waitForFunction(() => {
+    const video = document.querySelector('.surface video');
+    return video && !video.paused && video.videoWidth > 0 && video.currentTime > 0.4;
+  }, undefined, { timeout: 30000 });
+  await control('Pause').press('Enter');
+  await control('Play').waitFor();
+  await setupScreen(page, 'restored-playback', 'Play restored media', '.surface video');
 });
 
 test('production setup from the client survives a stopped database export and a second verified import', {
@@ -860,6 +872,8 @@ test('production setup from the client survives a stopped database export and a 
   });
   const storagePlan = JSON.parse(guide.steps.storage.example);
   await mkdir(movies);
+  const films = join(movies, 'Features'), extras = join(movies, 'Classics'), series = join(movies, 'Series');
+  for (const folder of [films, extras, series]) await mkdir(folder);
   await writeFile(join(movies, 'archive.txt'), 'mounted');
   storagePlan.instances[0].config.root = movies;
   Object.assign(storagePlan.prefixes[0], { identityRoot: movies, style: 'posix', caseSensitive: true });
@@ -935,20 +949,31 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'library-folders');
         await button('Use this folder').click();
         await field('Library name').fill('Archive');
+        await field('Media folder').fill(films);
+        await steps.getByRole('switch', { name: 'Scan after adding' }).click();
         await setupScreen(page, 'library-details');
         await button('Add library').click();
         await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
         await setupScreen(page, 'library-added');
+        await button('Enter a folder path').click();
+        await field('Library name').fill('Television');
+        await steps.getByRole('button', { name: /Content type.*Movies/ }).click();
+        await page.getByRole('option', { name: 'Shows', exact: true }).click();
+        await field('Media folder').fill(series);
+        await steps.getByRole('switch', { name: 'Scan after adding' }).click();
+        await button('Add library').click();
         await button('Edit or remove a library').click();
-        await button('Continue').click();
+        await button('Archive').click();
         assert.equal(await field('Library name').inputValue(), 'Archive');
         await field('Add folder').fill(join(movies, 'missing'));
         await button('Continue').click();
         await steps.getByText(/The server cannot read this folder/).waitFor();
         assert.equal(await field('Library name').inputValue(), 'Archive');
         await setupScreen(page, 'library-inaccessible');
-        await field('Add folder').fill('');
+        await field('Add folder').fill(extras);
         await button('Continue').click();
+        await button('Set up administrator').waitFor();
+        await setupScreen(page, 'library-drafts');
         await button('Set up administrator').click();
         await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
         await setupScreen(page, 'administrator-review');
@@ -957,8 +982,25 @@ test('production setup from the client survives a stopped database export and a 
         await field('Username').fill(owner);
         await field('New password').fill(password);
         await field('Repeat new password').fill(password);
+        // Lose only the response after the real server commits the first
+        // library. The second library is still a draft at this point.
+        await page.route(url => url.pathname === '/Library/VirtualFolders' && url.searchParams.get('name') === 'Archive',
+          async route => {
+            const response = await route.fetch();
+            assert.ok(response.ok());
+            await route.abort('connectionreset');
+          }, { times: 1 });
         await button('Create administrator and finish').click();
+        await button('Continue server setup').waitFor();
+        assert.match(await steps.innerText(), /Archive\s+\+ Television/);
+        await setupScreen(page, 'interrupted-setup');
+        await button('Continue server setup').click();
+        await button('Keep the existing administrator and finish').waitFor();
+        assert.equal(await field('New password').count(), 0);
+        await button('Keep the existing administrator and finish').click();
         await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+        assert.equal(writes.filter(path => path === '/Startup/User').length, 1);
+        assert.equal(writes.filter(path => path === '/Library/VirtualFolders').length, 2);
         await setupScreen(page, 'setup-complete');
         await button('Done').click();
         assert.equal(await field('Server URL').inputValue(), url);
@@ -979,7 +1021,10 @@ test('production setup from the client survives a stopped database export and a 
       else assert.equal(session.User.Id, userId);
       const folders = await fetch(url + '/Library/VirtualFolders', { headers: { Authorization: 'MediaBrowser Token="' + session.AccessToken + '"' } });
       assert.equal(folders.status, 200);
-      assert.deepEqual((await folders.json()).find(row => row.Name === 'Archive')?.Locations, [movies]);
+      const entries = await folders.json();
+      assert.deepEqual(entries.find(row => row.Name === 'Archive')?.Locations?.sort(), [films, extras].sort());
+      assert.deepEqual(entries.find(row => row.Name === 'Television')?.Locations, [series]);
+      assert.equal(entries.find(row => row.Name === 'Television')?.CollectionType, 'tvshows');
       assert.deepEqual(errors, []);
     } finally {
       t.diagnostic(JSON.stringify({ setup, writes, errors }));

@@ -128,6 +128,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
           { value: 'manual', label: tr('Enter a folder path') }],
         ...additions.length ? [{ value: 'edit', label: tr('Edit or remove a library') }] : [],
         { value: 'account', label: tr(authenticated && additions.length ? 'Save changes'
+          : !authenticated && keepAdministrator ? 'Continue server setup'
           : !authenticated && (additions.length || existing.length) ? 'Set up administrator' : 'Set up libraries later') },
         ...authenticated ? [] : [{ value: 'settings', label: tr('Server settings') }],
       ]),
@@ -148,10 +149,11 @@ export async function setupServer({ request, info, family, tr, target, step, cho
   }
   /** @returns {Page} */
   function manage() {
-    return stage(authenticated ? 2 : 1)(form(tr('Edit or remove a library'), summary(), tr('Continue'), [
+    const buttons = additions.length < 6 && additions.every(item => item.name.length <= 128);
+    return stage(authenticated ? 2 : 1)({ choiceButtons: buttons, ...form(tr('Edit or remove a library'), summary(), tr('Continue'), [
       choice(tr('Library name'), '0', [...additions.map(({ name }, i) => ({ value: String(i), label: name })),
         { value: 'cancel', label: tr('Back to libraries') }]),
-    ]), async ({ action }) => {
+    ]) }, async ({ action }) => {
       if (action === 'cancel') return libraryPage();
       const index = Number(action), item = additions[index];
       if (!item || String(index) !== action) throw Error('invalid-setting');
