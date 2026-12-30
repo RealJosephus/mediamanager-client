@@ -794,7 +794,12 @@ async function blankSetup(t, later) {
   const movies = '/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path';
   const reopened = (await read(movies)).Items;
   const movie = reopened.find(row => row.Path === join(media, file));
-  assert.ok(movie?.Id, JSON.stringify(reopened.map(({ Type, Name, Path }) => ({ Type, Name, Path }))));
+  if (!movie?.Id) {
+    const items = (await read('/Items?Recursive=true&Fields=Path')).Items;
+    const scan = (await read('/ScheduledTasks')).find(task => task.Key === 'RefreshLibrary');
+    assert.fail(JSON.stringify({ state: scan?.State, last: scan?.LastExecutionResult?.Status,
+      items: items.map(({ Type, Name, Path }) => ({ Type, Name, Path })) }));
+  }
   const progress = '/UserItems/' + movie.Id + '/UserData';
   const savedTicks = 120 * 10_000_000;
   const mark = await fetch(base + progress, { method: 'POST',
@@ -1130,7 +1135,7 @@ test('production setup from the client survives a stopped database export and a 
         await setupScreen(page, 'library-folders');
         await button('Use this folder').click();
         await field('Library name').fill('Archive');
-        await field('Media folder').fill(films);
+        await steps.getByRole('textbox', { name: 'Media folder', exact: true }).fill(films);
         await steps.getByRole('switch', { name: 'Scan after adding' }).click();
         await setupScreen(page, 'library-details');
         await button('Add library').click();
@@ -1140,7 +1145,7 @@ test('production setup from the client survives a stopped database export and a 
         await field('Library name').fill('Television');
         await steps.getByRole('button', { name: /Content type.*Movies/ }).click();
         await page.getByRole('option', { name: 'Shows', exact: true }).click();
-        await field('Media folder').fill(series);
+        await steps.getByRole('textbox', { name: 'Media folder', exact: true }).fill(series);
         await steps.getByRole('switch', { name: 'Scan after adding' }).click();
         await button('Add library').click();
         await button('Edit or remove a library').click();
