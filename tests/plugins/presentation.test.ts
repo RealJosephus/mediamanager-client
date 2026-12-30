@@ -87,6 +87,60 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
   return { session, calls, prefs, config };
 }
 
+test('opening All movies while Home initializes discards the old page and reads once with the loaded policy', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let reads = 0;
+    const { session } = await fixture(connect, {
+      policy: { EnableMediaPlayback: false },
+      async pager(path, query) {
+        if (path !== 'Users/' + user + '/Items' || query.get('IncludeItemTypes') !== 'Movie')
+          return Response.json({ Items: [], TotalRecordCount: 0 });
+        const first = ++reads === 1;
+        if (first) { started.resolve(); await finish.promise; }
+        return Response.json({ Items: [{ Id: first ? a : b, Type: 'Movie', Name: first ? 'Old' : 'Fresh' }], TotalRecordCount: 1 });
+      },
+    });
+    const opened = session.browseMovies!('', 0);
+    await started.promise;
+    await session.presentation!({ television: false });
+    finish.resolve();
+    const page = await opened;
+    assert.equal(reads, 2);
+    assert.deepEqual(page.entries.map(row => row.id), [b]);
+    const film = page.entries[0]!;
+    assert.ok('playable' in film && film.playable === false);
+    await session.signOut();
+  }
+});
+
+test('a later configuration change or leaving the catalog cannot replay a listing request', async () => {
+  for (const cancelled of [false, true]) {
+    const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    let reads = 0;
+    const { session } = await fixture(mediaManager, {
+      async pager(_, query) {
+        if (query.get('IncludeItemTypes') === 'Movie') {
+          reads++;
+          started.resolve();
+          await finish.promise;
+        }
+        return Response.json({ Items: [], TotalRecordCount: 0 });
+      },
+    });
+    const owner = new AbortController();
+    if (!cancelled) await session.presentation!({ television: false });
+    const opened = session.browseMovies!('', 0, false, undefined, undefined, owner.signal);
+    await started.promise;
+    await session.presentation!({ television: false });
+    if (cancelled) owner.abort();
+    finish.resolve();
+    await assert.rejects(opened, cancelled ? /forbidden/ : /configuration-changed/);
+    assert.equal(reads, 1);
+    await session.signOut();
+  }
+});
+
 test('typed title lookups advance past hidden, virtual and unrelated entries on the original server cursor', async () => {
   for (const connect of [jellyfin, emby]) {
     const { session } = await fixture(connect, { pager(_path, query) {

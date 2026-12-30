@@ -131,13 +131,24 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
       return (await response.json()).PlaybackPositionTicks;
     };
     assert.equal(await position(), ticks);
+    // Keep diagnostic request outcomes, never the URL, headers, body or
+    // login token. A finished Home request can race the first Library GET.
+    const listings = [];
+    function listResult(request, status) {
+      const { pathname, searchParams } = new URL(request.url());
+      if (request.method() === 'GET' && /\/Items$/.test(pathname) && searchParams.get('IncludeItemTypes') === 'Movie' &&
+        searchParams.get('SortBy') === 'PremiereDate,SortName') listings.push(status);
+    }
+    page.on('response', response => listResult(response.request(), response.status()));
+    page.on('requestfailed', request => listResult(request, 'failed'));
     await librarySettings(page, 1).waitFor();
     await control('Library').click();
     await control('All movies').click();
     try { await libraryCard(page, movie.Name).click(); }
     catch (error) {
       await setupScreen(page, step + '-library-interrupted', 'Locate the imported movie', 'body');
-      throw error;
+      const retryOffered = await control('Retry').count() > 0;
+      throw new Error('Unable to open the imported movie. ' + JSON.stringify({ step, listings, retryOffered }), { cause: error });
     }
     const resume = control('Resume playback');
     const seconds = ticks / 10_000_000;

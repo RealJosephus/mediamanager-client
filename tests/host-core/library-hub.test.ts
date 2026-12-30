@@ -3236,6 +3236,31 @@ test('a discovery lookup preserves only the episode layout across cache hits, up
   await hub.signOut();
 });
 
+test('a failed local index write cannot hide an online catalog or bypass cancellation', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const movie = { id: 'm', title: 'Winter', providerIds: { tmdb: '81' }, overview: '', position: 0, duration: 90 };
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 'films', serverName: 'Films', userId: 'viewer', playable: true, async signOut() {},
+        async browseMovies() { return { entries: [movie], next: null, total: 1 }; } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: 'cinema', deviceId: 'test', values: {} });
+  const owner = new AbortController();
+  let writes = 0;
+  t.mock.method(mediaStore, 'rememberCatalog', async () => {
+    if (++writes === 2) owner.abort(new Error('left page'));
+    throw new Error('disk full');
+  });
+  assert.deepEqual((await hub.browse('', 0, false, slotId)).entries, [movie]);
+  await assert.rejects(hub.browse('', 0, false, slotId, owner.signal), /left page/);
+  assert.equal(writes, 2);
+  assert.deepEqual(await mediaStore.listCachedMedia('movie'), []);
+});
+
 test('movie pages cannot turn inaccessible records into playback targets when merging accounts', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const plugin: SourcePlugin = {

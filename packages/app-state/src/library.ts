@@ -867,7 +867,10 @@ export function createLibraryHub(
     checkCatalogPage(page, offset, resume);
     const readOnly = !runtime.slot.playable || runtime.session.playbackAllowed === false;
     const entries = page.entries.filter(row => catalogIdentity(row, domain, { resume, readOnly }));
-    if (!readOnly) await rememberVideos(runtime, domain, entries, cachedAt);
+    // The local discovery index is optional, just as on the home shelf.
+    // Never hide a valid online listing on quota or write contention. Keep
+    // the account and cancellation checks after the asynchronous write.
+    if (!readOnly) await rememberVideos(runtime, domain, entries, cachedAt).catch(() => undefined);
     if (!batch) await access.verify();
     access.check();
     return resume || entries.length === page.entries.length ? page : { ...page, entries };

@@ -759,6 +759,7 @@ test('cancels a device code and restores the account paired with a new code', as
   const item = 'b'.repeat(32);
   const token = 'paired-browser';
   let issued = 0, approved = false, redeems = 0;
+  let denyMovieList = false, interrupted = 0;
   const approvals = [];
   const api = await listen(t, createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', player);
@@ -789,6 +790,10 @@ test('cancels a device code and restores the account paired with a new code', as
       return json(200, { User: { Id: user, Name: 'Paired browser' }, AccessToken: token });
     }
     if (url.pathname === `/base/Users/${user}/Items` && req.headers.authorization?.includes(`Token="${token}"`)) {
+      if (denyMovieList && url.searchParams.get('IncludeItemTypes') === 'Movie' && url.searchParams.get('SortBy') === 'PremiereDate,SortName') {
+        interrupted++;
+        return json(503, {});
+      }
       return json(200, { Items: [{ Id: item, Name: 'Paired library', Type: 'Movie' }], TotalRecordCount: 1 });
     }
     return json(404, {});
@@ -809,8 +814,15 @@ test('cancels a device code and restores the account paired with a new code', as
   await page.getByText('100002', { exact: true }).waitFor();
   approved = true;
   await page.getByRole('button', { name: 'Library', exact: true }).click();
+  denyMovieList = true;
   await page.getByRole('button', { name: 'All movies', exact: true }).click();
+  const retry = page.getByRole('alert').getByRole('button', { name: 'Retry', exact: true });
+  await retry.waitFor();
+  assert.ok(interrupted > 0);
+  denyMovieList = false;
+  await retry.click();
   await libraryCard(page, 'Paired library').waitFor();
+  assert.equal(await retry.count(), 0);
   await page.reload();
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'All movies', exact: true }).click();

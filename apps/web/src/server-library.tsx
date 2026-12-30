@@ -57,7 +57,7 @@ import { DetailSheet, EditionPlayer, Episode, EpisodeSplitNextNav, MissingEpisod
 import { ClientSettingsModal } from './client-settings';
 import { ChoiceMenu } from './selection-controls';
 import { BrowseSearch, selectLibraryQuery } from './library-search';
-import { EmptyState } from './empty-state';
+import { EmptyState, RetryNotice } from './empty-state';
 import { CatalogSettings, InstalledPlugins } from './installed-plugins';
 import { createPortal } from 'react-dom';
 import { AppSettingsButton, BrandScopeCapsule, ScopeMenu, StartHubView, useShellActions, type DiscoveryLink, type ScopeCapsuleProps } from './shell-bar';
@@ -230,6 +230,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     episodes?: readonly LibraryEpisode[]; merged?: MergedCatalogEntry; episodeLink?: boolean }[]>([]);
   const [busy, setBusy] = useState(true), [error, setError] = useState<LibraryMessage>();
   const [detailRetry, setDetailRetry] = useState<() => void>();
+  const [browseRetry, setBrowseRetry] = useState<() => void>();
   const [paging, setPaging] = useState<{ action: PageAction; issue?: LibraryMessage }>();
   useLayoutEffect(() => {
     if (connecting && pluginsPanelOpen) connectionBack.current?.focus({ preventScroll: true });
@@ -398,6 +399,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     setDownloadStart(undefined);
   }
   function leaveSubpage() {
+    setBrowseRetry(undefined);
     folders.close();
     setLiveOpen(false);
     setLiveTarget(undefined);
@@ -444,7 +446,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       listing.current?.abort();
       cancelDetailRead();
       setPage(undefined); setMergedPage(undefined); setSeriesPage(undefined); setNextUpPage(undefined);
-      setPaging(undefined); setDetailRetry(undefined);
+      setPaging(undefined); setDetailRetry(undefined); setBrowseRetry(undefined);
       setMetadataOnlyItem(undefined); setActiveMergedEntry(undefined);
       setTrail([]);
     }
@@ -692,11 +694,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   }
 
   async function run<T>(work: (active: Source) => Promise<T>, apply: (result: T) => void, signal?: AbortSignal,
-    action?: PageAction | 'dismiss', retry?: () => void) {
+    action?: PageAction | 'dismiss', retry?: () => void, retryListing?: () => void) {
     if (signal?.aborted || busy && !(action === 'dismiss' && detailRead.current && !detailRead.current.stopping)) return;
     if (action === 'dismiss') cancelDetailRead();
     const append = action === 'dismiss' ? undefined : action;
-    setError(undefined); setDetailRetry(undefined); setBusy(true);
+    setError(undefined); setDetailRetry(undefined); setBrowseRetry(undefined); setBusy(true);
     setPaging(current => {
       if (!append) return undefined;
       return current?.action === append ? current : { action: append };
@@ -730,6 +732,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         setPaging({ action: append, issue: code === 'forbidden' ? 'library:forbidden' : 'library:moreFailed' });
       } else {
         if (retry && code !== 'forbidden') setDetailRetry(() => retry);
+        if (retryListing && !['unauthorized', 'forbidden', 'identity-mismatch', 'configuration-changed', 'unavailable'].includes(code))
+          setBrowseRetry(() => retryListing);
         setError(code === 'stop-failed' ? 'library:disableSourceFailed' : code === 'identity-mismatch' ? 'library:differentIdentity' : code === 'address' ? 'library:addressError' : code === 'unauthorized' ? 'library:loginError'
           : code === 'forbidden' ? 'library:forbidden' : code === 'response' ? 'library:responseError'
           : code === 'device-sign-in-expired' ? 'library:deviceSignInExpired'
@@ -840,7 +844,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     const request = new AbortController();
     listing.current = request;
     const action = offset === 'retry' ? 'retry' : offset > 0 ? 'more' : undefined;
-    void run(active => read(active, request.signal), apply, request.signal, action).finally(() => {
+    const retry = offset === 0 ? () => browse(0, read, apply) : undefined;
+    void run(active => read(active, request.signal), apply, request.signal, action, undefined, retry).finally(() => {
       if (listing.current === request) listing.current = undefined;
     });
   }
@@ -1799,6 +1804,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
           }, list => { applyOverview(list); home.refresh(); })}
           manage={id => { setStartHubOpen(false); setAdminSlotId(id); }} profile={accountLabel ?? ''} count={slots.length} onHome={returnHome}
           sources={openSettings}>
+            {error && browseRetry && !detail && !creditSlot && !sourcesOpen && !connecting && !catalogOptions &&
+              <RetryNotice message={t(error)} retry={browseRetry} disabled={busy} />}
             {startHubOpen && !covered && (
               <div className="mm-start-hub">
                 <StartHubView
@@ -2071,6 +2078,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       close={() => { if (!busy) { setCatalogOptions(undefined); setError(undefined); } }}
       save={(values, reset) => openCatalog(catalogOptions.plugin.id, { values, reset, slotId: catalogOptions.slot?.slotId })} />}
     {!detail && !creditSlot && !connecting && !catalogOptions && catalog.pending}
-    {error && !detail && !creditSlot && !sourcesOpen && !connecting && !catalogOptions && <p role="alert" className="error">{t(error)}</p>}
+    {error && !browseRetry && !detail && !creditSlot && !sourcesOpen && !connecting && !catalogOptions &&
+      <p role="alert" className="error">{t(error)}</p>}
   </section>);
 }

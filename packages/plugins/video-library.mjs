@@ -133,10 +133,22 @@ export function videoLibrary(options) {
       ? 'series-and-season' : variant && atLeast(version, '4.8.0.59') ? 'series' : undefined;
     model = next; config = settings; policy = access; editorLocale = locale; seasons.clear();
   } });
-  /** @param {string} path @param {AbortSignal} [signal] */
-  async function get(path, signal) {
+  /** @param {string} path @param {AbortSignal} [signal] @param {boolean} [listing] */
+  async function get(path, signal, listing = false) {
     const session = model;
+    const token = listing ? options.token() : undefined;
     const value = await readLibraryJson(request, path, signal);
+    if (listing && token !== options.token()) throw new Error('configuration-changed');
+    // The Library button is usable while Home is still loading preferences.
+    // If the first model arrived during this independent GET, discard the
+    // pre-model page and fetch it once using the now-established policy.
+    // Never replay changes, an expired login or a revision-bound read.
+    if (listing && !session && model && token && !signal?.aborted) {
+      const current = model;
+      const refreshed = await readLibraryJson(request, path, signal);
+      if (current !== model || token !== options.token()) throw new Error('configuration-changed');
+      return refreshed;
+    }
     if (model !== session) throw new Error('configuration-changed');
     return value;
   }
@@ -195,7 +207,7 @@ export function videoLibrary(options) {
   async function resume(offset, signal) {
     const query = new URLSearchParams({ UserId: userId, MediaTypes: 'Video', Fields: 'ProviderIds,Overview,CanDownload', ...images,
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
-    return cardPage(await get(items + '/Resume?' + query, signal), offset, pageSize, row => card(row, false, true));
+    return cardPage(await get(items + '/Resume?' + query, signal, true), offset, pageSize, row => card(row, false, true));
   }
   /** @param {'Movie' | 'Series'} type @param {string} search @param {number} offset @param {AbortSignal} [signal] */
   async function browse(type, search, offset, signal) {
@@ -207,7 +219,7 @@ export function videoLibrary(options) {
       StartIndex: String(offset), Limit: String(pageSize),
     });
     if (search.trim()) query.set('SearchTerm', search.trim());
-    const result = await get(items + '?' + query, signal);
+    const result = await get(items + '?' + query, signal, true);
     const count = result?.Items?.length, reported = result?.TotalRecordCount;
     if (!Number.isSafeInteger(reported) || reported < 0 || !Array.isArray(result.Items) || count > pageSize ||
       result.StartIndex != null && result.StartIndex !== offset || !Number.isSafeInteger(offset + count) ||
