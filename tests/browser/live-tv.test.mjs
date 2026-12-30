@@ -754,8 +754,13 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
         else window.mediaKeys.delete(name);
       };
     });
+    const scheduleInFlight = holdRead('LiveTv/Programs');
+    await button('Refresh').click();
+    await scheduleInFlight.received();
+    const beforePlayer = requests.length;
     await button('Watch live').click();
     await button('Stop playback').waitFor();
+    await scheduleInFlight.cancelled();
     assert.equal(await button('Back').count(), 0);
     await page.locator('.stage').getByText('7 · Studio TV', { exact: true }).first().waitFor();
     await page.locator('.live-summary .live-elapsed').waitFor();
@@ -799,8 +804,12 @@ test('opens the live guide, schedules a series, plays an event playlist and rele
     await page.setViewportSize({ width: 320, height: 568 });
     assert.ok(requests.some(req => req.path === 'Sessions/Playing' && req.body.LiveStreamId === 'lease'));
     assert.ok(requests.some(req => /^media\/part\d\d\.ts$/.test(req.path)));
+    const scheduleReads = () => requests.slice(beforePlayer).filter(req => req.path === 'LiveTv/Programs').length;
+    assert.equal(scheduleReads(), 0);
     await button('Stop playback').click();
     await button('Watch live').and(page.locator(':focus')).waitFor();
+    await broadcast.waitFor();
+    assert.equal(scheduleReads(), 1);
     assert.equal(requests.filter(req => req.path === 'Sessions/Playing/Stopped' && req.body.PlaySessionId === play).length, 1);
     assert.equal(requests.filter(req => req.path === 'LiveStreams/Close').length, 0);
     assert.equal(requests.filter(req => req.path === 'Videos/ActiveEncodings').length, 0);

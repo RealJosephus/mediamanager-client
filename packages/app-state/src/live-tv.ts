@@ -104,6 +104,22 @@ export function recorderDue(programs: readonly SourceEpgProgram[], previous: num
   return programs.some(row => !!row.recording || !!row.timerId && Date.parse(row.startIso) <= now && Date.parse(row.endIso) > previous);
 }
 
+// Audio and video keep the guide mounted. Retire only outstanding reads
+// when the player takes over. A completed page retains its selection and
+// focus unless the account, time window or an explicit refresh changes it.
+function useVisibleGuideRead(visible: boolean, read: (signal: AbortSignal) => Promise<void>, dependencies: readonly unknown[]) {
+  const request = useMemo(() => Symbol(), dependencies);
+  const completed = useRef<symbol>(undefined);
+  useEffect(() => {
+    if (!visible || completed.current === request) return;
+    const owner = new AbortController();
+    void read(owner.signal).then(() => {
+      if (!owner.signal.aborted) completed.current = request;
+    });
+    return () => owner.abort();
+  }, [visible, request]);
+}
+
 export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string, hourCycle: 'auto' | 'h23' | 'h12' = 'auto',
   { guideOrder, guideChannelStyle, showGuideChannelNumber }: SourceGuideSettings = {}, target?: SourceMediaCard,
   eventRevision = 0, foreground = true) {
@@ -216,16 +232,13 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
 
   const calendarOpen = Boolean(channel || section === 'grid');
   const calendar = useMemo(() => range && guideDates(range, anchor, formats.date), [range, anchor, formats]);
-  useEffect(() => {
-    if (!calendarOpen) return;
-    const owner = new AbortController();
+  useVisibleGuideRead(foreground && calendarOpen, signal => {
     setDateError(false);
-    void api.liveGuideRange(slotId, owner.signal).then(value => {
-      if (!owner.signal.aborted) setRange(value);
+    return api.liveGuideRange(slotId, signal).then(value => {
+      if (!signal.aborted) setRange(value);
     }, () => {
-      if (!owner.signal.aborted) { setRange(undefined); setDateError(true); }
+      if (!signal.aborted) { setRange(undefined); setDateError(true); }
     });
-    return () => owner.abort();
   }, [api, slotId, calendarOpen, revision, dateRetry]);
 
   useEffect(() => {
@@ -247,14 +260,13 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
 
   // A card can refer to any point in the schedule, including an off-page
   // channel. Reload that exact airing after a write without fetching a grid.
-  useEffect(() => {
+  useVisibleGuideRead(foreground, async signal => {
     if (linkedId === undefined) return;
-    const owner = new AbortController();
     pageRead.current = recordingRevision;
     setLoading(true); setProgram(undefined); setChannels([]); setPrograms([]);
     const broadcast = linkedStart && linkedEnd ? { startIso: linkedStart, endIso: linkedEnd } : undefined;
-    void api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }, owner.signal).then(page => {
-      if (owner.signal.aborted) return;
+    await api.liveProgram(slotId, { id: linkedId, channelId: linkedChannel, broadcast }, signal).then(page => {
+      if (signal.aborted) return;
       const { entry } = page;
       setFeatures(previous => ({ ...previous, options: page.recordingOptionsAvailable, programTimer: page.programTimerAvailable }));
       setBasis(page.seriesTimeBasis);
@@ -262,17 +274,15 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       setPrograms([entry]); setProgram(entry); setError(undefined);
       staleTimer.current = false;
     }, reason => {
-      if (owner.signal.aborted) return;
+      if (signal.aborted) return;
       const code = reason instanceof Error ? reason.message : undefined;
       setError(code === 'forbidden' ? 'library:forbidden'
         : code === 'broadcast-changed' ? 'library:broadcastChanged' : 'library:requestError');
-    }).finally(() => { if (!owner.signal.aborted) setLoading(false); });
-    return () => owner.abort();
+    }).finally(() => { if (!signal.aborted) setLoading(false); });
   }, [api, slotId, linkedId, linkedChannel, linkedStart, linkedEnd, showGuideChannelNumber, revision]);
 
-  useEffect(() => {
+  useVisibleGuideRead(foreground, async signal => {
     if (linkedId !== undefined) return;
-    const owner = new AbortController();
     const background = previousRefresh.current !== pageRefresh;
     previousRefresh.current = pageRefresh;
     const retry = background ? channels : retryChannels.current;
@@ -284,21 +294,21 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
     }
     async function read() {
       if (isSuggestions) {
-        const page = await api.suggestedPrograms(slotId, filter, offset, owner.signal);
-        if (owner.signal.aborted) return;
+        const page = await api.suggestedPrograms(slotId, filter, offset, signal);
+        if (signal.aborted) return;
         const distinct = new Map(page.entries.map(item => [item.channelId, item.channel]));
         setChannels([...distinct.values()]); setPrograms(page.entries);
         setSuggestions(page.entries); setNext(page.next);
         return;
       }
       if (isRecordings) {
-        const page = await api.recordings(slotId, offset, owner.signal);
-        if (!owner.signal.aborted) { setRecordings(page.entries); setNext(page.next); }
+        const page = await api.recordings(slotId, offset, signal);
+        if (!signal.aborted) { setRecordings(page.entries); setNext(page.next); }
         return;
       }
       if (timersOpen) {
-        const rows = await api.recordingTimers(slotId, owner.signal);
-        if (!owner.signal.aborted) { setTimers(rows.entries.filter(row => row.series === (section === 'series'))); setBasis(rows.seriesTimeBasis); }
+        const rows = await api.recordingTimers(slotId, signal);
+        if (!signal.aborted) { setTimers(rows.entries.filter(row => row.series === (section === 'series'))); setBasis(rows.seriesTimeBasis); }
         return;
       }
       let entries: readonly SourceChannelEntry[];
@@ -306,8 +316,8 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       else if (retry?.length) entries = retry;
       else {
         const page = await api.liveChannels(slotId, offset, favorites, { guideOrder, guideChannelStyle, showGuideChannelNumber,
-          ...(tags.length ? { tagIds: tags.map(tag => tag.id) } : {}) }, owner.signal);
-        if (owner.signal.aborted) return;
+          ...(tags.length ? { tagIds: tags.map(tag => tag.id) } : {}) }, signal);
+        if (signal.aborted) return;
         setFeatures({ recordings: page.recordingsAvailable, timers: page.timersAvailable,
           programTimer: page.programTimerAvailable,
           options: page.recordingOptionsAvailable, suggestions: page.suggestionsAvailable,
@@ -316,11 +326,11 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
         setNext(page.next); setBasis(page.seriesTimeBasis); setChannels(entries);
       }
       if (!entries.length || section === 'channels' && !channel) return;
-      const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id), owner.signal);
-      if (!owner.signal.aborted) setPrograms(schedule);
+      const schedule = await api.livePrograms(slotId, startIso, endIso, entries.map(row => row.id), signal);
+      if (!signal.aborted) setPrograms(schedule);
     }
-    void read().then(() => { if (!owner.signal.aborted) setError(undefined); }, reason => {
-      if (owner.signal.aborted) return;
+    await read().then(() => { if (!signal.aborted) setError(undefined); }, reason => {
+      if (signal.aborted) return;
       const forbidden = reason instanceof Error && reason.message === 'forbidden';
       if (background) {
         setPrograms([]); setSuggestions([]); setRecordings([]); setTimers([]);
@@ -328,13 +338,12 @@ export function useLiveGuide(api: LiveTvLibrary, slotId: string, locale: string,
       }
       setError(forbidden ? 'library:forbidden' : 'library:requestError');
     }).finally(() => {
-      if (owner.signal.aborted) return;
+      if (signal.aborted) return;
       // An airing may have been opened from the previous page while a
       // background refresh was in flight. Its own read is independent.
       pageRead.current = recordingRevision;
       setLoading(false);
     });
-    return () => owner.abort();
   }, [api, slotId, offset, channel, startIso, endIso, timersOpen, isRecordings, isSuggestions, filter, section, revision,
     favorites, tags, guideOrder, guideChannelStyle, showGuideChannelNumber, linkedId, pageRefresh]);
 
