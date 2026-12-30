@@ -15,6 +15,7 @@ const defaults = [{ Id: b, Name: 'B', CollectionType: 'movies' }, { Id: a, Name:
 
 async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof emby, initial: {
   views?: Row[]; groups?: Row[]; prefs?: Row; config?: Row; policy?: Row; version?: string; sections?: Row[];
+  readViews?(signal?: AbortSignal | null): Promise<void>;
   languages?: Row[]; storage?: ReturnType<typeof createScopedStorage>;
   configurationWrite?(headers: Headers): Response | void;
   download?(address: URL, init: RequestInit): Response;
@@ -72,7 +73,10 @@ async function fixture(connect: typeof mediaManager | typeof jellyfin | typeof e
           { DisplayName: 'English', ThreeLetterISOLanguageName: 'eng', TwoLetterISOLanguageName: 'en' },
         ]);
         if (path === 'System/Info/Public') return Response.json({ Version: initial.version ?? (connect === emby ? '4.9.5.0' : '10.11.0') });
-        if (path === 'UserViews' || path === 'Users/' + user + '/Views') return Response.json({ Items: views });
+        if (path === 'UserViews' || path === 'Users/' + user + '/Views') {
+          await initial.readViews?.(init?.signal);
+          return Response.json({ Items: views });
+        }
         if (path === 'DisplayPreferences/usersettings') return Response.json({ Id: 'display', CustomPrefs: prefs, Client: 'emby' });
         if (path === 'usersettings/' + user) return Response.json(prefs);
         if (path.endsWith('/HomeSections')) return Response.json(initial.sections);
@@ -2022,6 +2026,76 @@ test('late row responses cannot cross a layout revision even when the row ID is 
   await session.presentation!({ television: true });
   delayed.resolve(Response.json({ Items: [showCard] }));
   await assert.rejects(first, /configuration-changed/);
+});
+
+test('a retired layout never reads preferences or replaces the next presentation', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const started = Promise.withResolvers<AbortSignal>(), release = Promise.withResolvers<void>();
+    let first = true;
+    const { session, calls } = await fixture(connect, { async readViews(signal) {
+      if (!first) return;
+      first = false;
+      assert.ok(signal);
+      started.resolve(signal);
+      await release.promise;
+    } });
+    const controller = new AbortController();
+    const retired = assert.rejects(session.presentation!({ television: false }, controller.signal));
+    const transport = await started.promise;
+    controller.abort();
+    assert.ok(transport.aborted);
+    release.resolve();
+    await retired;
+    assert.equal(calls.some(row => /^(DisplayPreferences|usersettings)\//.test(row.path)), false);
+    const current = await session.presentation!({ television: true });
+    const count = calls.length;
+    await assert.rejects(session.presentation!({ television: false }, controller.signal), /forbidden/);
+    assert.equal(calls.length, count);
+    await session.fetchPage!(current.revision, current.home.sections[0]!.id, 0);
+  }
+});
+
+test('home, filter and recommendation cancellation reaches every active read without invalidating the revision', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const transports: AbortSignal[] = [];
+    let gate: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+    let began: ReturnType<typeof Promise.withResolvers<void>> | undefined;
+    const { session } = await fixture(connect, { async pager(path, _query, signal) {
+      if (gate) {
+        assert.ok(signal);
+        transports.push(signal);
+        began!.resolve();
+        await gate.promise;
+      }
+      return Response.json(path === 'Movies/Recommendations' || path.endsWith('/Latest') ? [] : { Items: [], TotalRecordCount: 0 });
+    } });
+    const { revision, home } = await session.presentation!({ television: false });
+    const resume = home.sections.find(section => section.kind === 'resume-video')!;
+    const scope = { viewId: a, tab: connect === emby ? 'videos' as const : 'movies' as const };
+    const operations: ((signal: AbortSignal) => Promise<unknown>)[] = [
+      signal => session.fetchPage!(revision, resume.id, 0, undefined, undefined, signal),
+      signal => session.libraryFilters!(revision, scope, signal),
+      signal => session.libraryPage!(revision, { ...scope, limit: 48, offset: 0 }, signal),
+      signal => session.libraryPage!(revision, { viewId: a, tab: 'suggestions', limit: 48, offset: 0 }, signal),
+    ];
+    for (const read of operations) {
+      gate = Promise.withResolvers<void>();
+      began = Promise.withResolvers<void>();
+      transports.length = 0;
+      const owner = new AbortController();
+      const cancelled = assert.rejects(read(owner.signal));
+      await began.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      if (read === operations.at(-1)) assert.equal(transports.length, 3);
+      owner.abort();
+      assert.ok(transports.every(signal => signal.aborted));
+      gate.resolve();
+      await cancelled;
+      gate = undefined;
+      assert.deepEqual((await session.fetchPage!(revision, resume.id, 0)).entries, []);
+      await assert.rejects(read(owner.signal), /forbidden/);
+    }
+  }
 });
 
 test('cancelling a search reaches each source transport and never authorizes a late history selection', async () => {

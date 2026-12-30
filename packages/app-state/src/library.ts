@@ -821,15 +821,21 @@ export function createLibraryHub(
     throw new Error('configuration-changed');
   }
 
-  async function readCards(runtime: SlotRuntime, read: () => Promise<SourceCardPage>, signal?: AbortSignal) {
+  function readCardPage(runtime: SlotRuntime, owner: AbortSignal | undefined, read: (signal: AbortSignal) => Promise<SourceCardPage>) {
+    const { signal, run } = catalogRead([runtime.slot.slotId], owner, 'forbidden');
+    return run(() => readCards(runtime, read, signal));
+  }
+
+  async function readCards(runtime: SlotRuntime, read: (signal: AbortSignal) => Promise<SourceCardPage>, signal: AbortSignal) {
     const { slotId } = runtime.slot;
     const grant = personalGrant(slotId, 'online'), cachedAt = Date.now();
     await grant.verify();
     if (!grant.current()) throw new Error('forbidden');
-    const page = await read();
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
+    const page = await read(signal);
+    signal.throwIfAborted();
     await grant.verify();
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (!grant.current()) throw new Error('forbidden');
     checkSuggestionGroups(page);
     if (mediaStore && page.entries.length) {
@@ -839,6 +845,7 @@ export function createLibraryHub(
         rememberVideos(runtime, 'movie', videos.filter(row => row.kind === 'movie' && row.playable), cachedAt),
         rememberVideos(runtime, 'series', videos.filter(row => row.kind === 'series'), cachedAt),
       ]).catch(() => { /* An unavailable local index must not hide a successful online page. */ });
+      signal.throwIfAborted();
       if (!grant.current()) throw new Error('forbidden');
     }
     return page;
@@ -2156,13 +2163,15 @@ export function createLibraryHub(
       const { storage } = layoutCache(slotId, false, false);
       await storage.set('library.orders', JSON.stringify(libraryOrders(orders)));
     },
-    async presentation(slotId: string, options: SourcePresentationRequest, merged = false): Promise<OrderedPresentation> {
+    async presentation(slotId: string, options: SourcePresentationRequest, merged = false, owner?: AbortSignal): Promise<OrderedPresentation> {
+      owner?.throwIfAborted();
       const session = requirePlayable(slotId).session;
       if (!session.presentation || !session.fetchPage) throw new Error('unsupported');
       const { storage, key, account } = layoutCache(slotId, options.television, merged);
-      return withPersonalAccess(slotId, 'online', async () => {
-        const [model, orders] = await Promise.all([session.presentation!(options),
+      return readLibraryPage(slotId, 'online', owner, async signal => {
+        const [model, orders] = await Promise.all([session.presentation!(options, signal),
           storage.get('library.orders').then(raw => libraryOrders(JSON.parse(raw ?? '{}'))).catch(() => ({}))]);
+        signal.throwIfAborted();
         if (requirePlayable(slotId).session !== session) throw new Error('configuration-changed');
         // The persisted layout is geometry only. Names, titles, images and playback URLs require live authorization.
         const views = model.home.sections.map(section => section.viewType);
@@ -2170,20 +2179,23 @@ export function createLibraryHub(
         return { ...model, libraryOrders: orders, catalogScope: session.catalogScope };
       });
     },
-    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean) {
+    async fetchPage(slotId: string, revision: string, sectionId: string, offset: number, order?: SourceLibrarySort, descending?: boolean, owner?: AbortSignal) {
+      owner?.throwIfAborted();
       const runtime = requirePlayable(slotId);
       if (!runtime.session.fetchPage) throw new Error('unsupported');
-      return readCards(runtime, () => runtime.session.fetchPage!(revision, sectionId, offset, order, descending));
+      return readCardPage(runtime, owner, signal => runtime.session.fetchPage!(revision, sectionId, offset, order, descending, signal));
     },
-    async libraryFilters(slotId: string, revision: string, scope: import('@mediamanager/plugin-sdk').SourceLibraryScope) {
+    async libraryFilters(slotId: string, revision: string, scope: import('@mediamanager/plugin-sdk').SourceLibraryScope, owner?: AbortSignal) {
+      owner?.throwIfAborted();
       const session = requirePlayable(slotId).session;
       if (!session.libraryFilters) throw new Error('unsupported');
-      return withPersonalAccess(slotId, 'online', () => session.libraryFilters!(revision, scope));
+      return readLibraryPage(slotId, 'online', owner, signal => session.libraryFilters!(revision, scope, signal));
     },
-    async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest) {
+    async libraryPage(slotId: string, revision: string, query: SourceLibraryRequest, owner?: AbortSignal) {
+      owner?.throwIfAborted();
       const runtime = requirePlayable(slotId);
       if (!runtime.session.libraryPage) throw new Error('unsupported');
-      return readCards(runtime, () => runtime.session.libraryPage!(revision, query));
+      return readCardPage(runtime, owner, signal => runtime.session.libraryPage!(revision, query, signal));
     },
     async playlistDirectory(slotId: string, revision: string, offset: number) {
       return withPersonalAccess(slotId, 'online', () => {
@@ -2292,14 +2304,8 @@ export function createLibraryHub(
       owner?.throwIfAborted();
       const runtime = requirePlayable(slotId);
       if (!runtime.session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
-      const { signal, run } = catalogRead([slotId], owner, 'forbidden');
-      const read = async () => {
-        signal.throwIfAborted();
-        const page = await runtime.session.searchCatalog!(revision, query, signal);
-        signal.throwIfAborted();
-        return page;
-      };
-      return run(() => query.text.trim() ? readCards(runtime, read, signal) : withPersonalAccess(slotId, 'online', read));
+      const read = (signal: AbortSignal) => runtime.session.searchCatalog!(revision, query, signal);
+      return query.text.trim() ? readCardPage(runtime, owner, read) : readLibraryPage(slotId, 'online', owner, read);
     },
     async recordSearch(slotId: string, revision: string, ids: readonly string[]) {
       const session = requirePlayable(slotId).session;

@@ -5282,11 +5282,13 @@ async function playFromLibrary(t, engine, format) {
 }
 
 function pendingItemPage() {
+  let ended = false;
   const started = Promise.withResolvers(), closed = Promise.withResolvers();
   return {
     started: started.promise,
+    get disconnected() { return ended; },
     respond(res) {
-      res.once('close', () => closed.resolve(res.writableFinished));
+      res.once('close', () => { ended = true; closed.resolve(res.writableFinished); });
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.write('{"Items":[');
       started.resolve();
@@ -5298,7 +5300,7 @@ function pendingItemPage() {
   };
 }
 
-async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor, dynamic, guide } = {}) {
+async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibraries = false, emby = false, editor, dynamic, guide, delayed } = {}) {
   const player = await listen(t, await createPlayerServer());
   const [user, library, series, episode, season] = ['1', '2', '3', '4', '5'].map(n => n.repeat(32));
   const viewId = emby ? '7' : library;
@@ -5420,7 +5422,10 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
       return json({ Id: user, Configuration: configuration, Policy, ...(dynamic?.recent && { ServerId: 'tv', Name: 'Ava' }) });
     }
     if (!emby && path === '/Users/' + user + '/GroupingOptions') return json(groups);
-    if (!emby && path === '/Items/Filters2') return json({ Genres: [], Tags: [], Years: [2025], OfficialRatings: [] });
+    if (!emby && path === '/Items/Filters2') {
+      if (delayed?.filters) return delayed.filters.respond(res);
+      return json({ Genres: [], Tags: [], Years: [2025], OfficialRatings: [] });
+    }
     if (path === '/Studios') return json({ Items: [], TotalRecordCount: 0 });
     if (path === '/Localization/Cultures') return json(playbackCultures);
     if (editor?.shelf && path === '/Users/' + user + '/Items' && url.searchParams.get('IncludeItemTypes') === 'Book') {
@@ -5638,6 +5643,8 @@ async function openSearchCatalog(t, { readSearch, saveConfiguration, splitLibrar
     if (path.endsWith('/Items') && url.searchParams.get('SortBy') === 'SortName' && url.searchParams.get('ParentId') === viewId) {
       // Saving the order also refreshes the 12-card home rail.
       if (url.searchParams.get('Limit') === '48') titlePages.push(url.searchParams);
+      if (delayed?.home && url.searchParams.get('Limit') === '12') return delayed.home.respond(res);
+      if (delayed?.grid && url.searchParams.get('NameStartsWith') === 'D') return delayed.grid.respond(res);
       if (emby) {
         const start = Number(url.searchParams.get('StartIndex')), limit = Number(url.searchParams.get('Limit'));
         const items = Array.from({ length: 59 }, (_, i) => ({ Id: String(i + 100), Guid: String(i + 100).padStart(32, '0'),
@@ -6844,6 +6851,33 @@ test('home settings retry failed saves in place and preserve the reading positio
   assert.ok(await save.isDisabled());
   await page.keyboard.press('Escape');
   await button('Customize home').and(page.locator(':focus')).waitFor();
+});
+
+test('changing a grid, closing its filters and reordering its home shelf close only their own response bodies', { timeout: 60000 }, async t => {
+  const home = pendingItemPage(), grid = pendingItemPage(), filters = pendingItemPage();
+  const delayed = { home, grid, filters };
+  const { page, button, browseByLetter, titlePages } = await openSearchCatalog(t, { delayed });
+  await browseByLetter('D');
+  await Promise.all([home.started, grid.started]);
+  await page.locator('.catalog-applied [data-condition=letter]').press('Enter');
+  await grid.verifyCancelled();
+  const first = page.locator('.catalog-grid[aria-busy=false] .card-link').first();
+  await first.waitFor();
+  assert.equal(titlePages.at(-1).has('NameStartsWith'), false);
+  await button('Filters').click();
+  await filters.started;
+  await page.keyboard.press('Escape');
+  await filters.verifyCancelled();
+  delayed.filters = undefined;
+  await button('Filters').click();
+  await page.locator('.catalog-filter-modal').getByRole('button', { name: 'Year Any' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(home.disconnected, false);
+  delayed.home = undefined;
+  await button('Descending').click();
+  await home.verifyCancelled();
+  await first.waitFor();
+  assert.equal(titlePages.at(-1).get('SortOrder'), 'Descending');
 });
 
 test('a letter filter survives other filter changes and reversing title order', async t => {

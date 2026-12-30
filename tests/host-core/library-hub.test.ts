@@ -3029,9 +3029,13 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
   async function hold(signal?: AbortSignal) {
     assert.ok(signal);
     signals.push(signal);
-    if (signals.length === 10) ready.resolve();
+    if (signals.length === 14) ready.resolve();
     await finish.promise;
     return { entries: [row], next: null };
+  }
+  async function cards(signal?: AbortSignal) {
+    await hold(signal);
+    return { entries: [{ ...row, kind: 'movie' as const, playable: true }], next: null };
   }
   const plugin: SourcePlugin = {
     manifest: { id: 'source-paged', name: 'Paged', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
@@ -3042,6 +3046,10 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
           return hold(signal);
         },
         browseSeries: (_term, _offset, _locale, _order, signal) => hold(signal),
+        async presentation(_options, signal) { await hold(signal); throw Error('late model'); },
+        fetchPage: (_revision, _section, _offset, _order, _descending, signal) => cards(signal),
+        libraryPage: (_revision, _query, signal) => cards(signal),
+        async libraryFilters(_revision, _scope, signal) { await hold(signal); return {}; },
         async details(id, version, _spoilers, signal) {
           await hold(signal);
           return { ...row, id, type: 'movie', versionId: version ?? 'main', chapters: [], versions: [] };
@@ -3068,6 +3076,10 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
     hub.details('movie', 'main', slotId, false, undefined, signal), hub.seriesSeasons('show', slotId, undefined, signal),
     hub.seasonEpisodes('show', 'season', slotId, signal), hub.videoExtras(slotId, 'person', 'filmography', 0, 'series', signal),
     hub.nextUp(0, slotId, signal),
+    hub.presentation(slotId, { television: false }, false, signal),
+    hub.fetchPage(slotId, 'model', 'resume', 0, undefined, undefined, signal),
+    hub.libraryPage(slotId, 'model', { viewId: 'film', tab: 'movies', offset: 0, limit: 48 }, signal),
+    hub.libraryFilters(slotId, 'model', { viewId: 'film', tab: 'movies' }, signal),
     hub.missingEpisodes(slotId, 'show', { offset: 0, includeSpecials: false, includeUnaired: false }, signal),
   ].map(task => assert.rejects(task, /superseded/));
   await ready.promise;
@@ -3076,7 +3088,7 @@ test('abandoning a shelf, detail or discovery lookup cancels only its own reads 
   assert.ok(signals.every(request => request.aborted));
   await assert.rejects(hub.browseMerged('series', 'old', {}, signal), /superseded/);
   await assert.rejects(hub.details('movie', 'main', slotId, false, undefined, signal), /superseded/);
-  assert.equal(signals.length, 10);
+  assert.equal(signals.length, 14);
   await hub.browseMerged('movie', 'fresh');
   finish.resolve();
   await new Promise(resolve => setImmediate(resolve));

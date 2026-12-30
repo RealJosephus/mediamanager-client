@@ -588,7 +588,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
   const pages = state.key === key ? state.pages : active;
   const current = useRef(active);
   const live = useRef(false);
-  const inFlight = useRef(new Map<string, { revision: string; search?: AbortController }>());
+  const inFlight = useRef(new Map<string, { revision: string; owner: AbortController }>());
   const seenRefresh = useRef(new Map<string, string>());
   function request(target: Target, previous = false, refresh = false) {
     if (!live.current || current.current !== active || target.presentationState) return;
@@ -601,7 +601,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     const offset = revalidate ? (old?.start ?? 0) : previous ? Math.max(0, (old?.previous ?? 0) - options.limit) : old ? old.next : 0;
     const pending = inFlight.current;
     if (pending.get(id)?.revision === model.revision || offset === null || previous && !old?.previous) return;
-    const operation = { revision: model.revision, search: route.type === 'search' ? new AbortController() : undefined };
+    const operation = { revision: model.revision, owner: new AbortController() };
+    const { signal } = operation.owner;
     const cancelled = () => current.current !== active || !live.current || pending.get(id) !== operation;
     function put(value: Cursor) {
       if (cancelled()) return;
@@ -611,7 +612,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       setState({ key, pages: new Map(active) });
     }
     const before = old ?? { entries: [], next: 0 };
-    pending.get(id)?.search?.abort();
+    pending.get(id)?.owner.abort();
     pending.set(id, operation);
     // An empty page is also a settled result. Keep its actions mounted during a background refresh.
     if (!revalidate || old?.failed && !old.entries.length) {
@@ -622,8 +623,8 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
       if (route.type === 'search') return client.searchCatalog(slotId, model.revision, {
         group: options.group, excludeGroups: options.excludeGroups, text: target.identifier ?? options.text ?? '',
         offset: start, limit: options.limit,
-      }, operation.search?.signal);
-      const filters = await facets.scope(target, catalogQueryFilters({ ...options.filters, ...route.type === 'library' && route.filters }));
+      }, signal);
+      const filters = await facets.scope(target, catalogQueryFilters({ ...options.filters, ...route.type === 'library' && route.filters }), signal);
       if (!filters || cancelled()) return { entries: [], start, next: null, total: 0 };
       const supported = metadataSupport(target);
       if (filters.metadataLocked !== undefined && !supported?.lock
@@ -635,7 +636,7 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
         parentId: route.type === 'library' ? route.parentId : undefined, sort: options.sort, descending: options.descending,
         ...(!previous && targets.length === 1 && options.sort === 'title' && start === offset && (!old?.pageCount || revalidate)
           ? { prefixThreshold } : {}),
-        filters, letter: !old?.pageCount || old.alphabet === 'filter' ? options.letter : undefined });
+        filters, letter: !old?.pageCount || old.alphabet === 'filter' ? options.letter : undefined }, signal);
     };
     const read = revalidate || previous
       ? refreshVisiblePages(fetch, cardVersionKey, previous ? old!.previous! - offset : old?.pageCount ?? 1, cancelled,
@@ -654,8 +655,9 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     // Ignore any late page result for that slot without cancelling unrelated accounts.
     const available = new Set(targets.filter(target => !target.presentationState).map(target => target.id));
     for (const [id, request] of inFlight.current) if (!available.has(id)) {
-      request.search?.abort();
+      request.owner.abort();
       inFlight.current.delete(id);
+      seenRefresh.current.delete(id);
     }
     const visible = new Set(targets.map(target => target.id));
     const previousSize = active.size;
@@ -666,15 +668,21 @@ export function useCatalogPages(client: HomeClient, home: LibraryHome, route: Ca
     if (active.size !== previousSize) setState({ key, pages: new Map(active) });
   }, [sources, active]);
   useEffect(() => {
-    current.current = active; live.current = true; inFlight.current = new Map();
+    current.current = active; inFlight.current = new Map();
     seenRefresh.current = new Map();
+  }, [active]);
+  useEffect(() => {
+    live.current = foreground;
     const operations = inFlight.current;
     return () => {
       live.current = false;
-      for (const operation of operations.values()) operation.search?.abort();
+      for (const [id, operation] of operations) {
+        operation.owner.abort();
+        seenRefresh.current.delete(id);
+      }
       operations.clear();
     };
-  }, [active]);
+  }, [active, foreground]);
   useEffect(() => {
     if (!foreground) return;
     for (const target of targets) {

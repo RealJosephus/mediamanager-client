@@ -390,7 +390,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
   const current = state.scope === key ? state : initial;
   const currentRef = useRef(current);
   currentRef.current = current;
-  const requests = useRef(new Set<string>());
+  const requests = useRef(new Map<string, AbortController>());
   const refreshing = useRef(new Set<string>());
   const stale = useRef(new Set<string>());
   const lastScope = useRef(key);
@@ -401,7 +401,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
 
   useEffect(() => {
     const id = ++epoch.current;
-    requests.current = new Set();
+    const active = requests.current = new Map<string, AbortController>();
     const snapshot = currentRef.current;
     const background = snapshot.scope === key && (snapshot.accounts.size > 0 || snapshot.pages.size > 0);
     // Keep old rows visible, but do not send their revision to a session that
@@ -423,14 +423,20 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     // Interleaving and deduplicating several sorted pages needs the same
     // candidates as the grid, even when servers collate titles differently.
     const request = scope.merged && slots.length > 1 ? { ...options, videoShelfLimit: catalogPageSize } : options;
+    const owner = new AbortController();
     for (const { slotId } of slots) {
       const code = blockedSource(scope, slotId);
       if (code) { put(slotId, { error: { code, revision } }); continue; }
       if (!background) void client.homeStructure(slotId, options.television, scope.merged).then(structure => put(slotId, { structure }), () => {});
-      void client.presentation(slotId, request, scope.merged).then(
+      void client.presentation(slotId, request, scope.merged, owner.signal).then(
         model => put(slotId, { model }), error => put(slotId, { error: { code: reason(error), revision } }));
     }
-    return () => { ++epoch.current; };
+    return () => {
+      ++epoch.current;
+      owner.abort();
+      for (const page of active.values()) page.abort();
+      active.clear();
+    };
   }, [initial, revision]);
 
   const layout = useMemo(() => {
@@ -480,11 +486,12 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     if (!revalidate && (previous?.pending || previous && previous.next === null && !previous.failed)) return;
     const offset = revalidate ? 0 : (previous?.next ?? 0);
     const id = epoch.current, active = requests.current;
-    active.add(source.key);
+    const owner = new AbortController();
+    active.set(source.key, owner);
     if (revalidate) stale.current.delete(source.key);
     function publish(page: HomePage) {
       setState(prev => {
-        if (epoch.current !== id || prev.scope !== key ||
+        if (owner.signal.aborted || epoch.current !== id || prev.scope !== key ||
             prev.accounts.get(source.slot.slotId)?.model?.revision !== source.model.revision) return prev;
         if (page.failed === 'unauthorized' || page.failed === 'forbidden' || page.failed === 'configuration-changed') {
           return { ...prev, accounts: new Map(prev.accounts).set(source.slot.slotId, { error: { code: page.failed, revision } }) };
@@ -495,8 +502,10 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     const entries = previous?.entries ?? [];
     const count = previous?.pageCount ?? 0;
     if (!revalidate || !entries.length) publish({ entries, next: offset, pending: true, pageCount: count });
-    const cancelled = () => epoch.current !== id || currentRef.current.accounts.get(source.slot.slotId)?.model?.revision !== source.model.revision;
-    const read = (start: number) => client.fetchPage(source.slot.slotId, source.model.revision, source.section.id, start, source.order, source.descending);
+    const cancelled = () => owner.signal.aborted || epoch.current !== id ||
+      currentRef.current.accounts.get(source.slot.slotId)?.model?.revision !== source.model.revision;
+    const read = (start: number) => client.fetchPage(source.slot.slotId, source.model.revision, source.section.id,
+      start, source.order, source.descending, owner.signal);
     void refreshVisiblePages(read, cardVersionKey, revalidate ? Math.max(1, count) : 1, cancelled, offset)
       .then(page => publish(revalidate ? page : { ...appendCards(entries, page), pageCount: count + 1 }),
         error => {
@@ -508,6 +517,7 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
           publish({ entries, next: offset, failed: reason(error), pageCount: count });
         })
       .finally(() => {
+        if (active.get(source.key) !== owner) return;
         active.delete(source.key);
         if (epoch.current === id && stale.current.has(source.key)) setRevalidated(n => n + 1);
       });
@@ -516,6 +526,25 @@ export function useLibraryHome(client: HomeClient | undefined, scope: Scope, opt
     fetchSource(source, false);
   }
   useEffect(() => {
+    // A changed sort or layout can retire just one shelf in a merged home.
+    // Keep settled pages for a return visit, but never retain a pending cursor.
+    const visible = new Set(layout.plans.flatMap(row => row.sources.map(source => source.key)));
+    const retired: string[] = [];
+    for (const [key, owner] of requests.current) if (!visible.has(key)) {
+      requests.current.delete(key);
+      owner.abort();
+      retired.push(key);
+    }
+    if (retired.length) setState(prev => {
+      const pages = new Map(prev.pages);
+      for (const id of retired) {
+        const page = pages.get(id);
+        if (!page?.pending) continue;
+        if (page.pageCount) pages.set(id, { ...page, pending: false });
+        else pages.delete(id);
+      }
+      return { ...prev, pages };
+    });
     for (const row of layout.plans) {
       if (row.section.kind === 'information' || row.section.kind === 'downloads') continue;
       if (row.section.releaseCategory === 'movies' && !movies.loaded || row.section.releaseCategory === 'series' && !series.loaded) continue;
@@ -557,14 +586,14 @@ export function useSearchLibrary(home: LibraryHome, client: HomeClient, enabled:
   const { identity, accounts, pending, failed } = searchProfiles;
   useEffect(() => {
     if (!enabled) return;
-    let active = true;
+    const owner = new AbortController();
     for (const slot of identity.slots) {
-      const put = (value: Load) => { if (active) searchProfiles.put(slot.slotId, value); };
+      const put = (value: Load) => { if (!owner.signal.aborted) searchProfiles.put(slot.slotId, value); };
       const code = blockedSource(scope, slot.slotId);
       if (code) { put({ error: { code, revision } }); continue; }
-      void client.presentation(slot.slotId, home.options).then(model => put({ model }), error => put({ error: { code: reason(error), revision } }));
+      void client.presentation(slot.slotId, home.options, false, owner.signal).then(model => put({ model }), error => put({ error: { code: reason(error), revision } }));
     }
-    return () => { active = false; };
+    return () => owner.abort();
   }, [identity, enabled, client, revision]);
   if (!enabled || !identity.slots.length) return home;
   return { ...home, key: identity.key, accounts: [...home.accounts, ...accounts],

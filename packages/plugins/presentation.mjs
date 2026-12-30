@@ -125,12 +125,17 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     });
   }
 
-  /** @param {Options} options @param {number} epoch */
-  async function load(options, epoch) {
-    const [{ config, policy }, sources, version] = await Promise.all([
-      readAccount(), getViews(false), native ? undefined : get('System/Info/Public').then(info => record(info).Version),
-    ]);
+  /** @param {number} epoch @param {AbortSignal} [signal] */
+  function checkLoad(epoch, signal) {
+    if (signal?.aborted) throw new Error('forbidden');
     if (epoch !== generation) throw new Error('configuration-changed');
+  }
+  /** @param {Options} options @param {number} epoch @param {AbortSignal} [signal] */
+  async function load(options, epoch, signal) {
+    const [{ config, policy }, sources, version] = await Promise.all([
+      readAccount(bounded(signal)), getViews(false, signal), native ? undefined : get('System/Info/Public', signal).then(info => record(info).Version),
+    ]);
+    checkLoad(epoch, signal);
     const dictionary = variant && atLeast(version, '4.9.0.23');
     const accessibleCaptions = variant && atLeast(version, '4.8.0.67');
     const server = !!sectionEditor && atLeast(version, '4.10.0.4');
@@ -143,10 +148,11 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     const playlistSettingsMode = native ? 'conditional' : rules?.settings;
     const playlistAdditionReview = native || variant && atLeast(version, '4.8.0.30');
     const [{ prefs }, dynamicRows, nextUp] = await Promise.all([
-      readDisplay(dictionary),
-      server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' })).then(list) : [],
+      readDisplay(dictionary, signal),
+      server ? get(homePath + '?' + new URLSearchParams({ displayMode: options.television ? 'tv' : 'mobile,desktop' }), signal).then(list) : [],
       supportsNextUpOptions && deviceStorage ? readNextUp(deviceStorage).catch(() => undefined) : undefined,
     ]);
+    checkLoad(epoch, signal);
     const admin = policy.IsAdministrator === true;
     const views = mapViews(sources, config, prefs, false, admin);
     // In the 10.11.3 in-memory query, the final grouping pass still checks
@@ -211,54 +217,61 @@ export function presentationMethods({ request, userId, root, variant, native, pr
     return active;
   }
   /** @type {Contract['presentation']} */
-  async function presentation(options) {
+  async function presentation(options, signal) {
+    if (signal?.aborted) throw new Error('forbidden');
     const epoch = ++generation;
     historyRevision = undefined;
     editor = undefined; active = undefined;
-    const result = await load(options, epoch);
-    if (epoch !== generation) throw new Error('configuration-changed');
+    const result = await load(options, epoch, signal);
+    checkLoad(epoch, signal);
     active = result;
     onModel?.(result.model, result.config, result.policy, result.options.locale, result.version);
     return result.model;
   }
 
+  /** @param {string} revision @param {AbortSignal} [signal] */
+  function pageReader(revision, signal) {
+    /** @param {string} path */
+    return async path => {
+      check(revision, signal);
+      const page = await get(path, signal);
+      check(revision, signal);
+      return page;
+    };
+  }
   /** @type {Contract['fetchPage']} */
-  const fetchPage = async (revision, sectionId, offset, order, descending) => {
-    const state = check(revision);
-    const page = await fetchSection({ ...state, root, sectionId, offset, order, descending, userId, variant, get, map: (row, section) => {
+  const fetchPage = async (revision, sectionId, offset, order, descending, signal) => {
+    const state = check(revision, signal);
+    const page = await fetchSection({ ...state, root, sectionId, offset, order, descending, userId, variant,
+      get: pageReader(revision, signal), map: (row, section) => {
       const resume = ['resume-video', 'resume-audio', 'next-up'].includes(section.kind);
       const episodeImages = resume ? section.imagePreference === 'primary' ||
         section.imagePreference === 'auto' && state.settings.useEpisodeImages === true : true;
       return state.map(row, section.kind === 'active-recordings' ? 'recording' : undefined, variant && resume, episodeImages);
     } });
-    check(revision);
+    check(revision, signal);
     return page;
   };
 
   /** @type {NonNullable<Contract['libraryFilters']>} */
-  const libraryFilters = async (revision, scope) => {
-    const state = check(revision);
+  const libraryFilters = async (revision, scope, signal) => {
+    const state = check(revision, signal);
     const facets = await fetchLibraryFilters({ variant, native, modern: state.modernFilters, extendedVideo: state.extendedVideo,
       userId, views: state.views, scope,
-      get(path) { check(revision); return get(path); } });
-    check(revision);
+      get: pageReader(revision, signal) });
+    check(revision, signal);
     return facets;
   };
 
   /** @type {Contract['libraryPage']} */
-  const libraryPage = async (revision, query) => {
-    const state = check(revision);
+  const libraryPage = async (revision, query, signal) => {
+    const state = check(revision, signal);
     const page = await fetchLibrary({ variant, native, modern: state.modernFilters, extendedVideo: state.extendedVideo,
       nullableProviderIds: !native && !variant && !atLeast(state.version, '10.11'),
       separateIsoTypes: !native && !variant && !atLeast(state.version, '12.0'),
-      userId, query, get: async path => {
-        check(revision);
-        const page = await get(path);
-        check(revision);
-        return page;
-      }, views: state.views, map: state.map, locale: state.options.locale, settings: state.settings,
+      userId, query, get: pageReader(revision, signal), views: state.views, map: state.map, locale: state.options.locale, settings: state.settings,
       hideMissing: state.model.library.hideMissingEpisodes, hidePlayed: state.config.HidePlayedInSuggestions === true });
-    check(revision);
+    check(revision, signal);
     return page;
   };
 
@@ -292,7 +305,7 @@ export function presentationMethods({ request, userId, root, variant, native, pr
         if (observed !== historyWrite) continue;
       }
       const page = await searchItems({ variant, userId, query, search, hideMissing: state.model.library.hideMissingEpisodes,
-        get: path => get(path, signal), map: state.map });
+        get: pageReader(revision, signal), map: state.map });
       check(revision, signal);
       if (recent && observed !== historyWrite) continue;
       if (read === historyRead && page.entries.length && state.policy.IsDisabled !== true) {

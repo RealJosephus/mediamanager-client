@@ -41,6 +41,14 @@ the next page and after consuming a response body. Keep each page's network
 timeout active. Leaving a shelf ends its reads without revoking the open
 book, changing the playback queue or stopping progress reports.
 
+`presentation`, `fetchPage`, `libraryPage`, `libraryFilters` and `searchCatalog`
+also take an optional final abort signal. Propagate it to all reads for that
+operation, including recommendation groups, filter lookups and follow-up
+requests for missing fields. A cancelled layout must never publish a new
+revision. Cancellation of one page leaves its other shelves usable. When a
+filter editor and a grid share a lookup, the host releases the source request
+once both have left.
+
 ## Grouped suggestions
 
 A library with a `suggestions` tab can return a complete ranked page with

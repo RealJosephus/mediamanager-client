@@ -6,7 +6,7 @@ import { musicRouteForSource } from '../../packages/app-state/src/music.ts';
 import { canPlayVideo, currentVideoSources, videoSelection } from '../../packages/app-state/src/video.ts';
 import { mergeCatalogCards, orderCatalogCards } from '../../packages/app-state/src/catalog-merge.ts';
 import { checkSuggestionGroups, suggestionChoices } from '../../packages/app-state/src/catalog-suggestions.ts';
-import { mergeLibraryFilters, scopeLibraryFilters, selectLibraryFacet } from '../../packages/app-state/src/catalog-filters.ts';
+import { createFacetCache, mergeLibraryFilters, scopeLibraryFilters, selectLibraryFacet } from '../../packages/app-state/src/catalog-filters.ts';
 import type { SourceHomeKind, SourceMediaCard } from '../../packages/plugin-sdk/src/index.ts';
 import { createMemoryBackend, createScopedStorage } from '../../packages/plugin-sdk/src/index.ts';
 import { searchGroupStore, searchSources } from '../../packages/app-state/src/search-scope.ts';
@@ -25,6 +25,34 @@ test('source marks accept the app symbol and monochrome paths without markup or 
       assert.equal(validatePluginManifest({ ...raw, sourceMark }).valid, false);
     }
   }
+});
+
+test('filter previews and grids share one lookup until the last reader leaves and can reopen before a late reply', async () => {
+  const cache = createFacetCache();
+  const editor = new AbortController(), grid = new AbortController();
+  const signals: AbortSignal[] = [];
+  const late = Promise.withResolvers<{}>();
+  const load = (signal: AbortSignal) => { signals.push(signal); return late.promise; };
+  const preview = assert.rejects(cache('view', editor.signal, load), /closed/);
+  const list = assert.rejects(cache('view', grid.signal, load), /moved/);
+  editor.abort(Error('closed'));
+  await preview;
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0]?.aborted, false);
+  grid.abort(Error('moved'));
+  await list;
+  assert.ok(signals[0]?.aborted);
+  const reopened = new AbortController();
+  const facets = { years: [{ value: '2025', label: '2025' }] };
+  const fresh = cache('view', reopened.signal, async () => facets);
+  late.resolve({});
+  assert.equal(await fresh, facets);
+  reopened.abort();
+  assert.equal(await cache('view', new AbortController().signal, load), facets);
+  assert.equal(signals.length, 1);
+  const next = new AbortController();
+  await assert.rejects(cache('other', next.signal, async () => { throw Error('unavailable'); }), /unavailable/);
+  assert.equal(await cache('other', next.signal, async () => facets), facets);
 });
 
 test('studios use every matching local company ID and never widen a pinned company page', () => {

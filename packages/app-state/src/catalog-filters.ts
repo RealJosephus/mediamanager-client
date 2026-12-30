@@ -55,6 +55,49 @@ export function scopeLibraryFilters(filters: Filters, source: SourceLibraryFacet
   return local;
 }
 
+// A draft and the visible results can share the same source filters. Retire
+// unfinished work only when neither reader needs it. Keep settled choices.
+export function createFacetCache() {
+  type Entry = { controller: AbortController; readers: number; ready: boolean; data: Promise<SourceLibraryFacets> };
+  const entries = new Map<string, Entry>();
+  return async (id: string, owner: AbortSignal, load: (signal: AbortSignal) => Promise<SourceLibraryFacets>) => {
+    owner.throwIfAborted();
+    let entry = entries.get(id);
+    if (!entry) {
+      const controller = new AbortController();
+      const pending: Entry = {
+        controller, readers: 0, ready: false,
+        data: load(controller.signal).then(data => {
+          controller.signal.throwIfAborted();
+          pending.ready = true;
+          return data;
+        }).catch(error => {
+          if (entries.get(id) === pending) entries.delete(id);
+          throw error;
+        }),
+      };
+      entries.set(id, pending);
+      entry = pending;
+    }
+    if (entry.ready) return entry.data;
+    const shared = entry;
+    shared.readers++;
+    return new Promise<SourceLibraryFacets>((resolve, reject) => {
+      function cancel() {
+        shared.readers--;
+        if (!shared.readers && !shared.ready) {
+          if (entries.get(id) === shared) entries.delete(id);
+          shared.controller.abort();
+        }
+        reject(owner.reason);
+      }
+      owner.addEventListener('abort', cancel, { once: true });
+      shared.data.then(resolve, reject).finally(() => owner.removeEventListener('abort', cancel));
+      if (owner.aborted) cancel();
+    });
+  };
+}
+
 export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets: readonly Target[], route: CatalogRoute, open: boolean) {
   const { collator } = useDeviceFormats();
   const parentId = route.type === 'library' ? route.parentId : undefined;
@@ -62,41 +105,37 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
   const key = JSON.stringify([home.key, home.revision, parentId, pinned, targets.map(target =>
     [target.id, target.slot.userId, target.model.revision, target.presentationState, target.view?.canListFilters])]);
   const tabs = JSON.stringify(targets.map(target => target.tab));
-  const cache = useMemo(() => new Map<string, Promise<SourceLibraryFacets>>(), [client, key]);
-  function read(target: Target): Promise<SourceLibraryFacets> {
+  const cache = useMemo(createFacetCache, [client, key]);
+  function read(target: Target, owner: AbortSignal): Promise<SourceLibraryFacets> {
     if (target.presentationState) return Promise.reject(new Error('unavailable'));
     if (!target.view?.canListFilters || !target.tab) return Promise.resolve({});
     // A visible page can be refreshed while the editor previews a different tab.
     const id = JSON.stringify([target.id, target.model.revision, target.tab]);
-    const prior = cache.get(id);
-    if (prior) return prior;
-    const pending = client.libraryFilters(target.slot.slotId, target.model.revision, {
-      viewId: target.view.id, tab: target.tab, parentId,
-    }).then(data => {
+    const scope = { viewId: target.view.id, tab: target.tab, parentId };
+    return cache(id, owner, async signal => {
+      const data = await client.libraryFilters(target.slot.slotId, target.model.revision, scope, signal);
       for (const name of facetNames) {
         const choices = data[name];
         if (choices !== undefined && (!Array.isArray(choices) || choices.some(row =>
           !row || typeof row.value !== 'string' || !row.value || typeof row.label !== 'string' || !row.label))) throw new Error('response');
       }
       return data;
-    }).catch(error => { cache.delete(id); throw error; });
-    cache.set(id, pending);
-    return pending;
+    });
   }
   const [attempt, retry] = useState(0);
   const [loaded, set] = useState<{ cache: typeof cache; tabs: string; attempt: number; failed: Target[];
     facets: SourceLibraryFacets[] }>();
   useEffect(() => {
     if (!open) return;
-    let active = true;
+    const owner = new AbortController();
     const available = targets.filter(target => target.view?.canListFilters);
-    void Promise.allSettled(available.map(read)).then(results => {
-      if (!active) return;
+    void Promise.allSettled(available.map(target => read(target, owner.signal))).then(results => {
+      if (owner.signal.aborted) return;
       const failed = available.filter((_, i) => results[i]?.status === 'rejected');
       const facets = results.flatMap(row => row.status === 'fulfilled' ? [row.value] : []);
       set({ cache, tabs, attempt, failed, facets });
     });
-    return () => { active = false; };
+    return () => owner.abort();
   }, [open, attempt, cache, tabs]);
   const current = loaded?.cache === cache && loaded.tabs === tabs ? loaded : undefined;
   const menus = useMemo(() => current ? mergeLibraryFilters(current.facets, pinned, collator) : [],
@@ -108,8 +147,8 @@ export function useLibraryFilters(client: HomeClient, home: LibraryHome, targets
       if (current?.failed.some(target => target.presentationState)) home.refresh();
       retry(count => count + 1);
     },
-    async scope(target: Target, selection: Filters) {
-      return facetNames.some(name => selection[name]?.length) ? scopeLibraryFilters(selection, await read(target)) : selection;
+    async scope(target: Target, selection: Filters, signal: AbortSignal) {
+      return facetNames.some(name => selection[name]?.length) ? scopeLibraryFilters(selection, await read(target, signal)) : selection;
     },
   };
 }
