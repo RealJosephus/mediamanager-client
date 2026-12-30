@@ -2419,7 +2419,8 @@ test('streams a scanned MediaManager library, resumes per account and strips a d
       });
       await child.test('discovery reopens a film across three accounts and follows playback revocation', scenario =>
         verifyCatalogLookup(scenario, { provision, address, movie: mkv.id, title: 'Evening concert', imdb: 'tt0000510',
-          resumeMovie: movie.id, file: filename }));
+          resumeMovie: movie.id, file: filename, schema: database.schemaName,
+          postgres: createRequire(resolve(checkout, 'package.json'))('pg') }));
       await child.test('offline progress reaches only the selected account on another server', async scenario => {
         const { freshInstance } = await load('tests/helpers/fresh-instance.ts');
         await verifyOfflineHistory(scenario, { freshInstance, provision, address, movie: mkv.id, file: mkvFile });

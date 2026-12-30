@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createLibraryHub } from '../../packages/app-state/src/library.ts';
 import { ClientMediaStore } from '../../packages/sqlite-engine/src/index.ts';
 import * as manager from '../../packages/plugins/source-mediamanager/catalog.mjs';
@@ -11,7 +12,62 @@ import managerManifest from '../../packages/plugins/source-mediamanager/manifest
 import jellyfinManifest from '../../packages/plugins/source-jellyfin/manifest.json' with { type: 'json' };
 import embyManifest from '../../packages/plugins/source-emby/manifest.json' with { type: 'json' };
 
-export async function verifyCatalogLookup(t, { provision, address, movie, title, imdb, resumeMovie, file }) {
+async function verifyGuideDisconnects(t, hub, slots, postgres, schema) {
+  const lock = new postgres.Client({ connectionString: process.env.MEDIAMANAGER_TEST_POSTGRES });
+  const table = postgres.escapeIdentifier(schema) + '."BaseItems"';
+  await lock.connect();
+  const waiting = async (label, count) => {
+    const deadline = Date.now() + 10000;
+    for (;;) {
+      const { rows } = await lock.query(`SELECT DISTINCT pid FROM pg_locks WHERE NOT granted
+        AND relation = $1::regclass AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`, [table]);
+      if (rows.length === count) return rows.map(row => row.pid);
+      assert.ok(Date.now() < deadline, label + ': expected ' + count + ' blocked readers, saw ' + rows.length);
+      await delay(25, undefined, { signal: t.signal });
+    }
+  };
+  // Keep the original request blocked, including while another page for the
+  // very same account is retired. A replacement backend cannot stand in for it.
+  const kept = new AbortController();
+  let retained;
+  try {
+    await lock.query('BEGIN');
+    await lock.query('LOCK TABLE ' + table + ' IN ACCESS EXCLUSIVE MODE');
+    retained = hub.liveChannels(slots[0].slotId, 0, false, undefined, kept.signal);
+    let releasing = false;
+    const premature = retained.then(() => {
+      if (!releasing) assert.fail('The retained page returned through the table lock.');
+    });
+    const original = await Promise.race([waiting('retained guide', 1), premature]);
+    for (const { slotId, pluginId } of slots) {
+      for (const [page, readers, load] of [
+        ['favorites', 1, signal => hub.liveChannels(slotId, 0, true, undefined, signal)],
+        ['on air', 1, signal => hub.suggestedPrograms(slotId, { when: 'now' }, 0, signal)],
+        ['recordings', 2, signal => hub.recordings(slotId, 0, signal)],
+      ]) {
+        const owner = new AbortController();
+        const label = pluginId + ' ' + page;
+        const pending = load(owner.signal);
+        const cancelled = assert.rejects(pending, reason => owner.signal.aborted && reason === owner.signal.reason);
+        try {
+          await Promise.race([waiting(label, readers + 1), premature, cancelled]);
+        } finally { owner.abort(new Error('Left ' + label)); }
+        await cancelled;
+        assert.deepEqual(await Promise.race([waiting(label, 1), premature]), original, label);
+      }
+    }
+    releasing = true;
+    await lock.query('ROLLBACK');
+    assert.ok(Array.isArray((await retained).entries));
+    for (const { slotId } of slots) assert.ok(Array.isArray((await hub.liveChannels(slotId)).entries));
+  } finally {
+    kept.abort();
+    await lock.end();
+    await retained?.catch(() => {});
+  }
+}
+
+export async function verifyCatalogLookup(t, { provision, address, movie, title, imdb, resumeMovie, file, postgres, schema }) {
   const plugins = [[managerManifest, manager], [jellyfinManifest, jellyfin], [embyManifest, emby]]
     .map(([manifest, module]) => ({ manifest, connect: module.connectSource, restore: module.restoreSource }));
   const db = new DatabaseSync(':memory:');
@@ -62,6 +118,8 @@ export async function verifyCatalogLookup(t, { provision, address, movie, title,
     const order = async () => (await lookup()).map(row => row.slotId);
     assert.deepEqual(await order(), [second.slotId, first.slotId, third.slotId]);
     assert.deepEqual(requests, [], 'reopening uses only the saved identities for these accounts');
+    await t.test('retiring guide and recording pages cancels only their own SQL readers on all three sources',
+      child => verifyGuideDisconnects(child, hub, slots, postgres, schema));
     const prefix = (await readFile(file)).subarray(0, 64);
     for (const [index, source] of [manager, jellyfin, emby].entries()) {
       const { slotId, pluginId } = slots[index];
