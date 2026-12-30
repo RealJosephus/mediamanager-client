@@ -4,6 +4,26 @@
 export function record(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+
+// Keep every shared identity available for conflict checks. Entity-specific
+// MusicBrainz fields are resolved by the card mapper once the kind is known.
+/** @param {unknown} raw */
+export function extractProviderIds(raw) {
+  /** @type {import('../plugin-sdk/src/index.ts').ProviderIds} */
+  const ids = {};
+  if (!record(raw)) return ids;
+  for (const [field, value] of Object.entries(raw)) {
+    const key = field.toLowerCase();
+    if (key !== 'tmdb' && key !== 'imdb' && key !== 'tvdb' && key !== 'anilist' && key !== 'musicbrainz') continue;
+    if (typeof value !== 'string' || !value.trim()) continue;
+    const id = key === 'imdb' || key === 'musicbrainz' ? value.trim().toLowerCase() : value.trim();
+    // Two differently cased keys must not make identity depend on wire order.
+    if (ids[key] && ids[key] !== id) return {};
+    ids[key] = id;
+  }
+  return ids;
+}
+
 /** @param {unknown} value @returns {WireObject[]} */
 export function rows(value, limit = 2048) {
   if (!Array.isArray(value) || value.length > limit || !value.every(record)) throw new Error('response');

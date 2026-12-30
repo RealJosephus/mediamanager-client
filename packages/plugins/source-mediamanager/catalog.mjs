@@ -1,5 +1,6 @@
 // @ts-check
 import { liveTuner } from '../media-browser-tuner.mjs';
+import { extractProviderIds } from '../media-browser-values.mjs';
 import { singleMediaBody, unfilteredMedia } from '../../plugin-sdk/src/index.ts';
 import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
@@ -163,23 +164,6 @@ function movieChapters(entries, duration) {
 /** @param {string} left @param {string} right */
 function sameId(left, right) {
   return left.replace(/-/g, '').toLowerCase() === right.replace(/-/g, '').toLowerCase();
-}
-
-/** @param {Record<string, unknown> | undefined} raw */
-function extractProviderIds(raw) {
-  /** @type {import('../../plugin-sdk/src/index.ts').ProviderIds} */
-  const ids = {};
-  if (!raw || typeof raw !== 'object') return ids;
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value !== 'string' || !value.trim()) continue;
-    const lower = key.toLowerCase();
-    if (lower === 'tmdb') ids.tmdb = value.trim();
-    else if (lower === 'imdb') ids.imdb = value.trim().toLowerCase();
-    else if (lower === 'tvdb') ids.tvdb = value.trim();
-    else if (lower === 'anilist') ids.anilist = value.trim();
-    else if (lower === 'musicbrainz') ids.musicbrainz = value.trim().toLowerCase();
-  }
-  return ids;
 }
 
 const segmentKinds = /** @type {const} */ (['commercial', 'preview', 'recap', 'outro', 'intro']);

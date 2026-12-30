@@ -1,5 +1,6 @@
 // @ts-check
 import { liveTuner } from '../media-browser-tuner.mjs';
+import { extractProviderIds } from '../media-browser-values.mjs';
 import { releasePlayback } from '../playback-release.mjs';
 import { libraryBooks } from '../library-books.mjs';
 import { rangeHeaders } from '../media-range-headers.mjs';
@@ -189,21 +190,6 @@ function extractChapters(entries, duration, video = false) {
     chapters.push({ start, title: typeof chapter.Name === 'string' ? chapter.Name.trim() : '' });
   }
   return chapters.sort((a, b) => a.start - b.start);
-}
-
-/** @param {Record<string, unknown> | undefined} raw */
-function extractProviderIds(raw) {
-  /** @type {{ tmdb?: string, imdb?: string, tvdb?: string }} */
-  const ids = {};
-  if (!raw || typeof raw !== 'object') return ids;
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value !== 'string' || !value.trim()) continue;
-    const lower = key.toLowerCase();
-    if (lower === 'tmdb') ids.tmdb = value.trim();
-    else if (lower === 'imdb') ids.imdb = value.trim().toLowerCase();
-    else if (lower === 'tvdb') ids.tvdb = value.trim();
-  }
-  return ids;
 }
 
 /** @typedef {{ AccessToken: string, User: { Id: string, Name?: string, ServerId?: string, Policy?: { EnableContentDownloading?: boolean, IsAdministrator?: boolean, EnableAudioPlaybackTranscoding?: boolean, EnableVideoPlaybackTranscoding?: boolean, EnablePlaybackRemuxing?: boolean, EnableMediaPlayback?: boolean, EnableLiveTvAccess?: boolean, EnableLiveTvManagement?: boolean } }, SessionInfo?: { ServerId?: string }, ServerId?: string }} CatalogLogin */

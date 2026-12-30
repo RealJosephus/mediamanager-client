@@ -43,7 +43,9 @@ test('a provider lookup requests only identifiers and checks the account, domain
   const read = () => session.matchCatalog('series', ids, 40);
   assert.deepEqual(await read(), { entries: [{ id, title: record.Name, providerIds: ids,
     episodeOrder: { kind: 'group', id: 'coast' } }], next: null, total: 41 });
-  for (const change of [{ Type: 'Movie' }, { ProviderIds: { Tmdb: '401', Imdb: 'tt002' } }, { ProviderIds: {} }]) {
+  for (const change of [{ Type: 'Movie' }, { ProviderIds: { Tmdb: '401', Imdb: 'tt002' } }, { ProviderIds: {} },
+    { ProviderIds: { Tmdb: '401', IMDB: 'tt002', Imdb: 'TT001' } },
+    { ProviderIds: { Tmdb: '401', AniList: '77', anilist: '88' } }]) {
     response = { Items: [{ ...record, ...change }], StartIndex: 40, TotalRecordCount: 41 };
     await assert.rejects(read(), /response/);
   }

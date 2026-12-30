@@ -108,6 +108,30 @@ test('typed title lookups advance past hidden, virtual and unrelated entries on 
   }
 });
 
+test('movie and series lookups preserve all shared identifiers and isolate conflicting aliases', async () => {
+  for (const connect of [mediaManager, jellyfin, emby]) {
+    const { session } = await fixture(connect, { pager(_path, query) {
+      const Type = query.get('IncludeItemTypes');
+      const row = { Type, Name: 'Harbour', IsFolder: Type === 'Series' };
+      return Response.json({ Items: [
+        { ...row, Id: a, ProviderIds: { TMDb: ' 51 ', AniList: ' 777 ', TVDB: ' 012 ',
+          Imdb: 'TT123', IMDB: ' tt123 ', MusicBrainz: ' A-B ', MusicBrainzArtist: 'Artist' } },
+        { ...row, Id: b, ProviderIds: { Tmdb: '51', AniList: '777', ANILIST: '888' } },
+        { ...row, Id: set, ProviderIds: { anilist: '888', Tmdb: ' ', MusicBrainzAlbum: 'Release' } },
+        { ...row, Id: song, ProviderIds: { ANILIST: '888', AniList: '777', TMDB: '51' } },
+      ], StartIndex: 0, TotalRecordCount: 4 });
+    } });
+    for (const browse of [session.browseMovies!, session.browseSeries!]) {
+      const { entries } = await browse('Harbour', 0);
+      assert.deepEqual(entries.map(entry => entry.providerIds), [
+        { tmdb: '51', anilist: '777', tvdb: '012', imdb: 'tt123', musicbrainz: 'a-b' },
+        {}, { anilist: '888' }, {},
+      ]);
+    }
+    await session.signOut();
+  }
+});
+
 test('typed title lookups reject a shifted, empty or overrun source page before presenting any matches', async () => {
   for (const connect of [jellyfin, emby]) {
     const row = { Id: a, Name: 'Harbour', Type: 'Movie' };
