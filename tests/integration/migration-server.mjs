@@ -8,6 +8,19 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+// Docker can return from stop while removal of a detached --rm container
+// is still in progress. Do not mount the volume in another writer until
+// the daemon also reports that the old container is gone.
+export async function verifyRemoval(docker, name) {
+  const deadline = Date.now() + 15000;
+  for (;;) {
+    const id = docker('ps', '-aq', '--filter', 'name=^/' + name + '$');
+    if (!id) return;
+    if (Date.now() >= deadline) assert.fail('Container still present after shutdown: ' + name + ' (' + id + ')');
+    await sleep(200);
+  }
+}
+
 // Mount the same tested build in each disposable container. Only the data
 // directory and the separate artwork tree can be written by the service.
 function containerServer(env, args, managed, { image, movies, artwork, catalogs }) {
@@ -45,7 +58,7 @@ function containerServer(env, args, managed, { image, movies, artwork, catalogs 
       }
     },
     stop() { invoke('stop', '--time', '60', name); },
-    removed() { assert.equal(invoke('ps', '-aq', '--filter', 'name=^/' + name + '$'), ''); },
+    removed() { return verifyRemoval(invoke, name); },
   };
 }
 
@@ -101,8 +114,11 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
       if (runtime) runtime.stop();
       else child.kill('SIGTERM');
     }
-    await done;
-    runtime?.removed();
+    const [exit, signal] = await done;
+    if (runtime) {
+      await runtime.removed();
+      assert.deepEqual([exit, signal], [0, null], 'The container must close the server cleanly');
+    }
   }
   try {
     for (let tries = 0; tries < 120; tries++) {

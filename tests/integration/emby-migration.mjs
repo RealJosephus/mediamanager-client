@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, pluginInputValues,
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
-import { migrationServer } from './migration-server.mjs';
+import { migrationServer, verifyRemoval } from './migration-server.mjs';
 import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { watchHandoff } from './handoff-space.mjs';
@@ -54,7 +54,7 @@ async function withEmby(folder, run, movies, artwork, mount = '/config/metadata'
     assert.fail('Emby did not open the isolated volume.');
   } finally {
     docker('stop', '--time', '60', name);
-    assert.equal(docker('ps', '-aq', '--filter', 'name=^/' + name + '$'), '');
+    await verifyRemoval(docker, name);
   }
 }
 
