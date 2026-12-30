@@ -1353,6 +1353,78 @@ test('catalog cursors, late home pages and detail URLs are bound to one profile 
   assert.equal(calls, before);
 });
 
+test('a late catalog page cannot write through a disabled, revoked or renewed account in another window', async t => {
+  const db = await libraryDatabase(t);
+  const mediaStore = new ClientMediaStore(db), other = new ClientMediaStore(db);
+  let change: () => Promise<void>;
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {},
+        async browseMovies() {
+          await change();
+          return { entries: [{ id: 'late', title: 'Private', providerIds: { tmdb: '1' },
+            overview: '', position: 0, duration: 90 }], next: null };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const slot = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  const rejectLatePage = async (update: typeof change) => {
+    change = update;
+    await assert.rejects(hub.browseMerged('movie'), /unavailable/);
+    assert.deepEqual(await other.listCachedMedia('movie'), []);
+  };
+  await rejectLatePage(() => other.setPluginEnabled(slot.pluginId, false));
+  await other.setPluginEnabled(slot.pluginId, true);
+  await rejectLatePage(async () => {
+    assert.ok(await other.confirmConnection({ ...slot, capabilities: ['catalog'] }, true));
+  });
+  assert.ok(await other.confirmConnection(slot, true));
+  await rejectLatePage(async () => {
+    assert.ok(await other.confirmConnection(slot, { ...slot, credentials: { token: 'new' } }));
+  });
+});
+
+test('discovery lookups and merged cursors keep the catalog and playback grant they started with', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  let scope = 'home', allowed = true, change = '';
+  const reads: number[] = [];
+  const plugin: SourcePlugin = {
+    manifest: { id: 'cinema', name: 'Movies', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Media', userId: 'u', playable: true, async signOut() {},
+        get catalogScope() { return scope; }, get playbackAllowed() { return allowed; },
+        async browseMovies(_, offset) {
+          reads.push(offset);
+          const film = { id: String(offset), title: scope, providerIds: { tmdb: '1' }, overview: '', position: 0, duration: 90 };
+          if (offset && change === 'scope') scope = 'family';
+          if (offset && change === 'playback') allowed = false;
+          return { entries: [film], next: offset ? null : 1 };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  const lookup = () => hub.resolvePlayableSources({ domain: 'movie', title: 'Home', providerIds: { tmdb: '1' } });
+  for (change of ['scope', 'playback']) {
+    await assert.rejects(lookup(), /unavailable/);
+    assert.deepEqual(await mediaStore.listCachedMedia('movie'), []);
+    assert.deepEqual(reads.splice(0), [0, 1]);
+  }
+  change = '';
+  allowed = true;
+  assert.deepEqual((await lookup()).map(row => row.catalogScope), ['family', 'family']);
+  const first = await hub.browseMerged('movie');
+  assert.ok(first.cursor);
+  scope = 'guest';
+  const next = await hub.browseMerged('movie', '', { cursor: first.cursor });
+  assert.deepEqual(next.entries.map(row => row.title), ['guest']);
+  assert.deepEqual(reads, [0, 1, 0, 0]);
+});
+
 test('photo albums need a declared browser while individual catalog photos resolve independently', async t => {
   const still = { kind: 'photo' as const, id: 'sun', title: 'The sun', imageUrl: 'https://gallery.test/photo' };
   const album = { kind: 'album' as const, id: 'sky', title: 'Sky' };

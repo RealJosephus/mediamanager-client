@@ -779,7 +779,7 @@ export function createLibraryHub(
     const entries = rows.map(entry => ({ itemId: entry.id, title: entry.title, catalogScope: runtime.session.catalogScope,
       ...domain === 'series' && { episodeOrder: catalogOrder(entry.episodeOrder) },
       providerIds: normalizeProviderIds(entry.providerIds) }));
-    await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000);
+    await mediaStore.rememberCatalog(runtime.slot.slotId, domain, entries, cachedAt, 15 * 60_000, runtime.slot);
   }
 
   function checkSelection(runtime: SlotRuntime, domain: VideoSelection['domain'], id: string, selection?: VideoSelection) {
@@ -978,17 +978,20 @@ export function createLibraryHub(
   // SQLite can change in another window, and a lock/unlock can reuse the same runtime.
   function personalGrant(slotId: string, purpose: AccountPurpose) {
     const runtime = runtimes.get(slotId), epoch = runtime?.grantEpoch, generation = releaseGeneration;
+    const scope = runtime?.session.catalogScope, mayPlay = runtime?.session.playbackAllowed !== false;
     let previous: ConnectionSlot | undefined;
     function current() {
       return !closed && generation === releaseGeneration && !disconnecting.has(slotId) && !locked.has(slotId)
         && runtimes.get(slotId) === runtime && runtime?.grantEpoch === epoch
+        && (purpose === 'downloads' || runtime?.session.catalogScope === scope && (runtime?.session.playbackAllowed !== false) === mayPlay)
         && (runtime ? !retiring.has(runtime) && visibleSlot(runtime.slot) && !disabling.has(runtime.slot.pluginId) : purpose === 'downloads');
     }
     function accepts(accounts: ReadonlyMap<string, ConnectionSlot>) {
       const saved = accounts.get(slotId);
       if (!saved || !current() || disabling.has(saved.pluginId) || !visibleSlot(saved) || saved.isApiKeyAdmin) return false;
       for (const identity of [previous, runtime?.slot]) {
-        if (identity && !sameConnection(identity, saved)) return false;
+        if (identity && (!sameConnection(identity, saved) || purpose !== 'downloads' &&
+          identity.capabilities.includes('playback') !== saved.capabilities.includes('playback'))) return false;
       }
       if (purpose !== 'catalog') {
         const candidates = runtime ? [saved, runtime.slot] : [saved];
@@ -1926,7 +1929,7 @@ export function createLibraryHub(
       access.check();
       const entries = matches.map(({ itemId, title, providerIds, episodeOrder }) =>
         ({ itemId, title, providerIds, episodeOrder, catalogScope: runtime.session.catalogScope }));
-      await mediaStore.rememberCatalog(slotId, domain, entries, cachedAt, 15 * 60_000);
+      await mediaStore.rememberCatalog(slotId, domain, entries, cachedAt, 15 * 60_000, runtime.slot);
       access.check();
     }
     return matches;
@@ -3826,7 +3829,7 @@ export function createLibraryHub(
       await access.verify();
       access.check();
       const scope = JSON.stringify([domain, search, discoverySlotId, discoveryOrder, metadataLocale, lockRevision, catalogRevision, releaseGeneration,
-        activeRuntimes.map(runtime => runtime.slot.slotId)]);
+        activeRuntimes.map(({ slot, session }) => [slot.slotId, session.catalogScope, session.playbackAllowed !== false])]);
       const previous = browseOptions.cursor?.scope === scope ? browseOptions.cursor.sources : undefined;
       const refresh = browseOptions.refresh?.scope === scope ? browseOptions.refresh.pages : undefined;
       const start = !browseOptions.cursor && typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
@@ -3855,7 +3858,7 @@ export function createLibraryHub(
         for (const entry of page.entries) {
           const type = domain === 'trending' ? 'domain' in entry && entry.domain : domain;
           if (type !== 'movie' && type !== 'series') throw new Error('response');
-          append(videoCandidate(entry, type, runtime.slot));
+          append(videoCandidate(entry, type, { ...runtime.slot, playbackAllowed: runtime.session.playbackAllowed }));
         }
         return { entries: [...entries.values()], next: page.next, failed: false, pageCount: (prior?.pageCount ?? 0) + 1 };
       }));
