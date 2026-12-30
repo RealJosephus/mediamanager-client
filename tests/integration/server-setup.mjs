@@ -146,23 +146,24 @@ test('correcting one media path keeps other paths until a new plan is returned',
   assert.deepEqual(defaultValuesForSchema(retry.schema), paths);
 });
 
-test('only an intentionally empty import asks for mount confirmation before maintenance', async () => {
+test('only an intentionally empty import asks for mount confirmation, even with another mount missing', async () => {
   const signal = new AbortController().signal;
-  for (const status of ['empty', 'readable']) {
+  for (const [status, offline] of [['empty', false], ['readable', false], ['empty', true], ['missing', true]]) {
     const id = randomUUID(), direction = 'from-jellyfin', sent = [];
-    const folder = { identityRoot: '/movies', root: '/movies', status };
+    const folder = { identityRoot: '/movies', root: '/movies', status, ready: status !== 'missing' };
+    const folders = offline ? [folder, { identityRoot: '/tv', root: '/tv', status: 'missing', ready: false }] : [folder];
     const plan = { direction, output: '/new', source: '/old', serverId: randomUUID(), availableBytes: '1024',
-      managerAccounts: [], embyAccounts: [], storage: { folders: [folder], ready: true } };
+      managerAccounts: [], embyAccounts: [], storage: { folders, ready: !offline } };
     const flow = migrationFlow({ guideTopic: direction, address: 'https://library.invalid', locale: 'en-US' }, async body => {
       if (body.action === 'status') return { state: 'idle', workspace: '/transfer' };
-      if (body.action === 'review') return { id: 'initial', plan: { ...plan, storage: { folders: [folder], ready: false } } };
+      if (body.action === 'review') return { id: 'initial', plan: { ...plan, storage: { folders, ready: false } } };
       if (body.action === 'folders') return { id, plan };
       sent.push(body);
       return { id, direction, state: 'running' };
     });
     await flow.submit({ location: 'local', source: 'host', target: 'host', storage: 'mount' }, signal);
     await flow.submit({ name: 'new', stopped: true }, signal);
-    const review = await flow.submit({ folder0: '/movies' }, signal);
+    const review = await flow.submit({ folder0: '/movies', ...offline && { folder1: '/tv' } }, signal);
     const defaults = defaultValuesForSchema(review.schema);
     assert.equal(defaults.allowEmpty, status === 'empty' ? false : undefined);
     if (status === 'empty') {
@@ -1355,8 +1356,8 @@ test('production setup from the client survives a stopped database export and a 
     const port = inbound ? Number((await readFile(join(extra, 'config/network.xml'), 'utf8'))
       .match(/<InternalHttpPort>(\d+)<\/InternalHttpPort>/)?.[1]) : 0;
     if (inbound) assert.ok(port > 0);
-    const { base, close, info } = await migrationServer(t, source, receiver ? undefined : work, port,
-      inbound ? 'after-handoff' : false);
+    let runtime = await migrationServer(t, source, receiver ? undefined : work, port, inbound ? 'after-handoff' : false);
+    const { base, info } = runtime;
     if (inbound) {
       const current = JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
       assert.notEqual(current.postgresSchema, second);
@@ -1486,7 +1487,65 @@ test('production setup from the client survives a stopped database export and a 
       if (!receiver) stopSampling = await watchHandoff(work, join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata'),
         inbound ? 'jellyfin-in' : 'jellyfin-out');
       await button('Start migration').click();
-      try { await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 }); }
+      try {
+        if (inbound) {
+          const check = button('Recheck media folders');
+          await check.waitFor({ timeout: 60000 });
+          assert.match(await steps.innerText(), /setup-resume\.json/);
+          assert.ok((await steps.innerText()).includes(series));
+          assert.equal(await button('Switch and sign in').count(), 0);
+          await setupScreen(page, 'jellyfin-offline');
+          const selected = JSON.parse(await readFile(join(work, 'current.json'), 'utf8'));
+          assert.equal(selected.postgresSchema, seedSchema);
+          const record = join(selected.instancePath, 'setup-resume.json');
+          const readResult = async () => JSON.parse(await readFile(record, 'utf8'));
+          const saved = await readResult();
+          assert.equal(saved.receipt.ready, false);
+          assert.equal(saved.receipt.output, join(work, name, 'instance'));
+          await page.goto('about:blank');
+          await runtime.close();
+          runtime = await migrationServer(t, source, work, port, true);
+          assert.equal(runtime.info.Id, info.Id);
+          await page.goto(base);
+          await button('Import from Jellyfin').click();
+          await button('Continue').click();
+          const code = steps.getByLabel('Resume code', { exact: true });
+          await code.fill(randomUUID());
+          await button('Check result').click();
+          await steps.getByText(/This code is incorrect/).waitFor();
+          assert.equal(await code.inputValue(), '');
+          await code.fill(saved.code);
+          await button('Check result').click();
+          await check.waitFor();
+          const resumed = await readResult();
+          assert.ok(resumed.code !== saved.code);
+          assert.equal(resumed.id, saved.id);
+          assert.equal(resumed.receipt.schema, saved.receipt.schema);
+          assert.ok(!(await steps.innerText()).includes(saved.code));
+          await check.click();
+          await steps.getByText(/folders are still empty or unavailable/).waitFor();
+          await setupScreen(page, 'jellyfin-mount-retry');
+          await rename(series + '-offline', series);
+          // Lose the response after the storage definition commits. The
+          // wizard must query the completed job without resubmitting it.
+          await page.route(url => url.pathname === endpoint, async route => {
+            assert.equal(route.request().postDataJSON().action, 'recheck');
+            const response = await route.fetch();
+            assert.ok(response.ok());
+            assert.equal((await response.json()).receipt.ready, true);
+            await route.abort('connectionreset');
+          }, { times: 1 });
+          await check.click();
+          await button('Switch and sign in').waitFor();
+          const ready = await readResult();
+          assert.ok(ready.code !== resumed.code);
+          assert.equal(ready.receipt.schema, saved.receipt.schema);
+          assert.equal(ready.id, saved.id);
+          assert.equal(operations.filter(action => action === 'recheck').length, 2);
+          assert.equal(operations.at(-1), 'status');
+        }
+        await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
+      }
       catch (error) {
         t.diagnostic(JSON.stringify({ topic, name, operations, step: (await steps.innerText()).slice(0, 750) }));
         await setupScreen(page, 'jellyfin-interrupted-' + name, 'Migration interrupted', '.connection-steps');
@@ -1576,7 +1635,7 @@ test('production setup from the client survives a stopped database export and a 
       return join(work, name, 'instance');
     } finally {
       try { await stopSampling?.(completed); }
-      finally { await page.close(); await close(); }
+      finally { await page.close(); await runtime.close(); }
     }
   }
   // Run the independent transfer before handing off the local installation.
@@ -1595,6 +1654,11 @@ test('production setup from the client survives a stopped database export and a 
     archiveId = records[0].Id;
     assert.ok(archiveId);
   } finally { sqlite.close(); }
+  // The Classics library stays intentionally empty. The TV volume is
+  // unplugged while setup imports the catalog and returned after restart.
+  await rename(series, series + '-offline');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:rate=6',
+    '-t', '3', '-c:v', 'libvpx', join(series + '-offline', 'Harbour S01E01.webm')]);
   const third = await guided('from-jellyfin', 'third', native);
   environment.MEDIAMANAGER_INSTANCE = third.instancePath;
   await assert.rejects(readFile(join(environment.MEDIAMANAGER_INSTANCE, 'data/data/jellyfin.db')), { code: 'ENOENT' });

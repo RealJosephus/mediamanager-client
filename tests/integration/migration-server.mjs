@@ -19,6 +19,12 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
   if (reinstall) {
     assert.ok(managed);
     env.MEDIAMANAGER_HTTP_PORT = String(port);
+  } else if (reopen === true && managed && requestedPort) {
+    // Reopen the managed installation exactly as the previous process left
+    // it. The caller's environment can still point at an older sealed instance.
+    const target = JSON.parse(await readFile(join(managed, 'current.json'), 'utf8'));
+    const xml = await readFile(join(target.instancePath, 'config/network.xml'), 'utf8');
+    assert.ok(xml.includes('<InternalHttpPort>' + port + '</InternalHttpPort>'));
   } else {
     const file = join(environment.MEDIAMANAGER_INSTANCE, 'config/network.xml');
     let xml = (await readFile(file, 'utf8')).replace(/<InternalHttpPort>\d+<\/InternalHttpPort>/,

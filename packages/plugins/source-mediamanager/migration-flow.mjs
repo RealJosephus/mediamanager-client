@@ -10,7 +10,7 @@ import { migrationRoute } from './migration-route.mjs';
 /** @typedef {import('../../plugin-sdk/src/index.ts').UiSchemaField} Field */
 /** @typedef {import('../../plugin-sdk/src/index.ts').SourcePluginFieldValues} Values */
 /** @typedef {{id:string,name:string,administrator?:boolean,canKeepPassword?:boolean}} Account */
-/** @typedef {{identityRoot:string, root:string, status:string, rcloneMount?:string,returnAction?:string}} Folder */
+/** @typedef {{identityRoot:string, root:string, status:string, ready?:boolean, rcloneMount?:string,returnAction?:string}} Folder */
 /** @typedef {{source:string,output:string,schema:string,serverId:string,restoredServerId?:string,originalLogins?:boolean,metadata?:string,metadataMode:string,
  * metadataOutput?:string,metadataBytes?:string,metadataFiles?:number,metadataFormats?:Record<string,number>,databaseMode?:string,
  * databaseBytes?:string,availableBytes:string,estimatedCopyBytes?:string,copySpaceWarning?:boolean,
@@ -234,6 +234,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     }
     if (data.state !== 'done' || !data.receipt) return show(4, 'Review on the server', [reason(data.problem)]);
     const result = data.receipt;
+    const resumeHint = firstRun && data.resumable
+      ? tr('To continue on another device within 30 minutes, open this setup again and enter the code from setup-resume.json on the original server.') : '';
     const mounts = returning && result.returnFolders ? result.returnFolders.map(mediaPath).join('\n\n') : '';
     const emby = direction?.endsWith('-emby');
     let actions = emby ? exchangeReview(result, tr, direction === 'to-emby') : '';
@@ -256,10 +258,21 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
       return show(4, 'Media folders', [
         problem || tr('The database is imported. Restore the mounts at these paths and check the folders again.'),
         folders.map(root => '• ' + clean(root)).join('\n'), actions,
+        resumeHint,
         tr('New folder') + '\n' + clean(result.output),
         result.report ? tr('Exchange report') + '\n' + clean(result.report) : '',
       ], [], 'Recheck media folders', async (_, signal) => {
-        const checked = await send({ action: 'recheck', id: running, confirm: true }, signal);
+        let checked;
+        try { checked = await send({ action: 'recheck', id: running, confirm: true }, signal); }
+        catch (error) {
+          if (signal.aborted || error instanceof Error && ['forbidden', 'unauthorized', 'address'].includes(error.message)) throw error;
+          // A lost response can follow a committed storage definition. Read
+          // the same job before offering another check or a switch.
+          checked = await status(signal);
+          if (checked.state !== 'done') return outcome(checked);
+          if (checked.receipt?.ready === false && checked.receipt.output === result.output &&
+            checked.receipt.schema === result.schema) return outcome(checked);
+        }
         if (checked.problem === 'mounts')
           return outcome(data, tr('The folders are still empty or unavailable. Check the mounts and the service account permissions.'));
         if (checked.problem) return show(4, 'Review on the server', [reason(checked.problem), clean(result.output)]);
@@ -361,7 +374,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         return reconnect(next);
       });
     if (!firstRun || !decision.schema) return decision;
-    const text = [data.resumable ? tr('To continue on another device within 30 minutes, open this setup again and enter the code from setup-resume.json on the original server.') : '',
+    const text = [resumeHint,
       ...details, ...lines].filter(line => line && !summary.includes(line)).join('\n\n');
     if (text.length > 8192) return show(4, 'Review on the server', [tr('Use the manual inventory for this large plan.')]);
     return { ...decision, choiceButtons: true, details: { label: tr('Server details'), text } };
@@ -442,7 +455,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     });
     const reused = plan.metadataMode === 'reuse';
     const remote = plan.receiver;
-    const empty = (route.inbound || reused && returning) && storage?.ready && storage.folders.some(folder => folder.status === 'empty');
+    const empty = (route.inbound || reused && returning) && storage?.folders.some(folder =>
+      folder.status === 'empty' && (folder.ready ?? storage.ready));
     if (remote) fields.push(toggle('transfer', 'I approve sending the private database to this SSH receiver.'));
     if (reused) fields.push(toggle('exclusive', 'I will keep this folder and allow only one server to write to it.'));
     if (empty) fields.push(toggle('allowEmpty', 'I checked the mounts. The folders marked empty should be empty.'));
