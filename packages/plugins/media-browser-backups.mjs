@@ -29,7 +29,7 @@ function manifest(entry) {
 /** @param {import('./media-browser-admin.mjs').Translate} tr
  * @param {import('./media-browser-admin.mjs').AdminRequest} request
  * @param {{backups?: 'required' | 'optional' | 'none', restoreResult?:(response:Response)=>Promise<boolean>,
- *   backupHelp?:(translate: typeof tr)=>{title:string, text:string}}} options */
+ *   backupHelp?:(translate: typeof tr, savedName?:string)=>{title:string, text:string}}} options */
 export function backupAdmin(tr, request, { backups = 'optional', restoreResult, backupHelp }) {
   /** @type {Archive | undefined} */
   let created;
@@ -49,7 +49,10 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreResult, 
     if (new Set(archives.map(row => row.name)).size !== archives.length) throw new Error('response');
     /** @type {Record<string, unknown>} */
     const values = { Database: true, Metadata: false, Subtitles: false, Trickplay: false };
-    const help = backupHelp?.(tr);
+    // Another administrator can finish a different backup first. Only show
+    // the file confirmed by both the manifest and this refreshed listing.
+    const saved = archives.find(row => created && sameManifest(row, created));
+    const help = backupHelp?.(tr, saved?.name);
     if (help) values.backupHelp = help.text;
     /** @type {Section[]} */
     const sections = [{ id: 'create', title: 'Create a backup', titleKey: 'server:createBackup', fields: [
@@ -59,9 +62,7 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreResult, 
         confirmMessage: 'Create a backup with the selected contents?', confirmMessageKey: 'server:confirmCreate' },
     ] }];
     if (archives[0]) {
-      // Another administrator can finish a different backup first. Select
-      // the verified result only if this list still contains that manifest.
-      values.archive = archives.find(row => created && sameManifest(row, created))?.name ?? archives[0].name;
+      values.archive = saved?.name ?? archives[0].name;
       /** @type {Field[]} */
       const fields = [{ id: 'archive', kind: 'select', label: 'Backup archive', labelKey: 'server:archive', required: true,
         options: archives.map(({ name }) => ({ value: name, label: name })) }];

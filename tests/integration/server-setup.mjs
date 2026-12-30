@@ -598,8 +598,61 @@ test('all guide translations cover the same offline instructions and command exa
   assert.match(guide.steps.stream.example, /db:send .*--expect-server-id ID" \| npm --silent run db:receive .*--expect-server-id ID$/);
 });
 
+// A fresh browser must recover the position from the server. No local
+// session, previous page state or cached player can supply the answer.
+async function resumeMovie(browser, url, password, user, movie, ticks, step, play = true) {
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(20000);
+  const control = name => page.getByRole('button', { name, exact: true });
+  const result = path => page.waitForResponse(response => new URL(response.url()).pathname === path
+    && response.request().method() === 'POST');
+  try {
+    await page.goto(url);
+    await page.getByLabel('Username', { exact: true }).fill(user.Name);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    const [signin] = await Promise.all([result('/Users/AuthenticateByName'), control('Sign in').click()]);
+    assert.equal(signin.status(), 200);
+    const login = await signin.json();
+    assert.equal(login.User.Id, user.Id);
+    const headers = { Authorization: 'MediaBrowser Token="' + login.AccessToken + '"' };
+    const position = async () => {
+      const response = await fetch(url + '/UserItems/' + movie.Id + '/UserData', { headers });
+      assert.equal(response.status, 200);
+      return (await response.json()).PlaybackPositionTicks;
+    };
+    assert.equal(await position(), ticks);
+    await librarySettings(page, 1).waitFor();
+    await control('Library').click();
+    await control('All movies').click();
+    await libraryCard(page, movie.Name).click();
+    const resume = control('Resume playback');
+    const seconds = ticks / 10_000_000;
+    const label = Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');
+    assert.equal(await resume.innerText(), 'Resume at ' + label);
+    await setupScreen(page, step + '-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
+    if (!play) return ticks;
+    await resume.click();
+    await page.waitForFunction(start => {
+      const video = document.querySelector('.surface video');
+      return video && !video.seeking && !video.paused && video.videoWidth > 0 && video.readyState >= 2 &&
+        video.currentTime > start + 1 && video.currentTime < start + 10;
+    }, seconds, { timeout: 30000 });
+    await control('Pause').press('Enter');
+    await control('Play').waitFor();
+    const at = await page.locator('.surface video').evaluate(video => video.currentTime);
+    await setupScreen(page, step + '-playback', 'Play restored media', '.surface video');
+    const [receipt] = await Promise.all([result('/Sessions/Playing/Stopped'), videoBack(page).click()]);
+    assert.ok(receipt.ok());
+    const report = receipt.request().postDataJSON();
+    assert.equal(report.ItemId, movie.Id);
+    assert.ok(report.PositionTicks > ticks && Math.abs(report.PositionTicks / 10_000_000 - at) < 1);
+    assert.equal(await position(), report.PositionTicks);
+    return report.PositionTicks;
+  } finally { await page.close(); }
+}
+
 test('a blank server connects a folder, reopens it and restores its backup on a new installation',
-  { timeout: 240000 }, t => blankSetup(t, false));
+  { timeout: 360000 }, t => blankSetup(t, false));
 test('the administrator can skip the first library and connect a folder after signing in',
   { timeout: 120000 }, t => blankSetup(t, true));
 
@@ -749,19 +802,84 @@ async function blankSetup(t, later) {
     body: JSON.stringify({ PlaybackPositionTicks: savedTicks, Played: false }) });
   assert.equal(mark.status, 200);
   assert.equal((await read(progress)).PlaybackPositionTicks, savedTicks);
-  const archive = await fetch(base + '/Backup/Create', { method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
-    body: JSON.stringify({ Database: true, Metadata: true, Subtitles: true, Trickplay: true }) });
-  assert.equal(archive.status, 200);
-  const { Path } = await archive.json();
+  // Keep the archive the administrator can actually find after creating
+  // it. Do not feed the restore test a separately prepared backup.
+  const creator = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+  creator.setDefaultTimeout(20000);
+  const press = name => creator.getByRole('button', { name, exact: true }).click();
+  await creator.goto(base);
+  await creator.getByLabel('Username', { exact: true }).fill('Owner');
+  await creator.getByLabel('Password', { exact: true }).fill(password);
+  await press('Sign in');
+  await librarySettings(creator, 1).click();
+  await press('Manage server');
+  await press('Settings section Server settings');
+  await creator.getByRole('option', { name: 'Create a backup' }).click();
+  await creator.setViewportSize({ width: 1280, height: 800 });
+  for (const name of ['Metadata', 'Subtitles', 'Timeline previews'])
+    await creator.getByRole('switch', { name, exact: true }).click();
+  await press('Create backup');
+  const [archive] = await Promise.all([
+    creator.waitForResponse(response => new URL(response.url()).pathname === '/Backup/Create'),
+    creator.getByRole('alertdialog').getByRole('button', { name: 'Create backup', exact: true }).click(),
+  ]);
+  assert.equal(archive.status(), 200);
+  const { Path, Options } = await archive.json();
+  assert.deepEqual(Options, { Database: true, Metadata: true, Subtitles: true, Trickplay: true });
+  await creator.getByText('Backup created.', { exact: true }).waitFor();
+  const archiveName = Path.split('/').pop();
+  assert.match(archiveName, /\.zip$/);
+  await creator.locator('.schema-status-card').filter({ hasText: 'data/data/backups/' + archiveName }).waitFor();
+  await setupScreen(creator, 'offsite-copy', 'Save the backup off this server');
+  await creator.close();
   const managed = join(work, 'replacement');
   await mkdir(managed);
   const kept = join(work, 'backup.zip');
-  await copyFile(Path, kept);
+  await copyFile(join(instance, 'data/data/backups', archiveName), kept);
   await running.close();
+  // A reinstall loses both the old data directory and its database. First
+  // keep the media disk in place, then restore the very same ZIP elsewhere.
+  await rename(instance, join(work, 'offline'));
+  await dropPostgresTestDatabase(await PostgresDatabase.open({ connectionString: env.MEDIAMANAGER_POSTGRES, schema }));
+  schemas.splice(schemas.indexOf(schema), 1);
+  await t.test('reinstall with the original media disk and resume playback after a cold start', async () => {
+    const home = join(work, 'reinstall');
+    const fresh = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
+    const system = { ...env, MEDIAMANAGER_INSTANCE: join(home, 'blank'), MEDIAMANAGER_POSTGRES_SCHEMA: fresh };
+    await mkdir(home);
+    await copyFile(kept, join(home, 'restore.zip'));
+    await prepareInstance(['--new', system.MEDIAMANAGER_INSTANCE, '--postgres-url-env', 'MEDIAMANAGER_POSTGRES', '--schema', fresh], system);
+    schemas.push(fresh);
+    let server = await migrationServer(t, system, home);
+    const tab = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+    tab.setDefaultTimeout(20000);
+    try {
+      const current = async () => JSON.parse(await readFile(join(home, 'current.json'), 'utf8'));
+      const { base } = server;
+      const choose = name => tab.getByRole('button', { name, exact: true });
+      await tab.goto(base);
+      await choose('Restore from a backup').click();
+      await choose('Check backup').click();
+      await choose('Restore to a new instance').waitFor();
+      assert.ok((await tab.locator('.connection-steps').innerText()).includes(media));
+      assert.equal((await current()).postgresSchema, fresh);
+      await setupScreen(tab, 'same-disk-review');
+      await choose('Restore to a new instance').click();
+      await choose('Switch and sign in').click({ timeout: 75000 });
+      await choose('Sign in').waitFor({ timeout: 40000 });
+      const target = await current();
+      assert.match(target.postgresSchema, /^media_[a-f0-9]{32}$/);
+      schemas.push(target.postgresSchema);
+      assert.equal((await (await fetch(base + '/System/Info/Public')).json()).Id, ServerId);
+      const played = await resumeMovie(browser, base, password, User, movie, savedTicks, 'same-disk');
+      await server.close();
+      server = await migrationServer(t, system, home, Number(new URL(base).port), true);
+      assert.equal(server.info.Id, ServerId);
+      await resumeMovie(browser, base, password, User, movie, played, 'same-disk-reopened', false);
+    } finally { await tab.close(); await server.close(); }
+  });
   const newMedia = join(work, 'new-disk');
   await rename(media, newMedia);
-  await rename(instance, join(work, 'offline'));
   const initial = 'setup_' + randomUUID().replaceAll('-', '').slice(0, 20);
   const next = { ...env, MEDIAMANAGER_INSTANCE: join(managed, 'blank'), MEDIAMANAGER_POSTGRES_SCHEMA: initial,
     MEDIAMANAGER_MIGRATION_WORKSPACE: managed };
@@ -860,7 +978,8 @@ async function blankSetup(t, later) {
   assert.equal(stream.status, 200);
   assert.deepEqual(Buffer.from(await stream.arrayBuffer()), originalVideo);
   assert.equal((await selected()).instancePath, target.instancePath);
-  // Repeat the independent, in-place restore path from the real administration UI.
+  const afterMove = await resumeMovie(browser, url, password, User, movie, savedTicks, 'new-disk');
+  // The next snapshot must carry the position just written by the player.
   await librarySettings(page, 1).click();
   const control = name => page.getByRole('button', { name, exact: true });
   await control('Manage server').click();
@@ -901,28 +1020,12 @@ async function blankSetup(t, later) {
   assert.equal((await selected()).instancePath, target.instancePath);
   await setupScreen(page, 'backup-restored', 'Restore complete');
   await control('Back to library').click();
-  await control('Library').click();
-  await control('All movies').click();
-  await libraryCard(page, movie.Name).click();
-  const resume = control('Resume playback');
-  assert.equal(await resume.innerText(), 'Resume at 2:00');
-  await setupScreen(page, 'restored-progress', 'Resume restored media', '.detail-sheet[open] .detail-start');
-  await resume.click();
-  await page.waitForFunction(() => {
-    const video = document.querySelector('.surface video');
-    return video && !video.paused && video.videoWidth > 0 && video.currentTime > 121 && video.currentTime < 130;
-  }, undefined, { timeout: 30000 });
-  await control('Pause').press('Enter');
-  await control('Play').waitFor();
-  await setupScreen(page, 'restored-playback', 'Play restored media', '.surface video');
-  const stopped = page.waitForResponse(response => new URL(response.url()).pathname === '/Sessions/Playing/Stopped'
-    && response.request().method() === 'POST' && response.request().postDataJSON().ItemId === movie.Id);
-  await videoBack(page).click();
-  const receipt = await stopped;
-  assert.ok(receipt.ok());
-  const position = receipt.request().postDataJSON().PositionTicks;
-  assert.ok(position > savedTicks && position < 140 * 10_000_000);
-  assert.equal(await restoredPosition(), position);
+  assert.equal(await restoredPosition(), afterMove);
+  const resumed = await resumeMovie(browser, url, password, User, movie, afterMove, 'in-place');
+  await running.close();
+  running = await migrationServer(t, next, managed, Number(new URL(url).port), true);
+  assert.equal(running.info.Id, ServerId);
+  await resumeMovie(browser, url, password, User, movie, resumed, 'new-disk-reopened', false);
 }
 
 test('production setup from the client survives a stopped database export and a second verified import', {
