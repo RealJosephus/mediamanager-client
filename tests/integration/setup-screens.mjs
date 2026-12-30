@@ -38,6 +38,28 @@ export async function setupScreen(page, step, adminTitle, surface) {
   await writeFile(manifest, JSON.stringify({ ...identity, screens }, null, 2) + '\n');
 }
 
+// Keep the initial folder picker and the expanded review as separate frames.
+// On phones the file count can be a full screen below the disclosure.
+export async function metadataScreen(page, source) {
+  const visible = await page.locator('.connection-details[open] p').evaluate(paragraph => {
+    const pane = paragraph.closest('.connection-step-content');
+    const text = paragraph.firstChild;
+    const label = 'Metadata files · ';
+    const start = text?.textContent?.indexOf(label) ?? -1;
+    if (!pane || start < 0 || text.nodeType !== Node.TEXT_NODE) return false;
+    const range = document.createRange();
+    range.setStart(text, start);
+    range.setEnd(text, start + label.length);
+    const bounds = pane.getBoundingClientRect();
+    pane.scrollBy({ top: range.getBoundingClientRect().top - bounds.top - pane.clientHeight / 2, behavior: 'instant' });
+    const line = range.getBoundingClientRect();
+    return line.top >= Math.max(0, bounds.top) && line.bottom <= Math.min(innerHeight, bounds.bottom)
+      && line.width > 0 && pane.scrollWidth <= pane.clientWidth + 1;
+  });
+  assert.ok(visible, 'The metadata file count must be readable in the review pane');
+  await setupScreen(page, source + '-metadata');
+}
+
 // Visit the unclaimed server before the live import. Looking around, backing
 // out or opening a source must never provision a user or change the library.
 export async function checkEmptySetup(browser, base) {
@@ -88,7 +110,7 @@ export async function checkEmptySetup(browser, base) {
 
 // A fresh browser must recover the position from the server. No local
 // session, previous page state or cached player can supply the answer.
-export async function resumeMovie(browser, url, password, user, movie, ticks, step, play = true, inspectDetails) {
+export async function resumeMovie(browser, url, password, user, movie, ticks, step, { play = true, inspectDetails, caption } = {}) {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(20000);
   const control = name => page.getByRole('button', { name, exact: true });
@@ -129,6 +151,11 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
     await control('Pause').press('Enter');
     await control('Play').waitFor();
     const at = await page.locator('.surface video').evaluate(video => video.currentTime);
+    if (caption) {
+      const cue = page.locator('.subtitle-lines:not(.preview) .subtitle-line').filter({ hasText: caption });
+      await cue.waitFor({ state: 'visible' });
+      assert.equal(await cue.innerText(), caption);
+    }
     await setupScreen(page, step + '-playback', 'Play restored media', '.surface video');
     const [receipt] = await Promise.all([result('/Sessions/Playing/Stopped'), videoBack(page).click()]);
     assert.ok(receipt.ok());

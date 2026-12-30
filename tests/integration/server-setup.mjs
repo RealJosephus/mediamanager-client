@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
-import { checkEmptySetup, resumeMovie, setupScreen } from './setup-screens.mjs';
+import { checkEmptySetup, metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
@@ -863,7 +863,7 @@ async function blankSetup(t, later) {
       await server.close();
       server = await migrationServer(t, system, home, Number(new URL(base).port), true);
       assert.equal(server.info.Id, ServerId);
-      await resumeMovie(browser, base, password, User, movie, played, 'same-disk-reopened', false);
+      await resumeMovie(browser, base, password, User, movie, played, 'same-disk-reopened', { play: false });
     } finally { await tab.close(); await server.close(); }
   });
   const newMedia = join(work, 'new-disk');
@@ -1012,7 +1012,7 @@ async function blankSetup(t, later) {
   await running.close();
   running = await migrationServer(t, next, managed, Number(new URL(url).port), true);
   assert.equal(running.info.Id, ServerId);
-  await resumeMovie(browser, url, password, User, movie, resumed, 'new-disk-reopened', false);
+  await resumeMovie(browser, url, password, User, movie, resumed, 'new-disk-reopened', { play: false });
 }
 
 test('production setup from the client survives a stopped database export and a second verified import', {
@@ -1307,7 +1307,7 @@ test('production setup from the client survives a stopped database export and a 
         await steps.locator('details summary').click();
         assert.match(await steps.innerText(), /Metadata files · \d+/);
         assert.ok((await steps.innerText()).includes(join(work, name, 'instance/data/metadata')));
-        await setupScreen(page, 'jellyfin-folders');
+        await metadataScreen(page, 'jellyfin');
       }
       if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
       assert.ok((await steps.innerText()).includes(seed.serverId));

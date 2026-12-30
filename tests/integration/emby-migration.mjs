@@ -12,7 +12,7 @@ import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, plugi
   validateUiSchema } from '../../packages/plugin-sdk/src/index.ts';
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { migrationServer } from './migration-server.mjs';
-import { resumeMovie, setupScreen } from './setup-screens.mjs';
+import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
@@ -72,7 +72,8 @@ async function createFilm(movies) {
   await writeFile(nfo, '\ufeff<?xml version="1.0" encoding="UTF-8"?>\r\n<movie><title>Crête &amp; Soleil</title>' +
     '<year>2026</year><plot>' + plot + '</plot><lockdata>true</lockdata><extra keep="true">private</extra></movie>\r\n');
   const captions = join(folder, 'Winter (2026).eng.srt');
-  await writeFile(captions, '1\r\n00:01:59,000 --> 00:02:06,000\r\nAbove the lake.\r\n');
+  await writeFile(captions, '1\r\n00:01:59,000 --> 00:02:12,000\r\nAbove the lake.\r\n\r\n' +
+    '2\r\n00:02:29,000 --> 00:02:42,000\r\nOver the ridge.\r\n');
   return [film, nfo, captions];
 }
 async function movieItem(request, user) {
@@ -228,7 +229,7 @@ async function roundTrip(t, populated) {
         assert.match(details, /(?:PNG|JPE?G|WEBP) × [1-9]\d*/);
         assert.match(details, /PostgreSQL needs additional space/);
       }
-      await setupScreen(page, prefix + '-folders');
+      await metadataScreen(page, prefix);
       await steps.locator('details summary').click();
       await steps.getByRole('switch', { name: /I approve a brief outage/ }).click();
       await button('Start migration').click();
@@ -280,11 +281,18 @@ async function roundTrip(t, populated) {
         environment.MEDIAMANAGER_STORAGE = target.storageConfigurationPath;
         await page.close();
         played = await resumeMovie(browser, base, oldPassword, result.User, item, again ? returningTicks : startingTicks,
-          prefix, true, async tab => {
-            const sheet = tab.locator('.detail-sheet[open]');
-            await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
-            if (!again) await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
-            await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
+          prefix, {
+            caption: again ? 'Over the ridge.' : 'Above the lake.',
+            async inspectDetails(tab) {
+              const sheet = tab.locator('.detail-sheet[open]');
+              await sheet.getByRole('heading', { name: filmTitle, exact: true }).waitFor();
+              await sheet.locator('.detail-summary .detail-synopsis').getByText(plot, { exact: true }).waitFor();
+              await tab.waitForFunction(() => document.querySelector('.detail-sheet[open] .detail-poster')?.naturalWidth > 0);
+              if (!again) await sheet.getByRole('button', { name: 'Favorite', exact: true }).click();
+              await sheet.getByRole('button', { name: 'Remove from favorites', exact: true }).waitFor();
+              await sheet.getByRole('button', { name: /^Subtitles / }).click();
+              await tab.getByRole('option', { name: /English|\beng\b|\bSRT\b/i }).click();
+            },
           });
         if (!again) {
           const replaced = await fetch(base + '/Items/' + item.Id + '/Images/Primary', { method: 'POST',
