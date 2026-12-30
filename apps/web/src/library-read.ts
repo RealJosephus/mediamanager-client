@@ -1,0 +1,13 @@
+import type { createLibraryHub } from '@mediamanager/app-state/library';
+
+type Hub = ReturnType<typeof createLibraryHub>;
+type SignalIndex<Args extends unknown[]> = {
+  [K in keyof Args]-?: NonNullable<Args[K]> extends AbortSignal
+    ? K extends `${infer N extends number}` ? N : never : never
+}[number];
+
+// Both sides of the worker boundary replace the final signal with a request ID.
+export const readSignalAt: Readonly<Record<string, number | undefined>> = {
+  searchCatalog: 3, receiverPreview: 2, browse: 4, browseSeries: 3, browseMerged: 3,
+  resolveMergedEntry: 1, resolvePlayableSources: 1,
+} satisfies { [K in keyof Hub]?: SignalIndex<Parameters<Hub[K]>> };

@@ -164,6 +164,61 @@ test('revoking discovery stops searches and shared refreshes across languages wi
   }
 });
 
+test('shared discovery reads cancel per viewer and never let a late response evict its replacement', async t => {
+  const storage = new ClientMediaStore(await libraryDatabase(t)).scopedPluginStorage('source-tmdb', 'shared');
+  const requests: { signal: AbortSignal; reply: ReturnType<typeof Promise.withResolvers<Response>> }[] = [];
+  const session = await connectSource({}, {
+    deviceId: 'desk', appVersion: '1', locale: 'en-US', storage,
+    async fetch(_input, init) {
+      const signal = init?.signal;
+      assert.ok(signal);
+      const reply = Promise.withResolvers<Response>();
+      requests.push({ signal, reply });
+      return reply.promise;
+    },
+  });
+  t.after(() => session.signOut());
+  const answer = (title: string) => Response.json({ results: [{ id: 8, media_type: 'movie', title }], total_pages: 1 });
+  for (const term of ['shared query', '']) {
+    const read = (owner: AbortController) => session.browseMovies(term, 0, false, 'en-US', 'popular', owner.signal);
+    const left = new AbortController(), right = new AbortController();
+    const first = assert.rejects(read(left), /left/), second = read(right);
+    const start = requests.at(-1)!;
+    left.abort(Error('left'));
+    await first;
+    assert.equal(start.signal.aborted, false);
+    start.reply.resolve(answer('Current'));
+    assert.equal((await second).entries[0]?.title, 'Current');
+    const old = new AbortController();
+    const cancelled = assert.rejects(read(old), /replaced/);
+    const before = requests.at(-1)!;
+    old.abort(Error('replaced'));
+    await cancelled;
+    assert.equal(before.signal.aborted, true);
+    const replacement = read(new AbortController());
+    const after = requests.at(-1)!;
+    assert.notEqual(after, before);
+    before.reply.resolve(answer('Obsolete'));
+    await new Promise(resolve => setImmediate(resolve));
+    const joined = read(new AbortController());
+    assert.equal(requests.at(-1), after);
+    after.reply.resolve(answer('Replacement'));
+    assert.deepEqual((await Promise.all([replacement, joined])).map(page => page.entries[0]?.title), ['Replacement', 'Replacement']);
+  }
+  assert.equal(requests.length, 6);
+  const refresh = new AbortController();
+  const snapshot = await session.browseMovies('', 0, false, 'en-US', 'popular', refresh.signal);
+  assert.equal(snapshot.entries[0]?.title, 'Replacement');
+  refresh.abort();
+  const last = requests.at(-1)!;
+  assert.ok(last.signal.aborted);
+  last.reply.resolve(answer('Abandoned refresh'));
+  await new Promise(resolve => setImmediate(resolve));
+  const slots = (await storage.listKeys()).filter(key => key.startsWith('catalog.'));
+  assert.equal(slots.length, 1);
+  assert.match((await storage.get(slots[0]!))!, /Replacement/);
+});
+
 test('expired, corrupt, invalidated and oversized discovery entries never mask errors or escape their bounded storage', async t => {
   const store = new ClientMediaStore(await libraryDatabase(t));
   const storage = store.scopedPluginStorage('source-tmdb', 'cache');

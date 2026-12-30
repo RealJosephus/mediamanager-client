@@ -558,6 +558,8 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     }
     const slotsToRefresh = mergedView && !showId ? [...invalidated.keys()] : scopedSlotId ? [scopedSlotId] : [];
     if (!slotsToRefresh.some(id => invalidated.has(id))) return;
+    const refreshOwner = new AbortController();
+    const { signal } = refreshOwner;
     let active = true;
     const cancelled = () => !active;
 
@@ -572,9 +574,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         const term = domain === 'series' ? seriesSearch : search;
         const order = discovery ? (domain === 'movie' ? discoveryOrder : seriesOrder).value : undefined;
         const options = { discoverySlotId, discoveryOrder: order, refresh: loadedSources };
-        let result = await worker.call('browseMerged', domain, term, options);
+        let result = await worker.call('browseMerged', domain, term, options, signal);
         while (active && result.cursor && result.refreshing) {
-          result = await worker.call('browseMerged', domain, term, { ...options, cursor: result.cursor });
+          result = await worker.call('browseMerged', domain, term, { ...options, cursor: result.cursor }, signal);
         }
         if (active) setMergedPage(result);
       } else if (section === 'books') {
@@ -585,11 +587,11 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         const result = await refreshVisiblePages(offset => worker.call('nextUp', offset, scopedSlotId), rowId, visiblePages, cancelled);
         if (active) setNextUpPage(result);
       } else if (section === 'shows') {
-        const result = await refreshVisiblePages(offset => worker.call('browseSeries', seriesSearch, offset, scopedSlotId), rowId, visiblePages, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('browseSeries', seriesSearch, offset, scopedSlotId, signal), rowId, visiblePages, cancelled);
         if (active) setSeriesPage(result);
       } else {
         const query = section === 'resume' ? '' : search;
-        const result = await refreshVisiblePages(offset => worker.call('browse', query, offset, section === 'resume', scopedSlotId), rowId, visiblePages, cancelled);
+        const result = await refreshVisiblePages(offset => worker.call('browse', query, offset, section === 'resume', scopedSlotId, signal), rowId, visiblePages, cancelled);
         if (active) setPage(result);
       }
     }
@@ -606,7 +608,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
         });
       });
     }, 350);
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; refreshOwner.abort(); clearTimeout(timer); };
   }, [foreground, visible, busy, movie, book, photosOpen, liveOpen, musicOpen, groupSlotId, receiverId, downloadSlotId, metadataOnlyItem, invalidated, mergedView, scopedSlotId, showId, section, seasonId,
     search, seriesSearch, bookSearch, visiblePages, loadedSources, mergedMode, activeSlotId, discoverySlotId, activeMergedEntry]);
 
@@ -781,12 +783,12 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
     });
   }
 
-  function browse<T>(offset: number | 'retry', read: (active: Source) => Promise<T>, apply: (result: T) => void) {
+  function browse<T>(offset: number | 'retry', read: (active: Source, signal: AbortSignal) => Promise<T>, apply: (result: T) => void) {
     if (busy) return;
     const request = new AbortController();
     listing.current = request;
     const action = offset === 'retry' ? 'retry' : offset > 0 ? 'more' : undefined;
-    void run(read, apply, request.signal, action).finally(() => {
+    void run(active => read(active, request.signal), apply, request.signal, action).finally(() => {
       if (listing.current === request) listing.current = undefined;
     });
   }
@@ -794,9 +796,9 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function browseMerged(domain: 'movie' | 'series', query: string, offset: number | 'retry',
     order = domain === 'movie' ? discoveryOrder.value : seriesOrder.value) {
     const cursor = offset === 'retry' ? mergedPage?.retryCursor : offset ? mergedPage?.cursor : undefined;
-    browse(offset, active => active.call('browseMerged', domain, query, {
+    browse(offset, (active, signal) => active.call('browseMerged', domain, query, {
       discoverySlotId, discoveryOrder: discovery ? order : undefined, cursor,
-    }), result => {
+    }, signal), result => {
       if (domain === 'movie') setSearch(query);
       else setSeriesSearch(query);
       setSection(domain === 'movie' ? 'movies' : 'shows');
@@ -808,7 +810,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
   function browseMovies(query: string, offset = 0, resumeList = section === 'resume', targetSlotId = activeSlotId, useMerged = mergedMode, order = discoveryOrder.value) {
     if (!resumeList && (useMerged && hasMultipleSlots || discovery)) return browseMerged('movie', query, offset, order);
-    browse(offset, active => active.call('browse', query, offset, resumeList, targetSlotId), result => {
+    browse(offset, (active, signal) => active.call('browse', query, offset, resumeList, targetSlotId, signal), result => {
       if (!resumeList) setSearch(query);
       setSection(resumeList ? 'resume' : 'movies');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
@@ -819,7 +821,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
 
   function browseShows(query: string, offset = 0, targetSlotId = activeSlotId, useMerged = mergedMode, order = seriesOrder.value) {
     if (useMerged && hasMultipleSlots || discovery) return browseMerged('series', query, offset, order);
-    browse(offset, active => active.call('browseSeries', query, offset, targetSlotId), result => {
+    browse(offset, (active, signal) => active.call('browseSeries', query, offset, targetSlotId, signal), result => {
       setSeriesSearch(query);
       setSection('shows');
       setSeries(undefined); setSeasonId(undefined); setEpisodes(undefined);
@@ -856,7 +858,7 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
   function openDiscovery(entry: MergedCatalogEntry, trigger?: HTMLButtonElement, signal?: AbortSignal, play = false) {
     if (!metadataOnlyItem && trigger) rememberCard(trigger);
     void run(async active => {
-      const updated = await active.call('resolveMergedEntry', entry);
+      const updated = await active.call('resolveMergedEntry', entry, signal);
       signal?.throwIfAborted();
       if (updated.metadataOnlyFallback) return { entry: updated, resolved: undefined };
       const { targetItemId: id, targetSlotId: slot } = updated;

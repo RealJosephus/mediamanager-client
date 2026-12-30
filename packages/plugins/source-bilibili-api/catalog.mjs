@@ -148,7 +148,7 @@ async function open(values, context, previous, signal = context.signal) {
   return {
     serverId: 'bilibili', serverName: 'Bilibili', address: api, playable: true,
     userId: client.userId, username: client.username, accountKind: client.userId ? 'user' : 'anonymous',
-    browseMovies: (input, offset, resumeOnly) => browseMovies(input, offset, resumeOnly),
+    browseMovies: (input, offset, resumeOnly, _locale, _order, signal) => browseMovies(input, offset, resumeOnly, signal),
     details, prepare, update, dispose,
     async presentation() {
       if (closed) throw Error('closed');

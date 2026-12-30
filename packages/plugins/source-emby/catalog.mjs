@@ -1190,10 +1190,8 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.profileLock,
     ...client.liveTv,
     ...client.presentation,
-    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
-    browseMovies: (search, offset, resumeOnly = false) => client.browseMovies(search, offset, resumeOnly),
-    /** @param {string} search @param {number} offset */
-    browseSeries: (search, offset) => client.browseSeries(search, offset),
+    browseMovies: client.browseMovies,
+    browseSeries: client.browseSeries,
     /** @param {string} seriesId */
     seriesSeasons: seriesId => client.seriesSeasons(seriesId),
     /** @param {string} seriesId @param {string} [seasonId] */

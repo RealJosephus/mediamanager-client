@@ -3014,6 +3014,55 @@ test('opening a merged edition checks its live identity and retires a reassigned
   }
 });
 
+test('abandoning a shelf or discovery lookup cancels only its own reads and never indexes late pages', async t => {
+  const mediaStore = new ClientMediaStore(await libraryDatabase(t));
+  const ready = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const row = { id: 'late', title: 'Harbour', providerIds: { tmdb: '51' }, duration: 0, position: 0, overview: '' };
+  async function hold(signal?: AbortSignal) {
+    assert.ok(signal);
+    signals.push(signal);
+    if (signals.length === 4) ready.resolve();
+    await finish.promise;
+    return { entries: [row], next: null };
+  }
+  const plugin: SourcePlugin = {
+    manifest: { id: 'source-paged', name: 'Paged', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
+    async connect() {
+      return { serverId: 's', serverName: 'Cinema', userId: 'viewer', playable: true, async signOut() {},
+        async browseMovies(term, _offset, _resume, _locale, _order, signal) {
+          if (term === 'fresh') return { entries: [{ ...row, id: 'current' }], next: null };
+          return hold(signal);
+        },
+        browseSeries: (_term, _offset, _locale, _order, signal) => hold(signal),
+        async matchCatalog(_domain, _ids, offset, signal) {
+          if (!offset) return { entries: [{ ...row, id: 'partial' }], next: 1, total: 2 };
+          return { ...await hold(signal), total: 2 };
+        } };
+    },
+  };
+  const hub = createLibraryHub([plugin], '1', { mediaStore });
+  t.after(() => hub.close());
+  const { slotId } = await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'tv', values: {} });
+  const owner = new AbortController(), { signal } = owner;
+  const query = { domain: 'movie' as const, title: row.title, providerIds: row.providerIds };
+  const pending = [
+    hub.browse('old', 0, false, slotId, signal), hub.browseSeries('old', 0, slotId, signal),
+    hub.browseMerged('movie', 'old', {}, signal), hub.resolvePlayableSources(query, signal),
+  ].map(task => assert.rejects(task, /superseded/));
+  await ready.promise;
+  owner.abort(Error('superseded'));
+  await Promise.all(pending);
+  assert.ok(signals.every(request => request.aborted));
+  await assert.rejects(hub.browseMerged('series', 'old', {}, signal), /superseded/);
+  assert.equal(signals.length, 4);
+  await hub.browseMerged('movie', 'fresh');
+  finish.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual((await mediaStore.listCachedMedia('movie')).map(item => item.itemId), ['current']);
+  assert.deepEqual(await mediaStore.listCachedMedia('series'), []);
+});
+
 test('title-only discovery completes every source page before caching verified movies and series', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const reads: string[] = [];

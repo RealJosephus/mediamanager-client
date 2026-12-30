@@ -9,6 +9,7 @@ import { browserQualityNetwork } from '@mediamanager/app-state/quality-preferenc
 import { createLibraryHub, type LibraryBook, type LibraryStream } from '@mediamanager/app-state/library';
 import { accessibleMediaSlots } from '@mediamanager/host-core';
 import type { LibraryRequest } from './library-source';
+import { readSignalAt } from './library-read';
 import { playbackPluginStorage } from '@mediamanager/sqlite-engine';
 import { openWebMediaStore } from './web-sqlite';
 import { libraryServicesFromPort } from './library-host-port';
@@ -399,12 +400,12 @@ self.onmessage = ({ data }: MessageEvent<LibraryRequest | { hostPort: MessagePor
     else data.hostPort.close();
     return;
   }
-  if (data.method === 'searchCatalog' || data.method === 'receiverPreview') {
+  const signalAt = readSignalAt[data.method];
+  if (signalAt !== undefined) {
     // Register before waiting for authentication so even a queued request can be cancelled.
     const controller = new AbortController();
     reads.set(data.id, controller);
-    if (data.method === 'searchCatalog') data.args[3] = controller.signal;
-    else data.args[2] = controller.signal;
+    data.args[signalAt] = controller.signal;
     respond(data, () => authLifecycle.then(() => {
       controller.signal.throwIfAborted();
       return execute(data);

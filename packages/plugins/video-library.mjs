@@ -192,14 +192,14 @@ export function videoLibrary(options) {
   function episode(value, seriesId, seasonId) {
     return { ...value, seriesName: value.seriesName ?? '', seriesId: value.seriesId ?? seriesId, seasonId: value.seasonId ?? seasonId };
   }
-  /** @param {number} offset */
-  async function resume(offset) {
+  /** @param {number} offset @param {AbortSignal} [signal] */
+  async function resume(offset, signal) {
     const query = new URLSearchParams({ UserId: userId, MediaTypes: 'Video', Fields: 'ProviderIds,Overview,CanDownload', ...images,
       EnableTotalRecordCount: 'true', StartIndex: String(offset), Limit: String(pageSize) });
-    return cardPage(await get(items + '/Resume?' + query), offset, pageSize, row => card(row, false, true));
+    return cardPage(await get(items + '/Resume?' + query, signal), offset, pageSize, row => card(row, false, true));
   }
-  /** @param {'Movie' | 'Series'} type @param {string} search @param {number} offset */
-  async function browse(type, search, offset) {
+  /** @param {'Movie' | 'Series'} type @param {string} search @param {number} offset @param {AbortSignal} [signal] */
+  async function browse(type, search, offset, signal) {
     const query = new URLSearchParams({
       IncludeItemTypes: type, Recursive: 'true', Fields: 'ProviderIds,Overview,CanDownload,ProductionYear,PremiereDate,EndDate',
       [variant ? 'GroupItemsIntoCollections' : 'CollapseBoxSetItems']: 'false',
@@ -208,7 +208,7 @@ export function videoLibrary(options) {
       StartIndex: String(offset), Limit: String(pageSize),
     });
     if (search.trim()) query.set('SearchTerm', search.trim());
-    const result = await get(items + '?' + query);
+    const result = await get(items + '?' + query, signal);
     const count = result?.Items?.length, reported = result?.TotalRecordCount;
     if (!Number.isSafeInteger(reported) || reported < 0 || !Array.isArray(result.Items) || count > pageSize ||
       result.StartIndex != null && result.StartIndex !== offset || !Number.isSafeInteger(offset + count) ||
@@ -225,13 +225,15 @@ export function videoLibrary(options) {
     // after an exact multiple of the page size. Its total is still unknown.
     return { entries, next, ...total !== undefined && (offset === 0 || total > 0) && { total } };
   }
-  /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
-  function browseMovies(search, offset, resumeOnly = false) {
-    return resumeOnly ? resume(offset) : browse('Movie', search, offset);
+  /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] @param {string} [_locale]
+   * @param {import('../plugin-sdk/src/index.ts').SourceDiscoveryOrder} [_order] @param {AbortSignal} [signal] */
+  function browseMovies(search, offset, resumeOnly = false, _locale, _order, signal) {
+    return resumeOnly ? resume(offset, signal) : browse('Movie', search, offset, signal);
   }
-  /** @param {string} search @param {number} offset */
-  function browseSeries(search, offset) {
-    return browse('Series', search, offset);
+  /** @param {string} search @param {number} offset @param {string} [_locale]
+   * @param {import('../plugin-sdk/src/index.ts').SourceDiscoveryOrder} [_order] @param {AbortSignal} [signal] */
+  function browseSeries(search, offset, _locale, _order, signal) {
+    return browse('Series', search, offset, signal);
   }
   /** @type {NonNullable<Session['searchSyncItems']>} */
   async function searchSyncItems(term, offset, seriesId) {

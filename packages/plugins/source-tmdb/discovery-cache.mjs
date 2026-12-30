@@ -2,10 +2,50 @@
 
 /** @typedef {Pick<import('../../plugin-sdk/src/index.ts').ScopedStorage, 'get' | 'set'>} Storage */
 /** @typedef {{ ok: true, value: any } | { ok: false, error: unknown }} Result */
-/** @typedef {{ result: Promise<Result>, settled: boolean }} Flight */
+/** @template T @typedef {{ result: Promise<T>, controller: AbortController, readers: number, settled: boolean }} Flight */
 const lifetime = 24 * 60 * 60 * 1000;
 const maxLength = 96 * 1024;
 const grace = 250;
+
+// Each tab or rail owns its wait. Stop a shared transport only when the last
+// consumer cancels, including a refresh still running after a cache hit.
+/**
+ * @template T
+ * @param {Map<string, Flight<T>>} pending
+ * @param {string} key
+ * @param {(signal: AbortSignal, settled: () => void) => Promise<T>} read
+ * @param {AbortSignal} [owner]
+ */
+export function shareRead(pending, key, read, owner) {
+  owner?.throwIfAborted();
+  let flight = pending.get(key);
+  if (!flight) {
+    const controller = new AbortController();
+    const result = read(controller.signal, () => { if (flight) flight.settled = true; });
+    flight = { controller, readers: 0, settled: false, result: result.finally(() => {
+      if (pending.get(key) === flight) pending.delete(key);
+    }) };
+    pending.set(key, flight);
+  }
+  const current = flight;
+  current.readers++;
+  if (!owner) return current;
+  /** @type {Promise<T>} */
+  const result = new Promise((resolve, reject) => {
+    function cancel() {
+      if (--current.readers === 0) {
+        if (pending.get(key) === current) pending.delete(key);
+        current.controller.abort();
+      }
+      reject(owner?.reason ?? Error('aborted'));
+    }
+    const done = () => owner.removeEventListener('abort', cancel);
+    current.result.then(value => { done(); resolve(value); }, error => { done(); reject(error); });
+    if (owner.aborted) cancel();
+    else owner.addEventListener('abort', cancel, { once: true });
+  });
+  return { result, get settled() { return current.settled; } };
+}
 
 // Direct mapping bounds storage even on hosts without enumeration or transactions.
 // A collision can only evict an entry. Every read also compares the full logical key.
@@ -34,7 +74,7 @@ function transient(reason) {
 export function discoveryCache(storage, generation, credential, signal) {
   let closed = false;
   const active = () => !closed && !signal?.aborted;
-  /** @type {Map<string, Flight>} */
+  /** @type {Map<string, Flight<Result>>} */
   const pending = new Map();
 
   /** @param {string} slot @param {string} key @param {(value: any) => boolean} valid */
@@ -48,9 +88,9 @@ export function discoveryCache(storage, generation, credential, signal) {
     } catch { /* Corrupt or unavailable local storage cannot block live discovery. */ }
   }
 
-  /** @param {string} slot @param {string} key @param {Result} result */
-  async function persist(slot, key, result) {
-    if (!active()) return;
+  /** @param {string} slot @param {string} key @param {Result} result @param {AbortSignal} request */
+  async function persist(slot, key, result, request) {
+    if (!active() || request.aborted) return;
     if (result.ok) {
       const raw = JSON.stringify({ key, time: Date.now(), data: result.value });
       if (raw.length <= maxLength && !raw.includes(credential)) {
@@ -60,7 +100,7 @@ export function discoveryCache(storage, generation, credential, signal) {
     } else if (transient(result.error)) return;
     // Do not resurrect a revoked, missing, oversized or malformed result on a later outage.
     const raw = await storage.get(slot);
-    if (active() && raw && JSON.parse(raw)?.key === key) await storage.set(slot, '');
+    if (active() && !request.aborted && raw && JSON.parse(raw)?.key === key) await storage.set(slot, '');
   }
 
   /**
@@ -68,32 +108,27 @@ export function discoveryCache(storage, generation, credential, signal) {
    * read keeps running once in the background after a valid snapshot is returned.
    * @template T
    * @param {readonly (string | number)[]} query
-   * @param {() => Promise<T>} read
+   * @param {(signal: AbortSignal) => Promise<T>} read
    * @param {(value: any) => boolean} valid
+   * @param {AbortSignal} [owner]
    * @returns {Promise<T>}
    */
-  async function load(query, read, valid) {
+  async function load(query, read, valid, owner) {
     if (!active()) throw Error('closed');
     const key = JSON.stringify([generation, ...query]);
     const slot = bucket(key);
-    let flight = pending.get(key);
-    if (!flight) {
-      /** @returns {Promise<Result>} */
-      async function update() {
-        /** @type {Result} */
-        let result;
-        try {
-          const value = await read();
-          if (!valid(value)) throw Error('response');
-          result = { ok: true, value };
-        } catch (error) { result = { ok: false, error }; }
-        if (flight) flight.settled = true;
-        await persist(slot, key, result).catch(() => undefined);
-        return result;
-      }
-      flight = { result: update().finally(() => pending.delete(key)), settled: false };
-      pending.set(key, flight);
-    }
+    const flight = shareRead(pending, key, async (request, settled) => {
+      /** @type {Result} */
+      let result;
+      try {
+        const value = await read(request);
+        if (!valid(value)) throw Error('response');
+        result = { ok: true, value };
+      } catch (error) { result = { ok: false, error }; }
+      settled();
+      await persist(slot, key, result, request).catch(() => undefined);
+      return result;
+    }, owner);
     const live = flight.result;
     const previous = lookup(slot, key, valid);
     /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -103,15 +138,21 @@ export function discoveryCache(storage, generation, credential, signal) {
       const stale = Promise.all([previous, delayed]).then(/** @returns {Promise<Result> | Result} */ ([value]) =>
         flight?.settled || value === undefined ? live : { ok: true, value });
       const result = await Promise.race([live, stale]);
+      owner?.throwIfAborted();
       if (!active()) throw Error('closed');
       if (result.ok) return result.value;
       if (transient(result.error)) {
         const value = await previous;
+        owner?.throwIfAborted();
         if (value !== undefined && active()) return value;
       }
       throw result.error;
     } finally { if (timer !== undefined) clearTimeout(timer); }
   }
 
-  return { load, close() { closed = true; pending.clear(); } };
+  return { load, close() {
+    closed = true;
+    for (const flight of pending.values()) flight.controller.abort();
+    pending.clear();
+  } };
 }

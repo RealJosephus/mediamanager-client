@@ -1,6 +1,6 @@
 // @ts-check
 import { label, videoTerms } from '../video-metadata.mjs';
-import { discoveryCache } from './discovery-cache.mjs';
+import { discoveryCache, shareRead } from './discovery-cache.mjs';
 
 const DEFAULT_API_BASE = 'https://api.themoviedb.org/3/';
 const DEFAULT_API_KEY = '4219e299c89411838049ab0dab19ebd5';
@@ -153,29 +153,25 @@ export function createTmdbSource(config) {
   const imageLanguages = [...new Set([locale.replace(/-.*/, '').toLowerCase(), 'en', null])];
   const now = config.now ?? (() => Date.now());
   // Share an active GET only. Once it settles, normal HTTP caching applies.
-  /** @type {Map<string, Promise<any>>} */
+  /** @type {Map<string, import('./discovery-cache.mjs').Flight<any>>} */
   const pending = new Map();
 
-  /** @param {string} path @param {Record<string, string>} [params] */
-  async function fetchJson(path, params = {}) {
+  /** @param {string} path @param {Record<string, string>} [params] @param {AbortSignal} [owner] */
+  async function fetchJson(path, params = {}, owner) {
     if (config.signal?.aborted) throw new Error('closed');
     const url = new URL(path.replace(/^\/+/, ''), base);
     if (!url.href.startsWith(base)) throw new Error('address');
     url.searchParams.set('language', locale);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const id = url.href;
-    const active = pending.get(id);
-    if (active) return active;
     if (key) url.searchParams.set('api_key', key);
-    const task = read(url).finally(() => pending.delete(id));
-    pending.set(id, task);
-    return task;
+    return shareRead(pending, id, request => read(url, request), owner).result;
   }
 
-  /** @param {URL} url */
-  async function read(url) {
+  /** @param {URL} url @param {AbortSignal} request */
+  async function read(url, request) {
     const timeout = AbortSignal.timeout(15000);
-    const signal = config.signal ? AbortSignal.any([config.signal, timeout]) : timeout;
+    const signal = AbortSignal.any(config.signal ? [config.signal, request, timeout] : [request, timeout]);
     const interrupted = () => new Error(config.signal?.aborted ? 'closed' : 'request');
     const send = () => (config.transport ?? fetch)(url, {
       headers: key ? { Accept: 'application/json' } : { Authorization: 'Bearer ' + token, Accept: 'application/json' },
@@ -217,9 +213,9 @@ export function createTmdbSource(config) {
     return Math.max(1, Math.min(payload.total_pages ?? 1, 500));
   }
 
-  /** @param {'movie' | 'series'} domain @param {string} endpoint @param {Record<string, string>} params */
-  async function listing(domain, endpoint, params) {
-    const payload = await fetchJson(endpoint, params);
+  /** @param {'movie' | 'series'} domain @param {string} endpoint @param {Record<string, string>} params @param {AbortSignal} [signal] */
+  async function listing(domain, endpoint, params, signal) {
+    const payload = await fetchJson(endpoint, params, signal);
     const totalPages = pageCount(payload, Number(params.page));
     /** @type {TmdbEntry[]} */
     const entries = payload.results.map(/** @param {Record<string, unknown>} item */ item => normalizeEntry(item, domain, imageBase, locale));
@@ -228,10 +224,10 @@ export function createTmdbSource(config) {
 
   return {
     playable: /** @type {const} */ (false),
-    /** @param {'day' | 'week'} window @param {number} page */
-    async trending(window, page) {
+    /** @param {'day' | 'week'} window @param {number} page @param {AbortSignal} [signal] */
+    async trending(window, page, signal) {
       const endpoint = 'trending/all/' + (window === 'week' ? 'week' : 'day');
-      const payload = await fetchJson(endpoint, { page: String(page) });
+      const payload = await fetchJson(endpoint, { page: String(page) }, signal);
       const totalPages = pageCount(payload, page);
       /** @type {TmdbEntry[]} */
       const entries = payload.results.flatMap(/** @param {Record<string, unknown>} item */ item => {
@@ -241,13 +237,13 @@ export function createTmdbSource(config) {
       });
       return { data: { entries, totalPages } };
     },
-    /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] @param {TermFilter} [term] */
-    async discover(domain, page = 1, order, term) {
+    /** @param {'movie' | 'series'} domain @param {number} [page] @param {DiscoveryOrder} [order] @param {TermFilter} [term] @param {AbortSignal} [signal] */
+    async discover(domain, page = 1, order, term, signal) {
       const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
       const type = domain === 'movie' ? 'movie' : 'tv';
       if (term) return listing(domain, 'discover/' + type, {
         page: String(safePage), sort_by: 'popularity.desc', [term.kind === 'genre' ? 'with_genres' : 'with_companies']: term.id,
-      });
+      }, signal);
       const endpoint = order === 'day' || order === 'week' ? 'trending/' + type + '/' + order
         : order === 'popular' ? type + '/popular' : !order && type === 'tv' ? 'tv/on_the_air' : 'discover/' + type;
       const today = utcDateString(now());
@@ -258,23 +254,23 @@ export function createTmdbSource(config) {
         params.sort_by = field + '.desc';
         params[field + '.lte'] = today;
       }
-      return listing(domain, endpoint, params);
+      return listing(domain, endpoint, params, signal);
     },
-    /** @param {'movie' | 'series'} domain @param {string} query @param {number} [page] */
-    async search(domain, query, page = 1) {
+    /** @param {'movie' | 'series'} domain @param {string} query @param {number} [page] @param {AbortSignal} [signal] */
+    async search(domain, query, page = 1, signal) {
       const safePage = Number.isInteger(page) && page >= 1 ? page : 1;
       const trimmed = query.trim();
       const endpoint = domain === 'movie' ? 'search/movie' : 'search/tv';
-      return listing(domain, endpoint, { query: trimmed, page: String(safePage) });
+      return listing(domain, endpoint, { query: trimmed, page: String(safePage) }, signal);
     },
-    /** @param {'movie' | 'series'} domain @param {string} tmdbId */
-    async details(domain, tmdbId) {
+    /** @param {'movie' | 'series'} domain @param {string} tmdbId @param {AbortSignal} [signal] */
+    async details(domain, tmdbId, signal) {
       if (!/^\d+$/.test(tmdbId)) throw new Error('response');
       const endpoint = (domain === 'movie' ? 'movie/' : 'tv/') + tmdbId;
       const fields = 'external_ids,images,credits,videos,' + (domain === 'movie' ? 'release_dates' : 'content_ratings');
       const payload = await fetchJson(endpoint, {
         append_to_response: fields, include_image_language: imageLanguages.map(String).join(','),
-      });
+      }, signal);
       const detail = normalizeEntry({ ...payload,
         poster_path: localizedImage(payload.images?.posters, imageLanguages) ?? payload.poster_path,
         backdrop_path: localizedImage(payload.images?.backdrops, [null]) ?? payload.backdrop_path }, domain, imageBase, locale);
@@ -394,11 +390,11 @@ async function openSource(values, context, restoring) {
       && Number.isSafeInteger(data.totalPages) && data.totalPages > 0 && data.totalPages <= 500
       && (data.total === undefined || Number.isSafeInteger(data.total) && data.total >= data.entries.length);
   }
-  /** @param {'movie' | 'series'} domain @param {string} id @param {string} [language] */
-  function detail(domain, id, language) {
+  /** @param {'movie' | 'series'} domain @param {string} id @param {string} [language] @param {AbortSignal} [owner] */
+  function detail(domain, id, language, owner) {
     const source = localized(language ?? current);
-    return cache.load([current, 'details', domain, id], () => source.details(domain, id),
-      result => validEntry(result?.data) && result.data.domain === domain && result.data.id === id);
+    return cache.load([current, 'details', domain, id], request => source.details(domain, id, request),
+      result => validEntry(result?.data) && result.data.domain === domain && result.data.id === id, owner);
   }
   /** @param {TmdbEntry} entry */
   function catalogEntry(entry) {
@@ -413,15 +409,16 @@ async function openSource(values, context, restoring) {
     };
   }
 
-  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] @param {DiscoveryOrder} [order] @param {TermFilter} [term] */
-  async function query(domain, search, offset = 0, language, order, term) {
+  /** @param {'movie' | 'series'} domain @param {string} search @param {number} offset @param {string} [language] @param {DiscoveryOrder} [order] @param {TermFilter} [term] @param {AbortSignal} [owner] */
+  async function query(domain, search, offset = 0, language, order, term, owner) {
     const source = localized(language);
     const safeOffset = Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
     const page = Math.floor(safeOffset / TMDB_PAGE_SIZE) + 1;
     const result = search.trim()
-      ? await source.search(domain, search.trim(), page)
+      ? await source.search(domain, search.trim(), page, owner)
       : await cache.load([current, 'discover', domain, page, order ?? '', term?.kind ?? '', term?.id ?? ''],
-        () => source.discover(domain, page, order, term), result => validPage(result, domain));
+        request => source.discover(domain, page, order, term, request), result => validPage(result, domain), owner);
+    owner?.throwIfAborted();
     const hasNext = result.data.entries.length > 0 && page < result.data.totalPages;
     return {
       entries: result.data.entries.map(catalogEntry),
@@ -450,21 +447,21 @@ async function openSource(values, context, restoring) {
     ...apiToken && { discoveryCredentialKey: 'settings' },
     address: normalizeApiBase(baseUrl ?? DEFAULT_API_BASE),
     playable: false,
-    /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] @param {DiscoveryOrder} [order] */
-    browseMovies: (search, offset = 0, _resume, language, order) => query('movie', search, offset, language, order),
-    /** @param {string} search @param {number} [offset] @param {string} [language] @param {DiscoveryOrder} [order] */
-    browseSeries: (search, offset = 0, language, order) => query('series', search, offset, language, order),
-    /** @param {'day' | 'week'} window @param {number} offset @param {string} [language] */
-    async browseTrending(window, offset, language) {
+    /** @param {string} search @param {number} [offset] @param {boolean} [_resume] @param {string} [language] @param {DiscoveryOrder} [order] @param {AbortSignal} [owner] */
+    browseMovies: (search, offset = 0, _resume, language, order, owner) => query('movie', search, offset, language, order, undefined, owner),
+    /** @param {string} search @param {number} [offset] @param {string} [language] @param {DiscoveryOrder} [order] @param {AbortSignal} [owner] */
+    browseSeries: (search, offset = 0, language, order, owner) => query('series', search, offset, language, order, undefined, owner),
+    /** @param {'day' | 'week'} window @param {number} offset @param {string} [language] @param {AbortSignal} [owner] */
+    async browseTrending(window, offset, language, owner) {
       const page = Math.floor(Math.max(0, offset) / TMDB_PAGE_SIZE) + 1;
       const source = localized(language);
-      const { data } = await cache.load([current, 'trending', window, page], () => source.trending(window, page), validPage);
+      const { data } = await cache.load([current, 'trending', window, page], request => source.trending(window, page, request), validPage, owner);
       return { entries: data.entries.map((/** @type {TmdbEntry} */ entry) => ({ ...catalogEntry(entry), domain: entry.domain })),
         next: page < data.totalPages ? page * TMDB_PAGE_SIZE : null };
     },
-    /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] */
-    async catalogDetails(domain, itemId, language) {
-      return catalogEntry((await detail(domain, itemId, language ?? context.locale)).data);
+    /** @param {'movie' | 'series'} domain @param {string} itemId @param {string} [language] @param {AbortSignal} [owner] */
+    async catalogDetails(domain, itemId, language, owner) {
+      return catalogEntry((await detail(domain, itemId, language ?? context.locale, owner)).data);
     },
     /** @param {string} itemId @param {string} [seasonId] @param {string} [language] */
     async seasonEpisodes(itemId, seasonId, language) {

@@ -825,15 +825,16 @@ export function createLibraryHub(
   }
 
   async function catalogPage(runtime: SlotRuntime, domain: 'movie' | 'series', search: string, offset: number, resume = false,
-    order?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder, batch?: ReturnType<typeof catalogAccess>) {
-    const access = batch ?? catalogAccess([runtime]);
+    order?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder, batch?: ReturnType<typeof catalogAccess>, owner?: AbortSignal) {
+    const access = batch ?? catalogAccess([runtime], owner);
     if (!batch) await access.verify();
     access.check();
     const cachedAt = Date.now();
     const language = runtime.slot.playable ? undefined : metadataLocale;
-    const page = await (domain === 'movie'
-      ? runtime.session.browseMovies?.(search, offset, resume, language, order)
-      : runtime.session.browseSeries?.(search, offset, language, order));
+    const read = async () => domain === 'movie'
+      ? runtime.session.browseMovies?.(search, offset, resume, language, order, access.signal)
+      : runtime.session.browseSeries?.(search, offset, language, order, access.signal);
+    const page = await (batch ? read() : access.run(read));
     if (!page) throw new Error('unsupported');
     access.check();
     checkCatalogPage(page, offset);
@@ -1006,9 +1007,43 @@ export function createLibraryHub(
     return { current, accepts, verify };
   }
 
-  function catalogAccess(sources: readonly SlotRuntime[]) {
+  // A single query may be reading several accounts. Revoking any participant
+  // cancels the entire snapshot without disturbing unrelated reads.
+  function catalogRead(slots: readonly string[], owner?: AbortSignal, revoked = 'unavailable') {
+    const active = new AbortController();
+    const signal = owner ? AbortSignal.any([owner, active.signal]) : active.signal;
+    async function run<T>(read: () => Promise<T>) {
+      signal.throwIfAborted();
+      for (const id of slots) {
+        const searches = pendingSearches.get(id) ?? new Set<AbortController>();
+        searches.add(active);
+        pendingSearches.set(id, searches);
+      }
+      // Plugins that ignore cancellation must not hold up the caller. The
+      // caller also checks the signal before caching any late response.
+      let abort!: () => void;
+      const aborted = new Promise<never>((_, reject) => {
+        abort = () => reject(owner?.aborted ? owner.reason : new Error(revoked));
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      try { return await Promise.race([read(), aborted]); }
+      finally {
+        signal.removeEventListener('abort', abort);
+        for (const id of slots) {
+          const searches = pendingSearches.get(id);
+          if (searches?.delete(active) && !searches.size) pendingSearches.delete(id);
+        }
+      }
+    }
+    return { signal, run };
+  }
+
+  function catalogAccess(sources: readonly SlotRuntime[], owner?: AbortSignal) {
+    const read = catalogRead(sources.map(runtime => runtime.slot.slotId), owner);
     const grants = sources.map(({ slot }) => personalGrant(slot.slotId, 'catalog'));
     function check() {
+      owner?.throwIfAborted();
+      if (read.signal.aborted) throw new Error('unavailable');
       if (sources.some((runtime, index) => runtimes.get(runtime.slot.slotId) !== runtime || !grants[index]!.current()))
         throw new Error('unavailable');
     }
@@ -1018,7 +1053,7 @@ export function createLibraryHub(
       if (grants.some(grant => !grant.accepts(accounts))) throw new Error('unavailable');
       check();
     }
-    return { check, verify };
+    return { check, verify, ...read };
   }
 
   async function withPersonalAccess<T>(slotId: string, purpose: AccountPurpose,
@@ -1902,9 +1937,9 @@ export function createLibraryHub(
       access.check();
       // A title query can return unrelated namesakes, hidden cards or several
       // editions on different pages. Do not publish a partial lookup.
-      const page = lookup ? await lookup.call(session, domain, { ...ids }, offset)
-        : domain === 'movie' ? await session.browseMovies?.(title, offset, false)
-        : await session.browseSeries?.(title, offset);
+      const page = lookup ? await lookup.call(session, domain, { ...ids }, offset, access.signal)
+        : domain === 'movie' ? await session.browseMovies?.(title, offset, false, undefined, undefined, access.signal)
+        : await session.browseSeries?.(title, offset, undefined, undefined, access.signal);
       await access.verify();
       if (!page) throw new Error('response');
       checkCatalogPage(page, offset);
@@ -1945,7 +1980,8 @@ export function createLibraryHub(
   }
   // A retry is scoped to the accounts that failed. Preserve the positive
   // matches and the external identifiers that ruled out conflicting editions.
-  async function lookupSources(entry: DiscoveryLookup) {
+  async function lookupSources(entry: DiscoveryLookup, owner?: AbortSignal) {
+    owner?.throwIfAborted();
     const known = entry.playableSources ?? [];
     const retry = entry.unavailableSources?.length ? new Set(entry.unavailableSources.map(row => row.slotId)) : undefined;
     const unavailable: NonNullable<MergedCatalogEntry['unavailableSources']> = [];
@@ -1955,7 +1991,7 @@ export function createLibraryHub(
       .filter((rt): rt is SlotRuntime => Boolean(rt && isPersonalMediaSlot(rt.slot) && rt.session.playbackAllowed !== false && !isDirectoryOnly(rt.slot)));
     const ids = normalizeProviderIds(entry.providerIds);
     if (!playableRuntimes.length || !Object.keys(ids).length) return { matches: [], unavailable, ids };
-    const access = catalogAccess(playableRuntimes);
+    const access = catalogAccess(playableRuntimes, owner);
     await access.verify();
     const cached = playableRuntimes.every(rt => known.some(source => source.slotId === rt.slot.slotId)) ? []
       : await mediaStore?.findCatalog(entry.domain, ids, Date.now(), Object.fromEntries(
@@ -1971,7 +2007,7 @@ export function createLibraryHub(
       providerIds: ids,
     };
     const candidates: CatalogCandidate[] = [seed];
-    const settled = await Promise.allSettled(playableRuntimes.map(async rt => {
+    const settled = await access.run(() => Promise.allSettled(playableRuntimes.map(async rt => {
       const present = known.filter(source => source.slotId === rt.slot.slotId);
       if (present.some(source => source.pluginId !== rt.slot.pluginId || source.catalogScope !== rt.session.catalogScope
         || !source.playable || source.restricted)) throw new Error('configuration-changed');
@@ -1982,7 +2018,7 @@ export function createLibraryHub(
       const hits = cached.filter(row => row.slotId === rt.slot.slotId && providerIdsCompatible(ids, row.providerIds));
       if (hits.length) return hits.map((row): CatalogCandidate => ({ ...row, domain: entry.domain, playable: true }));
       return matchCatalog(rt, entry, ids, access);
-    }));
+    })));
     await access.verify();
     access.check();
     for (const [index, outcome] of settled.entries()) {
@@ -2220,32 +2256,14 @@ export function createLibraryHub(
       owner?.throwIfAborted();
       const runtime = requirePlayable(slotId);
       if (!runtime.session.searchCatalog || isMediaAddress(query.text)) throw new Error('unsupported');
-      const searches = pendingSearches.get(slotId) ?? new Set<AbortController>();
-      const active = new AbortController();
-      searches.add(active);
-      pendingSearches.set(slotId, searches);
-      const signal = owner ? AbortSignal.any([owner, active.signal]) : active.signal;
+      const { signal, run } = catalogRead([slotId], owner, 'forbidden');
       const read = async () => {
         signal.throwIfAborted();
         const page = await runtime.session.searchCatalog!(revision, query, signal);
         signal.throwIfAborted();
         return page;
       };
-      // Older plugins may ignore the optional signal. Do not retain their
-      // callers or let a late page enter the discovery index.
-      let abort!: () => void;
-      const aborted = new Promise<never>((_, reject) => {
-        abort = () => reject(signal.reason ?? new Error('aborted'));
-        signal.addEventListener('abort', abort, { once: true });
-      });
-      try {
-        const page = query.text.trim() ? readCards(runtime, read, signal) : withPersonalAccess(slotId, 'online', read);
-        return await Promise.race([page, aborted]);
-      } finally {
-        signal.removeEventListener('abort', abort);
-        searches.delete(active);
-        if (!searches.size && pendingSearches.get(slotId) === searches) pendingSearches.delete(slotId);
-      }
+      return run(() => query.text.trim() ? readCards(runtime, read, signal) : withPersonalAccess(slotId, 'online', read));
     },
     async recordSearch(slotId: string, revision: string, ids: readonly string[]) {
       const session = requirePlayable(slotId).session;
@@ -3339,15 +3357,15 @@ export function createLibraryHub(
       if (failure) throw failure.reason;
     },
 
-    async browse(search: string, offset: number, resumeOnly = false, slotId?: string): Promise<LibraryPage> {
+    async browse(search: string, offset: number, resumeOnly = false, slotId?: string, signal?: AbortSignal): Promise<LibraryPage> {
       const runtime = requirePlayable(slotId);
       if (resumeOnly && !isPersonalMediaSlot(runtime.slot)) throw new Error('forbidden');
-      return catalogPage(runtime, 'movie', search, offset, resumeOnly);
+      return catalogPage(runtime, 'movie', search, offset, resumeOnly, undefined, undefined, signal);
     },
 
-    async browseSeries(search: string, offset: number, slotId?: string): Promise<LibrarySeriesPage> {
+    async browseSeries(search: string, offset: number, slotId?: string, signal?: AbortSignal): Promise<LibrarySeriesPage> {
       const runtime = requirePlayable(slotId);
-      return catalogPage(runtime, 'series', search, offset);
+      return catalogPage(runtime, 'series', search, offset, false, undefined, undefined, signal);
     },
 
     async seriesSeasons(seriesId: string, slotId?: string, selection?: VideoSelection): Promise<LibrarySeries> {
@@ -3820,6 +3838,7 @@ export function createLibraryHub(
       browseOptions: { excludeUnreleased?: boolean; nowMs?: number; offset?: number; discoverySlotId?: string; cursor?: MergedBrowseCursor;
         refresh?: MergedBrowseResult['loaded'];
         discoveryOrder?: import('@mediamanager/plugin-sdk').SourceDiscoveryOrder } = {},
+      signal?: AbortSignal,
     ): Promise<MergedBrowseResult> {
       const enabledRuntimes = priorityOrder
         .map(id => runtimes.get(id))
@@ -3834,7 +3853,7 @@ export function createLibraryHub(
 
       const discoveryOrder = activeRuntimes.every(runtime => !runtime.slot.playable) ? browseOptions.discoveryOrder : undefined;
       if (domain === 'trending' && (search || !discoveryOrder || !['day', 'week'].includes(discoveryOrder))) throw new Error('request');
-      const access = catalogAccess(activeRuntimes);
+      const access = catalogAccess(activeRuntimes, signal);
       await access.verify();
       access.check();
       const scope = JSON.stringify([domain, search, discoverySlotId, discoveryOrder, metadataLocale, lockRevision, catalogRevision, releaseGeneration,
@@ -3843,7 +3862,7 @@ export function createLibraryHub(
       const refresh = browseOptions.refresh?.scope === scope ? browseOptions.refresh.pages : undefined;
       const start = !browseOptions.cursor && typeof browseOptions.offset === 'number' && Number.isFinite(browseOptions.offset) && browseOptions.offset >= 0
         ? Math.floor(browseOptions.offset) : 0;
-      const settled = await Promise.allSettled(activeRuntimes.map(async (runtime, index) => {
+      const settled = await access.run(() => Promise.allSettled(activeRuntimes.map(async (runtime, index) => {
         const prior = previous?.[index];
         // A shorter source can gain a new page since it was last visited. Leave
         // it for explicit pagination even if another source needs more refreshes.
@@ -3860,7 +3879,7 @@ export function createLibraryHub(
         const append = (entry: CatalogCandidate) => entries.set(entry.domain + '/' + entry.itemId, entry);
         prior?.entries.forEach(append);
         const page = domain === 'trending'
-          ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale)
+          ? await runtime.session.browseTrending?.(discoveryOrder === 'week' ? 'week' : 'day', offset, metadataLocale, access.signal)
           : await catalogPage(runtime, domain, search, offset, false, discoveryOrder, access);
         if (!page) throw new Error('response');
         if (domain === 'trending') checkCatalogPage(page, offset);
@@ -3870,7 +3889,7 @@ export function createLibraryHub(
           append(videoCandidate(entry, type, { ...runtime.slot, playbackAllowed: runtime.session.playbackAllowed }));
         }
         return { entries: [...entries.values()], next: page.next, failed: false, pageCount: (prior?.pageCount ?? 0) + 1 };
-      }));
+      })));
 
       await access.verify();
       access.check();
@@ -3913,7 +3932,7 @@ export function createLibraryHub(
       return episodes;
     },
 
-    async resolveMergedEntry(entry: MergedCatalogEntry): Promise<MergedCatalogEntry> {
+    async resolveMergedEntry(entry: MergedCatalogEntry, signal?: AbortSignal): Promise<MergedCatalogEntry> {
       const discovery = entry.allSources.some(source => !source.playable && !source.restricted);
       // Cards can outlive a policy refresh. Keep a read-only edition for its
       // artwork, but never reuse its playback grant or a different catalog.
@@ -3928,7 +3947,7 @@ export function createLibraryHub(
         return { ...source, serverName: account.slot.serverName, username: account.slot.username,
           playable: account.slot.playable && !denied, ...denied && { restricted: true } };
       });
-      const access = catalogAccess([...accounts.values()]);
+      const access = catalogAccess([...accounts.values()], signal);
       await access.verify();
       access.check();
       const ordered = priorityOrder.flatMap(id => allSources.filter(row => row.slotId === id));
@@ -3945,7 +3964,7 @@ export function createLibraryHub(
       const read = runtime.slot.playable || entry.unavailableSources?.length && entry.discoveryDetail
         ? undefined : runtime.session.catalogDetails;
       if (read) {
-        const detail = await read(entry.domain, entry.targetItemId, metadataLocale);
+        const detail = await access.run(() => read(entry.domain, entry.targetItemId, metadataLocale, access.signal));
         access.check();
         const ids = normalizeProviderIds(detail.providerIds);
         if (detail.id !== entry.targetItemId || Object.keys(ids).length && Object.keys(entry.providerIds).length &&
@@ -3957,7 +3976,7 @@ export function createLibraryHub(
           premiereDate: detail.premiereDate ?? entry.premiereDate, latestEpisodeAiredAt: detail.latestEpisodeAiredAt ?? entry.latestEpisodeAiredAt,
           providerIds: { ...entry.providerIds, ...ids } };
       }
-      const { matches, unavailable, ids } = await lookupSources(entry);
+      const { matches, unavailable, ids } = await access.run(() => lookupSources(entry, access.signal));
       await access.verify();
       access.check();
       entry = { ...entry, providerIds: ids, unavailableSources: unavailable.length ? unavailable : undefined };
@@ -3969,8 +3988,8 @@ export function createLibraryHub(
           !matches.some(source => source.slotId === item.slotId && source.itemId === item.itemId)), ...matches] };
     },
 
-    async resolvePlayableSources(entry: DiscoveryLookup): Promise<MergedSourceRef[]> {
-      return (await lookupSources(entry)).matches;
+    async resolvePlayableSources(entry: DiscoveryLookup, signal?: AbortSignal): Promise<MergedSourceRef[]> {
+      return (await lookupSources(entry, signal)).matches;
     },
   };
   return hub;

@@ -5,7 +5,7 @@ A source supplies `SourcePresentationContract` through its session. The host ren
 ## Resolving discovery cards
 
 A playable source with an exact external identifier query can expose
-`SourceSession.matchCatalog(domain, ids, offset)`. Only search the connected
+`SourceSession.matchCatalog(domain, ids, offset, signal?)`. Only search the connected
 account's accessible movies or series. The host supplies normalized provider IDs
 without the discovery title, credentials or other accounts' item IDs. Each
 result must share at least one requested ID and agree on every shared provider.
@@ -18,6 +18,12 @@ unavailable, incomplete or unauthorized reads so the host can retry that account
 The host verifies all pages before caching positive results within the account's
 catalog scope. Sources without this method use the existing title search and
 the same provider ID checks. Normal shelf browsing is independent of this hook.
+
+The final optional argument to `browseMovies`, `browseSeries`, `browseTrending`,
+`catalogDetails` and `matchCatalog` is an operation-local abort signal. Forward
+it to the transport and check it before publishing results or writing cache
+entries. When several callers share a request, keep it alive for the remaining
+callers and release it as soon as the last caller cancels.
 
 ## Grouped suggestions
 

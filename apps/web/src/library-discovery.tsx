@@ -48,16 +48,16 @@ function useDiscoveryRow({ source, slotId, revision }: Home, domain: Domain | 't
   useEffect(() => {
     const { source, slotId, domain, order, query } = request;
     if (query === undefined) return;
-    let active = true;
+    const requestOwner = new AbortController();
     function finish(page?: MergedBrowseResult) {
-      if (!active) return;
+      if (requestOwner.signal.aborted) return;
       const failed = !page || !!page.warnings.length;
       setRow({ request, failed, page: failed && !page?.entries.length && current?.page?.entries.length
         ? { ...current.page, warnings: page?.warnings ?? [] } : page });
     }
-    void source.call('browseMerged', domain, query, { discoverySlotId: slotId, discoveryOrder: order })
+    void source.call('browseMerged', domain, query, { discoverySlotId: slotId, discoveryOrder: order }, requestOwner.signal)
       .then(finish, () => finish());
-    return () => { active = false; };
+    return () => requestOwner.abort();
   }, [request]);
   const pending = current?.request !== request;
   return { domain, query, page: current?.page, failed: current?.failed, pending, retry };

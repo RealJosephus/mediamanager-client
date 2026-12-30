@@ -7250,6 +7250,9 @@ test('a standalone discovery source has a searchable home, real details and seas
   const film = { id: 21, title: 'The lagoon', release_date: '2021-01-02', overview: 'A marine expedition.', poster_path: '/poster.jpg' };
   const series = { id: 88, name: 'The coast', first_air_date: '2022-01-02', overview: 'A journey along the coast.' };
   const failures = new Set(['offline/search/movie', 'offline/search/tv', 'partial/search/movie']);
+  const interrupted = ['/search/movie', '/search/tv'].map(path => ({
+    path, started: Promise.withResolvers(), stopped: Promise.withResolvers(),
+  }));
   let frenchRequests = 0;
   const termReads = [];
   const languages = new Set();
@@ -7305,6 +7308,14 @@ test('a standalone discovery source has a searchable home, real details and seas
     if (url.pathname === '/tv/popular' || url.pathname === '/trending/tv/day') return json({ total_pages: 1, results: [series] });
     if (url.pathname.startsWith('/search/')) {
       const term = url.searchParams.get('query');
+      if (term === 'unfinished') {
+        const request = interrupted.find(item => item.path === url.pathname);
+        res.once('close', () => request.stopped.resolve(res.writableFinished));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.write('{"results":[');
+        request.started.resolve();
+        return;
+      }
       const movie = url.pathname === '/search/movie';
       if (failures.delete(term + url.pathname)) return res.writeHead(503).end();
       return json({ total_pages: 1, results: movie ? term === 'partial' ? [film] : [] : term === 'nowhere' ? [] : [series] });
@@ -7596,6 +7607,11 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.equal(await search.evaluate(node => node === document.activeElement), true);
   const searchResults = page.locator('.discovery-view:visible');
   const empty = searchResults.locator('.mm-empty-state');
+  const within = promise => Promise.race([promise, new Promise((_, reject) =>
+    AbortSignal.timeout(10000).addEventListener('abort', () => reject(Error('Discovery cancellation timeout'))))]);
+  await search.fill('unfinished');
+  await search.press('Enter');
+  await within(Promise.all(interrupted.map(item => item.started.promise)));
   const pendingShows = Promise.withResolvers();
   await page.route('**/search/tv?**', async route => {
     await pendingShows.promise;
@@ -7604,6 +7620,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   await page.setViewportSize({ width: 568, height: 260 });
   await search.fill('nowhere');
   await search.press('Enter');
+  assert.deepEqual(await within(Promise.all(interrupted.map(item => item.stopped.promise))), [false, false]);
   await searchResults.locator('[data-discovery=series][aria-busy=true]').waitFor();
   await searchResults.locator('[data-discovery=movie]').waitFor({ state: 'detached' });
   assert.equal(await empty.count(), 0);

@@ -1382,16 +1382,16 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   /** Resolve one explicitly chosen URL under this connection. The result uses
    * an opaque ID and can be reopened through details without publishing URLs. */
   resolveMediaLink?(address: string): Promise<SourceCatalogEntry>;
-  browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
-  browseSeries?(search: string, offset: number, metadataLocale?: string, order?: SourceDiscoveryOrder): Promise<SourceCatalogPage>;
+  browseMovies?(search: string, offset: number, resumeOnly?: boolean, metadataLocale?: string, order?: SourceDiscoveryOrder, signal?: AbortSignal): Promise<SourceCatalogPage>;
+  browseSeries?(search: string, offset: number, metadataLocale?: string, order?: SourceDiscoveryOrder, signal?: AbortSignal): Promise<SourceCatalogPage>;
   /** On-demand identity lookup for a personal playback account. Return only
    * records sharing at least one requested ID and no conflicting shared ID. */
-  matchCatalog?(domain: 'movie' | 'series', ids: ProviderIds, offset: number): Promise<SourceCatalogMatches>;
-  browseTrending?(window: 'day' | 'week', offset: number, metadataLocale?: string): Promise<{
+  matchCatalog?(domain: 'movie' | 'series', ids: ProviderIds, offset: number, signal?: AbortSignal): Promise<SourceCatalogMatches>;
+  browseTrending?(window: 'day' | 'week', offset: number, metadataLocale?: string, signal?: AbortSignal): Promise<{
     entries: readonly (SourceCatalogEntry & { domain: 'movie' | 'series' })[]; next: number | null;
   }>;
   /** Public metadata. Movie and series IDs can overlap within a discovery source. */
-  catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string): Promise<SourceCatalogDetail>;
+  catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string, signal?: AbortSignal): Promise<SourceCatalogDetail>;
   seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
   missingEpisodes?(seriesId: string, query: SourceMissingEpisodeQuery): Promise<SourceMissingEpisodePage>;
   seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string): Promise<readonly SourceEpisodeEntry[]>;

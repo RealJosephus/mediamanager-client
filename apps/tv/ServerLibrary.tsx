@@ -254,6 +254,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   const assistance = useConnectionForm();
   const assistancePage = assistance.form?.page;
   const mounted = useRef(false), operation = useRef<symbol | undefined>(undefined), focus = useRef<string | null>(null);
+  const catalogOperation = useRef<AbortController>(undefined);
   const playerRef = useRef<Run | null>(null), device = useRef<string | null>(null);
   const credentials = useRef(new Map<string, TextInputHandle>());
   const loginFields = (assistance.active ? assistancePage?.schema : login?.uiSchema)?.sections.flatMap(section => section.fields)
@@ -408,7 +409,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }, [expanded, occupied, sync.visible]);
 
   async function load(target: Hub, kind: Shelf, slotId: string, term: string, offset: number, cursor?: MergedBrowseCursor,
-    refresh?: MergedBrowseResult['loaded'], cancelled?: () => boolean): Promise<Catalog> {
+    refresh?: MergedBrowseResult['loaded'], signal?: AbortSignal): Promise<Catalog> {
     if (!slotId && (kind === 'next' || kind === 'resume')) return { entries: [], next: null };
     if (kind === 'next') {
       const { entries, next } = await target.nextUp(offset, slotId);
@@ -418,16 +419,28 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     if ((!slotId || overview?.landing === 'discovery') && kind !== 'resume') {
       const options = { discoverySlotId: slotId || undefined, refresh,
         discoveryOrder: kind === 'trending' ? period.value : overview?.landing === 'discovery' ? discoveryOrder.value : undefined };
-      let result = await target.browseMerged(kind, term, { ...options, cursor });
-      while (result.refreshing && result.cursor && !cancelled?.()) {
-        result = await target.browseMerged(kind, term, { ...options, cursor: result.cursor });
+      let result = await target.browseMerged(kind, term, { ...options, cursor }, signal);
+      while (result.refreshing && result.cursor && !signal?.aborted) {
+        result = await target.browseMerged(kind, term, { ...options, cursor: result.cursor }, signal);
       }
       return { next: result.nextOffset, cursor: result.cursor, retryCursor: result.retryCursor, loaded: result.loaded,
         warnings: result.warnings, entries: result.entries.map(mergedCard) };
     }
-    const result = kind === 'series' ? await target.browseSeries(term, offset, slotId)
-      : await target.browse(term, offset, kind === 'resume', slotId || undefined);
+    const result = kind === 'series' ? await target.browseSeries(term, offset, slotId, signal)
+      : await target.browse(term, offset, kind === 'resume', slotId || undefined, signal);
     return { next: result.next, entries: result.entries.map(entry => card(entry, kind === 'series' ? 'series' : 'movie', slotId)) };
+  }
+
+  async function runCatalog<T>(work: (signal: AbortSignal) => Promise<T>, apply: (result: T) => void) {
+    if (operation.current) return;
+    const owner = new AbortController();
+    catalogOperation.current = owner;
+    try {
+      await run(async () => {
+        try { return await work(owner.signal); }
+        catch (error) { if (owner.signal.aborted) throw Error('cancelled'); throw error; }
+      }, result => { if (!owner.signal.aborted) apply(result); });
+    } finally { if (catalogOperation.current === owner) catalogOperation.current = undefined; }
   }
 
   async function run<T>(work: () => Promise<T>, apply: (result: T) => void) {
@@ -468,19 +481,24 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') void openLibrary().then(target => target.flushWatchQueue()).catch(() => undefined);
     });
-    return () => { operation.current = undefined; mounted.current = false; subscription.remove(); closeLibrary(); };
+    return () => {
+      catalogOperation.current?.abort();
+      operation.current = undefined; mounted.current = false; subscription.remove(); closeLibrary();
+    };
   }, []);
 
   useEffect(() => {
     if (!legacy || !hub || !slots.length || movie || series || discovery || sources || folders.slot || photosOpen || liveOpen || booksOpen) return;
     if (overview?.landing === 'discovery' && (!discoveryOrder.loaded || !period.loaded)) return;
-    let active = true;
-    load(hub, shelf, catalogSlot, query, 0).then(page => { if (active) setCatalog(page); }, () => {
-      if (!active) return;
+    const owner = new AbortController();
+    load(hub, shelf, catalogSlot, query, 0, undefined, undefined, owner.signal).then(page => {
+      if (!owner.signal.aborted) setCatalog(page);
+    }, () => {
+      if (owner.signal.aborted) return;
       if (catalog) setError(t('library:requestError'));
       else setCatalog(null);
     });
-    return () => { active = false; };
+    return () => owner.abort();
   }, [legacy, hub, slots, shelf, catalogSlot, query, sources, movie, series, discovery, folders.slot, photosOpen, liveOpen, booksOpen, overview?.landing, discoveryOrder.loaded, discoveryOrder.value, period.loaded, period.value, t]);
 
   const warning = catalog?.warnings?.length ? t('library:sourceUnavailable', { names: catalog.warnings.join(', ') }) : undefined;
@@ -488,6 +506,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     !movie && !series && !discovery && !folders.slot && !photosOpen && !liveOpen && !booksOpen && !musicOpen && !lists.route;
   useEffect(() => {
     if (!hub || !canReconcile || !events.changes.size || (legacy && catalog === undefined)) return;
+    const owner = new AbortController();
     let active = true;
     const timer = setTimeout(() => {
       const relevant = [...events.changes].filter(([id]) => !catalogSlot || overview?.merged || catalogSlot === id);
@@ -495,14 +514,14 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
       if (relevant.some(([, change]) => !change.cardsOnly)) home.refresh();
       else home.refreshCards();
       if (!legacy) { events.acknowledge(); return; }
-      const read = (offset: number) => load(hub, shelf, catalogSlot, query, offset, undefined, catalog?.loaded, () => !active);
+      const read = (offset: number) => load(hub, shelf, catalogSlot, query, offset, undefined, catalog?.loaded, owner.signal);
       const refreshed = catalog?.loaded || !catalog ? read(0) :
         refreshVisiblePages(read, entry => entry.key, catalog.pageCount ?? 1, () => !active);
       void refreshed.then(page => { if (active) setCatalog(page); }, () => {
         if (active) setError(t('library:requestError'));
       }).finally(() => { if (active) events.acknowledge(); });
     }, 350);
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; owner.abort(); clearTimeout(timer); };
   }, [hub, canReconcile, events.changes, slots, legacy, catalog, shelf, catalogSlot, query, discoveryOrder.value, period.value, t]);
   function readCatalog(mode: 'more' | 'retry') {
     if (!hub || busy || operation.current) return;
@@ -510,7 +529,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     const offset = mode === 'more' ? catalog?.next : 0;
     if (offset == null) return;
     setPaging(mode);
-    void run(() => load(hub, shelf, catalogSlot, query, offset, cursor), page => {
+    void runCatalog(signal => load(hub, shelf, catalogSlot, query, offset, cursor, undefined, signal), page => {
       // Merged reads include all settled sources. Only single-source appends need combining.
       setCatalog(current => {
         if (current !== catalog) return current;
@@ -581,10 +600,11 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   function open(entry: Card, options: { explicitSource?: boolean; related?: SourceMediaCard; visit?: TVWork; autoplay?: boolean } = {}) {
     if (!hub) return;
     if (!options.related && !options.explicitSource && !entry.merged?.unavailableSources?.length) focus.current = entry.key;
-    void run(async () => {
+    void runCatalog(async signal => {
       let target = entry;
       if (!options.explicitSource && entry.merged) {
-        const merged = await hub.resolveMergedEntry(entry.merged);
+        const merged = await hub.resolveMergedEntry(entry.merged, signal);
+        signal.throwIfAborted();
         if (merged.metadataOnlyFallback) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
@@ -1087,7 +1107,8 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
   }
 
   const backAction = () => {
-    if (removal) setRemoval(undefined);
+    if (catalogOperation.current) catalogOperation.current.abort();
+    else if (removal) setRemoval(undefined);
     else if (prompt) prompt.close();
     else if (sync.visible) sync.hide();
     else if (playerRef.current) stopPlayback();
@@ -1122,7 +1143,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
     return () => subscription.remove();
   }, []);
   // tvOS cannot redispatch an intercepted Menu press to the system. Leave the root gesture to UIKit.
-  const handlesBack = !!(removal || prompt || sync.visible || player || receiver || adminSlot || login || sources || discovery || issue || movie || series || work ||
+  const handlesBack = !!(catalogOperation.current || removal || prompt || sync.visible || player || receiver || adminSlot || login || sources || discovery || issue || movie || series || work ||
     legacy && overview?.landing === 'home' || location.path.length || expanded || folders.slot || photosOpen || liveOpen || booksOpen || downloadPage);
   useEffect(() => {
     if (Platform.OS !== 'ios' || !handlesBack) return;
@@ -1361,7 +1382,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
           open({ key: discovery.key, id: discovery.targetItemId, title: discovery.title, kind: discovery.domain,
             slotId: discovery.targetSlotId, merged: discovery });
         } else {
-          void run(() => hub.resolveMergedEntry(choices), updated => {
+          void runCatalog(signal => hub.resolveMergedEntry(choices, signal), updated => {
             if (alternatives) setAlternatives(updated);
             else if (series) setSeries({ ...series, alternatives: updated });
           });

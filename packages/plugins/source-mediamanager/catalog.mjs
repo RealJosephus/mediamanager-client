@@ -510,7 +510,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
     allowed: () => policy?.EnableContentDownloading !== false, isId: id => guid.test(id),
     headers: value => ({ authorization: authorizationHeader(deviceId, version) + ', Token="' + value + '"' }) });
   /** @type {NonNullable<import('../../plugin-sdk/src/index.ts').SourceSession['matchCatalog']>} */
-  async function matchCatalog(domain, ids, offset) {
+  async function matchCatalog(domain, ids, offset, signal) {
     requirePlayback(login.User);
     if (!token || login.User.Policy?.IsDisabled === true) throw new Error('forbidden');
     const selection = Object.entries(extractProviderIds({ ...ids }));
@@ -518,7 +518,9 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       !selection.length || selection.some(([, id]) => id.length > 256 || /[\x00-\x1f\x7f]/.test(id))) throw new Error('request');
     const query = new URLSearchParams({ Domain: domain, StartIndex: String(offset), Limit: String(pageSize) });
     for (const [provider, value] of selection) query.set(provider, value);
-    const result = await (await request('Users/Me/Items/ByProviderIds?' + query)).json();
+    const result = await (await request('Users/Me/Items/ByProviderIds?' + query,
+      signal ? { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) } : undefined)).json();
+    signal?.throwIfAborted();
     const rows = result?.Items, total = result?.TotalRecordCount;
     if (!Array.isArray(rows) || result.StartIndex !== offset || !Number.isSafeInteger(total) || total < 0 ||
       rows.length !== Math.min(pageSize, Math.max(0, total - offset))) throw new Error('response');
@@ -1102,12 +1104,11 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     ...client.presentation,
     ...client.personal,
     ...client.admin,
-    /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
-    browseMovies: (search, offset, resumeOnly = false) => client.browse(search, offset, resumeOnly),
+    browseMovies: client.browse,
     matchCatalog: client.matchCatalog,
-    /** @param {string} search @param {number} offset */
-    browseSeries: async (search, offset) => {
-      const page = await client.browseSeries(search, offset);
+    /** @param {Parameters<typeof client.browseSeries>} args */
+    browseSeries: async (...args) => {
+      const page = await client.browseSeries(...args);
       return { ...page, entries: page.entries.map(entry => ({ ...entry, duration: 0, position: 0 })) };
     },
     /** @param {string} seriesId */

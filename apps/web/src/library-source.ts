@@ -11,6 +11,7 @@ import type { ProviderRequest } from './provider-channel';
 import { providerWorkers } from './provider-window';
 import { attachLibraryHost, type LibraryHost } from './library-host-port';
 import { trackLibraryClose } from './native-window-close';
+import { readSignalAt } from './library-read';
 import { openLibraryRealtime, receiverTransport } from './library-realtime';
 import type { LibraryRealtimeNotice } from './library-realtime-sockets';
 import type { createDanmakuRuntime } from './danmaku-runtime';
@@ -127,7 +128,7 @@ export function openPluginWorker(host?: LibraryHost, onClosed?: () => void, cata
   function call<K extends keyof WorkerCommands>(method: K, ...args: Parameters<WorkerCommands[K]>) {
     return new Promise<Awaited<ReturnType<WorkerCommands[K]>>>((resolve, reject) => {
       if (closed) { reject(new Error('request')); return; }
-      const signalAt = method === 'searchCatalog' ? 3 : method === 'receiverPreview' ? 2 : undefined;
+      const signalAt = readSignalAt[method];
       const signal = signalAt === undefined ? undefined : args[signalAt] as AbortSignal | undefined;
       signal?.throwIfAborted();
       const id = ++serial;
