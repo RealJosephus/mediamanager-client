@@ -156,15 +156,28 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
     await control('Play').waitFor();
     const at = await page.locator('.surface video').evaluate(video => video.currentTime);
     if (caption) {
-      const cue = page.locator('.subtitle-lines:not(.preview) .subtitle-line').filter({ hasText: caption });
-      await cue.waitFor({ state: 'visible' });
-      assert.equal(await cue.innerText(), caption);
+      // One external SRT on native video is a showing TextTrack. The DOM
+      // subtitle scene takes over only when the viewer enables two tracks.
+      try {
+        await page.waitForFunction(text => {
+          const video = document.querySelector('.surface video');
+          const visible = Array.from(video.textTracks).filter(track => track.mode === 'showing');
+          return visible.length === 1 && Array.from(visible[0].activeCues ?? []).some(cue =>
+            cue.startTime <= video.currentTime && video.currentTime < cue.endTime && cue.text.trim() === text);
+        }, caption);
+      } catch (error) {
+        await setupScreen(page, step + '-subtitle-interrupted', 'Check the restored subtitle', '.surface video');
+        const tracks = await page.locator('.surface video').evaluate(video => Array.from(video.textTracks,
+          track => ({ mode: track.mode, cues: track.cues?.length, active: track.activeCues?.length })));
+        throw new Error('Subtitle missing at ' + at + 's with tracks ' + JSON.stringify(tracks), { cause: error });
+      }
     }
     await setupScreen(page, step + '-playback', 'Play restored media', '.surface video');
     const [receipt] = await Promise.all([result('/Sessions/Playing/Stopped'), videoBack(page).click()]);
     assert.ok(receipt.ok());
     const report = receipt.request().postDataJSON();
     assert.equal(report.ItemId, movie.Id);
+    if (caption) assert.ok(Number.isInteger(report.SubtitleStreamIndex) && report.SubtitleStreamIndex >= 0);
     assert.ok(report.PositionTicks > ticks && Math.abs(report.PositionTicks / 10_000_000 - at) < 1);
     assert.equal(await position(), report.PositionTicks);
     return report.PositionTicks;
