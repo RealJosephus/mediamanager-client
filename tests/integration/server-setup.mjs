@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { createPlayerServer } from '../../apps/web/serve.mjs';
 import { migrationServer } from './migration-server.mjs';
+import { checkEmptySetup, setupScreen } from './setup-screens.mjs';
 import { receiverFixture } from './ssh-receiver.mjs';
 import { librarySettings } from '../browser/library-controls.mjs';
 import { defaultValuesForSchema, localizeConnectionGuide, pluginInputValues, validatePluginManifest,
@@ -695,12 +696,16 @@ test('production setup from the client survives a stopped database export and a 
         await steps.getByText(movies, { exact: true }).waitFor();
         await button('Continue').click();
         await steps.getByText('Use this folder', { exact: true }).waitFor();
+        await setupScreen(page, 'library-folders');
         await button('Continue').click();
         await field('Library name').fill('Archive');
+        await setupScreen(page, 'library-details');
         await button('Continue').click();
         await steps.getByRole('heading', { name: 'Media libraries' }).waitFor();
+        await setupScreen(page, 'library-added');
         await button('Continue').click();
         await steps.getByRole('heading', { name: 'Review server setup' }).waitFor();
+        await setupScreen(page, 'administrator-review');
         assert.ok((await steps.innerText()).includes(movies));
         assert.deepEqual(writes.filter(path => path.startsWith('/Startup/') || path.startsWith('/Library/')), []);
         await field('Username').fill(owner);
@@ -708,6 +713,7 @@ test('production setup from the client survives a stopped database export and a 
         await field('Repeat new password').fill(password);
         await button('Continue').click();
         await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
+        await setupScreen(page, 'setup-complete');
         await button('Done').click();
         assert.equal(await field('Server URL').inputValue(), url);
         assert.equal(await field('Password').inputValue(), '');
@@ -795,6 +801,7 @@ test('production setup from the client survives a stopped database export and a 
         assert.deepEqual(requests, []);
         await button('Review on this server').click();
       } else {
+        await checkEmptySetup(browser, base);
         await page.goto(base);
         await button('Import from Jellyfin').click();
         await steps.getByRole('heading', { name: 'Deployment' }).waitFor();
@@ -835,6 +842,7 @@ test('production setup from the client survives a stopped database export and a 
       } else assert.equal(await stopped.count(), 0);
       await button('Review').click();
       await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+      if (inbound) await setupScreen(page, 'jellyfin-review');
       if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
       assert.ok((await steps.innerText()).includes(seed.serverId));
       assert.ok(!(await steps.innerText()).includes(environment.MEDIAMANAGER_POSTGRES));
@@ -874,6 +882,7 @@ test('production setup from the client survives a stopped database export and a 
         try { assert.deepEqual(await empty.rows('Users', { columns: ['Id'] }), []); }
         finally { await empty.close(); }
         assert.equal(await button('Keep the current server').count(), 1);
+        await setupScreen(page, 'jellyfin-switch');
         await button('Switch and sign in').click();
         await steps.getByRole('heading', { name: 'Switch requested' }).waitFor();
         for (let retry = 0; retry < 100 && (await selected()).postgresSchema === seedSchema; retry++)

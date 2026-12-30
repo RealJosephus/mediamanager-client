@@ -14,6 +14,7 @@ on:
       - 'packages/plugins/source-mediamanager/manifest.json'
       - 'packages/plugins/source-mediamanager/migration-*.mjs'
       - 'tests/integration/server-setup.mjs'
+      - 'tests/integration/setup-screens.mjs'
       - 'tests/integration/emby-migration.mjs'
       - 'tests/integration/migration-server.mjs'
       - 'tests/integration/ssh-receiver.mjs'
@@ -49,7 +50,7 @@ jobs:
       - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: pnpm install --frozen-lockfile
       - run: bash tools/ci/install-ubuntu.sh --playwright chromium
-      - run: sudo apt-get install -y --no-install-recommends ffmpeg openssh-client openssh-server
+      - run: sudo apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk openssh-client openssh-server
       - run: pnpm --filter @mediamanager/web build
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,3 +63,12 @@ jobs:
         env:
           MEDIAMANAGER_SERVER_ROOT: ${{ github.workspace }}/.test-input/server
           MEDIAMANAGER_TEST_POSTGRES: postgresql://validation:local-setup-validation@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
+          MM_SETUP_SCREENSHOTS: ${{ runner.temp }}/setup-screens
+      - name: Save first-run screens for review and documentation
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: setup-screens-${{ github.sha }}
+          path: ${{ runner.temp }}/setup-screens
+          if-no-files-found: error
+          retention-days: 14
