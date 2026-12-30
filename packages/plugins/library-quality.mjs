@@ -153,7 +153,7 @@ export function transferSampler(request, policy) {
   if (policy?.EnableMediaPlayback === false) return;
   return async (size, signal) => {
     if (![131072, 524288, 1048576, 2097152].includes(size) || signal.aborted) throw Error('request');
-    const response = await request('Playback/BitrateTest?Size=' + size, { signal, cache: 'no-store' });
+    const response = await request('Playback/BitrateTest?Size=' + size, { signal, cache: 'no-store', bufferResponseBytes: size });
     const declared = response.headers.get('Content-Length');
     const type = response.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase();
     if (signal.aborted || response.redirected || response.status !== 200 || type !== 'application/octet-stream' ||

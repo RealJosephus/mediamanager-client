@@ -1,6 +1,5 @@
-import type { DownloadDescription } from '@mediamanager/host-core/source-runtime';
 import type { SourceFetch } from '@mediamanager/plugin-sdk';
-import type { providerChannel, ProviderHttpRequest } from './provider-channel.ts';
+import type { providerChannel, ProviderHttpRequest, ProviderHttpResponse } from './provider-channel.ts';
 import { requestBody } from './request-body.ts';
 
 export function providerFetch(call: ReturnType<typeof providerChannel>['call']) {
@@ -33,11 +32,12 @@ export function providerFetch(call: ReturnType<typeof providerChannel>['call']) 
     signal.addEventListener('abort', abort, { once: true });
     try {
       const options: ProviderHttpRequest = { url: request.url, method: request.method, headers: Array.from(request.headers),
-        body, redirect: request.redirect, keepalive: request.keepalive, timeoutMs: init?.timeoutMs, sessionCookies: init?.sessionCookies };
-      const meta = await call<DownloadDescription>('fetch', id, options);
+        body, redirect: request.redirect, keepalive: request.keepalive, timeoutMs: init?.timeoutMs,
+        bufferResponseBytes: init?.bufferResponseBytes, sessionCookies: init?.sessionCookies };
+      const meta = await call<ProviderHttpResponse>('fetch', id, options);
       if (signal.aborted) throw Error('aborted');
-      if (meta.empty) finish();
-      const stream = meta.empty ? null : new ReadableStream<Uint8Array<ArrayBuffer>>({
+      if (meta.empty || meta.bufferedBody) finish();
+      const stream = !active ? null : new ReadableStream<Uint8Array<ArrayBuffer>>({
         start(controller) { output = controller; },
         async pull(controller) {
           try {
@@ -49,11 +49,15 @@ export function providerFetch(call: ReturnType<typeof providerChannel>['call']) 
         },
         cancel,
       }, { highWaterMark: 0 });
-      const response = new Response(stream, meta);
+      const response = new Response(meta.bufferedBody ?? stream, meta);
       Object.defineProperties(response, { url: { value: meta.url }, redirected: { value: meta.redirected } });
       if (stream) originals.set(response, { id, finish, body: response.body });
       return response;
-    } catch (error) { void cancel(); throw error; }
+    } catch (error) {
+      void cancel();
+      if (signal.aborted) throw Error('aborted');
+      throw error;
+    }
   };
   function takeOriginalBody(response: Response) {
     const original = originals.get(response);

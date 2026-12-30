@@ -1,3 +1,5 @@
+import type { DownloadDescription } from '@mediamanager/host-core/source-runtime';
+
 export interface ProviderRequest {
   providerPort: MessagePort;
   lifetimePort: MessagePort;
@@ -64,6 +66,10 @@ export function providerChannel(port: MessagePort, handle: (method: string, args
   };
 }
 
+export interface ProviderHttpResponse extends DownloadDescription {
+  bufferedBody?: Uint8Array<ArrayBuffer>;
+}
+
 export interface ProviderHttpRequest {
   url: string;
   sessionCookies?: Readonly<Record<string, string>>;
@@ -73,4 +79,5 @@ export interface ProviderHttpRequest {
   redirect: RequestRedirect;
   keepalive: boolean;
   timeoutMs?: number;
+  bufferResponseBytes?: number;
 }

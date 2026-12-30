@@ -262,7 +262,7 @@ for (const [engine, secure, backend] of [
     await start.waitFor();
     assert.equal(await pages[0].evaluate(() => document.body.dataset.preferencesReady), 'true');
     assert.deepEqual(transfers, []);
-    if (engine === chromium && secure) {
+    if (secure) {
       mode = 'short';
       await start.click();
       await alice.getByRole('alert').filter({ hasText: 'Could not measure the download speed.' }).waitFor();

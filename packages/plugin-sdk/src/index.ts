@@ -75,6 +75,9 @@ export { defaultValuesForSchema, restoreSchemaValues, isInputField, isUiFieldVis
 
 export interface SourceRequestInit extends RequestInit {
   timeoutMs?: number;
+  /** Hint for small, fixed-length responses. A host may deliver the complete
+   * body with the headers. Always validate the received bytes independently. */
+  bufferResponseBytes?: number;
   /** Source-issued values only. Never read or write an ambient cookie jar. */
   sessionCookies?: Readonly<Record<string, string>>;
 }

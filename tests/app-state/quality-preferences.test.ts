@@ -77,6 +77,7 @@ test('transfer timing accounts for warm-up data, slow links and the actual sourc
   const sample = transferSampler(async (path, init) => {
     const size = Number(new URL(path, 'https://media.example/').searchParams.get('Size'));
     assert.equal(path, 'Playback/BitrateTest?Size=' + size);
+    assert.equal(init?.bufferResponseBytes, size);
     assert.equal(init?.cache, 'no-store');
     assert.equal(init?.signal, signal);
     sizes.push(size);

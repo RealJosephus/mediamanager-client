@@ -1,6 +1,6 @@
 import type { DownloadDescription, SourceAccess, SourceInstance } from '@mediamanager/host-core/source-runtime';
 import type { SourceFetch, SourcePluginConnectContext } from '@mediamanager/plugin-sdk';
-import { providerChannel, type ProviderHttpRequest, type ProviderRequest } from './provider-channel.ts';
+import { providerChannel, type ProviderHttpRequest, type ProviderHttpResponse, type ProviderRequest } from './provider-channel.ts';
 
 interface Transfer {
   controller: AbortController;
@@ -78,6 +78,8 @@ export function providerRequests(access: SourceAccess, context?: Pick<SourcePlug
       // statuses. Response rejects any non-null body when reconstructed for a 204.
       const empty = options.method === 'HEAD' || [204, 205, 304].includes(response.status)
         || !response.body || response.headers.get('content-length') === '0';
+      const meta: ProviderHttpResponse = { status: response.status, statusText: response.statusText, url: response.url,
+        redirected: response.redirected, headers: Array.from(response.headers), empty };
       if (empty) {
         clearTimeout(item.timer);
         transfers.delete(id);
@@ -85,14 +87,31 @@ export function providerRequests(access: SourceAccess, context?: Pick<SourcePlug
       } else {
         item.body = response.body!.getReader();
         arm(id, item);
+        // Drain a small fixed-length body in this worker. This avoids a port
+        // round trip per network chunk while preserving cancellation and EOF.
+        const length = options.bufferResponseBytes;
+        if (typeof length === 'number' && Number.isSafeInteger(length) && length > 0 && length <= 2 * 1024 * 1024 &&
+          options.method === 'GET' && response.status === 200 && response.headers.get('Content-Length') === String(length) &&
+          (response.headers.get('Content-Encoding') ?? 'identity').toLowerCase() === 'identity' && !response.headers.has('Content-Range')) {
+          const bytes = new Uint8Array(length);
+          let offset = 0;
+          for (;;) {
+            const chunk = await read(id, item);
+            if (chunk === null) break;
+            if (chunk.byteLength > length - offset) throw Error('response');
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          if (offset !== length) throw Error('response');
+          meta.bufferedBody = bytes;
+        }
       }
-      return { status: response.status, statusText: response.statusText, url: response.url,
-        redirected: response.redirected, headers: Array.from(response.headers), empty } satisfies DownloadDescription;
+      return meta;
     } catch (error) { abort(id, item); throw error; }
   }
-  async function read(id: number) {
+  async function read(id: number, expected?: Transfer) {
     const item = transfers.get(id);
-    if (!item?.body) throw Error('closed');
+    if (!item?.body || expected && item !== expected) throw Error('closed');
     arm(id, item);
     try {
       const result = await item.body.read();

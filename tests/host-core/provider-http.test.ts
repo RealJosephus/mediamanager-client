@@ -92,6 +92,57 @@ for (const mode of ['paused', 'reading', 'cancel', 'download', 'shutdown']) {
   });
 }
 
+test('a bounded response crosses the provider port once after EOF and still supports cancellation', { timeout: 8000 }, async t => {
+  const base = 'https://library.example';
+  const entered = Promise.withResolvers<void>(), cancelled = Promise.withResolvers<void>();
+  const requests: string[] = [];
+  const http = providerRequests(access(base), {
+    async fetch(input) {
+      const path = new URL(String(input)).pathname;
+      const headers = { 'Content-Length': '4', 'Content-Type': 'application/octet-stream' };
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(Uint8Array.of(1, 2));
+          if (path === '/pending') return;
+          if (path !== '/short') controller.enqueue(Uint8Array.of(3, 4));
+          if (path === '/extra') controller.enqueue(Uint8Array.of(5));
+          controller.close();
+        },
+        pull() { if (path === '/pending') entered.resolve(); },
+        cancel() { cancelled.resolve(); },
+      }), { headers });
+    },
+  });
+  const { port1, port2 } = new MessageChannel();
+  const host = providerChannel(port1, async (method, [key, request]) => {
+    requests.push(method);
+    if (method === 'fetch') return http.start(Number(key), request as ProviderHttpRequest);
+    if (method === 'abort') return http.abort(Number(key));
+    assert.equal(method, 'read');
+    return http.read(Number(key));
+  }, () => assert.fail('Host port failed'));
+  const worker = providerChannel(port2, async () => assert.fail('Unexpected provider command'), () => assert.fail('Worker port failed'));
+  t.after(() => { http.close(); host.close(); worker.close(); });
+  const { scopedFetch, takeOriginalBody } = providerFetch(worker.call);
+  const init = { bufferResponseBytes: 4 };
+  const response = await scopedFetch(base + '/complete', init);
+  assert.equal(takeOriginalBody(response), undefined);
+  assert.equal(response.headers.get('Content-Type'), 'application/octet-stream');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), Uint8Array.of(1, 2, 3, 4));
+  assert.deepEqual(requests.splice(0), ['fetch']);
+  for (const suffix of ['/short', '/extra']) await assert.rejects(scopedFetch(base + suffix, init), /response/);
+  assert.deepEqual(requests.splice(0), ['fetch', 'fetch']);
+  const controller = new AbortController();
+  const pending = assert.rejects(scopedFetch(base + '/pending', { ...init, signal: controller.signal }), /aborted/);
+  await entered.promise;
+  controller.abort();
+  await Promise.all([pending, cancelled.promise]);
+  assert.deepEqual(requests.splice(0), ['fetch', 'abort']);
+  const streamed = await scopedFetch(base + '/ordinary');
+  assert.deepEqual(new Uint8Array(await streamed.arrayBuffer()), Uint8Array.of(1, 2, 3, 4));
+  assert.deepEqual(requests, ['fetch', 'read', 'read', 'read']);
+});
+
 test('late, refused and cancelled provider responses never wait for the storage cleanup promise', { timeout: 5000 }, async t => {
   const base = 'https://library.example';
   const late = Promise.withResolvers<Response>();
