@@ -2193,6 +2193,8 @@ export interface UiSchemaField {
   fixedRows?: boolean;
   confirmMessage?: string;
   confirmMessageKey?: string;
+  /** Repeat the visible read-only status cards from this section in the confirmation. */
+  confirmVisibleStatus?: boolean;
   /** After confirmation the action receives an image data URI or a file
    * encoded as extension:base64 under the action ID, outside the draft. */
   attachment?: 'image' | 'file';
@@ -2463,6 +2465,10 @@ export function validateUiSchema(input: unknown): { valid: true; schema: UiSchem
         }
         if (field.autocomplete !== undefined && field.autocomplete !== 'username' && field.autocomplete !== 'current-password') {
           errors.push(`Unsupported field autocomplete: ${String(field.autocomplete)}`);
+        }
+        if (field.confirmVisibleStatus !== undefined && (field.kind !== 'danger-action' ||
+          typeof field.confirmVisibleStatus !== 'boolean' || field.attachment)) {
+          errors.push(`Field ${String(field.id)} cannot use confirmVisibleStatus.`);
         }
         if (field.kind === 'danger-action' && (typeof field.confirmMessage !== 'string' || !field.confirmMessage.trim())) {
           errors.push(`Danger action ${String(field.id)} requires a confirmMessage.`);

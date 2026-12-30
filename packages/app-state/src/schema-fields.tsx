@@ -85,6 +85,7 @@ export interface SchemaFieldsProps extends FieldActions {
 }
 
 interface FieldProps extends FieldActions {
+  confirmationDetails?: ReactNode;
   schema: UiSchemaDocument; locale: string;
   controls: FieldControls; field: UiSchemaField; scope: string; value: unknown; disabled: boolean; issue?: string;
   label: string; description: string; confirmation: string; choices: readonly UiSchemaOption[]; set(value: UiFieldValue): void;
@@ -442,6 +443,7 @@ function SchemaField(props: FieldProps) {
       {!act && <Notice text={t('fields:noAction')} />}
       {confirm && !disabled && act && <Dialog alert label={label} cancel={() => ask(false)}>
         <Notice text={confirmation} />
+        {props.confirmationDetails}
         <Button label={t('common:cancel')} preferred press={() => ask(false)} />
         <Button label={label} press={() => { ask(false); act(field.id); }} />
       </Dialog>}
@@ -464,7 +466,7 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
   const { Group, Notice, StatusGroup } = controls;
   const text = (key: string | undefined, fallback: string, args?: UiSchemaField['textParameters']) =>
     schemaText(schema, key, fallback, locale, args);
-  function render(field: UiSchemaField) {
+  function render(field: UiSchemaField, status?: readonly UiSchemaField[]): ReactNode {
     const label = text(field.labelKey, field.label, field.textParameters);
     const stored = Object.hasOwn(values, field.id) ? values[field.id] : field.defaultValue;
     const value = field.kind === 'status-card' && field.statusKey && typeof stored === 'string'
@@ -478,6 +480,7 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
       <SchemaField {...actions} controls={controls} schema={schema} locale={locale}
         field={field} value={value} scope={scope} label={label} description={description} issue={submitted}
         confirmation={text(field.confirmMessageKey, field.confirmMessage ?? label, field.textParameters)} disabled={disabled}
+        confirmationDetails={field.confirmVisibleStatus && status?.map(card => render(card))}
         choices={(field.options ?? []).map(option => ({ ...option, label: text(option.labelKey, option.label) }))}
         set={next => { if (!disabled) change(field.id, next); }} />
       {!!description && field.kind !== 'status-card' && field.kind !== 'switch' && <Notice text={description} />}
@@ -488,8 +491,9 @@ export function SchemaFields({ controls, schema, sectionId, locale, scope, busy,
   return <>{schema.sections.filter(group => sectionId === undefined || group.id === sectionId).map(group =>
     <Group key={JSON.stringify([scope, group.id])} label={!sectionId && schema.sections.length > 1 ? text(group.titleKey, group.title) : undefined}>
       {schemaRows(group.fields, values, !!StatusGroup).map(row => {
-        if (!Array.isArray(row)) return render(row);
-        const cards = row.map(render);
+        if (!Array.isArray(row)) return render(row, row.confirmVisibleStatus
+          ? schemaRows(group.fields, values, false).flat().filter(card => card.kind === 'status-card') : undefined);
+        const cards = row.map(card => render(card));
         return StatusGroup ? <StatusGroup key={row[0]!.id}>{cards}</StatusGroup> : cards;
       })}
     </Group>)}</>;

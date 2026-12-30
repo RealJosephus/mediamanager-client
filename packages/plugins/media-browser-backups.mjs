@@ -63,11 +63,11 @@ export function backupAdmin(tr, request, { backups = 'optional', restoreResult }
       for (const [index, row] of archives.entries()) {
         const id = 'manifest.' + index;
         const selected = contents.filter(item => row.includes.includes(item.id)).map(item => tr(item.label));
-        values[id] = [tr.timestamp(row.created), tr('Server {version}', { version: row.server }), tr('Backup engine {version}', { version: row.engine }),
+        values[id] = [tr.timestamp(row.created), row.name, tr('Server {version}', { version: row.server }), tr('Backup engine {version}', { version: row.engine }),
           selected.length ? tr.list(selected) : tr('No optional data included.')].join('\n');
         fields.push({ id, kind: 'status-card', label: tr('Archive details'), visibleWhen: { fieldId: 'archive', equals: row.name } });
       }
-      fields.push({ id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup', labelKey: 'server:restore',
+      fields.push({ id: 'restoreBackup', kind: 'danger-action', label: 'Restore backup', labelKey: 'server:restore', confirmVisibleStatus: true,
         confirmMessage: 'Replace the selected server data from this backup and reload the server?', confirmMessageKey: 'server:confirmRestore' });
       sections.push({ id: 'restore', title: 'Restore a backup', titleKey: 'server:restoreBackup', fields });
     }

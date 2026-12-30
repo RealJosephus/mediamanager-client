@@ -42,7 +42,14 @@
   border-radius: .5rem;
   background-color: rgb(128 128 128 / 10%);
 }
-.admin-panel .schema-status-card .admin-note { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+:is(.admin-panel, .schema-dialog) .schema-status-card .admin-note { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.schema-dialog[role="alertdialog"] .schema-section:has(.schema-status-card) {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+}
+.schema-dialog[role="alertdialog"] .schema-section:has(.schema-status-card) > :not(button) { grid-column: 1 / -1; min-width: 0; }
+.schema-dialog[role="alertdialog"] .schema-section:has(.schema-status-card) > button {
+  justify-self: stretch; min-height: 44px; white-space: normal; overflow-wrap: anywhere;
+}
 .admin-disclosure { display: block; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; padding: 1rem; }
 .admin-panel .admin-save-bar {
   position: sticky;

@@ -819,6 +819,10 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   assert.ok((await accounts()).includes('After snapshot'));
   await control('Restore backup').click();
   await confirm('Restore backup').waitFor();
+  const review = page.getByRole('alertdialog');
+  assert.match(await review.innerText(), /\.zip/);
+  assert.match(await review.innerText(), /Database/);
+  assert.doesNotMatch(await review.innerText(), /Subtitles|Timeline previews/);
   await setupScreen(page, 'backup-confirm', 'Restore backup');
   await confirm('Restore backup').click();
   await page.getByText('Restore complete. The server restarted and confirmed the restored data.', { exact: true })

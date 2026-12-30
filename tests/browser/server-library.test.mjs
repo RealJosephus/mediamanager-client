@@ -1970,6 +1970,10 @@ test('administrator API keys manage backups, viewer templates and plugin release
   assert.doesNotMatch(await page.locator('.admin-panel').textContent(), /private|Server 13\.0\.0/);
   await page.getByRole('button', { name: 'Restore backup', exact: true }).click();
   assert.equal(restoreRequests.length, 0);
+  const approval = await page.getByRole('alertdialog').innerText();
+  assert.match(approval, /older-backup\.zip/);
+  assert.match(approval, /Metadata, Timeline previews/);
+  assert.doesNotMatch(approval, /new-backup\.zip|private/);
   await page.getByRole('alertdialog').getByRole('button', { name: 'Restore backup' }).click();
   await page.getByRole('alert').filter({ hasText: /backup conflicts/ }).waitFor();
   assert.deepEqual(restoreRequests, [{ ArchiveFileName: 'older-backup.zip' }]);
