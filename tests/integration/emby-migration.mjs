@@ -13,6 +13,7 @@ import { createMemoryBackend, createScopedStorage, defaultValuesForSchema, plugi
 import { beginConnectionFlow } from '../../packages/plugins/source-mediamanager/catalog.mjs';
 import { migrationServer } from './migration-server.mjs';
 import { metadataScreen, resumeMovie, setupScreen } from './setup-screens.mjs';
+import { librarySettings } from '../browser/library-controls.mjs';
 
 const image = 'emby/embyserver:latest';
 function docker(...args) {
@@ -222,7 +223,7 @@ async function roundTrip(t, populated) {
       assert.match(await steps.innerText(), /Metadata · /);
       if (populated) {
         assert.match(await steps.innerText(), /Reuse the original metadata folder/);
-        assert.match(await steps.innerText(), /Estimated database and metadata copies · 0 B/);
+        assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
         assert.doesNotMatch(await steps.innerText(), /working copy/);
       } else {
         assert.match(await steps.innerText(), /Convert references and preserve original files/);
@@ -323,6 +324,70 @@ async function roundTrip(t, populated) {
       assert.deepEqual(await sourceHashes(), initial);
     } finally { await browser.close(); }
   }
+  async function handBackInBrowser(base) {
+    const browser = await chromium.launch();
+    const tab = await browser.newPage({ locale: 'en-US', viewport: { width: 360, height: 640 } });
+    tab.setDefaultTimeout(20000);
+    const button = label => tab.getByRole('button', { name: label, exact: true });
+    const steps = tab.locator('.connection-steps');
+    const requests = [];
+    tab.on('request', request => {
+      if (new URL(request.url()).pathname === '/System/Migrations' && request.method() === 'POST')
+        requests.push(request.postDataJSON().action);
+    });
+    try {
+      await tab.goto(base);
+      await tab.getByLabel('Username', { exact: true }).fill(name);
+      await tab.getByLabel('Password', { exact: true }).fill(oldPassword);
+      await button('Sign in').click();
+      await librarySettings(tab, 1).click();
+      await tab.getByRole('region', { name: 'Sources', exact: true }).getByRole('button', { name: 'Manage server', exact: true }).click();
+      await button('Create or migrate a server').click();
+      await tab.locator('[data-topic="to-emby"]').click();
+      await button('Review on this server').click();
+      await steps.getByRole('button', { name: /Destination.*Emby.*Native installation/ }).click();
+      await tab.getByRole('option', { name: 'Docker container' }).click();
+      await button('Continue').click();
+      await steps.getByLabel('New folder', { exact: true }).fill('returned');
+      assert.match(await steps.innerText(), /original Emby data folder/);
+      assert.ok((await steps.innerText()).includes(original));
+      assert.doesNotMatch(await steps.innerText(), /Create the matching users/);
+      await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
+      await setupScreen(tab, 'emby-handoff-folders');
+      await button('Review').click();
+      await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+      assert.match(await steps.innerText(), /After handover/);
+      assert.ok((await steps.innerText()).includes(artwork));
+      await setupScreen(tab, 'emby-handoff-review');
+      const approval = steps.getByRole('switch', { name: /Stop MediaManager and hand over/ });
+      assert.equal(await approval.getAttribute('aria-checked'), 'false');
+      await steps.getByRole('switch', { name: /allow only one server/ }).click();
+      await approval.click();
+      await setupScreen(tab, 'emby-handoff-confirm');
+      await button('Start migration').click();
+      await steps.getByRole('heading', { name: 'Verification complete' }).waitFor({ timeout: 60000 });
+      assert.equal(requests.filter(action => action === 'execute').length, 1);
+      const result = await steps.innerText();
+      assert.match(result, /MediaManager has stopped writing/);
+      assert.match(result, /keep their Emby passwords and access rules/);
+      assert.doesNotMatch(result, /MEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA/);
+      assert.ok(result.includes(returned) && result.includes(artwork));
+      assert.equal((await fetch(base + '/System/Info/Public')).status, 503);
+      const { exists } = await read('src/migration/emby/files.js');
+      assert.equal(await exists(join(returned, 'metadata')), false);
+      assert.equal(await exists(join(returned, '.mediamanager-exchange/origin/data/data/jellyfin.db')), false);
+      const report = JSON.parse(await readFile(join(returned, '.mediamanager-exchange/report.json'), 'utf8'));
+      assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
+      await setupScreen(tab, 'emby-handoff-complete');
+      await button('Done').click();
+    } catch (error) {
+      if (await steps.isVisible()) {
+        await setupScreen(tab, 'emby-handoff-interrupted', 'Return to Emby', '.connection-steps');
+        t.diagnostic(JSON.stringify({ requests, step: (await steps.innerText()).slice(0, 750) }));
+      }
+      throw error;
+    } finally { await browser.close(); }
+  }
   async function perform(direction, folder) {
     const inbound = direction === 'from-emby';
     const again = inbound && folder === 'again';
@@ -348,7 +413,7 @@ async function roundTrip(t, populated) {
     }
     let flow, ticket;
     try {
-      if (inbound && populated) return await importInBrowser(server.base, again);
+      if (populated) return inbound ? await importInBrowser(server.base, again) : await handBackInBrowser(server.base);
       const login = !inbound && await (await performRequest('Users/AuthenticateByName', { Username: name, Pw: oldPassword })).json();
       const storage = createScopedStorage(createMemoryBackend(), 'source-mediamanager', randomUUID());
       if (login) await storage.set('session', JSON.stringify({ address: server.base, login }));
@@ -403,8 +468,8 @@ async function roundTrip(t, populated) {
         assert.equal(await storage.get('session'), null);
       }
       await submit({ source: inbound ? 'docker' : 'host', target: inbound ? 'host' : 'docker' });
-      assert.equal(page.schema.sections[0].fields.some(f => f.id === 'stopped'), inbound || populated);
-      await submit({ name: folder, ...inbound && { reuse: false }, ...(inbound || populated) && { stopped: true } });
+      assert.equal(page.schema.sections[0].fields.some(f => f.id === 'stopped'), inbound);
+      await submit({ name: folder, ...inbound && { reuse: false, stopped: true } });
       if (page.title === 'Media folders') await submit({});
       assert.equal(page.title, 'Review migration', page.description);
       if (inbound) {
@@ -412,11 +477,7 @@ async function roundTrip(t, populated) {
         assert.ok(!fields.some(field => ['ownerLogin', 'owner', 'password', 'repeat', 'username'].includes(field.id)));
         assert.match(page.description, /original Emby account/);
       }
-      if (populated) {
-        assert.match(page.description, /Reuse the original metadata folder/);
-        assert.match(page.description, /After handover/);
-      }
-      await submit({ confirm: true, ...populated && { exclusive: true } });
+      await submit({ confirm: true });
       for (let attempt = 0; attempt < 240 && page.title === 'Migration in progress'; attempt++) {
         await sleep(250);
         await submit({});
@@ -450,14 +511,6 @@ async function roundTrip(t, populated) {
       t.diagnostic(JSON.stringify({ direction, categories, records: report.sourceRecords, changes: report.changes,
         issueCounts: report.issueCounts, loginReviews: report.loginReviews }));
       if (!inbound) {
-        if (populated) {
-          assert.match(page.description, /MediaManager has stopped writing/);
-          assert.doesNotMatch(page.description, /MEDIAMANAGER_MIGRATION_PREVIOUS_SCHEMA/);
-          assert.equal((await fetch(server.base + '/System/Info/Public')).status, 503);
-          const { exists } = await read('src/migration/emby/files.js');
-          assert.equal(await exists(join(returned, 'metadata')), false);
-          assert.equal(await exists(join(returned, '.mediamanager-exchange/origin/data/data/jellyfin.db')), false);
-        }
         assert.equal(report.issues.length, 0, 'A managed library must return without manual steps.');
         assert.equal(page.title, 'Verification complete', page.description);
         assert.match(page.description, /keep their Emby passwords and access rules/);

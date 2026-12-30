@@ -436,7 +436,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     if (copies !== undefined && (!route.inbound || typeof copies !== 'string' || !/^\d{1,24}$/u.test(copies) ||
       typeof plan.copySpaceWarning !== 'boolean')) throw Error('response');
     const copyEstimate = copies === undefined ? '' : [
-      tr('Estimated database and metadata copies') + ' · ' + capacity(copies),
+      reused && copies === '0' ? tr('No extra copy of the original database or artwork is needed.')
+        : tr('Estimated database and metadata copies') + ' · ' + capacity(copies),
       direction === 'from-emby' && !reused && tr('Includes the Emby databases and metadata kept for return, plus a working copy of the metadata.'),
       reused && tr('Keep the original data folder and database. Both servers use the same artwork, one at a time.'),
       tr('Allow extra space for PostgreSQL, temporary files and other server data.'),
@@ -477,7 +478,8 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         ? tr('These Emby administrators keep their roles. A new password applies only to the selected account.') + '\n' +
           original.map(a => '• ' + clean(a.name)).join('\n') : '',
       route.reviewPaths ? tr('Check paths as the target service account. Remount rclone before scanning.') : '',
-      reused && returning ? tr('After handover, only this result will be available. Keep the metadata mounted at the same path.')
+      reused && returning ? tr('Allow space for the new database and temporary files. Keep the existing database until you verify the result.') +
+        '\n' + tr('After handover, only this result will be available. Keep the metadata mounted at the same path.')
         : tr('MediaManager will be offline during conversion. Progress refreshes automatically.'),
     ];
     const summary = firstRun ? [

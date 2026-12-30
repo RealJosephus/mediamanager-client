@@ -134,7 +134,11 @@ export async function resumeMovie(browser, url, password, user, movie, ticks, st
     await librarySettings(page, 1).waitFor();
     await control('Library').click();
     await control('All movies').click();
-    await libraryCard(page, movie.Name).click();
+    try { await libraryCard(page, movie.Name).click(); }
+    catch (error) {
+      await setupScreen(page, step + '-library-interrupted', 'Locate the imported movie', 'body');
+      throw error;
+    }
     const resume = control('Resume playback');
     const seconds = ticks / 10_000_000;
     const label = Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0');

@@ -206,7 +206,7 @@ test('both import wizards retain a separate metadata volume on retry and omit it
   }
 });
 
-test('the first review explains the cost of returning to Emby and shows a disk warning before consent', async () => {
+test('an explicitly independent Emby copy explains its extra space and warns before consent', async () => {
   const signal = new AbortController().signal;
   for (const warning of [true, false]) {
     const direction = 'from-emby';
@@ -1337,7 +1337,7 @@ test('production setup from the client survives a stopped database export and a 
         await steps.locator('details summary').click();
         assert.match(await steps.innerText(), /Metadata files · \d+/);
         assert.ok((await steps.innerText()).includes(join(environment.MEDIAMANAGER_INSTANCE, 'data/metadata')));
-        assert.match(await steps.innerText(), /Estimated database and metadata copies · 0 B/);
+        assert.match(await steps.innerText(), /No extra copy of the original database or artwork/);
         await metadataScreen(page, 'jellyfin');
       }
       if (topic === 'from-jellyfin') assert.ok((await steps.innerText()).includes(movies));
