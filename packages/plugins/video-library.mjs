@@ -209,8 +209,11 @@ export function videoLibrary(options) {
     });
     if (search.trim()) query.set('SearchTerm', search.trim());
     const result = await get(items + '?' + query);
-    if (!Number.isSafeInteger(result.TotalRecordCount) || result.TotalRecordCount < 0) throw new Error('response');
-    const { entries, next } = cardPage(result, offset, pageSize, row => {
+    const count = result?.Items?.length, reported = result?.TotalRecordCount;
+    if (!Number.isSafeInteger(reported) || reported < 0 || !Array.isArray(result.Items) || count > pageSize ||
+      result.StartIndex != null && result.StartIndex !== offset || !Number.isSafeInteger(offset + count) ||
+      (!count && offset < reported) || (count && reported > 0 && offset + count > reported)) throw new Error('response');
+    const { entries, next, total } = cardPage(result, offset, pageSize, row => {
       if (!row || !isId(row.Id) || typeof row.Name !== 'string' || (native && row.Type !== type)) throw new Error('response');
       // Some servers include a collection or a virtual item in a typed
       // search. Advance over it without indexing it as a playable edition.
@@ -218,7 +221,7 @@ export function videoLibrary(options) {
       const item = card(row.Type ? row : { ...row, Type: type });
       if (!item?.missing) return item;
     });
-    return { entries, next };
+    return { entries, next, ...total !== undefined && { total } };
   }
   /** @param {string} search @param {number} offset @param {boolean} [resumeOnly] */
   function browseMovies(search, offset, resumeOnly = false) {

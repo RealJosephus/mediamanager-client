@@ -548,7 +548,7 @@ export async function connectCatalog({ address, username, password, deviceId, ve
       seen.add(id);
       return { id, title: row.Name.trim(), providerIds, ...(domain === 'series' && { episodeOrder: episodeOrder(row) }) };
     });
-    return { entries, next: offset + rows.length < total ? offset + rows.length : null };
+    return { entries, next: offset + rows.length < total ? offset + rows.length : null, total };
   }
   const videos = videoLibrary({ request, deviceStorage: deviceStorage, userId: String(login.User.Id), root, providerIds: extractProviderIds,
     variant: false, native: true, token: () => token, loginPolicy: policy, selfPolicy, reviewConfiguration: configurationEditor(request),
@@ -1124,7 +1124,7 @@ async function openSource(values, context, loginSnapshot, restored = false) {
     /** @param {string} search @param {number} offset */
     browseSeries: async (search, offset) => {
       const page = await client.browseSeries(search, offset);
-      return { next: page.next, entries: page.entries.map(entry => ({ ...entry, duration: 0, position: 0 })) };
+      return { ...page, entries: page.entries.map(entry => ({ ...entry, duration: 0, position: 0 })) };
     },
     /** @param {string} seriesId */
     seriesSeasons: seriesId => client.seriesSeasons(seriesId),

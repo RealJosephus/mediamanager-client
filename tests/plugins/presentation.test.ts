@@ -99,11 +99,30 @@ test('typed title lookups advance past hidden, virtual and unrelated entries on 
     } });
     for (const browse of [session.browseMovies!, session.browseSeries!]) {
       const first = await browse('Harbour', 0);
-      assert.deepEqual(first, { entries: [], next: 4 });
+      assert.deepEqual(first, { entries: [], next: 4, total: 5 });
       const tail = await browse('Harbour', first.next!);
       assert.deepEqual(tail.entries.map(entry => entry.id), [show]);
       assert.equal(tail.next, null);
     }
+    await session.signOut();
+  }
+});
+
+test('typed title lookups reject a shifted, empty or overrun source page before presenting any matches', async () => {
+  for (const connect of [jellyfin, emby]) {
+    const row = { Id: a, Name: 'Harbour', Type: 'Movie' };
+    let reply: Record<string, unknown> = {};
+    const { session } = await fixture(connect, { pager() { return Response.json(reply); } });
+    for (reply of [
+      { Items: [row], StartIndex: 0, TotalRecordCount: 6 },
+      { Items: [], StartIndex: 4, TotalRecordCount: 6 },
+      { Items: [row, { ...row, Id: b }], StartIndex: 4, TotalRecordCount: 5 },
+      { Items: Array(41).fill(row), StartIndex: 4, TotalRecordCount: 45 },
+    ]) await assert.rejects(session.browseMovies!('Harbour', 4), /response/);
+    reply = { Items: [row], TotalRecordCount: 0 };
+    const page = await session.browseMovies!('Harbour', 4);
+    assert.equal(page.total, undefined);
+    assert.deepEqual(page.entries.map(item => item.id), [a]);
     await session.signOut();
   }
 });

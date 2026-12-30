@@ -1897,6 +1897,7 @@ export function createLibraryHub(
     if (!lookup && !(domain === 'movie' ? session.browseMovies : session.browseSeries)) return [];
     if (!lookup && !title.trim()) throw new Error('response');
     let offset = 0;
+    let total: number | undefined;
     for (;;) {
       access.check();
       // A title query can return unrelated namesakes, hidden cards or several
@@ -1907,6 +1908,13 @@ export function createLibraryHub(
       await access.verify();
       if (!page) throw new Error('response');
       checkCatalogPage(page, offset);
+      // Do not mix pages from different library snapshots. A title lookup
+      // may hide inaccessible rows, so its count belongs to the source cursor.
+      if (total !== undefined && page.total !== total) throw new Error('response');
+      total = page.total;
+      if (total !== undefined && (!Number.isSafeInteger(total) || total < offset + page.entries.length ||
+        (page.next !== null && (page.next >= total || page.next < offset + page.entries.length)) ||
+        (lookup && page.next === null && offset + page.entries.length !== total))) throw new Error('response');
       for (const row of page.entries) {
         if (seen.has(row.id)) throw new Error('response');
         seen.add(row.id);

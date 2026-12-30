@@ -3026,13 +3026,14 @@ test('title-only discovery completes every source page before caching verified m
       { ...row, id: 'unrelated', providerIds: { imdb: 'tt9' } },
       { ...row, id: 'conflict', providerIds: { tmdb: '51', imdb: 'tt9' } },
       ...(domain === 'movie' ? [row] : []),
-    ], next: 4 };
-    if (offset === 4) return { entries: [], next: 7 };
+    ], next: 4, total: 8 };
+    if (offset === 4) return { entries: [], next: 7, total: 8 };
     assert.equal(offset, 7);
     if (fault === 'offline') throw new Error('request');
     const result = { ...row, id: fault === 'repeat' ? 'conflict' : 'a-second', providerIds: { imdb: 'tt51' },
       episodeOrder: { kind: 'dvd' as const } };
-    return { entries: [result], next: fault === 'stuck' ? 7 : null };
+    return { entries: [result], next: fault === 'stuck' ? 7 : null,
+      total: fault === 'changed' ? 9 : fault === 'lost' ? undefined : 8 };
   }
   const plugin: SourcePlugin = {
     manifest: { id: 'source-paged', name: 'Paged', version: '1', slot: 'source', sourceCapabilities: ['catalog', 'playback'] },
@@ -3047,7 +3048,7 @@ test('title-only discovery completes every source page before caching verified m
   await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'desk', values: {} });
   const find = (domain: 'movie' | 'series') =>
     hub.resolvePlayableSources({ domain, title: 'Harbour', providerIds: { tmdb: '51', imdb: 'tt51' } });
-  for (fault of ['offline', 'repeat', 'stuck']) {
+  for (fault of ['offline', 'repeat', 'stuck', 'changed', 'lost']) {
     assert.deepEqual(await find('movie'), [], fault);
     assert.deepEqual(await mediaStore.listCachedMedia('movie'), [], fault);
     assert.deepEqual(reads.splice(0), ['movie/0', 'movie/4', 'movie/7']);
@@ -3086,18 +3087,18 @@ test('a localized discovery title resolves by provider ID, caching only a comple
           assert.deepEqual(ids, { tvdb: '81', imdb: 'tt81' });
           calls.push(offset);
           if (!offset) return { entries: [{ id: 'z-first', title: 'La laguna', providerIds: { tvdb: '81' },
-            episodeOrder: { kind: 'group', id: 'coast' } }], next: 1 };
+            episodeOrder: { kind: 'group', id: 'coast' } }], next: 1, total: fault === 'short' ? 3 : 2 };
           if (fault === 'offline') throw new Error('request');
           return { entries: [{ id: fault === 'repeated' ? 'z-first' : 'a-second', title: 'El lago',
             providerIds: { tvdb: '81', imdb: fault === 'conflict' ? 'tt82' : 'tt81' }, episodeOrder: { kind: 'dvd' } }],
-            next: fault === 'loop' ? 1 : null };
+            next: fault === 'loop' ? 1 : null, total: fault === 'short' ? 3 : 2 };
         } };
     },
   };
   const hub = createLibraryHub([plugin], '1', { mediaStore });
   await hub.connectSlot({ pluginId: plugin.manifest.id, deviceId: 'player', values: {} });
   const lookup = () => hub.resolvePlayableSources({ domain: 'series', title: 'The lagoon', providerIds: { tvdb: '81', imdb: 'TT81' } });
-  for (fault of ['offline', 'conflict', 'repeated', 'loop']) {
+  for (fault of ['offline', 'conflict', 'repeated', 'loop', 'short']) {
     assert.deepEqual(await lookup(), [], fault);
     assert.deepEqual(await mediaStore.listCachedMedia('series'), [], fault);
   }
@@ -3107,7 +3108,7 @@ test('a localized discovery title resolves by provider ID, caching only a comple
     ['z-first', { kind: 'group', id: 'coast' }], ['a-second', { kind: 'dvd' }],
   ]);
   assert.deepEqual(await lookup(), resolved);
-  assert.deepEqual(calls, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
+  assert.deepEqual(calls, [0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1]);
   await hub.signOut();
 });
 

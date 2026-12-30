@@ -284,6 +284,8 @@ export type SourceDiscoveryOrder = 'day' | 'week' | 'popular' | 'release';
 export interface SourceCatalogPage {
   entries: readonly SourceCatalogEntry[];
   next: number | null;
+  /** Source row count before hiding inaccessible cards, when known. */
+  total?: number;
 }
 
 /** A visible server record, independent of the language of the discovery card. */
@@ -298,6 +300,8 @@ export interface SourceCatalogMatches {
   entries: readonly SourceCatalogMatch[];
   /** Absolute offset of the next page, or null when all matches are returned. */
   next: number | null;
+  /** Total matches for this identity query across all pages, when known. */
+  total?: number;
 }
 
 /** Details returned by a discovery provider without a playable edition. */
