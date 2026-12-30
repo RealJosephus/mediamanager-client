@@ -14,7 +14,7 @@ import { utf8WebVtt } from '@mediamanager/libmedia-custom/subtitle-text';
 import { createPlaybackPresentation, type PresentationTransport } from '@mediamanager/libmedia-custom/playback-presentation';
 import { engineChapters, type PlaybackChapter } from '@mediamanager/libmedia-custom/chapters';
 import type { inspectLocalMedia } from '@mediamanager/libmedia-custom/local-media';
-import { decodedPcmOutput, playerAudioTracks, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
+import { decodedPcmOutput, playerAudioTracks, seekMedia, waitForMedia, type AssociatedAudioFile, type MediaLoadOptions } from '@mediamanager/libmedia-custom/companion-audio';
 import { openHybridPlayback } from '@mediamanager/libmedia-custom/hybrid-playback';
 import { openMatroskaWindows } from '@mediamanager/libmedia-custom/cluster-window';
 import { broadcastRecording, type FileInputConstructor, type SeekableMediaInput } from '@mediamanager/libmedia-custom/seekable-input';
@@ -56,7 +56,7 @@ interface EnginePlayer extends ReturnType<HybridFactory> {
   load(input: EngineInput, options?: MediaLoadOptions & { externalSubtitles?: { source: File; title: string; lang: string }[] }): Promise<void>;
   play(options?: { audio: boolean; video: boolean; subtitle: boolean; audioStreamId?: number; preferMSE?: boolean }): Promise<void>;
   pause(): Promise<void>;
-  seek(time: bigint): Promise<void>;
+  seek(time: bigint): Promise<bigint>;
   destroy(): Promise<void>;
   getDuration(): bigint;
   isLive(): boolean;
@@ -883,7 +883,7 @@ async function openMedia(surface: HTMLDivElement, stage: HTMLElement, media: Med
         const lifetime = new AbortController();
         if (signal.aborted) lifetime.abort();
         else signal.addEventListener('abort', () => lifetime.abort(), { once: true, signal: lifetime.signal });
-        const navigation = engineNavigation(lifetime.signal, timestamp => waitForMedia(player.seek(timestamp), lifetime.signal));
+        const navigation = engineNavigation(lifetime.signal, timestamp => seekMedia(player, timestamp, lifetime.signal));
         // AVPlayer ignores pause in live mode, even when it renders into an MSE video.
         const capabilities = player.isLive() ? { pausable: false, seekable: false } : undefined;
         const presentation = createPlaybackPresentation(stage, {

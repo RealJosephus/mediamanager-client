@@ -57,6 +57,15 @@ export function waitForMedia<T>(operation: Promise<T>, signal?: AbortSignal): Pr
     if (signal.aborted) { signal.removeEventListener('abort', abort); abort(); }
   });
 }
+
+/** AVPlayer resolves a seek with a packet timestamp or a negative error
+ * code. A fulfilled promise alone does not confirm that either clock moved. */
+export async function seekMedia(player: { seek(milliseconds: bigint): Promise<unknown> }, milliseconds: bigint, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const result = await waitForMedia(player.seek(milliseconds), signal);
+  if ((typeof result === 'bigint' || typeof result === 'number') && result < 0) throw Error('media-decoder');
+}
+
 export interface CompanionPlayer<T> {
   getAudioOutputNode?(): AudioNode | undefined;
   load(input: T, options?: MediaLoadOptions): Promise<unknown>;

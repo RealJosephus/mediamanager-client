@@ -1,4 +1,4 @@
-import { decodedPcmOutput, openCompanionAudio, waitForMedia, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
+import { decodedPcmOutput, openCompanionAudio, seekMedia, waitForMedia, type AssociatedAudioFile, type CompanionPlayer, type MediaLoadOptions } from './companion-audio.ts';
 import { createPlaybackPresentation, type PresentationTransport } from './playback-presentation.ts';
 import { engineChapters, type EngineChapter } from './chapters.ts';
 
@@ -372,12 +372,12 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       const session = await openCompanionAudio(file, player, { ...loadOptions, ext }, signal);
       const entry = { session, player };
       loaded.set(file.pathKey, entry);
-      if (startAtMs !== undefined) await waitForMedia(player.seek(startAtMs), signal);
+      if (startAtMs !== undefined) await seekMedia(player, startAtMs, signal);
       return entry;
     }
     async function prepareVideo() {
       if (!preparedVideo) await waitForMedia(native.load(video, { ...loadOptions, formatOptions: { deferFontAttachments: true } }), signal);
-      if (startAtMs !== undefined) await waitForMedia(native.seek(startAtMs), signal);
+      if (startAtMs !== undefined) await seekMedia(native, startAtMs, signal);
     }
     await both(prepareVideo(),
       libraryAudio ? Promise.resolve() : loadAudio(audio, audio.extension ?? loadOptions?.ext).then(entry => { current = entry; }));
@@ -435,7 +435,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
       const accept = seekClock(audioMs / 1000, performance.now(), rate);
       seeking = true;
       try {
-        await both(native.seek(BigInt(Math.round(seconds * 1000))), current!.player.seek(BigInt(audioMs)));
+        await both(seekMedia(native, BigInt(Math.round(seconds * 1000))), seekMedia(current!.player, BigInt(audioMs)));
         seekBoundary = accept;
       } finally { seeking = false; }
     }
@@ -482,7 +482,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
         // Preload outside the transport queue. A pause or seek during the fetch
         // changes the alignment target, without changing the PCM session.
         const position = Math.round(surface.currentTime * 1000);
-        if (position) await waitForMedia(replacement.seek(BigInt(position)), next);
+        if (position) await seekMedia(replacement, BigInt(position), next);
         await waitForMedia(replacement.play({ video: true, audio: false, subtitle: false, preferMSE: true }), next);
         const picture = host.querySelector('video');
         if (!picture || !replacement.isMSE() || !picture.requestVideoFrameCallback) throw Error('Video decoder unavailable');
@@ -502,7 +502,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
             const local = Array.from({ length: cached.length }, (_, i) => i)
               .some(i => cached.start(i) <= target && target < cached.end(i));
             if (local) picture.currentTime = target;
-            else await waitForMedia(replacement.seek(BigInt(Math.round(target * 1000))), next);
+            else await seekMedia(replacement, BigInt(Math.round(target * 1000)), next);
             await waitForVideoPicture(picture, next);
           }
           next.throwIfAborted();
@@ -638,7 +638,7 @@ export async function openHybridPlayback<T>({ container, presentationContainer =
             try {
               await entry.session.select(streamId);
               entry.player.setPlaybackRate?.(rate);
-              await entry.player.seek(BigInt(Math.max(0, Math.round((surface?.currentTime ?? 0) * 1000 - delayMs))));
+              await seekMedia(entry.player, BigInt(Math.max(0, Math.round((surface?.currentTime ?? 0) * 1000 - delayMs))));
               if (playing && !audioHeld) await entry.player.play();
               else await entry.player.pause();
               await previous.player.pause();

@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { companionAudioFiles, openCompanionAudio } from '../../packages/libmedia-custom/src/companion-audio.ts';
+import { companionAudioFiles, openCompanionAudio, seekMedia } from '../../packages/libmedia-custom/src/companion-audio.ts';
+
+test('engine seek codes do not acknowledge failed, cancelled or stale audio and video jumps', async () => {
+  for (const result of [-1n, -22, -2147483648n]) {
+    await assert.rejects(seekMedia({ async seek(time) { assert.equal(time, 2600n); return result; } }, 2600n), /media-decoder/);
+  }
+  for (const result of [0n, 2500n, 2600]) await seekMedia({ async seek() { return result; } }, 2600n);
+  const controller = new AbortController();
+  const pending = Promise.withResolvers<bigint>();
+  const seek = seekMedia({ seek: () => pending.promise }, 100n, controller.signal);
+  controller.abort();
+  pending.resolve(100n);
+  await assert.rejects(seek, { name: 'AbortError' });
+  let started = false;
+  await assert.rejects(seekMedia({ async seek() { started = true; } }, 0n, controller.signal), { name: 'AbortError' });
+  assert.equal(started, false);
+});
 
 const file = { directoryKey: 'film-a', pathKey: 'film-a/audio.mka', input: '/audio/2' };
 const stream = (index: number, id: number, mediaType: string) => ({ index, id, mediaType, metadata: { language: 'eng' },
