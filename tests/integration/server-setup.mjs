@@ -1330,7 +1330,7 @@ test('production setup from the client survives a stopped database export and a 
     const inbound = topic === 'from-jellyfin';
     let seedSchema = second;
     const source = { ...environment, ...receiver?.environment, MEDIAMANAGER_POSTGRES_SCHEMA: seedSchema,
-      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: extra };
+      MEDIAMANAGER_MIGRATION_WORKSPACE: work, MEDIAMANAGER_MIGRATION_JELLYFIN: undefined };
     // The exported fixture was stopped above. Reuse its listener to
     // verify the complete first-run handoff at the original address.
     const port = inbound ? Number((await readFile(join(extra, 'config/network.xml'), 'utf8'))
@@ -1418,6 +1418,7 @@ test('production setup from the client survives a stopped database export and a 
       if (!receiver)
         assert.equal(await steps.getByRole('switch', { name: 'Reuse the original metadata folder' }).getAttribute('aria-checked'), 'true');
       if (topic === 'from-jellyfin') {
+        await steps.getByRole('button', { name: /Source.*native[/\\]instance/ }).waitFor();
         assert.equal(await steps.getByRole('switch', { name: /Save space by reading/ }).getAttribute('aria-checked'), 'true');
         await stopped.click();
       } else assert.equal(await stopped.count(), 0);

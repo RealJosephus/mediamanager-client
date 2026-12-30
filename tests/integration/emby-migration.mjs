@@ -205,6 +205,7 @@ async function roundTrip(t, populated) {
       await page.getByRole('option', { name: 'Docker container' }).click();
       await button('Continue').click();
       const reuse = steps.getByRole('switch', { name: 'Reuse the original metadata folder' });
+      if (again) await steps.getByRole('button', { name: /Source.*returned/ }).waitFor();
       assert.equal(await reuse.getAttribute('aria-checked'), 'true');
       if (!populated) await reuse.click(); // Also cover an explicitly independent installation.
       if (artwork && !again) {
@@ -394,7 +395,7 @@ async function roundTrip(t, populated) {
     const inbound = direction === 'from-emby';
     const again = inbound && folder === 'again';
     const selected = { ...environment, MEDIAMANAGER_MIGRATION_WORKSPACE: workspace,
-      MEDIAMANAGER_MIGRATION_EMBY: again ? returned : original };
+      MEDIAMANAGER_MIGRATION_EMBY: again ? undefined : original };
     if (inbound && !again) {
       delete selected.MEDIAMANAGER_STORAGE;
       selected.MEDIAMANAGER_INSTANCE = join(workspace, 'setup');
