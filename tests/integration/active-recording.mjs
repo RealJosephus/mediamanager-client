@@ -227,12 +227,16 @@ export async function activeRecording(t, { address, username, password, media, f
   t.after(() => jellyfin.signOut());
   const deletes = [];
   const requests = { probes: [], stops: [] };
+  let operatorAuthorization;
   const origin = 'http://127.0.0.1:' + tuner.address().port;
   return {
     url: origin + '/original.ts',
     publish(text) { channels = text; return origin + '/channels.m3u'; },
     async fetch(input, init) {
-      const { pathname } = new URL(input);
+      const { pathname, origin } = new URL(input);
+      if (origin === address && pathname === '/LiveTv/Recordings') {
+        operatorAuthorization = new Headers(init.headers).get('authorization');
+      }
       if (init?.method === 'DELETE' && pathname.startsWith('/LiveTv/')) {
         deletes.push([pathname, new Headers(init.headers).get('if-match')]);
       }
@@ -277,9 +281,24 @@ export async function activeRecording(t, { address, username, password, media, f
         const growing = await recorder.details(id);
         assert.ok(growing.growingRecording && growing.versionIdIsPlaceholder);
         assert.ok(growing.versions.every(version => !version.downloadable));
+        assert.ok(operatorAuthorization);
+        const download = (source, method) => fetch(address + '/emby/Items/' + encodeURIComponent(id)
+          + '/Download?mediaSourceId=' + encodeURIComponent(source), {
+          signal: t.signal, method, headers: { Authorization: operatorAuthorization, Range: 'bytes=0-31' },
+        });
+        const unavailable = async source => {
+          for (const method of ['GET', 'HEAD']) {
+            const denied = await download(source, method);
+            assert.equal(denied.status, 404);
+            assert.equal(denied.headers.get('Content-Range'), null);
+            assert.equal(denied.headers.get('Content-Disposition'), null);
+          }
+        };
+        await unavailable(id);
         const stream = await recorder.prepare(id, 0, ['application/vnd.apple.mpegurl'], true, { growingRecording: growing.growingRecording });
         try {
           assert.ok(stream.isLive && stream.mediaSourceId && stream.mediaSourceId !== id);
+          await unavailable(stream.mediaSourceId);
           const url = new URL(stream.url);
           assert.equal(url.origin, address);
           assert.ok(!url.pathname.includes('/LiveRecordings/'));
@@ -320,6 +339,11 @@ export async function activeRecording(t, { address, username, password, media, f
         assert.ok(!movie.growingRecording && !movie.versionIdIsPlaceholder);
         const edition = movie.versions.find(version => version.id === movie.versionId);
         assert.equal(edition?.downloadable, true);
+        await unavailable(stream.mediaSourceId);
+        const partial = await download(id, 'GET');
+        assert.equal(partial.status, 206);
+        assert.equal(partial.headers.get('Content-Range'), 'bytes 0-31/' + bytes.length);
+        assert.deepEqual(Buffer.from(await partial.arrayBuffer()), bytes.subarray(0, 32));
         const saved = await recorder.openDownload(id, edition.downloadId ?? edition.id, { signal: t.signal });
         assert.equal(saved.status, 200);
         assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes);
