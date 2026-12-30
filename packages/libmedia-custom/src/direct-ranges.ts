@@ -60,22 +60,33 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
     let offset = start, retries = 0, responseEnd = end, entry = active;
     let preferFallback = false;
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let transport: AbortController | undefined;
+    let failure: { reason: unknown } | undefined;
     let rest: Uint8Array | undefined;
     let confirm: (() => void) | undefined;
-    function discard() {
-      signal.removeEventListener('abort', discard);
-      if (reader) {
-        void reader.cancel(signal.reason).catch(() => undefined);
-        reader.releaseLock();
-      }
+    function release(cancel: boolean, reason?: unknown) {
+      signal.removeEventListener('abort', stopInput);
+      const current = reader, request = transport;
       reader = undefined;
+      transport = undefined;
+      if (cancel) {
+        request?.abort(reason);
+        void current?.cancel(reason).catch(() => undefined);
+      }
+      current?.releaseLock();
+    }
+    function discard(reason: unknown) {
+      release(true, reason);
+      failure = undefined;
       rest = undefined;
       confirm = undefined;
     }
-    function stop() { lifetime.abort(); discard(); }
+    function stopInput() { discard(signal.reason); }
+    function stop() { lifetime.abort(); stopInput(); }
     async function open(opening: AbortSignal) {
       entry = preferFallback && fallback ? fallback.url : active;
-      const response = await request(entry, offset, end, opening);
+      transport = new AbortController();
+      const response = await request(entry, offset, end, AbortSignal.any([opening, transport.signal]));
       checkMediaStatus(response);
       const switching = entry === fallback?.url || entry !== active;
       const raw = response.headers.get('Content-Range');
@@ -95,8 +106,17 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
         throw new InvalidRange('Unexpected Matroska stream range (HTTP ' + response.status + ')');
       }
       responseEnd = whole ? size - 1 : range?.end ?? (length ? offset + count - 1 : end);
-      reader = response.body.getReader();
-      signal.addEventListener('abort', discard, { once: true });
+      const current = response.body.getReader();
+      reader = current;
+      signal.addEventListener('abort', stopInput, { once: true });
+      // The decoder can pause with part of a verified chunk still in rest.
+      // Close the failed request now, but let the next pull drain that chunk
+      // before deciding whether to resume the suffix on a different route.
+      void current.closed?.catch(reason => {
+        if (reader !== current) return;
+        failure = { reason };
+        release(true, reason);
+      });
       confirm = observe(entry, response, !!range && !unknownSize);
     }
     // A user can pause for hours. Limit only the time spent waiting for the
@@ -105,9 +125,10 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
       const timeout = new AbortController();
       const timer = setTimeout(() => timeout.abort(new DOMException('Media read stalled', 'TimeoutError')), 15000);
       try {
-        if (!reader) await open(AbortSignal.any([signal, timeout.signal]));
+        if (!reader && !failure) await open(AbortSignal.any([signal, timeout.signal]));
         for (;;) {
           signal.throwIfAborted();
+          if (failure) throw failure.reason;
           const next = await awaitMedia(reader!.read(), timeout.signal);
           signal.throwIfAborted();
           if (next.done || next.value.byteLength) return next;
@@ -124,9 +145,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
             if (offset !== responseEnd + 1) throw Error('Incomplete Matroska range');
             // Some origins cap a large window. Resume its contiguous suffix
             // only when the movie actually needs the next byte.
-            signal.removeEventListener('abort', discard);
-            reader!.releaseLock();
-            reader = undefined;
+            release(false);
             continue;
           }
           if (chunk.value.byteLength > responseEnd + 1 - offset) throw new InvalidRange('Oversized Matroska range');
@@ -140,7 +159,7 @@ export function directRanges(url: string, size: number, fetcher: typeof fetch, o
             fallback.selected();
           }
         } catch (reason) {
-          discard();
+          discard(reason);
           signal.throwIfAborted();
           if (reason instanceof InvalidRange || reason instanceof MediaHttpError) throw reason;
           // A redirect may allow HEAD but block GET, or lose CORS after a

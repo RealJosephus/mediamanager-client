@@ -310,8 +310,11 @@ test('a stalled origin resumes the exact suffix while a paused decoder keeps its
     const backup = url + '?server';
     const calls: [string, number][] = [];
     const ready = Promise.withResolvers<void>(), delayed = Promise.withResolvers<Response>();
+    const attempts: AbortSignal[] = [];
     let switched = 0, releases = 0;
     const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+      assert.ok(options?.signal);
+      attempts.push(options.signal);
       const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options?.headers).get('Range')!)![1]);
       calls.push([String(entry), start]);
       const headers = { 'Content-Range': 'bytes ' + start + '-' + (start + 15) + '/' + length, ETag: '"cut"' };
@@ -331,6 +334,7 @@ test('a stalled origin resumes the exact suffix while a paused decoder keeps its
       t.mock.timers.tick(120000);
       assert.equal(releases, 0);
       assert.equal(switched, 0);
+      assert.equal(attempts[0]!.aborted, false);
     }
     const read = decoder.read(sample);
     await ready.promise;
@@ -344,8 +348,54 @@ test('a stalled origin resumes the exact suffix while a paused decoder keeps its
     }
     assert.equal(releases, 1);
     assert.deepEqual(calls, [[url, 0], [backup, phase === 'body' ? 8 : 0]]);
+    assert.equal(attempts[0]!.reason.name, 'TimeoutError');
+    assert.equal(attempts[1]!.aborted, false);
     source.close();
   }
+});
+
+test('a reset during pause retires only that request and drains verified bytes before reopening', { timeout: 5000 }, async t => {
+  const { Input } = network();
+  const backup = url + '?server', block = 64 * 1024;
+  const calls: [string, number][] = [], attempts: AbortSignal[] = [];
+  let reset!: (error: Error) => void, switches = 0;
+  const original = new ReadableStream<Uint8Array>({
+    start(controller) {
+      reset = reason => controller.error(reason);
+      const bytes = new Uint8Array(block + 8).fill(17);
+      bytes.fill(28, block);
+      controller.enqueue(bytes);
+    },
+    pull() { assert.fail('Paused playback cannot pull another chunk.'); },
+  }, { highWaterMark: 0 });
+  const source = await openDirectMatroska(url, Input, t.signal, async (entry, options) => {
+    assert.ok(options?.signal);
+    attempts.push(options.signal);
+    const start = Number(/^bytes=(\d+)-/u.exec(new Headers(options.headers).get('Range')!)![1]);
+    calls.push([String(entry), start]);
+    const headers = { 'Content-Range': 'bytes ' + start + '-' + (block + 15) + '/' + length, ETag: '"cut"' };
+    return new Response(entry === backup ? new Uint8Array(8).fill(42) : original, { status: 206, headers });
+  }, { url: backup, selected: () => { switches++; } }, rangeHeaders);
+  assert.ok(source);
+  t.after(() => source.close());
+  const decoder = source.createLoader(class {}), first = new Uint8Array(block), tail = new Uint8Array(8);
+  assert.equal(await decoder.read(first), first.length);
+  assert.deepEqual(first, new Uint8Array(block).fill(17));
+  const failure = new Error('Storage closed while paused');
+  reset(failure);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(original.locked, false);
+  assert.equal(attempts[0]!.reason, failure);
+  assert.equal(await decoder.read(tail), 8);
+  assert.deepEqual(tail, new Uint8Array(8).fill(28));
+  assert.deepEqual(calls, [[url, 0]]);
+  assert.equal(switches, 0);
+  assert.equal(await decoder.read(tail), 8);
+  assert.deepEqual(tail, new Uint8Array(8).fill(42));
+  assert.deepEqual(calls, [[url, 0], [backup, block + 8]]);
+  assert.equal(switches, 1);
+  assert.equal(attempts[1]!.aborted, false);
+  assert.equal(t.signal.aborted, false);
 });
 
 test('capped reads pin validators first exposed after an unversioned range', { timeout: 5000 }, async t => {
