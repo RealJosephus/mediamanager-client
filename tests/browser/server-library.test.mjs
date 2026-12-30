@@ -7253,6 +7253,13 @@ test('a standalone discovery source has a searchable home, real details and seas
   const interrupted = ['/search/movie', '/search/tv'].map(path => ({
     path, started: Promise.withResolvers(), stopped: Promise.withResolvers(),
   }));
+  const slowSeason = { started: Promise.withResolvers(), stopped: Promise.withResolvers() };
+  const partialResponse = (res, request) => {
+    res.once('close', () => request.stopped.resolve(res.writableFinished));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write('{"results":[');
+    request.started.resolve();
+  };
   let frenchRequests = 0;
   const termReads = [];
   const languages = new Set();
@@ -7308,14 +7315,7 @@ test('a standalone discovery source has a searchable home, real details and seas
     if (url.pathname === '/tv/popular' || url.pathname === '/trending/tv/day') return json({ total_pages: 1, results: [series] });
     if (url.pathname.startsWith('/search/')) {
       const term = url.searchParams.get('query');
-      if (term === 'unfinished') {
-        const request = interrupted.find(item => item.path === url.pathname);
-        res.once('close', () => request.stopped.resolve(res.writableFinished));
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.write('{"results":[');
-        request.started.resolve();
-        return;
-      }
+      if (term === 'unfinished') return partialResponse(res, interrupted.find(item => item.path === url.pathname));
       const movie = url.pathname === '/search/movie';
       if (failures.delete(term + url.pathname)) return res.writeHead(503).end();
       return json({ total_pages: 1, results: movie ? term === 'partial' ? [film] : [] : term === 'nowhere' ? [] : [series] });
@@ -7336,6 +7336,7 @@ test('a standalone discovery source has a searchable home, real details and seas
     ] });
     if (url.pathname.startsWith('/tv/88/season/')) {
       const number = Number(url.pathname.split('/').pop());
+      if (number === 1 && reads.filter(path => path === url.pathname).length === 1) return partialResponse(res, slowSeason);
       return json({ season_number: number, episodes: [{ id: 200 + number, name: 'Arrival ' + number,
         overview: 'At the shore. '.repeat(number === 1 ? 1 : 24), episode_number: 1, runtime: 22, still_path: '/still.jpg' }] });
     }
@@ -7668,6 +7669,11 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.match(await sheet.locator('.detail-facts').innerText(), /2 seasons/);
   assert.match(await sheet.locator('.detail-facts').innerText(), /12 episodes/);
   await sheet.getByRole('button', { name: /Season 1/ }).click();
+  await within(slowSeason.started.promise);
+  await page.keyboard.press('Escape');
+  await sheet.locator('.season-grid').waitFor();
+  assert.equal(await within(slowSeason.stopped.promise), false);
+  await sheet.getByRole('button', { name: /Season 1/ }).click();
   await sheet.getByText(/Arrival 1/).waitFor();
   assert.equal(await sheet.locator('button.episode-link').count(), 0);
   assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
@@ -7681,7 +7687,7 @@ test('a standalone discovery source has a searchable home, real details and seas
   assert.equal(await sheet.locator('.episode-link').getAttribute('aria-expanded'), 'true');
   assert.equal(await sheet.locator('.episode-synopsis').getAttribute('data-spoiler-blurred'), null);
   assert.ok(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth));
-  assert.deepEqual(reads.filter(path => path.includes('/season/')), ['/tv/88/season/1', '/tv/88/season/2']);
+  assert.deepEqual(reads.filter(path => path.includes('/season/')), ['/tv/88/season/1', '/tv/88/season/1', '/tv/88/season/2']);
   await page.keyboard.press('Escape');
   await sheet.locator('.season-grid').waitFor();
   await sheet.getByRole('button', { name: /Season 1/ }).click();

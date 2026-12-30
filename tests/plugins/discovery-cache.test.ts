@@ -179,6 +179,45 @@ test('revoking discovery stops searches and shared refreshes across languages wi
   }
 });
 
+test('filmographies share one person request while seasons and subject pages have independent owners', async t => {
+  const storage = new ClientMediaStore(await libraryDatabase(t)).scopedPluginStorage('source-tmdb', 'credits');
+  const requests: { path: string; signal: AbortSignal; reply: ReturnType<typeof Promise.withResolvers<Response>> }[] = [];
+  const session = await connectSource({}, {
+    deviceId: 'desk', appVersion: '1', locale: 'en-US', storage,
+    async fetch(input, init) {
+      const signal = init?.signal;
+      assert.ok(signal);
+      const reply = Promise.withResolvers<Response>();
+      requests.push({ path: new URL(String(input)).pathname, signal, reply });
+      return reply.promise;
+    },
+  });
+  t.after(() => session.signOut());
+  const left = new AbortController(), right = new AbortController();
+  const closed = [
+    session.videoExtras('9', 'filmography', 0, 'movie', left.signal),
+    session.seasonEpisodes('7', '0', 'en-US', left.signal),
+    session.videoExtras('7', 'genre', 0, { name: 'Drama', id: '18', domain: 'series' }, left.signal),
+  ].map(task => assert.rejects(task, /back/));
+  const remaining = session.videoExtras('9', 'filmography', 0, 'series', right.signal);
+  assert.deepEqual(requests.map(request => request.path), ['/3/person/9', '/3/tv/7/season/0', '/3/discover/tv']);
+  left.abort(Error('back'));
+  await Promise.all(closed);
+  assert.deepEqual(requests.map(request => request.signal.aborted), [false, true, true]);
+  requests[0]!.reply.resolve(Response.json({ id: 9, combined_credits: { cast: [
+    { media_type: 'tv', id: 7, name: 'Marsh' }, { media_type: 'movie', id: 7, title: 'Shore' },
+  ] } }));
+  requests[1]!.reply.resolve(Response.json({ season_number: 0, episodes: [{ id: 11, episode_number: 1, name: 'Obsolete' }] }));
+  requests[2]!.reply.resolve(Response.json({ results: [{ id: 8, name: 'Obsolete' }], total_pages: 1 }));
+  assert.deepEqual((await remaining).entries.map(row => row.title), ['Marsh']);
+  await new Promise(resolve => setImmediate(resolve));
+  const keys = (await storage.listKeys()).filter(key => key.startsWith('catalog.'));
+  assert.equal(keys.length, 1);
+  const saved = (await storage.get(keys[0]!))!;
+  assert.match(saved, /Marsh/);
+  assert.doesNotMatch(saved, /Obsolete|Shore/);
+});
+
 test('shared discovery reads cancel per viewer and never let a late response evict its replacement', async t => {
   const storage = new ClientMediaStore(await libraryDatabase(t)).scopedPluginStorage('source-tmdb', 'shared');
   const requests: { signal: AbortSignal; reply: ReturnType<typeof Promise.withResolvers<Response>> }[] = [];

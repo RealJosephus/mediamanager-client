@@ -279,10 +279,10 @@ export function createTmdbSource(config) {
       if (detail.id !== tmdbId) throw new Error('response');
       return { data: { ...detail, ...supplementary(payload, imageBase, locale, domain === 'series') } };
     },
-    /** @param {string} id @param {'movie' | 'series'} domain */
-    async filmography(id, domain) {
+    /** @param {string} id @param {'movie' | 'series'} domain @param {AbortSignal} [signal] */
+    async filmography(id, domain, signal) {
       if (!/^\d+$/.test(id)) throw new Error('response');
-      const person = await fetchJson('person/' + id, { append_to_response: 'combined_credits' });
+      const person = await fetchJson('person/' + id, { append_to_response: 'combined_credits' }, signal);
       if (String(person.id) !== id) throw new Error('response');
       const seen = new Set();
       const credits = [...rows(person.combined_credits?.cast), ...rows(person.combined_credits?.crew)]
@@ -298,11 +298,11 @@ export function createTmdbSource(config) {
         overview: label(person.biography), birthDate: label(person.birthday), birthplace: label(person.place_of_birth),
       } };
     },
-    /** @param {string} seriesId @param {string} seasonId */
-    async episodes(seriesId, seasonId) {
+    /** @param {string} seriesId @param {string} seasonId @param {AbortSignal} [signal] */
+    async episodes(seriesId, seasonId, signal) {
       if (!/^\d+$/.test(seriesId) || !/^\d+$/.test(seasonId)) throw new Error('response');
       const endpoint = 'tv/' + seriesId + '/season/' + seasonId;
-      const payload = await fetchJson(endpoint);
+      const payload = await fetchJson(endpoint, {}, signal);
       if (String(payload.season_number) !== seasonId || !Array.isArray(payload.episodes)) throw new Error('response');
       const data = rows(payload.episodes).flatMap(row => {
         if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.episode_number) ||
@@ -430,9 +430,9 @@ async function openSource(values, context, restoring) {
     };
   }
 
-  /** @param {string} itemId */
-  async function details(itemId) {
-    const { data: entry } = await detail('movie', itemId.replace(/^movie:/, ''));
+  /** @param {string} itemId @param {string} [_version] @param {boolean} [_spoilers] @param {AbortSignal} [owner] */
+  async function details(itemId, _version, _spoilers, owner) {
+    const { data: entry } = await detail('movie', itemId.replace(/^movie:/, ''), undefined, owner);
     return {
       ...catalogEntry(entry),
       type: /** @type {'movie'} */ ('movie'),
@@ -466,26 +466,26 @@ async function openSource(values, context, restoring) {
     async catalogDetails(domain, itemId, language, owner) {
       return catalogEntry((await detail(domain, itemId, language ?? context.locale, owner)).data);
     },
-    /** @param {string} itemId @param {string} [seasonId] @param {string} [language] */
-    async seasonEpisodes(itemId, seasonId, language) {
+    /** @param {string} itemId @param {string} [seasonId] @param {string} [language] @param {AbortSignal} [owner] */
+    async seasonEpisodes(itemId, seasonId, language, owner) {
       if (!seasonId) throw new Error('response');
       const source = localized(language);
-      return (await cache.load([current, 'episodes', itemId, seasonId], () => source.episodes(itemId, seasonId),
+      return (await cache.load([current, 'episodes', itemId, seasonId], request => source.episodes(itemId, seasonId, request),
         result => Array.isArray(result?.data) && result.data.every((/** @type {any} */ episode) =>
-          episode?.seriesId === itemId && episode.seasonId === seasonId && typeof episode.title === 'string'))).data;
+          episode?.seriesId === itemId && episode.seasonId === seasonId && typeof episode.title === 'string'), owner)).data;
     },
-    /** @param {string} id @param {string} kind @param {number} [offset] @param {import('../../plugin-sdk/src/index.ts').SourceVideoFilter} [filter] */
-    async videoExtras(id, kind, offset = 0, filter) {
+    /** @param {string} id @param {string} kind @param {number} [offset] @param {import('../../plugin-sdk/src/index.ts').SourceVideoFilter} [filter] @param {AbortSignal} [owner] */
+    async videoExtras(id, kind, offset = 0, filter, owner) {
       if (kind === 'filmography' && !offset && (filter === 'movie' || filter === 'series')) {
         const source = client;
-        return cache.load([current, 'filmography', filter, id], () => source.filmography(id, filter),
+        return cache.load([current, 'filmography', filter, id], request => source.filmography(id, filter, request),
           result => Array.isArray(result?.entries) && result.entries.every((/** @type {any} */ entry) =>
-            validEntry(entry) && entry.domain === filter && entry.kind === filter));
+            validEntry(entry) && entry.domain === filter && entry.kind === filter), owner);
       }
       if ((kind !== 'genre' && kind !== 'studio') || !filter || typeof filter !== 'object' || !('domain' in filter) ||
         (filter.domain !== 'movie' && filter.domain !== 'series') || !filter.id || !/^[1-9]\d*$/.test(filter.id)) throw new Error('unsupported');
       const { domain } = filter;
-      const page = await query(domain, '', offset, current, undefined, { kind, id: filter.id });
+      const page = await query(domain, '', offset, current, undefined, { kind, id: filter.id }, owner);
       return { ...page, entries: page.entries.map(/** @param {ReturnType<typeof catalogEntry>} entry */ entry => ({ ...entry, kind: domain, playable: false })) };
     },
     details,

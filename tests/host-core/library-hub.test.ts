@@ -3021,7 +3021,7 @@ test('opening a merged edition checks its live identity and retires a reassigned
   }
 });
 
-test('abandoning a shelf or discovery lookup cancels only its own reads and never indexes late pages', async t => {
+test('abandoning a shelf, detail or discovery lookup cancels only its own reads and never indexes late pages', async t => {
   const mediaStore = new ClientMediaStore(await libraryDatabase(t));
   const ready = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   const signals: AbortSignal[] = [];
@@ -3029,7 +3029,7 @@ test('abandoning a shelf or discovery lookup cancels only its own reads and neve
   async function hold(signal?: AbortSignal) {
     assert.ok(signal);
     signals.push(signal);
-    if (signals.length === 4) ready.resolve();
+    if (signals.length === 8) ready.resolve();
     await finish.promise;
     return { entries: [row], next: null };
   }
@@ -3042,6 +3042,13 @@ test('abandoning a shelf or discovery lookup cancels only its own reads and neve
           return hold(signal);
         },
         browseSeries: (_term, _offset, _locale, _order, signal) => hold(signal),
+        async details(id, version, _spoilers, signal) {
+          await hold(signal);
+          return { ...row, id, type: 'movie', versionId: version ?? 'main', chapters: [], versions: [] };
+        },
+        async seriesSeasons(id, signal) { await hold(signal); return { ...row, id, seasons: [] }; },
+        async seasonEpisodes(_id, _season, _language, signal) { await hold(signal); return []; },
+        async videoExtras(_id, _kind, _offset, _filter, signal) { await hold(signal); return { entries: [], next: null }; },
         async matchCatalog(_domain, _ids, offset, signal) {
           if (!offset) return { entries: [{ ...row, id: 'partial' }], next: 1, total: 2 };
           return { ...await hold(signal), total: 2 };
@@ -3056,13 +3063,16 @@ test('abandoning a shelf or discovery lookup cancels only its own reads and neve
   const pending = [
     hub.browse('old', 0, false, slotId, signal), hub.browseSeries('old', 0, slotId, signal),
     hub.browseMerged('movie', 'old', {}, signal), hub.resolvePlayableSources(query, signal),
+    hub.details('movie', 'main', slotId, false, undefined, signal), hub.seriesSeasons('show', slotId, undefined, signal),
+    hub.seasonEpisodes('show', 'season', slotId, signal), hub.videoExtras(slotId, 'person', 'filmography', 0, 'series', signal),
   ].map(task => assert.rejects(task, /superseded/));
   await ready.promise;
   owner.abort(Error('superseded'));
   await Promise.all(pending);
   assert.ok(signals.every(request => request.aborted));
   await assert.rejects(hub.browseMerged('series', 'old', {}, signal), /superseded/);
-  assert.equal(signals.length, 4);
+  await assert.rejects(hub.details('movie', 'main', slotId, false, undefined, signal), /superseded/);
+  assert.equal(signals.length, 8);
   await hub.browseMerged('movie', 'fresh');
   finish.resolve();
   await new Promise(resolve => setImmediate(resolve));

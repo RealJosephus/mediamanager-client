@@ -1400,14 +1400,14 @@ export interface SourceSession extends Partial<SourcePresentationContract> {
   }>;
   /** Public metadata. Movie and series IDs can overlap within a discovery source. */
   catalogDetails?(domain: 'movie' | 'series', itemId: string, metadataLocale?: string, signal?: AbortSignal): Promise<SourceCatalogDetail>;
-  seriesSeasons?(seriesId: string): Promise<SourceSeriesDetail>;
+  seriesSeasons?(seriesId: string, signal?: AbortSignal): Promise<SourceSeriesDetail>;
   missingEpisodes?(seriesId: string, query: SourceMissingEpisodeQuery): Promise<SourceMissingEpisodePage>;
-  seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string): Promise<readonly SourceEpisodeEntry[]>;
+  seasonEpisodes?(seriesId: string, seasonId?: string, metadataLocale?: string, signal?: AbortSignal): Promise<readonly SourceEpisodeEntry[]>;
   nextUp?(offset: number): Promise<SourceNextUpPage>;
-  details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean): Promise<SourceVideoDetail>;
+  details?(itemId: string, selectedVersionId?: string, revealSpoilers?: boolean, signal?: AbortSignal): Promise<SourceVideoDetail>;
   /** Parts and intros form an ordered playback sequence. For those two kinds return
    * contiguous pages with the next absolute offset or null. Parts exclude the first file. */
-  videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number, filter?: SourceVideoFilter): Promise<SourceVideoExtraPage>;
+  videoExtras?(itemId: string, kind: SourceVideoExtra, offset?: number, filter?: SourceVideoFilter, signal?: AbortSignal): Promise<SourceVideoExtraPage>;
   prepare?(
     itemId: string,
     position: number,

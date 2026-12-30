@@ -608,10 +608,10 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
         if (merged.metadataOnlyFallback) return { discovery: merged };
         target = { ...entry, id: merged.targetItemId, slotId: merged.targetSlotId, merged };
       }
-      if (target.kind === 'series') return { series: await readTVSeries(hub, target.id, target.slotId, target.merged) };
+      if (target.kind === 'series') return { series: await readTVSeries(hub, target.id, target.slotId, target.merged, undefined, signal) };
       const selection = videoSelection(target.merged, target.slotId, target.id);
       const version = target.merged ? options.explicitSource ? undefined : target.merged.mediaCard?.versionId : options.related?.versionId;
-      return { movie: await hub.details(target.id, version, target.slotId, false, selection), alternatives: target.merged };
+      return { movie: await hub.details(target.id, version, target.slotId, false, selection, signal), alternatives: target.merged };
     }, result => {
       if (options.related) setTrail(rows => [...rows, { movie, series, alternatives, discovery, selected: lastEpisode, work: options.visit }]);
       selectWork(undefined);
@@ -1439,7 +1439,7 @@ function LibrarySession({ insets, close, notices, suspend }: ServerLibraryProps 
             played: () => markSeriesPart(item.id, !item.played),
           } : undefined}
           show={series} selected={lastEpisode} season={id => {
-            if (id !== series.seasonId) void run(() => hub.seasonEpisodes(series.detail.id, id, series.detail.slotId), episodes => {
+            if (id !== series.seasonId) void runCatalog(signal => hub.seasonEpisodes(series.detail.id, id, series.detail.slotId, signal), episodes => {
               setSeries({ ...series, episodes, seasonId: id }); selectEpisode(undefined);
             });
           }} episode={id => void run(() => hub.details(id, undefined, series.detail.slotId), detail => {

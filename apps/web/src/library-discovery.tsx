@@ -142,7 +142,7 @@ export function DiscoveryHome(props: Home) {
 function DiscoveryEpisodes({ source, entry, seasonId, spoilerBlur }: { source: Source; entry: MergedCatalogEntry; seasonId: string; spoilerBlur: boolean }) {
   const t = useMessages();
   const { episodes, error, retry } = useDiscoverySeasons(entry, useCallback(
-    (slot, series, id) => source.call('discoveryEpisodes', slot, series, id), [source]), seasonId);
+    (slot, series, id, signal) => source.call('discoveryEpisodes', slot, series, id, signal), [source]), seasonId);
   return <>
     {error ? <RetryNotice message={t('library:requestError')} retry={retry} />
       : !episodes ? <p role="status">{t('library:loading')}</p>

@@ -7,10 +7,10 @@ export type Series = { detail: LibrarySeries; episodes: readonly LibraryEpisode[
 // An edit or watched-state change can race a rescan. Revalidate the selected
 // copy before using either its refreshed metadata or its episode list.
 export async function readTVSeries(hub: Hub, id: string, slotId?: string, alternatives?: MergedCatalogEntry,
-  requestedSeason?: string): Promise<Series> {
-  const detail = await hub.seriesSeasons(id, slotId, videoSelection(alternatives, slotId, id));
+  requestedSeason?: string, signal?: AbortSignal): Promise<Series> {
+  const detail = await hub.seriesSeasons(id, slotId, videoSelection(alternatives, slotId, id), signal);
   const seasonId = detail.display !== 'episodes' && detail.seasons.some(row => row.id === requestedSeason)
     ? requestedSeason : firstSeasonId(detail);
-  const episodes = await hub.seasonEpisodes(detail.id, seasonId, detail.slotId ?? slotId);
+  const episodes = await hub.seasonEpisodes(detail.id, seasonId, detail.slotId ?? slotId, signal);
   return { detail, seasonId, episodes, alternatives };
 }

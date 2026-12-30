@@ -82,15 +82,16 @@ function browseResult<T extends { entries: readonly { id: string }[]; slotId?: s
   return { ...result, entries: appendEntries(current.entries, result.entries, rowId), pageCount: (current.pageCount ?? 1) + 1 };
 }
 
-async function readSeries(worker: Source, id: string, slot?: string, requested?: { id?: string; number?: number }, entry?: MergedCatalogEntry) {
-  const show = await worker.call('seriesSeasons', id, slot, videoSelection(entry, slot, id));
+async function readSeries(worker: Source, id: string, slot?: string, requested?: { id?: string; number?: number }, entry?: MergedCatalogEntry,
+  signal?: AbortSignal) {
+  const show = await worker.call('seriesSeasons', id, slot, videoSelection(entry, slot, id), signal);
   const flat = flatSeries(show);
-  const all = flat ? await worker.call('seasonEpisodes', id, undefined, slot) : undefined;
+  const all = flat ? await worker.call('seasonEpisodes', id, undefined, slot, signal) : undefined;
   const seasons = detailSeasons(show, all);
   const season = requested && (seasons.find(row => row.id === requested.id) ??
     seasons.find(row => requested.number !== undefined && row.number === requested.number) ??
     (!requested.id && requested.number === undefined && seasons.length === 1 ? seasons[0] : undefined))?.id;
-  const list = all ?? (season ? await worker.call('seasonEpisodes', id, season, slot) : undefined);
+  const list = all ?? (season ? await worker.call('seasonEpisodes', id, season, slot, signal) : undefined);
   return { show, season, list };
 }
 
@@ -863,10 +864,10 @@ function LibrarySession({ openSource = openLibrarySource, playback, files, local
       if (updated.metadataOnlyFallback) return { entry: updated, resolved: undefined };
       const { targetItemId: id, targetSlotId: slot } = updated;
       if (updated.domain === 'series') {
-        const detail = await readSeries(active, id, slot, undefined, updated);
+        const detail = await readSeries(active, id, slot, undefined, updated, signal);
         return { entry: updated, resolved: { kind: 'series' as const, ...detail } };
       }
-      const detail = await active.call('details', id, updated.mediaCard?.versionId, slot, false, videoSelection(updated));
+      const detail = await active.call('details', id, updated.mediaCard?.versionId, slot, false, videoSelection(updated), signal);
       return { entry: updated, resolved: { kind: 'movie' as const, detail } };
     }, ({ entry: nextEntry, resolved }) => {
       if (metadataOnlyItem && trigger) setTrail(stack => [...stack, { merged: metadataOnlyItem }]);

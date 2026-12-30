@@ -264,9 +264,10 @@ export function videoLibrary(options) {
     return { ...page, entries: page.entries.map(entry => episode(entry)) };
   }
   /** @type {NonNullable<Session['seriesSeasons']>} */
-  async function seriesSeasons(seriesId) {
+  async function seriesSeasons(seriesId, signal) {
     const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'ChildCount,RecursiveItemCount,Overview,ProductionYear,PremiereDate' });
-    const [show, result] = await Promise.all([get(items + '/' + id), get('Shows/' + id + '/Seasons?' + query)]);
+    const [show, result] = await Promise.all([get(items + '/' + id, signal), get('Shows/' + id + '/Seasons?' + query, signal)]);
+    signal?.throwIfAborted();
     const value = card(show);
     if (!value || value.kind !== 'series' || key(value.id) !== key(seriesId)) throw new Error('response');
     const all = list(result.Items);
@@ -323,12 +324,12 @@ export function videoLibrary(options) {
   }
 
   /** @type {NonNullable<Session['seasonEpisodes']>} */
-  async function seasonEpisodes(seriesId, seasonId) {
+  async function seasonEpisodes(seriesId, seasonId, _language, signal) {
     const id = pathId(seriesId), query = new URLSearchParams({ UserId: userId, ...images, Fields: 'Overview,ProviderIds,CanDownload' });
     if (seasonId) { pathId(seasonId); query.set('SeasonId', seasonId); }
     if (model?.library.hideMissingEpisodes) query.set('IsMissing', 'false');
     const url = 'Shows/' + id + '/Episodes?';
-    let rows = list((await get(url + query)).Items);
+    let rows = list((await get(url + query, signal)).Items);
     const all = seasons.get(seriesId) ?? [];
     const number = count(all.find(row => key(row.Id) === key(seasonId))?.IndexNumber) ??
       count(rows.find(row => row.ParentIndexNumber !== 0)?.ParentIndexNumber);
@@ -336,8 +337,8 @@ export function videoLibrary(options) {
     const extras = all.find(row => row.IndexNumber === 0);
     if (model?.library.inlineSpecials && seasonId && number && extras) {
       query.set('SeasonId', checkedId(extras.Id));
-      try { rows = insertSpecials(rows, list((await get(url + query)).Items), number); }
-      catch (reason) { optional(reason); }
+      try { rows = insertSpecials(rows, list((await get(url + query, signal)).Items), number); }
+      catch (reason) { signal?.throwIfAborted(); optional(reason); }
     }
     return rows.flatMap(row => {
       const item = card({ ...row, Type: 'Episode' });
@@ -346,8 +347,8 @@ export function videoLibrary(options) {
   }
 
   /** @type {NonNullable<Session['details']>} */
-  async function details(itemId, selectedVersionId, revealSpoilers = false) {
-    const item = record(await get(items + '/' + pathId(itemId)));
+  async function details(itemId, selectedVersionId, revealSpoilers = false, signal) {
+    const item = record(await get(items + '/' + pathId(itemId), signal));
     return videoDetail(item, itemId, selectedVersionId, revealSpoilers);
   }
 
@@ -564,7 +565,7 @@ export function videoLibrary(options) {
   }
 
   /** @type {NonNullable<Session['videoExtras']>} */
-  async function videoExtras(itemId, kind, offset = 0, filter) {
+  async function videoExtras(itemId, kind, offset = 0, filter, signal) {
     const id = pathId(itemId);
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('response');
     const params = new URLSearchParams({ UserId: userId, ...images });
@@ -572,7 +573,7 @@ export function videoLibrary(options) {
     let data;
     switch (kind) {
       case 'parts': {
-        const page = await get('Videos/' + id + '/AdditionalParts?' + params);
+        const page = await get('Videos/' + id + '/AdditionalParts?' + params, signal);
         data = list(page.Items);
         if (page.StartIndex != null && page.StartIndex !== 0 ||
             new Set(data.map(row => key(row.Id))).size !== data.length ||
@@ -581,12 +582,12 @@ export function videoLibrary(options) {
               !['Movie', 'Video', 'Episode'].includes(row.Type))) throw new Error('parts-incomplete');
         break;
       }
-      case 'intros': data = list((await get(accountItem + '/Intros?' + params)).Items); break;
-      case 'features': data = list(await get(accountItem + '/SpecialFeatures?' + params)); break;
-      case 'trailers': data = list(await get(accountItem + '/LocalTrailers?' + params)); break;
+      case 'intros': data = list((await get(accountItem + '/Intros?' + params, signal)).Items); break;
+      case 'features': data = list(await get(accountItem + '/SpecialFeatures?' + params, signal)); break;
+      case 'trailers': data = list(await get(accountItem + '/LocalTrailers?' + params, signal)); break;
       case 'themes': {
         params.set('InheritFromParent', 'true');
-        const result = await get(path + '/ThemeMedia?' + params);
+        const result = await get(path + '/ThemeMedia?' + params, signal);
         data = [...list(result.ThemeVideosResult?.Items ?? []), ...list(result.ThemeSongsResult?.Items ?? [])];
         break;
       }
@@ -611,7 +612,7 @@ export function videoLibrary(options) {
             params.set('IncludeItemTypes', 'Episode');
             params.set('SortBy', 'ParentIndexNumber,IndexNumber');
             params.set('SortOrder', 'Ascending');
-            const credits = await get(items + '?' + params);
+            const credits = await get(items + '?' + params, signal);
             return cardPage(credits, offset, pageSize, row => {
               const value = card(row);
               return value?.kind === 'episode' && (!value.seriesId || key(value.seriesId) === key(seriesId)) ? value : undefined;
@@ -624,9 +625,10 @@ export function videoLibrary(options) {
           params.set('SortBy', 'PremiereDate,SortName');
           params.set('SortOrder', 'Descending,Ascending');
           const [credits, profile] = await Promise.all([
-            get(items + '?' + params),
-            kind === 'filmography' && offset === 0 && domain !== 'series' ? get(accountItem).catch(optional) : undefined,
+            get(items + '?' + params, signal),
+            kind === 'filmography' && offset === 0 && domain !== 'series' ? get(accountItem, signal).catch(optional) : undefined,
           ]);
+          signal?.throwIfAborted();
           const page = cardPage(credits, offset, pageSize, row => {
             const value = card(row);
             if (value?.kind !== 'movie' && value?.kind !== 'series') return undefined;
@@ -639,7 +641,7 @@ export function videoLibrary(options) {
           } };
         }
         if (config.HidePlayedInSuggestions) params.set('IsPlayed', 'false');
-        data = list((await get(path + '/Similar?' + params)).Items)
+        data = list((await get(path + '/Similar?' + params, signal)).Items)
           .filter(row => !(config.HidePlayedInSuggestions && row.UserData?.Played === true));
         break;
       }

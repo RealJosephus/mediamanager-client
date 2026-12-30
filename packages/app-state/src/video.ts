@@ -513,11 +513,12 @@ export function useDiscoverySeasons(entry: MergedCatalogEntry, read: ReturnType<
   const [attempt, retry] = useState(0), [error, fail] = useState(false);
   useEffect(() => {
     if (!season) return;
-    let active = true;
+    const controller = new AbortController();
     fail(false);
-    void read(entry.targetSlotId, entry.targetItemId, season).then(
-      rows => { if (active) show(rows); }, () => { if (active) fail(true); });
-    return () => { active = false; };
+    show(undefined);
+    void read(entry.targetSlotId, entry.targetItemId, season, controller.signal).then(
+      rows => { if (!controller.signal.aborted) show(rows); }, () => { if (!controller.signal.aborted) fail(true); });
+    return () => controller.abort();
   }, [read, entry.targetSlotId, entry.targetItemId, season, attempt]);
   const choices = seasons.map(row => ({ value: row.id, label: seasonHeading(row, entry.title).text }));
   return { choices, season, episodes, error, retry: () => retry(value => value + 1),
@@ -651,13 +652,14 @@ export function useExtra(client: VideoClient, slotId: string | undefined, id: st
     initial.current = undefined;
     const offset = request.key === key ? request.offset : 0;
     set(old => ({ ...(old?.key === key && offset ? old : { entries: [] }), key, next: null, busy: true, failed: false }));
-    void client.videoExtras(slotId, id, kind, offset, filter).then(result => {
+    const controller = new AbortController();
+    void client.videoExtras(slotId, id, kind, offset, filter, controller.signal).then(result => {
       if (sequence.current === current) set(old => ({ ...result, key, person: result.person ?? old?.person,
         entries: [...(old?.entries ?? []), ...result.entries] }));
     }, () => {
       if (sequence.current === current) set(old => ({ ...old, key, entries: old?.entries ?? [], next: offset, failed: true, busy: false }));
     });
-    return () => { ++sequence.current; };
+    return () => { ++sequence.current; controller.abort(); };
   }, [client, slotId, id, kind, enabled, filter, key, request]);
   const state = snapshot?.key === key && enabled ? snapshot : undefined;
   return { entries: state?.entries ?? [], person: state?.person, total: state?.total,

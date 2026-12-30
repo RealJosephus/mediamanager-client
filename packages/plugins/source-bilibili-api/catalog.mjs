@@ -85,8 +85,8 @@ async function open(values, context, previous, signal = context.signal) {
     return { entries, next: more && results.length ? page * pageSize : null };
   }
 
-  async function details(itemId, selected) {
-    const video = await view(itemId);
+  async function details(itemId, selected, _spoilers, owner) {
+    const video = await view(itemId, owner);
     if (video.rights?.is_stein_gate || !Array.isArray(video.pages) || !video.pages.length) throw Error('unsupported');
     const versions = video.pages.map((page, index) => {
       if (!Number.isSafeInteger(page.cid) || page.cid <= 0 || !(page.duration > 0)) throw Error('response');

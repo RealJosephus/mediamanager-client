@@ -1089,6 +1089,17 @@ export function createLibraryHub(
     return withPersonalAccess(slotId, 'downloads', read, discard);
   }
 
+  function readVideoPage<T>(slotId: string, purpose: 'online' | 'catalog', owner: AbortSignal | undefined,
+    read: (signal: AbortSignal) => Promise<T>) {
+    const { signal, run } = catalogRead([slotId], owner, 'forbidden');
+    return run(() => withPersonalAccess(slotId, purpose, async () => {
+      signal.throwIfAborted();
+      const page = await read(signal);
+      signal.throwIfAborted();
+      return page;
+    }));
+  }
+
   // Capture before the worker waits on a previous report or negotiation. A
   // queued request cannot inherit a later unlock, login or implicit account.
   async function withPlaybackTurn<T>(previous: Promise<void>, slotId: string | undefined, run: () => Promise<T>,
@@ -3388,12 +3399,12 @@ export function createLibraryHub(
       return catalogPage(runtime, 'series', search, offset, false, undefined, undefined, signal);
     },
 
-    async seriesSeasons(seriesId: string, slotId?: string, selection?: VideoSelection): Promise<LibrarySeries> {
+    async seriesSeasons(seriesId: string, slotId?: string, selection?: VideoSelection, owner?: AbortSignal): Promise<LibrarySeries> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seriesSeasons) throw new Error('unsupported');
       checkSelection(runtime, 'series', seriesId, selection);
       const cachedAt = Date.now();
-      const show = await withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.seriesSeasons!(seriesId));
+      const show = await readVideoPage(runtime.slot.slotId, 'online', owner, signal => runtime.session.seriesSeasons!(seriesId, signal));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       if (selection) await confirmVideo(runtime, selection, show, cachedAt);
       return { ...show, slotId: runtime.slot.slotId, ...!runtime.session.setPlayed && { canSetPlayed: false } };
@@ -3409,10 +3420,11 @@ export function createLibraryHub(
       return page;
     },
 
-    async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string): Promise<readonly LibraryEpisode[]> {
+    async seasonEpisodes(seriesId: string, seasonId?: string, slotId?: string, owner?: AbortSignal): Promise<readonly LibraryEpisode[]> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      const entries = await withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.seasonEpisodes!(seriesId, seasonId));
+      const entries = await readVideoPage(runtime.slot.slotId, 'online', owner,
+        signal => runtime.session.seasonEpisodes!(seriesId, seasonId, undefined, signal));
       if (requirePlayable(slotId) !== runtime) throw new Error('configuration-changed');
       return entries;
     },
@@ -3424,7 +3436,7 @@ export function createLibraryHub(
       return withPersonalAccess(runtime.slot.slotId, 'online', () => runtime.session.nextUp!(offset));
     },
 
-    async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter) {
+    async videoExtras(slotId: string, id: string, kind: SourceVideoExtra, offset = 0, filter?: SourceVideoFilter, owner?: AbortSignal) {
       const credits = kind === 'filmography' && (filter === 'movie' || filter === 'series') ||
         (kind === 'genre' || kind === 'studio') && filter && typeof filter === 'object' && 'domain' in filter &&
         (filter.domain === 'movie' || filter.domain === 'series') && !!filter.id;
@@ -3432,7 +3444,7 @@ export function createLibraryHub(
       const runtime = discovery ? runtimes.get(slotId) : requirePlayable(slotId);
       if (!runtime || (discovery && (!runtime.slot.enabled || runtime.slot.isApiKeyAdmin))) throw new Error('forbidden');
       if (!runtime.session.videoExtras) throw new Error('unsupported');
-      const result = await withPersonalAccess(slotId, 'catalog', () => runtime.session.videoExtras!(id, kind, offset, filter));
+      const result = await readVideoPage(slotId, 'catalog', owner, signal => runtime.session.videoExtras!(id, kind, offset, filter, signal));
       if (runtimes.get(runtime.slot.slotId) !== runtime || (discovery && !runtime.slot.enabled)) throw new Error('configuration-changed');
       return result;
     },
@@ -3451,13 +3463,15 @@ export function createLibraryHub(
 
     async closeFiles(slotId: string) { directories.revoke(slotId); },
 
-    async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false, selection?: VideoSelection): Promise<LibraryMovie> {
+    async details(id: string, selectedVersionId?: string, slotId?: string, revealSpoilers = false, selection?: VideoSelection,
+      owner?: AbortSignal): Promise<LibraryMovie> {
       const runtime = requirePlayable(slotId);
       if (!runtime.session.details) throw new Error('unsupported');
       checkSelection(runtime, 'movie', id, selection);
       const cachedAt = Date.now();
-      const movie = await withPersonalAccess(runtime.slot.slotId, 'online', async () => {
-        const detail = await runtime.session.details!(id, selectedVersionId, revealSpoilers);
+      const movie = await readVideoPage(runtime.slot.slotId, 'online', owner, async signal => {
+        const detail = await runtime.session.details!(id, selectedVersionId, revealSpoilers, signal);
+        signal.throwIfAborted();
         if (selection && (detail.type !== 'movie' || detail.id !== id)) throw new Error('response');
         const versions = await Promise.all(detail.versions.map(async version => {
           if (detail.growingRecording) return { ...version, position: 0, positionKnown: true, downloadable: false };
@@ -3943,11 +3957,12 @@ export function createLibraryHub(
         ...nextOffset !== null && { cursor: { scope, sources } } };
     },
 
-    async discoveryEpisodes(slotId: string, seriesId: string, seasonId: string): Promise<readonly LibraryEpisode[]> {
+    async discoveryEpisodes(slotId: string, seriesId: string, seasonId: string, owner?: AbortSignal): Promise<readonly LibraryEpisode[]> {
       const runtime = runtimes.get(slotId);
       if (!runtime || runtime.slot.playable || !runtime.slot.enabled || runtime.slot.isApiKeyAdmin) throw new Error('forbidden');
       if (!runtime.session.seasonEpisodes) throw new Error('unsupported');
-      const episodes = await withPersonalAccess(slotId, 'catalog', () => runtime.session.seasonEpisodes!(seriesId, seasonId, metadataLocale));
+      const episodes = await readVideoPage(slotId, 'catalog', owner,
+        signal => runtime.session.seasonEpisodes!(seriesId, seasonId, metadataLocale, signal));
       if (runtimes.get(slotId) !== runtime || !runtime.slot.enabled) throw new Error('configuration-changed');
       return episodes;
     },

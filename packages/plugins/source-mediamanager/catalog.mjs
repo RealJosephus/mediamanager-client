@@ -1112,9 +1112,9 @@ async function openSource(values, context, loginSnapshot, restored = false) {
       return { ...page, entries: page.entries.map(entry => ({ ...entry, duration: 0, position: 0 })) };
     },
     /** @param {string} seriesId */
-    seriesSeasons: seriesId => client.seriesSeasons(seriesId),
+    seriesSeasons: client.seriesSeasons,
     /** @param {string} seriesId @param {string} [seasonId] */
-    seasonEpisodes: (seriesId, seasonId) => client.seasonEpisodes(seriesId, seasonId),
+    seasonEpisodes: client.seasonEpisodes,
     missingEpisodes: client.missingEpisodes,
     /** @param {number} offset */
     nextUp: offset => client.nextUp(offset),
