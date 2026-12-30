@@ -684,6 +684,10 @@ async function blankSetup(t, later) {
   await steps.getByRole('heading', { name: 'Connect a folder' }).waitFor();
   assert.ok(writes.indexOf('/Users/AuthenticateByName') > writes.indexOf('/Startup/Complete'));
   await setupScreen(page, 'connect-folder');
+  await button('Back to libraries').evaluate(button => {
+    const area = button.closest('.connection-step-content').getBoundingClientRect();
+    if (button.getBoundingClientRect().bottom > area.bottom) throw Error('Folder choices obscured by the footer');
+  });
   const local = button('Local folder');
   await local.click();
   await button('Back to folder types').click();
@@ -706,7 +710,7 @@ async function blankSetup(t, later) {
   await button('Add library').click();
   await button('Save changes').click();
   await steps.getByRole('heading', { name: 'Server setup complete' }).waitFor();
-  const found = steps.getByText(/Media found · 1/);
+  const found = steps.getByText(/Scan complete · Media found · 1/);
   for (let attempt = 0; attempt < 30 && !await found.count(); attempt++) {
     await page.waitForTimeout(500);
     await button('Check scan status').click();
@@ -731,8 +735,9 @@ async function blankSetup(t, later) {
   assert.equal(mounts.length, 1);
   assert.deepEqual(mounts[0].writes, []);
   const movies = '/Items?Recursive=true&IncludeItemTypes=Movie&Fields=Path';
-  const movie = (await read(movies)).Items.find(row => row.Path === join(media, file));
-  assert.ok(movie?.Id);
+  const reopened = (await read(movies)).Items;
+  const movie = reopened.find(row => row.Path === join(media, file));
+  assert.ok(movie?.Id, JSON.stringify(reopened.map(({ Type, Name, Path }) => ({ Type, Name, Path }))));
   const archive = await fetch(base + '/Backup/Create', { method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'MediaBrowser Token="' + AccessToken + '"' },
     body: JSON.stringify({ Database: true, Metadata: true, Subtitles: true, Trickplay: true }) });

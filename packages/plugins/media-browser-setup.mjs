@@ -454,6 +454,7 @@ export async function setupServer({ request, info, family, tr, target, step, cho
         existing = rows;
         return addFolder(libraryDraft(item), 0, item.paths.length, tr('A library with that name already exists.'));
       }
+      const before = item.scan ? await scanTask(signal) : undefined;
       try { await request(item.url, { method: 'POST', signal, body: item.body }); }
       catch (error) { if (signal.aborted || status(error) === 401) throw error; }
       const saved = await folders(signal);
@@ -462,30 +463,51 @@ export async function setupServer({ request, info, family, tr, target, step, cho
       if (!record?.Locations || record.Locations.length !== item.paths.length || !item.paths.every(path => record.Locations?.includes(path)))
         return libraryPage(tr('This connection has changed. Check the saved folders before continuing.'));
       additions.shift();
-      created.set(item.name, item.scan);
+      created.set(item.name, { scan: item.scan, previous: before && (before.LastExecutionResult?.EndTimeUtc ?? '') });
     }
     return created.size ? scanStatus(signal) : complete();
   }
-  /** @type {Map<string,boolean>} */
+  /** @type {Map<string,{scan:boolean,previous?:string|undefined}>} */
   const created = new Map();
+  /** @param {AbortSignal} signal */
+  async function scanTask(signal) {
+    try {
+      const tasks = await read('ScheduledTasks', signal);
+      if (!Array.isArray(tasks)) return;
+      /** @type {{State?:string,LastExecutionResult?:{EndTimeUtc?:string,Status?:string}}|undefined} */
+      const task = tasks.find(row => row?.Key === 'RefreshLibrary');
+      return task;
+    } catch (error) {
+      if (signal.aborted || status(error) === 401) throw error;
+    }
+  }
   /** @param {AbortSignal} signal @returns {Promise<Page>} */
   async function scanStatus(signal) {
     const messages = [];
     try {
       const current = await folders(signal);
-      for (const [name, scan] of created) {
+      const task = [...created.values()].some(entry => entry.scan) ? await scanTask(signal) : undefined;
+      for (const [name, { scan, previous }] of created) {
         const row = current.find(folder => folder.Name === name);
         const state = row?.RefreshStatus;
         const summary = [name];
+        const result = task?.LastExecutionResult;
+        // A folder may already contain playable items while the server is still
+        // indexing. Do not attribute a previous scan's result to a new library.
         if (!scan) summary.push(tr('Automatic scan off'));
-        else if (state === 'Active' || state === 'Queued') summary.push(tr('Scan status') + ' · ' + tr(state));
+        else if (state === 'Active' || state === 'Queued' || task?.State === 'Running' || task?.State === 'Cancelling')
+          summary.push(tr('Scan status') + ' · ' + tr(state === 'Queued' ? 'Queued' : 'Running'));
+        else if (task?.State === 'Idle' && previous !== undefined && result?.EndTimeUtc && result.EndTimeUtc !== previous)
+          summary.push(result.Status === 'Completed' ? tr('Scan complete')
+            : tr('Scan interrupted. Check the library and run the scan again after signing in.'));
+        else summary.push(tr('Library scan requested.'));
         if (row?.ItemId) {
           const query = new URLSearchParams({ ParentId: row.ItemId, Recursive: 'true', IsFolder: 'false',
             Limit: '1', EnableTotalRecordCount: 'true' });
           const count = (await read('Items?' + query, signal))?.TotalRecordCount;
           if (!Number.isSafeInteger(count) || count < 0) throw Error('response');
           summary.push(count ? tr('Media found') + ' · ' + String(count) : tr('No media found yet.'));
-        } else if (scan && !state) summary.push(tr('Library scan requested.'));
+        }
         messages.push(summary.join(' · '));
       }
     } catch (error) {
