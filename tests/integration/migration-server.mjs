@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -26,12 +26,22 @@ function containerServer(env, args, managed, { image, movies, artwork, catalogs 
     ...catalogs.flatMap(folder => bind(folder)), image, 'node', ...args], { env, stdio: ['ignore', 'ignore', 'pipe'] });
   return {
     child,
-    verify() {
+    async verify() {
       const mounts = JSON.parse(invoke('inspect', '--format', '{{json .Mounts}}', name));
       for (const root of [managed, artwork, movies, ...catalogs]) {
         const mount = mounts.find(entry => entry.Destination === root);
         assert.equal(mount?.Source, root);
         assert.equal(mount.RW, root === managed || root === artwork);
+      }
+      const source = env.MEDIAMANAGER_MIGRATION_EMBY;
+      if (source) {
+        assert.ok(catalogs.includes(source));
+        const files = () => readdir(join(source, 'data')).then(names => names.sort());
+        const before = await files();
+        const inspection = JSON.parse(invoke('exec', name, 'node', 'tools/database/emby.ts', 'inspect', '--source', source));
+        assert.ok(inspection.identity);
+        assert.ok(inspection.counts.users >= 2 && inspection.counts.MediaItems > 0);
+        assert.deepEqual(await files(), before, 'Emby inspection must not create SQLite sidecars');
       }
     },
     stop() { invoke('stop', '--time', '60', name); },
@@ -99,7 +109,7 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
       if (child.exitCode !== null) assert.fail('Server exit ' + child.exitCode);
       const response = await fetch(base + '/System/Info/Public', { signal: t.signal }).catch(() => undefined);
       if (response?.ok) {
-        runtime?.verify();
+        await runtime?.verify();
         return { base, close, info: await response.json() };
       }
       await sleep(250, undefined, { signal: t.signal });

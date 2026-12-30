@@ -250,16 +250,30 @@ async function roundTrip(t, populated, runtime) {
       await steps.getByLabel('New folder', { exact: true }).fill(destination);
       await steps.getByRole('switch', { name: 'The other server is stopped' }).click();
       await setupScreen(page, prefix + '-source');
-      await button('Review').click();
-      await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
-      if (container) {
-        const path = steps.getByRole('textbox', { name: mediaPath });
-        assert.equal(await path.inputValue(), mediaPath);
-        await path.fill(movies);
-        await setupScreen(page, prefix + '-mount');
+      const review = [];
+      const observe = async response => {
+        if (new URL(response.url()).pathname !== '/Startup/Import' || response.request().method() !== 'POST') return;
+        const { action } = response.request().postDataJSON();
+        const body = await response.json().catch(() => undefined);
+        review.push({ action, status: response.status(), problem: body?.problem });
+      };
+      page.on('response', observe);
+      try {
         await button('Review').click();
-      } else if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
-      await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+        await steps.getByRole('heading', { name: /^(Media folders|Review migration)$/ }).waitFor();
+        if (container) {
+          const path = steps.getByRole('textbox', { name: mediaPath });
+          assert.equal(await path.inputValue(), mediaPath);
+          await path.fill(movies);
+          await setupScreen(page, prefix + '-mount');
+          await button('Review').click();
+        } else if (await steps.getByRole('heading', { name: 'Media folders', exact: true }).count()) await button('Review').click();
+        await steps.getByRole('heading', { name: 'Review migration' }).waitFor();
+      } catch (error) {
+        t.diagnostic(JSON.stringify({ operations, review, step: (await steps.innerText()).slice(0, 700) }));
+        await setupScreen(page, prefix + '-review-blocked', 'Review Emby', '.connection-steps');
+        throw error;
+      } finally { page.off('response', observe); }
       assert.match(await steps.innerText(), again ? /previous MediaManager password/ : /original Emby account/);
       assert.match(await steps.innerText(), /SQLite · /);
       assert.match(await steps.innerText(), /Metadata · /);
