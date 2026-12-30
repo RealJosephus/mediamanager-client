@@ -134,10 +134,10 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @param {string} id @param {string} label @returns {Field} */
   function toggle(id, label) { return { id, label: tr(label), kind: 'switch', defaultValue: false }; }
-  /** @param {AbortSignal} signal */
-  async function status(signal) {
+  /** @param {AbortSignal} signal @param {string} [resume] */
+  async function status(signal, resume) {
     let info;
-    try { info = await send({ action: 'status', direction }, signal); }
+    try { info = await send({ action: 'status', direction, ...resume && { resume } }, signal); }
     catch (error) {
       if (!running || signal.aborted || error instanceof Error && ['unauthorized', 'forbidden'].includes(error.message)) throw error;
       return { id: running, state: 'running' };
@@ -149,7 +149,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
     }
     if (!info.id || info.direction !== direction || running && info.id !== running) return { state: 'failed', problem: 'active' };
     running = info.id;
-    if (info.state === 'done' && (!info.activation || firstRun) || info.state === 'failed') completed = running;
+    if (info.state === 'done' && !info.resumable && (!info.activation || firstRun) || info.state === 'failed') completed = running;
     return info;
   }
   /** @param {string} problem */
@@ -183,6 +183,18 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
   }
   /** @param {any} data @param {string} [problem] @param {boolean} [awaitingConsent] @returns {Page} */
   function outcome(data, problem = '', awaitingConsent = false) {
+    if (firstRun && ['resume', 'resume-denied'].includes(data.problem)) {
+      return show(4, 'Resume setup', [
+        data.problem === 'resume-denied' ? tr('This code is incorrect or has already been used.') : '',
+        tr('A result is ready. Enter the code from setup-resume.json in the original instance folder. The code changes after use.'),
+      ], [{ id: 'resume', kind: 'secret', label: tr('Resume code'), required: true }], 'Check result', async (values, signal) => {
+        if (typeof values.resume !== 'string' || !values.resume.trim()) throw Error('invalid-setting');
+        return outcome(await status(signal, values.resume.trim()));
+      });
+    }
+    if (firstRun && data.problem === 'resume-manual') return show(4, 'Review on the server', [
+      tr('Keep the imported folder. After a server restart, finish the storage mapping with instance:storage on the server.'),
+    ]);
     if (data.state === 'running') {
       const pollIntervalMs = checks++ < 10 ? 1500 : checks < 40 ? 5000 : 15000;
       return { ...show(recovering ? 3 : 4, recovering ? 'Restore' : 'Migration in progress',
@@ -228,8 +240,7 @@ export function migrationFlow(context, send, firstRun = false, inventory, probe)
         if (checked.id !== running || checked.direction !== direction || checked.state !== 'done' ||
           checked.receipt?.ready !== true || checked.receipt.output !== result.output ||
           checked.receipt.schema !== result.schema || !checked.receipt.storage) throw Error('response');
-        // A setup ticket only lives for this flow, including after a successful recheck.
-        completed = checked.activation && !firstRun ? '' : running;
+        completed = checked.resumable || checked.activation && !firstRun ? '' : running;
         return outcome(checked);
       });
     }

@@ -597,8 +597,12 @@ dialog.modal.mm-connect-wizard[data-short] > .library-page-head { padding-block:
   grid-template-rows: minmax(0, 1fr) auto; gap: 12px;
 }
 .mm-connect-wizard[data-short] .connection-step-content { overflow: visible; }
-.connection-details summary::after { content: ' ＋'; }
-.connection-details[open] summary::after { content: ' −'; }
+.connection-details summary::after { content: '＋'; margin-inline-start: 6px; }
+.connection-details[open] summary::after { content: '−'; }
+@media (max-width: 440px) and (max-height: 720px) {
+  .connection-steps .connection-step-content { gap: 9px; }
+  .connection-steps .schema-section { gap: 12px; }
+}
 .connection-steps:has(.connection-choices) .login-actions { justify-content: center; }
 .connection-steps:has(.connection-choices) .login-actions .secondary { flex: 0 1 auto; background: transparent; }
 .connection-steps .connection-instructions {

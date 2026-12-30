@@ -656,8 +656,8 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   await button('Check access and connect read-only').click();
   await steps.getByText(/The server cannot read this folder/).waitFor();
   assert.equal(await field('Server folder').inputValue(), join(media, 'missing'));
-  await field('Server folder').fill(media);
   await setupScreen(page, 'local-folder');
+  await field('Server folder').fill(media);
   await button('Check access and connect read-only').click();
   await steps.getByText(/The folder is empty/).waitFor();
   await setupScreen(page, 'empty-folder');
@@ -745,6 +745,24 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   }
   await button('Restore to a new instance').click();
   await button('Switch and sign in').waitFor({ timeout: 75000 });
+  const resumeFile = join(next.MEDIAMANAGER_INSTANCE, 'setup-resume.json');
+  const readCode = async () => JSON.parse(await readFile(resumeFile, 'utf8')).code;
+  const code = await readCode();
+  await page.goto('about:blank');
+  await running.close();
+  running = await migrationServer(t, next, managed, Number(new URL(url).port), true);
+  await page.goto(url);
+  await button('Restore from a backup').click();
+  await button('Check backup').click();
+  await field('Resume code').fill(randomUUID());
+  await button('Check result').click();
+  await steps.getByText(/This code is incorrect/).waitFor();
+  assert.equal(await field('Resume code').inputValue(), '');
+  await setupScreen(page, 'resume-setup');
+  await field('Resume code').fill(code);
+  await button('Check result').click();
+  await button('Switch and sign in').waitFor();
+  assert.ok((await readCode()) !== code);
   await setupScreen(page, 'recovery-switch');
   assert.equal((await selected()).postgresSchema, initial);
   assert.match(await steps.innerText(), /account and password from the backup/);
@@ -752,6 +770,7 @@ test('a blank server connects a folder, reopens it and restores its backup on a 
   const login = page.getByRole('button', { name: 'Sign in', exact: true });
   await login.waitFor({ timeout: 40000 });
   const target = await selected();
+  await assert.rejects(readFile(resumeFile), { code: 'ENOENT' });
   assert.match(target.postgresSchema, /^media_[a-f0-9]{32}$/);
   schemas.push(target.postgresSchema);
   assert.equal(attempts.filter(action => action === 'execute').length, 1);

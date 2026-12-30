@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 // Use a stable port through the production lifecycle's cold restart. Only
 // ephemeral fixture instances and private Docker mounts are passed here.
-export async function migrationServer(t, environment, managed, requestedPort = 0) {
+export async function migrationServer(t, environment, managed, requestedPort = 0, reopen = false) {
   const net = createServer().listen(requestedPort, '127.0.0.1');
   await once(net, 'listening');
   const { port } = net.address();
@@ -25,7 +25,7 @@ export async function migrationServer(t, environment, managed, requestedPort = 0
   if (managed) {
     const { publishProductionTarget } = await import(pathToFileURL(
       join(process.env.MEDIAMANAGER_SERVER_ROOT, 'src/production-target.js')).href);
-    await publishProductionTarget(join(managed, 'current.json'), { instancePath: env.MEDIAMANAGER_INSTANCE,
+    if (!reopen) await publishProductionTarget(join(managed, 'current.json'), { instancePath: env.MEDIAMANAGER_INSTANCE,
       postgresSchema: env.MEDIAMANAGER_POSTGRES_SCHEMA, storageConfigurationPath: env.MEDIAMANAGER_STORAGE ?? null,
       postgresUrlEnvironment: 'MEDIAMANAGER_POSTGRES' }, { environment: env });
     env.MEDIAMANAGER_DATA_DIR = managed;
